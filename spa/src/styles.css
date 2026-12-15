@@ -2071,8 +2071,6 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .review-thread.is-empty .thread-composer,
 .review-thread.is-empty .thread-actions { margin-left:0; }
 .thread-message { position:relative; margin-left:44px; min-width:0; }
-.thread-avatar { position:absolute; left:-44px; top:0; z-index:1; display:grid; place-items:center; width:38px; height:38px; border:3px solid var(--bg); border-radius:50%; background:var(--panel); color:var(--ink2); font-weight:700; font-size:12px; }
-.thread-message.user .thread-avatar { background:var(--accent-fill, var(--accent)); color:var(--accent-ink); }
 .thread-comment-card { min-width:0; overflow:hidden; border-radius:8px; background:var(--panel); }
 .thread-event time { color:var(--dim); }
 /* A reported outcome is a status on the agent's own message, so its marker
@@ -2217,12 +2215,18 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-activity-group-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
 .thread-activity-group-list { --activity-row:26px; max-height:calc(var(--activity-row) * 8); overflow-y:auto; }
 .thread-empty { padding:13px 0; color:var(--dim); font-size:12px; }
-/* The one line in the timeline nobody said: everything under it is what the
-   reader has not read. Ruled across the whole width, label on the gutter side,
-   so it reads as a place in the conversation rather than as another row. */
-.thread-unread-line { display:flex; align-items:center; gap:8px; margin:8px 0 4px; color:var(--accent); }
-.thread-unread-line::after { content:""; flex:1; height:1px; background:currentColor; opacity:.45; }
-.thread-unread-line span { font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+/* The lines in the timeline nobody said (core/chatPresentation.js). A day is
+   named in the middle of a hairline. Everything under the accent line is what
+   the reader has not read: it is ruled across the whole width with its one word
+   at the far end, so it reads as a place in the conversation and not as another
+   row. Neither line is ever animated in: a line that slid would move the words
+   under it. */
+.chat-divider { display:flex; align-items:center; gap:12px; margin:0; color:var(--secondary, var(--ink2));
+  font-size:12px; line-height:16px; }
+.chat-divider::before, .chat-divider::after { content:""; flex:1; height:1px; background:var(--line); }
+.chat-divider-unread { color:var(--accent); font-weight:650; }
+.chat-divider-unread::before { background:currentColor; opacity:.55; }
+.chat-divider-unread::after { display:none; }
 /* Above a timeline drawn from its newest entries (core/timelineSlice.js): the
    press that shows more, drawn like the Git pane's "Load older commits…" row. */
 .thread-earlier { align-self:center; padding:4px 10px; border:0; background:none; color:var(--accent);
@@ -2490,26 +2494,42 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-attachment-play svg { width:18px; height:18px; margin-left:2px; fill:currentColor; }
 .thread-attachment-video-figure .thread-attachment-preview:hover .thread-attachment-play { background:rgb(0 0 0 / 0.8); }
 
-/* Conversation treatment shared by the full-page thread and the agent rail.
-   Messages keep their metadata and rich children, but the transcript reads as
-   prose with a quiet reply bubble instead of a stack of task cards. */
-/* The rail and the full page share this gap, and the task lines pull back
-   against it by name (styles/tasks.css) rather than guessing at it. */
-.thread-timeline { --thread-gap:20px; gap:var(--thread-gap); padding:20px 12px; }
+/* The conversation (#1661). One column, read top to bottom: a face in the
+   gutter, a head naming who spoke and when, and what they said under the head.
+   Nobody's words wear a bubble. The reader and the agent are told apart by
+   face and name, and every other row keeps the shape that says what it is: an
+   action is a quiet line, a question is ruled in the accent, and what another
+   agent sent in is a card.
+
+   `--chat-gutter` is the face's column. Every row that is not a message starts
+   past it, on the edge the words start on. */
+/* The task lines pull back against this gap by name (styles/tasks.css) rather
+   than guessing at it. */
+.thread-timeline { --thread-gap:20px; --chat-gutter:40px; gap:var(--thread-gap); padding:20px 12px; }
 .thread-timeline::before { display:none; }
 .thread-message { margin-left:0; }
-.thread-avatar { display:none; }
 .thread-comment-card { min-width:0; overflow:visible; border-radius:0; background:transparent; }
-.thread-body { padding:0; min-width:0; color:var(--ink); font-size:13.5px; line-height:1.65; }
-.thread-message.user { align-self:flex-end; }
-/* The reader's words use the green bubble; words arriving from another agent
-   use the old neutral reader surface. This agent's own words stay inline in
-   the transcript. The rail and full conversation share these treatments.
-   Bubble ink and muted labels have contrast-safe tokens for the green. */
-.thread-message.from-agent { align-self:flex-start; }
-.thread-message:is(.user, .from-agent) { width:min(78%, 520px); }
-.thread-message.user { width:100%; }
-.thread-message.user .thread-comment-card { width:min(78%, 520px); margin-left:auto; }
+.thread-body { padding:0; min-width:0; color:var(--text, var(--ink)); font-size:14px; line-height:1.65; }
+.chat-msg { display:grid; grid-template-columns:var(--chat-gutter) minmax(0, 1fr); align-items:start; }
+.chat-msg > * { grid-column:2; min-width:0; }
+.chat-msg > .chat-avatar { grid-column:1; grid-row:1 / span 2; }
+.chat-avatar { display:grid; place-items:center; width:28px; height:28px; overflow:hidden;
+  border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
+  color:var(--text, var(--ink)); font-size:12px; font-weight:700; line-height:1; text-transform:uppercase; }
+.chat-avatar svg { width:16px; height:16px; }
+/* The project's own agent is not a person or a harness: a squared face. */
+.chat-avatar.is-project { border-radius:8px; }
+/* The head is as tall as the face, so the name sits on the face's middle and
+   the words start on one line under both. */
+.chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:28px; line-height:28px; }
+.chat-author { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--text, var(--ink)); font-size:14px; font-weight:650; }
+.chat-time { flex:none; color:var(--secondary, var(--ink2)); font-size:12px; font-variant-numeric:tabular-nums; }
+/* A speaker going on (core/thread.js `continuesRunAt`) is not named again:
+   the face and the head are dropped and the words close up under the last. */
+.chat-msg.thread-continues > :is(.chat-avatar, .chat-msg-head) { display:none; }
+.thread-timeline > .chat-msg.thread-continues { margin-top:calc(8px - var(--thread-gap)); }
+.thread-timeline > :is(.thread-quiet-row, .thread-sent, .thread-event) { margin-left:var(--chat-gutter); }
 /* The group floats in the container's existing left padding. Its zero-size
    sticky anchor leaves the message column exactly where it was. */
 .thread-user-nav { position:sticky; top:50%; z-index:4; width:0; height:0; }
@@ -2525,28 +2545,19 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   background-color:color-mix(in srgb, var(--dim) 55%, var(--accent)); }
 .thread-user-tick:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 @media (prefers-reduced-motion: reduce) { .thread-user-tick span { transition:none; } }
-.thread-message:is(.user, .from-agent) .thread-comment-card { overflow:hidden; border-radius:18px;
-  background:var(--panel2); }
-.thread-message.user .thread-comment-card { background:var(--user-bubble); color:var(--user-bubble-ink); }
-.thread-message.user .thread-body { color:var(--user-bubble-ink); }
-.thread-message.user .thread-body a,
-.thread-message.user .thread-revision-link { color:var(--user-bubble-link); }
-.thread-message.user :is(.thread-message-footer, .thread-status, .thread-anchor,
-  .thread-message-resolution, .thread-attachment-figure figcaption,
-  .thread-attachment-figure figcaption .thread-attachment-name,
-  .viewing-context-detail > button) { color:var(--user-bubble-muted); }
-.thread-message.user .delivery-status.uncertain { color:var(--user-bubble-warn); }
-.thread-message.user .delivery-status.failed { color:var(--user-bubble-error); }
-.thread-message:is(.user, .from-agent) .thread-body { padding:6px 12px 9px; }
-.thread-message:is(.user, .from-agent) .message-viewing-context { padding:7px 12px 0; }
-.thread-message:is(.user, .from-agent) .thread-references,
-.thread-message:is(.user, .from-agent) .thread-attachments,
-.thread-message:is(.user, .from-agent) .thread-options { padding-inline:12px; }
-/* Where it came from, above the bubble: the workspace or project, and the
-   conversation it was said in. Both are links, so the other side of an
+/* What another agent sent in is not one of this conversation's two voices: a
+   report laid into it, so it keeps a card of its own under its sender's line. */
+.thread-message.from-agent .thread-comment-card { overflow:hidden; margin-top:2px;
+  border:1px solid var(--line); border-radius:10px; background:var(--input, var(--panel2)); }
+.thread-message.from-agent .thread-body { padding:8px 12px 10px; }
+.thread-message.from-agent .message-viewing-context { padding:7px 12px 0; }
+.thread-message.from-agent :is(.thread-references, .thread-attachments, .thread-options) { padding-inline:12px; }
+/* Where it came from, in the place a head stands: the workspace or project,
+   and the conversation it was said in. Both are links, so the other side of an
    exchange is one press away. */
-.thread-from { display:flex; align-items:baseline; gap:4px; min-width:0;
-  padding:0 4px 4px; color:var(--dim); font-size:11px; line-height:1.35; }
+.thread-from { display:flex; align-items:baseline; gap:4px; min-width:0; min-height:28px;
+  color:var(--secondary, var(--ink2)); font-size:12px; line-height:28px; }
+.thread-from .chat-time { margin-left:4px; }
 .thread-from a { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   color:var(--ink2); text-decoration:none; }
 .thread-from a:hover { color:var(--accent); text-decoration:underline; }
@@ -2555,25 +2566,19 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-agent-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .thread-from-sep, .thread-sent-sep { flex:none; }
 .thread-from-chip { font-family:var(--mono); letter-spacing:0.02em; }
-/* Build's own words — the restart notice. It wears the bubble an instruction
-   wears, because that is what it is, and says who wrote it in the line an
-   arrival names its sender in. Set to the bubble's own edge: the line belongs
-   to the card under it, and on this side that edge is the right one. */
-.thread-message.from-build .thread-from { justify-content:flex-end; }
-.thread-from-build { flex:none; color:var(--ink2); font-weight:550; }
 /* What another agent sends is usually a report, and a report laid in whole
    buries the conversation around it. Folded, the card shows its first five
    lines and the press underneath opens the rest — the whole of it was in the
    markup all along, so opening one costs no fetch and no reflow of the page. */
 .thread-arrival-folded .thread-body { display:-webkit-box; -webkit-box-orient:vertical;
   -webkit-line-clamp:5; line-clamp:5; overflow:hidden; }
-.thread-arrival-press { display:block; padding:2px 12px 0; border:0; border-radius:4px;
+.thread-arrival-press { display:block; padding:4px 0 0; border:0; border-radius:4px;
   background:none; text-align:left; color:var(--ink2); font:11.5px/1.5 var(--sans); cursor:pointer; }
 .thread-arrival-press:hover { color:var(--accent); }
 .thread-arrival-press:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .thread-arrival-less, .thread-arrival-press[aria-expanded="true"] .thread-arrival-more { display:none; }
 .thread-arrival-press[aria-expanded="true"] .thread-arrival-less { display:inline; }
-/* A message this agent sent elsewhere. Two lines, quieter than a bubble —
+/* A message this agent sent elsewhere. Two lines, quieter than a message —
    the reader wrote neither the words nor the send — and the whole of what was
    said is one press away on the second. */
 .thread-sent { display:flex; flex-direction:column; gap:1px; min-width:0;
@@ -2598,10 +2603,10 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-references, .thread-attachments, .thread-options { padding-inline:0; }
 .thread-message-footer { display:flex; align-items:center; gap:5px; padding-top:5px;
   color:var(--dim); font-size:11px; line-height:1; }
-.thread-message:is(.user, .from-agent) .thread-message-footer { padding:0 12px 8px; }
-.thread-post-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; padding:0 12px 8px; }
+.thread-message.from-agent .thread-message-footer { padding:0 12px 8px; }
+.thread-post-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; padding-top:2px; }
 .thread-post-action { min-height:28px; padding:0 3px; border:0; border-radius:4px; background:none;
-  color:var(--user-bubble-ink); font:600 12px/28px var(--sans); cursor:pointer; list-style:none; }
+  color:var(--text, var(--ink)); font:600 12px/28px var(--sans); cursor:pointer; list-style:none; }
 .thread-post-action::-webkit-details-marker { display:none; }
 .thread-post-action:hover { text-decoration:underline; }
 .thread-post-action:focus-visible { outline:2px solid currentColor; }
@@ -2615,7 +2620,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-status svg { width:13px; height:13px; }
 .thread-status svg + svg { margin-left:-7px; }
 .thread-message-resolution { padding-bottom:5px; font-size:11px; }
-.thread-message:is(.user, .from-agent) .thread-message-resolution { padding:7px 12px 0; }
+.thread-message.from-agent .thread-message-resolution { padding:7px 12px 0; }
 .thread-lightbox { position:relative; display:flex; align-items:center; justify-content:center;
   width:auto; max-width:min(94vw, 1200px); max-height:92vh; padding:34px 12px 12px; background:var(--bg); }
 .thread-lightbox-image { display:block; max-width:min(calc(94vw - 24px), 1174px);
@@ -2700,9 +2705,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .composer-bar { padding:7px 8px 8px; }
 .composer-send { width:34px; height:34px; border-radius:8px; }
 .composer-attach { width:34px; height:34px; }
-@media (max-width: 640px) {
-  .thread-message.from-agent, .thread-message.user .thread-comment-card { width:min(88%, 520px); }
-}
 
 /* Global notifications (core/notify.js) — errors persist until dismissed,
    successes are transient; detail expands to the full error text. */

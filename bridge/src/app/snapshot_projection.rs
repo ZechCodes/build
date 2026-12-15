@@ -23,6 +23,7 @@ pub(in crate::app) struct SnapshotObservations {
     #[cfg(feature = "testing")]
     maintenance_interval: Option<std::time::Duration>,
     ready: bool,
+    physical_versions: observations::PhysicalVersions,
     plan_docs: BTreeMap<String, plan_docs::PlanDocObservation>,
     pub(in crate::app) observation_owners: crate::observation_changes::ChangeKeys,
     pub(in crate::app) observation_reservations: crate::observation_changes::ChangeKeys,

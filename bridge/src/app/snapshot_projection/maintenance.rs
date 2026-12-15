@@ -41,7 +41,7 @@ impl AppState {
                     app.revive_parked_projects();
                     app.refresh_workspace_snapshot_observations();
                     app.refresh_board_observations();
-                    let reviews = app.refresh_snapshot_observations();
+                    let reviews = app.capture_snapshot_observations();
                     (
                         Arc::clone(&state),
                         app.capture_project_snapshot_refresh(),
@@ -56,7 +56,7 @@ impl AppState {
                     let tasks = tasks.load();
                     let reviews = reviews.load();
                     let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                    app.install_workspace_review_refresh(reviews);
+                    app.install_snapshot_observations(reviews);
                     app.install_project_task_refresh(tasks);
                     app.install_project_snapshot_refresh(rendered);
                     app.publish_snapshot_projection();

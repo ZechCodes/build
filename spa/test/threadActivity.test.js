@@ -347,7 +347,9 @@ describe("a run of activity between messages", () => {
   const event = (data) => ({ type: "event", data });
   const message = (body) => ({ type: "message", data: { role: "agent", body } });
   const groups = () => [...document.querySelectorAll(".thread-activity-group")];
-  const timeline = () => [...document.querySelector(".thread-items").children];
+  // What was said and done; the line that names the day is neither.
+  const timeline = () => [...document.querySelector(".thread-items").children]
+    .filter((row) => !row.matches(".thread-date-line"));
 
   it("omits the disclosure when the newest run has no hidden rows", () => {
     document.body.innerHTML = activity();

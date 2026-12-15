@@ -6,7 +6,7 @@ import { diffThreadMessages } from "../src/core/notes.js";
 import { fetchThreadAttachment } from "../src/core/threadAttachmentPages.js";
 
 describe("conversation thread rendering", () => {
-  it("puts only delivery status and time in the message footer", () => {
+  it("puts only the delivery status in the message footer, and the time in the head", () => {
     document.body.innerHTML = threadHtml({ items: [
       { type: "message", data: { role: "user", body: "sent", created_at: "2026-07-24T12:00:00Z" } },
       { type: "message", data: { role: "user", body: "read", created_at: "2026-07-24T12:01:00Z", seen_at: "now" } },
@@ -21,7 +21,10 @@ describe("conversation thread rendering", () => {
     expect(messages[1].querySelectorAll(".thread-status svg")).toHaveLength(2);
     expect(messages[2].querySelector(".thread-status")).toBeNull();
     expect([...messages[0].querySelector(".thread-message-footer").children].map((node) => node.tagName))
-      .toEqual(["SPAN", "TIME"]);
+      .toEqual(["SPAN"]);
+    expect(messages[2].querySelector(".thread-message-footer")).toBeNull();
+    expect(messages.map((message) => message.querySelector(".chat-msg-head time").dateTime))
+      .toEqual(["2026-07-24T12:00:00Z", "2026-07-24T12:01:00Z", "2026-07-24T12:02:00Z"]);
   });
 
   it("renders each persisted native delivery state on the user's message", () => {

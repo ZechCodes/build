@@ -589,11 +589,19 @@ impl SessionRegistry {
         self.tabs.get(key).is_some_and(|tab| tab.live)
     }
 
+    fn agent_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.values().filter(|tab| tab.role.agent().is_some())
+    }
+
+    /// Maintenance only needs membership. Polling status here can wait for
+    /// another thread reaping a PTY child while holding its process lock.
+    pub(in crate::app) fn agent_tab_roots(&self) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+        self.agent_tabs().map(|tab| tab.root.clone())
+    }
+
     pub(in crate::app) fn agent_working_roots(&self) -> Vec<(std::path::PathBuf, bool)> {
-        self.tabs
-            .iter()
-            .filter(|(_, tab)| tab.role.agent().is_some())
-            .map(|(_, tab)| {
+        self.agent_tabs()
+            .map(|tab| {
                 #[cfg(test)]
                 crate::app::snapshot_projection::summary_counts::status_visit();
                 (

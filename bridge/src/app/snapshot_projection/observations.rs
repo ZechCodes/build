@@ -300,12 +300,7 @@ impl AppState {
                     }),
             )
             .chain(self.project_snapshot_scratch_paths())
-            .chain(
-                self.session_registry
-                    .agent_working_roots()
-                    .into_iter()
-                    .map(|(root, _)| root),
-            )
+            .chain(self.session_registry.agent_tab_roots())
             .collect()
     }
 }

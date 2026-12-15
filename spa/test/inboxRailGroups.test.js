@@ -30,6 +30,17 @@ it("keeps keyed rows and keyboard focus on redraw, with safe names and live coun
   list.querySelector("[data-inbox-group=working] button").click();
   expect(change).toHaveBeenCalledWith("working");
 });
+it("updates the harness on a kept chat row and uses a neutral icon for an unknown provider", () => {
+  renderInboxGroups(list, model);
+  const button = list.querySelector(".conversation-row button");
+  const icon = () => button.querySelector("[data-harness-icon]")?.dataset.harnessIcon;
+  expect(icon()).toBe("unknown");
+  model.groups.unread = [{ ...row, provider: "claude_adk" }];
+  renderInboxGroups(list, model);
+  expect(icon()).toBe("claude_adk");
+  expect(button.querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Chat, Idle");
+});
+
 it("shows hidden unread messages above the groups and exposes both filters", () => {
   renderInboxGroups(list, { ...model, hiddenUnread: 5 });
   expect(list.textContent).toContain("5 unread messages are not shown");

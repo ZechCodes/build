@@ -7593,16 +7593,17 @@ summaries, including completed tasks. In each group the latest sent message
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
-`inboxGroups.js` gives unread messages precedence over status and age.
-Otherwise a completion within 72 hours qualifies for Done, using `done_at`
-for tasks and `ended_at` for completed chat turns. Read completions outside
-that window or without a date drop out. Remaining rows use Working or Idle.
+`inboxGroups.js` excludes Done and closed tasks and completed agent chats
+from Unread, including its counts and active-row holds. Done shows the last
+72 hours of completions using `done_at` or `closed_at` for tasks and `ended_at`
+for chats. Older or undated completions drop out. Open rows with unseen
+messages go to Unread before Working or Idle.
 The selected row stays in its expanded group if it would move into a folded
 group or age out. Navigation starts a five-second grace period. Returning
-keeps it in place, and new unread activity always takes precedence.
+keeps it in place. New unread activity takes precedence on open rows.
 `conversationInbox.js` owns these holds, open groups and project/type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts
-all unread messages before filtering and the filter banner counts hidden ones.
+unread messages on open rows before filtering and the filter banner counts hidden ones.
 Projects retains its separate activity ordering and per-project Recent folds.
 
 Projects rows, including Recent and the project Workspaces tab, use

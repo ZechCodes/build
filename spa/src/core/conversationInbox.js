@@ -1,5 +1,5 @@
 // Project navigation stays independent. Both rail faces use the same watched
-// message totals, including filtered and recently completed conversations.
+// message totals for unfinished conversations, including filtered rows.
 import { visibleProjectRows } from "./archivedProjectModel.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { createInboxGroups } from "./inboxGroups.js";

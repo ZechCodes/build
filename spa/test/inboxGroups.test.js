@@ -16,9 +16,9 @@ const opts = (over = {}) => ({ projectKey: null, kind: null, expanded: ALL, acti
 const keys = (result) => Object.fromEntries(Object.entries(result.groups).map(([name, rows]) => [name, rows.map((r) => r.key)]));
 
 describe("classification", () => {
-  it("puts unread first, then done, then working, else idle", () => {
+  it("puts finished rows in Done and gives unread priority over working", () => {
     const rows = [
-      row("u", { unreadCount: 2, working: true, done: true, doneAtMs: NOW - HOUR }),
+      row("u", { unreadCount: 2, working: true }),
       row("d", { done: true, doneAtMs: NOW - HOUR, working: true }),
       row("w", { working: true }),
       row("i"),
@@ -28,9 +28,19 @@ describe("classification", () => {
     });
   });
 
-  it("keeps unread even when done long ago", () => {
-    const rows = [row("old", { unreadCount: 1, done: true, doneAtMs: NOW - 30 * 24 * HOUR })];
-    expect(keys(createInboxGroups().project(rows, opts())).unread).toEqual(["old"]);
+  it.each(["chat", "task"])("excludes a completed %s from Unread and filtered totals until reopened", kind => {
+    const groups = createInboxGroups();
+    const finished = row("finished", { kind, unreadCount: 3, done: true, doneAtMs: NOW });
+    const old = { ...finished, key: "old", doneAtMs: NOW - DONE_VISIBLE_MS };
+    const rows = [finished, old, row("open", { unreadCount: 2, projectKey: "p2" })];
+    const result = groups.project(rows, opts({ projectKey: "p1" }));
+    expect(keys(result)).toEqual({ unread: [], working: [], idle: [], done: ["finished"] });
+    expect(result.totalUnread).toBe(2);
+    expect(result.hiddenUnread).toBe(2);
+    expect(result.nextAt).toBe(NOW + DONE_VISIBLE_MS);
+    const reopened = groups.project([{ ...finished, done: false }], opts());
+    expect(keys(reopened).unread).toEqual(["finished"]);
+    expect(reopened.totalUnread).toBe(3);
   });
 
   it("shows done for 72 h from completion, then omits it", () => {
@@ -179,20 +189,16 @@ describe("active-row hold", () => {
     expect(keys(groups.project([row("a")], at(NOW + 1000 + HOLD_MS, "b"))).idle).toEqual(["a"]);
   });
 
-  it("keeps an old done item the user just read for as long as they stay, then 5 s", () => {
+  it("immediately removes a completed row from Unread, even during a hold", () => {
     const groups = createInboxGroups();
-    const old = { done: true, doneAtMs: NOW - 30 * 24 * HOUR };
-    groups.project([row("a", { unreadCount: 2, ...old })], at(NOW));
-    for (const now of [NOW + 1000, NOW + 30_000]) {
-      const read = groups.project([row("a", old)], at(now));
-      expect(keys(read).unread).toEqual(["a"]);
-      expect(read.nextAt).toBeNull();
-    }
-    const left = groups.project([row("a", old)], at(NOW + 30_000, "b"));
-    expect(keys(left).unread).toEqual(["a"]);
-    expect(left.nextAt).toBe(NOW + 30_000 + HOLD_MS);
-    const gone = groups.project([row("a", old)], at(NOW + 30_000 + HOLD_MS, "b"));
-    expect(Object.values(gone.groups).flat()).toEqual([]);
+    const active = opts({ activeKey: "a", expanded: new Set(["unread"]) });
+    const unread = row("a", { unreadCount: 2 });
+    groups.project([unread], active);
+    expect(keys(groups.project([row("a")], active)).unread).toEqual(["a"]);
+    const finished = { ...unread, done: true, doneAtMs: NOW };
+    expect(keys(groups.project([finished], active)).done).toEqual(["a"]);
+    expect(keys(groups.project([unread], active)).unread).toEqual(["a"]);
+    expect(keys(groups.project([finished], active)).unread).toEqual([]);
   });
 
   it("holds an active done row that ages out until 5 s after navigation", () => {

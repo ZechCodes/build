@@ -1,5 +1,5 @@
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
-// Projects omits finished work. Inbox also needs it for Unread and Done.
+// Inbox needs finished work for its recent Done group.
 // Attention reasons explain the rows that need the user; every row keeps the
 // same anchor order and Recent rule as workspaces, regardless of attention.
 //

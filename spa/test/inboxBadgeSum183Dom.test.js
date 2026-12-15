@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // #183, unmocked: the real cache, feed, task follower and rail, with no
 // session at all, so every number comes from what the cache holds. The top
-// badge the rail publishes counts all watched news — open or folded, on either
-// face — independently of the status dots (#380). The report's shape is two
+// badge counts unread messages on unfinished watched rows across both faces,
+// independently of folds and status dots (#380). The report's shape is two
 // projects, a Needs-you row with nothing unread, a watched task nobody holds
-// with a quiet row, a Done
-// task a 1.29 bridge still counts, a workspace in Recent and a folded block.
+// with a quiet row, finished tasks with unread counts, a workspace in Recent
+// and a folded block.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -43,7 +43,10 @@ async function seed({ buildUnread = 1, buildWorking = false, oldWorking = false 
   // Build's workspace has said nothing for two days: it is in Recent.
   const workspaces = [workspace("old-work", "build", now - 48 * HOUR), workspace("bot-fix", "smarter", now - 60_000)];
   const items = [
-    run("run-build", "build", [agent("build-agent", { unread_count: buildUnread, working: buildWorking })]),
+    run("run-build", "build", [
+      agent("build-agent", { unread_count: buildUnread, working: buildWorking }),
+      agent("finished-agent", { state: "ended", ended_at: new Date(now - HOUR).toISOString(), unread_count: 4 }),
+    ]),
     run("run-old-work", "build", [agent("old-agent", { unread_count: 2, working: oldWorking })]),
     run("run-smarter", "smarter", [agent("smarter-agent", { unread_count: 1 })]),
     run("run-bot-fix", "smarter", [agent("bot-agent", { unread_count: 1 })]),
@@ -59,6 +62,8 @@ async function seed({ buildUnread = 1, buildWorking = false, oldWorking = false 
     task({ id: "i-113", number: 113, title: "Milestones", watched: true, status: "ready", unread_count: 2 }),
     // #50: Done; a 1.29 bridge sends its unread anyway.
     task({ id: "i-50", number: 50, title: "Finished", watched: true, status: "done", unread_count: 803 }),
+    task({ id: "i-51", number: 51, title: "Closed", watched: true, state: "closed", status: "ready",
+      closed_at: new Date(now - HOUR).toISOString(), unread_count: 9 }),
   ];
   await modules.tracker.writeTasksRecord(DEVICE, "build", modules.tracker.tasksRecord(tasks, []));
 }
@@ -103,8 +108,8 @@ const fold = async (projectId, folded) => {
 };
 
 // Build: its agent 1 + #113 2 + the Recent workspace 2. #159 is fully read.
-// smarter-dev: its agent 1 + its workspace 1. #50 counts nowhere.
-const BUILD = 1 + 2 + 2 + 803; // Unread wins over Done, even outside the 72-hour window.
+// smarter-dev: its agent 1 + its workspace 1. #50 and #51 are finished.
+const BUILD = 1 + 2 + 2;
 const SMARTER = 1 + 1;
 
 const expectHeadStatus = (projectId, { unread, running = false }) => {
@@ -166,11 +171,15 @@ describe("the inbox's top badge", () => {
     expect(published).toBe(BUILD + SMARTER - 1);
   });
 
-  it("counts the completed task once in Unread on the Inbox face", async () => {
+  it("omits finished tasks and chats from Unread and keeps recent completions in Done", async () => {
     await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
     modules.inboxView.setInboxView("inbox");
-    const badge = document.querySelector('[data-inbox-group="unread"] [data-key="tracker_task:i-50"] .conversation-count');
-    expect(badge.textContent).toBe("803");
+    expect(document.querySelector('#group-unread [data-key="tracker_task:i-50"]')).toBeNull();
+    expect(document.querySelector('#group-unread [data-key="tracker_task:i-51"]')).toBeNull();
+    expect(document.querySelector('#group-unread [data-key*="finished-agent"]')).toBeNull();
+    document.querySelector('[aria-controls="group-done"]').click();
+    expect(document.querySelector('#group-done [data-key="tracker_task:i-51"]')).not.toBeNull();
+    expect(document.querySelector('#group-done [data-key*="finished-agent"] .conversation-count').textContent).toBe("4");
     expect(published).toBe(BUILD + SMARTER);
   });
 });

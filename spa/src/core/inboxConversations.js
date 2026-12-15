@@ -67,6 +67,7 @@ function chatRow({ place, agent }, projectNames) {
     key: chatRowKey(place.projectKey, agent.id),
     kind: CHAT_ROW,
     agentId: agent.id,
+    provider: agent.provider,
     deviceId: place.page.deviceId,
     projectId: place.page.projectId,
     workspaceId: place.page.workspaceId || null,

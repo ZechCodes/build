@@ -5,7 +5,8 @@
 // the list, stays in that group while it is the active row and for HOLD_MS
 // after the user navigates away, so the conversation being read does not jump
 // away under them. A change first arriving within those HOLD_MS is held the
-// same way. The caller schedules a redraw at `nextAt`.
+// same way. Completion ends any Unread hold immediately. The caller schedules
+// a redraw at `nextAt`.
 
 export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done"]);
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;
@@ -13,10 +14,11 @@ export const HOLD_MS = 5000;
 
 const doneExpiry = (row) => (Number.isFinite(row.doneAtMs) ? row.doneAtMs + DONE_VISIBLE_MS : null);
 
-/** The row's own group at `now`, or null once a finished row has aged out.
- * Unread always wins. Only known recent completions qualify for Done. */
+const countsAsUnread = (row) => !row.done && row.unreadCount > 0;
+
+/** The row's own group at `now`, or null once a finished row has aged out. */
 function naturalGroup(row, now) {
-  if (row.unreadCount > 0) return "unread";
+  if (countsAsUnread(row)) return "unread";
   if (row.done) return (doneExpiry(row) ?? -Infinity) > now ? "done" : null;
   return row.working ? "working" : "idle";
 }
@@ -37,7 +39,7 @@ function latestByKey(rows) {
 const matchesFilters = (row, { projectKey, kind }) =>
   (projectKey == null || row.projectKey === projectKey) && (kind == null || row.kind === kind);
 
-const unreadSum = (rows) => rows.reduce((sum, row) => sum + (row.unreadCount > 0 ? row.unreadCount : 0), 0);
+const unreadSum = (rows) => rows.reduce((sum, row) => sum + (countsAsUnread(row) ? row.unreadCount : 0), 0);
 
 function byLastMessageDescending(left, right) {
   const leftDated = Number.isFinite(left.lastMessageMs);
@@ -83,6 +85,11 @@ export function createInboxGroups() {
 
   function place(row, options) {
     const natural = naturalGroup(row, options.now);
+    // Finishing takes a row out of Unread even during the navigation grace period.
+    if (row.done && shownIn.get(row.key) === "unread") {
+      heldIn.delete(row.key);
+      return natural;
+    }
     const held = placeByExistingHold(row, natural, options);
     if (held !== undefined) return held;
     if (!leavesExpandedView(row, natural, options)) return natural;
@@ -103,7 +110,7 @@ export function createInboxGroups() {
       placed.set(row.key, group);
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
-    // Unread always wins. Reveal it once when promotion would hide a
+    // Reveal Unread once when promotion would hide a
     // selected row or one still within its navigation grace period.
     const revealUnread = !options.expanded.has("unread") && groups.unread.some(row =>
       mayHold(row.key, options) && options.expanded.has(shownIn.get(row.key)));

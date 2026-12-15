@@ -31,8 +31,11 @@ const turnsWithRuns = (turns, calls) =>
   }).flat();
 
 const keysOf = (built) => built.entries.map((entry) => entry.key);
-/** The conversation's own entries: not the row above them, nor the line. */
-const drawnKeys = (built) => keysOf(built).filter((key) => key !== EARLIER_ENTRY_KEY && key !== "unread");
+/** The conversation's own entries: not the row above them, nor the lines
+ *  ruled between them (Unread, and the first of each day), which are drawn
+ *  over the slice and count for nothing in it. */
+const isRuledLine = (key) => key === "unread" || key.startsWith("date:");
+const drawnKeys = (built) => keysOf(built).filter((key) => key !== EARLIER_ENTRY_KEY && !isRuledLine(key));
 
 /** Build the way the panel does: slice with what it remembers, then settle. */
 const paint = (items, slice, options = {}) => {

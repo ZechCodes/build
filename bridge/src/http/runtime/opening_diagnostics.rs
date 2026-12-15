@@ -57,9 +57,24 @@ impl Measurement {
 struct Report {
     steps: [Measurement; STAGES.len()],
     method: Option<&'static str>,
+    hello_attempts: u64,
+    hello_first_failure: Option<String>,
 }
 
 impl Report {
+    // The browser retries hello on the same opening. Show the latest
+    // attempt's timing and result, retaining the first failure even when
+    // the next attempt recovers. A late completion cannot roll it back.
+    fn finish_hello(&mut self, attempt: u64, status: &str, failed: bool) {
+        if failed {
+            self.hello_first_failure
+                .get_or_insert_with(|| status.into());
+        }
+        if attempt == self.hello_attempts {
+            self.steps[Hello as usize].complete(status);
+        }
+    }
+
     fn line(self, start: Instant, outcome: &str) -> String {
         let mut line = format!("http_session_open outcome={outcome}");
         for (stage, name) in STAGES {
@@ -80,7 +95,9 @@ impl Report {
         let method = self.method.unwrap_or("-");
         write!(
             line,
-            " method={method} total_ms={}",
+            " method={method} hello_attempts={} hello_first_failure={} total_ms={}",
+            self.hello_attempts,
+            self.hello_first_failure.as_deref().unwrap_or("-"),
             start.elapsed().as_millis()
         )
         .unwrap();
@@ -152,6 +169,7 @@ impl OpeningTrace {
 pub(super) struct RequestTimer {
     start: Instant,
     claimed: Option<(Arc<OpeningTrace>, Stage)>,
+    hello_attempt: u64,
 }
 
 impl RequestTimer {
@@ -159,6 +177,7 @@ impl RequestTimer {
         Self {
             start: Instant::now(),
             claimed: None,
+            hello_attempt: 0,
         }
     }
 
@@ -183,6 +202,11 @@ impl RequestTimer {
             return;
         };
         let step = &mut report.steps[stage as usize];
+        if stage == Hello {
+            report.hello_attempts += 1;
+            self.hello_attempt = report.hello_attempts;
+            *step = Measurement::default();
+        }
         if step.start.is_none() {
             step.start = Some(self.start);
             if let Some(method) = method {
@@ -198,12 +222,23 @@ impl RequestTimer {
         }
     }
 
-    pub(super) fn reply(&mut self, ok: bool) {
-        if ok {
-            self.complete("ok", None);
-        } else {
-            self.complete("rpc_error", Some("refused"));
+    pub(super) fn reply(&mut self, payload: &serde_json::Value) {
+        if self.claimed.is_none() {
+            return;
         }
+        if payload["ok"] == true {
+            self.complete("ok", None);
+            return;
+        }
+        // Only fixed retry reasons, never arbitrary error codes or text.
+        let code = match payload["error_code"].as_str() {
+            Some("busy") => "busy",
+            Some("overloaded") => "overloaded",
+            Some("unavailable") => "unavailable",
+            Some("timeout") => "timeout",
+            _ => "rpc_error",
+        };
+        self.complete(code, Some("refused"));
     }
 
     pub(super) fn observe_hello(mut self, body: Body) -> Body {
@@ -221,6 +256,10 @@ impl RequestTimer {
             return;
         };
         if let Some(report) = trace.report.lock().unwrap().as_mut() {
+            if stage == Hello {
+                report.finish_hello(self.hello_attempt, status, failure.is_some());
+                return;
+            }
             report.steps[stage as usize].complete(status);
             let verification = &mut report.steps[Verify as usize];
             if stage == Open && verification.result.is_none() {

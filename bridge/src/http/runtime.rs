@@ -548,7 +548,7 @@ async fn resource_response(
     if event.bytes().len() > resolved.operation.response_max_bytes {
         return Err(refusal(StatusCode::INTERNAL_SERVER_ERROR, "response_too_large").into());
     }
-    timer.reply(event.payload()["ok"] == true);
+    timer.reply(event.payload());
     Ok(resource_output(event, call, reservation, output))
 }
 

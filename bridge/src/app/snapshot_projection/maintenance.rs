@@ -208,45 +208,6 @@ impl AppState {
     }
 }
 
-/// Keep the exact shared base through comparison and aggregate assembly.
-/// The installer checks it again inside the publication CAS loop.
-pub(in crate::app) struct MaintenanceProjection {
-    base: Arc<super::ReadView>,
-    delta: super::SnapshotDelta,
-    projection: super::incremental::FullProjection,
-}
-
-impl MaintenanceProjection {
-    pub(in crate::app) fn assemble(self) -> super::SnapshotDelta {
-        self.projection.assemble(self.delta, &self.base)
-    }
-}
-
-impl AppState {
-    pub(in crate::app) fn capture_maintenance_projection(&self) -> Option<MaintenanceProjection> {
-        if !self.can_publish_snapshot_projection() {
-            return None;
-        }
-        let receipts = self.snapshot_observations.pending_owners.snapshot();
-        let _ownership = self.begin_snapshot_ownership();
-        let base = self.read_view.load();
-        let delta = super::SnapshotDelta::new(self.read_view.next_version());
-        let (delta, projection) = {
-            #[cfg(test)]
-            let _phase = crate::timing::phase_samples::phase("publication.global");
-            self.capture_full_projection(delta, &base)
-        };
-        let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
-        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
-        let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);
-        Some(MaintenanceProjection {
-            base,
-            delta: delta.with_owner_receipts(receipts),
-            projection,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

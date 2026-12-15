@@ -622,8 +622,11 @@ fn maintenance_reuses_unchanged_watched_rows_and_preserves_old_readers() {
     let before = app.snapshot_watched_task_shared_rows();
     assert_eq!(before.len(), 1);
     let refresh = app.capture_project_task_refresh();
-    let (loaded, preparation) = crate::app::snapshot_projection::work_counts::measure(|| refresh.load());
-    let (_, install) = crate::app::snapshot_projection::work_counts::measure(|| app.install_project_task_refresh(loaded));
+    let (loaded, preparation) =
+        crate::app::snapshot_projection::work_counts::measure(|| refresh.load());
+    let (_, install) = crate::app::snapshot_projection::work_counts::measure(|| {
+        app.install_project_task_refresh(loaded)
+    });
     assert_eq!(install.watched_tasks, 0, "{install:?}");
     assert_eq!(preparation.watched_tasks, 1, "{preparation:?}");
     let refreshed = app.snapshot_watched_task_shared_rows();

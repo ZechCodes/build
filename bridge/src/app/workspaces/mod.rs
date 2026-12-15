@@ -39,7 +39,6 @@ pub(in crate::app) use reclaim::probe_reclaim_stop_for_test;
 pub(in crate::app) use reclaim::PrunePhase;
 pub(in crate::app) use reclaim::{reserved_holds, ReclaimReservation};
 
-
 struct WorkspaceCreateWork {
     registry_root: PathBuf,
     rift_root: PathBuf,

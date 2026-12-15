@@ -184,7 +184,13 @@ fn maintenance_resolves_a_task_actor_renamed_after_load() {
     let app = &mut fixture.app;
     let loaded = app.capture_project_task_refresh().load();
     let owner = app.entity_of_agent(&fixture.actor).unwrap();
-    app.runs.get_mut(&owner).unwrap().agents.by_id_mut(&fixture.actor).unwrap().name = Some("After load".into());
+    app.runs
+        .get_mut(&owner)
+        .unwrap()
+        .agents
+        .by_id_mut(&fixture.actor)
+        .unwrap()
+        .name = Some("After load".into());
     app.install_project_task_refresh(loaded);
     let rows = app.snapshot_watched_task_shared_rows();
     assert_eq!(rows[0]["last_event"]["actor"], "After load");

@@ -785,7 +785,6 @@ impl AppState {
     }
 
     pub(in crate::app) fn observe_conversationless_rows(&mut self, external_worktrees: &[Value]) {
-        let now = now_rfc3339();
         let external_keys = external_worktrees.iter().filter_map(|entry| {
             let project_id = entry["project_id"].as_str()?;
             Some(match entry["branch"].as_str() {
@@ -793,8 +792,13 @@ impl AppState {
                 None => entry["worktree_id"].as_str()?.to_string(),
             })
         });
+        self.observe_checkout_keys(external_keys);
+    }
+
+    pub(super) fn observe_checkout_keys(&mut self, keys: impl IntoIterator<Item = String>) {
+        let now = now_rfc3339();
         let mut changed = false;
-        for key in external_keys {
+        for key in keys {
             changed |= self.board.attention_mut().observe_row(&key, &now);
         }
         if changed {

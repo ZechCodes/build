@@ -173,17 +173,6 @@ impl AppState {
         }
         self.observe_checkout_keys(keys);
     }
-
-    pub(super) fn observe_checkout_keys(&mut self, keys: impl IntoIterator<Item = String>) {
-        let now = crate::store::now_rfc3339();
-        let mut changed = false;
-        for key in keys {
-            changed |= self.board.attention_mut().observe_row(&key, &now);
-        }
-        if changed {
-            self.persist_attention();
-        }
-    }
 }
 
 #[cfg(test)]

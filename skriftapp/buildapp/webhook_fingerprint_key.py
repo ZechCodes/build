@@ -20,6 +20,11 @@ mounted key that differs from the stored one: neither is ever picked silently.
 the rows changed, so a running replica closes, recovers or follows a restored
 database exactly as a replica that has just started would.
 
+A restored database brings its key back with it. Each wrap records which app secret
+made it, as an HKDF-derived id that reveals nothing about the secret, so an app
+secret that does not belong to the restored rows is told apart from damage and
+reported as such.
+
 A key is made once. The marker row outlives any loss of the wrapped key, so a
 marker without a wrap, a wrap without its marker and a wrap that fails
 authentication or cannot be read all raise ``KeyUnavailable``: webhook work closes
@@ -83,6 +88,11 @@ MOUNT_INVALID = (
 MOUNT_DIFFERS = (
     f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; "
     "neither is chosen: remove the mount to keep the stored key"
+)
+SECRET_MISMATCH = (
+    "the app secret does not match the stored webhook fingerprint key: no stored wrap was made "
+    "under SECRET_KEY; restore the app secret this database was written with, or the database "
+    "that belongs to this secret (no second key is made)"
 )
 UNREADABLE = "the stored webhook fingerprint key cannot be read: its row is malformed"
 
@@ -253,8 +263,12 @@ class FingerprintKeyStore:
         return self._opened[1]
 
     def _open(self, stored: StoredKey) -> bytes:
-        wrap = stored.whole().wraps[0]
-        return self._roots[0].unwrap(wrap, self._associated_data(stored.key_id, wrap.version))
+        wraps = {wrap.root_id: wrap for wrap in stored.whole().wraps}
+        for root in self._roots:
+            wrap = wraps.get(root.root_id)
+            if wrap is not None:
+                return root.unwrap(wrap, self._associated_data(stored.key_id, wrap.version))
+        raise KeyUnavailable(SECRET_MISMATCH)
 
     def _associated_data(self, key_id: UUID, version: int) -> bytes:
         fields = (self._environment, QUEUE, key_id.hex, str(version))

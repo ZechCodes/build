@@ -76,3 +76,4 @@ export { default as ICON_PANEL_LEFT_OPEN } from "lucide-static/icons/panel-left-
 export { default as ICON_LINK } from "lucide-static/icons/link-2.svg?raw";
 export { default as ICON_LINK_OFF } from "lucide-static/icons/link-2-off.svg?raw";
 export { default as ICON_SEND } from "lucide-static/icons/send.svg?raw";
+export { default as ICON_COLUMNS } from "lucide-static/icons/columns-2.svg?raw";

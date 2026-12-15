@@ -78,25 +78,10 @@ fn maintenance_review_refresh_native_hold_samples() {
         let timer = clock.frame("other");
         timer.sample_tool("maintenance-turn");
         // These are the complete capture/apply sections of the maintenance loop.
-        let (refresh, tasks, reviews) = {
-            let mut app = timer.lock(&shared);
-            app.revive_parked_projects();
-            app.refresh_workspace_snapshot_observations();
-            app.refresh_board_observations();
-            let reviews = app.refresh_snapshot_observations();
-            (
-                app.capture_project_snapshot_refresh(),
-                app.capture_project_task_refresh(),
-                reviews,
-            )
-        };
-        let rendered = refresh.render();
-        let tasks = tasks.load();
-        let reviews = reviews.load();
+        let inputs = timer.lock(&shared).capture_maintenance_inputs();
+        let results = inputs.load();
         let mut app = timer.lock(&shared);
-        app.install_workspace_review_refresh(reviews);
-        app.install_project_task_refresh(tasks);
-        app.install_project_snapshot_refresh(rendered);
+        app.install_maintenance_results(results);
         app.publish_snapshot_projection();
     }
     for _ in 0..8 {

@@ -5,7 +5,49 @@ use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub(in crate::app) struct MaintenanceInputs {
+    workspaces: crate::app::workspaces::WorkspaceSnapshotRefresh,
+    projects: super::ProjectSnapshotRefresh,
+    tasks: super::task_observations::ProjectTaskRefresh,
+    observations: super::observations::SnapshotObservationRefresh,
+}
+
+pub(in crate::app) struct MaintenanceResults {
+    workspaces: crate::app::workspaces::WorkspaceChanges,
+    projects: super::RenderedProjectSnapshotRefresh,
+    tasks: super::task_observations::LoadedProjectTaskRefresh,
+    observations: super::observations::RenderedSnapshotObservations,
+}
+
+impl MaintenanceInputs {
+    pub(in crate::app) fn load(self) -> MaintenanceResults {
+        MaintenanceResults {
+            workspaces: self.workspaces.load(),
+            projects: self.projects.render(),
+            tasks: self.tasks.load(),
+            observations: self.observations.load(),
+        }
+    }
+}
+
 impl AppState {
+    pub(in crate::app) fn capture_maintenance_inputs(&mut self) -> MaintenanceInputs {
+        self.refresh_board_observations();
+        MaintenanceInputs {
+            workspaces: self.capture_workspace_snapshot_refresh(),
+            projects: self.capture_project_snapshot_refresh(),
+            tasks: self.capture_project_task_refresh(),
+            observations: self.capture_snapshot_observations(),
+        }
+    }
+
+    pub(in crate::app) fn install_maintenance_results(&mut self, results: MaintenanceResults) {
+        self.install_workspace_snapshot_refresh(results.workspaces);
+        self.install_snapshot_observations(results.observations);
+        self.install_project_task_refresh(results.tasks);
+        self.install_project_snapshot_refresh(results.projects);
+    }
+
     /// Let integration fixtures exercise the real periodic producer without
     /// waiting a full production interval.
     #[cfg(feature = "testing")]
@@ -36,29 +78,12 @@ impl AppState {
                 let Some(state) = state.upgrade() else {
                     return;
                 };
-                let captured = off_the_workers(move || {
-                    let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.capture");
-                    app.revive_parked_projects();
-                    app.refresh_workspace_snapshot_observations();
-                    app.refresh_board_observations();
-                    let reviews = app.capture_snapshot_observations();
-                    (
-                        Arc::clone(&state),
-                        app.capture_project_snapshot_refresh(),
-                        app.capture_project_task_refresh(),
-                        reviews,
-                    )
-                })
-                .await;
                 off_the_workers(move || {
-                    let (state, refresh, tasks, reviews) = captured;
-                    let rendered = refresh.render();
-                    let tasks = tasks.load();
-                    let reviews = reviews.load();
+                    let inputs = LoggedAppLock::lock(&state, "snapshot.maintenance.capture")
+                        .capture_maintenance_inputs();
+                    let results = inputs.load();
                     let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                    app.install_snapshot_observations(reviews);
-                    app.install_project_task_refresh(tasks);
-                    app.install_project_snapshot_refresh(rendered);
+                    app.install_maintenance_results(results);
                     app.publish_snapshot_projection();
                 })
                 .await;

@@ -1,0 +1,38 @@
+// What a conversation's head carries when it stands in the conversation host
+// (core/conversationHost.js): Back to the list before what it says, the layout
+// menu and Open in project after. The host answers the presses; the sheet
+// shows Back only where list and conversation share one panel.
+
+import { setHidden } from "../dom.js";
+import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK } from "./icons.js";
+import { layoutMenuButtonHtml } from "./layoutMenu.js";
+import { esc } from "./text.js";
+
+const BACK = "[data-chat-back]";
+const OPEN_IN_PROJECT = "[data-chat-open-project]";
+const OPEN_LABEL = "Open in project";
+
+const backHtml = () =>
+  `<button type="button" class="chat-back" data-chat-back aria-label="Back to Inbox">${ICON_CHEVRON_LEFT}<span>Inbox</span></button>`;
+
+const endHtml = (href) => `${layoutMenuButtonHtml()}<a class="iconbtn chat-open-project" data-chat-open-project
+    href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>`;
+
+/**
+ * Dress `head` for the host, or bring the controls it already has up to date.
+ *
+ * `href` is the conversation's own page, for a press the browser takes (a new
+ * tab). `onPage` says the page already stands there, where the link would go
+ * nowhere and is put away.
+ */
+export function standHostedHead(head, { href, onPage }) {
+  if (!head) return;
+  if (!head.querySelector(BACK)) {
+    head.insertAdjacentHTML("afterbegin", backHtml());
+    head.insertAdjacentHTML("beforeend", endHtml(href));
+  }
+  const open = head.querySelector(OPEN_IN_PROJECT);
+  if (!open) return;
+  if (open.getAttribute("href") !== href) open.setAttribute("href", href);
+  setHidden(open, onPage);
+}

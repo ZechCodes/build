@@ -115,6 +115,7 @@ import { createSecretComposer, secretComposerAvailable } from "./secretComposer.
 import { createSecretMetadataBinding } from "./secretMetadataBinding.js";
 import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGrants.js";
 import { createAgentRailContext } from "./agentRailContext.js";
+import { standHostedHead } from "./hostedChatHead.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
@@ -953,6 +954,9 @@ export function mountAgentRail(host, context) {
     collapse() {
       live?.collapse();
     },
+    hostChanged() {
+      live?.hostChanged();
+    },
     dispose() {
       live?.dispose();
       live = null;
@@ -1063,8 +1067,8 @@ const openingKind = (context, pageView) =>
  *  conversations changing places in the same panel — is handed the panel it is
  *  taking over instead: the card was already out, and a re-mount is not a
  *  reason to put it away. */
-const panelStartsOut = (context, pinned) => context.agentView !== "closed"
-  && (context.panelOpen ?? (pinned || context.autofocusComposer === true || Boolean(linkedChatSelection(context))));
+const panelStartsOut = (context, pinned) => context.hosted === true || (context.agentView !== "closed"
+  && (context.panelOpen ?? (pinned || context.autofocusComposer === true || Boolean(linkedChatSelection(context)))));
 
 /** The verb that watches a conversation; its opposite unwatches it. */
 const WATCH_VERB = "conversation.watch";
@@ -1082,6 +1086,23 @@ function watchStateFor(agent) {
 
 const openingPanelMode = (agentId, railView) => agentId ? "chat" : railView.panelMode();
 const linkedGrantsAgent = context => context.agentView === "secrets" ? context.openAgentId : null;
+
+/**
+ * Where a rail stands and who shows it. On its own it is the page's: it reads
+ * the page's route, writes the page's URL and shows itself. In the conversation
+ * host (#1667) those are the host's to answer, so a conversation open over
+ * another page leaves that page and its URL alone.
+ */
+const hostSeamOf = (context) => ({
+  hosted: context.hosted === true,
+  // The host's panel is always the docked one: there is no card to pin.
+  startsDocked: context.hosted === true || panelDocksByDefault(),
+  hostShown: () => context.hostShown?.() ?? true,
+  placeRoute: () => context.place?.() ?? App.route,
+  replacePlace: (place) => (context.replacePlace ?? replaceChatSelection)(place),
+  setPlaceView: (agentId, agentView) => (context.setAgentView ?? setChatAgentView)(agentId, agentView),
+  openElsewhere: (route) => context.navigateChat?.(route) || go(route),
+});
 
 /** The rail standing on ONE of its contexts. `swap` is how it moves to the
  *  other, and is null for a rail that has only one. */
@@ -1188,10 +1209,17 @@ function mountRailOnContext(host, context, swap) {
   // Docked beside the work, or a card on the strip. The pin is the reader's
   // remembered layout choice; visibility belongs to this visit and never
   // rewrites that choice.
-  let pinned = panelDocksByDefault();
+  //
+  // In the conversation host (#1667) there is neither: the rail is the host's
+  // open panel, shown and hidden by the layout around it, and its place is the
+  // host's to keep, so a conversation open over another page leaves that
+  // page's URL alone.
+  const { hosted, startsDocked, hostShown, placeRoute, replacePlace, setPlaceView, openElsewhere } = hostSeamOf(context);
+  let pinned = startsDocked;
   let panelVisible = panelStartsOut(context, pinned);
   let pinChoicePending = false;
-  let pinnedKnown = false;
+  let pinnedKnown = hosted;
+  let hostWasShown = hostShown();
   // Which chat overview is open (#117): the project's, with every workspace in
   // it, or one workspace's. It opens as the page's own and moves only when the
   // reader moves it; the choice is cached per page so a remount — a swap to the
@@ -1217,7 +1245,7 @@ function mountRailOnContext(host, context, swap) {
   // next (core/shell.js).
   const standing = () => !disposed && chatRepository.active;
   const pinnedRecord = watchUiState(PINNED_ADDRESS, (saved) => {
-    if (typeof saved?.pinned !== "boolean") return;
+    if (hosted || typeof saved?.pinned !== "boolean") return;
     pinned = saved.pinned;
     panelVisible = pinChoicePending ? true : panelStartsOut(context, pinned);
     pinChoicePending = false;
@@ -2206,7 +2234,7 @@ function mountRailOnContext(host, context, swap) {
     const source = button.dataset.overviewSource;
     const workspaceId = button.dataset.overviewWorkspace;
     if (source === "workspace" && workspaceId) {
-      go({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", agent: agentId });
+      openElsewhere({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", agent: agentId });
       return;
     }
     if (source === "alongside" && swap) {
@@ -2226,7 +2254,7 @@ function mountRailOnContext(host, context, swap) {
       openAlongsideSelection(null, { adding: true });
       return;
     }
-    go({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", newAgent: true });
+    openElsewhere({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", newAgent: true });
   };
 
   const paintOverviewRows = (read) => {
@@ -2372,13 +2400,13 @@ function mountRailOnContext(host, context, swap) {
 
   const activeBubble = () => host.querySelector(`${STRIP_BUTTONS}.active`);
 
-  const grantsRouteIsCurrent = () => supportsChatAgentRoute(App.route)
-    && App.route.deviceId === context.deviceId && App.route.projectId === projectOfRail(context, projectId);
+  const grantsRouteIsCurrent = () => supportsChatAgentRoute(placeRoute())
+    && placeRoute().deviceId === context.deviceId && placeRoute().projectId === projectOfRail(context, projectId);
   const grantsAreShown = () => selectedKind === "agent" && grantsAgentId === selectedId
-    && App.route.agentView === "secrets" && App.route.agent === grantsAgentId && grantsRouteIsCurrent();
+    && placeRoute().agentView === "secrets" && placeRoute().agent === grantsAgentId && grantsRouteIsCurrent();
 
   const syncThreadTimeVisibility = () => {
-    threadTimeWatcher?.setVisible(panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat" && !grantsAreShown());
+    threadTimeWatcher?.setVisible(hostShown() && panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat" && !grantsAreShown());
     notifyThreadReaders();
   };
 
@@ -2408,9 +2436,12 @@ function mountRailOnContext(host, context, swap) {
     return pinnedRecord.write({ pinned: on });
   };
 
+  /** A hosted panel is the host's to put away, never its own. */
+  const panelCanClose = () => !hosted && panelVisible;
+
   /** Collapse the live panel without changing its docked/card preference. */
   const closePanel = ({ restoreFocus = false, recordDismissal = false } = {}) => {
-    if (!panelVisible) return;
+    if (!panelCanClose()) return;
     if (recordDismissal && grantsAreShown()) replaceLinkedRailSelection({ agent: selectedId, agentView: "closed" });
     leaveUnreadMarker();
     const trigger = activeBubble();
@@ -2693,10 +2724,10 @@ function mountRailOnContext(host, context, swap) {
 
   const openGrants = () => {
     const recipient = grantsRecipient();
-    if (standing() && recipient && grantsRouteIsCurrent()) setChatAgentView(recipient.agent_id, "secrets");
+    if (standing() && recipient && grantsRouteIsCurrent()) setPlaceView(recipient.agent_id, "secrets");
   };
 
-  const closeGrants = () => setChatAgentView(grantsAgentId);
+  const closeGrants = () => setPlaceView(grantsAgentId);
 
   const chatSecretGrants = createChatSecretGrants({
     context, active: standing, onOpen: openGrants, onClose: closeGrants, onEdit: context.onSecretEdit,
@@ -2724,7 +2755,15 @@ function mountRailOnContext(host, context, swap) {
     syncThreadTimeVisibility();
   };
 
+  /** The host's controls on the head, where the rail stands in the host. */
+  const syncHostedHead = () => {
+    if (!hosted) return;
+    standHostedHead(host.querySelector("#rail-panel .rail-head"),
+      { href: context.projectHref?.() || "#/inbox", onPage: context.routeBound?.() ?? true });
+  };
+
   const wireHead = (panel) => {
+    syncHostedHead();
     const tuiToggle = panel.querySelector(".rail-tui");
     if (tuiToggle) {
       tuiToggle.onclick = () => {
@@ -3316,7 +3355,7 @@ function mountRailOnContext(host, context, swap) {
     void runs.loadPreview(built.previewDigests, `${previewVisit}:${newest}`);
   };
 
-  const chatIsVisible = () => standing() && panelVisible && !document.hidden && shownPanelMode() === "chat";
+  const chatIsVisible = () => standing() && hostShown() && panelVisible && !document.hidden && shownPanelMode() === "chat";
   const unregisterSyncThread = registerSyncThread(
     () => ({ ...controllerInFocus().identity, deviceId: context.deviceId }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
@@ -4495,13 +4534,13 @@ function mountRailOnContext(host, context, swap) {
 
   const replaceLinkedRailSelection = place => {
     if (!standing() || !grantsRouteIsCurrent()) return;
-    const route = App.route;
+    const route = placeRoute();
     if (!hasChatPlace(route) && !isProjectSettings(route)) return;
     grantsAgentId = null;
     wantedAgentId = null;
     chatSecretGrants.close();
     context.agentView = place.agentView;
-    replaceChatSelection(place);
+    replacePlace(place);
   };
 
   function chatPlaceForSelection(kind, agentId) {
@@ -4536,7 +4575,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const reopenPanel = () => {
-    if (App.route.agentView === "closed" && App.route.agent === selectedId && grantsRouteIsCurrent()) setChatAgentView(selectedId);
+    if (placeRoute().agentView === "closed" && placeRoute().agent === selectedId && grantsRouteIsCurrent()) setPlaceView(selectedId);
     if (selectedKind === "agent" && lazyViewReadsEnabled(context.deviceId)) conversationOpening += 1;
     showPanel();
   };
@@ -4854,7 +4893,7 @@ function mountRailOnContext(host, context, swap) {
     pageView.chooseKind(selectedKind);
     fromWorkspace = context.fromWorkspace;
     composerViewingContext.retarget(fromWorkspace);
-    panelVisible = next.agentView !== "closed";
+    panelVisible = hosted || next.agentView !== "closed";
     unwatchAlongsideRow?.();
     unwatchAlongsideRow = null;
     watchedAlongsideId = undefined;
@@ -4900,6 +4939,17 @@ function mountRailOnContext(host, context, swap) {
      *  way on a phone. The preference itself is left exactly as it was. */
     collapse() {
       closePanel();
+    },
+    /** The host showed or hid the conversation, or the page behind it moved:
+     *  the reader comes and goes with it, and a conversation coming back into
+     *  view is painted with whatever arrived while it was out of it. */
+    hostChanged() {
+      if (!standing()) return;
+      syncHostedHead();
+      const shown = hostShown();
+      if (shown === hostWasShown) return;
+      hostWasShown = shown;
+      paint();
     },
     dispose() {
       disposed = true;

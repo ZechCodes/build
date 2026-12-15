@@ -155,8 +155,9 @@ sha='<approved-full-commit-sha>'
 git cat-file -e "$sha^{commit}" && echo target present
 uv --version && git --version && cargo --version && rustc --version  # the worker's PATH
 systemd-run --version | head -n 1         # systemd 254 or newer
-systemctl --user list-units --type=service --no-legend --plain --full |
-  grep -F 'buildctl.worker --env dev bridge'   # must print nothing: no worker running
+units=$(systemctl --user list-units --type=service --no-legend --plain --full) &&
+  ! printf '%s\n' "$units" | grep -F 'buildctl.worker --env dev bridge' &&
+  echo no worker running
 scripts/buildctl --env dev bridge status
 ```
 
@@ -181,28 +182,50 @@ transport evidence. `another buildctl bridge operation is running` means a
 worker still holds the locks: watch it, do not retry.
 
 **If the caller was lost** (no `exit=` line, a signal exit of 130, 137 or 143,
-or the terminal died), do not launch again. Wait until no worker is listed,
-then read its exit from the user journal (set `started` from the log if the
-shell is new):
+or the terminal died), the worker's exit is unknown. Do not launch anything
+again until the checks below settle the outcome; while a worker holds the locks
+a second deploy or rollback is refused anyway. Set `started` from the log if the
+shell is new, then wait and look for the worker:
 
 ```bash
-while systemctl --user list-units --type=service --no-legend --plain --full |
-    grep -F 'buildctl.worker --env dev bridge'; do sleep 30; done
-unit=$(journalctl --user --since "$started" -g 'buildctl\.worker --env dev bridge' \
-  -o cat --output-fields=USER_UNIT | sort -u)
-journalctl --user -u "$unit" -o cat
+until units=$(systemctl --user list-units --type=service --no-legend --plain --full) &&
+    ! printf '%s\n' "$units" | grep -F 'buildctl.worker --env dev bridge'; do
+  sleep 30   # a worker is listed, or the user manager could not be read
+done
+found=$(journalctl --user --since "$started" -g 'buildctl\.worker --env dev bridge' \
+  -o cat --output-fields=USER_UNIT) || found=
+unit=$(printf '%s\n' "$found" | sed '/^$/d' | sort -u)
+if [ -z "$unit" ] || [ "$(printf '%s\n' "$unit" | wc -l)" -ne 1 ]; then
+  echo "stop: expected one worker unit since $started, found: ${unit:-none}"
+elif journalctl --user -u "$unit" -o cat |
+    grep -E "Failed with result|status=[1-9][0-9]*/"; then
+  echo "worker failed"
+elif journalctl --user -u "$unit" -o cat | grep -F 'Deactivated successfully'; then
+  echo "worker exited 0"
+else
+  echo "exit unknown: rely on the completion checks"
+fi
 ```
 
-A `Main process exited … status=N` line means the worker failed; with only its
-start lines, it exited 0. `activation_pending` alone does not show completion:
-it stays `false` while the worker builds, before anything is installed.
+The loop ends only once the user manager answers with no worker listed; an
+error from `systemctl` keeps it waiting, because liveness is then unknown.
+`stop` means the journal could not be read, or found no unit or several. Run
+`journalctl --user -u <unit> -o short-iso` for each listed unit, match its start
+time and command line (`bridge deploy <sha>` or `bridge rollback`) to this
+attempt, and assign no exit until one matches. Only an explicit line counts as
+the exit. The user manager logs a clean exit at debug level, so `Deactivated
+successfully` is usually absent and start lines alone mean unknown, as does a
+cut-off or rotated journal. Whatever the journal says, the completion checks
+below decide whether the deployment happened. `activation_pending` alone does
+not: it stays `false` while the worker builds, before anything is installed.
 
 **Verify actual completion**, after either path:
 
-1. No `buildctl.worker` unit is listed.
+1. `systemctl --user list-units` succeeds and lists no `buildctl.worker` unit.
 2. `bridge status` shows `state: active`, `activation_pending: false`, `current`
    equal to the target and `running.managed: true` with `running.commit` equal
-   to the target.
+   to the target. `managed` means the live executable's sha256 matches that
+   staged build.
 3. `bridge logs` shows fresh startup evidence for the new process: `bridge
    transport: <running.pid> <invocation> hosted-ready` (or `personal-ready`), or
    a new `relay: authenticated` on the WebRTC path.

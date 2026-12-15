@@ -2,10 +2,18 @@
 //! This bounds wire allowances; parsed values, normalization and domain decoded
 //! copies consume additional memory. Large-work permits survive cancellation in
 //! the shared execution reply target until actual work has settled.
+//!
+//! A large call is one whose body may pass `DEFAULT_BODY_BYTES`. One runs per
+//! opening, two per bridge, and together they stay inside `BULK_BUFFER_BYTES`.
+//! A large call that finds those taken waits its turn, in arrival order, for
+//! at most `LARGE_CALL_WAIT`. It waits before its body is read, so it holds a
+//! socket and no buffer. The byte pools never wait: they refuse at once.
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 
 // Full pre-execution reservations trade a higher worst-case wire allowance
 // for never dropping a reply after execution (especially a mutation). A family
@@ -42,9 +50,60 @@ const _: () = assert!(STREAM_BUFFER_BYTES / super::sse::MAX_QUEUED_BYTES >= 4 * 
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
 pub const BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SOCKET_TEARDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a large call waits for its turn before it is refused.
+pub const LARGE_CALL_WAIT: Duration = Duration::from_secs(5);
+/// Large calls that may wait at once: on one opening, and on the bridge. The
+/// next one is refused without waiting, so waiting calls hold at most an
+/// eighth of the sockets.
+pub const MAX_OPENING_LARGE_CALL_WAITERS: usize = 4;
+pub const MAX_LARGE_CALL_WAITERS: usize = 16;
+const _: () = assert!(MAX_LARGE_CALL_WAITERS * 8 <= MAX_SOCKETS);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuotaExceeded;
+
+/// What an admission ran out of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    OpeningLargeCall,
+    BridgeLargeCalls,
+    BulkBytes,
+    OpeningWaiters,
+    BridgeWaiters,
+    OpeningBytes,
+    FamilyBytes,
+    TotalBytes,
+}
+
+impl Limit {
+    /// The name the log gives it. A client knows an opening as a session.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OpeningLargeCall => "session_large_call",
+            Self::BridgeLargeCalls => "bridge_large_calls",
+            Self::BulkBytes => "bulk_bytes",
+            Self::OpeningWaiters => "session_waiters",
+            Self::BridgeWaiters => "bridge_waiters",
+            Self::OpeningBytes => "session_bytes",
+            Self::FamilyBytes => "family_bytes",
+            Self::TotalBytes => "total_bytes",
+        }
+    }
+}
+
+/// An admission refused at `limit`, after waiting `waited` for a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused {
+    pub limit: Limit,
+    pub waited: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAdmitted {
+    Refused(Refused),
+    /// The caller stopped wanting the call while it waited. It took no turn.
+    CallerGone,
+}
 
 /// Physical terminal sockets per listener. A retiring binding continues to
 /// count until its socket is dropped.
@@ -108,10 +167,13 @@ pub struct BufferBudget {
     family_rpc_bytes: Arc<Mutex<HashMap<String, usize>>>,
     family_streams: Arc<Mutex<HashMap<String, usize>>>,
     large_calls: Arc<Semaphore>,
+    large_call_waiters: Arc<Semaphore>,
+    large_call_wait: Duration,
 }
 
 pub struct OpeningBudget {
     large_calls: Arc<Semaphore>,
+    large_call_waiters: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
 }
 
@@ -158,6 +220,8 @@ impl Default for BufferBudget {
             family_streams: Arc::default(),
             family_rpc_bytes: Arc::default(),
             large_calls: Arc::new(Semaphore::new(2)),
+            large_call_waiters: Arc::new(Semaphore::new(MAX_LARGE_CALL_WAITERS)),
+            large_call_wait: LARGE_CALL_WAIT,
         }
     }
 }
@@ -166,6 +230,7 @@ impl Default for OpeningBudget {
     fn default() -> Self {
         Self {
             large_calls: Arc::new(Semaphore::new(1)),
+            large_call_waiters: Arc::new(Semaphore::new(MAX_OPENING_LARGE_CALL_WAITERS)),
             bytes: Arc::new(Semaphore::new(OPENING_BUFFER_BYTES)),
         }
     }
@@ -177,36 +242,115 @@ impl BufferBudget {
         input: usize,
         output: usize,
         opening: &OpeningBudget,
-    ) -> Result<BufferReservation, QuotaExceeded> {
+    ) -> Result<BufferReservation, Limit> {
         self.reserve_for_family(input, output, opening, "")
     }
 
+    /// Reserves the call's buffers now, or says which limit is in the way.
     pub fn reserve_for_family(
         &self,
         input: usize,
         output: usize,
         opening: &OpeningBudget,
         family: &str,
-    ) -> Result<BufferReservation, QuotaExceeded> {
-        let total = input
-            .checked_add(output)
-            .filter(|value| *value <= TOTAL_BUFFER_BYTES)
-            .ok_or(QuotaExceeded)?;
+    ) -> Result<BufferReservation, Limit> {
+        let total = wire_allowance(input, output)?;
+        let turn = self.turn_now(input, total, opening)?;
+        self.reserve_bytes(total, opening, family, turn)
+    }
+
+    /// As `reserve_for_family`, except that a large call waits for its turn.
+    /// `gone` resolves when the caller no longer wants the call: a call that
+    /// is waiting then leaves the line, and never takes a turn.
+    pub async fn admit(
+        &self,
+        input: usize,
+        output: usize,
+        opening: &OpeningBudget,
+        family: &str,
+        gone: impl Future<Output = ()>,
+    ) -> Result<BufferReservation, NotAdmitted> {
+        let asked = Instant::now();
+        let refused = |limit| {
+            NotAdmitted::Refused(Refused {
+                limit,
+                waited: asked.elapsed(),
+            })
+        };
+        let total = wire_allowance(input, output).map_err(refused)?;
+        let turn = match self.turn_now(input, total, opening) {
+            // A call the bulk pool could never hold would only be in the way.
+            Err(_) if total <= BULK_BUFFER_BYTES => {
+                let in_line = self.turn_in_line(asked + self.large_call_wait, total, opening);
+                unless(gone, in_line).await.ok_or(NotAdmitted::CallerGone)?
+            }
+            now => now,
+        };
+        self.reserve_bytes(total, opening, family, turn.map_err(refused)?)
+            .map_err(refused)
+    }
+
+    /// A large call's turn, when it is free now. A small call needs none.
+    fn turn_now(
+        &self,
+        input: usize,
+        total: usize,
+        opening: &OpeningBudget,
+    ) -> Result<Vec<OwnedSemaphorePermit>, Limit> {
+        if input <= DEFAULT_BODY_BYTES {
+            return Ok(Vec::new());
+        }
+        Ok(vec![
+            acquire(&opening.large_calls, 1).map_err(|_| Limit::OpeningLargeCall)?,
+            acquire(&self.large_calls, 1).map_err(|_| Limit::BridgeLargeCalls)?,
+            acquire(&self.bulk_bytes, total).map_err(|_| Limit::BulkBytes)?,
+        ])
+    }
+
+    /// The same turn, waited for until `deadline`. Each semaphore hands out
+    /// its permits in the order they were asked for, and never to a newcomer
+    /// while a call waits, so turns come in arrival order. Dropping this
+    /// future gives back its place and whatever part of the turn it had.
+    async fn turn_in_line(
+        &self,
+        deadline: Instant,
+        total: usize,
+        opening: &OpeningBudget,
+    ) -> Result<Vec<OwnedSemaphorePermit>, Limit> {
+        let _place = self.place_in_line(opening)?;
+        let on_opening = queue_by(deadline, &opening.large_calls, 1).await;
+        let on_opening = on_opening.ok_or(Limit::OpeningLargeCall)?;
+        let on_bridge = queue_by(deadline, &self.large_calls, 1).await;
+        let on_bridge = on_bridge.ok_or(Limit::BridgeLargeCalls)?;
+        let bulk = queue_by(deadline, &self.bulk_bytes, total).await;
+        Ok(vec![on_opening, on_bridge, bulk.ok_or(Limit::BulkBytes)?])
+    }
+
+    /// Refuses the call that would make too many wait.
+    fn place_in_line(&self, opening: &OpeningBudget) -> Result<[OwnedSemaphorePermit; 2], Limit> {
+        Ok([
+            acquire(&opening.large_call_waiters, 1).map_err(|_| Limit::OpeningWaiters)?,
+            acquire(&self.large_call_waiters, 1).map_err(|_| Limit::BridgeWaiters)?,
+        ])
+    }
+
+    /// The byte pools, on top of the turn a large call already holds. Full
+    /// input and output are reserved, so a reply never waits for room while
+    /// its request is retained. Bulk cannot consume the small-RPC headroom.
+    fn reserve_bytes(
+        &self,
+        total: usize,
+        opening: &OpeningBudget,
+        family: &str,
+        mut permits: Vec<OwnedSemaphorePermit>,
+    ) -> Result<BufferReservation, Limit> {
         let mut families = self.family_rpc_bytes.lock().unwrap();
         let used = families.get(family).copied().unwrap_or(0);
         if total > FAMILY_BUFFER_BYTES.saturating_sub(used) {
-            return Err(QuotaExceeded);
+            return Err(Limit::FamilyBytes);
         }
-        let mut permits = Vec::with_capacity(5);
-        permits.push(acquire(&opening.bytes, total)?);
-        if input > DEFAULT_BODY_BYTES {
-            permits.push(acquire(&self.large_calls, 1)?);
-            permits.push(acquire(&opening.large_calls, 1)?);
-            permits.push(acquire(&self.bulk_bytes, total)?);
-        }
-        // Full input+output reservation means no wait for output capacity while
-        // retaining input. Bulk cannot consume the small-RPC headroom.
-        permits.push(acquire(&self.bytes, total)?);
+        permits.push(acquire(&opening.bytes, total).map_err(|_| Limit::OpeningBytes)?);
+        permits.push(acquire(&self.bytes, total).map_err(|_| Limit::TotalBytes)?);
         families.insert(family.to_owned(), used + total);
         Ok(BufferReservation {
             _permits: permits,
@@ -249,6 +393,46 @@ impl BufferBudget {
     pub fn streams_available(&self) -> usize {
         self.stream_bytes.available_permits()
     }
+
+    #[cfg(test)]
+    pub(super) fn waiting(large_call_wait: Duration) -> Self {
+        Self {
+            large_call_wait,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn large_calls_waiting(&self) -> usize {
+        MAX_LARGE_CALL_WAITERS - self.large_call_waiters.available_permits()
+    }
+}
+
+fn wire_allowance(input: usize, output: usize) -> Result<usize, Limit> {
+    input
+        .checked_add(output)
+        .filter(|total| *total <= TOTAL_BUFFER_BYTES)
+        .ok_or(Limit::TotalBytes)
+}
+
+/// `waiting`'s output, or `None` once `gone` resolves. `gone` wins a tie.
+async fn unless<T>(gone: impl Future<Output = ()>, waiting: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        () = gone => None,
+        output = waiting => Some(output),
+    }
+}
+
+/// Waits in the semaphore's own line until `deadline`.
+async fn queue_by(
+    deadline: Instant,
+    semaphore: &Arc<Semaphore>,
+    count: usize,
+) -> Option<OwnedSemaphorePermit> {
+    let count = u32::try_from(count).ok()?;
+    let queued = semaphore.clone().acquire_many_owned(count);
+    tokio::time::timeout_at(deadline, queued).await.ok()?.ok()
 }
 
 fn acquire(
@@ -265,6 +449,8 @@ fn acquire(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod large_calls;
 
     #[test]
     fn sixteen_default_calls_keep_full_replies_and_leave_room_for_another_family() {

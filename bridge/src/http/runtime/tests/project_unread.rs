@@ -5,7 +5,7 @@ use axum::http::header::{ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIG
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 
-const APP_ORIGIN: &str = "https://app.example";
+pub(super) const APP_ORIGIN: &str = "https://app.example";
 const REQUEST_HEADERS: &str =
     "authorization,content-type,x-build-priority,x-build-request-id,x-build-session,x-build-subscription";
 
@@ -160,7 +160,7 @@ pub(super) fn project_with_unread(root: &std::path::Path) -> (AppState, String, 
     (app, owner, agent)
 }
 
-async fn serve_fixture(
+pub(super) async fn serve_fixture(
     root: &std::path::Path,
     runtime: HttpRuntime,
 ) -> (
@@ -197,7 +197,7 @@ async fn serve_fixture(
     (client, base, stop, server)
 }
 
-async fn open_fixture(client: &reqwest::Client, base: &str) -> String {
+pub(super) async fn open_fixture(client: &reqwest::Client, base: &str) -> String {
     let response = client
         .post(format!("{base}/v1/sessions"))
         .header("origin", APP_ORIGIN)

@@ -16,6 +16,7 @@ mod activity;
 mod anchor_commits;
 mod mcp_lists;
 mod mcp_reads;
+mod reconnect;
 
 const WORKTREES: usize = 190;
 const CONVERSATIONS: usize = 200;
@@ -66,20 +67,21 @@ impl Busy {
     }
 
     fn with_history_items(history_items: usize) -> Self {
-        Self::with_seeded_tasks("", history_items, |_, _, _| ()).0
+        Self::with_seeded_tasks(AGENTS, "", history_items, |_, _, _| ()).0
     }
 
     fn with_task_body(body: &str) -> Self {
-        Self::with_seeded_tasks(body, HISTORY_ITEMS, |_, _, _| ()).0
+        Self::with_seeded_tasks(AGENTS, body, HISTORY_ITEMS, |_, _, _| ()).0
     }
 
     fn with_seed<T>(
         seed_reads: impl FnOnce(&mut AppState, &[(String, String)], &[String]) -> T,
     ) -> (Self, T) {
-        Self::with_seeded_tasks("", HISTORY_ITEMS, seed_reads)
+        Self::with_seeded_tasks(AGENTS, "", HISTORY_ITEMS, seed_reads)
     }
 
     fn with_seeded_tasks<T>(
+        agents: usize,
         body: &str,
         history_items: usize,
         seed_reads: impl FnOnce(&mut AppState, &[(String, String)], &[String]) -> T,
@@ -194,7 +196,7 @@ impl Busy {
         let conversation_count = app.runs.len();
         // These sessions accept turns without spawning provider processes.
         let mut logs = Vec::new();
-        for (owner, agent) in owners.iter().take(AGENTS) {
+        for (owner, agent) in owners.iter().take(agents) {
             let path = app.runs[owner].worktree.path.clone();
             let key = TabKey::agent(&AppState::canonical_root(&path), agent);
             let log = SessionLog::default();
@@ -261,7 +263,7 @@ impl Busy {
             let app = state.lock().unwrap();
             owners
                 .iter()
-                .take(AGENTS)
+                .take(agents)
                 .map(|(owner, agent)| {
                     let key = TabKey::agent(
                         &AppState::canonical_root(&app.runs[owner].worktree.path),

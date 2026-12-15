@@ -29,7 +29,7 @@ pub(in crate::app) struct SnapshotObservations {
     pub(in crate::app) observation_reservations: crate::observation_changes::ChangeKeys,
     pending_owners: crate::observation_changes::ChangeKeys,
     deferred_attention_notices: crate::observation_changes::ChangeKeys,
-    ownership: Mutex<Option<Arc<ProjectionOwnership>>>,
+    ownership: ownership::RenderScopes,
     paths: BTreeMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,

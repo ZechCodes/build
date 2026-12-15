@@ -196,7 +196,7 @@ impl GlobalProjection {
                 delta,
                 previous,
                 "workspace.list",
-                project,
+                &project,
                 SharedJson::object([("workspaces".into(), SharedJson::array(rows))]),
             );
         }

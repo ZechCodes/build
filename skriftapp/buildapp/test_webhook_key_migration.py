@@ -82,7 +82,7 @@ def check_downgrade_refused(db):
 
 def drop_the_key_tables_by_hand(db):
     for table in reversed(TABLES):
-        db.execute(sa.text(f"DROP TABLE {table}"))
+        sa.Table(table, sa.MetaData()).drop(db)
 
 
 @pytest.mark.asyncio

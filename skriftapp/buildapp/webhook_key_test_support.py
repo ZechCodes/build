@@ -94,6 +94,30 @@ class CommitsAfterRival:
         return session
 
 
+class RivalCommitsAfterFirstRead:
+    """Sessions for a replica whose rival's whole first use commits just after this
+    replica's first read of the store returns, before it sends anything else."""
+
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], rival):
+        self._sessions, self._rival = sessions, rival
+
+    def __call__(self) -> AsyncSession:
+        session = self._sessions()
+        for read in ("get", "execute"):  # ``scalars`` goes through ``execute``
+            setattr(session, read, self._then_rival(getattr(session, read)))
+        return session
+
+    def _then_rival(self, read):
+        async def read_then_rival(*args, **options):
+            result = await read(*args, **options)
+            rival, self._rival = self._rival, None
+            if rival is not None:
+                await rival()
+            return result
+
+        return read_then_rival
+
+
 def use_app_secret(monkeypatch, directory, secret: bytes = APP_SECRET) -> None:
     """Give this process the app secret the way a deployment does: ``SECRET_KEY`` in
     the environment, read by Skrift's settings. ``directory`` holds no app YAML, so

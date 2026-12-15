@@ -19,6 +19,7 @@ from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
     THIRD_APP_SECRET,
+    RivalCommitsAfterFirstRead,
     markers,
     replica,
     versions,
@@ -78,6 +79,14 @@ async def test_replicas_starting_together_end_with_the_one_committed_key_on_post
     [key] = await all_keys(CommitTogether(sessions))
     assert len(await markers(sessions)) == 1 and await versions(sessions) == [1]
     assert await replica(sessions).key() == key
+
+
+async def test_a_rival_committing_between_a_replicas_reads_is_not_a_missing_marker_on_postgres(sessions):
+    # READ COMMITTED gives each statement its own snapshot, so the store is read in one.
+    winner = replica(sessions)
+    loser = replica(RivalCommitsAfterFirstRead(sessions, winner.key))
+    assert await loser.key() == await winner.key()
+    assert len(await markers(sessions)) == 1 and await versions(sessions) == [1]
 
 
 async def test_replicas_adding_the_second_wrap_together_end_with_one_on_postgres(sessions):

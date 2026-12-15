@@ -27,6 +27,7 @@ from buildapp.webhook_key_test_support import (
     OTHER_APP_SECRET,
     THIRD_APP_SECRET,
     CommitsAfterRival,
+    RivalCommitsAfterFirstRead,
     as_deployed,
     markers,
     mount_key_file,
@@ -84,6 +85,14 @@ async def test_two_replicas_starting_together_end_with_the_one_committed_key(ses
     loser = replica(CommitsAfterRival(sessions, winner.key))
     lost = await loser.key()
     assert lost == await winner.key() == await replica(sessions).key()
+    assert len(await markers(sessions)) == 1 and len(await wraps(sessions)) == 1
+
+
+async def test_a_rival_committing_between_a_replicas_reads_is_not_a_missing_marker(sessions):
+    # The store is read in one statement: a marker and its wrap are seen together or not at all.
+    winner = replica(sessions)
+    loser = replica(RivalCommitsAfterFirstRead(sessions, winner.key))
+    assert await loser.key() == await winner.key()
     assert len(await markers(sessions)) == 1 and len(await wraps(sessions)) == 1
 
 

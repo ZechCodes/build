@@ -2,7 +2,6 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -95,4 +94,29 @@ def test_missing_launcher_fails_before_mutating_bridge(tmp_path, isolated):
     assert result.returncode == 1
     assert "systemd-run" in result.stderr
     assert not (state / "buildctl-candidate").exists()
+    assert not (state / "stopped").exists()
+
+
+def test_surviving_caller_gets_verification_result(tmp_path, isolated):
+    _, env = isolated
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(result.stdout.splitlines()) == 1
+    assert json.loads(result.stdout) == {
+        "current": TARGET, "previous": CURRENT, "environment": "dev", "relay": "authenticated",
+    }
+
+
+def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
+    state, env = isolated
+    (tmp_path / "install-service").write_text("echo private-error >&2\nexit 1\n")
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "bridge pair" in result.stderr
+    assert "private-error" not in result.stderr
     assert not (state / "stopped").exists()

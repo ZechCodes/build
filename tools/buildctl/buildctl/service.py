@@ -3,13 +3,14 @@
 from dataclasses import dataclass
 from pathlib import Path
 import hashlib
+import json
 import os
 import re
 import sys
 from tempfile import NamedTemporaryFile
 from typing import Protocol
 
-from .runtime import BuildctlError
+from .runtime import BuildctlError, redact
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class Process:
 
 
 class ServiceManager(Protocol):
+    def run_deployment(self, command: str, ref: str | None) -> dict: ...
     def state(self) -> str: ...
     def process(self) -> Process | None: ...
     def invocation(self) -> str | None: ...
@@ -35,6 +37,32 @@ class Systemd:
         self.env = env
         self.runner = runner
         self.proc_root = proc_root
+
+    def run_deployment(self, command, ref):
+        # A service belongs to the user manager, outside the bridge's agent
+        # scopes. The waiter can die at stop without taking the worker with it.
+        self.env.require_mutation()
+        args = [
+            "systemd-run", "--user", "--wait", "--collect", "--quiet",
+            "--service-type=exec", "--expand-environment=no", "--pipe",
+            "--setenv=PATH", f"--setenv=HOME={self.env.home}",
+            "--", sys.executable, "-I", "-m", "buildctl.worker",
+            "--env", self.env.name, "bridge", command,
+        ]
+        if ref is not None:
+            args.extend(["--", ref])
+        result = self.runner.run_service(args)
+        if result.stderr.startswith("buildctl: "):
+            print(redact(result.stderr), end="", file=sys.stderr)
+        if result.returncode:
+            raise BuildctlError(
+                f"systemd-run bridge {command} failed (exit {result.returncode}); "
+                "check the systemd user manager and bridge status/logs"
+            )
+        try:
+            return json.loads(result.stdout)
+        except ValueError as error:
+            raise BuildctlError("missing deployment result; check bridge status") from error
 
     def command(self, *args, check=True):
         return self.runner.run(

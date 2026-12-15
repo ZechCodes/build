@@ -23,8 +23,8 @@ const toolbarGeometry = (page) => page.evaluate(() => {
 
 // Observe the real CSS/grid/rail animation, rather than comparing only the
 // resulting markup. The toolbar must retain its nodes and focus on every frame.
-async function samplePinTransition(page, collapsed, { reverseAfter = null } = {}) {
-  return page.evaluate(async ({ collapsed, reverseAfter }) => {
+async function samplePinTransition(page, collapsed, { reverseToward = null } = {}) {
+  return page.evaluate(async ({ collapsed, reverseToward }) => {
     const toolbar = document.querySelector(".toolbar");
     const nodes = [toolbar, ...toolbar.querySelectorAll("*")];
     const visibleNodes = nodes.filter((node) => getComputedStyle(node).display !== "none");
@@ -79,21 +79,33 @@ async function samplePinTransition(page, collapsed, { reverseAfter = null } = {}
     };
     sample();
     await window.__layoutModules.inbox.setInboxCollapsed(collapsed, { animate: true, persist: false, reveal: false });
-    if (reverseAfter !== null) setTimeout(() => {
+    let pending = reverseToward !== null;
+    const reverse = () => {
+      pending = false;
       void window.__layoutModules.inbox.setInboxCollapsed(!collapsed, { animate: true, persist: false, reveal: false });
-    }, reverseAfter);
+    };
+    // A timer can undo the pin before Chromium delivers a single frame.
+    // Reduced motion has no intermediate position, so keep its timed reversal.
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (pending && reduced) setTimeout(reverse, 80);
     const started = performance.now();
     await new Promise((resolve) => {
       const tick = () => {
         sample();
-        if (performance.now() - started >= 450) resolve();
+        const elapsed = performance.now() - started;
+        if (pending && !reduced && elapsed < 450) {
+          const start = frames[0].insets[0];
+          const progress = (frames.at(-1).insets[0] - start) / (reverseToward - start);
+          if (progress >= 0.5 && progress < 1) reverse();
+        }
+        if (elapsed >= 450) resolve();
         else requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     });
     observer.disconnect();
     return { frames, childChanges };
-  }, { collapsed, reverseAfter });
+  }, { collapsed, reverseToward });
 }
 
 function expectStableTransition({ frames, childChanges }, { animated = true } = {}) {
@@ -214,9 +226,11 @@ for (const motion of ["no-preference", "reduce"]) {
         window.__keptSwitcher = document.querySelector(".tb-switch");
       });
       await settle(page);
-      expectStableTransition(await samplePinTransition(page, false), { animated: motion !== "reduce" });
+      const pin = await samplePinTransition(page, false);
+      expectStableTransition(pin, { animated: motion !== "reduce" });
       expectStableTransition(await samplePinTransition(page, true), { animated: motion !== "reduce" });
-      expectStableTransition(await samplePinTransition(page, false, { reverseAfter: 80 }), { animated: motion !== "reduce" });
+      const reverseToward = pin.frames.at(-1).insets[0];
+      expectStableTransition(await samplePinTransition(page, false, { reverseToward }), { animated: motion !== "reduce" });
       expect(await page.evaluate(() => document.body.classList.contains("inbox-collapsed"))).toBe(true);
       await page.evaluate(() => window.__layoutModules.inbox.setInboxCollapsed(false, { animate: true, persist: false, reveal: false }));
       await page.waitForTimeout(60);

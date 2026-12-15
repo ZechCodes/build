@@ -78,7 +78,7 @@ impl AppState {
     }
 
     fn missing_checkout(
-        &self,
+        &mut self,
         id: &str,
         ownership: &ProjectionOwnership,
     ) -> Option<StagePublicationQuery> {
@@ -90,10 +90,10 @@ impl AppState {
             // Repair is a lifecycle write. It must still own the live project
             // when it creates the directory, unlike the read-only probe.
             if !self.run_recovery_reserved(id) {
-                if let Err(error) =
-                    crate::app::projects::recut_project_scratch(&active.worktree.path)
-                {
-                    eprintln!("{id}: {error}");
+                let path = active.worktree.path.clone();
+                match crate::app::projects::recut_project_scratch(&path) {
+                    Ok(()) => self.record_repaired_scratch(id, path),
+                    Err(error) => eprintln!("{id}: {error}"),
                 }
             }
             return None;

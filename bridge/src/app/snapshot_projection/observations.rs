@@ -220,6 +220,19 @@ impl AppState {
         self.mark_observation_owner_changed(owner);
         self.store_snapshot_branch(owner, branch, self.read_view.next_version());
     }
+
+    /// Successful repair supersedes the missing-path probe from this tick and
+    /// any older pass. The write already proved existence, so no new probe is needed.
+    pub(in crate::app) fn record_repaired_scratch(&mut self, owner: &str, path: PathBuf) {
+        self.snapshot_observations
+            .physical_versions
+            .paths
+            .insert(path.clone(), self.read_view.next_version());
+        self.snapshot_observations.existing_paths.insert(path);
+        self.mark_observation_owner_changed(owner);
+        self.mark_snapshot_owner_pending(owner);
+    }
+
     pub(in crate::app) fn snapshot_path_exists(&self, path: &Path) -> bool {
         if self.snapshot_observations.ready {
             self.snapshot_observations.existing_paths.contains(path)

@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::projects::Project;
 use crate::app::tracker::PreparedWatchedTask;
-use crate::store::{ReadPool, StoreError};
+use crate::store::{ReadPool, StoreError, TrackerTaskObservation};
 
 pub(super) struct ProjectTaskRows {
     registration: ProjectRegistration,
@@ -87,12 +87,14 @@ pub(in crate::app) struct ProjectTaskRefresh {
     projects: Vec<ProjectTaskScope>,
 }
 
-pub(in crate::app) struct LoadedProjectTaskRefresh(Vec<LoadedProjectTasks>);
+pub(super) struct ProjectTaskObservations(Vec<LoadedProjectTasks<TrackerTaskObservation>>);
 
-struct LoadedProjectTasks {
+pub(in crate::app) struct LoadedProjectTaskRefresh(Vec<LoadedProjectTasks<PreparedWatchedTask>>);
+
+struct LoadedProjectTasks<T> {
     scope: ProjectTaskScope,
     counts: (u64, u64),
-    watched: Vec<PreparedWatchedTask>,
+    watched: Vec<T>,
 }
 
 impl ProjectTaskRefresh {
@@ -102,14 +104,19 @@ impl ProjectTaskRefresh {
         self
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn load(self) -> LoadedProjectTaskRefresh {
+        self.read().prepare()
+    }
+
+    pub(super) fn read(self) -> ProjectTaskObservations {
         // If request readers have borrowed the whole pool, keep the accepted
         // rows and try again on the next tick.
         let Some(mut connection) = self.pool.and_then(|pool| pool.try_acquire()) else {
-            return LoadedProjectTaskRefresh(Vec::new());
+            return ProjectTaskObservations(Vec::new());
         };
         let mut loaded = Vec::new();
-        for mut scope in self.projects {
+        for scope in self.projects {
             let result = connection
                 .read(|transaction| {
                     let key = &scope.registration.key;
@@ -119,35 +126,55 @@ impl ProjectTaskRefresh {
                 })
                 .and_then(std::convert::identity);
             match result {
-                Ok((counts, watched)) => {
-                    let prior = std::mem::take(&mut scope.prior);
-                    let prior = prior
-                        .iter()
-                        .filter_map(|row| Some((row["task_id"].as_str()?, row)))
-                        .collect::<HashMap<_, _>>();
-                    let watched = watched
-                        .iter()
-                        .filter_map(|observation| {
-                            PreparedWatchedTask::render(
-                                &scope.id,
-                                observation,
-                                prior.get(observation.task.id.as_str()).copied(),
-                            )
-                        })
-                        .collect();
-                    loaded.push(LoadedProjectTasks {
-                        scope,
-                        counts,
-                        watched,
-                    });
-                }
+                Ok((counts, watched)) => loaded.push(LoadedProjectTasks {
+                    scope,
+                    counts,
+                    watched,
+                }),
                 Err(error) => eprintln!(
                     "project task observation refresh {}: {error}. Retaining committed rows",
                     scope.id
                 ),
             }
         }
-        LoadedProjectTaskRefresh(loaded)
+        ProjectTaskObservations(loaded)
+    }
+}
+
+impl ProjectTaskObservations {
+    pub(super) fn prepare(self) -> LoadedProjectTaskRefresh {
+        LoadedProjectTaskRefresh(
+            self.0
+                .into_iter()
+                .map(LoadedProjectTasks::prepare)
+                .collect(),
+        )
+    }
+}
+
+impl LoadedProjectTasks<TrackerTaskObservation> {
+    fn prepare(mut self) -> LoadedProjectTasks<PreparedWatchedTask> {
+        let prior = std::mem::take(&mut self.scope.prior);
+        let prior = prior
+            .iter()
+            .filter_map(|row| Some((row["task_id"].as_str()?, row)))
+            .collect::<HashMap<_, _>>();
+        let watched = self
+            .watched
+            .iter()
+            .filter_map(|observation| {
+                PreparedWatchedTask::render(
+                    &self.scope.id,
+                    observation,
+                    prior.get(observation.task.id.as_str()).copied(),
+                )
+            })
+            .collect();
+        LoadedProjectTasks {
+            scope: self.scope,
+            counts: self.counts,
+            watched,
+        }
     }
 }
 

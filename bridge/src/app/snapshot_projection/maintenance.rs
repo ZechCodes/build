@@ -44,12 +44,18 @@ impl MaintenanceInputs {
     pub(in crate::app) fn load(self) -> MaintenanceResults {
         let workspaces = self.workspaces.load();
         let tasks = self.tasks.with_returning(&workspaces.returned);
+        let board = self.board.load();
+        let projects = self.projects.render();
+        // Return the task reader before loading workspace observations. These
+        // reads are independent, so keep rendering out of the interval.
+        let tasks = tasks.read();
+        let observations = self.observations.load();
         MaintenanceResults {
             workspaces,
-            board: self.board.load(),
-            projects: self.projects.render(),
-            tasks: tasks.load(),
-            observations: self.observations.load(),
+            board,
+            projects,
+            tasks: tasks.prepare(),
+            observations,
         }
     }
 }

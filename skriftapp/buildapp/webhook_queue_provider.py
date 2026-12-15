@@ -3,8 +3,14 @@
 The key is made on first use and kept wrapped in the app's database
 (``webhook_fingerprint_key``), so every replica and every restart builds the same
 queue with no deployment step. The key is read on every call: when it cannot be
-read no queue is returned, and the error names what is wrong, never a key or a
-secret. The queue itself is rebuilt only when the key changes.
+read no queue is returned. A running app's key never changes under it
+(``webhook_fingerprint_key`` refuses that), so its queue is built once.
+
+What is written about a queue that could not be built is ``said_of`` the failure:
+the reviewed text of a ``KeyUnavailable``, which names what is wrong and never a
+key, a secret or a stored value, and for any other failure its type alone. A
+database driver or a library may quote what it was handling, so that text goes to
+no log and no reply.
 """
 
 from __future__ import annotations
@@ -12,7 +18,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from advanced_alchemy.extensions.litestar import SQLAlchemyPlugin
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -28,8 +34,15 @@ logger = logging.getLogger(__name__)
 class KeyedQueue:
     """A queue with the key it was built on."""
 
-    key: bytes
+    key: bytes = field(repr=False)
     queue: WebhookQueue
+
+
+def said_of(failure: BaseException) -> str:
+    """All that may be logged about why no queue was built."""
+    if isinstance(failure, KeyUnavailable):
+        return str(failure)
+    return f"unexpected {type(failure).__name__} (its text is not logged)"
 
 
 def app_secrets() -> tuple[bytes, ...]:
@@ -77,14 +90,14 @@ async def open_existing_key(app) -> None:
     try:
         await key_store_for_app(app).existing_key()
     except KeyUnavailable as error:
-        logger.error("webhook fingerprint key unavailable at startup: %s", error)
+        logger.error("webhook fingerprint key unavailable at startup: %s", said_of(error))
     except Exception as error:  # noqa: BLE001 - e.g. a database not yet migrated; its text is not ours to repeat
-        logger.error("webhook fingerprint key not checked at startup (%s)", type(error).__name__)
+        logger.error("webhook fingerprint key not checked at startup: %s", said_of(error))
 
 
 async def webhook_queue_for_app(app) -> WebhookQueue:
-    """The app's queue, built on its key and rebuilt only if that key changes. Tests
-    may preset ``app.state.webhook_queue``, which is then used as it is."""
+    """The app's queue, built on its key; a queue is never kept for another key.
+    Tests may preset ``app.state.webhook_queue``, which is then used as it is."""
     preset = getattr(app.state, "webhook_queue", None)
     if preset is not None:
         return preset

@@ -15,7 +15,7 @@ from litestar import Controller, Request, Response, post
 from buildapp.webhook_crypto import MAX_BODY_BYTES
 from buildapp.webhook_intake import BodyTooLarge, InvalidCall, RateLimited, WebhookIntake
 from buildapp.webhook_queue import IdempotencyConflict, InvalidSeal, NotAccepting, QueueFull
-from buildapp.webhook_queue_provider import webhook_queue_for_app
+from buildapp.webhook_queue_provider import said_of, webhook_queue_for_app
 from buildapp.webhook_recipient_keys import NoRecipientKey
 
 INTAKE_PATH = "/api/webhooks/calls"
@@ -68,8 +68,8 @@ async def webhook_intake_for_app(app) -> WebhookIntake:
 async def _intake(request: Request) -> WebhookIntake:
     try:
         return await webhook_intake_for_app(request.app)
-    except ValueError as error:  # the message says what is wrong, never a key or secret
-        logger.error("webhook intake unavailable: %s", error)
+    except Exception as error:  # noqa: BLE001 - whatever failed, intake alone closes and its text stays unsaid
+        logger.error("webhook intake unavailable: %s", said_of(error))
         raise Refusal(503, "intake_unavailable") from None
 
 

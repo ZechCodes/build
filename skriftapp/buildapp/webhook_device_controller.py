@@ -39,7 +39,7 @@ from buildapp.webhook_queue import (
     RegistrationConflict,
     WebhookQueue,
 )
-from buildapp.webhook_queue_provider import app_session_maker, webhook_queue_for_app
+from buildapp.webhook_queue_provider import app_session_maker, said_of, webhook_queue_for_app
 from buildapp.webhook_queue_scope import DeviceActor
 from buildapp.webhook_recipient_keys import (
     InvalidKeyRegistration,
@@ -120,8 +120,8 @@ class Services:
     async def queue(self) -> WebhookQueue:
         try:
             return await webhook_queue_for_app(self._app)
-        except ValueError as error:  # says what is wrong, never a key or secret
-            logger.error("webhook management unavailable: %s", error)
+        except Exception as error:  # noqa: BLE001 - whatever failed, hook management closes and its text stays unsaid
+            logger.error("webhook management unavailable: %s", said_of(error))
             raise Refusal(503, "webhooks_unavailable") from None
 
     async def history(self) -> WebhookHistory:

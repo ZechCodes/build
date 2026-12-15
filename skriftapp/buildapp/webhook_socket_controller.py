@@ -29,7 +29,7 @@ from buildapp import bridge_http_auth as auth
 from buildapp.clock import utc_now
 from buildapp.email_message import provide_public_base_url
 from buildapp.webhook_queue import DeviceActor, WebhookQueue
-from buildapp.webhook_queue_provider import app_session_maker, open_existing_key, webhook_queue_for_app
+from buildapp.webhook_queue_provider import app_session_maker, open_existing_key, said_of, webhook_queue_for_app
 from buildapp.webhook_socket_session import ChannelClosed, DeliverySession
 from buildapp.webhook_socket_wakeups import listen_for_deliveries, registry
 from buildapp.webhook_sweep import run_sweeps, sweep_once
@@ -151,8 +151,8 @@ async def _queue(app, channel: SocketChannel) -> WebhookQueue | None:
     """The app's queue, or ``None`` after closing a socket it cannot serve yet."""
     try:
         return await webhook_queue_for_app(app)
-    except ValueError as error:  # says what is wrong, never a key or secret
-        logger.error("webhook socket unavailable: %s", error)
+    except Exception as error:  # noqa: BLE001 - whatever failed, the socket closes to try later and its text stays unsaid
+        logger.error("webhook socket unavailable: %s", said_of(error))
         await channel.close(CLOSE_TRY_AGAIN_LATER)
         return None
 

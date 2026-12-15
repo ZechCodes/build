@@ -255,9 +255,12 @@ async fn webrtc_reconnect_verbs_answer_while_the_app_is_held_and_dispatch_is_ful
 
     let requests = [
         json!({"id": "hello", "method": "session.hello", "params": {}}),
+        json!({"id": "present", "method": "user.present", "params": {}}),
+        json!({"id": "invalid", "method": "user.present", "params": {"unexpected":true}}),
         json!({"id": "sub", "method": "changes.subscribe", "params": all_state("s-held")}),
         json!({"id": "unsub", "method": "changes.unsubscribe", "params": {"subscription_id": "s-held"}}),
     ];
+    let expected = requests.len();
     for request in requests {
         let frame = client_request(&key, "reconnecting", "data", request);
         tokio::time::timeout(PROMPT, wire.accept(&intake, frame))
@@ -267,7 +270,7 @@ async fn webrtc_reconnect_verbs_answer_while_the_app_is_held_and_dispatch_is_ful
     }
     let mut answers = BTreeMap::new();
     let deadline = tokio::time::Instant::now() + PROMPT;
-    while answers.len() < 3 {
+    while answers.len() < expected {
         let encrypted = tokio::time::timeout_at(deadline, wire.outbound.recv())
             .await
             .unwrap_or_else(|_| panic!("reconnect verbs unanswered: {answers:?}"))
@@ -279,6 +282,14 @@ async fn webrtc_reconnect_verbs_answer_while_the_app_is_held_and_dispatch_is_ful
     }
     assert_eq!(answers["hello"]["ok"], true, "{answers:?}");
     assert_eq!(answers["hello"]["result"]["push_events"], true);
+    assert!(
+        answers["present"]["result"]["user_session"]["last_activity_ms"].is_i64(),
+        "{answers:?}"
+    );
+    assert_eq!(
+        answers["invalid"]["error_code"], "invalid_params",
+        "{answers:?}"
+    );
     assert_eq!(answers["sub"]["ok"], true, "{answers:?}");
     assert_eq!(answers["sub"]["result"]["subscription_id"], "s-held");
     assert_eq!(answers["unsub"]["result"], json!({"ok": true}));
@@ -394,4 +405,71 @@ async fn delayed_read_context_install_preserves_resumed_presence() {
         store.load_user_session().unwrap().unwrap().last_activity_ms,
         Some(arrival)
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn presence_persistence_cannot_block_greetings_or_hold_app_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_home, mut app, _) = tracker::tracked(temp.path());
+    app.user_session = Default::default();
+    let store = app.store.clone().unwrap();
+    let state = Arc::new(Mutex::new(app));
+    let service = ExecutionService::new(AppState::handler(state.clone()));
+    let client = HttpClient::open(&service);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (held, taken) = tokio::sync::oneshot::channel();
+    let writer = std::thread::spawn(move || {
+        let _lock = store.writer_for_test();
+        held.send(()).unwrap();
+        let _ = released.recv();
+    });
+    taken.await.unwrap();
+    let (mut call, mut reply) = client
+        .send("user.present", json!({}), PROMPT)
+        .await
+        .unwrap();
+    tokio::time::timeout(PROMPT, async {
+        loop {
+            if state
+                .try_lock()
+                .is_ok_and(|app| app.user_session().last_activity_ms.is_some())
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("presence must be visible before SQLite resumes");
+    let hello = client.answer("session.hello", json!({}), PROMPT).await;
+    assert_eq!(hello["ok"], true, "{hello}");
+    assert!(
+        reply.try_recv().is_err(),
+        "the reply must wait for the attempted save"
+    );
+    drop(release);
+    writer.join().unwrap();
+    tokio::time::timeout(PROMPT, call.reply())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.recv().await.unwrap().payload()["ok"], true);
+}
+
+#[tokio::test]
+async fn deletion_refuses_presence_without_waiting_on_the_app() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = reconnect_state(temp.path());
+    let service = ExecutionService::new(AppState::handler(state.clone()));
+    let client = HttpClient::open(&service);
+    {
+        let mut app = state.lock().unwrap();
+        app.project_deletion_in_progress = true;
+        app.publish_read_metadata_only();
+    }
+    let held = HeldApp::hold(&state);
+    let reply = client.answer("user.present", json!({}), PROMPT).await;
+    drop(held);
+    assert_eq!(reply["error_code"], "unavailable", "{reply}");
+    assert_eq!(state.lock().unwrap().user_session().last_activity_ms, None);
 }

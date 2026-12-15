@@ -27,6 +27,9 @@ use crate::execution::CallContext as SessionSender;
 use crate::{v1_context_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
+mod refusals;
+pub(crate) use refusals::{refused, source_refused};
+
 /// The verbs this family serves.
 pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![
@@ -76,13 +79,19 @@ fn changes_subscribe(
     params: SubscriptionSpec<KindNames>,
 ) -> Result<Subscribed, ApiError> {
     if !session.events_are_live() {
-        return Err(ApiError::unavailable("application event binding has ended"));
+        return Err(refused(
+            "event_binding_ended",
+            ApiError::unavailable("application event binding has ended"),
+        ));
     }
     let params = prepare_subscription(params)?;
     app.check_source_subscription(&params.scope, &params.kinds)
-        .map_err(ApiError::classify)?;
+        .map_err(source_refused)?;
     let subscription_id = params.id.clone();
-    let outcome = app.changes().try_subscribe(session, params.clone())?;
+    let outcome = app
+        .changes()
+        .try_subscribe(session, params.clone())
+        .map_err(|error| refused("registration", error))?;
     // The watchers are reconciled with the lock released, and the reply's
     // `watch` is read after that — this typed value is the placeholder the
     // drain replaces (see `AppState::defer_watch`).
@@ -132,12 +141,15 @@ fn known_kinds(params: SubscriptionSpec<KindNames>) -> Result<SubscriptionSpec, 
             }
             _ => (unknown.join(""), "it"),
         };
-        ApiError::InvalidParams {
-            message: format!(
-                "Build cannot subscribe to {named}: this bridge does not know {pronoun}."
-            ),
-            details: Some(serde_json::json!({ "kinds": unknown })),
-        }
+        refused(
+            "unknown_kinds",
+            ApiError::InvalidParams {
+                message: format!(
+                    "Build cannot subscribe to {named}: this bridge does not know {pronoun}."
+                ),
+                details: Some(serde_json::json!({ "kinds": unknown })),
+            },
+        )
     })
 }
 
@@ -145,22 +157,26 @@ fn known_kinds(params: SubscriptionSpec<KindNames>) -> Result<SubscriptionSpec, 
 /// or a board scope asking for more than the feed can move.
 fn check(sub: &SubscriptionSpec) -> Result<(), ApiError> {
     if sub.id.trim().is_empty() {
-        return Err(ApiError::invalid_params(
+        return Err(invalid_spec(
+            "missing_subscription_id",
             "missing required param: subscription_id",
         ));
     }
     if sub.kinds.contains(Kind::CompactionChanged) && sub.scope != Scope::All {
-        return Err(ApiError::invalid_params(
+        return Err(invalid_spec(
+            "compaction_requires_all_scope",
             "compaction.changed requires all scope",
         ));
     }
     if sub.kinds.is_empty() {
-        return Err(ApiError::invalid_params(
+        return Err(invalid_spec(
+            "missing_kinds",
             "changes.subscribe: name at least one kind — state, thread, git, files, or terminals",
         ));
     }
     if sub.scope == Scope::Board && sub.kinds.iter().any(|kind| kind != Kind::State) {
-        return Err(ApiError::invalid_params(
+        return Err(invalid_spec(
+            "board_scope_kinds",
             "changes.subscribe: a board scope carries state only",
         ));
     }
@@ -170,16 +186,22 @@ fn check(sub: &SubscriptionSpec) -> Result<(), ApiError> {
             .iter()
             .any(|kind| !(kind.is_worktree() || kind == Kind::Terminals))
     {
-        return Err(ApiError::invalid_params(
+        return Err(invalid_spec(
+            "project_source_scope_kinds",
             "changes.subscribe: a project source scope carries git, files and terminals only",
         ));
     }
     if matches!(&sub.scope, Scope::Entity(id) if is_project_source_entity(id)) {
-        return Err(ApiError::invalid_params(
+        return Err(invalid_spec(
+            "project_source_needs_source_scope",
             "changes.subscribe: a project source must be named by a project_source scope",
         ));
     }
     Ok(())
+}
+
+fn invalid_spec(reason: &'static str, message: &'static str) -> ApiError {
+    refused(reason, ApiError::invalid_params(message))
 }
 
 #[cfg(test)]

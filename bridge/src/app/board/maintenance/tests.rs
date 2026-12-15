@@ -173,6 +173,30 @@ fn vanished_sweep_checks_run_identity_before_fetching_stage_evidence() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn review17_rebound_after_git_dispatch() {
+    check_queued_rebind(|app, root| {
+        app.runs.get_mut("moved").unwrap().worktree.path = root.join("also-missing");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queued_stage_check_rejects_a_new_project_at_the_same_path() {
+    check_queued_rebind(|app, root| {
+        let id = app.projects.project_id_of("moved").unwrap().to_owned();
+        let before = app.projects.get(&id).unwrap().registration_generation;
+        app.projects.remove(&id);
+        let entry = serde_json::json!({"id": id, "path": root.join("repo")});
+        assert_eq!(app.restore_configured_project(&entry).as_ref(), Some(&id));
+        assert_ne!(
+            before,
+            app.projects.get(&id).unwrap().registration_generation
+        );
+        app.projects.bind_entity("moved".into(), id);
+    })
+    .await;
+}
+
+async fn check_queued_rebind(rebind: impl FnOnce(&mut AppState, &Path)) {
     use crate::app::runtime::recovery::VanishedRunSweep;
     use crate::app::OffLockJob;
     use crate::run::RunState;
@@ -191,7 +215,7 @@ async fn review17_rebound_after_git_dispatch() {
         assert!(app.vanished_run_sweep_in_flight);
         assert!(!fetch.exists());
         // Current-thread runtime has not polled the second job yet.
-        app.runs.get_mut("moved").unwrap().worktree.path = root.path().join("also-missing");
+        rebind(&mut app, root.path());
     }
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while shared.lock().unwrap().vanished_run_sweep_in_flight {

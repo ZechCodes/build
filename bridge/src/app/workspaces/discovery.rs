@@ -233,6 +233,8 @@ impl Aliases {
         }
         if !self.source.before.ptr_eq(&app.workspaces.snapshot_rows())
             || self.source.owners != Owners::capture(app)
+            || self.removed.iter().any(|id| app.workspace_reserved(id))
+            || self.added.iter().any(|row| app.workspace_reserved(&row.id))
         {
             return Ok(());
         }

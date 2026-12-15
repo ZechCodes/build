@@ -120,6 +120,7 @@ impl AppState {
                 current
                     .get(&source.id)
                     .is_some_and(|row| Arc::ptr_eq(row, source))
+                    && !self.workspace_reserved(&source.id)
                     && self.refuse_archived_project(&source.project_id).is_ok()
             })
             .collect::<Vec<_>>();

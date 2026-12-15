@@ -7,11 +7,12 @@ import { describe, expect, it } from "vitest";
 import { contrast, spaFile, themeTokens, withoutComments } from "./themeTokens.js";
 
 const RAISED = {
-  "src/styles.css": [".connection-menu", "select::picker(select)", ".device-picker-menu", ".tabmenu", ".splitmenu", ".confirm-popover"],
+  "src/styles.css": [".connection-menu", "select::picker(select)", ".device-picker-menu", ".tabmenu", ".splitmenu", ".confirm-popover", ".agent-idle"],
   "src/styles/navigation-picker.css": [".tbmenu"],
   "src/styles/repoPicker.css": [".repo-picker-list"],
   "src/styles/surfaces.css": [".workspace-refmenu"],
   "src/styles/taskReview.css": [".task-review-more-body"],
+  "src/styles/tasks.css": [".fmenu-pop"],
 };
 
 /** The declarations of the first rule whose selector is exactly `selector`. */

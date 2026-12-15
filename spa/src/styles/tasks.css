@@ -62,7 +62,7 @@
   position:absolute; z-index:40; top:calc(100% + 5px); left:0; min-width:230px; max-width:320px;
   display:flex; flex-direction:column; gap:6px;
   padding:8px; border-radius:10px;
-  background:var(--panel); border:1px solid var(--line2);
+  background:var(--raised); border:1px solid var(--line2);
   box-shadow:0 12px 28px -12px rgb(0 0 0 / .45);
 }
 /* `display` here has to say the shut state too: `hidden` is a rule of its own

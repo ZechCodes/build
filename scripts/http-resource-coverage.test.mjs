@@ -565,7 +565,7 @@ const sourceFingerprintParts = {
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
-  "core/trackerTaskPage.js": ["b99403f7", "2c2e7e78", "c6479ae3", "7d2ef0ff", "c095ea24", "d2c44390", "fe468de6", "fd868aae"],
+  "core/trackerTaskPage.js": ["c1921ef3", "87e724d8", "daeb8d28", "041dd93c", "8e01784d", "23f74a50", "f2849bab", "12bc2b14"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   "core/trackerTasksPane.js": ["c8be88cb", "eff13ec7", "0c3b7cb3", "925680f5", "cdb0eee3", "72bd69d0", "d68dd382", "13a20c56"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -578,7 +578,7 @@ const sourceFingerprintParts = {
   "core/workspaceDefaults.js": ["26caf0ff", "77dcee98", "234785f1", "a7858438", "d1599850", "87f6f3f6", "90d71240", "2d106714"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
   "core/workspaceLifecycleSetting.js": ["4ad9bc4f", "dd00b9fd", "caaa9df1", "4505ccac", "c595d946", "71332599", "74ffa587", "2db60c71"],
-  "core/workspaceLock.js": ["8464b243", "84658e25", "308e37b8", "ac31b13f", "f30ebad2", "fe08326f", "b831630e", "d650d6fd"],
+  "core/workspaceLock.js": ["e0fa9ac4", "b7764764", "dcd959ab", "085f9bed", "53f791ed", "83860857", "0f1b1ebf", "614da5e6"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
   "core/workspaceReviewEntry.js": ["a74d65f1", "789b793e", "3b584c30", "8085429c", "708f60fe", "54e1cd19", "e32cb0be", "8bc72509"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],

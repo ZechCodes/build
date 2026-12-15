@@ -20,6 +20,8 @@ pub(in crate::app) use workspace_reviews::{WorkspaceReviewObservation, Workspace
 
 #[derive(Default)]
 pub(in crate::app) struct SnapshotObservations {
+    installing_maintenance: bool,
+    maintenance_notice: std::cell::Cell<Option<(u64, crate::changes::BoardLists)>>,
     #[cfg(feature = "testing")]
     maintenance_interval: Option<std::time::Duration>,
     ready: bool,
@@ -324,6 +326,7 @@ impl AppState {
         let owners = std::mem::take(&mut delta.owner_receipts);
         let receipts = delta.take_observation_receipts();
         let attention_notices = delta.take_attention_notice_receipts();
+        let maintenance_notice = delta.maintenance_notice;
         if self.read_view.publish_delta(delta) {
             if let Some(receipts) = receipts {
                 receipts.acknowledge(self);
@@ -332,11 +335,14 @@ impl AppState {
                 .pending_owners
                 .acknowledge(&owners);
             self.publish_attention_notice_receipts(&attention_notices);
+            self.publish_maintenance_notice(maintenance_notice);
         }
     }
 
     pub(in crate::app) fn can_publish_snapshot_projection(&self) -> bool {
-        self.snapshot_observations.ready && !self.committed_entities.has_borrowed(self)
+        self.snapshot_observations.ready
+            && !self.snapshot_observations.installing_maintenance
+            && !self.committed_entities.has_borrowed(self)
     }
 
     fn prepare_snapshot_owner_rows(

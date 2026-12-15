@@ -214,6 +214,7 @@ pub(in crate::app) struct SnapshotDelta {
     observation_patch: Option<super::observation_reads::ObservationPatch>,
     observation_receipts: Option<super::observation_reads::ObservationReceipts>,
     pub(super) owner_receipts: Vec<(String, u64)>,
+    pub(super) maintenance_notice: Option<u64>,
     attention_notice_receipts: Vec<(String, u64)>,
     global: Option<Option<Arc<super::snapshot_projection::incremental::GlobalProjection>>>,
 }
@@ -230,6 +231,7 @@ impl SnapshotDelta {
             observation_patch: None,
             observation_receipts: None,
             owner_receipts: Vec::new(),
+            maintenance_notice: None,
             attention_notice_receipts: Vec::new(),
             global: None,
         }

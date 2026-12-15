@@ -1,6 +1,7 @@
 //! Periodic producers replace maintenance formerly triggered by list reads.
 use super::AppState;
 use crate::app::off_the_workers;
+use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,7 +36,55 @@ impl MaintenanceInputs {
     }
 }
 
+/// Lifecycle writes and attention stamps can each request immediate publication.
+/// During this exclusive edit they share the pass's one off-lock assembly.
+struct MaintenanceInstall<'a>(&'a mut AppState);
+
+impl Drop for MaintenanceInstall<'_> {
+    fn drop(&mut self) {
+        self.0.snapshot_observations.installing_maintenance = false;
+    }
+}
+
+impl MaintenanceInstall<'_> {
+    fn apply(self, mut results: MaintenanceResults) {
+        self.0.snapshot_observations.installing_maintenance = true;
+        let revived = self
+            .0
+            .install_workspace_snapshot_refresh(results.workspaces);
+        results.tasks.bind_revivals(self.0, &revived);
+        self.0.install_snapshot_observations(results.observations);
+        self.0.install_board_refresh(results.board);
+        self.0.install_project_task_refresh(results.tasks);
+        self.0.install_project_snapshot_refresh(results.projects);
+    }
+}
+
 impl AppState {
+    pub(in crate::app) fn defer_maintenance_notice(&self, mut lists: BoardLists) -> bool {
+        if !self.snapshot_observations.installing_maintenance {
+            return false;
+        }
+        let pending = &self.snapshot_observations.maintenance_notice;
+        if let Some((_, previous)) = pending.get() {
+            lists.merge(previous);
+        }
+        pending.set(Some((self.read_view.next_version(), lists)));
+        true
+    }
+
+    /// Rejected or superseded projections leave the notice for the next
+    /// full capture. Readers must see the new board before being notified.
+    pub(super) fn publish_maintenance_notice(&self, receipt: Option<u64>) {
+        let pending = &self.snapshot_observations.maintenance_notice;
+        if let Some((revision, lists)) = pending.get() {
+            if receipt == Some(revision) {
+                pending.set(None);
+                self.changes.note_board_lists(lists);
+            }
+        }
+    }
+
     pub(in crate::app) fn capture_maintenance_inputs(&mut self) -> MaintenanceInputs {
         MaintenanceInputs {
             workspaces: self.capture_workspace_snapshot_refresh(),
@@ -48,14 +97,9 @@ impl AppState {
 
     pub(in crate::app) fn install_maintenance_results(
         &mut self,
-        mut results: MaintenanceResults,
+        results: MaintenanceResults,
     ) -> Option<MaintenanceProjection> {
-        let revived = self.install_workspace_snapshot_refresh(results.workspaces);
-        results.tasks.bind_revivals(self, &revived);
-        self.install_snapshot_observations(results.observations);
-        self.install_board_refresh(results.board);
-        self.install_project_task_refresh(results.tasks);
-        self.install_project_snapshot_refresh(results.projects);
+        MaintenanceInstall(self).apply(results);
         // Alias and live binding changes need a fresh admission overlay even
         // on ticks where no workspace manifest required a write.
         let _ownership = self.begin_snapshot_ownership();

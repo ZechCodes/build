@@ -1100,8 +1100,10 @@ impl AppState {
         &self,
         lists: crate::changes::BoardLists,
     ) {
-        self.publish_read_metadata();
-        self.changes.note_board_lists(lists);
+        if !self.defer_maintenance_notice(lists) {
+            self.publish_read_metadata();
+            self.changes.note_board_lists(lists);
+        }
         // An entity may have arrived with a checkout or left with one: the
         // watchers follow the board, off this mutex.
         self.watchers.board_moved(self.worktree_roots());

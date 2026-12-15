@@ -1509,6 +1509,15 @@ impl AgentSession for CodexAppServerSession {
         self.core.surfaces.lock().unwrap().snapshot()
     }
 
+    fn surface_activity(&self) -> crate::harness::surfaces::SurfaceActivity {
+        self.core
+            .surfaces
+            .lock()
+            .unwrap()
+            .subagents
+            .activity_summary()
+    }
+
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {
         Some(self.core.surfaces_revision.subscribe())
     }

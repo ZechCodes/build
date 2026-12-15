@@ -2885,9 +2885,10 @@ it.each([
     sync.startCacheSync();
     await passesSettled(sync, "dev-1");
     expect(calls("sync.snapshot").filter(([, params]) => params.scope.kind === "device").length > 0).toBe(owned);
-    for (const method of ["project.list", "workspace.list", "agent.list"]) {
+    for (const method of ["project.list", "workspace.list"]) {
       expect(calls(method).length > 0, method).toBe(!owned);
     }
+    expect(calls("agent.list").length).toBeGreaterThan(0);
     expect(calls("board.list").length).toBeGreaterThan(0);
     const published = (await read("project-owner", "project-agents")).value;
     expect(published).toEqual(owned ? expectedDeviceProjectRoster : roster);
@@ -3156,7 +3157,38 @@ it("refreshes a cached working project worker through the full roster on reconne
   } finally { vi.unstubAllGlobals(); }
 });
 
-it.each(["connection", "reconnect", "visibility"])("reads only runtime board collections on the existing owned %s trigger", async (trigger) => {
+it("tracks a project worker from idle to running and back through pin-only state pushes", async () => {
+  vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
+  deviceScopedSupported = true; projectWorkersSupported = true;
+  script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
+  script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "device-cursor", changes: [] });
+  const [worker, coordinator] = expectedDeviceProjectRoster.agents;
+  const pin = { ...coordinator, state: "live", working: false };
+  const stopped = { ...worker, state: "live", working: false };
+  const state = { kind: "branch", run_id: "project-owner", agents: [pin] };
+  script["board.list"] = () => ({ items: [state] });
+  let observation = stopped;
+  script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [observation, pin] });
+  const readWorker = async () => (await read("project-owner", "project-agents")).value.agents[0];
+  try {
+    sync.startCacheSync(); await passesSettled(sync, "dev-1");
+    expect((await readWorker()).working).not.toBe(true);
+    bridge.call.mockClear();
+
+    const inbox = registeredWatchers.find((watcher) => watcher.id === "s-inbox");
+    const publish = () => inbox.onChanges([{ entity_id: "project-owner", state }]);
+    observation = { ...stopped, working: true, turn_open: true, working_time: { since: "2026-11-08T16:41:11Z" } };
+    await publish();
+    expect(await readWorker()).toMatchObject({ working: true, working_time: observation.working_time });
+    observation = stopped;
+    await publish();
+    expect(await readWorker()).toMatchObject({ working: false, working_time: null });
+    expect(calls("agent.list")).toHaveLength(2);
+    expect(calls("thread.page")).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each(["connection", "reconnect", "visibility"])("refreshes runtime observations without replacing device ownership on %s", async (trigger) => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   deviceScopedSupported = true; projectWorkersSupported = true;
   const records = projectDeviceRecords();
@@ -3184,7 +3216,10 @@ it.each(["connection", "reconnect", "visibility"])("reads only runtime board col
     expect((await read("project-owner", "row")).value).toEqual(owned.row.value);
     expect((await read("project-owner", "project-agents")).value).toEqual(owned.roster.value);
     expect((await read("", "feed")).value.items.some((row) => row.capture_id === "legacy-only")).toBe(false);
-    for (const method of ["project.list", "workspace.list", "agent.list"]) expect(calls(method), method).toHaveLength(0);
+    for (const method of ["project.list", "workspace.list"]) expect(calls(method), method).toHaveLength(0);
+    expect(calls("agent.list").map(([, params]) => params)).toEqual([
+      { entity_id: "project-owner", include_project_workers: true },
+    ]);
   } finally { vi.unstubAllGlobals(); }
 });
 

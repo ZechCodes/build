@@ -538,6 +538,10 @@ impl AgentSession for AdkSession {
         self.state.lock().unwrap().surfaces.snapshot()
     }
 
+    fn surface_activity(&self) -> crate::harness::surfaces::SurfaceActivity {
+        self.state.lock().unwrap().surfaces.activity_summary()
+    }
+
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {
         Some(self.revision.subscribe())
     }

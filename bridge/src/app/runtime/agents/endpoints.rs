@@ -1608,6 +1608,7 @@ impl AppState {
             "working": tab.as_ref().is_some_and(|tab| tab.working),
             "turn_open": tab.as_ref().is_some_and(|tab| tab.turn_open),
             "working_time": working_time_json(agent.working_since.as_deref()),
+            "surface_activity": tab.as_ref().map(|tab| tab.surface_activity).unwrap_or_default(),
             "choice_revision": agent.choice_revision,
             // Whether the rail offers this agent a basement. The live session
             // answers for an agent that is running, since it is the only thing

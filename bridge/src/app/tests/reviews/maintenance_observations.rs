@@ -633,3 +633,190 @@ fn maintenance_reuses_unchanged_watched_rows_and_preserves_old_readers() {
 }
 
 mod metadata;
+
+fn publish_maintenance_tick(app: &mut AppState) {
+    let results = app.capture_maintenance_inputs().load();
+    let captured = app.install_maintenance_results(results).unwrap();
+    app.publish_prepared_snapshot_projection(captured.assemble());
+}
+
+#[test]
+fn maintenance_probe_cannot_undo_a_successful_checkout() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let id = workspace(&mut app, &project, "switch");
+    app.initialize_snapshot_projection();
+    let d = app.workspaces.get(&id).unwrap().directories[0].clone();
+    let original = d.branch.unwrap();
+    crate::git_fixture::git_in(&d.path, &["checkout", "-b", "other"]);
+    let results = app.capture_maintenance_inputs().load();
+    let reply = app.handle(req(
+        "git.checkout_ref",
+        json!({
+            "workspace_id": id,
+            "source_id": d.source_id,
+            "full_ref": format!("refs/heads/{original}"),
+        }),
+    ));
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(
+        crate::worktree::checked_out_branch(&d.path).unwrap(),
+        original
+    );
+    assert_eq!(
+        app.workspaces.get(&id).unwrap().directories[0]
+            .branch
+            .as_deref(),
+        Some(original.as_str())
+    );
+    let captured = app.install_maintenance_results(results).unwrap();
+    app.publish_prepared_snapshot_projection(captured.assemble());
+    let view = app.read_view.load();
+    let row = view.get("workspace.get", &id).unwrap();
+    assert_eq!(row["directories"][0]["branch"], original);
+    assert_eq!(
+        app.workspaces.get(&id).unwrap().directories[0]
+            .branch
+            .as_deref(),
+        Some(original.as_str())
+    );
+}
+
+#[test]
+fn maintenance_reports_repaired_scratch_as_finishable() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let (owner, _) = project_agent(&mut app, &project);
+    app.initialize_snapshot_projection();
+    let path = app.runs[&owner].worktree.path.clone();
+    std::fs::remove_dir_all(&path).unwrap();
+    publish_maintenance_tick(&mut app);
+    assert!(path.is_dir());
+    let board = app.read_view.load().get_owned("board.list", "").unwrap();
+    let row = board["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run_id"] == owner)
+        .unwrap();
+    assert_eq!(row["can_finish"], true);
+}
+
+// A current-thread runtime queues real off-lock jobs without draining them
+// inline inside the installation being measured.
+fn install_and_measure(shared: &Arc<Mutex<AppState>>) -> (u64, u64) {
+    let clock = shared.lock().unwrap().frame_clock.clone();
+    let inputs = shared.lock().unwrap().capture_maintenance_inputs();
+    let results = inputs.load();
+    let samples = clock.capture_phases();
+    let captured = {
+        let timer = clock.frame("other");
+        let mut locked = timer.lock(shared);
+        locked.install_maintenance_results(results).unwrap()
+    };
+    let phases = samples.snapshot();
+    let held = &phases["other"];
+    assert_eq!(held["entered.lock"]["count"], 1);
+    let count = |phase: &str| held[phase]["count"].as_u64().unwrap_or(0);
+    let delta = captured.assemble();
+    shared
+        .lock()
+        .unwrap()
+        .publish_prepared_snapshot_projection(delta);
+    (
+        count("publication.incremental.board_json"),
+        count("publication.incremental.list_json"),
+    )
+}
+
+#[tokio::test]
+async fn maintenance_observes_new_checkout_without_guarded_assembly() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, app, project) = tracked(home.path());
+    let repo = app.projects.get(&project).unwrap().repo_path.clone();
+    let shared = app.shared();
+    let key = crate::attention::branch_row_key(&project, "external");
+    crate::app::tests::filesystem::add_external_worktree(&repo, home.path(), "extra", "external");
+    {
+        let mut app = shared.lock().unwrap();
+        app.scan_external_worktrees_now(&project).unwrap();
+        assert!(app.board.attention().attention(&key).is_none());
+    }
+    let assemblies = install_and_measure(&shared);
+    let app = shared.lock().unwrap();
+    assert!(app.board.attention().attention(&key).is_some());
+    assert_eq!(assemblies, (0, 0));
+}
+
+#[tokio::test]
+async fn maintenance_revives_watched_tasks_without_guarded_board_assembly() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let task = filed(&mut app, &project, "One watched task");
+    let p = app.projects.get(&project).unwrap();
+    let entry = json!({
+        "id": project, "path": p.repo_path, "project_key": p.project_key,
+        "environment_id": p.environment_id,
+    });
+    app.projects.remove(&project);
+    let shared = app.shared();
+    shared.lock().unwrap().projects.park(entry);
+    let assemblies = install_and_measure(&shared);
+    let mut app = shared.lock().unwrap();
+    assert!(app.projects.get(&project).is_some());
+    let first = app.snapshot_watched_task_rows().len();
+    let counts = app.project_task_counts(&project);
+    assert_eq!((assemblies, first, counts), ((0, 0), 1, (1, 1)));
+    assert_eq!(published_watched_task(&app, &task)["task_id"], task["id"]);
+    let view = app.read_view.load();
+    let projects = view.get("project.list", "").unwrap();
+    assert_eq!(projects["projects"][0]["open_tasks"], 1);
+    publish_maintenance_tick(&mut app);
+    assert_eq!(app.snapshot_watched_task_rows().len(), 1);
+}
+
+#[test]
+fn maintenance_cannot_rewind_a_restored_rift_branch() {
+    use crate::git_fixture::git_in;
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    app.initialize_snapshot_projection();
+    let repo = app.projects.get(&project).unwrap().repo_path.clone();
+    let git = git2::Repository::open(&repo).unwrap();
+    let old = git.head().unwrap().target().unwrap();
+    git_in(&repo, &["checkout", "-b", "build/test"]);
+    git_in(&repo, &["commit", "--allow-empty", "-m", "original tip"]);
+    let tip = git.head().unwrap().target().unwrap();
+    git_in(&repo, &["checkout", "main"]);
+    let path = home.path().join("checkout");
+    let mut run = crate::orchestrator::ActiveRun::workspace_conversation(
+        crate::run::RunId::new("case"),
+        "case".into(),
+        path.clone(),
+        Default::default(),
+    );
+    run.worktree.recorded_branch = "build/test".into();
+    run.worktree.base_branch = "main".into();
+    let mut stage = crate::run::StageProgress::dispatched("stage");
+    stage.state = crate::run::StageProgressState::Completed;
+    stage.completion_sha = Some(tip.to_string());
+    run.stages.push(stage);
+    app.projects.bind_entity("case".into(), project.clone());
+    app.runs.insert("case".into(), run);
+    let stale = app.capture_board_refresh().load();
+    git_in(
+        &repo,
+        &[
+            "clone",
+            "--no-local",
+            repo.to_str().unwrap(),
+            path.to_str().unwrap(),
+        ],
+    );
+    git_in(&path, &["checkout", "-b", "build/test", &old.to_string()]);
+    crate::isolation::write_rift_marker(&path, &repo).unwrap();
+    let local = || git.refname_to_id("refs/heads/build/test").unwrap();
+    assert_eq!(local(), tip);
+    app.install_board_refresh(stale);
+    assert_eq!(local(), tip);
+}

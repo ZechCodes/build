@@ -6,6 +6,8 @@ mod mcp_addresses;
 mod mcp_bootstrap;
 mod mcp_history;
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
 pub(in crate::app) use mcp_addresses::metrics as mcp_metadata_metrics;
 pub(in crate::app) use mcp_addresses::{FrozenMcpAddress, IssuedCodingAddress, McpAddresses};
 pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
@@ -144,9 +146,17 @@ impl AppState {
     pub(in crate::app) fn publish_read_metadata_only(&self) {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("read_context.metadata");
+        self.update_read_context(|previous| self.read_metadata_from(previous));
+    }
+
+    fn update_read_context(&self, mut update: impl FnMut(&ReadContext) -> ReadContext) {
         let Some(previous) = self.read_context.load_full() else {
             return;
         };
+        self.read_context.store(Some(Arc::new(update(&previous))));
+    }
+
+    fn read_metadata_from(&self, previous: &ReadContext) -> ReadContext {
         let mut addresses = Arc::clone(&previous.addresses);
         Arc::make_mut(&mut addresses).refresh_order(self);
         let mut next = ReadContext {
@@ -159,7 +169,7 @@ impl AppState {
             mutations: super::mutations::MutationAuthority::capture(self),
         };
         next.tasks.retain_live_owners(&previous.tasks, self, None);
-        self.read_context.store(Some(Arc::new(next)));
+        next
     }
 
     /// Before first snapshot warming, a listener reads its committed settings
@@ -187,12 +197,13 @@ impl AppState {
 
     /// A receipt transition must not republish a borrowed or unsaved roster.
     pub(in crate::app) fn publish_read_operations(&self) {
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
-        let mut next = (*previous).clone();
+        self.update_read_context(|previous| self.read_operations_from(previous));
+    }
+
+    fn read_operations_from(&self, previous: &ReadContext) -> ReadContext {
+        let mut next = previous.clone();
         next.threads.refresh_operations(self);
-        self.read_context.store(Some(Arc::new(next)));
+        next
     }
 
     pub(in crate::app) fn read_service(&self) -> ReadService {

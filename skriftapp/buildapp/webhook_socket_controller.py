@@ -29,7 +29,7 @@ from buildapp import bridge_http_auth as auth
 from buildapp.clock import utc_now
 from buildapp.email_message import provide_public_base_url
 from buildapp.webhook_queue import DeviceActor, WebhookQueue
-from buildapp.webhook_queue_provider import app_session_maker, webhook_queue_for_app
+from buildapp.webhook_queue_provider import app_session_maker, open_existing_key, webhook_queue_for_app
 from buildapp.webhook_socket_session import ChannelClosed, DeliverySession
 from buildapp.webhook_socket_wakeups import listen_for_deliveries, registry
 from buildapp.webhook_sweep import run_sweeps, sweep_once
@@ -169,6 +169,7 @@ def _serves_socket(app) -> bool:
 async def start_background(app) -> None:
     if not _serves_socket(app):
         return
+    await open_existing_key(app)
     sessions = app_session_maker(app)
     engine = sessions.kw["bind"]
     app.state.webhook_socket_tasks = [

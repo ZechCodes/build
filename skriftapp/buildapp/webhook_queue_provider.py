@@ -10,14 +10,18 @@ secret. The queue itself is rebuilt only when the key changes.
 from __future__ import annotations
 
 import hmac
+import logging
+import os
 from dataclasses import dataclass
 
 from advanced_alchemy.extensions.litestar import SQLAlchemyPlugin
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from buildapp.build_channel import provide_build_channel
-from buildapp.webhook_fingerprint_key import FingerprintKeyStore, KeyUnavailable
+from buildapp.webhook_fingerprint_key import ROTATION_SECRET_ENV, FingerprintKeyStore, KeyUnavailable
 from buildapp.webhook_queue import WebhookQueue
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -29,16 +33,20 @@ class KeyedQueue:
 
 
 def app_secrets() -> tuple[bytes, ...]:
-    """The app secrets a wrap may be made under, the current one first."""
+    """The app secrets a wrap may be made under: ``SECRET_KEY`` first, then, during a
+    rotation, the secret on the other side of it. One that is unset, empty or the same
+    secret again adds nothing."""
     from skrift.config import get_settings
 
     try:
         secret = get_settings().secret_key
-    except Exception:  # noqa: BLE001 - a settings error can quote what it was given
+    except (Exception, SystemExit):  # noqa: BLE001 - skrift exits on a config it cannot load, quoting it
         secret = ""
     if not secret:
         raise KeyUnavailable("the app secret (SECRET_KEY) is not set")
-    return (secret.encode(),)
+    other = os.environ.get(ROTATION_SECRET_ENV, "")
+    configured = (secret,) if other in ("", secret) else (secret, other)
+    return tuple(value.encode() for value in configured)
 
 
 def app_session_maker(app) -> async_sessionmaker[AsyncSession]:
@@ -63,7 +71,15 @@ def key_store_for_app(app) -> FingerprintKeyStore:
 
 
 async def open_existing_key(app) -> None:
-    raise NotImplementedError
+    """At startup, open the key if one exists: a rotation's second wrap is then written,
+    and the wrap versions logged, before any webhook call arrives. This makes no key and
+    never stops startup; what it could not do is logged and found again on first use."""
+    try:
+        await key_store_for_app(app).existing_key()
+    except KeyUnavailable as error:
+        logger.error("webhook fingerprint key unavailable at startup: %s", error)
+    except Exception as error:  # noqa: BLE001 - e.g. a database not yet migrated; its text is not ours to repeat
+        logger.error("webhook fingerprint key not checked at startup (%s)", type(error).__name__)
 
 
 async def webhook_queue_for_app(app) -> WebhookQueue:

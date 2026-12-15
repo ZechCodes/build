@@ -340,11 +340,11 @@ impl Lane {
     /// wins even if it arrived while the failed pass was running.
     fn refuse_waiters(&self) {
         let mut waiting = self.reconciles.waiting();
-        let refused = waiting.take_refused(Instant::now());
-        let withdraw: Vec<_> = refused.iter().map(|w| waiting.settle(w)).collect();
+        let refused_waiters = waiting.take_refused(Instant::now());
+        let withdraw: Vec<_> = refused_waiters.iter().map(|w| waiting.settle(w)).collect();
         drop(waiting);
         let mut changed = false;
-        for (waiter, newest) in refused.into_iter().zip(withdraw) {
+        for (waiter, newest) in refused_waiters.into_iter().zip(withdraw) {
             guard_request(&waiter.sender, &waiter.id, || {
                 if newest {
                     self.services

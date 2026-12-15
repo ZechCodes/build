@@ -13,8 +13,7 @@
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { BRIDGE_FIXTURE_TEST_MS, BRIDGE_FIXTURE_WAIT_MS, bridgeFixtureRoot } from "./bridgeFixture.js";
-import { startLineProcess } from "./lineProcess.js";
+import { BRIDGE_FIXTURE_TEST_MS, BRIDGE_FIXTURE_WAIT_MS, startSessionBridge } from "./bridgeFixture.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -40,11 +39,10 @@ const sync = await import("../src/core/cacheSync.js");
 
 const DEVICE = "dev-1";
 
-/** The bridge process and the one JSON line protocol it speaks. The first
- *  run builds it, which is what the long wait for `ready` is for. */
+/** The bridge process and the one JSON line protocol it speaks. It is built
+ *  before the run (test/setup/bridgeFixtureBuild.js); `ready` is its start. */
 function startBridge() {
-  const running = startLineProcess("cargo", ["run", "-q", "--example", "session_bridge"], {
-    cwd: bridgeFixtureRoot,
+  const running = startSessionBridge({
     onLine: (line) => {
       if (!(line.session && line.frame?.type === "changes")) return false;
       // A push, at whichever session is this device's now.

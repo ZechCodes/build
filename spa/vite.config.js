@@ -100,6 +100,10 @@ export default defineConfig({
     // --localstorage-file, and vitest's jsdom environment will not replace a
     // global that is already there. Every suite is given one here instead.
     setupFiles: ["./test/setup/localStorage.js", "./test/setup/focusedWindow.js", "./test/setup/mediaBlob.js"],
+    // The Rust-backed suites run binaries Cargo builds from bridge/. They are
+    // built once here, for a run that selects one of those suites, so a cold
+    // compile is charged to no test's budget.
+    globalSetup: ["./test/setup/bridgeFixtureBuild.js"],
     // The DOM suites open with `await import("../src/app.js")`, which makes
     // the worker transform and execute the whole client module graph before
     // the first assertion. That is work, not waiting — and with the suite's

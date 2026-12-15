@@ -356,8 +356,11 @@ The SPA resolves `@build/secure-transport` from `file:../transport/js` within
 this checkout. Install that package's locked dependencies before the SPA as
 described above. `npm test`
 includes the Chromium browser tests (`spa/test/browser/`), which need Chromium
-on `PATH` or `CHROMIUM_PATH`. Run `npx vitest` only from inside `spa/`, so the
-repo's own vitest runs.
+on `PATH` or `CHROMIUM_PATH`. A run that selects a Rust-backed suite
+(`CARGO_BACKED_SUITES` in `spa/test/bridgeFixture.js`) first builds the bridge's
+test binaries with Cargo, once and outside every test's budget; a cold build
+takes minutes. Run `npx vitest` only from inside `spa/`, so the repo's own
+vitest runs.
 
 The scans (gitleaks before each push, semgrep before you post ready):
 

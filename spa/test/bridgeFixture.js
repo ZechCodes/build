@@ -82,8 +82,8 @@ function builtBridgeFixtures() {
 }
 
 /** Run one Rust test of the bridge library by name and answer what it printed. */
-export async function runBridgeProbe(name, { binary, args = [], ...options } = {}) {
-  return runFixtureCommand(binary || builtBridgeFixtures().probes, [name, "--nocapture", ...args], options);
+export async function runBridgeProbe(name, { args = [], ...options } = {}) {
+  return runFixtureCommand(builtBridgeFixtures().probes, [name, "--nocapture", ...args], options);
 }
 
 /** Start the `session_bridge` example, speaking JSON lines (lineProcess.js). */

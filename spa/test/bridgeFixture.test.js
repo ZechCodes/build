@@ -20,6 +20,10 @@ it("refuses a probe in a suite no run builds the bridge for, naming where to lis
   );
 });
 
+it("refuses a probe handed a binary of its own, so no unlisted suite runs one an earlier run left behind", async () => {
+  await expect(runBridgeProbe("some_probe", { binary: process.execPath })).rejects.toThrow("list it in CARGO_BACKED_SUITES");
+});
+
 it("refuses the session bridge the same way", () => {
   expect(() => startSessionBridge()).toThrow("list it in CARGO_BACKED_SUITES");
 });

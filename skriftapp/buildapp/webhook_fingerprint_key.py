@@ -9,6 +9,17 @@ under a versioned label; the wrap is AES-256-GCM under a fresh random nonce, wit
 the environment, the queue, the key's id and the wrap version as authenticated
 data, so a row moved to another environment or queue does not open.
 
+A deployment made before this module mounted its key as a file
+(``WEBHOOK_FINGERPRINT_KEY_FILE``). A valid mounted key is imported unchanged on
+first use, so calls it already fingerprinted still deduplicate; after that the mount
+is optional. Only a setting that names no file counts as no mount. A file that is
+present but invalid closes webhook work instead of generating a key, and so does a
+mounted key that differs from the stored one: neither is ever picked silently.
+
+``key()`` reads the stored rows and the mount on every call and unwraps only when
+the rows changed, so a running replica closes, recovers or follows a restored
+database exactly as a replica that has just started would.
+
 A key is made once. The marker row outlives any loss of the wrapped key, so a
 marker without a wrap, a wrap without its marker and a wrap that fails
 authentication or cannot be read all raise ``KeyUnavailable``: webhook work closes
@@ -19,11 +30,16 @@ Nothing here logs or raises the key, a wrapping key or an app secret.
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hmac
+import os
 import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -60,12 +76,45 @@ NOT_AUTHENTIC = (
     "the stored webhook fingerprint key failed authentication: its rows were altered, "
     "or were written by another environment"
 )
+MOUNT_INVALID = (
+    f"{KEY_FILE_ENV} names a file that is not a base64-encoded 32-byte key; "
+    "fix the file or remove the mount (no key is generated while it is invalid)"
+)
+MOUNT_DIFFERS = (
+    f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; "
+    "neither is chosen: remove the mount to keep the stored key"
+)
 UNREADABLE = "the stored webhook fingerprint key cannot be read: its row is malformed"
 
 
 class KeyUnavailable(ValueError):
     """The key cannot be used now. The message says why and never quotes a key, a
     secret or a stored value; callers close webhook work on it and make no new key."""
+
+
+def mounted_key() -> bytes | None:
+    """The key a deployment mounted as a file, or ``None`` when it mounted none."""
+    path = os.environ.get(KEY_FILE_ENV)
+    if not path:
+        return None
+    try:
+        with Path(path).open("rb") as stream:
+            encoded = stream.read(128)
+    except FileNotFoundError:  # an optional Secret that does not exist leaves no file
+        return None
+    except OSError:
+        raise KeyUnavailable(MOUNT_INVALID) from None
+    return _decoded(encoded)
+
+
+def _decoded(encoded: bytes) -> bytes:
+    try:
+        key = base64.b64decode(encoded.strip(), validate=True)
+    except (ValueError, binascii.Error):
+        raise KeyUnavailable(MOUNT_INVALID) from None
+    if len(key) != KEY_BYTES:
+        raise KeyUnavailable(MOUNT_INVALID)
+    return key
 
 
 class AppSecret:
@@ -158,22 +207,32 @@ class FingerprintKeyStore:
         *,
         environment: str,
         clock: Callable[[], datetime] = utc_now,
+        mounted: Callable[[], bytes | None] = mounted_key,
     ):
         self._sessions, self._environment, self._clock = sessions, environment, clock
+        self._mounted = mounted
+        self._opened: tuple[StoredKey, bytes] | None = None
         self._roots = tuple(AppSecret(secret) for secret in app_secrets)
 
     async def key(self) -> bytes:
+        mounted = self._mounted()
         async with self._sessions() as db:
             stored = await StoredKey.read(db)
             if stored.never_initialised:
-                stored = await self._first_use(db)
-        return self._open(stored)
+                stored = await self._first_use(db, mounted)
+        key = self._opened_key(stored)
+        if mounted is not None and not hmac.compare_digest(mounted, key):
+            raise KeyUnavailable(MOUNT_DIFFERS)
+        return key
 
-    async def _first_use(self, db: AsyncSession) -> StoredKey:
-        """Commit a new key with its marker, or read the key a rival committed first."""
-        made = self._new_key()
+    async def _first_use(self, db: AsyncSession, mounted: bytes | None) -> StoredKey:
+        """Commit the mounted key, or a new one, with its marker; or read the key a
+        rival committed first."""
+        adopting = mounted is not None
+        made = self._first_wrap(mounted if adopting else secrets.token_bytes(KEY_BYTES))
         now = self._clock()
-        db.add(Marker(id=MARKER_ID, key_id=made.key_id, source="generated", initialised_at=now))
+        source = "adopted" if adopting else "generated"
+        db.add(Marker(id=MARKER_ID, key_id=made.key_id, source=source, initialised_at=now))
         db.add_all(wrap.row(now) for wrap in made.wraps)
         try:
             await db.commit()
@@ -182,11 +241,16 @@ class FingerprintKeyStore:
             return await StoredKey.read(db)
         return made
 
-    def _new_key(self) -> StoredKey:
+    def _first_wrap(self, key: bytes) -> StoredKey:
         key_id = uuid4()
-        key = secrets.token_bytes(KEY_BYTES)
         wrap = self._roots[0].wrap(key, FIRST_VERSION, self._associated_data(key_id, FIRST_VERSION))
         return StoredKey(key_id, (wrap,))
+
+    def _opened_key(self, stored: StoredKey) -> bytes:
+        """The key in ``stored``, unwrapped once for as long as the rows stay the same."""
+        if self._opened is None or self._opened[0] != stored:
+            self._opened = (stored, self._open(stored))
+        return self._opened[1]
 
     def _open(self, stored: StoredKey) -> bytes:
         wrap = stored.whole().wraps[0]

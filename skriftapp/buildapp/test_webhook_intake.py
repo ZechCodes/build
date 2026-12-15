@@ -475,7 +475,7 @@ async def test_intake_adopts_a_key_projected_without_a_restart_and_then_needs_no
         for client in (cold_client, restarted):
             retry = await post(client, world, **{"idempotency-key": "projection"})
             assert retry.status_code == 202 and retry.json() == {**first.json(), "duplicate": True}
-    assert await delivery_count(world) == 1
+        assert await delivery_count(world) == 1  # before the restarted app disposes the engine
 
 
 async def test_a_mounted_key_unlike_the_stored_key_closes_intake_until_they_agree(

@@ -51,13 +51,18 @@ REFUSALS = {
 
 
 async def webhook_intake_for_app(app) -> WebhookIntake:
-    """Built once per app and kept on ``app.state.webhook_intake`` (tests may preset it).
-    Without a usable fingerprint key it raises, closing intake only."""
-    intake = getattr(app.state, "webhook_intake", None)
-    if intake is None:
-        intake = WebhookIntake(await webhook_queue_for_app(app))
-        app.state.webhook_intake = intake
-    return intake
+    """The app's intake over its queue, rebuilt only when the queue is. Tests may preset
+    ``app.state.webhook_intake``. Without a usable fingerprint key it raises, closing
+    intake only."""
+    preset = getattr(app.state, "webhook_intake", None)
+    if preset is not None:
+        return preset
+    queue = await webhook_queue_for_app(app)
+    built = getattr(app.state, "webhook_built_intake", None)
+    if built is None or built.queue is not queue:
+        built = WebhookIntake(queue)
+        app.state.webhook_built_intake = built
+    return built
 
 
 async def _intake(request: Request) -> WebhookIntake:

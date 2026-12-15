@@ -2,11 +2,15 @@
 
 The key is made on first use and kept wrapped in the app's database
 (``webhook_fingerprint_key``), so every replica and every restart builds the same
-queue with no deployment step. When the key cannot be read the queue is not built:
-the error names what is wrong, never a key or a secret.
+queue with no deployment step. The key is read on every call: when it cannot be
+read no queue is returned, and the error names what is wrong, never a key or a
+secret. The queue itself is rebuilt only when the key changes.
 """
 
 from __future__ import annotations
+
+import hmac
+from dataclasses import dataclass
 
 from advanced_alchemy.extensions.litestar import SQLAlchemyPlugin
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from buildapp.build_channel import provide_build_channel
 from buildapp.webhook_fingerprint_key import FingerprintKeyStore, KeyUnavailable
 from buildapp.webhook_queue import WebhookQueue
+
+
+@dataclass(frozen=True)
+class KeyedQueue:
+    """A queue with the key it was built on."""
+
+    key: bytes
+    queue: WebhookQueue
 
 
 def app_secrets() -> tuple[bytes, ...]:
@@ -51,10 +63,14 @@ def key_store_for_app(app) -> FingerprintKeyStore:
 
 
 async def webhook_queue_for_app(app) -> WebhookQueue:
-    """Built once per app and kept on ``app.state.webhook_queue`` (tests may preset it)."""
-    queue = getattr(app.state, "webhook_queue", None)
-    if queue is None:
-        key = await key_store_for_app(app).key()
-        queue = WebhookQueue(app_session_maker(app), key)
-        app.state.webhook_queue = queue
-    return queue
+    """The app's queue, built on its key and rebuilt only if that key changes. Tests
+    may preset ``app.state.webhook_queue``, which is then used as it is."""
+    preset = getattr(app.state, "webhook_queue", None)
+    if preset is not None:
+        return preset
+    key = await key_store_for_app(app).key()
+    keyed = getattr(app.state, "webhook_keyed_queue", None)
+    if keyed is None or not hmac.compare_digest(keyed.key, key):
+        keyed = KeyedQueue(key, WebhookQueue(app_session_maker(app), key))
+        app.state.webhook_keyed_queue = keyed
+    return keyed.queue

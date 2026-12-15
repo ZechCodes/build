@@ -154,6 +154,10 @@ class WebhookIntake:
         self._wake = wake or module_wake(queue.sessions)
         self._rate = rate or HookRateLimit()
 
+    @property
+    def queue(self) -> WebhookQueue:
+        return self._queue
+
     async def receive(self, token: str, body: bytes, headers: RawHeaders) -> IntakeReceipt:
         if len(body) > MAX_BODY_BYTES:
             raise BodyTooLarge("body over 1 MiB")

@@ -10,6 +10,7 @@ pub(in crate::app) mod files;
 mod persistence;
 mod settings;
 pub(in crate::app) use compaction::CompactionPolicies;
+pub(in crate::app) use compaction_wire::ScopeCompaction;
 
 pub(in crate::app) use persistence::isolation_downgrade_note;
 

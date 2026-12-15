@@ -7,6 +7,8 @@ pub(super) use assembly::FullProjection;
 use assembly::ListInputs;
 mod cache;
 mod layout;
+mod periodic;
+pub(super) use periodic::PeriodicProjection;
 mod refresh;
 mod rows;
 

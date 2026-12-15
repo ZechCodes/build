@@ -11,28 +11,59 @@ impl AppState {
         lists: SharedJson,
         owners: &BTreeSet<String>,
     ) -> PushFacts {
+        self.capture_owner_facts(&self.read_view.load().facts, lists, Some(owners), |id| {
+            self.entity_state_shared_item(id)
+        })
+    }
+
+    pub(in crate::app) fn capture_periodic_facts(
+        &self,
+        previous: &PushFacts,
+        owners: Option<&BTreeSet<String>>,
+    ) -> PushFacts {
+        // The worker supplies the very same named leaf for the board winner
+        // and push state. Do not render it here, even through a checkout alias.
+        self.capture_owner_facts(previous, SharedJson::default(), owners, |id| {
+            if self
+                .runs
+                .get(id)
+                .is_some_and(|active| active.run.state != crate::run::RunState::Archived)
+            {
+                None
+            } else {
+                self.entity_state_shared_item(id)
+            }
+        })
+    }
+
+    pub(super) fn capture_owner_facts(
+        &self,
+        previous: &PushFacts,
+        lists: SharedJson,
+        changed: Option<&BTreeSet<String>>,
+        state: impl Fn(&str) -> Option<SharedJson>,
+    ) -> PushFacts {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.push_facts");
-        let previous = self.read_view.load();
-        let mut snapshot = {
+        let mut snapshot = PushFacts {
+            lists,
+            ..PushFacts::default()
+        };
+        let all;
+        let owners = if let Some(changed) = changed {
             #[cfg(test)]
             let _phase = crate::timing::phase_samples::phase("publication.push_facts.clone");
-            PushFacts {
-                states: previous.facts.states.clone(),
-                threads: previous.facts.threads.clone(),
-                lists,
-                ..PushFacts::default()
-            }
-        };
-        // External checkout state can reflect a changed agent on the same
-        // root. Rebuild these cheap rows with the fresh checkout subjects.
-        {
-            #[cfg(test)]
-            let _phase = crate::timing::phase_samples::phase("publication.push_facts.prune_states");
+            snapshot.states = previous.states.clone();
+            snapshot.threads = previous.threads.clone();
+            // External checkout state can reflect a changed agent on the same root.
             snapshot
                 .states
                 .retain(|owner, _| self.plans.contains_key(owner) || self.runs.contains_key(owner));
-        }
+            changed
+        } else {
+            all = self.plans.keys().chain(self.runs.keys()).cloned().collect();
+            &all
+        };
         #[cfg(test)]
         let owners_phase = crate::timing::phase_samples::phase("publication.push_facts.owners");
         for owner in owners {
@@ -47,25 +78,27 @@ impl AppState {
                             crate::app::snapshot_projection::work_counts::named_branch::Source::RunState,
                         )
                     });
-                    if let Some(state) = self.entity_state_shared_item(owner) {
+                    if let Some(state) = state(owner) {
                         snapshot.states.insert(owner.clone(), state);
                     }
                 }
                 {
-                    snapshot.threads.insert(
-                        owner.clone(),
-                        self.push_thread_tails(owner, &previous.facts),
-                    );
+                    snapshot
+                        .threads
+                        .insert(owner.clone(), self.push_thread_tails(owner, previous));
                 }
             }
         }
         #[cfg(test)]
         drop(owners_phase);
-        self.refresh_push_thread_sessions(&mut snapshot);
+        if changed.is_some() {
+            self.refresh_push_thread_sessions(&mut snapshot);
+        }
         // Checkout facts carry their own identity and observation fences. Their
         // capture retains those generations while filling affected alias states.
-        self.capture_push_checkouts(&mut snapshot, &previous.facts);
-        self.capture_push_entities(&mut snapshot, &previous.facts);
+        self.capture_push_checkouts(&mut snapshot, previous, state);
+        self.capture_terminal_aliases(&mut snapshot, previous);
+        self.capture_push_entities(&mut snapshot, previous);
         snapshot
     }
 
@@ -89,5 +122,11 @@ impl AppState {
                     .map(|_| self.session_summary(owner));
             }
         }
+    }
+}
+
+impl PushFacts {
+    pub(in crate::app) fn set_run_state(&mut self, owner: String, row: SharedJson) {
+        self.states.insert(owner, row);
     }
 }

@@ -67,7 +67,7 @@ pub(in crate::app) use self::board::cache::DiffCacheKey;
 pub(in crate::app) use self::board::cache::{
     DiffComputeObserver, ExternalWorktreeRows, WORKSPACE_SUMMARY_TTL,
 };
-pub(in crate::app) use self::board::views::{working_time_json, EntitylessRow};
+pub(in crate::app) use self::board::views::EntitylessRow;
 pub(in crate::app) use self::board_index::{BoardIndex, CacheEffect, RefreshClaim};
 #[cfg(test)]
 pub(in crate::app) use self::fs::FS_READ_MAX_BYTES;

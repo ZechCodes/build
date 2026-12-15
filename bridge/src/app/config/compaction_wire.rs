@@ -1,9 +1,51 @@
 //! Scoped wire observations and invalidations; no session mutation belongs here.
 use crate::app::AppState;
-use crate::compaction::{CompactionScope, CompactionSource, ResolvedCompactionPolicy};
+use crate::compaction::{
+    CompactionScope, CompactionSource, CompactionThresholds, ResolvedCompactionPolicy,
+};
 use crate::harness::compaction::{AppliedCompactionPolicy, CompactionEnforcement};
 use crate::models::AgentProvider;
 use serde_json::{json, Value};
+
+type ProviderPolicies = [(
+    AgentProvider,
+    ResolvedCompactionPolicy,
+    ResolvedCompactionPolicy,
+); AgentProvider::ALL.len()];
+
+struct ScopePolicies {
+    providers: ProviderPolicies,
+    #[cfg(test)]
+    workspace: bool,
+}
+
+impl ScopePolicies {
+    fn render(self) -> Value {
+        #[cfg(test)]
+        if self.workspace {
+            crate::app::snapshot_projection::work_counts::policy_observations::workspace_render();
+        }
+        let mut inherited = serde_json::Map::new();
+        let mut effective = serde_json::Map::new();
+        for (provider, parent, policy) in self.providers {
+            inherited.insert(provider.wire_id().into(), parent.observation());
+            effective.insert(provider.wire_id().into(), policy.observation());
+        }
+        json!({"inherited": inherited, "effective": effective})
+    }
+}
+
+pub(in crate::app) struct ScopeCompaction {
+    thresholds: CompactionThresholds,
+    policies: ScopePolicies,
+}
+
+impl ScopeCompaction {
+    pub(in crate::app) fn write_to(self, record: &mut Value) {
+        record["compaction_thresholds"] = self.thresholds.read_value();
+        record["compaction"] = self.policies.render();
+    }
+}
 
 impl AppState {
     fn scope_parent(&self, scope: &CompactionScope) -> Option<CompactionScope> {
@@ -41,33 +83,37 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn scope_compaction_observation(&self, scope: &CompactionScope) -> Value {
-        #[cfg(test)]
-        if matches!(scope, CompactionScope::Workspace(_)) {
-            crate::app::snapshot_projection::work_counts::policy_observations::workspace_render();
-        }
+    fn capture_scope_policies(&self, scope: &CompactionScope) -> ScopePolicies {
         let parent = self.scope_parent(scope);
-        let mut inherited = serde_json::Map::new();
-        let mut effective = serde_json::Map::new();
-        for provider in AgentProvider::ALL {
-            inherited.insert(
-                provider.wire_id().into(),
-                self.scope_policy(parent.as_ref(), provider).observation(),
-            );
-            effective.insert(
-                provider.wire_id().into(),
-                self.scope_policy(Some(scope), provider).observation(),
-            );
+        ScopePolicies {
+            providers: AgentProvider::ALL.map(|provider| {
+                (
+                    provider,
+                    self.scope_policy(parent.as_ref(), provider),
+                    self.scope_policy(Some(scope), provider),
+                )
+            }),
+            #[cfg(test)]
+            workspace: matches!(scope, CompactionScope::Workspace(_)),
         }
-        json!({"inherited": inherited, "effective": effective})
+    }
+
+    pub(in crate::app) fn scope_compaction_observation(&self, scope: &CompactionScope) -> Value {
+        self.capture_scope_policies(scope).render()
+    }
+
+    pub(in crate::app) fn capture_scope_compaction(
+        &self,
+        scope: &CompactionScope,
+    ) -> ScopeCompaction {
+        ScopeCompaction {
+            thresholds: self.compaction_thresholds(scope).unwrap_or_default(),
+            policies: self.capture_scope_policies(scope),
+        }
     }
 
     pub(in crate::app) fn add_scope_compaction(&self, record: &mut Value, scope: &CompactionScope) {
-        record["compaction_thresholds"] = self
-            .compaction_thresholds(scope)
-            .unwrap_or_default()
-            .read_value();
-        record["compaction"] = self.scope_compaction_observation(scope);
+        self.capture_scope_compaction(scope).write_to(record);
     }
 
     pub(crate) fn set_project_compaction(

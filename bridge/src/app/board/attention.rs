@@ -1091,24 +1091,31 @@ impl AppState {
     /// seen comparison happens HERE, against the state clock, so every surface
     /// agrees on it rather than each re-deriving it.
     pub(in crate::app) fn attention_json(&self, id: &str) -> Value {
+        json!(self.attention_view(id))
+    }
+
+    pub(in crate::app) fn attention_view(
+        &self,
+        id: &str,
+    ) -> crate::api::v1::lifecycle::AttentionView {
+        let empty_attention = crate::attention::Attention::default();
         let attention = self
             .board
             .attention()
             .attention(id)
-            .cloned()
-            .unwrap_or_default();
+            .unwrap_or(&empty_attention);
         let clock = self.board.attention().clock(id);
         let created_at = clock.created_at.unwrap_or_else(now_rfc3339);
-        let state_changed_at = clock.state_changed_at.unwrap_or_else(|| created_at.clone());
-        json!({
-            "resume_at": attention.sort_key(&created_at),
-            "interacted": attention.last_interaction_at.is_some(),
-            "seen": attention.has_seen(&state_changed_at),
+        let state_changed_at = clock.state_changed_at.as_deref().unwrap_or(&created_at);
+        crate::api::v1::lifecycle::AttentionView {
+            resume_at: attention.sort_key(&created_at),
+            interacted: attention.last_interaction_at.is_some(),
+            seen: attention.has_seen(state_changed_at),
             // The inbox's own key, on every surface that renders an entity, so
             // a detail view and the list it was opened from agree about where
             // this piece of work sits.
-            "anchor": attention.anchor(&created_at),
-        })
+            anchor: attention.anchor(&created_at),
+        }
     }
 
     /// Where this entity sits in the inbox.

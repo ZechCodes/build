@@ -44,20 +44,7 @@ impl FullProjection {
         reusable: bool,
     ) -> Self {
         let layout = reusable.then(|| Arc::new(Layout::capture(app)));
-        let active_owners = layout
-            .as_ref()
-            .map(|layout| layout.expand_owners(app, &BTreeSet::new()))
-            .unwrap_or_default();
-        let cache = GlobalProjection {
-            structure: reusable
-                .then(|| app.snapshot_projection_structure())
-                .flatten(),
-            layout,
-            active_owners,
-            stat_versions: Arc::new(stat_versions(app)),
-            agent_states: Arc::new(agent_states(app)),
-            ..Default::default()
-        };
+        let cache = GlobalProjection::empty(app, layout);
         Self {
             cache,
             inputs: ListInputs::capture(app),
@@ -98,5 +85,25 @@ impl FullProjection {
         let delta = cache.publish(self.inputs, delta, previous);
         let facts = self.facts.with_lists(cache.lists());
         delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache))
+    }
+}
+
+impl GlobalProjection {
+    pub(super) fn empty(app: &AppState, layout: Option<Arc<Layout>>) -> Self {
+        let active_owners = layout
+            .as_ref()
+            .map(|layout| layout.expand_owners(app, &BTreeSet::new()))
+            .unwrap_or_default();
+        Self {
+            structure: layout
+                .is_some()
+                .then(|| app.snapshot_projection_structure())
+                .flatten(),
+            layout,
+            active_owners,
+            stat_versions: Arc::new(stat_versions(app)),
+            agent_states: Arc::new(agent_states(app)),
+            ..Default::default()
+        }
     }
 }

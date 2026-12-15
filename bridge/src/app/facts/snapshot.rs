@@ -551,34 +551,9 @@ pub(in crate::app) fn entity_facts(
 
 impl AppState {
     pub(in crate::app) fn push_facts_shared_snapshot(&self, lists: SharedJson) -> PushFacts {
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("publication.push_facts");
-        let previous = self.read_view.load();
-        let mut snapshot = PushFacts {
-            lists,
-            ..PushFacts::default()
-        };
-        #[cfg(test)]
-        let owners_phase = crate::timing::phase_samples::phase("publication.push_facts.owners");
-        for owner in self.plans.keys().chain(self.runs.keys()) {
-            {
-                if let Some(state) = self.entity_state_shared_item(owner) {
-                    snapshot.states.insert(owner.clone(), state);
-                }
-            }
-            {
-                snapshot.threads.insert(
-                    owner.clone(),
-                    self.push_thread_tails(owner, &previous.facts),
-                );
-            }
-        }
-        #[cfg(test)]
-        drop(owners_phase);
-        self.capture_push_checkouts(&mut snapshot, &previous.facts);
-        self.capture_terminal_aliases(&mut snapshot, &previous.facts);
-        self.capture_push_entities(&mut snapshot, &previous.facts);
-        snapshot
+        self.capture_owner_facts(&self.read_view.load().facts, lists, None, |id| {
+            self.entity_state_shared_item(id)
+        })
     }
 
     fn push_thread_tails(&self, owner: &str, previous: &PushFacts) -> Vec<PushThread> {
@@ -610,7 +585,12 @@ impl AppState {
             .collect()
     }
 
-    fn capture_push_checkouts(&self, snapshot: &mut PushFacts, previous: &PushFacts) {
+    fn capture_push_checkouts(
+        &self,
+        snapshot: &mut PushFacts,
+        previous: &PushFacts,
+        state: impl Fn(&str) -> Option<SharedJson>,
+    ) {
         let subjects = {
             #[cfg(test)]
             let _phase =
@@ -623,7 +603,7 @@ impl AppState {
         for (entity, subject) in subjects {
             {
                 if let Entry::Vacant(entry) = snapshot.states.entry(entity.clone()) {
-                    if let Some(state) = self.entity_state_shared_item(&entity) {
+                    if let Some(state) = state(&entity) {
                         entry.insert(state);
                     }
                 }

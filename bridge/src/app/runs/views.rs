@@ -1,8 +1,12 @@
+use crate::api::v1::lifecycle::AttentionView;
+use crate::app::board_index::EntityClock;
 use crate::app::{require_str, view_thread_detail, AppState, DigestScope};
+use crate::models::ModelChoice;
 use crate::orchestrator::ActiveRun;
 use crate::run::{RunState, StageProgress, StageProgressState};
-use crate::thread::ThreadDetail;
+use crate::thread::{Thread, ThreadDetail, UnreadSummary};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 pub(in crate::app) fn diff_json(diff: &crate::diff::WorktreeDiff) -> Value {
     let files: Vec<Value> = diff
@@ -91,6 +95,83 @@ pub(in crate::app) fn run_stage_progress_str(state: &StageProgressState) -> Stri
     .to_string()
 }
 
+/// Owned inputs for the run row, shared by the foreground and maintenance renderers.
+struct RunRow {
+    run_id: String,
+    plan_id: Option<String>,
+    goal: String,
+    state: RunState,
+    unread: UnreadSummary,
+    muted: bool,
+    dismissed: bool,
+    branch: String,
+    base_branch: String,
+    base_sha: Option<String>,
+    worktree_path: PathBuf,
+    summary: Option<String>,
+    last_error: Option<String>,
+    project: String,
+    project_id: String,
+    harness: String,
+    model_choice: ModelChoice,
+    auto_advance: bool,
+    current_stage_id: Option<String>,
+    adopted: bool,
+    can_finish: bool,
+    clock: EntityClock,
+    attention: AttentionView,
+}
+
+impl RunRow {
+    fn render(self, thread: Value, agents: Vec<Value>, stages: &[StageProgress]) -> Value {
+        let mut view = json!({
+            "run_id": self.run_id,
+            "implementation_id": self.run_id,
+            "task_id": self.plan_id,
+            "plan_id": self.plan_id,
+            "goal": self.goal,
+            "state": run_state_str(&self.state),
+            // Event-driven, and `needs_attention` is the same fact under the
+            // name the SPA already reads.
+            "needs_attention": self.unread.is_unread(),
+            "unread": self.unread.is_unread(),
+            "unread_count": self.unread.count,
+            "unread_reason": self.unread.reason,
+            // Muted entries stay visible with their badge zeroed. Dismissed
+            // entries stay out of the inbox until a new message revives them.
+            "muted": self.muted,
+            "dismissed": self.dismissed,
+            "branch": self.branch,
+            "base_branch": self.base_branch,
+            "base_sha": self.base_sha,
+            "worktree_path": self.worktree_path.display().to_string(),
+            "summary": self.summary,
+            "last_error": self.last_error,
+            "project": self.project,
+            "project_id": self.project_id,
+            "harness": self.harness,
+            "provider": self.model_choice.provider,
+            "model": self.model_choice.model,
+            "effort": self.model_choice.effort,
+            // Review prioritization: an overlay on the diff, never a gate.
+            "auto_advance": self.auto_advance,
+            "current_stage_id": self.current_stage_id,
+            "adopted": self.adopted,
+            "can_finish": self.can_finish,
+            "created_at": self.clock.created_at,
+            "updated_at": self.clock.updated_at,
+            "state_changed_at": self.clock.state_changed_at,
+            "attention": self.attention,
+        });
+        view["thread"] = thread;
+        // The rail's bubble strip — see `plan_view`. This renderer already
+        // returns owned JSON, so attach it without serializing a second copy.
+        view["agents"] = Value::Array(agents);
+        view["stages"] = Value::Array(stages.iter().map(run_stage_json).collect());
+        view
+    }
+}
+
 impl AppState {
     pub(crate) fn run_get(&mut self, params: &Value) -> Result<Value, String> {
         let run_id = require_str(params, "run_id")?;
@@ -125,76 +206,81 @@ impl AppState {
         thread_detail: ThreadDetail,
         scope: DigestScope,
     ) -> Value {
-        let project_id = self
-            .projects
-            .project_id_of(run_id)
-            .unwrap_or_default()
-            .to_string();
+        let conversation = self.conversation_thread_for_run(active);
+        let row = self.capture_run_row(run_id, active, conversation);
+        // A branch with no agents has no conversation yet, and an empty one is
+        // what says so: the client paints the new-agent view under it.
+        let no_conversation = Thread::default();
+        let conversation = conversation.unwrap_or(&no_conversation);
+        let thread = match thread_detail {
+            ThreadDetail::Digest => self.snapshot_thread_digest(conversation),
+            ThreadDetail::Full => conversation.wire_value(),
+            ThreadDetail::Page(limit) => self.first_thread_page(conversation, limit),
+        };
+        row.render(thread, self.agent_digests(run_id, scope), &active.stages)
+    }
+
+    /// Take the current list inputs under the app guard for rendering on the worker.
+    pub(in crate::app) fn capture_run_view(
+        &self,
+        run_id: &str,
+        active: &ActiveRun,
+        scope: DigestScope,
+    ) -> impl FnOnce() -> Value + Send + 'static {
+        let conversation = self.conversation_thread_for_run(active);
+        let row = self.capture_run_row(run_id, active, conversation);
+        let no_conversation = Thread::default();
+        let thread = self.capture_thread_digest(conversation.unwrap_or(&no_conversation));
+        let agents = self.capture_agent_digests(run_id, scope);
+        let stages = active.stages.clone();
+        move || row.render(thread(), agents(), &stages)
+    }
+
+    fn capture_run_row(
+        &self,
+        run_id: &str,
+        active: &ActiveRun,
+        conversation: Option<&Thread>,
+    ) -> RunRow {
+        let project_id = self.projects.project_id_of(run_id).unwrap_or_default();
         let project = self
             .projects
             .iter()
             .find(|p| p.id == project_id)
             .map(|p| p.name.clone())
             .unwrap_or_default();
-        let unread = self.unread_for(run_id, self.conversation_thread_for_run(active));
-        // A branch with no agents has no conversation yet, and an empty one is
-        // what says so: the client paints the new-agent view under it.
-        let no_conversation = crate::thread::Thread::default();
-        let conversation = self
-            .conversation_thread_for_run(active)
-            .unwrap_or(&no_conversation);
-        let mut view = json!({
-            "run_id": run_id,
-            "implementation_id": run_id,
-            "task_id": active.run.plan_id.as_ref().map(|p| p.0.clone()),
-            "plan_id": active.run.plan_id.as_ref().map(|p| p.0.clone()),
-            "goal": active.run.goal,
-            "state": run_state_str(&active.run.state),
-            // Event-driven, and `needs_attention` is the same fact under the
-            // name the SPA already reads.
-            "needs_attention": unread.is_unread(),
-            "unread": unread.is_unread(),
-            "unread_count": unread.count,
-            "unread_reason": unread.reason,
-            // Told the entry to stop asking. The badge above is already zeroed
-            // by it; this is what the inbox renders the control from.
-            "muted": self.is_muted(run_id),
-            // Cleared out of the inbox until the conversation asks again. Mute
-            // silences a row that stays; this one is not in the list at all.
-            "dismissed": self.is_dismissed(run_id),
-            "branch": self.snapshot_run_branch(run_id, &active.worktree),
-            "base_branch": active.worktree.base_branch,
-            "base_sha": active.base_sha,
-            "worktree_path": active.worktree.path.display().to_string(),
-            "summary": active.last_summary,
-            "last_error": active.last_error,
-            "project": project,
-            "project_id": project_id,
-            "harness": if self.qa_agent { self.harness.as_str() } else { active.model_choice.provider.label() },
-            "provider": active.model_choice.provider,
-            "model": active.model_choice.model,
-            "effort": active.model_choice.effort,
-            // Review prioritization: an overlay on the diff, never a gate.
-            "auto_advance": active.auto_advance,
-            "current_stage_id": active.current_stage_id,
-            "adopted": active.adopted,
-            "can_finish": active.run.state == RunState::Merged
-                || (active.run.state == RunState::Review && self.snapshot_path_exists(&active.worktree.path)),
-            "created_at": self.board.attention().clock(run_id).created_at,
-            "updated_at": self.board.attention().clock(run_id).updated_at,
-            "state_changed_at": self.board.attention().clock(run_id).state_changed_at,
-        });
-        view["attention"] = self.attention_json(run_id);
-        view["thread"] = match thread_detail {
-            ThreadDetail::Digest => self.snapshot_thread_digest(conversation),
-            ThreadDetail::Full => conversation.wire_value(),
-            ThreadDetail::Page(limit) => self.first_thread_page(conversation, limit),
-        };
-        // The rail's bubble strip — see `plan_view`. These renderers already
-        // return owned JSON, so attach it without serializing a second copy.
-        view["agents"] = Value::Array(self.agent_digests(run_id, scope));
-        view["stages"] = Value::Array(active.stages.iter().map(run_stage_json).collect());
-        view
+        RunRow {
+            run_id: run_id.to_owned(),
+            plan_id: active.run.plan_id.as_ref().map(|id| id.0.clone()),
+            goal: active.run.goal.clone(),
+            state: active.run.state,
+            unread: self.unread_for(run_id, conversation),
+            muted: self.is_muted(run_id),
+            dismissed: self.is_dismissed(run_id),
+            branch: self.snapshot_run_branch(run_id, &active.worktree),
+            base_branch: active.worktree.base_branch.clone(),
+            base_sha: active.base_sha.clone(),
+            worktree_path: active.worktree.path.clone(),
+            summary: active.last_summary.clone(),
+            last_error: active.last_error.clone(),
+            project,
+            project_id: project_id.to_owned(),
+            harness: if self.qa_agent {
+                self.harness.as_str()
+            } else {
+                active.model_choice.provider.label()
+            }
+            .to_owned(),
+            model_choice: active.model_choice.clone(),
+            auto_advance: active.auto_advance,
+            current_stage_id: active.current_stage_id.clone(),
+            adopted: active.adopted,
+            can_finish: active.run.state == RunState::Merged
+                || (active.run.state == RunState::Review
+                    && self.snapshot_path_exists(&active.worktree.path)),
+            clock: self.board.attention().clock(run_id),
+            attention: self.attention_view(run_id),
+        }
     }
 
     /// The live run that already owns the checkout a client names by

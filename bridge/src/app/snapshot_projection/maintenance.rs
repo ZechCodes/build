@@ -1,10 +1,28 @@
 //! Periodic producers replace maintenance formerly triggered by list reads.
+use super::incremental::PeriodicProjection;
 use super::AppState;
 use crate::app::off_the_workers;
 use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+struct InstallTimings {
+    apply: Duration,
+    metadata: Duration,
+    projection: Duration,
+}
+
+impl InstallTimings {
+    fn log(&self) {
+        crate::logline::say(format_args!(
+            "snapshot.maintenance.install apply_ms={:.3} metadata_ms={:.3} projection_ms={:.3}",
+            self.apply.as_secs_f64() * 1000.,
+            self.metadata.as_secs_f64() * 1000.,
+            self.projection.as_secs_f64() * 1000.,
+        ));
+    }
+}
 
 pub(in crate::app) struct MaintenanceInputs {
     board: crate::app::board::BoardRefresh,
@@ -95,15 +113,25 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn install_maintenance_results(
         &mut self,
         results: MaintenanceResults,
-    ) -> Option<MaintenanceProjection> {
+    ) -> Option<PeriodicProjection> {
+        self.timed_install_maintenance_results(results).0
+    }
+
+    fn timed_install_maintenance_results(
+        &mut self,
+        results: MaintenanceResults,
+    ) -> (Option<PeriodicProjection>, InstallTimings) {
+        let start = Instant::now();
         #[cfg(test)]
         let apply = crate::timing::phase_samples::stage("maintenance.apply");
         MaintenanceInstall(self).apply(results);
         #[cfg(test)]
         drop(apply);
+        let applied = Instant::now();
         // Alias and live binding changes need a fresh admission overlay even
         // on ticks where no workspace manifest required a write.
         #[cfg(test)]
@@ -112,9 +140,19 @@ impl AppState {
         self.publish_read_metadata_only();
         #[cfg(test)]
         drop(metadata);
+        let published = Instant::now();
         #[cfg(test)]
         let _projection = crate::timing::phase_samples::stage("maintenance.projection");
-        self.capture_maintenance_projection()
+        let captured = self.capture_periodic_projection();
+        drop(_ownership);
+        (
+            captured,
+            InstallTimings {
+                apply: applied.duration_since(start),
+                metadata: published.duration_since(applied),
+                projection: published.elapsed(),
+            },
+        )
     }
 
     /// Let integration fixtures exercise the real periodic producer without
@@ -151,10 +189,11 @@ impl AppState {
                     let inputs = LoggedAppLock::lock(&state, "snapshot.maintenance.capture")
                         .capture_maintenance_inputs();
                     let results = inputs.load();
-                    let captured = {
+                    let (captured, timings) = {
                         let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                        app.install_maintenance_results(results)
+                        app.timed_install_maintenance_results(results)
                     };
+                    timings.log();
                     if let Some(captured) = captured {
                         let delta = captured.assemble();
                         let app = LoggedAppLock::lock(&state, "snapshot.maintenance.publish");

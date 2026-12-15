@@ -538,7 +538,7 @@ fn newer_version_from_stale_base_cannot_replace_a_published_sibling() {
 
 #[tokio::test]
 async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
-    let (_root, mut app) = fixture();
+    let (_root, app) = fixture();
     let requests = requests(&app);
     // Refresh real probes once to establish the observed physical layout.
     let state = app.shared();
@@ -554,9 +554,14 @@ async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
     let (captured, work) = crate::app::snapshot_projection::work_counts::measure(|| {
         app.install_maintenance_results(results).unwrap()
     });
-    app.publish_prepared_snapshot_projection(captured.assemble());
+    assert_eq!(work.branches, 0, "{work:?}");
+    drop(app);
+    let (delta, rendered) =
+        crate::app::snapshot_projection::work_counts::measure(|| captured.assemble());
+    let app = state.lock().unwrap();
+    app.publish_prepared_snapshot_projection(delta);
     let published = app.read_view.load();
     assert_full_reference(&app, &published, &requests);
     assert_eq!(work.workspace_details_full, 0, "{work:?}");
-    assert!(work.branches < app.runs.len(), "{work:?}");
+    assert_eq!(rendered.branches, 1, "{rendered:?}");
 }

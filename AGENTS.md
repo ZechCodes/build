@@ -318,9 +318,11 @@ On a busy Linux bridge host, agents can queue the heaviest gates across
 workspaces with `scripts/shared-gate.sh bridge-test`, `scripts/shared-gate.sh
 bridge-clippy` or `scripts/shared-gate.sh spa-test` from the repo root after
 the usual dependency setup. These run the corresponding niced commands below
-with up to four Cargo jobs, Rust test threads or Vitest workers. Only invocations
-of this helper sharing the same home directory queue behind each other. The
-helper uses util-linux `flock` and returns the gate's exit code. Run
+with up to four Cargo jobs, Rust test threads or Vitest workers. `spa-test` runs
+on the Node `spa/.nvmrc` pins: the one on `PATH` when it is that version,
+otherwise the copy mise or nvm installed, and it stops if there is none. Only
+invocations of this helper sharing the same home directory queue behind each
+other. The helper uses util-linux `flock` and returns the gate's exit code. Run
 `nice -n 10 scripts/test-shared-gate.sh` to check the helper offline.
 
 | tier | from | commands |

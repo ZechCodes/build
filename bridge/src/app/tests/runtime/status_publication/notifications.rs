@@ -17,6 +17,14 @@ struct Subscriber {
 
 impl Subscriber {
     fn attach(fixture: &Fixture) -> Self {
+        let mut subscriber = Self::subscribe(fixture);
+        subscriber.bus.note_board();
+        subscriber.bus.note_entity(OWNER);
+        subscriber.consume_before_publication(START);
+        subscriber
+    }
+
+    fn subscribe(fixture: &Fixture) -> Self {
         let bus = {
             let mut app = fixture.state.lock().unwrap();
             assert!(app
@@ -44,11 +52,7 @@ impl Subscriber {
                 priority: Default::default(),
             },
         );
-        let mut subscriber = Self { bus, incoming, key };
-        subscriber.bus.note_board();
-        subscriber.bus.note_entity(OWNER);
-        subscriber.consume_before_publication(START);
-        subscriber
+        Self { bus, incoming, key }
     }
 
     fn flush(&mut self) -> Vec<Value> {
@@ -203,6 +207,116 @@ fn status_final_publication_owes_fresh_notice_after_pre_final_flush() {
 #[test]
 fn status_attention_save_failure_still_owes_the_observed_final_notice() {
     observer_notice_survives_early_flush(true);
+}
+
+#[test]
+fn a_provider_stop_after_a_completion_report_publishes_while_a_sibling_works() {
+    let working = snapshot(AgentStatus::Working, START);
+    let (status, receiver) = tokio::sync::watch::channel(working.clone());
+    let mut fixture = Fixture::with_status_session(
+        false,
+        DictatedSession::reporting(AgentStatus::Working).watching_status(receiver),
+    );
+    let sibling = {
+        let mut app = fixture.state.lock().unwrap();
+        let mut run = app.take_run(OWNER).unwrap();
+        let sibling = run
+            .agents
+            .add(OWNER, ModelChoice::default(), START)
+            .id
+            .clone();
+        let root = AppState::canonical_root(&run.worktree.path);
+        let _staged = app.stage_adoption_workspace(OWNER, &run);
+        app.finish_run_mutation(OWNER.into(), run).unwrap();
+        insert_agent_tab(
+            &mut app,
+            &root,
+            OWNER,
+            &sibling,
+            DictatedSession::reporting(AgentStatus::Working),
+        );
+        app.record_agent_working_since(OWNER, &sibling, Some(START.into()));
+        sibling
+    };
+    fixture.observe(&working);
+    let mut subscriber = Subscriber::subscribe(&fixture);
+    {
+        let mut app = fixture.state.lock().unwrap();
+        app.on_agent_mcp_action(
+            OWNER,
+            &fixture.agent,
+            BridgeAction::PostThreadMessage {
+                body: "Finished the fixture work".into(),
+                still_working: false,
+                attachments: Vec::new(),
+                options: Vec::new(),
+            },
+        )
+        .unwrap();
+    }
+    let completed = subscriber
+        .flush()
+        .into_iter()
+        .find(|item| item["entity_id"] == OWNER)
+        .expect("the report publishes while its provider is still working");
+    assert!(fixture.durable_agent().working_since.is_none());
+    assert_eq!(
+        status_agents(&completed["state"], &fixture.agent, &sibling),
+        (true, true)
+    );
+
+    // No newer activity stamp, no saved clock left to clear, and the sibling
+    // keeps aggregate attention working. Only A's provider status changed.
+    let waiting = snapshot(AgentStatus::Waiting, START);
+    status.send(waiting.clone()).unwrap();
+    fixture.observe(&waiting);
+    let current = state(&fixture);
+    let stopped = status_agents(&current, &fixture.agent, &sibling);
+    assert_eq!(stopped, (false, true));
+    let root = fixture.state.lock().unwrap().read_view.load();
+    let board = root.get_owned("board.list", "").unwrap();
+    for field in ["runs", "items"] {
+        let row = board[field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["run_id"] == OWNER)
+            .unwrap();
+        assert_eq!(status_agents(row, &fixture.agent, &sibling), stopped);
+    }
+    let detail = root.get_owned("workspace.get", OWNER).unwrap();
+    assert_eq!(status_agents(&detail, &fixture.agent, &sibling), stopped);
+    let notice = subscriber
+        .flush()
+        .into_iter()
+        .find(|item| item["entity_id"] == OWNER)
+        .expect("the provider stop must notify the unopened conversation");
+    assert_eq!(
+        status_agents(&notice["state"], &fixture.agent, &sibling),
+        stopped
+    );
+    fixture.observe(&waiting);
+    assert!(
+        !subscriber.bus.has_pending(),
+        "an unchanged status owes no invalidation"
+    );
+    assert!(
+        subscriber.flush().is_empty(),
+        "an unchanged status owes no notice"
+    );
+}
+
+fn status_agents(row: &Value, first: &str, sibling: &str) -> (bool, bool) {
+    let agents = row["agents"].as_array().unwrap();
+    let digest = |id| agents.iter().find(|agent| agent["id"] == id).unwrap();
+    let first = digest(first);
+    assert!(first["working_time"].is_null());
+    let sibling = digest(sibling);
+    assert_eq!(sibling["working_time"]["since"], START);
+    (
+        first["working"].as_bool().unwrap(),
+        sibling["working"].as_bool().unwrap(),
+    )
 }
 
 #[test]

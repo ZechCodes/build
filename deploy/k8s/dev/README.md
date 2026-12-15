@@ -64,9 +64,8 @@ stack before production; production bridge authorization is unchanged.
 ## Webhook fingerprint key
 
 The app uses this dedicated key to recognise retries for 30 days. Keep it
-stable across replicas and restarts and back it up with the dev secrets.
-Keep it separate from hook credentials and from `build-app`, which the
-migration Job imports in full.
+stable across replicas and restarts, separate from hook credentials and
+from `build-app`, which the migration Job imports in full.
 
 For first creation only, use a private operator terminal with recording
 disabled and set `DEV_CONTEXT` to the verified dev context. This writes
@@ -81,6 +80,7 @@ If the Secret already exists, stop and verify its provenance before proceeding.
   : "${DEV_CONTEXT:?set the verified dev context}"
   key_dir="$(mktemp -d)"
   trap 'rm -rf -- "$key_dir"' EXIT
+  trap 'exit 1' HUP INT TERM
   python3 - "$key_dir/fingerprint-key" <<'PYTHON'
 import base64
 from pathlib import Path
@@ -94,10 +94,22 @@ PYTHON
 )
 ```
 
+After creation, back up `build-dev/build-webhook-fingerprint` in an
+approved encrypted dev secret store. In the same private terminal with
+tracing off and `pipefail` enabled, pipe only the Secret's
+`.data.fingerprint-key` through one base64 decode directly into the
+store's stdin import. This removes Kubernetes' encoding and preserves the
+base64 text the app needs. Never display the value or put it in an argument.
+Verify the import using the store's entry metadata. If creation was
+interrupted, check whether the Secret exists before trying again.
+
 The optional, read-only directory mount lets the app start without the
 Secret. Intake returns HTTP 503 `intake_unavailable` until a valid file
 appears at `WEBHOOK_FINGERPRINT_KEY_FILE`. Once Kubernetes projects the
 file, the next request can initialise the queue without a restart.
+After a successful load the app caches the key. Replacing it requires
+restarting the app, and retries of calls accepted under the old key can
+be stored again for the rest of their 30-day retention window.
 
 ## Hosted tunnel provisioner
 
@@ -138,6 +150,7 @@ assignments encrypted with it exist.
   : "${DEV_CONTEXT:?set the verified dev context}"
   credentials_dir="$(mktemp -d)"
   trap 'rm -rf -- "$credentials_dir"' EXIT
+  trap 'exit 1' HUP INT TERM
   python3 - "$credentials_dir" <<'PYTHON'
 import base64
 import getpass

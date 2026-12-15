@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 mod digests;
+pub(in crate::app) use digests::{DigestCaptures, RenderedDigests};
 
 fn agent_list_row(entity_id: &str, agents: Vec<Value>, pin: Option<&str>) -> Value {
     let mut listed = json!({ "entity_id": entity_id });

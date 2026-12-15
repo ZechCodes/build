@@ -1,5 +1,8 @@
 use crate::app::read_view::SharedJson;
-use crate::app::{run_state_str, DigestScope, ExternalWorktreeRows, WORKSPACE_SUMMARY_TTL};
+use crate::app::{
+    run_state_str, DigestCaptures, DigestScope, ExternalWorktreeRows, RenderedDigests,
+    WORKSPACE_SUMMARY_TTL,
+};
 use crate::run::RunState;
 use crate::session_summary::SessionSummary;
 use crate::store::now_rfc3339;
@@ -980,10 +983,11 @@ impl AppState {
         &self,
         run_id: &str,
         stat: &Value,
-    ) -> impl FnOnce() -> crate::branch::WorkItemCandidate + Send + 'static {
+        captures: &mut DigestCaptures,
+    ) -> impl FnOnce(&RenderedDigests) -> crate::branch::WorkItemCandidate + Send + 'static {
         let fields = self.run_branch_fields(run_id, stat);
-        let agents = self.capture_agent_digests(run_id, DigestScope::Detail);
-        move || fields.render(agents)
+        let agents = self.capture_agent_digests(run_id, DigestScope::Detail, captures);
+        move |digests| fields.render(|| agents(digests))
     }
 
     fn run_branch_fields(&self, run_id: &str, stat: &Value) -> RunBranchFields {

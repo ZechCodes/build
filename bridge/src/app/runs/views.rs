@@ -1,6 +1,8 @@
 use crate::api::v1::lifecycle::AttentionView;
 use crate::app::board_index::EntityClock;
-use crate::app::{require_str, view_thread_detail, AppState, DigestScope};
+use crate::app::{
+    require_str, view_thread_detail, AppState, DigestCaptures, DigestScope, RenderedDigests,
+};
 use crate::models::ModelChoice;
 use crate::orchestrator::ActiveRun;
 use crate::run::{RunState, StageProgress, StageProgressState};
@@ -228,14 +230,15 @@ impl AppState {
         run_id: &str,
         active: &ActiveRun,
         scope: DigestScope,
-    ) -> impl FnOnce() -> Value + Send + 'static {
+        captures: &mut DigestCaptures,
+    ) -> impl FnOnce(&RenderedDigests) -> Value + Send + 'static {
         let conversation = self.conversation_thread_for_run(active);
         let row = self.capture_run_row(run_id, active, conversation);
         let no_conversation = Thread::default();
         let thread = self.capture_thread_digest(conversation.unwrap_or(&no_conversation));
-        let agents = self.capture_agent_digests(run_id, scope);
+        let agents = self.capture_agent_digests(run_id, scope, captures);
         let stages = active.stages.clone();
-        move || row.render(thread(), agents(), &stages)
+        move |digests| row.render(thread(), agents(digests), &stages)
     }
 
     fn capture_run_row(

@@ -4,7 +4,7 @@ use super::layout::Layout;
 use super::rows::Row;
 use super::*;
 use crate::app::facts::PushFacts;
-use crate::app::DigestScope;
+use crate::app::{DigestCaptures, DigestScope, RenderedDigests};
 use crate::run::RunState;
 
 pub(in crate::app) struct PeriodicProjection(Box<dyn FnOnce() -> SnapshotDelta + Send>);
@@ -42,10 +42,11 @@ impl AppState {
             _ => (GlobalProjection::empty(self, Some(layout.clone())), None),
         };
         let changed = changed.as_ref();
-        let runs = capture_runs(self, changed);
+        let mut captures = DigestCaptures::default();
+        let runs = capture_runs(self, changed, &mut captures);
         let board = capture_board(self);
         let workspaces = capture_workspaces(self, &cache, changed);
-        let details = self.capture_workspace_snapshot_details(&base, changed);
+        let details = self.capture_workspace_snapshot_details(&base, changed, &mut captures);
         let inputs = ListInputs::capture(self);
         let mut facts = self.capture_periodic_facts(&base.facts, changed);
         let delta = self.prepare_native_project_snapshots(delta, &base);
@@ -55,10 +56,14 @@ impl AppState {
         let mut agents = Vec::with_capacity(requested.len());
         for owner in requested {
             delta = self.prepare_snapshot_histories(delta, Some(&owner));
-            agents.push((self.capture_snapshot_agent_list(&owner), owner));
+            agents.push((
+                self.capture_snapshot_agent_list(&owner, &mut captures),
+                owner,
+            ));
         }
         Some(PeriodicProjection(Box::new(move || {
-            runs(&mut cache, &mut facts);
+            let digests = captures.render();
+            runs(&mut cache, &mut facts, &digests);
             board(&mut cache);
             workspaces(&mut cache.workspaces);
             cache.projects = projects
@@ -76,11 +81,13 @@ impl AppState {
                 .collect();
             for (render, owner) in agents {
                 delta = match render {
-                    Some(render) => put_changed(delta, &base, "agent.list", &owner, render()),
+                    Some(render) => {
+                        put_changed(delta, &base, "agent.list", &owner, render(&digests))
+                    }
                     None => delta.remove("agent.list", owner),
                 };
             }
-            let delta = details.assemble(delta, &base);
+            let delta = details.assemble(delta, &base, &digests);
             let delta = cache.publish(inputs, delta, &base);
             let facts = facts.with_lists(cache.lists());
             delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache))
@@ -91,7 +98,8 @@ impl AppState {
 fn capture_runs(
     app: &AppState,
     changed: Option<&BTreeSet<String>>,
-) -> impl FnOnce(&mut GlobalProjection, &mut PushFacts) + Send + 'static {
+    captures: &mut DigestCaptures,
+) -> impl FnOnce(&mut GlobalProjection, &mut PushFacts, &RenderedDigests) + Send + 'static {
     let full = changed.is_none();
     let runs = app
         .runs
@@ -107,21 +115,21 @@ fn capture_runs(
                 .run_stat(id)
                 .map(|s| s.value.clone())
                 .unwrap_or(Value::Null);
-            let view = app.capture_run_view(id, active, DigestScope::List);
-            let branch = app.capture_branch_candidate(id, &stat);
+            let view = app.capture_run_view(id, active, DigestScope::List, captures);
+            let branch = app.capture_branch_candidate(id, &stat, captures);
             let watched = active.agents.is_empty() || active.agents.iter().any(|a| a.watched);
             (stat, view, branch, watched)
         })
         .collect::<Vec<_>>();
-    move |cache, facts| {
+    move |cache, facts, digests| {
         let mut candidates = Vec::new();
         let mut named = HashMap::new();
         let mut rows = Vec::with_capacity(runs.len());
         for (stat, view, branch, watched) in runs {
-            let mut view = view();
+            let mut view = view(digests);
             view["stat"] = stat;
             let row = Row::new("run_id", view);
-            let mut candidate = branch();
+            let mut candidate = branch(digests);
             let value = SharedJson::value(crate::branch::named_project_row(candidate.row));
             facts.set_run_state(row.id.clone(), value.clone());
             if watched {

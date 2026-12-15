@@ -33,6 +33,7 @@ pub(in crate::app) use maintenance::{WorkspaceChanges, WorkspaceSnapshotRefresh}
 #[cfg(test)]
 pub(in crate::app) use ownership::work_counts as ownership_work_counts;
 pub(in crate::app) use ownership::{ProjectionOwnership, ProjectionStructure, RootsOwnership};
+pub(in crate::app) use projection_rendering::AgentDigestKey;
 #[cfg(test)]
 pub(in crate::app) use reclaim::probe_reclaim_stop_for_test;
 #[cfg(test)]

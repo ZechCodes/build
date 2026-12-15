@@ -1,15 +1,56 @@
 use super::DigestScope;
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::board::views::seconds_since;
+use crate::app::workspaces::AgentDigestKey;
 use crate::app::{AppState, TabKey};
 use crate::harness::harness_for;
 use crate::models::ModelChoice;
 use crate::project_roster::ProjectRole;
 use crate::thread::{Thread, UnreadSummary};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The most of an opening message a bubble's title wears.
 const TITLE_MAX_CHARS: usize = 120;
+
+fn digest_key(
+    owner: &str,
+    agent: &Agent,
+    root: Option<&Path>,
+    scope: DigestScope,
+) -> AgentDigestKey {
+    (
+        owner.to_owned(),
+        agent.id.clone(),
+        root.map(Path::to_owned),
+        matches!(scope, DigestScope::Detail),
+    )
+}
+
+/// A session can change even while the app guard is held. Each periodic
+/// candidate samples a canonical digest once, then its rows share the slot.
+#[derive(Default)]
+pub(in crate::app) struct DigestCaptures {
+    slots: BTreeMap<AgentDigestKey, usize>,
+    inputs: Vec<AgentDigest>,
+}
+
+pub(in crate::app) struct RenderedDigests(Vec<Value>);
+
+impl DigestCaptures {
+    fn slot(&mut self, key: AgentDigestKey, capture: impl FnOnce() -> AgentDigest) -> usize {
+        *self.slots.entry(key).or_insert_with(|| {
+            let index = self.inputs.len();
+            self.inputs.push(capture());
+            index
+        })
+    }
+
+    pub(in crate::app) fn render(self) -> RenderedDigests {
+        RenderedDigests(self.inputs.into_iter().map(AgentDigest::render).collect())
+    }
+}
 
 struct AgentDigest {
     id: String,
@@ -66,8 +107,9 @@ impl AppState {
         &self,
         entity_id: &str,
         scope: DigestScope,
-    ) -> impl FnOnce() -> Vec<Value> + Send + 'static {
-        self.capture_listed_digests(entity_id, scope, false)
+        captures: &mut DigestCaptures,
+    ) -> impl FnOnce(&RenderedDigests) -> Vec<Value> + Send + 'static {
+        self.capture_listed_digests(entity_id, scope, false, captures)
     }
 
     fn capture_listed_digests(
@@ -75,25 +117,39 @@ impl AppState {
         entity_id: &str,
         scope: DigestScope,
         include_workers: bool,
-    ) -> impl FnOnce() -> Vec<Value> + Send + 'static {
+        captures: &mut DigestCaptures,
+    ) -> impl FnOnce(&RenderedDigests) -> Vec<Value> + Send + 'static {
         let root = self.entity_agent_snapshot_root(entity_id);
-        let inputs = self
+        let slots = self
             .listed_agents(entity_id, include_workers)
             .into_iter()
-            .map(|agent| self.capture_agent_digest(entity_id, agent, root.as_deref(), scope))
+            .map(|agent| {
+                let key = digest_key(entity_id, agent, root.as_deref(), scope);
+                captures.slot(key, || {
+                    self.capture_agent_digest(entity_id, agent, root.as_deref(), scope)
+                })
+            })
             .collect::<Vec<_>>();
-        move || inputs.into_iter().map(AgentDigest::render).collect()
+        move |digests| {
+            slots
+                .into_iter()
+                .map(|slot| digests.0[slot].clone())
+                .collect()
+        }
     }
 
     pub(in crate::app) fn capture_snapshot_agent_list(
         &self,
         owner: &str,
-    ) -> Option<impl FnOnce() -> Value + Send + 'static> {
+        captures: &mut DigestCaptures,
+    ) -> Option<impl FnOnce(&RenderedDigests) -> Value + Send + 'static> {
         self.entity_agents(owner).ok()?;
-        let agents = self.capture_listed_digests(owner, DigestScope::List, true);
+        let agents = self.capture_listed_digests(owner, DigestScope::List, true, captures);
         let pin = self.project_pin(owner).map(str::to_owned);
         let owner = owner.to_owned();
-        Some(move || super::agent_list_row(&owner, agents(), pin.as_deref()))
+        Some(move |digests: &RenderedDigests| {
+            super::agent_list_row(&owner, agents(digests), pin.as_deref())
+        })
     }
 
     /// One bubble: who the agent is, what it runs on, whether it is live, and
@@ -120,12 +176,7 @@ impl AppState {
                 .capture_agent_digest(entity_id, agent, root, scope)
                 .render();
         };
-        let key = (
-            entity_id.to_owned(),
-            agent.id.clone(),
-            root.map(std::path::Path::to_owned),
-            matches!(scope, DigestScope::Detail),
-        );
+        let key = digest_key(entity_id, agent, root, scope);
         if let Some(cached) = context.rendering.agent_digest(&key) {
             return cached;
         }

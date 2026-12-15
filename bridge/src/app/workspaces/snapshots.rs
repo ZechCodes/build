@@ -1,7 +1,7 @@
 //! Bounded workspace detail projections. History is attached by the immutable
 //! read service after it selects the requested conversation and cursor.
 use crate::app::read_view::{ReadView, SharedJson, SnapshotDelta};
-use crate::app::{AppState, DigestScope};
+use crate::app::{AppState, DigestCaptures, DigestScope, RenderedDigests};
 use crate::thread::ThreadDetail;
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
@@ -15,6 +15,7 @@ use fields::Cursor;
 use crate::app::snapshot_projection::work_counts::detail_scans;
 
 type Render = Box<dyn FnOnce() -> Value + Send>;
+type RenderRun = Box<dyn FnOnce(&RenderedDigests) -> Value + Send>;
 type Variants = Vec<(String, Render)>;
 
 pub(in crate::app) struct WorkspaceDetails {
@@ -25,7 +26,7 @@ pub(in crate::app) struct WorkspaceDetails {
 struct DeferredDetail {
     workspace: Workspace,
     fields: WorkspaceFields,
-    run: Option<Render>,
+    run: Option<RenderRun>,
     variants: Variants,
 }
 
@@ -34,6 +35,7 @@ impl WorkspaceDetails {
         self,
         delta: SnapshotDelta,
         previous: &ReadView,
+        digests: &RenderedDigests,
     ) -> SnapshotDelta {
         let Some(selected) = self.selected else {
             return delta;
@@ -50,7 +52,7 @@ impl WorkspaceDetails {
             #[cfg(test)]
             detail_scans::base_render();
             let base = render_detail(&workspace, fields, |_| {
-                run.map_or(Value::Null, |render| render())
+                run.map_or(Value::Null, |render| render(digests))
             });
             (workspace.id, base, variants)
         });
@@ -114,6 +116,7 @@ impl AppState {
         &self,
         previous: &ReadView,
         owners: Option<&BTreeSet<String>>,
+        captures: &mut DigestCaptures,
     ) -> WorkspaceDetails {
         if owners.is_some_and(BTreeSet::is_empty) {
             return WorkspaceDetails {
@@ -130,7 +133,8 @@ impl AppState {
                 let run = owner
                     .and_then(|id| self.runs.get(id).map(|active| (id, active)))
                     .map(|(id, active)| {
-                        Box::new(self.capture_run_view(id, active, DigestScope::Detail)) as Render
+                        Box::new(self.capture_run_view(id, active, DigestScope::Detail, captures))
+                            as RenderRun
                     });
                 let variants = self
                     .workspace_variant_threads(owner)

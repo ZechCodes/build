@@ -3,8 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 import { comment, event } from "./trackerWireFixture.js";
-import { actionRunLabel, dayLabel, taskChatItems, taskChatRows } from "../src/core/taskChatModel.js";
+import { actionRunLabel, dayLabel, taskChatItems, taskChatTimeline } from "../src/core/taskChatModel.js";
 
+const taskChatRows = (record, owner) => taskChatTimeline(record, owner).visible;
 const TASK = "task-A";
 const owner = { taskId: TASK, projectId: "p1" };
 const agent = (id = "agent-1") => ({ kind: "agent", agent_id: id });

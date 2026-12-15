@@ -310,6 +310,19 @@ describe("reading", () => {
     expect(listed("tasks.read_through")[0][1]).toEqual({ task_id: "task-1", event_id: unreadTimeline[2].id });
   });
 
+  it("stops the read mark before an unattributed task action even when a later comment is visible", async () => {
+    const hidden = event(3, { kind: "moved", actor: { kind: "agent" } });
+    const later = comment(4, { author: AGENT, body: "Later reply." });
+    await writeRecord({ read_through: unreadTimeline[0].id }, [...unreadTimeline.slice(0, 2), hidden, later]);
+    await mounted();
+    expect(messages()).toEqual(["First unread.", "Later reply."]);
+    expect(host.querySelector("[data-task-chat-run]")).toBeNull();
+    await vi.waitFor(() => expect(marks().length).toBeGreaterThan(0));
+    expect(marks()).toEqual([unreadTimeline[1].id]);
+    await writeRecord({ read_through: hidden.id }, [...unreadTimeline.slice(0, 2), hidden, later]);
+    await vi.waitFor(() => expect(marks().at(-1)).toBe(later.id));
+  });
+
   it("marks nothing while the shell says the chat is not shown, and catches up when it is", async () => {
     shown = false;
     await mounted();

@@ -44,7 +44,7 @@ import { patchInnerHtml } from "./domPatch.js";
 import { createTaskTimelineVisit } from "./taskTimelineReading.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK } from "./taskActionDispatch.js";
-import { ownsTaskChatRecord, taskChatRows } from "./taskChatModel.js";
+import { ownsTaskChatRecord, taskChatTimeline } from "./taskChatModel.js";
 import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
 import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
@@ -85,7 +85,7 @@ function mountState(options) {
   return {
     deviceId: options.deviceId, projectId: options.projectId, projectKey: options.projectKey, taskId: options.taskId,
     callRpc: options.callRpc, writeOperations: options.writeOperations || null, feed: options.feed || (() => null),
-    task: null, rows: [], cursor: null, head: null, partial: false, identities: {}, columns: columnsOf(null),
+    task: null, rows: [], readRows: [], cursor: null, head: null, partial: false, identities: {}, columns: columnsOf(null),
     disposed: false,
   };
 }
@@ -111,14 +111,15 @@ export function mountTaskChat(host, options) {
     agentLabels: agentLabels(groups()), agentProviders: agentProviders(groups()),
     identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
   });
-  const timeline = () => (state.task
-    ? { task: state.task, rows: state.rows, partial: state.partial, head: state.head } : null);
+  const timeline = (rows) => (state.task
+    ? { task: state.task, rows, partial: state.partial, head: state.head } : null);
 
   const paintHeader = createHeader(host, view);
   const transcript = createTaskChatTranscript(host, state, { visit, context, onSettled: () => readMarks.schedule() });
   const reads = createTaskChatReads(state, { host: transcript.scroller });
   const readMarks = createTaskChatReadMarks(state, {
-    scroller: transcript.scroller, timeline, ready: () => !transcript.landing(), shown: options.shown || (() => true),
+    scroller: transcript.scroller, timeline: () => timeline(state.readRows),
+    ready: () => !transcript.landing(), shown: options.shown || (() => true),
   });
   const composer = mountTaskChatComposer(host, state, {
     inputId, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
@@ -129,12 +130,14 @@ export function mountTaskChat(host, options) {
   function take(record) {
     if (!ownsTaskChatRecord(record, state)) return false;
     state.task = record.task;
-    state.rows = taskChatRows(record, state);
+    const { visible, all } = taskChatTimeline(record, state);
+    state.rows = visible;
+    state.readRows = all;
     state.cursor = record.next_cursor || null;
     state.head = record.timeline_read_through || null;
     state.partial = record.has_more === true;
     state.identities = { ...record.timeline_identities, ...record.task.identities };
-    visit.take(timeline());
+    visit.take(timeline(state.rows));
     return true;
   }
 

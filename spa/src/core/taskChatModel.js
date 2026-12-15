@@ -27,8 +27,6 @@ const agentIdOf = (actor) => (actor?.kind === "agent" ? String(actor.agent_id ||
 const filedElsewhere = (entry, taskId) => entry.task_id != null && entry.task_id !== taskId;
 const isAgentEvent = (entry) => entry.type === "event" && entry.actor?.kind === "agent";
 const provenAgentEvent = (entry, taskId) => entry.task_id === taskId && Boolean(agentIdOf(entry.actor));
-const ownEntry = (entry, taskId) =>
-  Boolean(entry) && (isAgentEvent(entry) ? provenAgentEvent(entry, taskId) : !filedElsewhere(entry, taskId));
 
 function withoutRepeats(entries) {
   const seen = new Set();
@@ -51,13 +49,16 @@ function withoutRestatedComments(entries) {
 export const ownsTaskChatRecord = (record, { taskId, projectId }) =>
   Boolean(record?.task) && record.task.id === taskId && record.task.project_id === projectId;
 
-/** The rows this chat may draw from a cached task record: the ones the read
- *  boundary and the viewport reader are also given, so nothing unread hides
- *  behind a row that was never shown. */
-export function taskChatRows(record, owner) {
-  if (!ownsTaskChatRecord(record, owner)) return [];
-  const own = (record.timeline || []).filter((entry) => ownEntry(entry, owner.taskId));
-  return timelineRows(withoutRestatedComments(withoutRepeats(own)));
+/** The read cursor covers a prefix of the whole task. An unattributed
+ *  event is absent from the transcript but still blocks that prefix until
+ *  the full task page reports it read. A foreign task never contributes. */
+export function taskChatTimeline(record, owner) {
+  if (!ownsTaskChatRecord(record, owner)) return { visible: [], all: [] };
+  const own = (record.timeline || []).filter((entry) => entry && !filedElsewhere(entry, owner.taskId));
+  const entries = withoutRestatedComments(withoutRepeats(own));
+  const all = timelineRows(entries);
+  const shown = entries.filter((entry) => !isAgentEvent(entry) || provenAgentEvent(entry, owner.taskId));
+  return { visible: shown.length === entries.length ? all : timelineRows(shown), all };
 }
 
 const stampMs = (row) => {

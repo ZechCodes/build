@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { comment, event } from "./trackerWireFixture.js";
-import { taskChatItems, taskChatRows } from "../src/core/taskChatModel.js";
+import { taskChatItems, taskChatTimeline } from "../src/core/taskChatModel.js";
 import { taskChatFrameHtml, taskChatIdentityHtml, taskChatItemHtml } from "../src/core/taskChatRender.js";
 
 const TASK = "task-A";
@@ -16,7 +16,7 @@ const context = (over = {}) => ({
   openRuns: new Set(), dismissingAsks: new Set(), ...over,
 });
 const itemsOf = (timeline, options) => taskChatItems(
-  taskChatRows({ task: { id: TASK, project_id: "p1" }, timeline }, { taskId: TASK, projectId: "p1" }),
+  taskChatTimeline({ task: { id: TASK, project_id: "p1" }, timeline }, { taskId: TASK, projectId: "p1" }).visible,
   { now: new Date("2026-08-21T18:00:00"), ...options },
 );
 const element = (html) => {

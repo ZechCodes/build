@@ -26,6 +26,7 @@ import { outcomeMarkHtml } from "./outcomeMark.js";
 import { providerLabel } from "./modelPicker.js";
 import { viewingContextChipsHtml } from "./viewingContext.js";
 import { contextGateHtml } from "./chatContextGate.js";
+import { watchArrivals } from "./chatArrival.js";
 import { ICON_CHECK } from "./icons.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
@@ -2480,7 +2481,9 @@ export function paintThreadEntries(container, built, options = {}) {
 }
 
 function paintTimelineRows(timeline, rows, motion) {
-  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html });
+  const arrivals = watchArrivals(timeline);
+  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html, onEnter: arrivals.onEnter });
+  arrivals.settle();
   painted.forEach((element, index) => {
     const row = rows[index];
     if (!row.runRows) return;

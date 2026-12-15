@@ -432,6 +432,24 @@ pool is full, or the family is at its cap, the next stream GET is refused with
 are capped separately, at 16 per family and 1,024 in all, with one stream slot
 each. There is no per-account stream limit.
 
+A large call is a resource call whose request body may pass 1 MiB
+(`DEFAULT_BODY_BYTES`): `thread.attach`, `tasks.attach`, `fs.write` and
+`fs.uploadChunk`. One runs per opening and two per bridge, and their
+reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. An
+attachment reserves 15,444,652 bytes and an upload chunk 14,046,552, so one of
+either leaves no room for another large call anywhere on the bridge. Only two
+file writes, at 9,852,248 bytes each, run together. A large call that finds
+its turn taken waits for it at admission, before its body is read, so it holds
+a socket and no buffer bytes. Turns come in arrival order: the call at the
+head of the line gets the next turn even when a smaller call behind it would
+fit sooner. A call waits at most five seconds (`LARGE_CALL_WAIT`). At most
+four calls wait on one opening and sixteen on the bridge, and a call past
+either cap is refused at once. The byte pools never wait. A call that is
+waiting when its client disconnects leaves the line without taking a turn.
+The listener watches each accepted socket for the peer's close
+(`http/listener/peer_close.rs`), because Hyper does not read a connection
+while its handler has not asked for the body.
+
 An HTTP application binding holds at most eight ordinary logical change
 subscriptions and one reserved `s-thread` subscription. The SPA upserts this
 one ID with the mounted conversation's entity scope as the reader moves.
@@ -1210,6 +1228,21 @@ live Opening. Expired evidence still requires fresh issuer verification.
 An Opening can have two renewal attempts in flight, including issuer work
 that outlives its request. Renewal requires fresh issuer evidence, read scope
 and the exact Opening binding before it extends authority.
+
+A resource call refused with 429 `overloaded`, by its buffer admission or by
+the verifier's, writes one bridge log line
+(`http/runtime/admission.rs`):
+`http_admission_refused method=<method> limit=<limit> waited_ms=<n>`. The
+method is the RPC method, such as `thread.attach`. The limit is
+`session_large_call`, `bridge_large_calls` or `bulk_bytes` for a large call
+whose wait ran out, `session_waiters` or `bridge_waiters` for one refused
+because too many were waiting, and `session_bytes`, `family_bytes` or
+`total_bytes` for a byte pool. A verifier refusal has `method=-` and
+`limit=authorization`. The first refusal of a method at a limit is written at
+once. Repeats are written once per ten seconds, each ending with the count of
+those not written (`(+3 alike in the last 10s)`). The line names no session,
+family, account or path. A call that left the line
+because its client disconnected is not a refusal and writes nothing.
 
 Personal listeners use the accepted socket peer. The dedicated hosted loopback
 listener uses a single valid `CF-Connecting-IP` from the connector and falls
@@ -7365,6 +7398,20 @@ read and starts receiving pushes once the upsert lands. An HTTPS opening whose
 event stream never delivered `hello` fails during stream startup, before the
 SPA requests logical subscriptions.
 
+An HTTPS opening sends its large calls one at a time (`httpLargeCalls.js`). A
+large call is one whose route allows a request body over 1 MiB, the bridge's
+own definition, so attaching several images sends them in order and the
+bridge's one large call per opening is never asked for twice. A call waiting
+for its turn has not started its timeout. A cancelled call fails at once and
+keeps the order of those behind it. Closing the opening ends every waiting
+call. Another opening or another device can still hold the bridge's bulk
+pool, so a large call refused with a retryable `overloaded` is sent again:
+after 500 ms, doubling to a 4 s ceiling, ±20% jitter, until 30 s have passed
+since its first refusal. It keeps its turn while it retries. The bridge refuses
+at admission, before it reads the body, so the resend cannot repeat an
+executed call. A timeout, a network failure or any other refusal is not sent
+again, and no small call is.
+
 `sessionRpc.js` shares eight SQL sender credits across the opening's carriers
 and priorities. Extra reads stay unsent and have no wire deadline yet.
 Background SQL reads have a separate 12 s admission deadline, independent of
@@ -8020,5 +8067,6 @@ whose ratchet count is pinned by `spa/test/complexityRatchet.test.js`.
 | Change how a device is paired | the bridge's printed block and approve link in `bridge/src/pairing.rs`; the installers' framing in `scripts/install.sh`; `#/pair/<code>` in `spa/src/core/pairLink.js` opens `spa/src/sheets/addDevice.js` (`openPairingLink` in `spa/src/views/gate.js`); the fragment survives sign-in through `withArrivalFragment` in `skriftapp/buildapp/landing/passkey-signin.js`; the rules are `planning/v2/Device Pairing Security Checklist.md` |
 | Change a colour | tokens in `spa/src/styles.css` (both themes) |
 | Change transport or ICE | `bridge/src/rtc.rs`, `bridge/src/rtc/policy.rs`, `spa/src/core/peerLink.js`, `spa/src/connection.js` |
+| Trace an upload refused with `overloaded` | the bridge log line `http_admission_refused` from `bridge/src/http/runtime/admission.rs`; the limits and the large-call wait in `bridge/src/http/limits.rs`; the disconnect watch in `bridge/src/http/listener/peer_close.rs`; the SPA order and resend in `spa/src/core/httpLargeCalls.js` |
 | Trace terminal WSS admission or output | `bridge/src/http/runtime/terminal_tickets.rs`, `bridge/src/http/runtime/terminal.rs` and `terminal/`, `bridge/src/http/terminal_upgrade.rs`, `bridge/src/http/listener/write_progress.rs`, `bridge/src/execution/session/snapshots.rs` and the [v1 fixture](fixtures/api/http/terminal-websocket-v1.json) |
 | Trace terminal selection, pane recovery or native retirement | `spa/src/core/httpSession.js`, `spa/src/core/terminalPeerLinks.js`, `spa/src/terminal/webSocketSession.js`, `spa/src/terminal/webSocketBinding.js`, `spa/src/core/terminalWebSocket.js`, `desktop/src/bridge-http-terminal.mjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/main.mjs` |

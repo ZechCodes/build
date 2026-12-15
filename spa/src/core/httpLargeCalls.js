@@ -1,8 +1,9 @@
 // The bridge runs one large call at a time per session: a call whose body may
 // pass 1 MiB (an attachment, a file write, an upload chunk). A second one that
-// arrives meanwhile is refused with a retryable `overloaded`. So a session
-// sends its large calls one at a time, in the order they were asked for. A call
-// waiting its turn has sent nothing, and its timeout has not started.
+// arrives meanwhile waits a few seconds there, spending its timeout, and is
+// then refused with a retryable `overloaded`. So a session sends its large
+// calls one at a time, in the order they were asked for. A call waiting its
+// turn here has sent nothing, and its timeout has not started.
 //
 // Another session's large call can still get one refused. The bridge refuses
 // before it reads the body, so nothing ran, and the call is sent again after a

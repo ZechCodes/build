@@ -7140,10 +7140,11 @@ mounted conversation fits even when talking to an older eight-slot bridge.
 It releases stale coverage before adding other watches and accounts for an
 uncertain subscribe until the ID is acknowledged or unsubscribed. A `busy`
 or `unavailable` refusal, another refusal the bridge marks `retryable`, or an
-HTTPS subscription timeout stays pending on the current opening. Each episode
-retries on its own timer: 500 ms, doubling to a 10 s ceiling, ±20% jitter.
-A slot release or an updated spec can retry sooner. Restored coverage triggers
-a catch-up read into the cache.
+HTTPS subscription timeout or uncoded request failure stays pending on the
+current opening. Each episode retries on its own timer: 500 ms, doubling to a
+10 s ceiling, ±20% jitter. A slot release or an updated spec can retry sooner.
+Restored coverage triggers a catch-up read into the cache. Closing an HTTP
+opening clears its retry timers.
 
 An HTTP opening releases ordinary reads after the initial subscription diff
 settles. Definitively refused watches give up their slots and report the

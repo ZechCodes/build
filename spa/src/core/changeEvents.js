@@ -208,6 +208,15 @@ export function disarmChangeEvents(deviceId) {
   armed.delete(device);
 }
 
+/** Release the ended opening's live and pending watches while retaining the
+ *  device's invalid specs for the next greeting. */
+export function endSubscriptionOpening(deviceId, call) {
+  const state = bridgeFor(deviceId);
+  if (!state || state.call !== call) return;
+  state.call = null;
+  clearSubscriptionState(state);
+}
+
 /** Whether pushes can be expected. For one device, that device's bridge; for a
  *  surface that spans devices, only when every bridge it could hear from
  *  pushes — one polling device is a device nothing would announce. */
@@ -387,11 +396,12 @@ const CALL_STALE = "stale";
 const refusalCode = (thrown) => thrown?.code || thrown?.error_code || "unknown";
 /// A transient refusal leaves the subscription pending on this opening and
 /// retries it on its own timer: `busy`, `unavailable`, other refusals marked
-/// retryable, and an HTTPS timeout.
+/// retryable, and an HTTPS timeout or uncoded request failure.
 const keepsSubscriptionPending = (state, refusal) => {
   const code = refusalCode(refusal);
+  const incompleteHttpRequest = state.http && (code === "timeout" || code === "unknown");
   return code !== "invalid_params"
-    && (code === "busy" || code === "unavailable" || refusal?.retryable === true || (state.http && code === "timeout"));
+    && (code === "busy" || code === "unavailable" || refusal?.retryable === true || incompleteHttpRequest);
 };
 
 /// A refused subscribe, on the record.

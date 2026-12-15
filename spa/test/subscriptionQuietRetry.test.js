@@ -61,6 +61,7 @@ describe("quiet recovery after repeated transient subscription refusals", () => 
     ["WebRTC busy", busy, false],
     ["HTTPS retryable overloaded", overloaded, true],
     ["HTTPS unavailable", () => Object.assign(Error("unavailable"), { error_code: "unavailable" }), true],
+    ["HTTPS uncoded error", () => new Error("request failed"), true],
   ])("%s: subscribes and catches up without any intervening push", async (_label, refusal, http) => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { bridge, catchUp } = await quietlyRecovers({ refusal, http });

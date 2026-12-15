@@ -83,6 +83,7 @@ pub use attachments::ATTACHMENT_READ_CHUNK_BYTES;
 pub(in crate::app) use dispatch::AssignTarget;
 #[cfg(test)]
 pub(in crate::app) use inbox::unread_since_mark;
+pub(in crate::app) use inbox::PreparedWatchedTask;
 pub(in crate::app) use views::columns_json;
 
 use crate::app::{require_str, AppState};

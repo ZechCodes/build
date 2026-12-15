@@ -11,15 +11,16 @@
 //! audiences: the facts cannot drift apart because there is one place that
 //! decides them.
 
-use super::notices::{notice_line, NoticeVoice};
+use super::notices::{notice_line, ActorWords, NoticeVoice};
 use crate::app::AppState;
 use crate::store::{DeliveryIntent, TrackerTaskObservation};
 use crate::tracker::summary::{after, attention_bookkeeping, entry_actor, entry_at};
 pub(crate) use crate::tracker::summary::{
     entry_id, event_counts_as_unread, task_activity_session, unread_since_mark, when,
 };
-use crate::tracker::{Assignee, Task, TimelineEntry};
+use crate::tracker::{Actor, Assignee, Task, TaskAgentIdentity, TimelineEntry};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 impl AppState {
     /// Every watched task, as inbox rows.
@@ -67,97 +68,169 @@ impl AppState {
         project_id: &str,
         observation: &TrackerTaskObservation,
     ) -> Option<Value> {
-        #[cfg(test)]
-        crate::app::snapshot_projection::work_counts::watched_task();
-        let task = &observation.task;
-        if !task.watched {
-            return None;
-        }
-        let timeline = &observation.timeline;
-        let last = timeline
-            .iter()
-            .rev()
-            .find(|entry| !attention_bookkeeping(entry))?;
-        let at = entry_at(last).to_string();
-        let session = task_activity_session(task, timeline);
-        let blocked = observation.dependencies.blocked;
-        let author_turn = observation.review.as_ref().is_some_and(|review| {
-            matches!(
-                review.status,
-                crate::reviews::model::PullRequestStatus::ChangesRequested
-                    | crate::reviews::model::PullRequestStatus::Approved
-            )
-        });
-        let assigned_to_user =
-            matches!(task.assignee, Some(Assignee::User)) && !blocked && !author_turn;
-        let mut row = json!({
-            "kind": "tracker_task",
-            "task_id": task.id,
-            "number": task.number,
-            "project_id": project_id,
-            "title": task.title,
-            "status": task.status,
-            "assignee": task.assignee,
-            "assigned_to_user": assigned_to_user,
-            "last_event": {
-                "text": self.reader_line_for(task, last),
-                "actor": self.observed_task_actor_words(task, entry_actor(last)).to_reader,
-                "at": at,
-            },
-            // The two the inbox interleaves by. Both the same instant: a row's
-            // anchor IS when it last moved, and the existing rows send both.
-            "anchor": at,
-            "last_activity": at,
-            "session_started_ms": session.session_started_ms,
-            "last_activity_ms": session.last_activity_ms,
-            "unread": unread_since_mark(task, timeline),
-            // Mute is unwatch here, so a row that exists is not muted — the
-            // absence of the row is the whole of the answer.
-            "muted": false,
-            "done_until_next": self.task_is_done_until_next(task, timeline),
-        });
-        if let Some(stalled) = &task.stalled {
-            row["stalled"] = json!(stalled);
-        }
-        if let Some(summary) = &observation.review {
-            row["review_summary"] = json!(summary);
-        }
-        if let Some(parent) = &observation.parent {
-            row["parent"] =
-                json!({ "id": parent.id, "number": parent.number, "title": parent.title });
-        }
-        super::views::put_ask_attention(task, timeline, &mut row);
-        extend_observed_waiting_summary(observation, &mut row);
-        Some(row)
+        render_task_row(project_id, observation, |agent, _| {
+            self.observed_task_actor_label(agent, observation.task.identities.get(agent))
+        })
+    }
+}
+
+/// Only the last actor's display name depends on the live roster. Do not
+/// retain SQL task bodies, attachments or whole timelines through install.
+pub(in crate::app) struct PreparedWatchedTask {
+    row: Arc<Value>,
+    actor: Option<Box<AgentLabel>>,
+}
+
+struct AgentLabel {
+    id: String,
+    identity: Option<TaskAgentIdentity>,
+    notice: Option<crate::thread::TaskNotice>,
+}
+
+impl PreparedWatchedTask {
+    pub(in crate::app) fn render(
+        project: &str,
+        observation: &TrackerTaskObservation,
+        prior: Option<&Arc<Value>>,
+    ) -> Option<Self> {
+        let mut actor = None;
+        let row = render_task_row(project, observation, |agent, last| {
+            actor = Some(Box::new(AgentLabel {
+                id: agent.to_owned(),
+                identity: observation.task.identities.get(agent).cloned(),
+                notice: super::notices::notice_of_entry(last),
+            }));
+            // Optimistically keep the accepted label for the off-lock
+            // comparison. It is always checked again before installation.
+            prior
+                .and_then(|row| row["last_event"]["actor"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        })?;
+        let row = match prior {
+            Some(old) if old.as_ref() == &row => Arc::clone(old),
+            _ => Arc::new(row),
+        };
+        Some(Self { row, actor })
     }
 
-    /// What the row's subtitle says: the reader's voice of the same line an
-    /// agent would be sent about this event.
-    fn reader_line_for(&self, task: &Task, entry: &TimelineEntry) -> String {
-        let Some(notice) = super::notices::notice_of_entry(entry) else {
-            // A timeline entry the notice vocabulary has no word for — a
-            // tracking change, today. The row still needs a subtitle, and
-            // when it last moved is the honest one.
-            return "Updated".to_string();
-        };
-        notice_line(
-            &notice,
-            task,
-            &self.observed_task_actor_words(task, entry_actor(entry)),
-            NoticeVoice::Reader,
+    pub(in crate::app) fn install(mut self, app: &AppState) -> Arc<Value> {
+        if let Some(actor) = self.actor {
+            let current = app.observed_task_actor_label(&actor.id, actor.identity.as_ref());
+            if self.row["last_event"]["actor"] != current {
+                let event = &mut Arc::make_mut(&mut self.row)["last_event"];
+                if let Some(notice) = actor.notice {
+                    event["text"] = Value::String(super::notices::reader_line(&notice, &current));
+                }
+                event["actor"] = Value::String(current);
+            }
+        }
+        self.row
+    }
+}
+
+fn render_task_row(
+    project_id: &str,
+    observation: &TrackerTaskObservation,
+    agent_label: impl FnOnce(&str, &TimelineEntry) -> String,
+) -> Option<Value> {
+    #[cfg(test)]
+    crate::app::snapshot_projection::work_counts::watched_task();
+    let task = &observation.task;
+    if !task.watched {
+        return None;
+    }
+    let timeline = &observation.timeline;
+    let last = timeline
+        .iter()
+        .rev()
+        .find(|entry| !attention_bookkeeping(entry))?;
+    let actor = match entry_actor(last) {
+        Actor::User => "you".to_owned(),
+        Actor::Build => "Build".to_owned(),
+        Actor::Agent { agent_id } => agent_label(agent_id, last),
+    };
+    let at = entry_at(last).to_string();
+    let session = task_activity_session(task, timeline);
+    let blocked = observation.dependencies.blocked;
+    let author_turn = observation.review.as_ref().is_some_and(|review| {
+        matches!(
+            review.status,
+            crate::reviews::model::PullRequestStatus::ChangesRequested
+                | crate::reviews::model::PullRequestStatus::Approved
         )
+    });
+    let assigned_to_user =
+        matches!(task.assignee, Some(Assignee::User)) && !blocked && !author_turn;
+    let mut row = json!({
+        "kind": "tracker_task",
+        "task_id": task.id,
+        "number": task.number,
+        "project_id": project_id,
+        "title": task.title,
+        "status": task.status,
+        "assignee": task.assignee,
+        "assigned_to_user": assigned_to_user,
+        "last_event": {
+            "text": reader_line_for(task, last, &actor),
+            "actor": actor,
+            "at": at,
+        },
+        // The two the inbox interleaves by. Both the same instant: a row's
+        // anchor IS when it last moved, and the existing rows send both.
+        "anchor": at,
+        "last_activity": at,
+        "session_started_ms": session.session_started_ms,
+        "last_activity_ms": session.last_activity_ms,
+        "unread": unread_since_mark(task, timeline),
+        // Mute is unwatch here, so a row that exists is not muted — the
+        // absence of the row is the whole of the answer.
+        "muted": false,
+        "done_until_next": task_is_done_until_next(task, timeline),
+    });
+    if let Some(stalled) = &task.stalled {
+        row["stalled"] = json!(stalled);
     }
+    if let Some(summary) = &observation.review {
+        row["review_summary"] = json!(summary);
+    }
+    if let Some(parent) = &observation.parent {
+        row["parent"] = json!({ "id": parent.id, "number": parent.number, "title": parent.title });
+    }
+    super::views::put_ask_attention(task, timeline, &mut row);
+    extend_observed_waiting_summary(observation, &mut row);
+    Some(row)
+}
 
-    /// Whether the user cleared this row and nothing has happened since.
-    fn task_is_done_until_next(&self, task: &Task, timeline: &[TimelineEntry]) -> bool {
-        let Some(cleared) = task.dismissed_through.as_deref() else {
-            return false;
-        };
-        !timeline
-            .iter()
-            .filter(|entry| !attention_bookkeeping(entry))
-            .any(|entry| after(Some(cleared), entry_id(entry)))
-    }
+/// What the row's subtitle says: the reader's voice of the same line an
+/// agent would be sent about this event.
+fn reader_line_for(task: &Task, entry: &TimelineEntry, actor: &str) -> String {
+    let Some(notice) = super::notices::notice_of_entry(entry) else {
+        // A timeline entry the notice vocabulary has no word for — a
+        // tracking change, today. The row still needs a subtitle, and
+        // when it last moved is the honest one.
+        return "Updated".to_string();
+    };
+    notice_line(
+        &notice,
+        task,
+        &ActorWords {
+            to_agent: String::new(),
+            to_reader: actor.to_owned(),
+        },
+        NoticeVoice::Reader,
+    )
+}
+
+/// Whether the user cleared this row and nothing has happened since.
+fn task_is_done_until_next(task: &Task, timeline: &[TimelineEntry]) -> bool {
+    let Some(cleared) = task.dismissed_through.as_deref() else {
+        return false;
+    };
+    !timeline
+        .iter()
+        .filter(|entry| !attention_bookkeeping(entry))
+        .any(|entry| after(Some(cleared), entry_id(entry)))
 }
 
 pub(super) fn extend_observed_waiting_summary(

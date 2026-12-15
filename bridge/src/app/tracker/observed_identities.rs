@@ -1,10 +1,9 @@
 //! Render committed task inputs without reopening SQL or resolving disk paths.
 
 use super::identities::mentioned;
-use super::notices::ActorWords;
 use super::read_identities::unknown_identity;
 use crate::app::AppState;
-use crate::tracker::{Actor, Task, TaskAgentIdentity, TimelineEntry};
+use crate::tracker::{Task, TaskAgentIdentity, TimelineEntry};
 use crate::workspace::{Workspace, WorkspaceStatus};
 
 impl AppState {
@@ -85,25 +84,11 @@ impl AppState {
         }
     }
 
-    pub(super) fn observed_task_actor_words(&self, task: &Task, actor: &Actor) -> ActorWords {
-        let label = match actor {
-            Actor::User => {
-                return ActorWords {
-                    to_agent: "the user".into(),
-                    to_reader: "you".into(),
-                }
-            }
-            Actor::Build => "Build".into(),
-            Actor::Agent { agent_id } => self.observed_task_actor_label(task, agent_id),
-        };
-        ActorWords {
-            to_agent: label.clone(),
-            to_reader: label,
-        }
-    }
-
-    fn observed_task_actor_label(&self, task: &Task, agent: &str) -> String {
-        let identity = task.identities.get(agent);
+    pub(super) fn observed_task_actor_label(
+        &self,
+        agent: &str,
+        identity: Option<&TaskAgentIdentity>,
+    ) -> String {
         if let Some(owner) = self.entity_of_agent(agent) {
             return self
                 .live_observed_actor_label(&owner, agent, identity)

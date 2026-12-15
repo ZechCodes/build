@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { comment, event } from "./trackerWireFixture.js";
-import { actionRunLabel, dayLabel, taskChatItems, taskChatTimeline } from "../src/core/taskChatModel.js";
+import { chatDateLabel } from "../src/core/chatPresentation.js";
+import { actionRunLabel, taskChatItems, taskChatTimeline } from "../src/core/taskChatModel.js";
 
 const taskChatRows = (record, owner) => taskChatTimeline(record, owner).visible;
 const TASK = "task-A";
@@ -179,10 +180,10 @@ describe("who a message is headed by", () => {
 describe("how a day is named", () => {
   const now = new Date("2026-12-15T09:00:00");
   it("says Today, Yesterday, then the date, with the year once it is not this one", () => {
-    expect(dayLabel("2026-12-15", now)).toBe("Today");
-    expect(dayLabel("2026-12-14", now)).toBe("Yesterday");
-    expect(dayLabel("2026-12-07", now)).toBe("Mon, Dec 7");
-    expect(dayLabel("2025-12-14", now)).toBe("Sun, Dec 14, 2025");
+    expect(chatDateLabel("2026-12-15", now)).toBe("Today");
+    expect(chatDateLabel("2026-12-14", now)).toBe("Yesterday");
+    expect(chatDateLabel("2026-12-07", now)).toBe("Mon, Dec 7");
+    expect(chatDateLabel("2025-12-14", now)).toBe("Sun, Dec 14, 2025");
   });
 
   it("puts one divider before each day's first item and none before an unstamped row", () => {

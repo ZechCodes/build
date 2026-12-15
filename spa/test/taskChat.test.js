@@ -163,6 +163,46 @@ describe("painting", () => {
     expect(host.lastElementChild.matches("[data-task-composer]")).toBe(true);
   });
 
+  it("advances speaker and day labels in place when a hidden conversation returns", async () => {
+    const at = new Date(2026, 7, 21, 23, 58);
+    const now = vi.spyOn(Date, "now").mockReturnValue(at.getTime());
+    await writeRecord({}, [comment(2, { created_at: at.toISOString(), body: "Late note." })]);
+    await mounted();
+    const clock = host.querySelector("time[data-chat-clock]");
+    const day = host.querySelector("[data-chat-day]");
+    expect(clock.textContent).toBe("Now");
+    expect(day.textContent).toBe("Today");
+    shown = false;
+    chat.visibilityChanged();
+    now.mockReturnValue(at.getTime() + 8 * 60_000);
+    window.dispatchEvent(new Event("pageshow"));
+    expect(clock.textContent).toBe("Now");
+    shown = true;
+    chat.visibilityChanged();
+    expect(clock.isConnected).toBe(true);
+    expect(clock.textContent).toBe("8m");
+    expect(day.textContent).toBe("Yesterday");
+  });
+
+  it("keeps history, hidden replies and backlogs still", async () => {
+    await mounted();
+    const history = [comment(0), ...TIMELINE];
+    await writeRecord({}, history);
+    await vi.waitFor(() => expect(messages()).toHaveLength(3));
+    expect(host.querySelector(".chat-enter")).toBeNull();
+    shown = false;
+    chat.visibilityChanged();
+    const hidden = [...history, comment(6)];
+    await writeRecord({}, hidden);
+    await vi.waitFor(() => expect(messages()).toHaveLength(4));
+    shown = true;
+    chat.visibilityChanged();
+    expect(host.querySelector(".chat-enter")).toBeNull();
+    await writeRecord({}, [...hidden, ...[7, 8, 9, 10].map((n) => comment(n))]);
+    await vi.waitFor(() => expect(messages()).toHaveLength(8));
+    expect(host.querySelector(".chat-enter")).toBeNull();
+  });
+
   it("keeps the elements a cache write did not change", async () => {
     await mounted();
     const first = host.querySelector(".task-chat-message");

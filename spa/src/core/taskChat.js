@@ -100,6 +100,7 @@ export function mountTaskChat(host, options) {
   const openRuns = new Set();
   const dismissingAsks = new Set();
   const visit = createTaskTimelineVisit();
+  const shown = options.shown || (() => true);
 
   host.classList.add("task-chat");
   // The frame is fixed markup; the id is this module's own counter.
@@ -116,11 +117,11 @@ export function mountTaskChat(host, options) {
     ? { task: state.task, rows, partial: state.partial, head: state.head } : null);
 
   const paintHeader = createHeader(host, view);
-  const transcript = createTaskChatTranscript(host, state, { visit, context, onSettled: () => readMarks.schedule() });
+  const transcript = createTaskChatTranscript(host, state, { visit, context, shown, onSettled: () => readMarks.schedule() });
   const reads = createTaskChatReads(state, { host: transcript.scroller });
   const readMarks = createTaskChatReadMarks(state, {
     scroller: transcript.scroller, timeline: () => timeline(state.readRows),
-    ready: () => !transcript.landing(), shown: options.shown || (() => true),
+    ready: () => !transcript.landing(), shown,
   });
   const composer = mountTaskChatComposer(host, state, {
     inputId, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
@@ -251,7 +252,10 @@ export function mountTaskChat(host, options) {
     feedMoved: () => paint(),
     focusComposer: () => composer.focus(),
     /** The shell showed or hid the chat without unmounting it. */
-    visibilityChanged: () => readMarks.schedule(),
+    visibilityChanged() {
+      transcript.visibilityChanged();
+      readMarks.schedule();
+    },
     dispose() {
       if (state.disposed) return;
       state.disposed = true;

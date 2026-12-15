@@ -10,6 +10,7 @@
 // Pure: HTML in, no DOM.
 
 import { esc } from "./text.js";
+import { chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorName } from "./trackerLineWords.js";
@@ -18,7 +19,7 @@ import { attachmentListHtml } from "./attachmentTiles.js";
 import { composerControlHtml, composerPartIds } from "./composer.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
 import {
-  ICON_ARROW_UP, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
+  ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
 } from "./icons.js";
 
 export const REPLY_PLACEHOLDER = "Reply to task…";
@@ -45,7 +46,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
         <button type="button" class="btn mini ghost task-chat-mention-press" data-task-chat-mention aria-label="Mention someone" title="Mention someone" aria-haspopup="menu" aria-expanded="false">${ICON_AT_SIGN}</button>
         <div class="task-chat-mention-menu" data-task-chat-mention-menu role="menu" hidden></div>
       </div>`,
-    right: `<button type="submit" class="task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_ARROW_UP}</button>`,
+    right: `<button type="submit" class="task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
   })}
 </form>`;
 
@@ -86,7 +87,7 @@ const timeHtml = (at) => {
 };
 
 const headHtml = (item, at, context) => (item.head
-  ? `<div class="task-chat-head"><strong class="task-chat-name">${esc(actorName(item.actor, context))}</strong>${timeHtml(at)}</div>` : "");
+  ? `<div class="task-chat-head"><strong class="task-chat-name">${esc(actorName(item.actor, context))}</strong>${chatTimeHtml(at, context.now)}</div>` : "");
 const gutterHtml = (item, context) =>
   `<div class="task-chat-gutter">${item.head ? taskAvatarHtml(item.actor, context) : ""}</div>`;
 const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
@@ -144,7 +145,7 @@ const eventHtml = (item, context) =>
   <div class="task-chat-column"><span class="task-chat-event-text"><strong>${esc(actorName(item.actor, context))}</strong> ${esc(eventSentence(item.row, context))}</span>${timeHtml(item.row.at)}</div>
 </li>`;
 
-const dayHtml = (item) => `<li class="task-chat-day" role="separator"><span>${esc(item.label)}</span></li>`;
+const dayHtml = (item) => `<li class="task-chat-day" role="separator" data-chat-day="${esc(item.key)}"><span>${esc(item.label)}</span></li>`;
 const unreadHtml = () => '<li class="task-chat-unread" role="separator" data-task-chat-unread><span>Unread</span></li>';
 
 const ITEM_HTML = Object.freeze({ message: messageHtml, actions: actionsHtml, event: eventHtml, day: dayHtml, unread: unreadHtml });

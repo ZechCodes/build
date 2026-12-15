@@ -205,7 +205,7 @@ it("opens a run where it is pressed, at once under reduced motion", async () => 
   }, { width: 390, height: 844 });
 }, 60_000);
 
-it("animates only what the reader presses, on the shared motion tokens", async () => {
+it("animates only the arriving reply on the shared motion tokens", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { reducedMotion: "no-preference", record: { task: task(), timeline: timeline() } });
     // Nothing moves at first paint, and nothing loops.
@@ -216,10 +216,24 @@ it("animates only what the reader presses, on the shared motion tokens", async (
     }));
     expect(motion).toEqual({ clip: "0.19s", chevron: "0.12s" });
 
-    // A cache update replays nothing.
-    await page.evaluate((record) => window.__writeTask(record), { task: task(), timeline: [...timeline(), said(60, { body: "One more." })] });
+    await page.evaluate(() => {
+      window.__arrivals = [];
+      document.addEventListener("animationstart", (event) => {
+        if (event.animationName === "chat-enter") window.__arrivals.push(event.target.dataset.taskChatRows);
+      });
+    });
+    const updated = [...timeline(), said(60, { body: "One more." })];
+    await page.evaluate((record) => window.__writeTask(record), { task: task(), timeline: updated });
     await page.locator(".task-chat-body", { hasText: "One more." }).waitFor();
-    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    await page.waitForFunction(() => window.__arrivals.length && !document.querySelector(".chat-enter"), null, { timeout: 3000 });
+    const renamed = task({ title: "Updated title" });
+    await page.evaluate((record) => window.__writeTask(record), { task: renamed, timeline: updated });
+    await page.getByText("Updated title", { exact: true }).waitFor();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate((record) => window.__writeTask(record), { task: renamed, timeline: [...updated, said(61, { body: "Quiet." })] });
+    await page.locator(".task-chat-body", { hasText: "Quiet." }).waitFor();
+    expect(await page.evaluate(() => window.__arrivals)).toEqual([id("tc", 60)]);
+    expect(await page.locator(".chat-enter").count()).toBe(0);
   }, { width: 390, height: 844 });
 }, 60_000);
 

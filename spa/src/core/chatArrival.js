@@ -9,6 +9,8 @@
 // The motion is opacity and a transform (styles.css, `.chat-enter`), so it
 // takes no room and moves nothing the reader is looking at.
 
+import { prefersReducedMotion } from "./motionSettings.js";
+
 export const ARRIVAL_CLASS = "chat-enter";
 
 /// More rows than this in one paint is a backlog landing, not a reply.
@@ -42,11 +44,15 @@ function arrive(row) {
 const follows = (earlier, later) =>
   Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
 
+function canAnimate(timeline) {
+  return !timeline.ownerDocument.hidden && !timeline.closest("[hidden], [inert]") && !prefersReducedMotion();
+}
+
 /**
  * Watch one paint of `timeline`. Called BEFORE the rows are patched; `onEnter`
  * is the patch's hook for a row it had to make, and `settle()` runs after it.
  */
-export function watchArrivals(timeline) {
+export function watchArrivals(timeline, accepts = (row) => !row.matches(HAS_ITS_OWN)) {
   // Null on a first paint, which is the cache's and never moves.
   const tail = timeline.lastElementChild;
   const arrived = [];
@@ -58,7 +64,8 @@ export function watchArrivals(timeline) {
       // "No conversation yet." giving way to the cache. Neither is a reply.
       if (tail.parentNode !== timeline) return;
       if (!arrived.every((row) => follows(tail, row))) return;
-      for (const row of arrived) if (!row.matches(HAS_ITS_OWN)) arrive(row);
+      if (!canAnimate(timeline)) return;
+      for (const row of arrived) if (accepts(row)) arrive(row);
     },
   };
 }

@@ -20,8 +20,7 @@
 
 import { matchesTaskRecord, timelineRows } from "./trackerTimeline.js";
 import { taskUnreadKey } from "./trackerUnread.js";
-
-const HEAD_GAP_MS = 10 * 60 * 1000;
+import { CHAT_RUN_GAP_MS, chatDayKey, chatDateLabel } from "./chatPresentation.js";
 
 const agentIdOf = (actor) => (actor?.kind === "agent" ? String(actor.agent_id || "").trim() : "");
 const filedElsewhere = (entry, taskId) => entry.task_id != null && entry.task_id !== taskId;
@@ -61,29 +60,6 @@ const stampMs = (row) => {
   const ms = Date.parse(row.at || "");
   return Number.isFinite(ms) ? ms : null;
 };
-const pad = (value) => String(value).padStart(2, "0");
-const dayKeyOf = (ms) => {
-  if (ms == null) return "";
-  const date = new Date(ms);
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-};
-const localDay = (key) => {
-  const [year, month, day] = key.split("-").map(Number);
-  return new Date(year, month - 1, day);
-};
-const DAY_MS = 24 * 60 * 60 * 1000;
-const daysBefore = (day, now) =>
-  Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - day) / DAY_MS);
-
-/** A day as a reader says it: Today, Yesterday, then `Mon, Dec 14`, with the
- *  year once it is not this one. The words agent chat uses (#1664). */
-export function dayLabel(key, now = new Date()) {
-  const day = localDay(key);
-  const near = ["Today", "Yesterday"][daysBefore(day, now)];
-  if (near) return near;
-  const year = day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
-  return day.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...year });
-}
 
 const actorKey = (actor) => (actor?.kind === "agent" ? `agent:${agentIdOf(actor)}` : String(actor?.kind || ""));
 const isAction = (row) => row.type === "event" && Boolean(agentIdOf(row.actor));
@@ -118,7 +94,7 @@ export function actionRunLabel({ count, durationMs }) {
 
 const sameGroup = (last, actor) =>
   Boolean(last) && (last.type === "message" || last.type === "actions") && actorKey(last.actor) === actorKey(actor);
-const withinGap = (last, ms) => last.endMs == null || ms == null || ms - last.endMs < HEAD_GAP_MS;
+const withinGap = (last, ms) => last.endMs == null || ms == null || ms - last.endMs < CHAT_RUN_GAP_MS;
 const needsHead = (last, row, ms) => !sameGroup(last, row.actor) || !withinGap(last, ms);
 
 const runItem = (row, ms, head) => ({
@@ -143,10 +119,10 @@ const continuesRun = (last, row) => last?.type === "actions" && isAction(row) &&
  *  Unread line, when this is the first row the reader has not read. */
 function dividersBefore(row, ms, reading) {
   const dividers = [];
-  const day = dayKeyOf(ms);
+  const day = chatDayKey(ms);
   if (day && day !== reading.day) {
     reading.day = day;
-    dividers.push({ type: "day", key: day, label: dayLabel(day, reading.now) });
+    dividers.push({ type: "day", key: day, label: chatDateLabel(day, reading.now) });
   }
   if (reading.boundary != null && taskUnreadKey(row.key) === reading.boundary) {
     dividers.push({ type: "unread", key: "unread", before: row.key });

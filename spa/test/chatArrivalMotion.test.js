@@ -41,6 +41,14 @@ describe("rows arriving in a conversation", () => {
     expect(entering()).toHaveLength(0);
   });
 
+  it("leave no pending arrival when a panel reopens immediately", () => {
+    paint(range(1, 6));
+    host.hidden = true;
+    paint(range(1, 7));
+    host.hidden = false;
+    expect(entering()).toHaveLength(0);
+  });
+
   it("ease in at the tail of a conversation already on screen", () => {
     paint(range(1, 6));
     paint(range(1, 7));

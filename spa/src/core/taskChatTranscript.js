@@ -12,6 +12,9 @@
 // (core/paintKeepingPlace.js). Earlier messages arriving above keep the same
 // message under the reader's eye.
 
+import { watchTimeUpdates } from "./timeUpdates.js";
+import { refreshChatTimes } from "./chatPresentation.js";
+import { watchArrivals } from "./chatArrival.js";
 import { patchList } from "./patchList.js";
 import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
@@ -20,6 +23,7 @@ import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { taskChatItems } from "./taskChatModel.js";
 import { taskChatItemHtml } from "./taskChatRender.js";
 
+const isReply = (row) => row.matches(".task-chat-message");
 const UNREAD_LINE = "[data-task-chat-unread]";
 const KEYED = Object.freeze({ keyOf: (entry) => entry.key, render: (entry) => entry.html, signatureOf: (entry) => entry.html });
 const READING = followConversation();
@@ -51,13 +55,16 @@ function taskFiles(state, list) {
  * `onSettled()` is told when the transcript has landed and reading can be
  * reported again.
  */
-export function createTaskChatTranscript(host, state, { visit, context, onSettled }) {
+export function createTaskChatTranscript(host, state, { visit, context, shown, onSettled }) {
   const scroller = host.querySelector("[data-task-chat-scroll]");
   const list = host.querySelector("[data-task-chat-transcript]");
   const empty = host.querySelector("[data-task-chat-empty]");
   const earlier = host.querySelector("[data-task-chat-earlier]");
   const painted = new Map();
   const files = taskFiles(state, list);
+  const clocks = watchTimeUpdates(() => refreshChatTimes(list));
+  const visibilityChanged = () => clocks.setVisible(shown());
+  visibilityChanged();
   wireReaderMotion(scroller);
   const opening = createOpeningPosition(() => onSettled(), () => paint());
 
@@ -80,11 +87,17 @@ export function createTaskChatTranscript(host, state, { visit, context, onSettle
   /** `inPlace` is a repaint the reader asked for where they are (a run opened
    *  or closed): the scroll position is left exactly as it is. */
   function paint({ olderItemsPrepended = false, inPlace = false } = {}) {
-    const items = taskChatItems(state.rows, { boundary: visit.boundary() });
-    const drawn = context();
+    const now = Date.now();
+    const items = taskChatItems(state.rows, { boundary: visit.boundary(), now });
+    const drawn = { ...context(), now };
     const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, drawn) }));
     const changed = tookChange(painted, entries);
-    const repaint = () => patchList(list, entries, KEYED);
+    const repaint = () => {
+      if (inPlace || olderItemsPrepended || !shown()) return patchList(list, entries, KEYED);
+      const arrivals = watchArrivals(list, isReply);
+      patchList(list, entries, { ...KEYED, onEnter: arrivals.onEnter });
+      arrivals.settle();
+    };
     if (inPlace) repaint();
     else place(repaint, olderItemsPrepended, items.length > 0);
     empty.hidden = !state.task || items.length > 0;
@@ -95,9 +108,11 @@ export function createTaskChatTranscript(host, state, { visit, context, onSettle
   return {
     scroller,
     paint,
+    visibilityChanged,
     /** Whether the transcript is still finding where it opens. */
     landing: () => opening.waiting(),
     dispose() {
+      clocks.dispose();
       opening.dispose();
       files.dispose();
     },

@@ -55,6 +55,7 @@ describe("the frame", () => {
     expect(form.querySelector("textarea").id).toBe("reply-1");
     expect(form.querySelector("[data-task-chat-mention]").getAttribute("aria-label")).toBe("Mention someone");
     expect(form.querySelector("button[type=submit]").getAttribute("aria-label")).toBe("Send reply");
+    expect(form.querySelector("[data-task-chat-send] .lucide-send")).not.toBeNull();
     expect(form.querySelector(".composer-model, .composer-reasoning, select")).toBeNull();
   });
 
@@ -86,6 +87,16 @@ describe("the identity line", () => {
 });
 
 describe("a message", () => {
+  it("uses the same short times as agent chat and keeps the full time available", () => {
+    const [day, first] = drawn([
+      comment({ id: "tc-1", task_id: TASK, author: agent, created_at: "2026-08-21T10:12:00", body: "New reply" }),
+    ], { now: new Date("2026-08-21T10:20:00") });
+    expect(day.dataset.chatDay).toBe("2026-08-21");
+    const clock = first.querySelector("time[data-chat-clock]");
+    expect(clock.textContent).toBe("8m");
+    expect(clock.title).toContain("10:12");
+  });
+
   it("opens an author's run with avatar, bold name and clock time, and continues it without them", () => {
     const [, first, second] = drawn([
       comment({ id: "tc-1", task_id: TASK, author: agent, created_at: "2026-08-21T10:12:00", body: "First **point**" }),
@@ -94,7 +105,7 @@ describe("a message", () => {
 
     expect(first.querySelector(".task-chat-gutter .task-avatar")).not.toBeNull();
     expect(first.querySelector("strong.task-chat-name").textContent).toBe("Atlas");
-    expect(first.querySelector("time.task-chat-time").textContent).toBe("10:12 AM");
+    expect(first.querySelector("time[data-chat-clock]").textContent).toBe("10:12 AM");
     expect(first.querySelector(".task-chat-body strong").textContent).toBe("point");
     expect(first.dataset.taskChatRows).toBe("tc-1");
     expect(second.querySelector(".task-avatar, .task-chat-name")).toBeNull();

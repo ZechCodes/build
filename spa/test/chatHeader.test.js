@@ -27,7 +27,9 @@ describe("the conversation's header beside the list", () => {
   const head = headOf({ layout: "two-column" });
 
   it("titles the conversation with its topic and says who it is with and where", () => {
-    expect(head.matches('.rail-head.chat-head[data-chat-header="compact"]')).toBe(true);
+    expect(head.matches('.rail-head[data-chat-header="compact"]')).toBe(true);
+    // The panel's column is pinned by this one class name; the form rides an attribute.
+    expect(head.className).toBe("rail-head");
     expect(head.querySelector(".chat-head-title").textContent).toBe("Care reconciliation rules");
     expect(head.querySelector(".chat-head-title").matches(".rail-who-work")).toBe(true);
     const meta = head.querySelector(".chat-head-meta");
@@ -52,7 +54,7 @@ describe("the conversation's header beside the list", () => {
     expect(open.getAttribute("aria-label")).toBe("Open in project");
     expect(open.textContent.trim()).toBe("");
     expect(open.querySelector("svg")).not.toBeNull();
-    expect(head.lastElementChild.lastElementChild).toBe(open);
+    expect(head.lastElementChild).toBe(open);
   });
 
   it("keeps the conversation's own controls and wears no status badge", () => {
@@ -87,11 +89,13 @@ describe("the conversation's header on a panel of its own", () => {
   });
 
   it("keeps the title, the identity and the controls under the bar", () => {
-    const main = head.querySelector(".chat-head-main");
-    expect(main.querySelector(".chat-head-title").textContent).toBe("Care reconciliation rules");
-    expect(main.querySelector(".rail-who-name").textContent).toBe("Reviewer");
-    expect(main.querySelector(".rail-tui")).not.toBeNull();
-    expect(head.firstElementChild.matches(".chat-head-bar")).toBe(true);
+    const [bar, who, firstControl] = head.children;
+    expect(bar.matches(".chat-head-bar")).toBe(true);
+    expect(who.matches(".rail-who")).toBe(true);
+    expect(who.querySelector(".chat-head-title").textContent).toBe("Care reconciliation rules");
+    expect(who.querySelector(".rail-who-name").textContent).toBe("Reviewer");
+    // The rail's controls stay the head's own children, as its callers find them.
+    expect(firstControl.matches(".rail-tui")).toBe(true);
   });
 });
 
@@ -189,8 +193,8 @@ describe("the header's stylesheet", () => {
   };
 
   it("gives the panel under each form the room its head takes", () => {
-    expect(ruleOf('.rail-panel:has(> .chat-head[data-chat-header="compact"])')).toContain("--surface-head:");
-    expect(ruleOf('.rail-panel:has(> .chat-head[data-chat-header="single"])')).toContain("--surface-head:");
+    expect(ruleOf('.rail-panel:has(> .rail-head[data-chat-header="compact"])')).toContain("--surface-head:");
+    expect(ruleOf('.rail-panel:has(> .rail-head[data-chat-header="single"])')).toContain("--surface-head:");
   });
 
   it("draws the way to the page in the accent and never in the fill", () => {

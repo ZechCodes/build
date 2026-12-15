@@ -67,7 +67,8 @@ import {
   startFailuresLearned,
 } from "./agentRailModel.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
-import { railStatusLeadClass, railStatusLeadHtml, railWhoHtml } from "./agentRailRender.js";
+import { railStatusLeadClass, railStatusLeadHtml } from "./agentRailRender.js";
+import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout } from "./chatHeader.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -755,6 +756,9 @@ const HEAD_DEFAULTS = Object.freeze({
   /// Null on a rail that is not offering the switch — the project's side of a
   /// swap, and any caller that predates it (#65).
   watch: null,
+  /// Where the conversation is, as `chatHeadPlace` says it (#1664). Null on a
+  /// head that is not told, which then wears the compact form with no scope.
+  place: null,
 });
 
 /** The watch switch, on a head that has one. */
@@ -762,16 +766,24 @@ const railWatchButtonHtml = (watch) => (watch ? watchButtonHtml(watch) : "");
 
 export function panelHeadHtml(who, mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
-  return `<div class="rail-head">
-    ${head.showHarnessIcon ? harnessIconHtml(head.provider) : ""}
-    ${railWhoHtml(who, head.heading)}
+  // The head's own markup is the conversation's (core/chatHeader.js); what the
+  // rail adds to it are its controls, in the order they have always stood.
+  const controlsHtml = `
     ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
     ${railWatchButtonHtml(head.watch)}
     ${railProjectChipHtml(head.projectChip)}
     ${pinButtonHtml({ subject: PANEL_SUBJECT, pinned: head.pinned })}
     ${surfaceMenuRegionHtml(head.menuGroups)}
-  </div>`;
+  `;
+  return chatHeaderHtml({
+    ...head.place,
+    name: who,
+    heading: head.heading,
+    provider: head.provider,
+    identity: head.showHarnessIcon,
+    controlsHtml,
+  });
 }
 
 /** The workspace this rail got to the project's conversation from, as a message
@@ -1810,6 +1822,19 @@ function mountRailOnContext(host, context, swap) {
   const workspaceNameFor = (workspaceId) =>
     workspaceDisplayName(feedView?.workspaces?.find((workspace) =>
       (workspace.workspace_id || workspace.id) === workspaceId), workspaceId || "Workspace");
+  /// Where the conversation in focus is, for its head: which form the layout
+  /// asks for, its scope, its breadcrumb and the page it opens on (#1664).
+  const headPlace = (agent) => chatHeadPlace({
+    layout: chatHeaderLayout(context),
+    hosted: Boolean(context.headerLayout),
+    kind: entity.kind,
+    deviceId: context.deviceId ?? null,
+    projectId: entity.projectId || context.projectId,
+    workspaceId: context.workspaceId,
+    projectName: knownProjectName(context) || projectName,
+    workspaceName: workspaceNameFor(context.workspaceId),
+    agentId: agent?.id,
+  });
   const overviewSource = (slot, standing, entityId) => ({
     slot, kind: standing.kind, entityId,
     section: standing.kind === "project" ? "project" : standing.kind === "workspace" ? "workspace" : "other",
@@ -2554,7 +2579,10 @@ function mountRailOnContext(host, context, swap) {
     // the kept head; only the work line runs the erase/type animation.
     // The id still distinguishes two unnamed agents on one harness.
     const chip = projectChip();
-    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, removable, hasTerminal, chipMark(chip)]);
+    // The place is part of the head: a layout change or a name learned late
+    // re-forms it, and nothing else does.
+    const place = headPlace(agent);
+    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, removable, hasTerminal, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);
     // The body is rebuilt only when what it is showing changed — which face of
     // the agent, and which agent. Same reason as the panel itself.
@@ -2567,7 +2595,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${rememberedConversationIsLoading() || entity.chatCapable === false ? "" : composerRowHtml()}`
@@ -2603,6 +2631,7 @@ function mountRailOnContext(host, context, swap) {
         pinned,
         removalWho,
         projectChip: chip,
+        place,
       });
       panel.dataset.head = wantedHead;
       panel.dataset.title = wantedTitle;

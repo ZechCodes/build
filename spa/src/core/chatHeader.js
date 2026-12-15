@@ -132,12 +132,10 @@ const barHtml = (head) => `<div class="chat-head-bar">
     ${openHtml(head.openHref)}
   </div>`;
 
-const mainHtml = (head, endHtml) => `<div class="chat-head-main">${whoHtml(head)}${head.controlsHtml}${endHtml}</div>`;
-
 const FORMS = Object.freeze({
   plain: (head) => `${railWhoHtml(head.name, null)}${head.controlsHtml}`,
-  compact: (head) => mainHtml(head, openHtml(head.openHref)),
-  single: (head) => `${barHtml(head)}${mainHtml(head, "")}`,
+  compact: (head) => `${whoHtml(head)}${head.controlsHtml}${openHtml(head.openHref)}`,
+  single: (head) => `${barHtml(head)}${whoHtml(head)}${head.controlsHtml}`,
 });
 
 const LAYOUT_FORMS = Object.freeze({ single: "single" });
@@ -148,5 +146,6 @@ const formOf = (head) => (head.identity ? LAYOUT_FORMS[head.layout] || "compact"
 export function chatHeaderHtml(given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
   const form = formOf(head);
-  return `<div class="rail-head chat-head" data-chat-header="${form}">${FORMS[form](head)}</div>`;
+  // One class, as the panel's column has always named it; the form is an attribute.
+  return `<div class="rail-head" data-chat-header="${form}">${FORMS[form](head)}</div>`;
 }

@@ -9,45 +9,47 @@
 /* The panel gives its head the room the head's form takes: the body's top
    padding, the terminal's offset and the banners under the head all read
    --surface-head, so they follow without knowing which form is up. */
-.rail-panel:has(> .chat-head[data-chat-header="compact"]) { --surface-head:60px; }
-.rail-panel:has(> .chat-head[data-chat-header="single"]) { --surface-head:120px; }
+.rail-panel:has(> .rail-head[data-chat-header="compact"]) { --surface-head:60px; }
+.rail-panel:has(> .rail-head[data-chat-header="single"]) { --surface-head:120px; }
 
-.rail-head.chat-head:not([data-chat-header="plain"]) { flex-direction:column; align-items:stretch;
-  justify-content:center; gap:0; padding-top:0; padding-bottom:0;
+/* The head stays the row the shell made it: who, then the rail's controls as
+   its own children. The single-panel form wraps once, under its bar. */
+.rail-head:is([data-chat-header="compact"], [data-chat-header="single"]) {
   background:var(--chat, var(--panel));
   background:color-mix(in srgb, var(--chat, var(--panel)) var(--chat-glass-opacity), transparent); }
-.rail-head.chat-head[data-chat-header="compact"] { border-bottom:1px solid var(--line); }
-.rail-head.chat-head[data-chat-header="single"] { justify-content:flex-start; }
+.rail-head[data-chat-header="compact"] { border-bottom:1px solid var(--line); }
+.rail-head[data-chat-header="single"] { flex-wrap:wrap; align-content:flex-start; row-gap:0;
+  padding-top:0; padding-bottom:0; }
 /* The bar's rule runs the panel's whole width whatever inset the head wears. */
-.rail-head.chat-head[data-chat-header="single"]::after { content:""; position:absolute; top:46px; right:0; left:0;
+.rail-head[data-chat-header="single"]::after { content:""; position:absolute; top:46px; right:0; left:0;
   height:1px; background:var(--line); pointer-events:none; }
 
-.chat-head-main { display:flex; align-items:center; gap:8px; min-width:0; }
-.chat-head[data-chat-header="single"] .chat-head-main { flex:1 1 auto; }
-.chat-head .chat-head-main .rail-who { gap:2px; }
-.chat-head .chat-head-title { display:block; min-width:0; min-height:22px; overflow:hidden;
+.rail-head:is([data-chat-header="compact"], [data-chat-header="single"]) > .rail-who { gap:2px; }
+/* Under the bar the title's block is the row's height, so the controls beside
+   it centre on the room the bar left. */
+.rail-head[data-chat-header="single"] > .rail-who { gap:4px; min-height:74px; }
+.rail-head .chat-head-title { display:block; min-width:0; min-height:22px; overflow:hidden;
   text-overflow:ellipsis; white-space:nowrap; font-size:16px; font-weight:650; line-height:22px;
   letter-spacing:-.01em; }
-.chat-head .chat-head-title:not(.rail-who-starting) { color:var(--text, var(--ink)); }
-.chat-head .chat-head-title.rail-who-starting { --clock-ink:var(--secondary, var(--ink2)); }
-.chat-head[data-chat-header="single"] .chat-head-title { min-height:28px; font-size:22px; font-weight:700;
+.rail-head .chat-head-title:not(.rail-who-starting) { color:var(--text, var(--ink)); }
+.rail-head .chat-head-title.rail-who-starting { --clock-ink:var(--secondary, var(--ink2)); }
+.rail-head[data-chat-header="single"] .chat-head-title { min-height:28px; font-size:22px; font-weight:700;
   line-height:28px; letter-spacing:-.02em; }
-.chat-head[data-chat-header="single"] .chat-head-main .rail-who { gap:4px; }
 
 .chat-head-meta { display:flex; align-items:center; gap:6px; min-width:0;
   color:var(--secondary, var(--ink2)); font-size:12px; line-height:16px; }
-.chat-head[data-chat-header="single"] .chat-head-meta { font-size:13px; }
+.rail-head[data-chat-header="single"] .chat-head-meta { font-size:13px; }
 .chat-head-identity, .chat-head-scope { display:inline-flex; align-items:center; gap:5px; min-width:0; }
 .chat-head-identity { flex:0 1 auto; }
 .chat-head-scope { flex:0 2 auto; }
 .chat-head-scope > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-head-scope svg { flex:none; display:block; width:13px; height:13px; }
 .chat-head-identity:has(.rail-who-name) + .chat-head-scope::before { content:"·"; flex:none; margin-right:1px; }
-.chat-head .chat-head-meta .rail-who-name { color:inherit; font-size:inherit; font-weight:500; line-height:inherit; }
-.chat-head .chat-head-meta .rail-harness-icon { width:14px; height:14px; color:inherit; }
-.chat-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }
+.rail-head .chat-head-meta .rail-who-name { color:inherit; font-size:inherit; font-weight:500; line-height:inherit; }
+.rail-head .chat-head-meta .rail-harness-icon { width:14px; height:14px; color:inherit; }
+.rail-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }
 
-.chat-head-bar { flex:none; display:flex; align-items:center; gap:10px; height:46px; min-width:0; }
+.chat-head-bar { flex:0 0 100%; display:flex; align-items:center; gap:10px; height:46px; min-width:0; }
 .chat-head-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
   margin-left:-6px; padding:0 8px 0 4px; border:0; border-radius:8px; background:none;
   color:var(--accent); font:inherit; font-size:14px; font-weight:550; cursor:pointer;

@@ -42,3 +42,24 @@ fn maintenance_queues_only_matching_runs_without_canonicalizing_under_the_guard(
     assert!(!app.has_cached_run_stat("moved"));
     assert!(app.has_cached_run_stat("sibling"));
 }
+
+#[test]
+fn a_delayed_vanished_run_verdict_cannot_archive_a_replacement_checkout() {
+    use crate::app::runtime::recovery::VanishedRunSweep;
+    use crate::app::OffLockJob;
+    use crate::run::RunState;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    app.runs.get_mut("moved").unwrap().worktree.path = root.path().join("original");
+    let sweep = VanishedRunSweep {
+        queries: vec![app.stage_publication_query("moved", &app.runs["moved"])],
+        gate: None,
+    };
+    let decisions = sweep.decide();
+    app.runs.get_mut("moved").unwrap().worktree.path = root.path().join("replacement");
+    app.vanished_run_sweep_in_flight = true;
+    VanishedRunSweep::apply(&mut app, (), decisions);
+    assert!(!app.vanished_run_sweep_in_flight);
+    assert_ne!(app.runs["moved"].run.state, RunState::Archived);
+}

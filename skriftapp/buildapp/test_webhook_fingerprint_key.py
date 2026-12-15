@@ -463,14 +463,19 @@ async def test_a_differing_mount_is_kept_when_held_calls_are_older_than_a_genera
     assert await rows(sessions) == before and not quotes(str(refusal.value), key, FINGERPRINT_KEY)
 
 
-async def test_a_mount_changed_after_its_key_was_adopted_may_go(sessions, monkeypatch, tmp_path):
+async def test_a_mount_changed_after_its_key_was_adopted_is_said_to_have_changed(sessions, monkeypatch, tmp_path):
+    """An adopted key is the file as it was. Nothing stored can prove it against the
+    held calls, so the refusal says what is known and claims no match."""
     await a_retained_receipt(sessions)
     mount_key_file(monkeypatch, tmp_path)
     await replica(sessions, clock=FakeClock(START + timedelta(days=1))).key()
     mount_key_file(monkeypatch, tmp_path, as_deployed(bytes(reversed(FINGERPRINT_KEY))))
     with pytest.raises(KeyUnavailable, match="differ") as refusal:
         await replica(sessions).key()
-    assert "matches every call the queue holds: remove the mount to keep it" in str(refusal.value)
+    said = str(refusal.value)
+    assert "was imported from this mount, and the file has changed since" in said
+    assert "put the file back, or remove the mount to keep the stored key" in said
+    assert "matches every call" not in said
 
 
 # Restore

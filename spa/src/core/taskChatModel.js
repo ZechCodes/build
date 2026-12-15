@@ -47,14 +47,15 @@ function withoutRestatedComments(entries) {
   return entries.filter((entry) => !(entry.type === "event" && comments.has(entry.payload?.comment_id)));
 }
 
-const ownsRecord = (record, { taskId, projectId }) =>
+/** Whether a cached record is this project's copy of this task. */
+export const ownsTaskChatRecord = (record, { taskId, projectId }) =>
   Boolean(record?.task) && record.task.id === taskId && record.task.project_id === projectId;
 
 /** The rows this chat may draw from a cached task record: the ones the read
  *  boundary and the viewport reader are also given, so nothing unread hides
  *  behind a row that was never shown. */
 export function taskChatRows(record, owner) {
-  if (!ownsRecord(record, owner)) return [];
+  if (!ownsTaskChatRecord(record, owner)) return [];
   const own = (record.timeline || []).filter((entry) => ownEntry(entry, owner.taskId));
   return timelineRows(withoutRestatedComments(withoutRepeats(own)));
 }

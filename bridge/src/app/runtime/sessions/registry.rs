@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use crate::harness::surfaces::SurfaceActivity;
 use crate::harness::{AgentSession, AgentStatus, SessionOutput, SessionStatusSnapshot};
 use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
@@ -254,6 +255,7 @@ pub(in crate::app) struct AgentDigestFacts {
     pub has_terminal: bool,
     pub can_interrupt: bool,
     pub surface_session_generation: Option<String>,
+    pub surface_activity: SurfaceActivity,
     pub surfaces: Option<Value>,
 }
 
@@ -1050,18 +1052,21 @@ impl SessionRegistry {
         let (status, turn_open) = tab.session.work_state();
         let live = tab.live && !matches!(status, AgentStatus::Ended { .. });
         let working = live && matches!(status, AgentStatus::Working);
-        let surfaces =
-            include_surfaces
-                .then(|| {
-                    let mut snapshot = tab.session.surfaces()?;
-                    if !live {
-                        snapshot.retain_finished_execution();
-                    }
-                    Some(snapshot.wire_value(&|call_id| {
-                        tab.call_sequences.get(call_id).map(|row| row.sequence)
-                    }))
-                })
-                .flatten();
+        let snapshot = include_surfaces.then(|| tab.session.surfaces()).flatten();
+        let surface_activity = match (live, include_surfaces) {
+            (false, _) => SurfaceActivity::default(),
+            (true, false) => tab.session.surface_activity(),
+            (true, true) => snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.activity_summary())
+                .unwrap_or_default(),
+        };
+        let surfaces = snapshot.map(|mut snapshot| {
+            if !live {
+                snapshot.retain_finished_execution();
+            }
+            snapshot.wire_value(&|call_id| tab.call_sequences.get(call_id).map(|row| row.sequence))
+        });
         Some(AgentDigestFacts {
             compaction: tab.session.compaction_policy().cloned(),
             admitted_between_turn_compaction: tab
@@ -1081,6 +1086,7 @@ impl SessionRegistry {
                 .session_instance
                 .as_ref()
                 .map(|instance| instance.id.clone()),
+            surface_activity,
             surfaces,
         })
     }

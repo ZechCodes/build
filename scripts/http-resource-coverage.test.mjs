@@ -397,7 +397,10 @@ const sourceFingerprintParts = {
   // workers via literal agent.list with include_project_workers. Both roster
   // paths use entity_id or run_id. The new background read only updates runtime fields.
   // #1622: foreground recovery uses the existing agent.list for watched project workers.
-  "core/cacheSync.js": ["e22e9465", "48b023fd", "75bdbc00", "ef7bea4c", "9bd81665", "ee92d304", "ab6086ca", "8391c1a4"],
+  // #1627: foreground recovery and coalesced owner pushes use that same read for
+  // all held workers. The request and selector are unchanged. Cache admission
+  // fences newer pushes and rechecks project-worker support.
+  "core/cacheSync.js": ["e15af552", "dfa2bb98", "13320bd9", "15c86453", "22da5305", "c818611a", "d436d5f9", "7a28ced1"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #628: real cache announcements move mounted rows and project blocks. Time
 // alone also moves a row into Recent; no bridge session or polling is needed.
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -356,10 +356,15 @@ it("keeps the block selected when the open project conversation goes quiet (#121
 
 it("keeps the selected chat visible until five seconds after leaving, across read pushes and returns", async () => {
   const { App } = await import("../src/app.js");
+  // The row marked current is the conversation the shell stands, not the
+  // page's route alone (#1667): the page's route asks the shell for its chat.
+  const shell = await import("../src/core/shell.js");
   const choose = (agent) => {
     App.route = { name: "workspace", workspaceId: "work", projectId: "zulu", deviceId: DEVICE, agent };
+    shell.standShell(App.route);
     modules.inboxView.inboxListRouteChanged();
   };
+  onTestFinished(() => shell.stopShell());
   const feed = count => ({ items: [{ kind: "branch", entity_id: "run", project_id: "zulu",
     projectKey: DEVICE + "/zulu", deviceId: DEVICE, agents: [{ id: "reader", watched: true, unread_count: count }] }] });
   await modules.cache.writeCached(address("workspaces"), [{ ...workspace("work", "zulu", NOW, NOW), entity_id: "run" }]);

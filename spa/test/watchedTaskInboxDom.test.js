@@ -378,18 +378,30 @@ const unwatch = async () => {
 describe("a watched task's inbox row", () => {
   beforeEach(() => boot());
 
-  it("paints from the cache on a reload, on both faces, and opens the task", async () => {
-    await vi.waitFor(() => expect(rowFor(review.id)?.querySelector(".inbox-facts")?.textContent).toBe("In review"), WAIT);
-    expect(call.mock.calls.some(([method]) => method === "tasks.list" || method === "tasks.get")).toBe(false);
-    expect(rowFor(review.id).closest(".inbox-project")?.dataset.project).toBe(project.projectKey);
-    modules.inboxView.setInboxView("inbox");
-    expandGroup("idle");
-    await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
-    expect(groupOf(review.id)).toBe("idle");
-    expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · #7 · In review");
-    conversationFor(review.id).querySelector("button").click();
-    await vi.waitFor(() => expect(modules.App.route).toMatchObject({ name: "trackerTask", deviceId: DEVICE, taskId: review.id }), WAIT);
-    await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);
+  it("paints from the cache on a reload, on both faces, and opens the task's discussion beside the page", async () => {
+    const chat = { setHeader: vi.fn(), feedMoved: vi.fn(), focusComposer: vi.fn(), dispose: vi.fn() };
+    const mountTaskChat = vi.fn(() => chat);
+    const { initConversationHost } = await import("../src/core/conversationHost.js");
+    const leaveHost = initConversationHost({ mountTaskChat });
+    try {
+      await vi.waitFor(() => expect(rowFor(review.id)?.querySelector(".inbox-facts")?.textContent).toBe("In review"), WAIT);
+      expect(call.mock.calls.some(([method]) => method === "tasks.list" || method === "tasks.get")).toBe(false);
+      expect(rowFor(review.id).closest(".inbox-project")?.dataset.project).toBe(project.projectKey);
+      modules.inboxView.setInboxView("inbox");
+      expandGroup("idle");
+      await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
+      expect(groupOf(review.id)).toBe("idle");
+      expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · #7 · In review");
+      conversationFor(review.id).querySelector("button").click();
+      // The discussion opens in the conversation pane (#1661); the page stays.
+      expect(mountTaskChat).toHaveBeenCalledWith(document.querySelector("#task-chat"),
+        expect.objectContaining({ deviceId: DEVICE, projectId: PROJECT, taskId: review.id, backLabel: "Inbox" }));
+      expect(modules.App.route).toEqual({ name: "inbox" });
+      expect(document.querySelector("#conversation-host").dataset.conversation).toBe("task");
+      await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);
+    } finally {
+      leaveHost();
+    }
   });
 
   it("leaves the grouped Inbox while Stop watching is in flight, and comes back if the bridge refuses", async () => {

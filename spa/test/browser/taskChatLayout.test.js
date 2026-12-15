@@ -10,10 +10,7 @@ import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } fro
 const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js" };
 const DEVICE = "chat-device", PROJECT = "chat-project", TASK = "chat-task", PROJECT_KEY = `${DEVICE}|${PROJECT}`;
 const AGENT = { kind: "agent", agent_id: "chat-agent" };
-// The theme's motion tokens (#1663), as the integration branch defines them.
 const STYLES = `
-  :root { --motion-fast:120ms; --motion-panel:190ms; --motion-ease:cubic-bezier(.2,0,0,1); }
-  @media (prefers-reduced-motion: reduce) { :root { --motion-fast:0ms; --motion-panel:0ms; } }
   html, body { height:100%; margin:0; }
   #frame { display:flex; height:100vh; }
   #list { flex:1 1 0; min-width:0; }
@@ -187,12 +184,8 @@ it("opens a run where it is pressed, at once under reduced motion", async () => 
       list: document.querySelector(".task-chat-run-list").scrollHeight,
       scrollTop: document.querySelector("[data-task-chat-scroll]").scrollTop,
     }));
-    // Reduced motion leaves a transition of a hundredth of a millisecond
-    // (styles.css), so the height is final on the frame after the press.
-    const press = async () => {
-      await run.click();
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    };
+    const press = () => run.click();
+    expect(await page.locator(".task-chat-run-clip").evaluate(el => getComputedStyle(el).transitionDuration)).toBe("0s");
     const closed = await place();
     expect(await run.textContent()).toContain("3 actions · 1m 42s");
     expect(closed.clip).toBe(0);
@@ -227,6 +220,36 @@ it("animates only what the reader presses, on the shared motion tokens", async (
     await page.evaluate((record) => window.__writeTask(record), { task: task(), timeline: [...timeline(), said(60, { body: "One more." })] });
     await page.locator(".task-chat-body", { hasText: "One more." }).waitFor();
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  }, { width: 390, height: 844 });
+}, 60_000);
+
+it("reverses a task action in place and settles immediately when reduced motion turns on", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath, { reducedMotion: "no-preference", record: { task: task(), timeline: timeline() } });
+    const run = page.locator("[data-task-chat-run]");
+    await run.scrollIntoViewIfNeeded();
+    const reversal = await run.evaluate(button => {
+      const clip = document.getElementById(button.getAttribute("aria-controls"));
+      const height = () => clip.getBoundingClientRect().height;
+      button.focus({ preventScroll: true });
+      button.click();
+      const [expand] = clip.getAnimations();
+      expand.pause();
+      expand.currentTime = 80;
+      const partial = height();
+      button.click();
+      const reversed = height();
+      const [collapse] = clip.getAnimations();
+      collapse.pause();
+      return { partial, reversed, full: clip.firstElementChild.scrollHeight };
+    });
+    expect(reversal.partial).toBeGreaterThan(0);
+    expect(reversal.partial).toBeLessThan(reversal.full);
+    expect(Math.abs(reversal.reversed - reversal.partial)).toBeLessThan(1);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => !document.querySelector(".task-chat-run-clip").getAnimations().length, null, { timeout: 3000 });
+    expect(await page.locator(".task-chat-run-clip").evaluate(el => el.getBoundingClientRect().height)).toBe(0);
+    expect(await run.evaluate(button => document.activeElement === button)).toBe(true);
   }, { width: 390, height: 844 });
 }, 60_000);
 

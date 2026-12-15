@@ -136,6 +136,10 @@
   transition: grid-template-rows var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
 .task-chat-actions.is-open .task-chat-run-clip { grid-template-rows: 1fr; }
+/* The global .01ms fallback still defers the final height by one frame. */
+@media (prefers-reduced-motion: reduce) {
+  .task-chat-run-clip, .task-chat-run-chevron { transition: none !important; }
+}
 .task-chat-run-list {
   min-height: 0; overflow: hidden; list-style: none; margin: 0; padding: 0;
   color: var(--secondary, var(--dim)); font-size: 13px;

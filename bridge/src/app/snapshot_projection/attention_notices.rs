@@ -9,12 +9,13 @@ impl AppState {
             return;
         }
         self.mark_observation_owner_changed(owner);
-        for affected in self.snapshot_affected_owner_ids(owner) {
-            self.mark_snapshot_owner_pending(&affected);
-            self.snapshot_observations
-                .deferred_attention_notices
-                .mark(affected);
-        }
+        let affected = self.snapshot_affected_owner_ids(owner);
+        self.snapshot_observations
+            .pending_owners
+            .mark_many(affected.iter().cloned());
+        self.snapshot_observations
+            .deferred_attention_notices
+            .mark_many(affected);
     }
 
     /// Fast candidates cover only the rows actually refreshed. A complete

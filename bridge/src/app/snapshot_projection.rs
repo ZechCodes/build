@@ -245,9 +245,9 @@ impl AppState {
             return;
         }
         self.mark_observation_owner_changed(owner);
-        for affected in self.snapshot_affected_owner_ids(owner) {
-            self.mark_snapshot_owner_pending(&affected);
-        }
+        self.snapshot_observations
+            .pending_owners
+            .mark_many(self.snapshot_affected_owner_ids(owner));
     }
 
     /// Flush all RPC post-stamp dependencies in one ordinary owner delta.
@@ -283,9 +283,7 @@ impl AppState {
         }
         self.mark_observation_owner_changed(owner);
         let pending = &self.snapshot_observations.pending_owners;
-        for affected in self.snapshot_affected_owner_ids(owner) {
-            pending.mark(affected);
-        }
+        pending.mark_many(self.snapshot_affected_owner_ids(owner));
         let receipts = pending.snapshot();
         if !self.can_publish_snapshot_projection() {
             return None;

@@ -11,9 +11,20 @@ pub(crate) struct ChangeKeys {
 
 impl ChangeKeys {
     pub(crate) fn mark(&self, key: impl Into<String>) {
-        let mut pending = self.pending.lock().unwrap();
+        self.mark_many([key.into()]);
+    }
+
+    /// A single mutation may invalidate every alias of a conversation.
+    /// Never expose a partially marked alias set to another producer.
+    pub(crate) fn mark_many(&self, keys: impl IntoIterator<Item = String>) {
+        self.extend(&mut self.pending.lock().unwrap(), keys);
+    }
+
+    fn extend(&self, pending: &mut BTreeMap<String, u64>, keys: impl IntoIterator<Item = String>) {
         let revision = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        pending.insert(key.into(), revision);
+        for key in keys {
+            pending.insert(key, revision);
+        }
     }
 
     /// Full projection refreshes every roster but only the histories already
@@ -21,10 +32,7 @@ impl ChangeKeys {
     pub(crate) fn mark_and_snapshot(&self, keys: Vec<String>) -> (Vec<String>, Vec<(String, u64)>) {
         let mut pending = self.pending.lock().unwrap();
         let dirty = pending.keys().cloned().collect();
-        for key in keys {
-            let revision = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-            pending.insert(key, revision);
-        }
+        self.extend(&mut pending, keys);
         (
             dirty,
             pending

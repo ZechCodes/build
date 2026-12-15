@@ -568,3 +568,31 @@ async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
     assert_eq!(rendered.branches, 1, "{rendered:?}");
     assert!(rendered.run_rows > 0 && rendered.agents > 0, "{rendered:?}");
 }
+
+#[tokio::test]
+async fn repeated_maintenance_cache_probes_do_not_render_idle_owners() {
+    let (_root, app) = fixture();
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let project = app.projects.at(0).id.clone();
+    app.board.diff_mut().register_project(project.clone());
+    for tick in 0..3 {
+        let at = std::time::Instant::now();
+        app.board.diff_mut().store_entry_for_adapter(
+            crate::app::board_index::DiffCacheEntry::ExternalScan {
+                project_id: project.clone(),
+                worktrees: Vec::new(),
+            },
+            at,
+        );
+        app.store_run_stat("run-03".into(), json!({"files_changed":1}), at);
+        let results = app.capture_maintenance_inputs().load();
+        let captured = app.install_maintenance_results(results).unwrap();
+        let (delta, rendered) =
+            crate::app::snapshot_projection::work_counts::measure(|| captured.assemble());
+        app.publish_prepared_snapshot_projection(delta);
+        if tick == 2 {
+            assert_eq!(rendered.branches, 0, "{rendered:?}");
+        }
+    }
+}

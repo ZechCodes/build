@@ -41,10 +41,10 @@ struct AgentDigest {
     session_cache_read_tokens: Option<u64>,
     max_context_tokens: Option<u64>,
     compact_at_tokens: u64,
-    compaction: Value,
+    compaction: Box<dyn FnOnce() -> Value + Send>,
     opening_title: Option<String>,
     inbox: InboxMessageFacts,
-    surfaces: Option<Value>,
+    surfaces: Option<Box<dyn FnOnce() -> Value + Send>>,
     project_role: Option<ProjectRole>,
 }
 
@@ -67,13 +67,33 @@ impl AppState {
         entity_id: &str,
         scope: DigestScope,
     ) -> impl FnOnce() -> Vec<Value> + Send + 'static {
+        self.capture_listed_digests(entity_id, scope, false)
+    }
+
+    fn capture_listed_digests(
+        &self,
+        entity_id: &str,
+        scope: DigestScope,
+        include_workers: bool,
+    ) -> impl FnOnce() -> Vec<Value> + Send + 'static {
         let root = self.entity_agent_snapshot_root(entity_id);
         let inputs = self
-            .listed_agents(entity_id, false)
+            .listed_agents(entity_id, include_workers)
             .into_iter()
             .map(|agent| self.capture_agent_digest(entity_id, agent, root.as_deref(), scope))
             .collect::<Vec<_>>();
         move || inputs.into_iter().map(AgentDigest::render).collect()
+    }
+
+    pub(in crate::app) fn capture_snapshot_agent_list(
+        &self,
+        owner: &str,
+    ) -> Option<impl FnOnce() -> Value + Send + 'static> {
+        self.entity_agents(owner).ok()?;
+        let agents = self.capture_listed_digests(owner, DigestScope::List, true);
+        let pin = self.project_pin(owner).map(str::to_owned);
+        let owner = owner.to_owned();
+        Some(move || super::agent_list_row(&owner, agents(), pin.as_deref()))
     }
 
     /// One bubble: who the agent is, what it runs on, whether it is live, and
@@ -128,7 +148,7 @@ impl AppState {
             .unwrap_or(&agent.thread);
         let unread = self.agent_unread(entity_id, agent, thread);
         let tab = root.map(|root| TabKey::agent(root, &agent.id));
-        let tab = tab.as_ref().and_then(|key| {
+        let mut tab = tab.as_ref().and_then(|key| {
             self.session_registry
                 .agent_digest_facts(key, matches!(scope, DigestScope::Detail))
         });
@@ -137,10 +157,10 @@ impl AppState {
             .canonical_compaction_override(entity_id, &agent.id)
             .unwrap_or(None);
         let working = tab.as_ref().is_some_and(|tab| tab.working);
-        let compaction = self.agent_compaction_observation(
+        let compaction = self.capture_agent_compaction(
             entity_id,
             &agent.id,
-            tab.as_ref().and_then(|tab| tab.compaction.as_ref()),
+            tab.as_mut().and_then(|tab| tab.compaction.take()),
             tab.as_ref()
                 .and_then(|tab| tab.admitted_between_turn_compaction.as_ref()),
         );
@@ -189,7 +209,7 @@ impl AppState {
             session_cache_read_tokens: agent.session_cache_read_tokens,
             max_context_tokens,
             compact_at_tokens: max_context_tokens.unwrap_or(self.compact_above_tokens),
-            compaction,
+            compaction: Box::new(compaction),
             opening_title: agent
                 .topic
                 .is_none()
@@ -243,10 +263,10 @@ impl AgentDigest {
             "compact_at_tokens": self.compact_at_tokens,
             "title": self.topic.as_ref().or(self.opening_title.as_ref()),
         });
-        digest["compaction"] = self.compaction;
+        digest["compaction"] = (self.compaction)();
         self.inbox.insert(&mut digest);
         if let Some(surfaces) = self.surfaces {
-            digest["surfaces"] = surfaces;
+            digest["surfaces"] = surfaces();
         }
         if let Some(role) = self.project_role {
             digest["project_role"] = json!(role);

@@ -167,7 +167,8 @@ impl AppState {
         let receipts = self.snapshot_observations.pending_owners.snapshot();
         let ownership = self.begin_snapshot_ownership();
         let base = self.read_view.load();
-        let delta = self.prepare_global_snapshot(SnapshotDelta::new(self.read_view.next_version()), &base);
+        let delta =
+            self.prepare_global_snapshot(SnapshotDelta::new(self.read_view.next_version()), &base);
         let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
         let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
         let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);

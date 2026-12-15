@@ -138,6 +138,7 @@ impl AppState {
         self.workspace_get(&json!({"workspace_id": workspace}))
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn agent_compaction_observation(
         &self,
         owner: &str,
@@ -145,6 +146,16 @@ impl AppState {
         applied: Option<&AppliedCompactionPolicy>,
         admitted_between_turn: Option<&AppliedCompactionPolicy>,
     ) -> Value {
+        self.capture_agent_compaction(owner, agent, applied.cloned(), admitted_between_turn)()
+    }
+
+    pub(in crate::app) fn capture_agent_compaction(
+        &self,
+        owner: &str,
+        agent: &str,
+        applied: Option<AppliedCompactionPolicy>,
+        admitted_between_turn: Option<&AppliedCompactionPolicy>,
+    ) -> impl FnOnce() -> Value + Send + 'static {
         let configured = self
             .resolve_snapshot_compaction_policy(owner, agent, true)
             .ok();
@@ -153,7 +164,7 @@ impl AppState {
             .ok();
         // A pre-init Build gate is known, but it cannot establish an active
         // provider policy or a pending-change comparison. Never infer native.
-        let enforcement_policy = applied.or_else(|| {
+        let enforcement_policy = applied.as_ref().or_else(|| {
             admitted_between_turn
                 .filter(|policy| policy.enforcement == CompactionEnforcement::BetweenTurn)
         });
@@ -168,7 +179,25 @@ impl AppState {
                 policy.reason.as_deref(),
             ),
         };
-        let active = applied.map(|policy| {
+        let reason = reason.map(str::to_owned);
+        let pending = applied
+            .as_ref()
+            .zip(configured.as_ref())
+            .map(|(applied, configured)| {
+                applied.requested != *configured
+                    || self
+                        .entity_agents(owner)
+                        .ok()
+                        .and_then(|agents| agents.resolve(Some(agent)).ok())
+                        .is_some_and(|agent| agent.choice.provider != applied.choice.provider)
+            });
+        let active_model = self
+            .entity_agents(owner)
+            .ok()
+            .and_then(|agents| agents.resolve(Some(agent)).ok())
+            .and_then(|agent| agent.active_model.clone());
+        move || {
+            let active = applied.map(|policy| {
             let mut observation = policy.requested.observation();
             observation["evidence"] = json!("applied_at_start");
             observation["provider"] = json!(policy.choice.provider);
@@ -176,9 +205,7 @@ impl AppState {
             observation["translated_trigger"] = json!(policy.translated_trigger);
             if let Some(crate::harness::compaction::NativeCompactionSettings::ClaudeWindow(window)) = policy.native_settings {
                 observation["native_window"] = window.map_or(json!("auto"), |window| json!(window));
-                let model_window = self.entity_agents(owner).ok()
-                    .and_then(|agents| agents.resolve(Some(agent)).ok())
-                    .and_then(|agent| agent.active_model.as_deref())
+                let model_window = active_model.as_deref()
                     .or(policy.choice.model.as_deref())
                     .and_then(|model| crate::models::context_window_of(policy.choice.provider, model));
                 let estimated_window = window.zip(model_window).map(|(window, model)| window.min(model));
@@ -194,19 +221,10 @@ impl AppState {
             }
             observation
         });
-        let pending = applied
-            .zip(configured.as_ref())
-            .map(|(applied, configured)| {
-                applied.requested != *configured
-                    || self
-                        .entity_agents(owner)
-                        .ok()
-                        .and_then(|agents| agents.resolve(Some(agent)).ok())
-                        .is_some_and(|agent| agent.choice.provider != applied.choice.provider)
-            });
-        json!({"configured": configured.map(|policy| policy.observation()),
+            json!({"configured": configured.map(|policy| policy.observation()),
             "inherited": inherited.map(|policy| policy.observation()), "active": active,
             "enforcement": enforcement, "reason": reason, "pending_change": pending})
+        }
     }
 
     pub(in crate::app) fn note_compaction_changed(&self, scope: &str, owner: Option<&str>) {

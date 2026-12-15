@@ -20,6 +20,15 @@ use std::sync::{Arc, Mutex};
 
 mod digests;
 
+fn agent_list_row(entity_id: &str, agents: Vec<Value>, pin: Option<&str>) -> Value {
+    let mut listed = json!({ "entity_id": entity_id });
+    listed["agents"] = Value::Array(agents);
+    if let Some(pin) = pin {
+        listed["pinned_agent_id"] = json!(pin);
+    }
+    listed
+}
+
 #[derive(Debug)]
 pub(in crate::app) enum ScopedEndpointError {
     Ended,
@@ -1477,12 +1486,11 @@ impl AppState {
             .into_iter()
             .map(|agent| self.agent_digest(&entity_id, agent, root.as_deref(), DigestScope::List))
             .collect();
-        let mut listed = json!({ "entity_id": entity_id });
-        listed["agents"] = Value::Array(agents);
-        if let Some(pin) = self.project_pin(&entity_id) {
-            listed["pinned_agent_id"] = json!(pin);
-        }
-        Ok(listed)
+        Ok(agent_list_row(
+            &entity_id,
+            agents,
+            self.project_pin(&entity_id),
+        ))
     }
 
     /// Conversation identities for rail navigation; inbox sessions live on

@@ -254,7 +254,7 @@ pub(in crate::app) struct AgentDigestFacts {
     pub has_terminal: bool,
     pub can_interrupt: bool,
     pub surface_session_generation: Option<String>,
-    pub surfaces: Option<Value>,
+    pub surfaces: Option<Box<dyn FnOnce() -> Value + Send>>,
 }
 
 pub(in crate::app) enum IdleObservation {
@@ -1050,18 +1050,26 @@ impl SessionRegistry {
         let (status, turn_open) = tab.session.work_state();
         let live = tab.live && !matches!(status, AgentStatus::Ended { .. });
         let working = live && matches!(status, AgentStatus::Working);
-        let surfaces =
-            include_surfaces
-                .then(|| {
-                    let mut snapshot = tab.session.surfaces()?;
-                    if !live {
-                        snapshot.retain_finished_execution();
-                    }
-                    Some(snapshot.wire_value(&|call_id| {
-                        tab.call_sequences.get(call_id).map(|row| row.sequence)
-                    }))
-                })
-                .flatten();
+        let surfaces = include_surfaces
+            .then(|| {
+                let mut snapshot = tab.session.surfaces()?;
+                if !live {
+                    snapshot.retain_finished_execution();
+                }
+                // Snapshot just the call ids the surface references. The
+                // session and full sequence map stay in the registry.
+                let sequences = snapshot
+                    .subagents
+                    .iter()
+                    .filter_map(|agent| agent.spawning_call_id.as_ref())
+                    .filter_map(|id| Some((id.clone(), tab.call_sequences.get(id)?.sequence)))
+                    .collect::<HashMap<_, _>>();
+                Some(
+                    Box::new(move || snapshot.wire_value(&|id| sequences.get(id).copied()))
+                        as Box<dyn FnOnce() -> Value + Send>,
+                )
+            })
+            .flatten();
         Some(AgentDigestFacts {
             compaction: tab.session.compaction_policy().cloned(),
             admitted_between_turn_compaction: tab

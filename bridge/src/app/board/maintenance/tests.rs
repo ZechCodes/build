@@ -113,3 +113,60 @@ fn vanished_sweep_neither_publishes_nor_fetches_a_checkout_restored_before_decid
     assert!(!repo.join(".git/FETCH_HEAD").exists(), "ran git fetch");
     assert!(decisions.is_empty(), "the checkout is no longer missing");
 }
+
+fn completed_missing_run(root: &Path) -> AppState {
+    use crate::git_fixture::git_in;
+    use crate::run::{StageProgress, StageProgressState};
+
+    let mut app = fixture(root);
+    let repo = root.join("repo");
+    let remote = root.join("remote");
+    git_in(&repo, &["branch", "moved"]);
+    git_in(&repo, &["clone", ".", remote.to_str().unwrap()]);
+    git_in(&remote, &["switch", "moved"]);
+    git_in(&remote, &["commit", "--allow-empty", "-m", "pushed"]);
+    git_in(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&repo, &["config", "branch.moved.remote", "origin"]);
+    git_in(&repo, &["config", "branch.moved.merge", "refs/heads/moved"]);
+    let remote = git2::Repository::open(remote).unwrap();
+    let mut stage = StageProgress::dispatched("stage-1");
+    stage.completion_sha = Some(remote.refname_to_id("HEAD").unwrap().to_string());
+    stage.state = StageProgressState::Completed;
+    let run = app.runs.get_mut("moved").unwrap();
+    run.worktree.path = root.join("missing");
+    run.worktree.base_branch = "main".into();
+    run.stages.push(stage);
+    app
+}
+
+#[test]
+fn vanished_sweep_checks_run_identity_before_fetching_stage_evidence() {
+    use crate::app::runtime::recovery::VanishedRunSweep;
+    use crate::app::OffLockJob;
+    use crate::run::{RunState, StagePublication};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = completed_missing_run(root.path());
+    let sweep = VanishedRunSweep {
+        queries: vec![app.vanished_query("moved", &app.runs["moved"])],
+        gate: None,
+    };
+    app.runs.get_mut("moved").unwrap().worktree.path = root.path().join("also-missing");
+    app.vanished_run_sweep_in_flight = true;
+    VanishedRunSweep::apply(&mut app, (), sweep.decide());
+    assert!(!app.vanished_run_sweep_in_flight);
+    assert_ne!(app.runs["moved"].run.state, RunState::Archived);
+    assert!(!root.path().join("repo/.git/FETCH_HEAD").exists());
+
+    // A fresh sweep must still recognize a push absent from local tracking refs.
+    app.schedule_vanished_runs(vec![app.vanished_query("moved", &app.runs["moved"])]);
+    assert!(!app.vanished_run_sweep_in_flight);
+    assert_eq!(app.runs["moved"].run.state, RunState::Archived);
+    assert_eq!(
+        app.runs["moved"].stages[0].publication,
+        StagePublication::Pushed
+    );
+}

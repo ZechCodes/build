@@ -18,7 +18,7 @@
 //
 // Pure: no DOM, no clock but the one passed in.
 
-import { timelineRows } from "./trackerTimeline.js";
+import { matchesTaskRecord, timelineRows } from "./trackerTimeline.js";
 import { taskUnreadKey } from "./trackerUnread.js";
 
 const HEAD_GAP_MS = 10 * 60 * 1000;
@@ -45,15 +45,11 @@ function withoutRestatedComments(entries) {
   return entries.filter((entry) => !(entry.type === "event" && comments.has(entry.payload?.comment_id)));
 }
 
-/** Whether a cached record is this project's copy of this task. */
-export const ownsTaskChatRecord = (record, { taskId, projectId }) =>
-  Boolean(record?.task) && record.task.id === taskId && record.task.project_id === projectId;
-
 /** The read cursor covers a prefix of the whole task. An unattributed
  *  event is absent from the transcript but still blocks that prefix until
  *  the full task page reports it read. A foreign task never contributes. */
 export function taskChatTimeline(record, owner) {
-  if (!ownsTaskChatRecord(record, owner)) return { visible: [], all: [] };
+  if (!matchesTaskRecord(record, owner)) return { visible: [], all: [] };
   const own = (record.timeline || []).filter((entry) => entry && !filedElsewhere(entry, owner.taskId));
   const entries = withoutRestatedComments(withoutRepeats(own));
   const all = timelineRows(entries);

@@ -53,9 +53,16 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   let notice = null;
   let targets = [];
 
-  function refilter(next) {
+  // Keep the same filter object on cache repaints. A response belongs
+  // only to the selection that started the read.
+  function setFilters(next) {
+    if (Object.keys(filters).every(key => filters[key] === next[key])) return;
     filters = next;
     notice = null;
+  }
+
+  function refilter(next) {
+    setFilters(next);
     redraw();
   }
 
@@ -86,11 +93,13 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
 
   /** The rows are frozen by the click; nothing that arrives later is read. */
   async function onMarkRead() {
+    const selection = filters;
     const pass = bulk.run(targets);
     notice = null;
     redraw();
     const outcome = await pass;
     if (!outcome) return;
+    if (selection !== filters) return redraw();
     const message = bulkReadMessage(outcome);
     notice = { ...message, until: message.retry ? null : Date.now() + NOTICE_MS };
     redraw();
@@ -99,7 +108,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   /** A shell that owns the device choice is believed over the popover. */
   function settleFilters(shell, projects) {
     const device = onDeviceFilter ? { deviceId: shell.deviceFilter ?? null } : null;
-    filters = keptFilters({ ...filters, ...device }, projects);
+    setFilters(keptFilters({ ...filters, ...device }, projects));
     if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
   }
 

@@ -41,6 +41,14 @@ it("reads a cold task's detail into the cache without mounting it", async () => 
   expect(sync.register).not.toHaveBeenCalled();
 });
 
+it("never stores a matching task id from another project under the requested address", async () => {
+  const other = answerFor("one", "tc-01A");
+  other.task.project_id = "elsewhere";
+  wire.rpc.mockResolvedValue(other);
+  await createInboxTaskDetailDemand().refresh(row("one"));
+  expect(await readTaskRecord("dev", "project", "one")).toBeFalsy();
+});
+
 it("wakes an open task's own sync and reads nothing beside it", async () => {
   sync.owns = true;
   await createInboxTaskDetailDemand().refresh(row("one"));

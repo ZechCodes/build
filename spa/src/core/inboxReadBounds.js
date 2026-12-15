@@ -12,7 +12,7 @@
 // every unopened timeline on screen, so a task's detail is asked for when the
 // reader clicks and not before.
 
-import { timelineRows } from "./trackerTimeline.js";
+import { matchesTaskRecord, timelineRows } from "./trackerTimeline.js";
 import { latestTaskMark, taskUnreadKey, taskUnreadRules } from "./trackerUnread.js";
 
 /** A finished conversation is never unread, whatever its count says. */
@@ -54,7 +54,7 @@ function taskHead(detail) {
 /** The newest timeline entry the cached detail has proven, unless the list
  *  has since seen the task change. */
 export function taskBound(row, detail) {
-  if (!detail?.task || detail.stale === true || olderThanListed(row, detail)) return null;
+  if (!matchesTaskRecord(detail, row) || detail.stale === true || olderThanListed(row, detail)) return null;
   const through = taskHead(detail);
   if (!through) return null;
   return { kind: "task", key: row.key, deviceId: row.deviceId, projectId: row.projectId, taskId: row.taskId, through };

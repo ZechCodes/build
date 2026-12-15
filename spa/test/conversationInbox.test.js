@@ -135,6 +135,22 @@ it("marks only the unread conversations the filters show, frozen at the click", 
   expect(document.querySelector(".conversation-notice").hidden).toBe(true);
 });
 
+it("drops a late retry notice when filters change and uses the current rows on the next click", async () => {
+  const pending = Promise.withResolvers();
+  readPass.run.mockReturnValueOnce(pending.promise).mockResolvedValue({ marked: 1, failed: 0, unproven: 0 });
+  mount();
+  update();
+  choose("device", "server");
+  const button = document.querySelector("[data-inbox-mark-read]");
+  button.click();
+  choose("device", "laptop");
+  pending.resolve({ marked: 0, failed: 0, unproven: 1 });
+  await pending.promise;
+  expect(document.querySelector(".conversation-notice").hidden).toBe(true);
+  button.click();
+  expect(readPass.run.mock.calls.map(([rows]) => rows.map(row => row.name))).toEqual([["Wave"], ["Rail fix"]]);
+});
+
 it("keeps saying what stayed unread until the reader acts", async () => {
   readPass.run.mockResolvedValue({ marked: 0, failed: 0, unproven: 2 });
   mount();

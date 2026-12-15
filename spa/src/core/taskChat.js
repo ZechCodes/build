@@ -44,7 +44,8 @@ import { patchInnerHtml } from "./domPatch.js";
 import { createTaskTimelineVisit } from "./taskTimelineReading.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK } from "./taskActionDispatch.js";
-import { ownsTaskChatRecord, taskChatTimeline } from "./taskChatModel.js";
+import { matchesTaskRecord } from "./trackerTimeline.js";
+import { taskChatTimeline } from "./taskChatModel.js";
 import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
 import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
@@ -128,7 +129,7 @@ export function mountTaskChat(host, options) {
   /** Take a cached record as what is painted. Answers whether it was this
    *  task's. */
   function take(record) {
-    if (!ownsTaskChatRecord(record, state)) return false;
+    if (!matchesTaskRecord(record, state)) return false;
     state.task = record.task;
     const { visible, all } = taskChatTimeline(record, state);
     state.rows = visible;

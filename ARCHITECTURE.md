@@ -7663,10 +7663,19 @@ messages go to Unread before Working or Idle.
 The selected row stays in its expanded group if it would move into a folded
 group or age out. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
-`conversationInbox.js` owns these holds, open groups and project/type filters
+`conversationInbox.js` owns these holds, open groups and device, project and type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts
 unread messages on open rows before filtering and the filter banner counts hidden ones.
 Projects retains its separate activity ordering and per-project Recent folds.
+
+**Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
+rows and their cached thread sequences or task timeline cursors at each click.
+Hidden rows and messages beyond those cursors stay unread. When a task lacks
+a current detail, the click leaves it unread. `inboxTaskDetailDemand.js`
+wakes the open task's sync or requests `tasks.get` without mounting a view.
+Retry takes a new snapshot using the filters and cached details then in
+effect. It can include activity received between clicks. Switching filters
+clears the previous selection's retry notice.
 
 Projects rows, including Recent and the project Workspaces tab, use
 `spa/src/core/inboxStatusDot.js` for one right-edge status dot. Unread activity

@@ -12,6 +12,7 @@
 import { contextFor, deviceContextIdentity } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { deviceCall } from "./inboxDevices.js";
+import { matchesTaskRecord } from "./trackerTimeline.js";
 import { taskSyncScope } from "./scopedSyncRegistry.js";
 import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
@@ -41,7 +42,7 @@ async function readTaskDetail({ deviceId, projectId, taskId }) {
     captureTaskContentRead(taskAddress(deviceId, projectId, taskId), { revalidate: "full" }),
   ]);
   const request = await requestTaskDetail({ deviceId, taskId, callRpc: deviceCall(deviceId), active });
-  if (!request?.accept() || request.answer?.task?.id !== taskId) return;
+  if (!request?.accept() || !matchesTaskRecord(request.answer, { taskId, projectId })) return;
   await writeTaskRecord(deviceId, projectId, taskId, taskDetailRecord(request.answer), {
     detailBasis, contentRead, accept: request.accept,
   });

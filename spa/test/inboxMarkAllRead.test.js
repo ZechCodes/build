@@ -6,7 +6,7 @@ const chat = (id, over = {}) => ({ kind: "chat", key: `chat:${id}`, deviceId: "d
 const task = (id, over = {}) => ({ kind: "task", key: `task:${id}`, deviceId: "d", projectId: "p", taskId: id,
   unreadCount: 1, updatedMs: 5, lastMessageMs: 5, ...over });
 const windowFor = (row, deliveredSequence) => ({ thread_id: row.threadId, thread_generation_revision: 1, deliveredSequence });
-const detailFor = (through) => ({ task: { updated_at: new Date(5).toISOString() }, timeline_read_through: through });
+const detailFor = (through) => ({ task: { id: "t", project_id: "p", updated_at: new Date(5).toISOString() }, timeline_read_through: through });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let windows, details, io, senders, bulk;

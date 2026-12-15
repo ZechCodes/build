@@ -8,7 +8,7 @@ const chat = (over = {}) => ({ key: "chat:a", kind: "chat", deviceId: "d1", enti
 const windowOf = (over = {}) => ({ items: [], deliveredSequence: 41, thread_id: "thread-1", ...over });
 const task = (over = {}) => ({ key: "task:t", kind: "task", deviceId: "d1", projectId: "p1", taskId: "t",
   unreadCount: 1, updatedMs: Date.parse("2026-12-15T10:00:00Z"), done: false, ...over });
-const detailOf = (over = {}) => ({ task: { id: "t", updated_at: "2026-12-15T10:00:00Z" }, timeline: [],
+const detailOf = (over = {}) => ({ task: { id: "t", project_id: "p1", updated_at: "2026-12-15T10:00:00Z" }, timeline: [],
   timeline_read_through: "tc-01B", ...over });
 const comment = (id, kind = "agent") => ({ type: "comment", id, task_id: "t", author: { kind }, body: "", refs: [],
   created_at: "2026-12-15T09:00:00Z" });
@@ -64,7 +64,9 @@ describe("taskBound", () => {
   it.each([
     ["no cached detail", null],
     ["a stale detail", detailOf({ stale: true })],
-    ["a detail older than the listed task", detailOf({ task: { id: "t", updated_at: "2026-12-15T09:59:59Z" } })],
+    ["another task", detailOf({ task: { ...detailOf().task, id: "another" } })],
+    ["another project", detailOf({ task: { ...detailOf().task, project_id: "another" } })],
+    ["a detail older than the listed task", detailOf({ task: { ...detailOf().task, updated_at: "2026-12-15T09:59:59Z" } })],
     ["a paged detail without the cursor", detailOf({ timeline_read_through: undefined, has_more: true,
       timeline: [comment("tc-01A")] })],
     ["a synthetic cursor", detailOf({ timeline_read_through: "pending-1" })],

@@ -181,19 +181,41 @@ async fn review17_rebound_after_git_dispatch() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn queued_stage_check_rejects_a_new_project_at_the_same_path() {
-    check_queued_rebind(|app, root| {
-        let id = app.projects.project_id_of("moved").unwrap().to_owned();
-        let before = app.projects.get(&id).unwrap().registration_generation;
-        app.projects.remove(&id);
-        let entry = serde_json::json!({"id": id, "path": root.join("repo")});
-        assert_eq!(app.restore_configured_project(&entry).as_ref(), Some(&id));
-        assert_ne!(
-            before,
-            app.projects.get(&id).unwrap().registration_generation
-        );
-        app.projects.bind_entity("moved".into(), id);
-    })
-    .await;
+    check_queued_rebind(replace_project_binding).await;
+}
+
+fn replace_project_binding(app: &mut AppState, root: &Path) {
+    let id = app.projects.project_id_of("moved").unwrap().to_owned();
+    let before = app.projects.get(&id).unwrap().registration_generation;
+    app.projects.remove(&id);
+    let entry = serde_json::json!({"id": id, "path": root.join("repo")});
+    assert_eq!(app.restore_configured_project(&entry).as_ref(), Some(&id));
+    assert_ne!(
+        before,
+        app.projects.get(&id).unwrap().registration_generation
+    );
+    app.projects.bind_entity("moved".into(), id);
+}
+
+#[test]
+fn a_classified_stage_cannot_archive_a_replacement_project_registration() {
+    use crate::app::runtime::recovery::VanishedStageCheck;
+    use crate::app::OffLockJob;
+    use crate::run::StagePublication;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = completed_missing_run(root.path());
+    let query = app.vanished_query("moved", &app.runs["moved"]);
+    app.vanished_run_sweep_in_flight = true;
+    let decided = VanishedStageCheck(vec![query]).decide();
+    assert_eq!(decided[0].1.of("stage-1"), StagePublication::Pushed);
+    replace_project_binding(&mut app, root.path());
+    let replacement = &app.runs["moved"];
+    let before = (replacement.run.state, replacement.stages.clone());
+    VanishedStageCheck::apply(&mut app, (), decided);
+    assert!(!app.vanished_run_sweep_in_flight);
+    let after = &app.runs["moved"];
+    assert_eq!((after.run.state, &after.stages), (before.0, &before.1));
 }
 
 async fn check_queued_rebind(rebind: impl FnOnce(&mut AppState, &Path)) {
@@ -224,13 +246,12 @@ async fn check_queued_rebind(rebind: impl FnOnce(&mut AppState, &Path)) {
     })
     .await
     .unwrap();
-    assert_ne!(
-        shared.lock().unwrap().runs["moved"].run.state,
-        RunState::Archived
-    );
+    let fetched = fetch.exists();
+    let state = shared.lock().unwrap().runs["moved"].run.state;
     println!(
         "after rebound: FETCH_HEAD = {:?}",
         std::fs::read_to_string(&fetch)
     );
-    assert!(!fetch.exists(), "a superseded run triggered git fetch");
+    assert!(!fetched, "a superseded run triggered git fetch");
+    assert_ne!(state, RunState::Archived);
 }

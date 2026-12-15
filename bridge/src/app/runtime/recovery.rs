@@ -82,7 +82,7 @@ impl OffLockJob for VanishedRunSweep {
 }
 
 /// Only a still-current missing run may refresh its upstream tracking ref.
-struct VanishedStageCheck(Vec<StagePublicationQuery>);
+pub(in crate::app) struct VanishedStageCheck(pub(in crate::app) Vec<StagePublicationQuery>);
 
 impl OffLockJob for VanishedStageCheck {
     type Claim = ();

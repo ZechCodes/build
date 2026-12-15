@@ -185,17 +185,6 @@ impl AppState {
         self.read_context.store(Some(Arc::new(next)));
     }
 
-    /// Presence changes only the session carried by task reads. Keep the
-    /// committed roster and path observations without preparing a new board.
-    pub(in crate::app) fn publish_read_user_session(&self) {
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
-        let mut next = (*previous).clone();
-        next.tasks.set_user_session(self.user_session);
-        self.read_context.store(Some(Arc::new(next)));
-    }
-
     /// A receipt transition must not republish a borrowed or unsaved roster.
     pub(in crate::app) fn publish_read_operations(&self) {
         let Some(previous) = self.read_context.load_full() else {
@@ -496,6 +485,17 @@ fn removed_sync_error(error: crate::store::sync::SyncError, missing: &str) -> Ap
 }
 
 impl ReadContext {
+    pub(in crate::app) fn presence_projects(
+        &self,
+    ) -> Result<impl Iterator<Item = &String>, ApiError> {
+        if self.deleting_project {
+            return Err(ApiError::unavailable(
+                super::rpc::PROJECT_DELETION_IN_PROGRESS,
+            ));
+        }
+        Ok(self.tasks.project_ids())
+    }
+
     pub(in crate::app) fn secret_stage_project_key(
         &self,
         caller: &crate::secrets::SecretCaller,

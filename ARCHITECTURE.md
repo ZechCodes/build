@@ -483,6 +483,30 @@ relative to ordinary verbs. `FrameHandler::call` and the CLOSE path keep using t
 original handlers. The ignored `reconnect_storm` test runs the 60 s multi-client
 hold.
 
+**Client presence (#6).** HTTP and WebRTC intake also route `user.present`
+without write metadata through session control. A separate bounded FIFO
+(256 slots) isolates its SQLite wait from greetings and subscriptions. A full
+queue returns retryable `busy`. The worker checks caller liveness, update
+admission, the published project deletion fence and typed parameters. It never
+takes the app mutex or drains another request's work. The synchronous
+`FrameHandler::call` path still goes through ordinary dispatch.
+
+`app/session_summaries.rs::Presence` owns one device-wide session. User actions
+and terminal creation fold their timestamps into the same atomic value as
+presence. Task read contexts reference that cell, so publishing older roster
+metadata cannot restore an older session. Only the writer that advances a
+session boundary signals a task refresh for each project. Live saves use
+`save_user_session_if_newer` outside the atomic update. The presence worker
+waits for the save attempt before replying. A failed save is logged and the
+next changed observation writes the whole session. Boot recovery folds stored
+actions into the persisted row before admission.
+
+The ignored `resume_during_40_busy_agents` timing test exercises a verified
+HTTP lease, greeting, subscription, presence and task sync beside 40 status
+pumps. It bounds each frame to one second through reply and requires zero
+measured app-lock wait. The mounted HTTP tests separately exercise opening
+and the first SSE event with application state held.
+
 Application dispatch receives an explicit neutral `CallContext`; it does not
 recover caller identity from thread-local state. Base execution greeting reads
 register no producers. Explicit `session.hello` activates update/model/harness
@@ -727,7 +751,7 @@ frame clones or diagnostic timestamps.
 **Independent SQL reads (#681 step 2).** `AppState::handler` captures the
 read pool, update-admission service and an atomic immutable `ReadContext` slot.
 Producer hooks publish project/path mappings, live owner admission, task
-identity/workspace overlays and user presence before their replies. A roster
+identity/workspace overlays before their replies. Presence has its own atomic cell. A roster
 save adds admission only after success; actual retirement can remove it even
 when persistence failed. Durable identity fields come from the read transaction,
 so later metadata publication cannot expose a failed roster candidate.
@@ -1032,6 +1056,23 @@ durable event IDs. `Last-Event-ID` returns `400 cursor_unsupported`, and
 reconnection refreshes current state with the client sync and epoch fences.
 `http/sse_stream.rs` and `http/listener.rs` recheck local authority every
 25 ms while idle or waiting for output. A stalled write is cut at 10 s.
+
+Each routed session POST produces one `http_session_open` log line. It records
+verification, the two capacity checks together, POST completion, subscription,
+SSE startup, explicit greeting and the first other resource frame. Each
+observed stage has a duration in milliseconds. Later requests also have
+arrival offsets from the POST (`_at_ms`). SSE startup ends when the server
+offers the first event to Hyper. Browser receipt is outside this measurement.
+Only authenticated requests matched to the opening contribute later stages.
+The method comes from the resource manifest. The record omits identifiers,
+headers and bodies.
+
+The line is emitted on the first non-greeting resource result, refusal,
+cancellation, retirement or shutdown. A failed greeting can be retried
+within the same opening. The record retains the latest greeting timing and
+result, the number of attempts and the first failure category. A reaper pass reports incomplete mounted openings
+after 30 seconds without closing them. A dash means the stage was unseen,
+and `pending` marks one still in progress.
 
 HEAD returns an empty 405 with `Allow: GET` before Opening lookup. A
 second GET on a consumed handle returns 409 while the original stream

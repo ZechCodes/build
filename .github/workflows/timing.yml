@@ -194,6 +194,15 @@ jobs:
           long_task_open_meets_latency_budget
           stalled_stream_leaves_push_latency_p50_p95
 
+      - name: Client frame lock wait while 40 agents report status
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          test=app::tests::runtime::lock_hold_busy::reconnect::resume_during_40_busy_agents
+          listed=$(nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test")
+          grep -Fx -- "$test: test" <<< "$listed"
+          nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
+
       - name: Terminal observation while both locks are held
         if: ${{ !cancelled() }}
         shell: bash

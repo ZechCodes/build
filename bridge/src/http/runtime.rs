@@ -41,10 +41,13 @@ use crate::execution::{
 };
 
 mod discovery;
+mod opening_diagnostics;
 mod renewal;
 mod subscriptions;
 mod terminal;
 mod terminal_tickets;
+
+use opening_diagnostics::{OpeningTrace, RequestTimer, Stage};
 
 const LIFECYCLE_BYTES: usize = 64 * 1024;
 const MAX_FAMILY_OPENINGS: usize = 16;
@@ -196,6 +199,8 @@ struct HttpState {
     reap_observer: Arc<Mutex<Option<TestObserver>>>,
     #[cfg(test)]
     open_observer: Arc<Mutex<Option<TestObserver>>>,
+    #[cfg(test)]
+    opening_log: Arc<Mutex<Vec<String>>>,
     /// Tests only: when set, every connection's stalled writes wait for this
     /// to be notified instead of the stalled-write clock.
     #[cfg(test)]
@@ -216,6 +221,7 @@ pub struct HttpRuntime {
 }
 
 struct MountedOpening {
+    trace: Arc<OpeningTrace>,
     session: SessionLease,
     generation: String,
     identity: HttpIdentity,
@@ -262,14 +268,22 @@ impl HttpState {
             observer();
         }
         self.execution.sessions().reap_expired();
-        let ended = {
+        let mut ended = Vec::new();
+        let mut due = Vec::new();
+        let now = Instant::now();
+        {
             let openings = self.openings.lock().unwrap();
-            openings
-                .iter()
-                .filter(|(_, opening)| !opening.session.opening().is_open())
-                .map(|(id, opening)| (id.clone(), opening.session.clone()))
-                .collect::<Vec<_>>()
-        };
+            for (id, opening) in openings.iter() {
+                if !opening.session.opening().is_open() {
+                    ended.push((id.clone(), opening.session.clone()));
+                } else if opening.trace.due(now) {
+                    due.push(opening.trace.clone());
+                }
+            }
+        }
+        for trace in due {
+            trace.finish("deadline");
+        }
         let mut removed = Vec::new();
         {
             let mut openings = self.openings.lock().unwrap();
@@ -298,6 +312,14 @@ impl HttpState {
     }
 
     fn retire_mounted(&self, opening: MountedOpening) {
+        let expired = opening
+            .session
+            .authorization()
+            .deadline()
+            .is_some_and(|deadline| deadline <= Instant::now());
+        opening
+            .trace
+            .finish(if expired { "expired" } else { "closed" });
         opening.streams.close();
         if let Some(tickets) = &self.terminal_tickets {
             tickets.retire(&opening.session);
@@ -314,6 +336,7 @@ impl HttpState {
         };
         let count = removed.len();
         for opening in removed {
+            opening.trace.finish("shutdown");
             opening.streams.close();
             self.execution.sessions().close(&opening.session);
         }
@@ -427,21 +450,29 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             #[cfg(test)]
             open_observer: Arc::new(Mutex::new(None)),
             #[cfg(test)]
+            opening_log: Arc::default(),
+            #[cfg(test)]
             stall_cut: Arc::new(Mutex::new(None)),
         },
     }
 }
 
 async fn resource_request(State(state): State<HttpState>, request: Request<Body>) -> Response {
-    match resource_response(&state, request).await {
-        Ok(response) => response,
-        Err(response) => *response,
-    }
+    let mut timer = RequestTimer::start();
+    let response = resource_response(&state, request, &mut timer)
+        .await
+        .unwrap_or_else(|error| *error);
+    timer.response(response.status());
+    response
 }
 
 type HttpResult<T> = Result<T, Box<Response>>;
 
-async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpResult<Response> {
+async fn resource_response(
+    state: &HttpState,
+    request: Request<Body>,
+    timer: &mut RequestTimer,
+) -> HttpResult<Response> {
     let bearer = bearer(request.headers())
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
     let authority = state
@@ -471,8 +502,10 @@ async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpRes
         session,
         authorization: request_authorization,
         streams,
+        trace,
         ..
     } = resource_opening(state, session_id, &authority)?;
+    timer.resource(&trace, &operation.method);
     let events =
         subscriptions::resource_events(&streams, request.headers(), operation.requires_events)?;
     let reservation = Arc::new(
@@ -515,6 +548,7 @@ async fn resource_response(state: &HttpState, request: Request<Body>) -> HttpRes
     if event.bytes().len() > resolved.operation.response_max_bytes {
         return Err(refusal(StatusCode::INTERNAL_SERVER_ERROR, "response_too_large").into());
     }
+    timer.reply(event.payload());
     Ok(resource_output(event, call, reservation, output))
 }
 
@@ -572,6 +606,7 @@ fn observe_output(state: &HttpState, output: &super::listener::OutputAuthority) 
 }
 
 struct ResourceOpening {
+    trace: Arc<OpeningTrace>,
     budget: Arc<super::limits::OpeningBudget>,
     session: SessionLease,
     authorization: RequestAuthorization,
@@ -584,7 +619,7 @@ fn resource_opening(
     session_id: &str,
     authority: &VerifiedAuthority,
 ) -> HttpResult<ResourceOpening> {
-    let (budget, session, streams, generation) = {
+    let (budget, session, streams, generation, trace) = {
         let openings = state.openings.lock().unwrap();
         let opening = openings
             .get(session_id)
@@ -597,6 +632,7 @@ fn resource_opening(
             opening.session.clone(),
             opening.streams.clone(),
             opening.generation.clone(),
+            opening.trace.clone(),
         )
     };
     let caller = authority.caller();
@@ -607,6 +643,7 @@ fn resource_opening(
         .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
     debug_assert!(resumed.opening().is(session.opening()));
     Ok(ResourceOpening {
+        trace,
         budget,
         session: resumed,
         authorization: request_authorization,
@@ -839,6 +876,33 @@ async fn open_session(
     State(state): State<HttpState>,
     request: Request<axum::body::Body>,
 ) -> Response {
+    let trace = OpeningTrace::new(&state);
+    let mut timer = RequestTimer::start();
+    timer.stage(&trace, Stage::Open);
+    let response = open_response(&state, request, &trace).await;
+    timer.response(response.status());
+    response
+}
+
+fn opening_limit(
+    openings: &HashMap<String, MountedOpening>,
+    identity: &HttpIdentity,
+) -> Option<&'static str> {
+    if openings.len() >= MAX_OPENINGS {
+        return Some("global_limit");
+    }
+    let family = openings
+        .values()
+        .filter(|opening| opening.identity.family_id == identity.family_id)
+        .count();
+    (family >= MAX_FAMILY_OPENINGS).then_some("family_limit")
+}
+
+async fn open_response(
+    state: &HttpState,
+    request: Request<Body>,
+    trace: &Arc<OpeningTrace>,
+) -> Response {
     if !state.accepting.load(Ordering::SeqCst) {
         return refusal(StatusCode::UNAUTHORIZED, "invalid_credential");
     }
@@ -846,10 +910,12 @@ async fn open_session(
         Some(bearer) => bearer,
         None => return refusal(StatusCode::UNAUTHORIZED, "invalid_credential"),
     };
+    trace.verifying();
     let authority = match state.verify_bearer(bearer, request.extensions()).await {
         Ok(authority) => authority,
         Err(error) => return auth_refusal(error),
     };
+    trace.verified();
     if let Err(error) = authority.ensure_scope("bridge:read") {
         return auth_refusal(error);
     }
@@ -885,18 +951,12 @@ async fn open_session(
         return refusal(StatusCode::UPGRADE_REQUIRED, "unsupported_version");
     }
 
+    let checking = Instant::now();
     state.reap_ended();
-    {
-        let openings = state.openings.lock().unwrap();
-        if openings.len() >= MAX_OPENINGS
-            || openings
-                .values()
-                .filter(|opening| opening.identity.family_id == authority.identity.family_id)
-                .count()
-                >= MAX_FAMILY_OPENINGS
-        {
-            return refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded");
-        }
+    let limit = opening_limit(&state.openings.lock().unwrap(), &authority.identity);
+    trace.capacity(checking, limit);
+    if limit.is_some() {
+        return refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded");
     }
     let caller = VerifiedCaller::verified_http(
         authority.identity.clone(),
@@ -937,28 +997,26 @@ async fn open_session(
     let generation = uuid::Uuid::new_v4().to_string();
     let session_id = session.id().to_owned();
     let response = opening_body(
-        &state,
+        state,
         &session_id,
         &generation,
         greeting,
         authority.deadline,
     );
+    let checking = Instant::now();
+    let limit;
     let publish_error = {
         let mut openings = state.openings.lock().unwrap();
+        limit = opening_limit(&openings, &authority.identity);
         if !state.accepting.load(Ordering::SeqCst) {
             Some(refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))
-        } else if openings.len() >= MAX_OPENINGS
-            || openings
-                .values()
-                .filter(|opening| opening.identity.family_id == authority.identity.family_id)
-                .count()
-                >= MAX_FAMILY_OPENINGS
-        {
+        } else if limit.is_some() {
             Some(refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded"))
         } else {
             openings.insert(
                 session_id,
                 MountedOpening {
+                    trace: trace.clone(),
                     session: session.clone(),
                     generation,
                     identity: authority.identity.clone(),
@@ -970,6 +1028,7 @@ async fn open_session(
             None
         }
     };
+    trace.capacity(checking, limit);
     if let Some(error) = publish_error {
         state.execution.sessions().close(&session);
         return error;

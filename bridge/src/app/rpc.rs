@@ -349,18 +349,13 @@ fn noted_as_user_activity<E>(
 
 /// Terminal creation's store wait must not extend any application guard.
 fn note_terminal_activity(state: &Arc<Mutex<AppState>>, now: i64, timer: &FrameTimer) {
-    let pending = {
-        let mut app = timer.lock(state);
+    let (updated, store) = {
+        let app = timer.lock(state);
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("term.create.activity");
-        let updated = app.observe_user_activity(now);
-        updated.zip(app.store.clone())
+        (app.observe_user_activity(now), app.store.clone())
     };
-    if let Some((updated, store)) = pending {
-        if let Err(error) = store.save_user_session_if_newer(&updated) {
-            eprintln!("user session persist failed: {error}");
-        }
-    }
+    super::session_summaries::persist_activity(store.as_ref(), updated);
 }
 
 /// The three signaling verbs, answered from the peers slot alone. `None` is

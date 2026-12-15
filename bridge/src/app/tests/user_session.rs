@@ -28,11 +28,11 @@ fn after(ms: i64) {
 /// acted `hours_ago`.
 fn left(state: &mut AppState, started_hours_ago: i64, hours_ago: i64) {
     let now = now_ms();
-    state.user_session = UserSession {
+    state.user_session.restore(UserSession {
         session_started_ms: Some(now - started_hours_ago * HOUR_MS),
         last_activity_ms: Some(now - hours_ago * HOUR_MS),
         previous_session_ended_ms: None,
-    };
+    });
 }
 
 /// The `tasks` items one push history carries for `project_id`.
@@ -65,7 +65,7 @@ fn agent_work_never_starts_a_session_and_a_user_comment_does() {
     let who = coding_agent(&mut state, &project_id, "night-shift");
     // Setting up the project and the agent was the user; forget it, so what
     // follows is only the agent working.
-    state.user_session = UserSession::default();
+    state.user_session.restore(UserSession::default());
 
     let task = call(
         &mut state,
@@ -136,11 +136,11 @@ fn a_read_mark_is_the_user_being_here() {
     let got = state.handle(req("tasks.get", json!({ "task_id": task["id"] })));
     let event_id = got["result"]["timeline"][0]["id"].clone();
     // Pretend the user left long ago, so a read has something to move.
-    state.user_session = UserSession {
+    state.user_session.restore(UserSession {
         session_started_ms: Some(0),
         last_activity_ms: Some(1),
         previous_session_ended_ms: None,
-    };
+    });
     let read = state.handle(req(
         "tasks.read_through",
         json!({ "task_id": task["id"], "event_id": event_id }),
@@ -252,11 +252,11 @@ fn a_restart_does_not_split_a_session_kept_alive_by_read_marks() {
     let (_home, mut state, _project_id) = tracked(&state_root);
     // Later than every action the set-up stored, so none of them moves it.
     let yesterday_18 = now_ms() + HOUR_MS;
-    state.user_session = UserSession {
+    state.user_session.restore(UserSession {
         session_started_ms: Some(yesterday_18 - 9 * HOUR_MS),
         last_activity_ms: Some(yesterday_18),
         previous_session_ended_ms: None,
-    };
+    });
     for hours in [15, 20, 25] {
         state.note_user_activity(yesterday_18 + hours * HOUR_MS);
     }

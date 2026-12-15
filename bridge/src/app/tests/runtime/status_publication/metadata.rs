@@ -115,16 +115,18 @@ async fn first_status_working_shares_final_metadata_capture_without_combining_th
 }
 
 #[tokio::test]
-async fn attention_only_status_refreshes_user_session_once_and_unchanged_status_skips_metadata() {
+async fn attention_only_status_preserves_presence_and_unchanged_status_skips_metadata() {
     let mut fixture = MetadataFixture::new();
     let mut working = snapshot(AgentStatus::Working, START);
     fixture.observer.observe(&working);
     let prior = fixture.reader_image().await;
     let activity = {
         let mut app = fixture.observer.state.lock().unwrap();
-        let activity = app.user_session.last_activity_ms.unwrap_or(0) + 1;
-        // The observer must refresh metadata itself, without a presence producer.
-        app.user_session.last_activity_ms = Some(activity);
+        let mut session = app.user_session();
+        let activity = session.last_activity_ms.unwrap_or(0) + 1;
+        // A concurrent presence update must survive the status publication.
+        session.last_activity_ms = Some(activity);
+        app.user_session.restore(session);
         activity
     };
     working.last_worked_at = Some(STOP.into());

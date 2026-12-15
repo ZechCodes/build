@@ -86,11 +86,11 @@ async fn deferred_request_keeps_admission(fail: bool, cancel: bool) {
         let app = state.lock().unwrap();
         assert_eq!(
             answer["result"]["user_session"]["last_activity_ms"],
-            app.user_session.last_activity_ms.unwrap()
+            app.user_session().last_activity_ms.unwrap()
         );
         assert_eq!(
             app.store.as_ref().unwrap().load_user_session().unwrap(),
-            Some(app.user_session)
+            Some(app.user_session())
         );
     }
 }

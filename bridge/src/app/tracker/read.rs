@@ -1,7 +1,7 @@
 //! Task reads combine one SQL snapshot with a small, immutable live overlay.
 use super::{edits, pages, read_source::TaskReadSource, views, StoredAnswer};
+use crate::app::session_summaries::Presence;
 use crate::app::{require_str, AppState};
-use crate::session_summary::UserSession;
 use crate::store::{TaskFilter, TaskSeek};
 use crate::tracker::{Task, TimelineEntry};
 use serde_json::{json, Value};
@@ -14,7 +14,7 @@ pub(in crate::app) struct TaskReadContext {
     project_ids: Arc<BTreeMap<String, String>>,
     sync_project_paths: imbl::OrdMap<String, String>,
     pub(super) identities: super::read_identities::TaskIdentityContext,
-    user_session: UserSession,
+    user_session: Presence,
     deleting: std::collections::HashSet<String>,
 }
 
@@ -58,7 +58,7 @@ impl AppState {
             project_paths,
             project_ids,
             identities: Default::default(),
-            user_session: self.user_session,
+            user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
         }
     }
@@ -70,7 +70,7 @@ impl AppState {
             project_paths,
             project_ids,
             identities: self.task_identity_context(),
-            user_session: self.user_session,
+            user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
         }
     }
@@ -166,8 +166,8 @@ impl TaskReadContext {
         }
     }
 
-    pub(in crate::app) fn set_user_session(&mut self, session: UserSession) {
-        self.user_session = session;
+    pub(in crate::app) fn project_ids(&self) -> impl Iterator<Item = &String> {
+        self.project_paths.keys()
     }
 
     pub(in crate::app) fn update_scope_project(&mut self, id: &str, path: Option<String>) {
@@ -486,14 +486,7 @@ impl TaskReadContext {
     }
 
     pub(super) fn user_session_json(&self) -> Value {
-        let session = self.user_session;
-        json!({
-            "session_started_ms":session.session_started_ms,
-            "last_activity_ms":session.last_activity_ms,
-            "previous_session_ended_ms":session.previous_session_ended_ms,
-            "gap_ms":crate::session_summary::USER_SESSION_GAP_MS,
-            "now_ms":i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX),
-        })
+        json!(self.user_session.view())
     }
 }
 

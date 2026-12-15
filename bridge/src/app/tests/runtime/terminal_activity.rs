@@ -98,11 +98,12 @@ fn assert_terminal_attention_does_not_wait(run_scope: bool) {
     app.board.attention_mut().replace_entries(entries);
     // Isolate attention's writer wait. The separate presence test exercises
     // its save; this already-current session needs no new persistence.
-    app.user_session = crate::session_summary::UserSession {
-        session_started_ms: Some(0),
-        last_activity_ms: Some(i64::MAX),
-        previous_session_ended_ms: None,
-    };
+    app.user_session
+        .restore(crate::session_summary::UserSession {
+            session_started_ms: Some(0),
+            last_activity_ms: Some(i64::MAX),
+            previous_session_ended_ms: None,
+        });
     app.initialize_snapshot_projection();
     let samples = app.frame_clock.capture_phases();
     let store = app.store.clone().unwrap();

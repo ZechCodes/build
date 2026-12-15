@@ -199,6 +199,16 @@ mod tests {
     }
 
     #[test]
+    fn the_project_changes_pane_subscription_passes_validation() {
+        let fixture = crate::api::v1::testing::fixture("changes.subscribe");
+        let params = crate::api::v1::parse_params::<SubscriptionSpec<KindNames>>(
+            &fixture["project_changes_pane"],
+        )
+        .expect("the Changes pane sends well-formed subscription parameters");
+        prepare_subscription(params).expect("the entire Changes pane subscription is valid");
+    }
+
+    #[test]
     fn the_changes_unsubscribe_fixture_round_trips() {
         round_trips("changes.unsubscribe");
     }

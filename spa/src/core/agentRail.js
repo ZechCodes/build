@@ -3390,8 +3390,11 @@ function mountRailOnContext(host, context, swap) {
     }
   };
 
+  /// Who the box writes to, by the name its words are headed with above.
   const composerPlaceholder = () =>
-    visibleAgents().length && !addingAgent() ? "Send a message to this agent…" : "Send a message to start an agent here…";
+    visibleAgents().length && !addingAgent()
+      ? `Message ${providerShortName((agentOf(selectedId) || {}).provider)}…`
+      : "Send a message to start an agent here…";
 
   const canAttachSecret = (controller = controllerInFocus()) =>
     secretComposerAvailable(chatRepository.secretAttachments(), controller?.identity?.threadId);

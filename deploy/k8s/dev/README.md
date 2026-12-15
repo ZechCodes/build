@@ -18,6 +18,9 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   dedicated dev password
   (`postgresql+asyncpg://build_dev:<encoded-password>@build-postgres.8ly.svc.cluster.local:5432/build`).
   Do not use the production `build` role or add URL query options.
+  `SECRET_KEY` also wraps the webhook fingerprint key the app keeps in its
+  database: change it only as [Rotating SECRET_KEY](#rotating-secret_key)
+  describes.
   Include dev `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS` (required by
   the production-derived config), optional `WAITLIST_NOTIFY_ADDRESS`, and a
   separate `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Use a dedicated dev
@@ -30,8 +33,9 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   their respective hosts by the configured cluster issuer.
 - `build-hosted-tunnel` Secret and ConfigMap for the dev provisioner, supplied
   by the operator as described below.
-- `build-webhook-fingerprint` Secret with data key `fingerprint-key` for the
-  dev app only. See [Webhook fingerprint key](#webhook-fingerprint-key).
+
+The webhook fingerprint key needs no secret and no operator step: the app
+makes it on first use. See [Webhook fingerprint key](#webhook-fingerprint-key).
 
 The protected `development` environment supplies `DEV_KUBECONFIG` as raw
 kubeconfig text. Its principal must be restricted to `build-dev` and only the
@@ -63,63 +67,112 @@ stack before production; production bridge authorization is unchanged.
 
 ## Webhook fingerprint key
 
-The app uses this dedicated key to recognise retries for 30 days. Keep it
-stable across replicas and restarts, separate from hook credentials and
-from `build-app`, which the migration Job imports in full.
+The app uses this key to recognise sender retries for 30 days. It makes the
+key itself. There is nothing to provision, back up separately or restore by
+hand.
 
-For first creation only, use a private operator terminal with recording
-disabled and set `DEV_CONTEXT` to the verified dev context. This writes
-32 random bytes encoded as standard base64 to a private temporary file.
-If the Secret already exists, stop and verify its provenance before proceeding.
+- **First use.** The first webhook work that needs the key (a call, a hook
+  change or a device's delivery socket) generates 32 random bytes and commits
+  them, wrapped, to the app's
+  database (`hosted_webhook_key_wraps`) together with a marker row
+  (`hosted_webhook_key_marker`). Replicas that start together end with the
+  one committed key.
+- **Wrapped under `SECRET_KEY`.** The stored key opens only with the app
+  secret it was wrapped under, in this environment.
+- **Backup and restore.** The key is in the database backup. A restored
+  database brings the same key back, as long as the app runs with the
+  `SECRET_KEY` that database was written with.
+- **The `build-webhook-fingerprint` Secret is no longer needed.** The app
+  still has the optional, read-only mount at `WEBHOOK_FINGERPRINT_KEY_FILE`.
+  If the Secret exists and holds a valid key when the app first needs one,
+  that key is imported unchanged, so calls already received still
+  deduplicate. After that the Secret and the mount can be removed in a later
+  change. Do not create or change that Secret: a mounted key that differs
+  from the stored key stops intake until the mount is removed.
 
-```bash
-(
-  set +x
-  set -eu
-  umask 077
-  : "${DEV_CONTEXT:?set the verified dev context}"
-  key_dir="$(mktemp -d)"
-  trap 'rm -rf -- "$key_dir"' EXIT
-  trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
-  python3 - "$key_dir/fingerprint-key" <<'PYTHON'
-import base64
-from pathlib import Path
-import secrets
-import sys
+Webhook work stops, and nothing else does, when the app cannot use its key.
+Intake answers 503 `intake_unavailable`, the device's webhook routes 503
+`webhooks_unavailable`, and the delivery socket closes with 1013. The app
+never makes a second key in these cases. Its error log names the cause:
 
-Path(sys.argv[1]).write_bytes(base64.b64encode(secrets.token_bytes(32)))
-PYTHON
-  kubectl --context="$DEV_CONTEXT" --namespace=build-dev create secret generic build-webhook-fingerprint \
-    --from-file="fingerprint-key=$key_dir/fingerprint-key"
-)
-```
+| Log line contains | Cause | Fix |
+| --- | --- | --- |
+| `its wrapped key is missing` | The marker row exists, the wrap row does not. | Restore `hosted_webhook_key_wraps` from a backup. |
+| `without its initialised marker` | A wrap exists, the marker row does not. | Restore `hosted_webhook_key_marker` from a backup. |
+| `failed authentication` | The rows were altered, or belong to another environment. | Restore both tables from a backup. |
+| `the app secret does not match` | `SECRET_KEY` is not the secret the rows were wrapped under. | Restore that secret, or set it as `WEBHOOK_ROTATION_SECRET_KEY` (below). |
+| `is not a base64-encoded 32-byte key` | The optional mount holds an invalid file. | Fix the file or remove the mount. |
+| `differ; neither is chosen` | The mounted key and the stored key are different keys. | Remove the mount to keep the stored key. |
+| `hold different keys` | Two stored wraps open to different keys. | Restore `hosted_webhook_key_wraps` from a backup. |
+| `its row is malformed` | A stored wrap is not a wrapped key. | Restore `hosted_webhook_key_wraps` from a backup. |
+| `(SECRET_KEY) is not set` | The app has no app secret. | Set `SECRET_KEY`. |
 
-After creation, back up `build-dev/build-webhook-fingerprint` in an
-approved encrypted dev secret store. In the same private terminal with
-tracing off and `pipefail` enabled, pipe only the Secret's
-`.data.fingerprint-key` through one base64 decode directly into the
-store's stdin import. This removes Kubernetes' encoding and preserves the
-base64 text the app needs. Never display the value or put it in an argument.
-Verify the import using the store's entry metadata.
+The app reads the rows and the mount on every call, so a restored row or a
+fixed mount takes effect on the next request without a restart. A delivery
+socket that is already connected keeps working until it reconnects.
 
-If creation was interrupted, check whether the Secret exists and remove
-any leftover private key file from that attempt before retrying. SIGKILL
-or power loss can prevent cleanup. Never overwrite an existing Secret.
+Limits, stated plainly:
 
-To restore a missing Secret from backup, use the same private terminal,
-context and cleanup traps as above. Replace the entire Python generation
-step with the encrypted store's file export to `"$key_dir/fingerprint-key"`.
-Preserve the backed-up base64 text exactly. Verify privately that it decodes
-to 32 bytes, then run the same `kubectl create` step with that file inside
-the subshell. Never generate a fresh key for a restore.
+- The marker lives in the same database as the key. A database with neither
+  row (a fresh database, or a restore to a snapshot taken before first use)
+  looks like a new queue and gets a new key. Retries of calls received under
+  the old key, arriving inside their 30-day window, are then stored and
+  delivered a second time. Nothing is decrypted with this key, so nothing
+  else is lost.
+- Anything holding both `SECRET_KEY` and database access can recover the
+  key: the app, the migration Job, and whoever can read `build-app` and reach
+  the database. That holder can tell which stored calls to a hook are retries
+  of one another and can check a guessed body against a stored MAC. Payloads
+  stay sealed to the device.
 
-The optional, read-only directory mount lets the app start without the
-Secret. Intake returns HTTP 503 `intake_unavailable` until a valid file
-appears at `WEBHOOK_FINGERPRINT_KEY_FILE`. Once Kubernetes projects the
-file, the next request can initialise the queue without a restart.
-After a successful load the app caches the key. Replacing it requires
-restarting the app, and retries of calls accepted under the old key can
-be stored again for the rest of their 30-day retention window.
+### Rotating SECRET_KEY
+
+The fingerprint key is wrapped under `SECRET_KEY`, so the app needs the
+secret on the other side of the change once, to wrap the same key again under
+the new secret. That value goes in the optional `build-app` key
+`WEBHOOK_ROTATION_SECRET_KEY`. Finish one rotation before starting the next.
+
+1. In `build-app`, set `WEBHOOK_ROTATION_SECRET_KEY` to the current
+   `SECRET_KEY` value and `SECRET_KEY` to the new value. Roll the app out.
+2. Read the app log. Do not go on until both of these are there:
+   - once, from the first replica to start:
+     `webhook fingerprint key: added wrap version N, made under SECRET_KEY`;
+   - from every replica:
+     `webhook fingerprint key ready; wrap versions present: M, N; SECRET_KEY opens wrap version N, WEBHOOK_ROTATION_SECRET_KEY opens wrap version M`.
+
+   `SECRET_KEY opens wrap version N` is the proof that the new secret has its
+   own wrap. The lines appear at startup, before any webhook call. If no key
+   has been made yet there is nothing to rewrap and neither line appears.
+3. Only then remove `WEBHOOK_ROTATION_SECRET_KEY` from `build-app` and roll
+   out again. Each replica now logs
+   `wrap versions present: M, N; SECRET_KEY opens wrap version N`.
+
+Both wraps stay in the database, so step 1 can be rolled back by restoring
+the old `SECRET_KEY`. The app keeps at most two wraps: the next rotation
+removes the oldest (`removed wrap version M`), and from then on the secret
+before last opens nothing.
+
+Keep the old secret in the secret store for as long as database backups
+from before the rotation are kept. Restoring such a backup needs the old
+secret as `WEBHOOK_ROTATION_SECRET_KEY` (the app then writes the new wrap
+again) or as `SECRET_KEY`.
+
+The new secret may instead be staged first: set
+`WEBHOOK_ROTATION_SECRET_KEY` to the next secret while `SECRET_KEY` is
+unchanged, wait for `added wrap version N, made under
+WEBHOOK_ROTATION_SECRET_KEY`, then swap.
+
+If `SECRET_KEY` is changed without step 1, webhook work answers 503 and the
+log says `the app secret does not match the stored webhook fingerprint key`.
+No key is created or lost. Set `WEBHOOK_ROTATION_SECRET_KEY` to the previous
+secret and roll out; intake resumes.
+
+The log lines carry wrap version numbers only. Neither secret, the key nor
+any stored value is ever logged.
+
+Production's manifest (`deploy/k8s/app.yaml`) does not yet pass
+`WEBHOOK_ROTATION_SECRET_KEY` to the app. Add the same optional
+`secretKeyRef` there before rotating production's `SECRET_KEY`.
 
 ## Hosted tunnel provisioner
 

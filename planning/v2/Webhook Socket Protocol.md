@@ -49,6 +49,9 @@ of a dead bridge when a send fails.
    `{"type":"welcome","device_epoch":<n>,"hooks":[<hook>...]}`.
    A missing, late (10 s), malformed, stale or wrong-nonce proof, a frame other
    than `auth`, or an unapproved or unknown device closes with **4401**.
+   When the server cannot use its fingerprint key, an authenticated device
+   gets no `welcome`: the socket closes with **1013** (try again later) and
+   the bridge reconnects as after any other close.
 
 `<hook>` is `{"hook_id","project_id","target_agent_id","handler_revision"}`:
 the complete list of this pairing's live (not deleted) hooks.

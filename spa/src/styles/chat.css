@@ -70,3 +70,22 @@
 .chat-head-open { color:var(--accent); }
 :is(.chat-head-back, .chat-head-layout, .chat-head-open):hover { background:var(--hover, var(--row-hover)); }
 :is(.chat-head-back, .chat-head-layout, .chat-head-open):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+
+/* The composer's fill. The glass is shared with task comments and declared
+   once (styles.css, `.composer-glass::before`); the conversation lays the
+   theme's input colour over it and takes the blur as it comes. */
+.rail-composer .composer-glass::before {
+  background:var(--input, var(--panel2));
+  background:color-mix(in srgb, var(--input, var(--panel2)) var(--chat-glass-opacity), transparent);
+}
+
+/* Whether the reader's place goes with the message (core/chatContextGate.js):
+   a caption that leads the context line, ahead of the chips it explains. */
+.composer-context-gate {
+  flex:none; display:inline-flex; align-items:center; gap:5px; min-height:20px;
+  color:var(--secondary, var(--ink2)); font-size:12px; line-height:16px; white-space:nowrap;
+}
+.composer-context-gate svg { flex:none; display:block; width:14px; height:14px; }
+.composer-context-label { color:var(--text, var(--ink)); font-weight:550; }
+.composer-context-gate.is-closed .composer-context-label { font-weight:500; }
+.composer-context-why { font-weight:400; }

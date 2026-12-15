@@ -894,6 +894,9 @@ impl AppState {
         }
         for id in crossed {
             self.board.attention_mut().invalidate_dismissal(&id);
+            if self.installing_maintenance {
+                self.mark_snapshot_owner_pending(&id);
+            }
         }
         self.persist_attention();
     }

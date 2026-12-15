@@ -31,7 +31,7 @@ impl AppState {
         let projects = self.project_list_rows();
         let layout = Arc::new(Layout::capture_with_projects(self, Some(&projects)));
         // A deferred board notice can cover more than the marked owners (e.g.
-        // dismissal reconciliation). Capture all inputs in that case as well.
+        // project revival). Capture all inputs in that case as well.
         let (mut cache, changed) = match base.global.as_deref() {
             Some(old)
                 if delta.maintenance_notice.is_none() && old.layout.as_ref() == Some(&layout) =>
@@ -51,7 +51,12 @@ impl AppState {
         let delta = self.prepare_native_project_snapshots(delta, &base);
         let delta = self.prepare_observation_inputs(delta, &base);
         let delta = self.prepare_attention_notice_receipts(delta, changed);
-        let delta = self.prepare_snapshot_owner_rows(delta, &base, &requested, false);
+        let mut delta = self.prepare_native_owner_snapshots(delta, &base, &requested);
+        let mut agents = Vec::with_capacity(requested.len());
+        for owner in requested {
+            delta = self.prepare_snapshot_histories(delta, Some(&owner));
+            agents.push((self.capture_snapshot_agent_list(&owner), owner));
+        }
         Some(PeriodicProjection(Box::new(move || {
             runs(&mut cache, &mut facts);
             board(&mut cache);
@@ -69,6 +74,12 @@ impl AppState {
                     )
                 })
                 .collect();
+            for (render, owner) in agents {
+                delta = match render {
+                    Some(render) => put_changed(delta, &base, "agent.list", &owner, render()),
+                    None => delta.remove("agent.list", owner),
+                };
+            }
             let delta = details.assemble(delta, &base);
             let delta = cache.publish(inputs, delta, &base);
             let facts = facts.with_lists(cache.lists());

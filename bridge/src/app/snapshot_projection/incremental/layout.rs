@@ -22,7 +22,7 @@ pub(super) struct Layout {
     registrations: Vec<ProjectionRegistration>,
     settings: Value,
     render_mode: (bool, String),
-    external_versions: Vec<(Option<Instant>, bool)>,
+    external_versions: Vec<Option<Instant>>,
     // Probe generations advance on every tick, including identical results.
     // Keep the effective values for the worker. Installation still fences
     // stale loads with the live observation generations.
@@ -103,6 +103,12 @@ impl Layout {
                 .snapshot_observations
                 .workspace_reviews
                 .iter()
+                // The first empty SQL observation after adoption contributes
+                // the same wire fields as no observation at all.
+                .filter(|(_, review)| {
+                    review.value.get("active_review").is_some()
+                        || review.value.get("legacy_review").is_some()
+                })
                 .map(|(id, observed)| (id.clone(), observed.value.clone()))
                 .collect(),
             lifecycle: app.workspace_lifecycle.clone(),
@@ -113,8 +119,10 @@ impl Layout {
                 .projects
                 .iter()
                 .map(|project| {
-                    let scan = app.board.diff().external_scan(&project.id);
-                    (scan.settled_at, scan.has_readable_scan)
+                    app.board
+                        .diff()
+                        .external_scan_cache(&project.id)
+                        .map(|scan| scan.changed_at)
                 })
                 .collect(),
             deleting: app.deletion_pending_addresses(),

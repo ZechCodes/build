@@ -110,10 +110,36 @@ describe("a speaker going on", () => {
       .toEqual([false, false, false, false]);
   });
 
-  it("is named again after anything the agent did in between", () => {
-    const rows = paint([said(1, "agent", 0), tool(2, 1), said(3, "agent", 2)]);
+  // What the agent did is part of the agent's turn: its words on either side
+  // of a run of actions stand under the one head.
+  it("goes on across what the agent did in between", () => {
+    const rows = paint([said(1, "agent", 0), tool(2, 1), tool(3, 1), said(4, "agent", 2)]);
+
+    expect(continues(rows)).toEqual([false, true]);
+  });
+
+  it("is still named again when the doing took ten minutes", () => {
+    const rows = paint([said(1, "agent", 0), tool(2, 1), said(3, "agent", 10)]);
 
     expect(continues(rows)).toEqual([false, false]);
+  });
+
+  // The actions were the agent's, so the reader's words under them would read
+  // as the agent's own if they wore no head.
+  it("names the reader again under anything the agent did", () => {
+    const rows = paint([said(1, "user", 0), tool(2, 1), said(3, "user", 2)]);
+
+    expect(continues(rows)).toEqual([false, false]);
+  });
+
+  it("is named again under a line the agent's own doing wrote", () => {
+    const rows = paint([
+      said(1, "agent", 0),
+      said(2, "agent", 1, { task_action: { kind: "comment", task: { id: "task-1", number: 7, title: "Seven" } } }),
+      said(3, "agent", 2),
+    ]);
+
+    expect(continues(rows.filter((row) => row.matches(".chat-msg")))).toEqual([false, false]);
   });
 
   it("is named again when no time is recorded", () => {
@@ -214,13 +240,16 @@ describe("the unread line", () => {
   });
 
   it("starts the speaker's name again below it", () => {
-    paint([said(1, "agent", 0), said(2, "agent", 1)], { unreadFrom: 2 });
+    const rows = paint([said(1, "agent", 0), said(2, "agent", 1), said(3, "agent", 2)], { unreadFrom: 2 });
 
-    // The class is the speaker going on; the stylesheet only drops a head from
-    // a row that sits directly under its own speaker's last, and this one sits
-    // under the line.
     const line = document.querySelector(".thread-unread-line");
     expect(line.previousElementSibling.dataset.sequence).toBe("1");
-    expect(line.nextElementSibling.querySelector(".chat-msg-head")).not.toBeNull();
+    expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false, true]);
+  });
+
+  it("starts the name again when what is unread opens with the agent's doing", () => {
+    const rows = paint([said(1, "agent", 0), tool(2, 1), said(3, "agent", 2)], { unreadFrom: 2 });
+
+    expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false]);
   });
 });

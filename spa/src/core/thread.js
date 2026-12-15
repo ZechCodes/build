@@ -1241,7 +1241,26 @@ function runSideOf(item) {
   if (item?.type !== "message") return null;
   const message = item.data || {};
   if (message.task_action || message.sent_to || incomingKindOf(message) !== INCOMING_KINDS.user) return null;
-  return { speaker: isReaderMessage(message) ? "user" : "agent", createdAt: message.created_at };
+  return {
+    speaker: isReaderMessage(message) ? "user" : "agent",
+    createdAt: message.created_at,
+    sequence: Number(message.sequence ?? NaN),
+  };
+}
+
+/// Whether what is unread starts between two messages, so the line is ruled
+/// somewhere between them and the lower one is the first thing under it.
+const unreadStartsBetween = (previous, current, unreadFrom) =>
+  Number.isFinite(unreadFrom) && previous.sequence < unreadFrom && current.sequence >= unreadFrom;
+
+/// Whether the message at `index` goes on under the head its speaker already
+/// has (`thread-continues`): the same side spoke last, a little while ago, on
+/// this side of the unread line.
+function continuesRunAt(topLevelItems, index, unreadFrom) {
+  const current = runSideOf(topLevelItems[index]);
+  if (!current) return false;
+  const previous = runSideOf(drawnBefore(topLevelItems, index, current.speaker === "agent"));
+  return continuesSpeakerRun(previous, current) && !unreadStartsBetween(previous, current, unreadFrom);
 }
 
 /** One formatter for every tick: `toLocaleString` stands a new one up per
@@ -1987,19 +2006,20 @@ function rowsOfTimeline({ agentLabel, folding, topLevelItems, lastSpoken }, from
   return topLevelItems.slice(from).flatMap((item, offset) => {
     const index = from + offset;
     if (item.type !== "message") return [activityRow(item, index, agentLabel, folding)];
-    // A speaker going on is read against the row drawn before this one, which
-    // is there to read even when the slice starts below it.
-    const continues = continuesSpeakerRun(runSideOf(drawnBefore(topLevelItems, index)), runSideOf(item));
+    // A speaker going on is read against what was drawn before this row,
+    // which is there to read even when the slice starts below it.
+    const continues = continuesRunAt(topLevelItems, index, view.unreadFrom);
     return messageRow(item, index, agentLabel, { threadId, spoken: index === lastSpoken, continues, view });
   });
 }
 
 /// The item that draws the row above this one: the one before it, past any
-/// message that draws no row of its own.
-function drawnBefore(topLevelItems, index) {
+/// message that draws no row of its own. `pastActivity` also looks past what
+/// the agent did, which is part of the agent's own turn and of nobody else's.
+function drawnBefore(topLevelItems, index, pastActivity = false) {
+  const looksPast = (item) => (item.type === "message" ? drawsNoRow(item.data || {}) : pastActivity);
   for (let before = index - 1; before >= 0; before -= 1) {
-    const item = topLevelItems[before];
-    if (item.type !== "message" || !drawsNoRow(item.data || {})) return item;
+    if (!looksPast(topLevelItems[before])) return topLevelItems[before];
   }
   return null;
 }
@@ -2121,6 +2141,7 @@ export function timelineEntries(
     sourceItems,
     agentLabel,
     ...speakingAt(speakers, agentLabel, now),
+    unreadFrom,
     agentLabels,
     agentModels,
     secretMetadata,

@@ -408,7 +408,7 @@ const sourceFingerprintParts = {
   // #1372: HTTPS timeouts reschedule the existing subscription diff for the
   // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
-  "core/changeEvents.js": ["28a9e32a", "fb2e24b0", "36612ec9", "a16905b2", "6d1c8162", "1c4c1eff", "49df18ec", "43d820ff"],
+  "core/changeEvents.js": ["8479c6e8", "57086d45", "355a7393", "6d860713", "823e31a2", "e785c7b5", "bc7b1ab3", "664c8af9"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["efa3d8fd", "2f936aea", "3c017fef", "5e7e463e", "5b6485cf", "abc5c809", "6e9a2636", "42ac75ec"],
@@ -441,7 +441,7 @@ const sourceFingerprintParts = {
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
   "core/githubRepos.js": ["4526fb16", "bfe42e0f", "57b963ea", "fe623873", "0fe9ccce", "521ecc83", "b9117e59", "af64462f"],
-  "core/gitPane.js": ["3b9c66d1", "186e1669", "3ecc46b0", "0afe28d8", "10e87dd3", "55dfbb00", "44fa79f8", "88d71409"],
+  "core/gitPane.js": ["ce003bb2", "93564573", "f458e3d6", "dbecbdae", "7ee9bc78", "cddca8d3", "4a9eca15", "8fab21ed"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   "core/httpBrowserEndpoint.js": ["d81dce96", "00741928", "90ab0049", "5e22803d", "f523aff7", "ed84fb4d", "c767ff20", "8145014d"],

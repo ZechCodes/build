@@ -80,9 +80,15 @@ fn maintenance_review_refresh_native_hold_samples() {
         // These are the complete capture/apply sections of the maintenance loop.
         let inputs = timer.lock(&shared).capture_maintenance_inputs();
         let results = inputs.load();
-        let mut app = timer.lock(&shared);
-        app.install_maintenance_results(results);
-        app.publish_snapshot_projection();
+        let captured = {
+            let mut app = timer.lock(&shared);
+            app.install_maintenance_results(results);
+            app.capture_maintenance_projection().unwrap()
+        };
+        let delta = captured.assemble();
+        timer
+            .lock(&shared)
+            .publish_prepared_snapshot_projection(delta);
     }
     for _ in 0..8 {
         let timer = clock.frame("other");
@@ -92,7 +98,7 @@ fn maintenance_review_refresh_native_hold_samples() {
     let captured = samples.snapshot();
     let turns = &captured["other:maintenance-turn"];
     assert_eq!(turns["frame.held"]["count"], 8);
-    assert_eq!(turns["entered.lock"]["count"], 16);
+    assert_eq!(turns["entered.lock"]["count"], 24);
     assert_eq!(
         captured["other:maintenance-workspace"]["frame.held"]["count"],
         8

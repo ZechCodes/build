@@ -161,18 +161,9 @@ impl AppState {
     }
 
     pub(in crate::app) fn publish_snapshot_projection(&self) {
-        if !self.can_publish_snapshot_projection() {
-            return;
+        if let Some(captured) = self.capture_maintenance_projection() {
+            self.publish_prepared_snapshot_projection(captured.assemble());
         }
-        let receipts = self.snapshot_observations.pending_owners.snapshot();
-        let _ownership = self.begin_snapshot_ownership();
-        let previous = self.read_view.load();
-        let delta = self
-            .prepare_global_snapshot(SnapshotDelta::new(self.read_view.next_version()), &previous);
-        let delta = self.prepare_workspace_snapshot_details(delta, &previous, None);
-        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
-        let delta = self.prepare_snapshot_owner_rows(delta, &previous, &owners, false);
-        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
     }
 
     /// A committed task observation changes the watched-task rows. Keep the

@@ -86,9 +86,18 @@ impl AppState {
                     let inputs = LoggedAppLock::lock(&state, "snapshot.maintenance.capture")
                         .capture_maintenance_inputs();
                     let results = inputs.load();
-                    let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                    app.install_maintenance_results(results);
-                    app.publish_snapshot_projection();
+                    let captured = {
+                        let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
+                        app.install_maintenance_results(results);
+                        app.capture_maintenance_projection()
+                    };
+                    if let Some(captured) = captured {
+                        let delta = captured.assemble();
+                        let app = LoggedAppLock::lock(&state, "snapshot.maintenance.publish");
+                        if app.can_publish_snapshot_projection() {
+                            app.publish_prepared_snapshot_projection(delta);
+                        }
+                    }
                 })
                 .await;
             }
@@ -96,27 +105,38 @@ impl AppState {
     }
 }
 
-// The periodic publisher owns the captured delta until final installation.
-struct MaintenanceProjection(super::SnapshotDelta);
+/// Keep the exact shared base through comparison and aggregate assembly.
+/// The installer checks it again inside the publication CAS loop.
+pub(in crate::app) struct MaintenanceProjection {
+    base: Arc<super::ReadView>,
+    delta: super::SnapshotDelta,
+    projection: super::incremental::FullProjection,
+}
 
 impl MaintenanceProjection {
-    fn assemble(self) -> super::SnapshotDelta {
-        self.0
+    pub(in crate::app) fn assemble(self) -> super::SnapshotDelta {
+        self.projection.assemble(self.delta, &self.base)
     }
 }
 
 impl AppState {
-    fn capture_maintenance_projection(&self) -> Option<MaintenanceProjection> {
+    pub(in crate::app) fn capture_maintenance_projection(&self) -> Option<MaintenanceProjection> {
         if !self.can_publish_snapshot_projection() {
             return None;
         }
+        let receipts = self.snapshot_observations.pending_owners.snapshot();
         let _ownership = self.begin_snapshot_ownership();
-        let previous = self.read_view.load();
-        let delta = self.prepare_global_snapshot(
-            super::SnapshotDelta::new(self.read_view.next_version()),
-            &previous,
-        );
-        Some(MaintenanceProjection(delta))
+        let base = self.read_view.load();
+        let delta = super::SnapshotDelta::new(self.read_view.next_version());
+        let (delta, projection) = self.capture_full_projection(delta, &base);
+        let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
+        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
+        let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);
+        Some(MaintenanceProjection {
+            base,
+            delta: delta.with_owner_receipts(receipts),
+            projection,
+        })
     }
 }
 

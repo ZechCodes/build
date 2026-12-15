@@ -1,7 +1,6 @@
 """The webhook socket route: who gets through the handshake, and what they get."""
 
 import asyncio
-import base64
 import queue as queue_module
 from datetime import timedelta
 from uuid import UUID
@@ -25,7 +24,6 @@ from buildapp.clock import utc_now
 from buildapp.test_bridge_http_auth import ISSUER, paired, signed
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import DELIVERY_TTL
-from buildapp.webhook_queue_provider import KEY_FILE_ENV
 from buildapp.webhook_queue_test_support import (
     APPS_BY_STATE_KEY,
     FakeClock,
@@ -243,12 +241,6 @@ async def test_startup_runs_the_sweep_and_shutdown_stops_it(tmp_path, monkeypatc
     assert app.state.webhook_socket_tasks == []
 
 
-def use_fingerprint_key(tmp_path, monkeypatch):
-    key_file = tmp_path / "fingerprint.key"
-    key_file.write_bytes(base64.b64encode(bytes(range(32))))
-    monkeypatch.setenv(KEY_FILE_ENV, str(key_file))
-
-
 def socket_app(app_over, maker):
     """The socket route alone, its maker under the state key ``app_over`` picks, its
     tables built on startup and no queue preset: the first call builds it."""
@@ -278,9 +270,8 @@ def handshake_frame(client, device, key):
 
 @pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
 def test_first_socket_use_authenticates_and_queues_in_its_own_apps_database(
-    tmp_path, monkeypatch, app_over
+    tmp_path, monkeypatch, app_secret, app_over
 ):
-    use_fingerprint_key(tmp_path, monkeypatch)
     monkeypatch.setattr(
         WebhookSocketController,
         "dependencies",
@@ -310,7 +301,7 @@ def test_first_socket_use_authenticates_and_queues_in_its_own_apps_database(
 async def test_startup_expires_calls_in_each_apps_own_database_without_the_fingerprint_key(
     tmp_path, monkeypatch, app_over
 ):
-    monkeypatch.delenv(KEY_FILE_ENV, raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)  # nothing to open a key with
     makers = [file_session_maker(tmp_path / f"{name}.db") for name in "ab"]
     apps = [
         app_over(maker, route_handlers=[WebhookSocketController]) for maker in makers

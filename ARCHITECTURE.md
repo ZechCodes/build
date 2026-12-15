@@ -1018,8 +1018,13 @@ probe cannot replace a newer observation. The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
-A vanished-run verdict must still match the checkout, branch, base, repository
-and completed stages before it can affect the run.
+The vanished-run sweep confirms absence off the guard, then revalidates the
+run, checkout, branch, base, repository and completed stages before scheduling
+Git work. For completed stages the worker checks absence again and refreshes
+the upstream tracking ref once per run. It judges the commits from project
+refs alone and never publishes a checkout that reappears. Settlement repeats
+the identity and absence checks before archival. An inconclusive filesystem
+probe leaves the run for a later sweep.
 
 The guarded installation step applies validated changes, refreshes read
 metadata even when no manifest changed, and captures row inputs and push

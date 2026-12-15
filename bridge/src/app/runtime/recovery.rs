@@ -42,12 +42,11 @@ pub(in crate::app) struct VanishedRunSweep {
 
 impl OffLockJob for VanishedRunSweep {
     type Claim = ();
-    type Decided = Vec<(StagePublicationQuery, StagePublications)>;
+    type Decided = Vec<StagePublicationQuery>;
 
     fn claim(&mut self) {}
 
-    /// The git half — a bounded fetch and two graph walks per completed stage,
-    /// per run.
+    /// The board observation can be stale. Confirm absence without touching Git.
     fn decide(self) -> Self::Decided {
         #[cfg(test)]
         if let Some(gate) = self.gate {
@@ -55,9 +54,48 @@ impl OffLockJob for VanishedRunSweep {
         }
         self.queries
             .into_iter()
-            .map(|query| {
-                let published = query.classify();
-                (query, published)
+            .filter(|query| matches!(query.checkout.try_exists(), Ok(false)))
+            .collect()
+    }
+
+    fn apply(state: &mut AppState, (): (), mut missing: Self::Decided) {
+        missing.retain(|query| state.vanished_query_is_current(query));
+        if missing.iter().any(|query| !query.completions.is_empty()) {
+            // Keep the single-flight claim until Git settles or abandons it.
+            state.run_off_lock(VanishedStageCheck(missing));
+            return;
+        }
+        state.archive_vanished_runs(
+            missing
+                .into_iter()
+                .map(|query| DecidedVanishedRun {
+                    run_id: query.run_id,
+                    published: StagePublications::default(),
+                })
+                .collect(),
+        );
+    }
+
+    fn abandon(state: &mut AppState, (): ()) {
+        state.vanished_run_sweep_in_flight = false;
+    }
+}
+
+/// Only a still-current missing run may refresh its upstream tracking ref.
+struct VanishedStageCheck(Vec<StagePublicationQuery>);
+
+impl OffLockJob for VanishedStageCheck {
+    type Claim = ();
+    type Decided = Vec<(StagePublicationQuery, StagePublications)>;
+
+    fn claim(&mut self) {}
+
+    fn decide(self) -> Self::Decided {
+        self.0
+            .into_iter()
+            .filter_map(|query| {
+                let published = query.classify_vanished()?;
+                Some((query, published))
             })
             .collect()
     }
@@ -82,7 +120,7 @@ impl OffLockJob for VanishedRunSweep {
 /// Write git's verdict onto a vanished run's stages: one whose commits never
 /// left this machine, or that never completed, is marked incomplete.
 /// Returns the stages that were. Pure bookkeeping — the git it judges by is
-/// [`StagePublicationQuery::classify`].
+/// [`StagePublicationQuery::classify_vanished`].
 pub(in crate::app) fn reconcile_missing_run_worktree(
     active: &mut ActiveRun,
     published: &StagePublications,
@@ -813,8 +851,8 @@ impl AppState {
     /// Runs whose checkout vanished, on their way to Archived, decided off the
     /// state lock.
     ///
-    /// Whether a stage's commits ever left this machine is a fetch and two
-    /// graph walks per stage, and every board read used to pay for it inline.
+    /// Checking a run's upstream takes a fetch and two graph walks per stage,
+    /// and every board read used to pay for it inline.
     /// Now the board answers with the runs it still has and the sweep archives
     /// them behind it — the same bargain the scan and the diffstats make.
     /// Single-flight: a sweep already running absorbs the next poll's.
@@ -833,7 +871,7 @@ impl AppState {
             .filter(|(run_id, active)| {
                 !active.run.state.is_terminal()
                     && active.run.state != RunState::Created
-                    && !active.worktree.path.exists()
+                    && matches!(active.worktree.path.try_exists(), Ok(false))
                     && !self.is_project_conversation_owner(run_id)
             })
             .map(|(run_id, active)| self.vanished_query(run_id, active))
@@ -889,7 +927,7 @@ impl AppState {
             if self
                 .runs
                 .get(&run_id)
-                .is_none_or(|active| active.worktree.path.exists())
+                .is_none_or(|active| !matches!(active.worktree.path.try_exists(), Ok(false)))
                 || self.is_project_conversation_owner(&run_id)
             {
                 continue;
@@ -1012,6 +1050,12 @@ impl AppState {
     }
 
     fn vanished_query_is_current(&self, query: &StagePublicationQuery) -> bool {
+        if self.delivery_owner_held(&query.run_id)
+            || self.restored_recovery.deferred.contains(&query.run_id)
+            || self.is_project_conversation_owner(&query.run_id)
+        {
+            return false;
+        }
         let Some(active) = self.runs.get(&query.run_id) else {
             return false;
         };

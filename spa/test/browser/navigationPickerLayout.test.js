@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession, loadBrowserModules } from "./layoutHarness.mjs";
+import { captureLayout, openLayoutSession, loadBrowserModules } from "./layoutHarness.mjs";
 import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 import { mountNavigationPicker, navigationPickerModules, tickNavigationPicker } from "./navigationPickerSeed.mjs";
 let session;
@@ -52,6 +52,7 @@ for (const scope of ["global", "local"]) for (const outcome of ["removed", "fini
       });
       const key = scope === "global" ? "away-device/release" : "nav-device/sibling";
       await page.locator(`[data-select="${scope === "global" ? "project" : "workspace"}"]`).click();
+      if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
       const link = page.locator(`${scope === "global" ? grouped : ".tbmenu-list a"}[data-workspace="${key}"]`);
       const targetHash = await link.getAttribute("href");
       await link.click();
@@ -69,6 +70,7 @@ for (const scope of ["global", "local"]) for (const outcome of ["removed", "fini
           // shown by the reopened picker, before resolving the pending leave.
         }, { key, outcome });
         await page.locator(`[data-select="${scope === "global" ? "project" : "workspace"}"]`).click();
+        if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
         await page.waitForFunction((key) => !document.querySelector(`.tbmenu-list [data-workspace="${key}"]`), key);
         await page.keyboard.press("Escape");
       }
@@ -131,6 +133,7 @@ it.each(["global", "local project return"])("P1 production_router_adds_one_entry
     });
     const before = await page.evaluate(() => ({ hash: location.hash, entries: history.length }));
     await page.locator(`[data-select="${scope === "global" ? "project" : "workspace"}"]`).click();
+    if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
     const destination = page.locator(scope === "global" ? `${grouped}[data-workspace="away-device/release"]` : "[data-project-page]");
     if (scope !== "global") await page.waitForFunction(() => document.querySelector("[data-project-page]")?.getAttribute("href")?.includes("README.md"));
     const hash = await destination.getAttribute("href");
@@ -147,12 +150,13 @@ it.each(["global", "local project return"])("P1 production_router_adds_one_entry
 }, 40_000);
 
 for (const width of [1280, 390]) for (const theme of ["light", "dark"]) {
-  it(`P1 across_projects_two_activations ${width} ${theme}`, async () => {
+  it(`P1 searches_directly_across_projects ${width} ${theme}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationPicker(page, basePath, { theme });
       const history = await page.evaluate(() => window.history.length);
       await page.locator('[data-select="project"]').click();
-      expect(await page.locator(".tb-scope").textContent()).toContain("All projects · All devices");
+      expect(await page.locator(".tbmenu-head strong").textContent()).toBe("Jump to");
+      await page.locator(".tb-filter").fill("Café 文");
       await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
       await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
       expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "workspace", deviceId: "away-device", projectId: "docs", workspaceId: "release", tab: "changes" });
@@ -173,7 +177,7 @@ it("P2 colliding_devices_and_names", async () => {
     await page.locator(".tb-filter").fill("Build navigation-plan Laptop");
     expect(await page.locator(grouped).count()).toBe(1);
     expect(await page.locator(grouped).getAttribute("data-workspace")).toBe("away-device/current");
-    expect(await page.locator('[data-project-group="away-device/build"]').textContent()).toContain("Laptop");
+    expect(await page.locator(grouped).textContent()).toContain("Laptop");
     await page.locator(".tb-filter").fill("Café 文");
     expect(await page.locator(grouped).getAttribute("data-workspace")).toBe("away-device/release");
     expect(await page.locator("[data-visit]").count()).toBe(0);
@@ -206,7 +210,7 @@ it("P3 cache_tick_preserves_input", async () => {
     await page.locator('[data-workspace="away-device/release"]').focus();
     await tickNavigationPicker(page, { remove: true });
     await page.waitForFunction(() => !document.querySelector('[data-workspace="away-device/release"]'));
-    expect(await page.evaluate(() => document.activeElement.matches("a[data-destination]"))).toBe(true);
+    expect(await page.evaluate(() => document.activeElement.matches(".tb-filter"))).toBe(true);
     expect(await page.evaluate(() => window.__navigationHarness.navigations)).toEqual([]);
   }, { width: 390, height: 844, hasTouch: true });
 }, 40_000);
@@ -258,6 +262,7 @@ it("P4 shortcut leaves editable terminal composition and other modal keys alone;
     });
     expect(await page.locator(".tbmenu").count()).toBe(0);
     await page.locator('[data-select="project"]').click();
+    await page.locator(".tb-filter").fill("Café 文");
     const intercepted = await page.locator(`${grouped}[data-workspace="away-device/release"]`).evaluate((link) => {
       const event = new MouseEvent("click", { ctrlKey: true, button: 0, bubbles: true, cancelable: true }); link.dispatchEvent(event); return event.defaultPrevented;
     });
@@ -293,7 +298,8 @@ it("P5 visit_history_not_quiet_recent survives toolbar remount and excludes face
     await tickNavigationPicker(page);
     expect(await read()).toEqual(before);
     await page.locator('[data-select="project"]').click();
-    const shortcut = page.locator('[data-visit][data-workspace="nav-device/current"]');
+    await page.locator(".tb-filter").fill("navigation-plan Workshop");
+    const shortcut = page.locator('[data-workspace="nav-device/current"]');
     await shortcut.click();
     expect(await page.evaluate(() => window.__navigationHarness.navigations)).toEqual([]);
     expect(await read()).toEqual(before);
@@ -308,15 +314,13 @@ it("P3 watched_task_badges_update_without_reordering_or_double_counting", async 
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
     await page.locator('[data-select="project"]').click();
-    const heading = page.locator('[data-project-group="away-device/docs"]');
     const project = page.locator(`${grouped}[data-project="away-device/docs"]`);
     const before = await page.locator(grouped).evaluateAll((rows) => rows.map((row) => row.dataset.destination));
     await page.evaluate(async () => {
       const { tracker } = window.__layoutModules;
       await tracker.writeTasksRecord("away-device", "docs", tracker.tasksRecord([{ id: "attention", project_id: "docs", watched: true, status: "ready", unread_count: 3, updated_at: "2026-10-12T12:00:00Z" }]));
     });
-    await page.waitForFunction(() => document.querySelector('[data-project-group="away-device/docs"] .badge')?.textContent === "3");
-    expect(await heading.locator(".badge").textContent()).toBe("3");
+    await page.waitForFunction(() => document.querySelector('[data-project="away-device/docs"] .badge')?.textContent === "3");
     expect(await project.locator(".badge").textContent()).toBe("3");
     expect(await page.locator(grouped).evaluateAll((rows) => rows.map((row) => row.dataset.destination))).toEqual(before);
     expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
@@ -328,12 +332,14 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
     await mountNavigationPicker(page, basePath);
     await page.evaluate(() => { window.__layoutModules.app.App.routeLeaveGuard = () => new Promise((resolve) => { window.__allowNavigation = resolve; }); });
     await page.locator('[data-select="project"]').click();
+    await page.locator(".tb-filter").fill("Café 文");
     await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
     expect(await page.evaluate(() => document.activeElement.id === "root")).toBe(false);
     expect(await page.evaluate(() => window.__navigationHarness.navigations.length)).toBe(0);
     await page.evaluate(() => window.__allowNavigation(false));
     expect(await page.evaluate(() => document.activeElement.id === "root")).toBe(false);
     await page.locator('[data-select="project"]').click();
+    await page.locator(".tb-filter").fill("Café 文");
     await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
     await page.evaluate(() => window.__allowNavigation(true));
     await page.waitForFunction(() => document.activeElement.id === "root");
@@ -351,3 +357,86 @@ it("P4 opening_switcher_dismisses_phone_inbox_overlay", async () => {
     expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
+
+it("keeps Current on the standing project and reviews the standing workspace after browsing another device", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountNavigationPicker(page, basePath, { theme: "dark" });
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const address = { deviceId: "nav-device", entityId: "", kind: "workspaces" };
+      const rows = (await cache.readCached(address)).value;
+      await cache.writeCached(address, rows.map((row) => row.id === "current"
+        ? { ...row, active_review: { task_id: "standing-review", workspace_id: row.id } } : row));
+    });
+    const before = await page.evaluate(() => ({ hash: location.hash, history: history.length }));
+    await page.keyboard.press("Control+k");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    expect(await page.evaluate(() => document.activeElement.hasAttribute("data-navigation-browse-project"))).toBe(true);
+    expect(await page.locator('[data-project="nav-device/build"]').textContent()).toContain("Current project");
+    await captureLayout(page, "1621-desktop-dark-jump.png");
+    await page.locator(".tb-filter").evaluate((field) => { window.__beforeBrowseFilter = field; });
+    await page.locator('[data-navigation-browse-project="away-device/docs"]').click();
+    expect(await page.locator(".tb-filter").evaluate((field) => field === window.__beforeBrowseFilter && field === document.activeElement)).toBe(true);
+    expect(await page.locator(".tb-scope strong").textContent()).toBe("Docs · Laptop");
+    expect(await page.locator('.tbmenu [aria-current="page"]').count()).toBe(0);
+    expect(await page.evaluate(() => ({ hash: location.hash, history: history.length }))).toEqual(before);
+    await page.locator("[data-projects]").click();
+    expect(await page.locator('[data-project="nav-device/build"]').textContent()).toContain("Current project");
+    expect(await page.locator('[data-project="away-device/docs"]').textContent()).not.toContain("Current project");
+    await page.keyboard.press("Escape");
+    await page.locator('[data-select="workspace-actions"]').click();
+    await expect.poll(() => page.locator("[data-workspace-review]").textContent()).toBe("View review");
+    await captureLayout(page, "1621-desktop-dark-workspace-actions.png");
+    await page.locator("[data-workspace-review]").click();
+    expect(await page.evaluate(() => window.__navigationHarness.navigations)).toEqual([
+      { name: "trackerTask", deviceId: "nav-device", projectId: "build", taskId: "standing-review" },
+    ]);
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
+it("reveals long task ancestry on a narrow touch screen and keeps the conversation position", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountNavigationPicker(page, basePath, { theme: "light", longNames: true, kind: "workspaceTask" });
+    await page.evaluate(() => {
+      const rail = document.querySelector(".rail-panel");
+      rail.style.cssText = "position:fixed;left:0;right:0;top:48px;bottom:0;z-index:45;display:flex;flex-direction:column";
+      rail.querySelector(".rail-body").style.cssText = "flex:1;overflow:auto;min-height:0";
+      rail.querySelector(".rail-body").scrollTop = 180;
+    });
+    const before = await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }));
+    expect(before.scroll).toBe(180);
+    await page.locator('[data-select="workspace"]').tap();
+    const names = await page.locator('.tb-scope strong, .tb-workspace-row[aria-current="page"] .mt').evaluateAll((nodes) =>
+      nodes.map((node) => ({ text: node.textContent, width: node.clientWidth, contentWidth: node.scrollWidth })));
+    expect(names).toHaveLength(2);
+    expect(names[0].text).toContain("independent ellipsis!");
+    expect(names[1].text).toContain("stress the narrow toolbar row");
+    for (const name of names) expect(name.contentWidth).toBeLessThanOrEqual(name.width + 1);
+    await captureLayout(page, "1621-phone-light-long-task.png");
+    expect(await page.locator('.tb-workspace-row[aria-current="page"] .md').textContent()).toContain("Current");
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport, "height", { configurable: true, value: 300 });
+      Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 32 });
+      visualViewport.dispatchEvent(new Event("resize"));
+      document.querySelector(".rail-panel").style.bottom = "420px";
+    });
+    const reachable = async (selector) => {
+      const control = page.locator(selector);
+      await control.scrollIntoViewIfNeeded();
+      const box = await control.boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(32);
+      expect(box.y + box.height).toBeLessThanOrEqual(332);
+      expect(await control.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      })).toBe(true);
+    };
+    await reachable('[data-workspace="nav-device/sibling"]');
+    await reachable('[data-create="workspace"]');
+    await reachable("[data-manage-workspaces]");
+    await captureLayout(page, "1621-phone-light-reduced-viewport.png");
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }))).toEqual(before);
+  }, { width: 320, height: 740, hasTouch: true });
+}, 40_000);

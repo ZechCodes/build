@@ -3,6 +3,8 @@
    Modules that own those regions also import their sheet directly, which keeps
    the cascade order (shell/surfaces after the base) whichever path loads first. */
 @import "./styles/shell.css";
+@import "./styles/toolbar.css";
+@import "./styles/navigation-picker.css";
 @import "./styles/surfaces.css";
 @import "./styles/markdownTasks.css";
 @import "./styles/markdown.css";
@@ -393,7 +395,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   box-sizing:border-box; min-width:0; max-width:100%;
   font:14px/1.4 var(--sans); color:var(--ink);
   background:var(--input-field-bg); border:1px solid var(--line); border-radius:var(--select-radius);
-  padding:7px 10px;
+  padding:7px 10px; padding-inline-start:var(--field-icon-inset, 10px);
   transition:border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 :where(input:not([type=checkbox], [type=radio], [type=file], [type=hidden],

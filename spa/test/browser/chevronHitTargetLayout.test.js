@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
-import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { assertEdgeInput, mainCornerMisses, mountChevron, targetPixels } from "./chevronHitTargetHarness.mjs";
+import { hoverNavigationControl, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { assertEdgeInput, mountJump, targetPixels } from "./chevronHitTargetHarness.mjs";
 
 let session;
 beforeAll(async () => {
@@ -13,33 +13,29 @@ afterAll(async () => { await session?.close(); });
 async function appearance(switcher) {
   return switcher.evaluate((button) => {
     const style = getComputedStyle(button);
-    const visual = getComputedStyle(button, "::before");
-    const radii = (computed) => ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius"]
-      .map((property) => computed[property]);
     const probe = document.createElement("span");
     probe.style.color = "var(--accent)";
     button.append(probe);
     const accent = getComputedStyle(probe).color;
     probe.remove();
     return {
-      buttonRadii: radii(style), buttonOutline: style.outlineStyle, colour: style.color,
-      visualContent: visual.content, visualRadii: radii(visual), pointerEvents: visual.pointerEvents,
-      visualBackground: visual.backgroundColor, outline: visual.outlineStyle,
-      outlineWidth: parseFloat(visual.outlineWidth), outlineColour: visual.outlineColor,
+      colour: style.color, outline: style.outlineStyle,
+      outlineWidth: parseFloat(style.outlineWidth), outlineColour: style.outlineColor,
       focusVisible: button.matches(":focus-visible"), accent,
+
     };
   });
 }
 
 for (const width of [390, 1280]) for (const pinned of [false, true]) for (const badge of [false, true]) {
-  it(`owns every pixel of the chevron's 24×44 target at ${width}px, agent ${pinned ? "pinned" : "unpinned"}, badge ${badge}`, async () => {
+  it(`owns every pixel of the Jump target at ${width}px, agent ${pinned ? "pinned" : "unpinned"}, badge ${badge}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountChevron(page, basePath, { pinned: !pinned && width <= 760 ? undefined : pinned, badge });
+      const switcher = await mountJump(page, basePath, { pinned: !pinned && width <= 760 ? undefined : pinned, badge });
       expect(await page.locator(".rail-head .pinbtn").getAttribute("aria-pressed")).toBe(String(pinned));
       const pixels = await targetPixels(switcher);
-      expect(pixels.width).toBe(24);
+      expect(pixels.width).toBeGreaterThanOrEqual(44);
       expect(pixels.height).toBe(44);
-      expect(pixels.sampled).toBe(24 * 44);
+      expect(pixels.sampled).toBe(Math.round(pixels.width) * 44);
       expect(pixels.misses).toEqual([]);
     }, { width, height: 844, hasTouch: true });
   }, 30_000);
@@ -64,16 +60,16 @@ async function populateConversation(page) {
 }
 
 for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`matches the main baseline beside an empty pinned phone workspace, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump beside an empty pinned phone workspace, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountChevron(page, basePath, { pinned: true, badge, kind: "workspace" });
-      await assertEdgeInput(page, switcher, "touch", mainCornerMisses);
+      const switcher = await mountJump(page, basePath, { pinned: true, badge, kind: "workspace" });
+      await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
   it(`routes edge taps with scrolled activity behind the pinned phone glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountChevron(page, basePath, { pinned: true, badge, kind: "workspace" });
+      const switcher = await mountJump(page, basePath, { pinned: true, badge, kind: "workspace" });
       await populateConversation(page);
       await page.evaluate(() => {
         const body = document.querySelector(".rail-body");
@@ -81,20 +77,20 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
         body.scrollTop += head.getBoundingClientRect().top - document.querySelector(".rail-head").getBoundingClientRect().top;
       });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch", ["bottom-right", "bottom-left", "bottom"]);
+      await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
 
 
 for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`matches the main baseline beside the pinned phone ${kind} overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump beside the pinned phone ${kind} overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountChevron(page, basePath, { pinned: true, badge, kind });
+      const switcher = await mountJump(page, basePath, { pinned: true, badge, kind });
       await page.locator('[data-bubble="overview"]').click();
       await page.locator(".rail-overview-section-head h2").first().waitFor();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch", mainCornerMisses);
+      await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
@@ -102,7 +98,7 @@ for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1,
 for (const kind of ["project", "workspace"]) for (const view of ["conversation", "overview"]) {
   it(`keeps the pinned phone ${kind} ${view} scrolling under the glass header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountChevron(page, basePath, { pinned: true, kind });
+      await mountJump(page, basePath, { pinned: true, kind });
       if (view === "overview") {
         await page.locator('[data-bubble="overview"]').click();
         await page.locator(".rail-overview-section-head h2").first().waitFor();
@@ -127,7 +123,7 @@ for (const kind of ["project", "workspace"]) for (const view of ["conversation",
 for (const content of ["usage banner", "terminal"]) {
   it(`starts the pinned phone ${content} viewport immediately below its visible header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountChevron(page, basePath, { pinned: true });
+      await mountJump(page, basePath, { pinned: true });
       await page.evaluate((content) => {
         const body = document.querySelector(".rail-body");
         if (content === "terminal") body.classList.add("rail-body-tui");
@@ -146,31 +142,24 @@ for (const content of ["usage banner", "terminal"]) {
 }
 
 for (const width of [390, 1280]) {
-  it(`keeps rounded hover and keyboard-focus visuals independent of the rectangular target at ${width}px`, async () => {
+  it(`keeps hover and keyboard focus visible across the Jump target at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountChevron(page, basePath, { pinned: true });
-      await switcher.hover();
-      const hover = await appearance(switcher);
-      expect.soft(hover.buttonRadii).toEqual(["0px", "0px", "0px", "0px"]);
-      expect.soft(hover.visualContent).toBe('""');
-      expect.soft(hover.visualRadii).toEqual(["6px", "6px", "6px", "6px"]);
-      expect.soft(hover.pointerEvents).toBe("none");
-      expect.soft(hover.visualBackground).toBe("rgba(0, 0, 0, 0)");
-      expect.soft(hover.colour).toBe(hover.accent);
+      const switcher = await mountJump(page, basePath, { pinned: true });
+      await hoverNavigationControl(page, switcher);
+      await expect.poll(async () => {
+        const hover = await appearance(switcher);
+        return hover.colour === hover.accent;
+      }).toBe(true);
       expect.soft((await targetPixels(switcher)).misses).toEqual([]);
 
       await page.mouse.move(0, 0);
       await page.keyboard.press("Tab");
       await switcher.focus();
-      const focused = await appearance(switcher);
-      expect.soft(focused.focusVisible).toBe(true);
-      expect.soft(focused.buttonRadii).toEqual(["0px", "0px", "0px", "0px"]);
-      expect.soft(focused.buttonOutline).toBe("none");
-      expect.soft(focused.visualRadii).toEqual(["4px", "4px", "4px", "4px"]);
-      expect.soft(focused.outline).toBe("solid");
-      expect.soft(focused.outlineWidth).toBe(2);
-      expect.soft(focused.outlineColour).toBe(focused.accent);
-      expect.soft(focused.pointerEvents).toBe("none");
+      await expect.poll(async () => {
+        const focused = await appearance(switcher);
+        return { focusVisible: focused.focusVisible, outline: focused.outline, outlineWidth: focused.outlineWidth,
+          accentOutline: focused.outlineColour === focused.accent };
+      }).toEqual({ focusVisible: true, outline: "solid", outlineWidth: 2, accentOutline: true });
       expect.soft((await targetPixels(switcher)).misses).toEqual([]);
     }, { width, height: 844 });
   }, 30_000);

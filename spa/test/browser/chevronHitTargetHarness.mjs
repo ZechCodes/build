@@ -1,7 +1,7 @@
 import { expect } from "vitest";
 import { mountAgentHeader } from "./agentHeaderSeed.mjs";
 
-export async function mountChevron(page, basePath, { pinned, badge = false, kind } = {}) {
+export async function mountJump(page, basePath, { pinned, badge = false, kind } = {}) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountAgentHeader(page, basePath, { pinned, kind });
   await page.locator("#inbox-open").evaluate((button, badge) => {
@@ -9,7 +9,7 @@ export async function mountChevron(page, basePath, { pinned, badge = false, kind
     button.querySelector(".inbox-open-count").textContent = badge ? "99+" : "";
   }, badge);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  return page.locator(".tb-switch");
+  return page.locator(".tb-jump");
 }
 
 export async function targetPixels(switcher) {
@@ -17,7 +17,7 @@ export async function targetPixels(switcher) {
     const rect = button.getBoundingClientRect();
     const misses = [];
     let sampled = 0;
-    for (let y = 0.5; y < 44; y++) for (let x = 0.5; x < 24; x++) {
+    for (let y = 0.5; y < rect.height; y++) for (let x = 0.5; x < rect.width; x++) {
       sampled++;
       const hit = document.elementFromPoint(rect.left + x, rect.top + y);
       if (!button.contains(hit)) misses.push({ x, y, hit: hit?.id || hit?.className || hit?.tagName });
@@ -26,26 +26,24 @@ export async function targetPixels(switcher) {
   });
 }
 
-const edgeSamples = [
-  ["reported bottom-right", 23, 43],
-  ["bottom-right", 23.5, 43.5], ["bottom-left", 0.5, 43.5],
-  ["top-left", 0.5, 0.5], ["top-right", 23.5, 0.5],
-  ["bottom", 12, 43.5], ["top", 12, 0.5],
-  ["left", 0.5, 22], ["right", 23.5, 22],
-];
-
-// #673 tracks these native edge misses, reproduced on main 32aeb1e15's 44×44
-// chevron beside a pinned phone panel at DPR 1/2 with either badge state.
-// Scrolled activity also takes the bottom midpoint. Preserve the glass and
-// assert the existing gap explicitly; all other samples must open the switcher.
-export const mainCornerMisses = ["reported bottom-right", "bottom-right", "bottom-left"];
+function edgeSamples({ width, height }, input) {
+  // Native touch uses an adjusted contact area. The separate pixel check
+  // measures the full DOM target, including the shared toolbar boundary.
+  const inset = input === "touch" ? 5 : 1;
+  return [
+    ["bottom-right", width - inset, height - inset], ["bottom-left", inset, height - inset],
+    ["top-left", inset, inset], ["top-right", width - inset, inset],
+    ["bottom", width / 2, height - inset], ["top", width / 2, inset],
+    ["left", inset, height / 2], ["right", width - inset, height / 2],
+  ];
+}
 
 async function recordInput(page) {
   await page.evaluate(() => {
     window.__chevronInput = [];
     for (const type of ["pointerdown", "pointerup", "click"]) {
       document.addEventListener(type, (event) => window.__chevronInput.push({
-        type, chevron: Boolean(event.target.closest(".tb-switch")),
+        type, chevron: Boolean(event.target.closest(".tb-jump")),
         railHead: Boolean(event.target.closest(".rail-head")),
         target: event.target.id || event.target.className || event.target.tagName,
       }), { capture: true });
@@ -63,12 +61,13 @@ async function dispatchTap(cdp, input, x, y) {
   }
 }
 
-export async function assertEdgeInput(page, switcher, input, expectedHeaderEdges = []) {
+export async function assertEdgeInput(page, switcher, input) {
   const target = await switcher.boundingBox();
-  expect([target.width, target.height]).toEqual([24, 44]);
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  expect(target.height).toBe(44);
   await recordInput(page);
   const cdp = await page.context().newCDPSession(page);
-  for (const [edge, x, y] of edgeSamples) {
+  for (const [edge, x, y] of edgeSamples(target, input)) {
     await page.evaluate(() => {
       document.activeElement?.blur();
       window.__chevronInput = [];
@@ -83,13 +82,12 @@ export async function assertEdgeInput(page, switcher, input, expectedHeaderEdges
         return rect.width > 0 && rect.height > 0 && getComputedStyle(field).visibility === "visible";
       }),
     }));
-    const headerOwnsInput = expectedHeaderEdges.includes(edge);
     expect.soft(events.map((event) => event.type), edge).toEqual(["pointerdown", "pointerup", "click"]);
     expect.soft(events.map(({ chevron, railHead }) => ({ chevron, railHead })), edge)
-      .toEqual(Array(3).fill({ chevron: !headerOwnsInput, railHead: headerOwnsInput }));
-    expect.soft(expanded, edge).toBe(String(!headerOwnsInput));
+      .toEqual(Array(3).fill({ chevron: true, railHead: false }));
+    expect.soft(expanded, edge).toBe("true");
     expect.soft(filters.length, edge).toBeLessThanOrEqual(1);
-    expect.soft(filters.includes(true), edge).toBe(!headerOwnsInput);
+    expect.soft(filters.includes(true), edge).toBe(true);
     await page.keyboard.press("Escape");
     expect(await switcher.getAttribute("aria-expanded")).toBe("false");
   }

@@ -9,9 +9,9 @@ const output = resolve(process.argv[3] || "/tmp/navigation-618-evidence");
 await mkdir(output, { recursive: true });
 const session = await openLayoutSession({ plugins: [navigationAppShim] });
 const measurements = [];
-const collapsedStates = [["rest", null], ["inbox-hover", "#inbox-open"], ["inbox-focus", "#inbox-open"], ["chevron-hover", ".tb-switch"], ["project-hover", ".tb-project"],
+const collapsedStates = [["rest", null], ["inbox-hover", "#inbox-open"], ["inbox-focus", "#inbox-open"], ["chevron-hover", ".tb-jump"], ["project-hover", ".tb-project"],
   ["tasks-hover", ".tb-tasks"], ["leaf-hover", ".tb-leaf"], ["workspace-hover", ".tb-workspace"],
-  ["keyboard-focus", ".tb-switch"]];
+  ["keyboard-focus", ".tb-jump"]];
 function captureStates(width) {
   const header = [["inbox-view", '[data-inbox-view="inbox"]'], ["projects-view", '[data-inbox-view="projects"]'], ["new-project", "#inbox-new-project"]];
   if (width > 900) header.push(["pin", "#inbox-collapse"]);

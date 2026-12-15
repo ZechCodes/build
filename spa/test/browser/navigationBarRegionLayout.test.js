@@ -11,7 +11,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-const toolbarControls = [".tb-switch", ".tb-project", ".tb-tasks", ".tb-leaf", ".tb-sel"];
+const toolbarControls = [".tb-project", ".tb-sel", ".tb-jump"];
 const headerControls = ['[data-inbox-view="inbox"]', '[data-inbox-view="projects"]', "#inbox-new-project", "#inbox-collapse"];
 
 async function expectInboxState(page, collapsed, popover) {

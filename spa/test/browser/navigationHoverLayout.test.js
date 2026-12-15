@@ -56,20 +56,19 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
   }, 45_000);
 }
 
-it("left chevron stays close to the project with a 44px-tall phone hit target", async () => {
+it("Jump is reachable at the end of the phone toolbar with a 44px target", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath);
-    const switcher = page.getByRole("button", { name: "Switch project or workspace", exact: true });
-    const icon = switcher.locator("svg.lucide-chevron-left");
+    const switcher = page.getByRole("button", { name: "Jump", exact: true });
+    const icon = switcher.locator("svg.lucide-search");
     expect(await icon.count()).toBe(1);
     expect(await switcher.locator('[aria-hidden="true"]').count()).toBe(1);
     const target = await switcher.boundingBox();
-    expect(target.width).toBe(24);
+    expect(target.width).toBe(44);
     expect(target.height).toBeGreaterThanOrEqual(44);
-    const glyph = await icon.boundingBox();
-    const project = await page.locator("[data-project-return]").boundingBox();
-    expect(project.x - (glyph.x + glyph.width)).toBeLessThanOrEqual(4);
-    expect(target.x + target.width).toBeLessThanOrEqual(project.x);
+    const workspace = await page.locator('[data-select="workspace"]').boundingBox();
+    expect(workspace.x + workspace.width).toBeLessThanOrEqual(target.x);
+    expect(await switcher.locator(".tb-jump-label").isVisible()).toBe(false);
     await switcher.tap();
     await page.locator(".tb-filter").waitFor();
     expect(await switcher.getAttribute("aria-expanded")).toBe("true");

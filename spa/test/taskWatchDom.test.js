@@ -182,10 +182,11 @@ describe("the watch switch", () => {
     refuses = "tasks.watch";
     await mount();
     button().click();
-    await flush();
-    expect(button().getAttribute("aria-pressed")).toBe("false");
-    expect(button().getAttribute("title")).toBe("Not watching · 2");
-    expect(notifyError).toHaveBeenCalledWith("Could not change whether you are watching this task", "the bridge said no");
+    await vi.waitFor(() => {
+      expect(button().getAttribute("aria-pressed")).toBe("false");
+      expect(button().getAttribute("title")).toBe("Not watching · 2");
+      expect(notifyError).toHaveBeenCalledWith("Could not change whether you are watching this task", "the bridge said no");
+    }, { timeout: 5_000 });
   });
 
   it("keeps the watch button available through a repaint while the RPC is in flight", async () => {

@@ -1,9 +1,9 @@
 // The view area's toolbar: where you are standing, how to go somewhere else,
 // and what the work you are standing in is doing.
 //
-// Left: independent project ancestry and local workspace selection. The left
-// chevron opens all cached project/workspace destinations. Both searches mount and focus
-// inside the activating gesture, with persistence following the interaction.
+// Project ancestry stays tied to the active route while the
+// workspace control and Jump open one picker. Its search focuses inside the
+// activating gesture, with persistence following the interaction.
 //
 // Right: a slot the standing view can fill with its own verb — a branch's
 // Done, say. The working-time ticker
@@ -46,18 +46,23 @@ import { leaveProjectSettings } from "./projectSettingsHistory.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { hashFromRoute, routeFromHash } from "./router.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
-import { taskAddress } from "./trackerCache.js";
 import { standsOnProjectCheckout } from "./workspaceModel.js";
 import "../styles/shell.css";
 import { workspaceLockState, paintWorkspaceLock } from "./workspaceLock.js";
 import { watchWorkspaceLockSupport } from "./workspaceLockSupport.js";
 import "../styles/workspace-lock.css";
 import { fieldTraits } from "./fieldTraits.js";
-import { readCached, subscribeCache } from "./localCache.js";
-import { NO_REVIEW_SUPPORT, readReviewSupport, reviewSupportAddress, reviewSupportFor } from "./taskReviewSupport.js";
+import { subscribeCache } from "./localCache.js";
+import { NO_REVIEW_SUPPORT, readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js";
 
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
-import { environmentNavigationSupported, projectEnvironmentIdentity, rowIdentityBadgeHtml } from "./environmentIdentity.js";
+import { environmentNavigationSupported, projectEnvironmentIdentity, projectIdentityText, rowIdentityBadgeHtml } from "./environmentIdentity.js";
+
+import { closeWorkspaceActions, paintWorkspaceActions } from "./toolbarWorkspaceActions.js";
+import { positionToolbarPopup, watchToolbarPopup } from "./toolbarPopup.js";
+import { ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH, ICON_X } from "./icons.js";
+import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
+import { patchElement } from "./domPatch.js";
 
 const SCOPE_ADDRESS = uiAddress({ view: "toolbar", kind: "filter", sub: "project" });
 const MENU_ADDRESS = uiAddress({ view: "toolbar", kind: "menu", sub: "jump" });
@@ -81,8 +86,6 @@ let verbRender = null; // (host) => void, the standing view's own verb-slot pain
 let scopeRecord = null;
 let menuRecord = null;
 let scopeReady = false;
-let pendingMenuFocus = false;
-let cachedMenuValue = null;
 let unsubscribeFeed = null;
 let toolbarReady = Promise.resolve();
 let toolbarRun = 0;
@@ -93,9 +96,6 @@ let reviewDeviceId = null;
 let reviewSupport = NO_REVIEW_SUPPORT;
 let stopReviewSupport = null;
 let stopToolbarMeasurement = null;
-let taskKey = null;
-let taskLabel = null;
-let stopTaskLabel = null;
 let returnRead = 0;
 let visitTracker = null;
 let visits = [];
@@ -286,7 +286,6 @@ function identity() {
 function paint({ entering = false } = {}) {
   watchStandingLockSupport();
   watchStandingReviewSupport();
-  watchTaskLabel();
   const host = $("#toolbar");
   if (!host || !scopeReady) return;
   const standing = identity();
@@ -301,6 +300,7 @@ function paint({ entering = false } = {}) {
   patchToolbarProjectIdentity(host, shown);
 
   paintWorkspaceLock(host, shown.workspaceLock, () => { if (mounted) paint(); });
+  paintWorkspaceActions(host, standing.kind === "workspace" ? standingWorkspace() : null, reviewSupport, closeMenu);
   paintVerb();
   if (open) paintMenu();
   updateProjectReturnLink(host);
@@ -336,7 +336,6 @@ const shownIdentity = (standing) => ({
   label: standing.label,
   route: App.route,
   currentHash: currentHash(),
-  task: taskLabel,
   deviceTag: projectDeviceTag(standing.projectKey),
   environmentIdentity: projectEnvironmentIdentity(projectFor(standing.projectKey), feed.projects, { ...environmentNavigation, devices: App.devices }),
   workspaceLock: standing.kind === "workspace" ? standingWorkspaceLock() : null,
@@ -348,30 +347,6 @@ function projectDeviceTag(key) {
   return group?.clash ? group.deviceName || group.deviceId : "";
 }
 
-function watchTaskLabel() {
-  const route = App.route;
-  const address = route.taskId ? taskAddress(route.deviceId, route.projectId, route.taskId) : null;
-  const key = address ? JSON.stringify(address) : null;
-  if (key === taskKey) return;
-  stopTaskLabel?.();
-  taskKey = key;
-  taskLabel = null;
-  stopTaskLabel = null;
-  if (!address) return;
-  let disposed = false;
-  let reading = 0;
-  const read = async () => {
-    const token = ++reading;
-    const record = await readCached(address);
-    if (disposed || token !== reading) return;
-    taskLabel = record?.value?.task ? { number: record.value.task.number } : null;
-    paint();
-  };
-  const stop = subscribeCache(address, () => void read());
-  stopTaskLabel = () => { disposed = true; stop(); };
-  void read();
-}
-
 const standingProject = () => ({ id: App.route.projectId, deviceId: App.route.deviceId });
 const plainActivation = (event) => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0;
 
@@ -379,9 +354,9 @@ function wireToolbar(host) {
   if (open) {
     open.anchor = host.querySelector(`[data-select="${open.select}"]`) || open.anchor;
     open.anchor.setAttribute("aria-expanded", "true");
-    positionMenu(open.element, open.anchor);
+    positionToolbarPopup(open.element, open.anchor);
   }
-  for (const control of host.querySelectorAll("[data-select]")) control.onclick = (event) => {
+  for (const control of host.querySelectorAll('[data-select="workspace"], [data-select="project"]')) control.onclick = (event) => {
     event.stopPropagation();
     activateSwitcher(control);
   };
@@ -391,29 +366,19 @@ function wireToolbar(host) {
     event.preventDefault();
     void openProjectPage(standingProject());
   };
-  for (const link of host.querySelectorAll('[data-tasks-parent]')) link.onclick = (event) => {
-    if (!plainActivation(event)) return;
-    event.preventDefault();
-    go(routeFromHash(link.getAttribute("href")));
-  };
   for (const link of host.querySelectorAll('.tb-breadcrumbs a[aria-current="page"]')) link.onclick = (event) => {
     if (plainActivation(event)) event.preventDefault();
   };
 }
 
 function activateSwitcher(control) {
-  if (open?.anchor === control) return closeMenu();
+  closeWorkspaceActions();
+  if (open?.anchor === control) return closeMenu({ restoreFocus: true });
   removeMenu(false);
   if (window.innerWidth <= 900) setInboxCollapsed(true, { animate: false, persist: false, reveal: false });
-  const list = MENU_FOR_SELECTOR[control.dataset.select];
-  if (list === "workspaces") {
-    void rememberScope(routeProjectKey(App.route) || scopedProjectKey);
-    loadWorkspaces(scopedProject(), { repaint: false });
-  }
-  // Focus must precede IndexedDB, imports or animations to summon a touch keyboard.
-  openJumpMenu(control, { list, focus: true });
-  pendingMenuFocus = false;
-  persistMenu({ open: true, select: control.dataset.select, list, query: "" });
+  // Focus precedes IndexedDB and animation to summon the touch keyboard.
+  openJumpMenu(control, { list: MENU_FOR_SELECTOR[control.dataset.select], focus: true });
+  saveOpenMenu();
 }
 
 const globalShortcut = (event) => (event.ctrlKey || event.metaKey) && ["k", "n"].includes(event.key.toLowerCase())
@@ -451,9 +416,9 @@ function updateProjectReturnLink(host) {
 }
 
 /** Explicit project ancestry returns to its saved face; a self-link does nothing. */
-async function openProjectPage(project = returnProject(), { newEntry = false } = {}) {
+async function openProjectPage(project, { newEntry = false } = {}) {
   const standing = App.route;
-  closeMenu();
+  if (open) closeMenu({ restoreFocus: true });
   if (!project) return;
   const target = await projectReturnTarget(project, { route: standing, currentHash: currentHash() });
   if (App.route !== standing || target.current) return;
@@ -463,156 +428,79 @@ async function openProjectPage(project = returnProject(), { newEntry = false } =
 
 // ---- the menu each selector opens -------------------------------------------
 
-function positionMenu(element, anchor) {
-  const box = anchor.getBoundingClientRect();
-  const viewport = window.visualViewport;
-  const offset = viewport?.offsetTop || 0;
-  const bottom = offset + (viewport?.height || window.innerHeight);
-  const top = Math.max(offset + 8, Math.min(box.bottom + 4, bottom - 180));
-  element.style.position = "fixed";
-  element.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - 340))}px`;
-  element.style.top = `${top}px`;
-  element.style.setProperty("--tbmenu-max-h", `${bottom - top - 8}px`);
-}
-
-function menuShell(anchor, className) {
+function menuShell(anchor) {
   const element = document.createElement("div");
-  element.className = className;
+  element.className = "tbmenu tb-picker";
   element.setAttribute("role", "dialog");
   element.setAttribute("aria-modal", "true");
-  element.setAttribute("aria-label", "Switch project or workspace");
-  // Fixed to the viewport under its anchor, like the tab row's menus: the
-  // toolbar is a narrow row and would clip a child popup.
-  document.body.appendChild(element);
-  const position = () => positionMenu(element, open?.element === element ? open.anchor : anchor);
-  position();
-  window.visualViewport?.addEventListener("resize", position);
-  window.visualViewport?.addEventListener("scroll", position);
-  window.addEventListener("resize", position);
-
-  const onKeydown = (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      closeMenu({ restoreFocus: true });
-    }
-  };
-  const onOutside = (event) => {
-    if (element.contains(event.target)) return;
-    if (open?.anchor?.contains(event.target)) return;
-    closeMenu({ restoreFocus: true });
-  };
-  document.addEventListener("keydown", onKeydown, true);
-  document.addEventListener("pointerdown", onOutside);
-  return {
-    element,
-    anchor,
-    dismiss() {
-      document.removeEventListener("keydown", onKeydown, true);
-      document.removeEventListener("pointerdown", onOutside);
-      window.visualViewport?.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("scroll", position);
-      window.removeEventListener("resize", position);
-    },
-  };
+  element.setAttribute("aria-label", "Jump to project or workspace");
+  document.body.append(element);
+  const dismiss = watchToolbarPopup(element, () => open?.anchor || anchor,
+    (restoreFocus) => closeMenu({ restoreFocus }));
+  return { element, anchor, dismiss };
 }
 
 // Active interaction has to settle before its asynchronous persistence echo.
 function persistMenu(value) {
-  cachedMenuValue = value;
   if (menuRecord) void menuRecord.write(value);
 }
 
 function closeMenu({ restoreFocus = false, persist = true } = {}) {
   removeMenu(restoreFocus);
-  pendingMenuFocus = false;
   if (persist) persistMenu({ open: false });
 }
 
 function removeMenu(restoreFocus) {
   if (!open) return;
   const anchor = open.anchor;
-  open.anchor?.setAttribute("aria-expanded", "false");
+  anchor.setAttribute("aria-expanded", "false");
   open.dismiss();
   open.element.remove();
   open = null;
   if (restoreFocus && anchor?.isConnected) anchor.focus();
 }
 
-function openJumpMenu(anchor, { list = MENU_FOR_SELECTOR[anchor.dataset.select] || "workspaces", query = "", focus = false } = {}) {
-  open = {
-    ...menuShell(anchor, "tbmenu"),
-    select: anchor.dataset.select,
-    mode: "jump",
-    list,
-    query,
-  };
+const localScopeKey = () => routeProjectKey(App.route) || scopedProject()?.projectKey || null;
+
+function openJumpMenu(anchor, { list, query = "", projectKey = localScopeKey(), focus = false }) {
+  open = { ...menuShell(anchor), select: anchor.dataset.select, list, query, projectKey };
   anchor.setAttribute("aria-expanded", "true");
-  paintMenuShell();
+  paintMenuShell(list === "workspaces" ? scopedGroup() : null);
   if (focus) open.element.querySelector(".tb-filter").focus();
   paintMenu();
 }
 
 function applyMenuRecord(saved) {
-  // This tab's active gesture wins over older and other-tab persistence echoes.
-  if (open) return;
-  cachedMenuValue = saved;
-  if (!scopeReady) return;
-  if (!saved?.open) {
-    return paintClosedMenu();
-  }
-  const anchor = $("#toolbar")?.querySelector(`[data-select="${saved.select}"]`);
+  // The active gesture owns its dialog. A stale persistence echo cannot rescope it.
+  if (open || !scopeReady || !saved?.open) return;
+  const anchor = restoredMenuAnchor(saved.select);
   if (!anchor) return;
-  const list = menuList(saved);
-  if (waitForRouteScope(list, saved)) return;
-  paintOpenMenu(anchor, list, typeof saved.query === "string" ? saved.query : "", saved.select);
+  const list = restoredMenuList(saved);
+  const query = typeof saved.query === "string" ? saved.query : "";
+  const projectKey = typeof saved.projectKey === "string" ? saved.projectKey : localScopeKey();
+  openJumpMenu(anchor, { list, query, projectKey });
 }
 
-function paintClosedMenu() {
-  removeMenu(pendingMenuFocus);
-  pendingMenuFocus = false;
+const restoredMenuAnchor = (select) => Object.hasOwn(MENU_FOR_SELECTOR, select)
+  ? $("#toolbar")?.querySelector(`[data-select="${select}"]`) : null;
+const restoredMenuList = (saved) => Object.hasOwn(MENU_SHELLS, saved.list) ? saved.list : MENU_FOR_SELECTOR[saved.select];
+
+function saveOpenMenu() {
+  const { select, list, query, projectKey } = open;
+  persistMenu({ open: true, select, list, query, ...(list === "workspaces" ? { projectKey } : {}) });
 }
 
-const menuList = (saved) => MENU_LISTS[saved.list] ? saved.list : (MENU_FOR_SELECTOR[saved.select] || "workspaces");
-
-function waitForRouteScope(list, saved) {
-  if (open || list !== "workspaces" || App.route.name !== "workspace") return false;
-  const routeKey = routeProjectKey(App.route);
-  if (!routeKey || scopedProjectKey === routeKey) return false;
-  void rememberScope(routeKey).then(() => {
-    if (cachedMenuValue === saved) applyMenuRecord(saved);
-  });
-  return true;
-}
-
-function paintOpenMenu(anchor, list, query, select) {
-  if (!open || open.select !== select) {
-    removeMenu(false);
-    openJumpMenu(anchor, { list, query, focus: pendingMenuFocus });
-  } else {
-    open.list = list;
-    open.query = query;
-    paintMenu();
-    const filter = open.element.querySelector(".tb-filter");
-    if (filter && filter.value !== query) filter.value = query;
-    if (pendingMenuFocus) focusMenuChoice(filter);
-  }
-  pendingMenuFocus = false;
-}
-
-function focusMenuChoice(filter) {
-  (filter || open.element.querySelector('[aria-checked="true"]') || open.element.querySelector('[role="menuitem"]'))?.focus();
-}
-
-/** Move the open menu to the other list. The query goes with the list it was
- *  typed against — the two lists hold different kinds of name. */
-function showList(list) {
-  open.list = list;
-  open.query = "";
-  paintMenuShell();
-  focusMenuChoice(open.element.querySelector(".tb-filter"));
+function showList(list, projectKey = localScopeKey()) {
+  Object.assign(open, { list, projectKey, query: "", finishedOpen: false });
+  paintMenuShell(list === "workspaces" ? scopedGroup() : null);
+  open.element.querySelector(".tb-filter").focus({ preventScroll: true });
   paintMenu();
-  persistMenu({ open: true, select: open.select, list, query: "" });
+  saveOpenMenu();
+}
+
+function browseProject(button) {
+  const group = globalCatalog().projects.find(({ destination }) => destination.key === button.dataset.navigationBrowseProject);
+  if (group) showList("workspaces", group.key);
 }
 
 /// Whichever list the open menu is showing. Repainted in place as the query
@@ -623,129 +511,97 @@ function showList(list) {
 /// being typed into is never replaced, the caret in it never moves, and a feed
 /// tick under an open menu redraws only the rows that actually changed.
 function paintMenu() {
-  if (!open || open.mode !== "jump") return;
-  paintMenuShell();
-  paintMenuCreation();
-  const signature = JSON.stringify([open.list, open.query, open.list === "workspaces" ? scopedProjectKey : null, open.finishedOpen, environmentNavigation.support]);
-  const next = (MENU_LISTS[open.list] || workspaceMenuEntries)();
-  const entries = !pickerFollowsRecency() && signature === open.orderSignature ? reconcilePickerOrder(open.entries, next) : next;
+  if (!open) return;
+  const group = open.list === "workspaces" ? scopedGroup() : null;
+  paintMenuCreation(group);
+  const signature = JSON.stringify([open.list, open.query, open.projectKey, open.finishedOpen]);
+  const next = MENU_LISTS[open.list](group);
+  const entries = open.query.trim() && signature === open.orderSignature ? reconcilePickerOrder(open.entries, next) : next;
   open.orderSignature = signature;
   open.entries = entries;
   reconcileMenuRows(entries);
-  updateMenuReturnLink();
-  const reviewHost = open.element.querySelector(".tbmenu-review");
-  if (reviewHost) {
-    const review = workspaceReviewMenuEntry();
-    patchList(reviewHost, review ? [review] : [], { keyOf: () => "review", render: (entry) => entry.html });
-  }
+  if (open.list === "workspaces") updateLocalDetails(group);
+  positionToolbarPopup(open.element, open.anchor);
 }
 
-function pickerFollowsRecency() {
-  return open.list === "workspaces" ? scopedEnvironmentsSupported() : Object.values(environmentNavigation.support || {}).some(Boolean);
-}
+const pickerRows = (list) => [...list.querySelectorAll('a[href], button[data-navigation-browse-project]')];
 
 function reconcileMenuRows(entries) {
   const list = open.element.querySelector(".tbmenu-list");
   const scroll = list.scrollTop;
   const focused = document.activeElement;
-  const oldRows = [...list.querySelectorAll("a")];
-  const index = oldRows.indexOf(focused);
-  patchList(list, entries, {
-    keyOf: (entry) => entry.key,
-    render: (entry) => entry.html,
-  });
-  if (index >= 0 && !focused.isConnected) {
-    const rows = [...list.querySelectorAll("a")];
-    (rows[Math.min(index, rows.length - 1)] || open.element.querySelector(".tb-filter")).focus({ preventScroll: true });
+  const key = list.contains(focused) ? focused.closest("[data-key]")?.dataset.key : null;
+  const action = focused.tagName;
+  patchList(list, entries, { keyOf: (entry) => entry.key, render: (entry) => entry.html });
+  if (key && document.activeElement !== focused) {
+    const replacement = pickerRows(list).find((row) => row.tagName === action && row.closest("[data-key]")?.dataset.key === key);
+    (replacement || open.element.querySelector(".tb-filter")).focus({ preventScroll: true });
   }
   list.scrollTop = scroll;
 }
 
-// #541 can identify a parent from its cached children before project.list
-// supplies that parent's name. Returns still use that device-qualified identity.
-function returnProject() {
-  const project = scopedProject();
-  if (project) return project;
-  const picker = toolbarDestinationModel(App.route, feed, { projectKey: scopedProjectKey });
-  return picker.groups[0]?.destination.project || null;
-}
-
-function updateMenuReturnLink() {
+function updateLocalDetails(group) {
   const menu = open;
-  const link = menu.element.querySelector("[data-project-page]");
-  const project = returnProject();
-  if (!link || !project) return;
+  const card = menu.element.querySelector(".tb-scope");
+  const template = document.createElement("template");
+  template.innerHTML = scopedIdentityHtml(group);
+  const nextCard = template.content.firstElementChild;
+  const currentLink = card.querySelector("[data-project-page]");
+  const nextLink = nextCard.querySelector("[data-project-page]");
+  if (currentLink && nextLink) nextLink.href = currentLink.getAttribute("href");
+  patchElement(card, nextCard);
+  menu.element.querySelector("[data-manage-workspaces]").hidden = !group;
+  updateScopedSearchLabel(group);
+  const link = card.querySelector("[data-project-page]");
+  if (!link) return;
   const route = App.route;
-  void projectReturnTarget(project, { route, currentHash: currentHash() }).then((target) => {
-    if (open === menu && App.route === route && link.isConnected && scopedProjectKey === project.projectKey) link.href = target.hash;
+  void projectReturnTarget(group.destination.project, { route, currentHash: currentHash() }).then((target) => {
+    if (open === menu && App.route === route && link.isConnected && menu.projectKey === group.key) link.href = target.hash;
   });
-}
-
-/** The workspace name menu offers review only for the place the route stands.
- * A different project selected inside this same popup owns no action on it. */
-function workspaceForReviewMenu() {
-  if (App.route.name !== "workspace" || open?.select !== "workspace") return null;
-  if (scopedProject()?.projectKey !== routeProjectKey(App.route)) return null;
-  return standingWorkspace();
-}
-
-function workspaceReviewMenuEntry() {
-  const workspace = workspaceForReviewMenu();
-  if (!workspace) return null;
-  const support = reviewSupportFor(null, reviewSupport);
-  const review = workspace.active_review;
-  if (review?.task_id && review.workspace_id === workspace.id) {
-    return support.pullRequests && support.get ? reviewMenuEntry("View review", "Open this workspace’s task review", review.task_id) : null;
-  }
-  if (support.open) return reviewMenuEntry("Request review", "Create a review task for this workspace");
-  return support.pullRequests ? null : { html: '<p class="sub">Update the bridge to request reviews</p>' };
-}
-
-const reviewMenuEntry = (label, description, taskId = null) => ({
-  taskId,
-  html: `<button class="mi" data-workspace-review type="button" role="menuitem"><span class="mt">${label}</span>
-    <span class="md">${description}</span></button>`,
-});
-
-function openStandingReview() {
-  const review = workspaceReviewMenuEntry();
-  if (!review) return;
-  const { deviceId, projectId, workspaceId } = App.route;
-  closeMenu();
-  if (review.taskId) {
-    go({ name: "trackerTask", deviceId, projectId, taskId: review.taskId });
-    return;
-  }
-  void import("./workspaceReviewEntry.js")
-    .then(({ openWorkspaceReview }) => openWorkspaceReview({ deviceId, projectId, workspaceId, navigate: go }))
-    .catch((error) => notifyError("Could not open review", error?.message || String(error)));
 }
 
 /** The frame the rows sit in: the filter, and — on the workspace list — the
  *  project scope and create action. Switching lists is a different menu, so that is the
  *  one thing that builds it again. */
-function paintMenuShell() {
-  if (open.element.dataset.list === open.list) return;
-  open.element.dataset.list = open.list;
-  open.element.innerHTML = (MENU_SHELLS[open.list] || workspaceMenuShellHtml)();
-  open.element.onclick = onMenuClick;
-  open.element.onkeydown = onMenuKeydown;
-  const filter = open.element.querySelector(".tb-filter");
-  if (filter) filter.oninput = () => {
-    open.query = filter.value;
+function paintMenuShell(group) {
+  const { element, list } = open;
+  const template = document.createElement("template");
+  template.innerHTML = MENU_SHELLS[list](group);
+  element.dataset.list = list;
+  const filter = element.querySelector(".tb-filter");
+  if (filter) {
+    replacePickerScope(element, template.content, filter);
+    return;
+  }
+  element.append(template.content);
+  element.onclick = onMenuClick;
+  element.onkeydown = onMenuKeydown;
+  element.querySelector(".tb-filter").oninput = (event) => {
+    open.query = event.target.value;
     paintMenu();
-    persistMenu({ open: true, select: open.select, list: open.list, query: filter.value });
+    saveOpenMenu();
   };
 }
 
+function replacePickerScope(element, frame, filter) {
+  element.firstElementChild.replaceWith(frame.firstElementChild);
+  const next = frame.querySelector(".tb-filter");
+  filter.value = next.value;
+  filter.placeholder = next.placeholder;
+  filter.setAttribute("aria-label", next.getAttribute("aria-label"));
+  element.querySelector(".tbmenu-list").replaceChildren();
+  element.querySelector(".tbmenu-foot")?.remove();
+  const footer = frame.querySelector(".tbmenu-foot");
+  if (footer) element.append(footer);
+}
 
 // A greeting may change cached rendering support while a search is focused.
 // Only the footer changes; the editor and its selection retain their nodes.
-function paintMenuCreation() {
+function paintMenuCreation(group) {
   if (open.list === "workspaces") {
     const label = open.element.querySelector('[data-create="workspace"] .mt');
-    const text = scopedEnvironmentsSupported() ? "New workspace in this project" : "New workspace…";
-    if (label && label.textContent !== text) label.textContent = text;
+    const text = group ? `New workspace in ${group.name}` : "New workspace…";
+    if (label.textContent !== text) label.textContent = text;
     return;
   }
   let footer = open.element.querySelector(".tbmenu-foot");
@@ -753,15 +609,15 @@ function paintMenuCreation() {
   if (footer) return;
   footer = document.createElement("div");
   footer.className = "tbmenu-foot";
-  footer.innerHTML = '<button class="mi" data-create="global" type="button"><span class="mt">New workspace…</span></button>';
+  footer.innerHTML = createButton("global", "New workspace…");
   open.element.append(footer);
 }
 
 function pickWorkspace(element) {
   if (!element) return false;
-  const selected = scopedDestinations().find((candidate) => candidate.kind === "workspace" && candidate.key === element.dataset.workspace);
+  const selected = scopedGroup()?.workspaces.find((candidate) => candidate.key === element.dataset.workspace);
   const route = App.route;
-  closeMenu();
+  closeMenu({ restoreFocus: true });
   if (!selected) {
     notifyError("Workspace is no longer available.", "Use the project breadcrumb to return to the project.");
     return true;
@@ -776,7 +632,7 @@ function pickDestination(element) {
   if (!element) return false;
   const selected = globalCatalog().destinations.find((row) => row.key === element.dataset.destination && row.kind === element.dataset.destinationKind);
   const route = App.route;
-  closeMenu();
+  closeMenu({ restoreFocus: true });
   if (!selected) {
     notifyError("Destination is no longer available.", "Use the project breadcrumb to return to the project.");
     return true;
@@ -788,7 +644,7 @@ function pickDestination(element) {
 }
 
 function destinationStillAvailable(destination) {
-  const available = navigationCatalog(feed, { includeFinished: environmentNavigationSupported(environmentNavigation, destination.deviceId) }).destinations
+  const available = navigationCatalog(feed, { includeFinished: destination.status === "finished" }).destinations
     .some((row) => row.kind === destination.kind && row.key === destination.key);
   if (!available) notifyError("Destination is no longer available.", "Use the project breadcrumb to return to the project.");
   return available;
@@ -811,7 +667,7 @@ async function navigateDestination(route, destination) {
 
 function cycleMenuTab(event) {
   const controls = [...open.element.querySelectorAll("*")]
-    .filter((node) => node.matches('input, button:not(:disabled), a[href]'));
+    .filter((node) => node.matches('input, button:not(:disabled), a[href]') && !node.closest("[hidden]"));
   const index = controls.indexOf(document.activeElement);
   const step = event.shiftKey ? -1 : 1;
   event.preventDefault();
@@ -820,7 +676,7 @@ function cycleMenuTab(event) {
 
 function onMenuKeydown(event) {
   if (event.key === "Tab") return cycleMenuTab(event);
-  const rows = [...open.element.querySelectorAll('.tbmenu-list a[href]')];
+  const rows = pickerRows(open.element.querySelector(".tbmenu-list"));
   const index = rows.indexOf(document.activeElement);
   const moves = { ArrowDown: 1, ArrowUp: -1 };
   if (moves[event.key]) {
@@ -835,20 +691,20 @@ function onMenuKeydown(event) {
 }
 
 function manageWorkspaces() {
-  const project = returnProject();
-  closeMenu();
-  if (project) go({ name: "project", deviceId: project.deviceId, projectId: project.id, tab: "workspaces" });
+  const project = localProject();
+  closeMenu({ restoreFocus: true });
+  if (project) go({ name: "project", deviceId: project.deviceId, projectId: project.id, tab: "workspaces" }, { newEntry: true });
 }
 
 const MENU_ACTIONS = [
   ["[data-menu-close]", () => closeMenu({ restoreFocus: true })],
   ["[data-manage-workspaces]", manageWorkspaces],
   ["[data-projects]", () => showList("projects")],
-  ["[data-project-page]", () => openProjectPage(returnProject(), { newEntry: true })],
-  ["[data-workspace-review]", openStandingReview],
+  ["[data-project-page]", () => openProjectPage(localProject(), { newEntry: true })],
+  ["[data-navigation-browse-project]", browseProject],
   ["[data-finished-fold]", () => { open.finishedOpen = !open.finishedOpen; paintMenu(); }],
   ['[data-create="global"]', () => openCreate({ global: true })],
-  ["[data-create]", openCreate],
+  ["[data-create]", () => openCreate()],
 ];
 
 function onMenuClick(event) {
@@ -856,7 +712,7 @@ function onMenuClick(event) {
   if (target.closest("a") && !plainActivation(event)) return;
   if (target.closest("a")) event.preventDefault();
   const action = MENU_ACTIONS.find(([selector]) => target.closest(selector));
-  if (action) return action[1]();
+  if (action) return action[1](target.closest(action[0]));
   if (pickDestination(target.closest("[data-destination]"))) return;
   pickWorkspace(target.closest("[data-workspace]"));
 }
@@ -864,8 +720,8 @@ function onMenuClick(event) {
 /** The local footer presets its project. The global keyboard shortcut opens
  * target selection and retains that project for older-bridge fallback. */
 function openCreate({ fromShortcut = false, global = false } = {}) {
-  const project = scopedProject();
-  closeMenu();
+  const project = fromShortcut ? scopedProject() : localProject();
+  if (open) closeMenu({ restoreFocus: true });
   if (global) return openCreateWorkspaceWizard({ fixedProject: false, navigate: go });
   if (!project) return openUnscopedCreate({ fromShortcut });
   openCreateWorkspaceWizard({ projectId: project.id, deviceId: project.deviceId,
@@ -884,97 +740,101 @@ async function openUnscopedCreate({ fromShortcut }) {
     ...(fromShortcut ? { fromShortcut: true } : {}), navigate: go });
 }
 
-/** The project half's rows: which project — said with its machine when another
- *  machine uses the same name — and how much is waiting in it. */
-const globalCatalog = () => navigationCatalog(feed, { route: App.route, devices: App.devices, currentHash: currentHash(), taskUnread: watchedTasks?.taskUnread() });
-const projectMenuEntries = () => globalPickerEntries(globalNavigationPicker(globalCatalog(), { ...environmentNavigation, devices: App.devices, query: open.query, visits }));
-
-/** The project half's frame. */
-function projectMenuShellHtml() {
-  return `${menuHeading("Switch to")}
-    <input class="tb-filter mini" type="text" placeholder="Search projects or workspaces" value="${esc(open.query)}"
-      aria-label="Search projects or workspaces" ${fieldTraits("search", "go")} />
-    <div class="tb-group tb-scope">All projects · All devices</div>
-    <div class="tbmenu-list"></div>`;
-}
-
-/** The scoped project's workspaces, as the open menu lists them, and what a
- *  clicked row is looked up in. */
-const scopedEnvironmentsSupported = () => environmentNavigationSupported(environmentNavigation, scopedProject()?.deviceId || App.route.deviceId);
-const scopedPicker = () => toolbarDestinationModel(App.route, feed, {
-  devices: App.devices, projectKey: scopedProject()?.projectKey || routeProjectKey(App.route),
-  currentHash: currentHash(), query: open.query, includeFinished: scopedEnvironmentsSupported(),
-  taskUnread: watchedTasks?.taskUnread(),
+const globalCatalog = (includeFinished = false) => navigationCatalog(feed, {
+  route: App.route, devices: App.devices, currentHash: currentHash(), taskUnread: watchedTasks?.taskUnread(), includeFinished,
 });
-const scopedDestinations = () => scopedPicker().groups.flatMap((group) => group.destinations);
+const projectMenuEntries = () => globalPickerEntries(globalNavigationPicker(globalCatalog(), {
+  ...environmentNavigation, devices: App.devices, route: App.route, query: open.query, visits,
+}));
 
-function workspaceMenuEntries() {
-  if (scopedEnvironmentsSupported()) return environmentWorkspaceEntries();
-  const picker = scopedPicker();
-  const entries = picker.groups.flatMap((group) => group.destinations);
-  const rows = entries.map((destination) => ({
-    key: `${destination.kind}:${destination.key}`,
-    html: `<a class="mi${destination.current ? " current" : ""}" ${destination.kind === "project" ? "data-project-page" : `data-workspace="${esc(destination.key)}"`}
-      href="${esc(destination.hash)}"${destination.current ? ' aria-current="page"' : ""}>
-      <span class="mt">${esc(destination.kind === "project" ? "Project workspace" : destination.name)}</span>
-      <span class="md">${esc(destination.current ? "Current" : destination.statusText || "Return to this project")}</span></a>`,
-  }));
-  if (!entries.some((entry) => entry.kind === "workspace")) {
-    const empty = open.query ? "No workspace by that name." : picker.roster?.present ? "No workspaces in this project" : "No cached workspaces yet";
-    rows.push({ key: "none", html: `<div class="tb-none dim">${empty}</div>` });
-  }
-  return rows;
+const scopedGroup = () => globalCatalog(true).projects.find((group) => group.key === open?.projectKey);
+const localProject = () => projectFor(open?.projectKey) || scopedGroup()?.destination.project;
+
+function workspaceMenuEntries(group) {
+  const workspaces = group?.workspaces || [];
+  const destinations = new Map(workspaces.map((row) => [row.key, row]));
+  const rows = workspaceMenuModel({
+    workspaces: workspaces.map((row) => row.workspace), projectKey: open.projectKey, workspaceKey: routeWorkspaceKey(App.route),
+    query: open.query, visits, environmentsSupported: true,
+  });
+  if (!rows.length) return [noWorkspacesEntry(group)];
+  const finished = rows.filter((row) => row.status === "finished" && !row.current);
+  const active = rows.filter((row) => row.status !== "finished" || row.current);
+  return [
+    { key: "workspace-heading", html: '<div class="tb-group tb-workspace-heading"><strong>Workspaces</strong><span>Most recent first</span></div>' },
+    ...active.map((row) => workspaceEntry(row, destinations.get(row.workspaceKey), "active")),
+    ...finishedWorkspaceEntries(finished, destinations),
+  ];
 }
 
-function environmentWorkspaceEntries() {
-  const destinations = new Map(scopedDestinations().map(row => [row.key, row]));
-  const workspaces = workspaceMenuModel({ workspaces: feed.workspaces || [],
-    projectKey: scopedProject()?.projectKey || routeProjectKey(App.route), workspaceKey: routeWorkspaceKey(App.route),
-    query: open.query, visits, environmentsSupported: true }).filter(row => destinations.has(row.workspaceKey));
-  const finished = workspaces.filter(row => row.status === "finished" && !row.current);
-  const active = workspaces.filter(row => row.status !== "finished" || row.current);
-  const rows = active.map(row => environmentWorkspaceEntry(row, destinations.get(row.workspaceKey), "active"));
-  if (finished.length) rows.push(...finishedWorkspaceEntries(finished, destinations));
-  if (!workspaces.length) rows.push({ key: "none", html: `<div class="tb-none dim">${esc(open.query ? "No workspace by that name." : `No workspaces in ${scopedName()} yet`)}</div>` });
-  return rows;
+function noWorkspacesEntry(group) {
+  const empty = open.query.trim() ? "No workspace by that name." : group?.roster.present ? "No workspaces in this project" : "No cached workspaces yet";
+  return { key: "none", html: `<div class="tb-none dim">${empty}</div>` };
 }
 
 function finishedWorkspaceEntries(finished, destinations) {
+  if (!finished.length) return [];
   const expanded = !!open.finishedOpen || !!open.query.trim();
-  const heading = { key: "finished", groupKey: "finished", html: `<button class="mi tb-finished-fold" data-finished-fold type="button" aria-expanded="${expanded}">Finished ▾</button>` };
-  return [heading, ...(expanded ? finished.map(row => environmentWorkspaceEntry(row, destinations.get(row.workspaceKey), "finished")) : [])];
+  const heading = { key: "finished", groupKey: "finished", html: `<button class="mi tb-finished-fold" data-finished-fold type="button" aria-expanded="${expanded}">
+    <span aria-hidden="true">${ICON_CHEVRON_LEFT}</span> Finished (${finished.length})</button>` };
+  return [heading, ...(expanded ? finished.map((row) => workspaceEntry(row, destinations.get(row.workspaceKey), "finished")) : [])];
 }
 
-function environmentWorkspaceEntry(workspace, destination, groupKey) {
+function workspaceEntry(workspace, destination, groupKey) {
+  const current = workspace.current ? ' aria-current="page"' : "";
+  const state = workspace.current ? `Current <span aria-hidden="true">${ICON_CHECK}</span>` : esc(destination.statusText);
   return { key: `workspace:${destination.key}`, groupKey,
-    html: `<a class="mi${workspace.current ? " current" : ""}" data-workspace="${esc(destination.key)}"
-      href="${esc(destination.hash)}"${workspace.current ? ' aria-current="page"' : ""}>
-      <span class="mi-line identity-line">${rowIdentityBadgeHtml({ ...scopedProject(), name: workspace.name }, "workspace")}<span class="mt">${esc(workspace.name)}</span></span>
-      <span class="md">${esc(workspace.current ? "Current" : destination.statusText)}</span></a>` };
+    html: `<a class="mi tb-workspace-row${workspace.current ? " current" : ""}" data-workspace="${esc(destination.key)}"
+      href="${esc(destination.hash)}" title="${esc(workspace.name)}"${current}>
+      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="mt">${esc(workspace.name)}</span></span>
+      <span class="md">${state}</span></a>` };
 }
 
-const menuHeading = (title) => `<div class="tbmenu-head"><strong>${esc(title)}</strong>
-  <button type="button" data-menu-close aria-label="Close switcher">Close</button></div>`;
+const closePickerHtml = `<button type="button" data-menu-close aria-label="Close picker" title="Close picker"><span aria-hidden="true">${ICON_X}</span></button>`;
+const createButton = (target, label) => `<button class="mi" data-create="${target}" type="button"><span aria-hidden="true">${ICON_PLUS}</span><span class="mt">${esc(label)}</span></button>`;
 
-/** What the scoped project is called, for the lines the menus head themselves
- *  with. */
-const scopedName = () => nameOf(returnProject()) || "This project";
+function workspaceSearchLabel(group) {
+  return `Search workspaces in ${group?.name || "this project"}`;
+}
 
-function workspaceMenuShellHtml() {
-  return `${menuHeading(`Workspaces in ${scopedName()}`)}
-    <input class="tb-filter mini" type="text" placeholder="Jump to a workspace" value="${esc(open.query)}"
-      aria-label="Filter workspaces" ${fieldTraits("search", "go")} />
-    <div class="tb-group tb-scope">
-      <span>${esc(scopedName())}</span>
-      <button class="tb-scope-switch" data-projects type="button">All projects</button>
-    </div>
+function updateScopedSearchLabel(group) {
+  const filter = open.element.querySelector(".tb-filter");
+  const label = workspaceSearchLabel(group);
+  if (filter.placeholder === label) return;
+  filter.placeholder = label;
+  filter.setAttribute("aria-label", label);
+}
+
+function searchField(label) {
+  return `<label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
+    <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(open.query)}"
+      aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>`;
+}
+
+function projectMenuShellHtml() {
+  return `<div><div class="tbmenu-head"><strong>Jump to</strong>${closePickerHtml}</div></div>
+    ${searchField("Search projects or workspaces")}<div class="tbmenu-list"></div>`;
+}
+
+function scopedIdentityHtml(group) {
+  if (!group) return '<div class="tb-scope" hidden><span></span></div>';
+  const { destination, deviceName, clash } = group;
+  const identity = projectEnvironmentIdentity(destination.project, feed.projects, { ...environmentNavigation, devices: App.devices });
+  const name = identity ? projectIdentityText(identity) : destination.name;
+  const label = clash ? `${name} · ${deviceName}` : name;
+  const current = destination.current && App.route.name === "project";
+  return `<div class="tb-scope"><span class="tb-scope-project" title="${esc(label)}">${rowIdentityBadgeHtml({ ...destination.project, name: destination.name }, "project")}
+    <strong>${esc(label)}</strong></span><a data-project-page href="${esc(destination.hash)}"${current ? ' class="current" aria-current="page"' : ""}>Open project</a></div>`;
+}
+
+function workspaceMenuShellHtml(group) {
+  return `<div><div class="tbmenu-head"><button class="tb-scope-switch" data-projects type="button">
+      <span aria-hidden="true">${ICON_CHEVRON_LEFT}</span>All projects</button>${closePickerHtml}</div>
+    ${scopedIdentityHtml(group)}</div>${searchField(workspaceSearchLabel(group))}
     <div class="tbmenu-list"></div>
     <div class="tbmenu-foot">
-      <button class="mi" data-manage-workspaces type="button" role="menuitem"><span class="mt">Manage workspaces</span></button>
-      <div class="tb-group">Workspace actions</div>
-      <div class="tbmenu-review"></div>
-      <button class="mi" data-create="workspace" type="button" role="menuitem"><span class="mt">${scopedEnvironmentsSupported() ? "New workspace in this project" : "New workspace…"}</span>
-        <span class="md">Materialize every source in ${esc(scopedName())}</span></button>
+      ${createButton("workspace", "New workspace…")}
+      <button class="mi" data-manage-workspaces type="button">Manage</button>
     </div>`;
 }
 
@@ -1058,6 +918,7 @@ export function initToolbar() {
  *  because it is the one that follows a move. */
 export function toolbarRouteChanged() {
   if (!mounted) return;
+  closeWorkspaceActions();
   closeMenu();
   void visitTracker?.visit(App.route);
   paint({ entering: true });
@@ -1086,10 +947,6 @@ export function stopToolbar() {
   stopReviewSupport = null;
   stopToolbarMeasurement?.();
   stopToolbarMeasurement = null;
-  stopTaskLabel?.();
-  stopTaskLabel = null;
-  taskKey = null;
-  taskLabel = null;
   returnRead += 1;
   reviewDeviceId = null;
   reviewSupport = NO_REVIEW_SUPPORT;
@@ -1099,12 +956,11 @@ export function stopToolbar() {
   scopeRecord = null;
   menuRecord = null;
   scopeReady = false;
-  cachedMenuValue = null;
   scopedProjectKey = null;
-  pendingMenuFocus = false;
   unsubscribeFeed?.();
   unsubscribeFeed = null;
   workspacesByProject.clear();
+  closeWorkspaceActions();
   closeMenu({ persist: false });
   return settled;
 }

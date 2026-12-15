@@ -51,6 +51,7 @@ for (const width of [1280, 901, 900, 600]) for (const pinned of [true, false]) {
         expect(geometry.head.y).toBe(0);
         expect(geometry.head.height).toBe(44);
         expect(geometry.firstInbox.x).toBe(84);
+        expect(geometry.firstToolbar.x).toBeGreaterThanOrEqual(geometry.toolbar.x);
         expect(geometry.firstToolbar.x).toBeLessThan(geometry.toolbar.x + 84);
         expect(await page.locator("#inbox-new-project span").evaluate((element) => {
           const range = document.createRange();
@@ -335,15 +336,15 @@ it("applies host geometry changes atomically while the inbox is unpinned", async
     await page.waitForTimeout(300);
     const failures = await page.evaluate(async () => {
       const failures = [];
-      const switcher = document.querySelector(".tb-switch");
+      const project = document.querySelector("[data-project-return]");
       for (const x of [84, 104]) {
         const started = performance.now();
         const sample = () => {
-          const target = switcher.getBoundingClientRect();
+          const target = project.getBoundingClientRect();
           const toggle = document.querySelector("#inbox-open").getBoundingClientRect();
           const y = target.top + target.height / 2;
           const points = [target.left + 1, target.left + target.width / 2, target.right - 1];
-          const hit = points.every((left) => switcher.contains(document.elementFromPoint(left, y)));
+          const hit = points.every((left) => project.contains(document.elementFromPoint(left, y)));
           if (target.left < x || target.left < toggle.right || !hit) {
             failures.push({ x, elapsed: performance.now() - started,
               targetLeft: target.left, toggleRight: toggle.right, hit });

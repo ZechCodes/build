@@ -33,7 +33,7 @@ try {
           await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           await page.screenshot({ path: join(directory, `agent-${view}-${name}-${theme}.png`) });
           if (view === "header") {
-            const switcher = page.locator(".tb-switch");
+            const switcher = page.locator(".tb-jump");
             await switcher.hover();
             await page.screenshot({ path: join(directory, `agent-chevron-hover-${name}-${theme}.png`) });
             await page.mouse.move(0, 0);

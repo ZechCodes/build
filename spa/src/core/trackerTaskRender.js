@@ -21,6 +21,7 @@ import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummary
 import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
+import { toolbarTaskAncestryHtml } from "./toolbarRender.js";
 
 /** Whether the cached greeting says this bridge has sub-tasks (#1228): the
  *  strip and the parent breadcrumb. */
@@ -29,10 +30,11 @@ export const hasSubtasks = (context = {}) => context.subtaskSupport?.subtasks ==
 export const taskHeadingMarksHtml = (task, context) => {
   const review = isReviewTask(task, context);
   const reviewMark = taskReviewSummaryHtml(taskReviewSummaryFor(task, context.review), context.reviewSupport);
+  const ancestry = toolbarTaskAncestryHtml({ route: context.route });
   const marks = review
-    ? `<span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}`
-    : `${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
-      ${numberHtml(task)}
+    ? `${ancestry}<span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}`
+    : `${ancestry}${numberHtml(task)}
+      ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
       ${reviewMark}
       ${ageHtml(task.updated_at)}`;
   return `<div class="task-page-marks">${marks}${taskStalledHtml(task)}</div>`;

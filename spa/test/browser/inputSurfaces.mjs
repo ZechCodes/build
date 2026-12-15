@@ -119,7 +119,7 @@ export const INPUT_SURFACES = [
   { name: "filter menu", selectors: [".fmenu-search"] },
   { name: "workspace refs", selectors: [".workspace-refsearch"] },
   { name: "toolbar projects", selectors: ['.tb-filter[aria-label="Search projects or workspaces"]'] },
-  { name: "toolbar workspaces", selectors: ['.tb-filter[aria-label="Filter workspaces"]'] },
+  { name: "toolbar workspaces", selectors: ['.tb-filter[aria-label^="Search workspaces in "]'] },
   { name: "reroute", selectors: ["[data-reroute-branch]"] },
   { name: "task composer", selectors: [".task-compose-title", ".task-compose-body textarea", ".fmenu-search"] },
   { name: "task body and comment", selectors: ["#task-body-draft", "#task-comment"] },

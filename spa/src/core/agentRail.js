@@ -197,7 +197,7 @@ import {
   createCompactionChoice,
 } from "./conversationCompaction.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
-import { providerInSameFamily } from "./providerCatalog.js";
+import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { mountComposerClearance } from "./composerClearance.js";
 import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
@@ -3219,7 +3219,8 @@ function mountRailOnContext(host, context, swap) {
 
   const newestRowSequence = (items) => items.at(-1)?.data?.sequence;
   const paintTimeline = (body, thread, olderItemsPrepended) => {
-    const agentLabel = providerLabel((agentOf(selectedId) || {}).provider);
+    const provider = (agentOf(selectedId) || {}).provider;
+    const agentLabel = providerLabel(provider);
     // Whose conversation this is, settled first: a switch drops everything the
     // panel remembers about the last one, including the line about to be ruled.
     const runs = conversationRuns();
@@ -3247,6 +3248,7 @@ function mountRailOnContext(host, context, swap) {
       threadState: controller.threadState,
       canDismissFailed: controller.canDismissFailed(),
       unreadFrom,
+      speakers: { agent: { name: providerShortName(provider), provider } },
       place: conversationPlace(),
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),

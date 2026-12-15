@@ -4460,6 +4460,17 @@ describe("reading back past the top of a paged conversation", () => {
     ]);
   });
 
+  // The head names the harness a reader knows the agent by, not the carrier
+  // it happens to run on, and the face beside it is that harness's mark.
+  it("heads the agent's words with its harness's name and mark", async () => {
+    pagedConversation(false, true, [agent({ provider: "codex_app_server" })]);
+    await mount();
+
+    const head = railBody().querySelector(".thread-message.agent");
+    expect(head.querySelector(".chat-author").textContent).toBe("Codex");
+    expect(head.querySelector(".chat-avatar.is-harness svg")).not.toBeNull();
+  });
+
   it("asks nothing when the window already holds the start of the conversation", async () => {
     pagedConversation(false);
     await mount();

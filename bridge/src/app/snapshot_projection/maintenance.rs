@@ -107,7 +107,7 @@ mod tests {
         app.initialize_snapshot_projection();
         let clock = app.frame_clock.clone();
         let samples = clock.capture_phases();
-        let state = Mutex::new(app);
+        let state = Arc::new(Mutex::new(app));
         let captured = {
             let timer = clock.frame("other");
             let app = timer.lock(&state);

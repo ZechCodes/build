@@ -183,8 +183,8 @@
 .workspace-reftrigger:disabled { cursor:default; opacity:.65; }
 .workspace-reftrigger-kind { flex:none; color:var(--ink2); font-size:10px; text-transform:uppercase; letter-spacing:.06em; }
 .workspace-reftrigger-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px var(--mono); }
-.workspace-refmenu { position:absolute; z-index:12; top:calc(100% + 5px); left:0; width:min(340px, calc(100vw - 32px)); max-width:100%; padding:7px; border:1px solid var(--line); border-radius:9px; background:var(--panel); box-shadow:0 12px 30px var(--shadow); }
-.workspace-reftabs { display:grid; grid-template-columns:1fr 1fr; gap:3px; padding:2px; background:var(--panel2); border-radius:7px; }
+.workspace-refmenu { position:absolute; z-index:12; top:calc(100% + 5px); left:0; width:min(340px, calc(100vw - 32px)); max-width:100%; padding:7px; border:1px solid var(--line); border-radius:9px; background:var(--raised); box-shadow:0 12px 30px var(--shadow); }
+.workspace-reftabs { display:grid; grid-template-columns:1fr 1fr; gap:3px; padding:2px; background:var(--hover); border-radius:7px; }
 .workspace-reftabs button { border:0; border-radius:5px; padding:5px; color:var(--ink2); background:transparent; cursor:pointer; font:inherit; font-size:11px; }
 .workspace-reftabs button[aria-selected=true] { color:var(--ink); background:var(--panel); box-shadow:0 1px 3px var(--shadow-soft); }
 .workspace-refsearch { box-sizing:border-box; width:100%; margin:7px 0 5px; }

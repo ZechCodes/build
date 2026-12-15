@@ -113,7 +113,7 @@
   position:fixed; z-index:39; width:max-content;
   min-width:min(180px, calc(100vw - 16px)); max-width:min(260px, calc(100vw - 16px));
   padding:2px 0; border:1px solid var(--line); border-radius:10px;
-  background:var(--panel); box-shadow:0 10px 30px var(--shadow);
+  background:var(--raised); box-shadow:0 10px 30px var(--shadow);
   overflow:auto; text-align:left;
 }
 .connection-menu[hidden] { display:none; }
@@ -373,7 +373,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   select:disabled::picker-icon { color:var(--dim); }
   select::picker(select) {
     box-sizing:border-box; font:14px/1.4 var(--sans); color:var(--ink);
-    background:var(--panel); border:1px solid var(--line); border-radius:var(--select-menu-radius);
+    background:var(--raised); border:1px solid var(--line); border-radius:var(--select-menu-radius);
     box-shadow:0 10px 30px var(--shadow); padding:4px;
     width:max-content; min-width:min(anchor-size(width), calc(100vw - 24px)); max-width:calc(100vw - 24px);
     max-height:min(360px, 70dvh); overflow:auto;
@@ -501,7 +501,7 @@ input.mini {
 #devpick { font:inherit; font-size:12px; color:var(--ink2); position:relative; max-width:100%; padding:0; border:0; background:none; }
 .device-picker-toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; font:inherit; color:var(--ink2); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; cursor:pointer; }
 .device-picker-toggle > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.device-picker-menu { position:absolute; bottom:calc(100% + 6px); left:0; right:0; z-index:60; padding:4px; border:1px solid var(--line); border-radius:10px; background:var(--panel); box-shadow:0 8px 24px var(--shadow); max-height:60vh; overflow-y:auto; }
+.device-picker-menu { position:absolute; bottom:calc(100% + 6px); left:0; right:0; z-index:60; padding:4px; border:1px solid var(--line); border-radius:10px; background:var(--raised); box-shadow:0 8px 24px var(--shadow); max-height:60vh; overflow-y:auto; }
 .device-picker-row { display:flex; align-items:stretch; }
 .device-picker-row button { color:var(--ink2); background:none; border:0; border-radius:6px; font:inherit; cursor:pointer; min-height:36px; }
 .device-picker-choice { flex:1; min-width:0; display:flex; justify-content:space-between; gap:6px; text-align:left; padding:7px; }
@@ -1269,7 +1269,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 /* The tab row's `+` menu (terminal / claude / codex). Positioned in JS from the
    `+`'s box and mounted on <body>: the tab row scrolls horizontally, so a child
    popup would be clipped by its own container. Item styling matches .splitmenu. */
-.tabmenu { min-width:240px; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+.tabmenu { min-width:240px; background:var(--raised); border:1px solid var(--line); border-radius:10px;
   box-shadow:0 10px 30px var(--shadow); overflow:hidden; z-index:30; }
 /* Items are buttons (they act, and the keyboard must reach them); the reset
    keeps them looking like the split-button menu's rows. */
@@ -1281,7 +1281,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 /* Hidden on x for the corners; auto on y so a menu given a max-height by the
    lift (core/splitButton.js, a menu taller than the room it has) scrolls
    inside it rather than being cut. */
-.splitmenu { position:absolute; bottom:calc(100% + 6px); right:0; min-width:180px; background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow); overflow:hidden auto; z-index:25; }
+.splitmenu { position:absolute; bottom:calc(100% + 6px); right:0; min-width:180px; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow); overflow:hidden auto; z-index:25; }
 .splitmenu[hidden] { display:none; }
 .splitmenu .mi { padding:9px 13px; font-size:13px; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
 .splitmenu .mi:hover { background:var(--accent-soft); }
@@ -1306,7 +1306,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    note under a model <select>, ruled off from the rows, and not pressable.
    Pinned to the foot so a menu that scrolls (the composer caps its height)
    still shows it. */
-.splitmenu .menu-note { position:sticky; bottom:0; margin:0; padding:8px 13px 10px; background:var(--panel); border-top:1px solid var(--line2); cursor:default; line-height:1.35; }
+.splitmenu .menu-note { position:sticky; bottom:0; margin:0; padding:8px 13px 10px; background:var(--raised); border-top:1px solid var(--line2); cursor:default; line-height:1.35; }
 .splitmenu .menu-group-title { padding:9px 13px 2px; font-size:10.5px; font-weight:600;
   letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
 /* A discrete setting uses the same words as its radio rows, but only the
@@ -2042,7 +2042,7 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
   background:var(--amber-bg); border:1px solid color-mix(in srgb, var(--amber) 40%, transparent); border-radius:8px;
   display:flex; flex-direction:column; gap:6px; }
 .confirm-popover { position:fixed; z-index:151; width:min(400px, calc(100vw - 16px)); overflow:auto;
-  background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px 18px;
+  background:var(--raised); border:1px solid var(--line); border-radius:12px; padding:16px 18px;
   box-shadow:0 12px 36px var(--shadow); }
 .confirm-popover h3 { margin:0 0 3px; font-size:15px; }
 .confirm-popover .sub { color:var(--ink2); font-size:13px; }

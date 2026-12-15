@@ -68,7 +68,7 @@
 [data-review-header-actions] { display: flex; gap: 8px; flex-wrap: wrap; }
 .task-review-more { position: absolute; right: 0; top: 8px; z-index: 8; }
 .task-review-more > summary { cursor: pointer; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
-.task-review-more-body { position: absolute; right: 0; top: 100%; width: min(540px, calc(100vw - 56px)); max-height: 70vh; overflow: auto; background: var(--panel, var(--bg)); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 6px 24px var(--shadow); }
+.task-review-more-body { position: absolute; right: 0; top: 100%; width: min(540px, calc(100vw - 56px)); max-height: 70vh; overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 6px 24px var(--shadow); }
 .task-review-navigation { grid-column: 1; grid-row: 2; min-width: 0; }
 .task-review-centre { grid-column: 2; grid-row: 2; min-width: 0; }
 .task-review-comments { grid-column: 3; grid-row: 2; min-width: 0; border-left: 1px solid var(--line); padding-left: 14px; overflow-wrap: anywhere; }

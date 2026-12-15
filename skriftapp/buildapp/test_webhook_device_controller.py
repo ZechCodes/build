@@ -35,7 +35,17 @@ from buildapp.webhook_intake_controller import (
 )
 from buildapp.webhook_intake import WebhookIntake
 from buildapp.webhook_key_models import HostedWebhookKeyWrap
-from buildapp.webhook_key_test_support import APP_SECRET, markers, quotes, replica, wraps
+from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    SYNTHETIC,
+    FailingKeyStore,
+    markers,
+    quotes,
+    replica,
+    type_name,
+    unexpected_failures,
+    wraps,
+)
 from buildapp.webhook_models import HostedWebhookHook
 from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FakeClock, queue_over
 from buildapp.webhook_recipient_keys import RecipientKeys
@@ -460,3 +470,19 @@ async def test_a_lost_key_refuses_hook_management_and_is_never_replaced(
     assert not quotes(caplog.text, key, APP_SECRET)
     assert await hook_rows(sessions) == []
     assert len(await markers(sessions)) == 1 and await wraps(sessions) == []
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+async def test_an_unexpected_failure_refuses_hook_management_and_its_text_goes_nowhere(
+    cold_bridge, sessions, caplog, failure
+):
+    cold_bridge.client.app.state.webhook_key_store = FailingKeyStore(failure)
+    with caplog.at_level(logging.DEBUG):
+        for request in (("GET", "/hooks"), ("POST", "/hooks", HOOK)):
+            reply = await cold_bridge.call(*request)
+            assert reply.status_code == 503
+            assert reply.json() == {"error": "webhooks_unavailable"}
+            assert not quotes(reply.text + str(reply.headers), SYNTHETIC)
+    assert "webhook management unavailable" in caplog.text
+    assert type(failure).__name__ in caplog.text and not quotes(caplog.text, SYNTHETIC)
+    assert await hook_rows(sessions) == [] and await markers(sessions) == []

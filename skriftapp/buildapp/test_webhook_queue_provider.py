@@ -11,16 +11,21 @@ from buildapp.webhook_key_models import HostedWebhookKeyWrap
 from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
+    SYNTHETIC,
+    FailingKeyStore,
     a_retained_receipt,
     lose,
     lose_the_key,
     markers,
     mount_key_file,
+    quotes,
     restore,
+    type_name,
+    unexpected_failures,
     versions,
 )
 from buildapp.webhook_queue import WebhookQueue
-from buildapp.webhook_queue_provider import open_existing_key, webhook_queue_for_app
+from buildapp.webhook_queue_provider import open_existing_key, said_of, webhook_queue_for_app
 from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FINGERPRINT_KEY
 
 pytestmark = pytest.mark.asyncio
@@ -223,3 +228,35 @@ async def test_startup_survives_a_database_it_cannot_read(caplog):
     with caplog.at_level(logging.ERROR):
         await open_existing_key(app_on(in_memory_session_maker()))  # no tables at all
     assert "not checked at startup" in caplog.text
+
+
+# What may be written about a queue that could not be built
+
+
+async def test_formatting_the_queue_an_app_keeps_shows_no_key():
+    maker = await database()
+    app = app_on(maker)
+    queue = await webhook_queue_for_app(app)
+    key = await app.state.webhook_key_store.key()
+    kept = app.state.webhook_keyed_queue
+    text = f"{kept!r} {kept!s} {kept} {queue!r} {app.state.webhook_key_store!r} {vars(app.state)!r}"
+    assert "KeyedQueue" in text and not quotes(text, key, APP_SECRET)
+
+
+def test_a_reviewed_refusal_is_said_in_its_own_words():
+    assert said_of(KeyUnavailable("the app secret (SECRET_KEY) is not set")) == "the app secret (SECRET_KEY) is not set"
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+def test_an_unexpected_failure_is_said_by_its_type_alone(failure):
+    said = said_of(failure)
+    assert type(failure).__name__ in said and not quotes(said, SYNTHETIC)
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+async def test_startup_says_no_more_of_an_unexpected_failure_than_its_type(failure, caplog):
+    app = app_on(await database())
+    app.state.webhook_key_store = FailingKeyStore(failure)
+    with caplog.at_level(logging.DEBUG):
+        await open_existing_key(app)
+    assert type(failure).__name__ in caplog.text and not quotes(caplog.text, SYNTHETIC)

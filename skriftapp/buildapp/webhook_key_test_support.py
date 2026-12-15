@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, FingerprintKeyStore
@@ -97,6 +98,36 @@ def unreachable_once(sessions):
         return sessions()
 
     return maker
+
+
+SYNTHETIC = b"a synthetic value that no log line and no reply may carry"
+
+
+def unexpected_failures() -> list[Exception]:
+    """Failures nobody reviewed, each carrying ``SYNTHETIC`` in its text the way a
+    library or a database driver quotes what it was handling."""
+    text = SYNTHETIC.decode()
+    failed_insert = OperationalError(
+        "INSERT INTO hosted_webhook_key_wraps (ciphertext) VALUES (?)", (SYNTHETIC,), Exception(f"disk I/O error near {text}"),
+    )
+    return [RuntimeError(f"could not finish with {text}"), ValueError(f"{text} is not valid"), failed_insert]
+
+
+def type_name(error: Exception) -> str:
+    return type(error).__name__
+
+
+class FailingKeyStore:
+    """Stands where an app keeps its key store and fails every read with ``error``."""
+
+    def __init__(self, error: Exception):
+        self._error = error
+
+    async def key(self) -> bytes:
+        raise self._error
+
+    async def existing_key(self) -> bytes | None:
+        raise self._error
 
 
 def quotes(text: str, *secrets: bytes) -> bool:

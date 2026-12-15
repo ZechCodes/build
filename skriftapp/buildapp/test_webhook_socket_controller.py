@@ -25,7 +25,17 @@ from buildapp.models import Device
 from buildapp.clock import utc_now
 from buildapp.test_bridge_http_auth import ISSUER, paired, signed
 from buildapp.webhook_key_models import HostedWebhookKeyWrap
-from buildapp.webhook_key_test_support import APP_SECRET, markers, quotes, replica, wraps
+from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    SYNTHETIC,
+    FailingKeyStore,
+    markers,
+    quotes,
+    replica,
+    type_name,
+    unexpected_failures,
+    wraps,
+)
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import DELIVERY_TTL
 from buildapp.webhook_queue_test_support import (
@@ -262,15 +272,21 @@ def socket_app(app_over, maker):
 
 def handshake_frame(client, device, key):
     """The first frame after answering the challenge for ``device``, or the close code."""
+    answer = handshake(client, device, key)
+    return answer.code if isinstance(answer, WebSocketDisconnect) else answer["type"]
+
+
+def handshake(client, device, key):
+    """The first frame after answering the challenge for ``device``, or the close itself."""
     with client.websocket_connect(PATH.format(device.id)) as socket:
         nonce = socket.receive_json()["nonce"]
         socket.send_json(
             {"type": "auth", "proof": signed(key, device, PURPOSE, nonce=nonce)}
         )
         try:
-            return socket.receive_json(timeout=3)["type"]
+            return socket.receive_json(timeout=3)
         except WebSocketDisconnect as closed:
-            return closed.code
+            return closed
 
 
 @pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
@@ -334,6 +350,21 @@ def test_a_lost_key_closes_the_socket_to_try_later_and_is_never_replaced(
     assert not quotes(caplog.text, key, APP_SECRET)
     assert len(run_queue(cold_client, markers, maker)) == 1
     assert run_queue(cold_client, wraps, maker) == []
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+def test_an_unexpected_failure_closes_the_socket_to_try_later_and_its_text_goes_nowhere(
+    cold_client, caplog, failure
+):
+    maker = cold_client.app.state.make_session
+    _user, device, device_key = run(cold_client, paired)
+    cold_client.app.state.webhook_key_store = FailingKeyStore(failure)
+    with caplog.at_level(logging.DEBUG):
+        closed = handshake(cold_client, device, device_key)
+    assert isinstance(closed, WebSocketDisconnect) and closed.code == 1013
+    assert "webhook socket unavailable" in caplog.text and type(failure).__name__ in caplog.text
+    assert not quotes(caplog.text + f"{closed!r} {closed} {vars(closed)!r}", SYNTHETIC)
+    assert run_queue(cold_client, markers, maker) == []
 
 
 @pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)

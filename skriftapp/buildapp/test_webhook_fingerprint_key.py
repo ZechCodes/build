@@ -18,7 +18,11 @@ from buildapp.webhook_fingerprint_key import (
     ROTATION_SECRET_ENV,
     AppSecret,
     FingerprintKeyStore,
+    FirstKey,
     KeyUnavailable,
+    Opened,
+    Rewrap,
+    StoredKey,
     associated_data,
 )
 from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
@@ -731,3 +735,28 @@ async def test_a_replica_asked_only_for_an_existing_key_never_makes_one(sessions
     key = await replica(sessions, OLD).key()
     assert await replica(sessions, NEW, OLD).existing_key() == key
     assert await versions(sessions) == [1, 2]
+
+
+# Formatting an object of the store
+
+
+def formatted(*things) -> str:
+    """Every way a log line, an f-string or a traceback would write ``things``."""
+    return " ".join(f"{thing!r} {thing!s} {thing}" for thing in things)
+
+
+async def test_formatting_what_the_store_reads_and_holds_shows_no_key_and_no_stored_value(sessions):
+    key = await replica(sessions, OLD).key()
+    store = replica(sessions, NEW, OLD)
+    assert await store.key() == key
+    async with sessions() as db:
+        stored = await StoredKey.read(db)
+    held = (
+        store, stored, *stored.wraps, (stored, Opened(key, (("SECRET_KEY", 2),))), Rewrap(AppSecret(NEXT), stored.wraps),
+        FirstKey.adopted(key), FirstKey.generated(key), AppSecret(NEW),
+    )
+    text = formatted(*held)
+    assert "StoredWrap(version=1)" in text and "StoredWrap(version=2)" in text  # still says which wrap
+    assert not quotes(text, key, OLD, NEW, NEXT)
+    for wrap in stored.wraps:
+        assert not quotes(text, wrap.ciphertext, wrap.nonce, wrap.root_id)

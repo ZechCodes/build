@@ -29,10 +29,14 @@ from buildapp.webhook_key_models import HostedWebhookKeyWrap
 from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
+    SYNTHETIC,
+    FailingKeyStore,
     markers,
     mount_key_file,
     quotes,
     replica,
+    type_name,
+    unexpected_failures,
     wraps,
 )
 from buildapp.webhook_queue_test_support import FINGERPRINT_KEY, FakeClock, registration
@@ -433,6 +437,18 @@ async def test_a_lost_key_closes_intake_only_and_is_never_replaced(cold_client, 
     assert not quotes(caplog.text, key, APP_SECRET) and world.hook.secret not in caplog.text
     assert await delivery_count(world) == 0
     assert len(await markers(world.sessions)) == 1 and await wraps(world.sessions) == []
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+async def test_an_unexpected_failure_closes_intake_only_and_its_text_goes_nowhere(cold_client, world, caplog, failure):
+    cold_client.app.state.webhook_key_store = FailingKeyStore(failure)
+    with caplog.at_level(logging.DEBUG):
+        reply = await post(cold_client, world)
+        assert (await cold_client.get("/api/unrelated")).status_code == 200
+    assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+    assert "webhook intake unavailable" in caplog.text and type(failure).__name__ in caplog.text
+    assert not quotes(caplog.text + reply.text + str(reply.headers), SYNTHETIC)
+    assert await delivery_count(world) == 0 and await markers(world.sessions) == []
 
 
 async def test_an_app_secret_unlike_the_restored_rows_closes_intake_and_makes_no_key(cold_client, world, caplog):

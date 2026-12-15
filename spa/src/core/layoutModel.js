@@ -9,7 +9,7 @@
 export const LAYOUTS = Object.freeze(["workspace", "one", "two"]);
 export const DEFAULT_LAYOUT = "one";
 
-/** The narrowest viewport each docked layout fits (styles/shell.css sizes the
+/** The narrowest viewport each docked layout fits (styles/layout.css sizes the
  *  panels so the page keeps a usable width beside them from these numbers up). */
 export const ONE_COLUMN_FROM = 901;
 export const TWO_COLUMNS_FROM = 1280;

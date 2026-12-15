@@ -1,15 +1,13 @@
-/* ---- the three-panel shell -------------------------------------------------
-   One layout for every non-modal view: the inbox rail (global, persistent),
-   the view column, and the agent rail at the view's right edge. The rail and
-   the console belong to the view column, not to the page, so the inbox is
-   never covered by them.
+/* ---- the shell -------------------------------------------------------------
+   One frame for every non-modal view: the side panel (the inbox and the one
+   conversation, global and persistent) and the view column beside it. The
+   console belongs to the view column, not to the page, so the side panel is
+   never covered by it. Where the side panel sits in each layout is
+   styles/layout.css; this file states the regions themselves.
 
    Tokens only — this file states geometry, styles.css states the palette. */
 :root {
-  --inbox-rail:288px;   /* the inbox rail's docked width */
-  --inbox-space:var(--inbox-rail);
   --global-head:48px;
-  --agent-strip:46px;   /* the bubble strip's width — the rail's always-there half */
   /* The directory rail on the other side of the work: Changes and Files as
      icons, the same column at every width, so the work's left edge never
      moves between a phone and a desktop. */
@@ -24,13 +22,13 @@
      with --toolbar-h because the two rows are the surface's chrome together;
      styles.css and styles/surfaces.css both read it. */
   --surface-head:46px;
-  --inbox-toggle:28px;  /* both rail toggles' width — the head's and the floating one */
+  --inbox-toggle:28px;  /* the inbox opener's width */
   /* Default collapsed toolbar inset, including the safe area. Project chevrons
      split the space between the two rail-aligned glyphs instead. Badges
      may cover target padding visually, while pointer events pass through. */
   --inbox-open-clear:calc(48px + env(safe-area-inset-left, 0px));
   --inbox-chevron-gap:12px;
-  --inbox-rest-fill:var(--panel); --inbox-row-fill:var(--panel);
+  --inbox-rest-fill:var(--inbox, var(--panel)); --inbox-row-fill:var(--inbox, var(--panel));
   --inbox-row-inset-left:calc(10px + env(safe-area-inset-left, 0px)); --inbox-row-inset-right:10px;
   --inbox-hover-shade:color-mix(in srgb, var(--inbox-hover-ink) var(--inbox-hover-weight), transparent);
   --chat-glass-opacity:72%;
@@ -52,18 +50,14 @@
   --inbox-popover-left:calc(12px + env(safe-area-inset-left, 0px));
   flex:1 1 auto; /* the body is a viewport-locked flex column; the shell is the row that takes all of it */
   display:grid;
-  grid-template-columns:var(--inbox-space) minmax(0, 1fr);
+  /* The side panel's track is styles/layout.css's to size; none until it does. */
+  grid-template-columns:var(--side-space, 0px) minmax(0, 1fr);
   column-gap:var(--region-gap);
   padding:var(--region-gap);
   background:var(--bg);
   min-height:0;
   overflow:hidden; overflow:clip; position:relative;
-  transition:grid-template-columns 240ms cubic-bezier(.2,.8,.2,1);
 }
-/* No rail, no band: the gap belongs to the seam between two regions, and with
-   the inbox away there is no seam there to pay for. */
-body.inbox-collapsed #shell { column-gap:0; }
-body.inbox-collapsed { --inbox-space:0px; }
 
 /* The band of page above the regions, restated as a fixed box, so that iOS
    continues it into the status bar (#193). Since Safari 26 WebKit reads the
@@ -95,67 +89,30 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
 }
 #global-controls > * { pointer-events:auto; }
 
-/* ---- inbox rail (left) ---- */
-/* Track 1 by name, not by order: the rail leaves the flow whenever it is
-   collapsed or overlaid, and auto-placement would then hand its track to the
-   view column — which sizes to its content there and leaves the rest of the
-   frame empty. */
+/* ---- the list pane (the inbox, or the projects) ---- */
 #inbox-rail {
-  grid-column:1;
-  width:var(--inbox-rail);
-  /* The whole column, with no band above it. The band used to hold the header
-     toggle; pinned, the rail IS the inbox and that toggle does nothing, so it
-     goes (below) rather than being paid for in dead height. --global-head is
-     still where the floating toggle sits, which is what the away rail hangs
-     its popover under. */
-  height:100%;
-  display:flex; flex-direction:column; min-height:0;
-  /* Keep the header and sticky groups on the same inbox surface. */
-  background:var(--inbox); --dim:var(--shell-chrome-dim);
+  display:flex; flex-direction:column; min-width:0; min-height:0;
+  /* A region of the page with a radius, floating on --bg: no border at its
+     trailing edge, because the band of page beside it is the divide. The inbox
+     surface in every layout, so its header and sticky groups stand on one fill. */
+  background:var(--inbox, var(--panel)); --dim:var(--shell-chrome-dim);
   border:0; border-radius:10px; padding:0;
 }
-body.inbox-collapsed #inbox-rail { position:absolute; z-index:46;
-  top:var(--global-head);
-  left:var(--inbox-popover-left); bottom:auto;
-  width:min(var(--inbox-rail), calc(100vw - 24px - env(safe-area-inset-left, 0px)));
-  height:auto; max-height:calc(100dvh - var(--global-head) - 12px - env(safe-area-inset-bottom, 0px)); margin:0;
-  border:1px solid var(--line3, var(--line)); border-radius:10px;
-  box-shadow:0 18px 48px var(--shadow); opacity:0; visibility:hidden;
-  transform:translateY(-6px) scale(.985); transform-origin:top left;
-  pointer-events:none; transition:opacity 150ms ease, transform 180ms ease, visibility 0s linear 180ms; }
-body.inbox-collapsed.inbox-popover-open #inbox-rail,
-body.inbox-collapsed.inbox-peek #inbox-rail,
-body.inbox-transitioning #inbox-rail { opacity:1; visibility:visible; transform:none;
-  pointer-events:auto; transition-delay:0s; }
-body.inbox-collapsed.inbox-popover-open #inbox-rail::before,
-body.inbox-collapsed.inbox-peek #inbox-rail::before { content:""; position:absolute;
-  /* The toggle's padding and half-width sum to half --dir-rail. The card's
-     grid column starts after the shell padding; its border adds another 1px.
-     Centre the caret's full border box on the toggle, including safe-area. */
-  left:calc(var(--global-controls-left) + var(--dir-rail) / 2 - var(--region-gap) - var(--inbox-popover-left) - 1px);
-  top:-6px; width:10px; height:10px; transform:translateX(-50%) rotate(45deg);
-  border-left:1px solid var(--line3, var(--line)); border-top:1px solid var(--line3, var(--line));
-  background:var(--shell-chrome); }
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
-   seam at the column edge. These insets also stay in place while the inbox
-   becomes a floating card, so its controls do not jump ahead of the motion. */
+   seam at the column edge. `[hidden]` is restated because the display would
+   beat it: the list pane shows one of its two heads at a time. */
 .inbox-head { flex:none; display:flex; align-items:center; gap:8px;
   /* 10px above the controls, and the list's own 10px below them: the same
      room on both sides, rather than a fixed head that centred them short. */
   padding:10px 10px 0 calc(10px + env(safe-area-inset-left, 0px));
   margin:0; background:inherit; border-radius:inherit; }
-/* One width for the toggle wherever it stands; the global controls centre
-   its box in --dir-rail. */
-#inbox-open, #inbox-collapse { width:var(--inbox-toggle); }
-/* One pin, in two heads (core/pinControl.js): the inbox rail's and the
-   conversation panel's. One rule dresses both, and the icon beside it is the
-   inbox toggle's — the three glyphs in the shell's chrome are drawn alike. */
-.pinbtn { flex:none; display:grid; place-items:center; }
-.pinbtn[aria-pressed="true"] { color:var(--ink2); }
-#inbox-open svg, .pinbtn svg { display:block; width:17px; height:17px;
+.inbox-head[hidden] { display:none; }
+/* The global controls centre the opener's box in --dir-rail. */
+#inbox-open { width:var(--inbox-toggle); }
+#inbox-open svg { display:block; width:17px; height:17px;
   fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-/* The rail's two faces, one icon each at the head's right edge; the standing
-   one is pressed. */
+/* The list pane's two faces, one icon each at its foot; the standing one is
+   pressed. */
 .inbox-views { display:flex; gap:2px; padding:2px; border-radius:8px; background:transparent; }
 .inbox-view svg { width:16px; height:16px; display:block; }
 .inbox-view.on { color:var(--accent); background:color-mix(in srgb, var(--accent-soft) 65%, transparent); }
@@ -165,7 +122,6 @@ body.inbox-collapsed.inbox-peek #inbox-rail::before { content:""; position:absol
   font-size:11.5px; cursor:pointer; }
 .inbox-new-project:hover { color:var(--ink2); border-color:var(--dim); }
 .inbox-new-project svg { width:14px; height:14px; flex:none; }
-#inbox-collapse { display:grid; height:var(--inbox-toggle); padding:0; place-items:center; }
 /* A list is a column with a gap, not a stack of ruled lines: 4px between
    siblings, and the rows themselves carry the room. */
 #inbox-list { flex:1 1 auto; min-height:0; overflow-y:auto;
@@ -192,10 +148,10 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .inbox-account:hover, .inbox-account:focus-visible, .inbox-account.active { color:var(--accent); background:var(--accent-soft); }
 .inbox-account:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .inbox-account svg { display:block; width:17px; height:17px; }
-/* The floating reopen toggle, only while the rail is away: pinned, the rail is
-   already the inbox and this would only stand on top of it. The pin in the
-   rail's own head is the control at that width. */
-body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
+/* The opener, only where the panel floats (core/inboxShell.js hides it where
+   the panel is docked: there the panel is already the inbox). `[hidden]` is
+   restated because the display below would beat it. */
+#inbox-open[hidden] { display:none; }
 #inbox-open { position:relative; display:grid;
   height:var(--inbox-toggle); padding:0; overflow:visible;
   place-items:center;
@@ -216,13 +172,8 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
   to { opacity:1; transform:scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #shell, #inbox-rail, #inbox-open, .inbox-open-icon, .inbox-open-count { transition:none; animation:none !important; }
-  body.inbox-collapsed #inbox-rail { transition:none !important; transition-delay:0s !important; }
+  #inbox-open, .inbox-open-icon, .inbox-open-count { transition:none; animation:none !important; }
 }
-/* The hover peek: the pointer resting on the reopen toggle lays the collapsed
-   rail over the view without docking it. Above the toggle (z-index 45), so the
-   head toggle — sitting where the floating one was — takes the click. */
-#inbox-scrim { display:none; }
 
 /* ---- legacy global compose internals ----
    Kept for queued-capture compatibility; the shell no longer mounts it. */
@@ -593,7 +544,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 /* Positioned, because the console's full size is an overlay over this column
    (below the toolbar — where you are standing stays legible). */
 #view {
-  grid-column:2; /* the 1fr track, with or without the rail beside it */
+  grid-column:2; /* the 1fr track, with or without the side panel beside it */
   display:grid;
   /* One track, and a definite one. Without it the column is implicit and
      `auto` — which sizes to the widest child's MAX-content, and that child is
@@ -601,9 +552,8 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
      intrinsic pass has not decided yet, so it counts for nothing and the row
      asks for the project and the work item written out in full. On a phone
      that is far more than the viewport, so the view body rendered wider than
-     the frame and the agent rail sat past its right edge — clipped by the
-     overflow below, with no way to reach it. In landscape the same row fits,
-     which is why the rail came back when the phone was turned. */
+     the frame and whatever stood at its right edge sat past it — clipped by
+     the overflow below, with no way to reach it. */
   grid-template-columns:minmax(0, 1fr);
   grid-template-rows:auto minmax(0, 1fr) auto;
   min-width:0; min-height:0; overflow:hidden; position:relative;
@@ -614,10 +564,9 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 #toolbar { flex:none; background:var(--panel); --dim:var(--shell-chrome-dim);
   border-radius:10px 10px 0 0; z-index:31;
   container:toolbar-shell / inline-size; }
-/* The body carries no fill of its own: the work column paints --panel, the
-   directory rail a step of --panel2, and the agent rail is a region beside
-   them with a band of page between. */
-#view-body { display:grid; grid-template-columns:auto minmax(0, 1fr) auto;
+/* The body carries no fill of its own: the work column paints --panel and
+   the directory rail a step of --panel2. */
+#view-body { display:grid; grid-template-columns:auto minmax(0, 1fr);
   background:transparent;
   min-width:0; min-height:0; overflow:hidden; }
 /* ---- the directory rail: a checkout's two faces, as icons ----
@@ -629,11 +578,9 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    switches.
    Icon-only, so the rail costs the work a glyph's width rather than a word's,
    and the words become the tooltip and the accessible name
-   (core/directoryRail.js). Its cells sit at the TOP of the column: the phone's
-   bubble strip is laid over the foot of this same column, so nothing tappable
-   may be parked down there on a phone. The one control at the foot — the
-   sidebar toggle — is drawn only where the list column is a column, never where
-   it is a drawer (see .dirtoggle below). */
+   (core/directoryRail.js). Its cells sit at the TOP of the column. The one
+   control at the foot — the sidebar toggle — is drawn only where the list
+   column is a column, never where it is a drawer (see .dirtoggle below). */
 #dir-rail:empty { display:none; }
 /* Continue the toolbar's fill down the icon rail so the chrome is one surface.
    The work's leftmost column (.crail-host, .ftree) still takes the --panel2
@@ -666,7 +613,7 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    rail. It folds the list column beside the rail (styles.css, "the list
    column, folded away"), so it stands only at the widths where that column is
    a column: the drawer's own media query takes it away where the drawer is the
-   answer, which is also everywhere the phone's bubble strip lies over this foot. */
+   answer. */
 .dirtoggle { margin-top:auto; flex:none; }
 /* A workspace's Settings stand at the foot too, directly above the toggle. */
 .dirsettings { margin-top:auto; flex:none; }
@@ -679,42 +626,6 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
   background:var(--panel); border-radius:0 0 10px 10px; }
 /* With the directory rail standing, the work's left corner is the rail's. */
 #view-body:has(#dir-rail:not(:empty)) main#root { border-bottom-left-radius:0; }
-/* The conversation is its own region: a band of page between it and the work,
-   never a seam drawn on either. */
-#agent-rail { grid-column:3; margin-left:var(--region-gap, 10px); }
-/* ---- the agent rail runs the column's full height ----
-   Beside the work, not between its head and its foot. With the body laid out
-   as a box of its own the toolbar ran on above the rail and the console ran
-   on below it, and the panel sat inset between two bands that overhung it on
-   both ends. Above the phone width the body gives up its box (display:contents)
-   and hands its three columns to the view's grid, so the toolbar and the
-   console span the work's two columns only and the rail takes every row.
-   The first track is stated, never auto: the toolbar spans it, and an auto
-   track would grow to the toolbar's max-content — the same bug the view's
-   single definite track exists to prevent (see #view above). */
-@media (min-width: 761px) {
-  #view { grid-template-columns:0 minmax(0, 1fr) auto; }
-  #view:has(#dir-rail:not(:empty)) { grid-template-columns:var(--dir-rail) minmax(0, 1fr) auto; }
-  #view-body { display:contents; }
-  #toolbar { grid-row:1; grid-column:1 / 3; }
-  /* The directory rail is placed by no rule of its own (it is one column of
-     the shell, stated once, at every width): with every other item placed,
-     the first free cell in the grid is row 2, column 1, and that is its cell. */
-  #shell main#root { grid-row:2; }
-  #agent-rail { grid-row:1 / 4; }
-  #console-region { grid-row:3; grid-column:1 / 3; }
-  /* Nothing above the panel any more, so nothing to clear. Stated on the
-     rail so it outranks the panel's own top below. */
-  #agent-rail .rail-panel { top:0; }
-  /* The full console is out of flow, and an absolutely positioned grid item
-     is boxed by its grid area — row 3, which is 0px tall once the console
-     leaves it. Its area goes back to auto, the whole view, and it stops at
-     the rail's edge rather than running under a panel that now stands the
-     full height beside it. */
-  #console-region[data-size="full"] { grid-row:auto; grid-column:auto; }
-  #view { --agent-rail-space:calc(var(--agent-panel) + var(--agent-strip)); }
-  #view:has(#agent-rail.rail-unpinned), #view:has(#agent-rail.rail-collapsed) { --agent-rail-space:var(--agent-strip); }
-}
 #shell main#root:not(.surface) { overflow-y:auto; }
 
 /* The machine this surface is about went while it was open (core/deviceNotice.js
@@ -745,26 +656,10 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
     content:""; position:absolute; inset:-8px 0 -8px -16px; }
 }
 
-/* ---- agent rail (right edge of the view body) ----
-   The strip is always there and the panel expands to its left, so the rail is
-   laid out right-to-left: panel first in the DOM, strip pinned at the edge.
-
-   There is no seam to draw any more: the rail is a region of the page, the
-   band of --bg between it and the work is the divide, and neither the strip
-   nor the panel carries a line at its leading edge. (The two used to state one
-   divide between them — the panel's border-left when it stood, the strip's
-   when it was shut — and the pair collided wherever an overlay's trailing edge
-   landed on the strip.) --agent-strip is still the single number the strip,
-   the phone's panel and the full console all stop on. */
-/* position:relative — the rail is the frame its own popover is laid in (below):
-   the unpinned panel hangs off the strip's edge, and nothing else in the view
-   column is the right thing to measure that from. */
-#view { --agent-panel:min(420px, calc(100vw - 120px)); } /* read by the rail, its panel, and the full console's edge */
-#agent-rail {
-  display:flex; min-height:0; position:relative; background:transparent;
-  width:calc(var(--agent-panel) + var(--agent-strip));
-  transition:width 240ms cubic-bezier(.2,.8,.2,1); }
-#agent-rail.rail-unpinned, #agent-rail.rail-collapsed { width:var(--agent-strip); }
+/* ---- the agent conversation ----
+   One conversation, standing in the side panel's detail pane (core/shell.js
+   mounts it in #agent-rail, styles/layout.css places it). What follows dresses
+   what is inside it. */
 /* Animate the color inside the clock gradient and inherit it in each indicator. */
 @property --working-ink {
   syntax:"<color>";
@@ -876,16 +771,10 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    face dropped back, the eye-off mark saying why. */
 .rail-overview-row-unwatched .rail-overview-name, .rail-overview-row-unwatched .rail-overview-snippet { opacity:.6; }
 .rail-overview-empty { color:var(--dim); padding:0 8px; }
-/* position:relative — the strip rises above the card it anchors, so pressing
-   the bubble beside the open one reaches that agent. */
-/* The foot of the column is the connection icon's (spa/src/styles.css), so the
-   strip ends above it: a bubble scrolled to the bottom must not come to rest
-   underneath the one thing on the page that says whether the machine it
-   belongs to is even connected. */
-.rail-strip { flex:none; width:var(--agent-strip); display:flex; position:relative;
-  margin-left:auto;
-  flex-direction:column; align-items:center; gap:8px; padding:10px 0 44px;
-  border:0; overflow-y:auto; }
+/* The strip of bubbles is how the conversation is chosen from the keyboard
+   and by the overview; the side panel shows the list instead, so the strip
+   stands out of sight (styles/layout.css) and takes no room here. */
+.rail-strip { flex:none; display:flex; flex-direction:column; align-items:center; gap:8px; }
 /* A bubble is the agent: the face it wears, its unread count, and a pulse while
    it is working — the whole state of an agent, legible with the panel shut. */
 .rail-bubble { position:relative; flex:none; width:32px; height:32px; display:grid;
@@ -1008,56 +897,10 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    to the bottom edge: the thread runs under it rather than carrying it along,
    and a box grown by what is being typed takes its room from the thread above
    instead of pushing itself off the panel. */
-.rail-panel { width:var(--agent-panel); position:absolute; z-index:30;
-  top:var(--region-gap, 10px); bottom:0; right:var(--agent-strip);
-  display:flex; flex-direction:column; min-height:0;
-  background:var(--panel); border:0; border-radius:10px;
-  opacity:1; transform:none; transform-origin:center right;
-  transition:opacity 160ms cubic-bezier(.2,.8,.2,1),
-    transform 160ms cubic-bezier(.2,.8,.2,1),
-    border-radius 160ms cubic-bezier(.2,.8,.2,1),
-    box-shadow 160ms cubic-bezier(.2,.8,.2,1),
-    background-color 160ms cubic-bezier(.2,.8,.2,1); }
-.rail-panel[aria-hidden="true"], .rail-panel.rail-panel-opening {
-  opacity:0; transform:translateX(10px) scale(.985);
-  pointer-events:none; }
-.rail-panel.rail-panel-concealed { visibility:hidden; }
-/* ---- the conversation, unpinned --------------------------------------------
-   The pin in the panel's head (core/pinControl.js, the inbox's own control)
-   says which of two things the conversation is. Pinned it is the column above:
-   half the frame, beside the work, costing the work its width.
-
-   Unpinned it is a card ON the strip — laid over the work and pointing with a
-   notch at the bubble it was opened from. Outside input remains available, as
-   it does beside the unpinned inbox. The shape the away inbox wears
-   (body.inbox-collapsed #inbox-rail, above), turned round to face the strip. */
-#agent-rail.rail-popover .rail-strip { z-index:37; }
-#agent-rail.rail-popover .rail-panel { position:absolute; z-index:36;
-  top:calc(var(--toolbar-h) + var(--region-gap)); bottom:10px; right:var(--agent-strip); left:auto;
-  width:var(--agent-panel);
-  border:1px solid var(--line3, var(--line)); border-radius:10px;
-  background:var(--panel); box-shadow:0 18px 48px var(--shadow); }
-/* Card chrome changes with the panel's own 160ms movement. On the first
-   240ms leg the panel keeps the shape it started with while the work takes or
-   gives back the reserved column. */
-#agent-rail[data-panel-transition="popover"][data-panel-transition-phase="layout"] .rail-panel {
-  border:0; border-radius:10px 0 0 10px;
-  background:var(--panel); box-shadow:none; }
-#agent-rail[data-panel-transition="pinned"][data-panel-transition-phase="layout"] .rail-panel {
-  border:1px solid var(--line3, var(--line)); border-radius:10px;
-  background:var(--panel); box-shadow:0 18px 48px var(--shadow); }
-@media (prefers-reduced-motion: reduce) {
-  #agent-rail, .rail-panel { transition:none; }
-}
-/* The notch rides the bubble: core/agentRail.js measures whichever bubble is
-   open and writes --rail-anchor, the offset along the panel's edge that points
-   at it. Clamped, so a bubble at either end of a long strip still gets a notch
-   that is ON the card. */
-#agent-rail.rail-popover .rail-panel::before { content:""; position:absolute;
-  right:-6px; top:clamp(14px, var(--rail-anchor, 50%), calc(100% - 14px));
-  width:10px; height:10px; margin-top:-5px; transform:rotate(45deg);
-  border-top:1px solid var(--line3, var(--line)); border-right:1px solid var(--line3, var(--line));
-  background:var(--panel); }
+.rail-panel { position:relative; flex:1 1 auto; min-width:0; min-height:0;
+  display:flex; flex-direction:column;
+  background:var(--panel); border:0; border-radius:10px; }
+.rail-panel[aria-hidden="true"], .rail-panel.rail-panel-concealed { display:none; }
 
 .rail-head { position:absolute; z-index:5; top:0; right:0; left:0;
   height:var(--surface-head); min-height:var(--surface-head);
@@ -1069,15 +912,10 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
    aria-pressed, which is an answer for a screen reader and nothing at all for
    everyone else: dim at rest, accent when the reader is watching.
 
-   --accent, NOT --accent-fill. The fill is #51ffb4 in BOTH themes because it is
-   a background, worn with --accent-ink on top; as a colour on the light panel
-   it measures 1.29:1, fainter than the dim it replaces, so watching would have
-   turned the icon OFF in daylight. --accent is the foreground of the pair:
-   6.42:1 light, 14.41:1 dark.
-
-   17px because that is what the pin next to it wears. The pin's own on state is
-   --ink2 rather than accent, and deliberately so: the pin remembers a layout
-   choice, while this says the reader is being told about something. */
+   --accent, NOT --accent-fill. The fill is a background, worn with
+   --accent-ink on top; as a colour on a light panel it is fainter than the dim
+   it replaces, so watching would turn the icon OFF in daylight. --accent is
+   the foreground of the pair. */
 .rail-watch { flex:none; display:grid; place-items:center; }
 .rail-watch svg { display:block; width:17px; height:17px; }
 .rail-watch.watching { color:var(--accent); }
@@ -1455,72 +1293,6 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 }
 
 @media (max-width: 760px) {
-  /* How much of the view column's foot the console is taking. The strip stands
-     on it and the panel stands on the strip, so it is stated ONCE and both read
-     it: two rules working the console's height out separately are two rules
-     that drift apart the moment either size moves. `full` takes none of the
-     foot — it leaves the grid and overlays the column from the toolbar down,
-     stopping on the strip. */
-  #view { --console-space:0px; }
-  #view:has(#console-region[data-size]) { --console-space:var(--console-bar); }
-  #view:has(#console-region[data-size="half"]) { --console-space:var(--console-half); }
-  #view:has(#console-region[data-size="full"]) { --console-space:0px; }
-
-  /* A column of bubbles down the right edge costs a phone the width the work is
-     read in, and puts the one row that says what every agent is doing where a
-     thumb cannot reach it. The strip runs across the foot of the view column
-     instead, above whatever the console is showing, and scrolls sideways when
-     there are more agents than fit. Its rail box costs the work no width, while
-     the view body reserves its height so controls pinned to a surface's foot
-     stay above it. The strip's leading edge, which is the seam it alone draws,
-     is its top rather than its left. */
-  body:not(.gated) #view-body:has(> #agent-rail:not(:empty)) { padding-bottom:var(--agent-strip); }
-  #agent-rail, #agent-rail.rail-unpinned, #agent-rail.rail-collapsed { position:static; width:0; transition:none; }
-  .rail-strip { position:absolute; z-index:31;
-    left:0; right:0; bottom:var(--console-space);
-    width:auto; height:var(--agent-strip);
-    /* The connection icon stands at the strip's right-hand end here, so the
-       bubbles end before it rather than scrolling under it. */
-    flex-direction:row; align-items:center; gap:10px; padding:0 44px 0 10px;
-    border:0; background:var(--panel); border-radius:10px;
-    overflow-x:auto; overflow-y:hidden; }
-  /* The strip runs across the foot here, so the line under the project's agent
-     is a rule beside it rather than under it. */
-  .rail-sep { width:1px; height:16px; }
-
-  /* And the panel is laid over the work rather than beside it, over the VIEW
-     COLUMN (#view is the positioned ancestor), starting below the toolbar —
-     which project and branch this agent is working in is the one thing a phone
-     cannot afford to cover — and stopping on the strip. Absolute rather than
-     fixed so the banners above the shell push the panel down with the toolbar
-     instead of past it. Standing on the strip is what keeps the composer at its
-     foot, and the Done control in its head, clear of the bubbles. */
-  .rail-panel { position:absolute; left:0; right:0;
-    top:var(--toolbar-h); bottom:calc(var(--console-space) + var(--agent-strip));
-    z-index:30; width:auto; background:var(--panel); border-radius:10px;
-    box-shadow:0 8px 24px var(--shadow-soft); }
-  /* Only on phones is the conversation below the inbox. With no directory
-     column, both follow the safe area; an unpinned card also costs 6px of
-     outer inset and a 1px border before its header begins. */
-  .rail-head:has(.rail-harness-icon) { --rail-head-inset:var(--inbox-glyph-inset); padding-left:var(--rail-head-inset); }
-  #view:not(:has(#dir-rail:not(:empty))) .rail-head:has(.rail-harness-icon) {
-    --rail-head-inset:calc(var(--inbox-glyph-inset) + env(safe-area-inset-left, 0px)); }
-  #agent-rail.rail-popover .rail-head:has(.rail-harness-icon) { padding-left:calc(var(--rail-head-inset) - 6px - 1px); }
-  .rail-panel[aria-hidden="true"], .rail-panel.rail-panel-opening {
-    transform:translateY(10px) scale(.985); }
-  /* Unpinned, the same room read as a card: it sits ABOVE the strip and points
-     down at the bubble it was opened from, because that is where the strip is
-     now. Its height clears everything its bottom stands on AND the toolbar it
-     hangs from — a height that left the console's share out put the card's top
-     off the head of the column, and the Done control in that head with it. */
-  #agent-rail.rail-popover .rail-panel { left:6px; right:6px; width:auto;
-    top:auto; bottom:calc(var(--console-space) + var(--agent-strip) + 8px);
-    height:min(62vh, calc(100% - var(--toolbar-h) - var(--agent-strip) - var(--console-space) - 26px)); }
-  #agent-rail.rail-popover .rail-panel::before { top:auto; right:auto;
-    bottom:-6px; left:clamp(14px, var(--rail-anchor, 50%), calc(100% - 14px));
-    margin:0 0 0 -5px;
-    border-top:0; border-right:1px solid var(--line3, var(--line));
-    border-bottom:1px solid var(--line3, var(--line)); }
   .rail-surfaces-viewer { left:6px; right:6px; max-height:min(52vh, 420px); }
 }
 
@@ -1535,29 +1307,10 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
   margin-top:var(--region-gap, 10px); border-radius:10px;
   height:var(--console-bar); transition:height .16s ease; }
 #console-region[data-size="half"] { height:var(--console-half); }
-/* The overlay clears two things it must never cover: the toolbar, which says
-   where you are standing, and the bubble strip, which says
-   what every agent on this work item is doing. */
-#console-region[data-size="full"] { position:absolute; left:0; right:var(--agent-strip);
+/* The overlay never covers the toolbar, which says where you are standing. */
+#console-region[data-size="full"] { position:absolute; left:0; right:0;
   top:var(--toolbar-h); bottom:0; height:auto; margin:0; z-index:34;
   box-shadow:0 -8px 24px var(--shadow-soft); }
-/* Beside a rail that stands the full height of the column, the overlay stops
-   at the rail's edge with the region's band of page between, rather than
-   running under the panel. Stated after the rule above on purpose: same
-   specificity, so only source order lets this edge win. */
-@media (min-width: 761px) {
-  #console-region[data-size="full"] { right:calc(var(--agent-rail-space) + var(--region-gap)); }
-}
-/* A phone runs the strip across the column's foot instead of down its edge, so
-   the overlay stops on the strip's top rather than on its left. Same selector,
-   so the media query buys no specificity: it holds because it is written after
-   the rule it changes, beside it, where the two can be read as one answer to
-   where this overlay stops. The console still stands ABOVE the strip, as an
-   overlay over the work must — what keeps the strip tappable is that the
-   overlay ends where the strip begins. */
-@media (max-width: 760px) {
-  #console-region[data-size="full"] { right:0; bottom:var(--agent-strip); }
-}
 @media (prefers-reduced-motion: reduce) { #console-region { transition:none; } }
 
 .console { display:grid; grid-template-rows:var(--console-bar) minmax(0, 1fr);
@@ -1604,33 +1357,18 @@ body:not(.inbox-collapsed):not(.gated) #inbox-open { display:none; }
 
 /* A region no view has filled yet must not pay a row of the grid. Last, so it
    beats the display each region states above. */
-#toolbar:empty, #console-region:empty:not([data-size]), #agent-rail:empty { display:none; }
+#toolbar:empty, #console-region:empty:not([data-size]) { display:none; }
 
 /* ---- the gate owns the whole frame ---- */
 body.gated #global-controls,
-body.gated #inbox-open,
-body.gated #inbox-scrim,
+body.gated #side-panel,
 body.gated #toolbar,
-body.gated #agent-rail,
+body.gated #status-tools,
 body.gated #console-region { display:none !important; }
-body.gated { --inbox-space:0px; }
-body.gated #inbox-rail { display:none; }
-
-/* ---- narrow viewports: the inbox overlays, as the project rail used to ---- */
-@media (max-width: 900px) {
-  body { --inbox-space:0px; }
-  #inbox-rail { position:absolute; left:0; top:var(--global-head);
-    bottom:0; height:auto; margin:0; z-index:40;
-    box-shadow:8px 0 24px var(--shadow-soft); width:min(86vw, 300px); }
-  #inbox-collapse { display:none; }
-  /* Here the rail is a layer over the work rather than a column beside it, so
-     the header toggle is still the way in and out of it. */
-  body:not(.inbox-collapsed):not(.gated) #inbox-open { display:grid; }
-  body:not(.inbox-collapsed):not(.gated) #inbox-scrim {
-    display:block; position:fixed; inset:0; z-index:35; background:var(--scrim); }
-  body.inbox-collapsed.inbox-popover-open:not(.gated) #inbox-scrim {
-    display:block; position:fixed; inset:0; z-index:35; background:var(--scrim); }
-}
+/* One track, not the panel's track at zero: a change in the number of tracks
+   cannot be animated, so the page does not slide over as the gate lifts. */
+body.gated #shell { grid-template-columns:minmax(0, 1fr); }
+body.gated #view { grid-column:1; }
 
 /* ---- shell view stubs (filled in by the views that land on top of them) ---- */
 .shell-stub { display:grid; place-content:center; gap:6px; text-align:center;

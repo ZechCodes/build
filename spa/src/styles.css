@@ -1,5 +1,5 @@
-/* One CSS entry: this file pulls in the shell (three-panel layout, inbox rail,
-   toolbar, agent rail, console) and the work surfaces (Changes, task view).
+/* One CSS entry: this file pulls in the shell (side panel and page, inbox rail,
+   toolbar, conversation, console) and the work surfaces (Changes, task view).
    Modules that own those regions also import their sheet directly, which keeps
    the cascade order (shell/surfaces after the base) whichever path loads first. */
 @import "./styles/shell.css";
@@ -10,6 +10,8 @@
 @import "./styles/markdown.css";
 @import "./styles/interactions.css";
 @import "./styles/window-controls.css";
+/* Last of the shell's sheets: the layout places what the others dress. */
+@import "./styles/layout.css";
 
 /* ---- the connection icon ----------------------------------------------------
    How many machines are connected, and what is being done about one that is
@@ -24,10 +26,7 @@
    ring rotates; the count, build badge and menu stay still. Every state change
    is a transition rather than a redraw, because the markup is written once and
    only its classes change (spa/src/connectionStatus.js). */
-#connection-status {
-  position:absolute; z-index:38; right:0; bottom:8px;
-  width:var(--agent-strip); height:30px; display:grid; place-items:center;
-}
+#connection-status { flex:none; width:30px; height:30px; display:grid; place-items:center; }
 /* The ring is the press: it answers "which machines, and how are they" in a
    menu, so it is a button and not a picture. The button carries the whole of
    the ring's look; the box around it only says where it stands. */
@@ -127,13 +126,6 @@
 /* The row says the same thing the ring does, in the same colours. */
 .connection-menu .mi[data-status="connected"] .md { color:var(--green); }
 .connection-menu .mi[data-status="attempting"] .md, .connection-menu .mi[data-status="waiting"] .md { color:var(--amber); }
-@media (max-width: 760px) {
-  /* The strip runs across the foot here, so the icon stands at its right-hand
-     end rather than under it — and the strip reserves that end for it. */
-  #connection-status {
-    right:8px; bottom:calc(var(--console-space, 0px) + 8px); width:30px;
-  }
-}
 .sr-only {
   position:absolute!important; width:1px!important; height:1px!important; padding:0!important;
   margin:-1px!important; overflow:hidden!important; clip:rect(0,0,0,0)!important;

@@ -1,0 +1,177 @@
+/* ---- the side panel's layouts ------------------------------------------------
+   Where the inbox and the one conversation sit (core/layoutController.js says
+   which; this sheet shows it). The body carries the answer:
+
+     data-layout="workspace"  the panel floats over the page, opened from the
+                              toolbar, one face at a time
+     data-layout="one"        the panel is docked, one face at a time
+     data-layout="two"        the panel is docked, the list beside the
+                              conversation
+
+   and data-panel-face says which face a single panel is showing. A face that
+   is not showing stays mounted: it is moved aside and ends hidden, never
+   removed, so its draft, its selection and its scroll are where they were.
+
+   Every move is a transition from wherever the pane is to wherever the body
+   now says it belongs, so a reversal half way is one more change of the same
+   attributes. Nothing waits on a transition's end: the delayed `visibility` is
+   the only thing that happens there, and it shares the slide's duration, so
+   with no motion it happens at once. */
+
+#shell {
+  --panel-motion:var(--motion-panel, 190ms);
+  --panel-ease:var(--motion-ease, cubic-bezier(.2,0,0,1));
+  --list-space:clamp(272px, 21vw, 370px);
+  --detail-space:clamp(360px, 30vw, 530px);
+  --float-space:min(472px, calc(100vw - 24px - env(safe-area-inset-left, 0px)));
+  transition:grid-template-columns var(--panel-motion) var(--panel-ease);
+}
+/* Each docked panel is a share of the window, so the page beside it keeps room
+   for a split's full rail and a legible preview in the narrowest window the
+   layout docks in (test/paneLayout.test.js works the sum). */
+body[data-layout="one"] #shell { --side-space:clamp(300px, 34vw, 472px); }
+body[data-layout="two"] #shell {
+  --side-space:calc(var(--list-space) + var(--region-gap) + var(--detail-space)); }
+body[data-layout="workspace"] #shell { --side-space:0px; column-gap:0; }
+
+#side-panel { grid-column:1; grid-row:1; position:relative; min-width:0; min-height:0; }
+#view { grid-row:1; }
+
+/* ---- a face of the panel ---- */
+#inbox-rail, #conversation-host {
+  transition:transform var(--panel-motion) var(--panel-ease),
+    opacity var(--panel-motion) var(--panel-ease),
+    visibility 0s linear 0s;
+}
+/* The list is a column of its own parts, whatever fills it: the scroller takes
+   what the head and the foot leave. */
+#inbox-list { flex:1 1 auto; min-height:0; }
+
+/* The head's title takes the room its tools leave. `:where`, so the Inbox's
+   own sheet restyles it without a contest. */
+:where(.inbox-head) :where(.inbox-title) { display:flex; align-items:center; gap:8px; min-width:0;
+  margin-right:auto; color:var(--ink); font-size:14px; font-weight:600; }
+:where(.inbox-head) :where(.inbox-tool) { flex:none; display:grid; place-items:center;
+  width:28px; height:28px; padding:0; }
+:where(.inbox-tool) svg { display:block; width:16px; height:16px; }
+
+/* One face at a time, docked or floating: both fill the panel, and the one
+   that is not showing stands just off it. The conversation comes in from the
+   right; the list gives way a short step to the left and fades. */
+body:not([data-layout="two"]) #side-panel { overflow:hidden; overflow:clip; border-radius:10px; }
+body:not([data-layout="two"]) :is(#inbox-rail, #conversation-host) { position:absolute; inset:0; }
+body:not([data-layout="two"])[data-panel-face="detail"] #inbox-rail {
+  transform:translateX(-28px); opacity:0; visibility:hidden; pointer-events:none;
+  transition-delay:0s, 0s, var(--panel-motion); }
+body:not([data-layout="two"])[data-panel-face="list"] #conversation-host {
+  transform:translateX(100%); visibility:hidden; pointer-events:none;
+  transition-delay:0s, 0s, var(--panel-motion); }
+
+/* Side by side: the list keeps its width and the conversation takes the rest. */
+body[data-layout="two"] #side-panel { display:grid; gap:var(--region-gap);
+  grid-template-columns:var(--list-space) minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); }
+
+/* Floating: a card hung under the toolbar's opener, over the page. Shut, it is
+   out of sight and takes no press; the page beneath it never moves. */
+body[data-layout="workspace"] #side-panel { position:absolute; z-index:46;
+  top:var(--global-head); left:var(--inbox-popover-left);
+  width:var(--float-space);
+  height:min(780px, calc(100dvh - var(--global-head) - 12px - env(safe-area-inset-bottom, 0px)));
+  border:1px solid var(--line3, var(--line)); border-radius:10px;
+  background:var(--inbox, var(--panel));
+  box-shadow:0 18px 48px var(--shadow);
+  opacity:0; visibility:hidden; pointer-events:none;
+  transform:translateY(-6px) scale(.985); transform-origin:top left;
+  transition:opacity var(--panel-motion) var(--panel-ease),
+    transform var(--panel-motion) var(--panel-ease),
+    visibility 0s linear var(--panel-motion); }
+body[data-layout="workspace"].panel-open #side-panel { opacity:1; visibility:visible;
+  transform:none; pointer-events:auto; transition-delay:0s; }
+
+/* ---- the conversation ----
+   One of three things stands here: an agent's chat, a task's discussion, or
+   the word that nothing is chosen. All three keep their box (a hidden one is
+   only not painted), so a conversation left for another comes back as it was. */
+#conversation-host { display:grid; grid-template:minmax(0, 1fr) / minmax(0, 1fr);
+  min-width:0; min-height:0; overflow:hidden; border-radius:10px;
+  background:var(--chat, var(--panel)); }
+#conversation-host > * { grid-area:1 / 1; min-width:0; min-height:0; }
+#conversation-host:not([data-conversation="agent"]) > #agent-rail,
+#conversation-host:not([data-conversation="task"]) > #task-chat,
+#conversation-host:not([data-conversation="none"]) > .conversation-none { visibility:hidden; pointer-events:none; }
+.conversation-none { display:grid; place-content:center; margin:0; padding:24px;
+  color:var(--dim); font-size:13px; text-align:center; }
+
+/* The agent's chat fills the host. Its strip of bubbles has nothing to say
+   here: the list beside it, or behind Back, is how a conversation is chosen. */
+#conversation-host > #agent-rail { display:flex; }
+#conversation-host .rail-strip { display:none; }
+#conversation-host .rail-panel { background:var(--chat, var(--panel)); }
+#task-chat { display:flex; flex-direction:column; }
+
+/* A head the host dressed itself (core/hostedChatHead.js): Back only where the
+   list and the conversation share one panel. `[hidden]` is restated because
+   the display would beat it. */
+.chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
+  margin-left:-6px; padding:0 8px 0 4px; border:0; border-radius:8px; background:none;
+  color:var(--accent); font:inherit; font-size:13px; font-weight:550; cursor:pointer; }
+.chat-back svg { display:block; width:16px; height:16px; }
+.chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+#conversation-host[data-header="compact"] .chat-back { display:none; }
+.chat-open-project { flex:none; display:grid; place-items:center; }
+.chat-open-project svg { display:block; width:16px; height:16px; }
+.chat-open-project[hidden], #agents-open[hidden] { display:none; }
+
+/* ---- the layout menu (core/layoutMenu.js) ----
+   Laid over everything it can be opened from, the floating panel included, at
+   the point the script gives it. */
+.layout-menu-button { flex:none; display:grid; place-items:center; width:28px; height:28px; padding:0; }
+.layout-menu-button svg { display:block; width:17px; height:17px; }
+.layout-menu-button[aria-expanded="true"] { color:var(--accent); }
+.splitmenu.layout-menu { position:fixed; z-index:60; right:auto; bottom:auto;
+  min-width:264px; padding:4px; background:var(--raised, var(--panel)); }
+.layout-menu .layout-option { flex-direction:row; align-items:center; gap:10px;
+  padding:8px 9px; border-radius:6px; }
+.layout-menu .layout-option:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.layout-option-icon { flex:none; display:grid; place-items:center; color:var(--ink2); }
+.layout-option-icon svg { display:block; width:20px; height:20px; }
+.layout-option-text { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:1px; }
+.layout-option-check { flex:none; display:grid; place-items:center; color:var(--accent); visibility:hidden; }
+.layout-option-check svg { display:block; width:15px; height:15px; }
+.layout-option.on .layout-option-icon { color:var(--accent); }
+.layout-option.on .layout-option-check { visibility:visible; }
+
+/* ---- the foot of the view column ----
+   The way to this page's agents and the connection icon ride the console's
+   bar at its right-hand end, wherever the bar stands, and the bar's own
+   controls stop short of them. */
+#view { --status-room:46px; }
+#view:has(#agents-open:not([hidden])) { --status-room:128px; }
+#status-tools { position:absolute; z-index:38; right:8px; bottom:0;
+  height:var(--console-bar); display:flex; align-items:center; gap:4px; }
+#view:has(#console-region[data-size="half"]) #status-tools {
+  bottom:calc(var(--console-half) - var(--console-bar)); }
+#view:has(#console-region[data-size="full"]) #status-tools { top:var(--toolbar-h); bottom:auto; }
+#view .console-head { padding-right:calc(var(--status-room) + 8px); }
+.status-agents { flex:none; display:inline-flex; align-items:center; gap:6px; height:26px;
+  padding:0 8px; border:0; border-radius:7px; background:none; color:var(--dim);
+  font:inherit; font-size:12px; cursor:pointer; }
+.status-agents:hover { color:var(--ink2); background:var(--hover, var(--line2)); }
+.status-agents:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.status-agents svg { display:block; width:15px; height:15px; }
+@media (max-width:600px) {
+  #view:has(#agents-open:not([hidden])) { --status-room:84px; }
+  .status-agents span { display:none; }
+}
+
+/* ---- no motion ----
+   First paint and a restored preference arrive where they belong
+   (`.layout-still`), and a reader who asked for no motion gets none. `none`
+   rather than a zero duration: the page's reduced-motion rule gives every
+   transition a hundredth of a millisecond, which is still a transition, and
+   the outgoing face would stay painted for a frame behind it. */
+body.layout-still :is(#shell, #side-panel, #inbox-rail, #conversation-host, .toolbar) {
+  transition:none !important; }
+@media (prefers-reduced-motion: reduce) {
+  #shell, #side-panel, #inbox-rail, #conversation-host { transition:none !important; }
+}

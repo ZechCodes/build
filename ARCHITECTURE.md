@@ -1212,7 +1212,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.55.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.56.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.56.0 adds `inbox.messageFacts` for optional sent-message timestamps,
+  chat completion and task comment timestamps (#1611).
   3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
   verified calls reach agents (#1520); the opening lists all 182 operations.
   Clients still gate on `webhooks.v1` and keep the four operations optional,
@@ -7535,7 +7537,27 @@ Publishing a new Open revision restores user review attention. Ordinary task ass
 existing behavior. The cached SPA mirror in `trackerAttentionModel.js` applies the same marked-notice
 and assignment rules, including compact summary `unread_service_mentions`.
 
-Inbox rows, including Recent and the project Workspaces tab, use
+The Inbox face of the rail (#1610) shows one row per watched agent chat
+or watched task. `inboxConversations.js` reads individual agents from cached
+project and workspace rosters. `watchedTaskFollower.js` supplies watched
+summaries, including completed tasks. In each group the latest sent message
+(`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
+without message evidence sort last. A status transition can change the group
+but does not change the sort key. No row fetches history to fill in dates.
+
+`inboxGroups.js` gives unread messages precedence over status and age.
+Otherwise a completion within 72 hours qualifies for Done, using `done_at`
+for tasks and `ended_at` for completed chat turns. Read completions outside
+that window or without a date drop out. Remaining rows use Working or Idle.
+The selected row stays in its expanded group if it would move into a folded
+group or age out. Navigation starts a five-second grace period. Returning
+keeps it in place, and new unread activity always takes precedence.
+`conversationInbox.js` owns these holds, open groups and project/type filters
+for one mounted rail. The clock wakes on the next deadline. The badge counts
+all unread messages before filtering and the filter banner counts hidden ones.
+Projects retains its separate activity ordering and per-project Recent folds.
+
+Projects rows, including Recent and the project Workspaces tab, use
 `spa/src/core/inboxStatusDot.js` for one right-edge status dot. Unread activity
 is green; running activity without unread is grey. Only running agents pulse,
 and reduced-motion preferences disable the animation. Watched tasks read their
@@ -7579,7 +7601,7 @@ clock and comes back on the cache update that makes it qualify, with the other
 rows' nodes and focus kept. A project whose only row was its quiet agent draws
 a bare head: the same height as a folded block, its chevron disabled. If the
 agent's conversation is open when it goes quiet, its row leaves and the block
-keeps its active fill. The ungrouped Inbox face still lists every project agent.
+keeps its active fill. The Inbox face separately lists watched project agents.
 Every project head carries a Chat button (a Lucide message circle, accessible name and
 tooltip "Chat") in its own column before the device tag, Hide, and New
 workspace. These actions keep their space and appear on head hover or focus
@@ -7591,14 +7613,9 @@ working state. The Projects face's side insets are its own variables on
 `.inbox-project` (`shell.css`): the head chevron starts 1px past the band
 bleed, leaving the left gutter for the folded head's dot (#646), and the
 right-most head and row controls end 12px from the band edge with an 8px status
-slot. The ungrouped Inbox face keeps the root insets. The block name and chevron only fold the
+slot. The block name and chevron only fold the
 whole block independently of its saved Recent state. Projects never enter a
-top-level Recent. The ungrouped Inbox face keeps its own Recent disclosure.
-Every Inbox workspace, project-agent and task entry, including Recent, has a
-separate project line above its existing content. Captures with a known project
-also gain that line. Inbox Recent keeps its 13px indent and compact workspace
-and project-agent line. Projects omits the project line because the block
-names the project.
+top-level Recent. Each project block names the project for all its rows.
 Project-agent names use their cached topic when present, otherwise the existing
 project label. Project-agent activity uses its own cached conversation’s
 `entryFactsText` pending/stat facts, with Getting started when empty, then the
@@ -7620,7 +7637,7 @@ user RPCs and cache writes do not acquire these background read slots.
 An inbox task opens in its assigned available agent's workspace Tasks tab with
 that agent's conversation, falling back to the project task page when no cached
 live workspace is known.
-Every watched open task outside Done stays visible, even after its attention is read. Rows
+On Projects every watched open task outside Done stays visible after reading. Rows
 interleave with captures, workspaces and project-agent rows in one list ordered
 by oldest current activity-streak start (#628). A gap of eight hours or longer
 ends a streak. Conversation summaries come from the bridge's message index;
@@ -7643,7 +7660,7 @@ flushed on teardown and restored when the row or field remounts, including
 after moving into Recent. A local cutoff clock repaints
 when the next cached row reaches 24 hours and on page return, without polling
 the bridge, and is disposed with the inbox.
-Quiet tasks keep their title and reason on separate lines. Every task row has an
+Quiet tasks keep their title and reason on separate lines. Every Projects task row has an
 eye that uses the existing optimistic `tasks.unwatch` path, removing the row
 immediately and restoring its watch if the write fails. The eye stays visible
 on touch screens. Needs you reasons and unread counting retain their own rules.

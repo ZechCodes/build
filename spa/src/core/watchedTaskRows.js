@@ -1,5 +1,5 @@
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
-// Every watched open task stays in Inbox until Done, closed, or unwatched.
+// Projects omits finished work. Inbox also needs it for Unread and Done.
 // Attention reasons explain the rows that need the user; every row keeps the
 // same anchor order and Recent rule as workspaces, regardless of attention.
 //
@@ -90,6 +90,16 @@ const summaryFor = (task, reviewFacts) => taskReviewSummaryFor(task, reviewFacts
 const ACTIVITY_WORDS = Object.freeze({ working: "Working", assigned: "Assigned", blocked: "Blocked" });
 const taskActivityWord = (task, group) => task.stalled ? "Stalled" : taskHasReadiness(task) ? ACTIVITY_WORDS[group] : "";
 
+// A change of status or assignment is never a message. Older summaries
+// may have only the already-cached comments to supply a date.
+function lastCommentMs(task, detail) {
+  const listed = ms(task.last_comment_at);
+  const latest = detail?.timeline?.findLast(item => item.type === "comment");
+  const cached = ms(latest?.created_at ?? latest?.at);
+  if (listed === null || cached === null) return listed ?? cached;
+  return Math.max(listed, cached);
+}
+
 function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent) {
   const working = taskAgentIsRunning(task, runningAgentIds, projectAgentId);
   const group = taskIsHeld(task) ? taskActivityGroup(task, working) : "backlog";
@@ -125,6 +135,9 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     unreadCount,
     // Watch confirmation follows record updates, independently of row order.
     updatedMs: ms(task.updated_at),
+    lastMessageMs: lastCommentMs(task, detail),
+    done: isFinished(task),
+    doneAtMs: ms(task.done_at ?? task.closed_at),
     route: inboxTaskRoute(project, task, detail, workspaces),
     ...taskTimes(task, detail),
   };
@@ -133,7 +146,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
 const SOURCE_DEFAULTS = { tasks: [], details: new Map(), askedOnly: false, runningAgentIds: new Set(),
   projectAgentId: null, unreadOf: taskUnreadCount, reviewSupport: {}, reviewFacts: new Map() };
 
-function entriesFromSource(source) {
+function entriesFromSource(source, includeFinished) {
   const { project, tasks, details, askedOnly, runningAgentIds, projectAgentId, workspaces,
     unreadOf, reviewSupport, reviewFacts } = { ...SOURCE_DEFAULTS, ...source };
   const entries = [];
@@ -141,7 +154,7 @@ function entriesFromSource(source) {
     if (task.watched !== true) continue;
     const detail = details.get(task.id) || null;
     const reasons = watchedTaskReasons(task, detail, askedOnly, reviewSupport);
-    if (isFinished(task) && reasons.length === 0) continue;
+    if (!includeFinished && isFinished(task) && reasons.length === 0) continue;
     entries.push(toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf,
       reviewSupport, reviewFacts, askParentOf(task, detail, tasks)));
   }
@@ -158,6 +171,7 @@ function entriesFromSource(source) {
  * `projectAgentId` the cached project owner's holder for legacy assignments.
  * `workspaces` is the device's cached workspace list, used only for inbox destinations.
  */
-export function watchedTaskEntries(sources = []) {
-  return sources.flatMap(entriesFromSource).sort(byAnchor);
+export function watchedTaskEntries(sources = [], { includeFinished = false } = {}) {
+  const rows = sources.flatMap(source => entriesFromSource(source, includeFinished));
+  return includeFinished ? rows : rows.sort(byAnchor);
 }

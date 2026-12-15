@@ -112,7 +112,7 @@ const { dispatchChangeEvent } = await import("../src/core/changeEvents.js");
 const { configureHttpManifest } = await import("../src/core/httpConnections.js");
 const { openHttpDeviceConnection } = await vi.importActual("../src/core/httpDeviceConnection.js");
 const { allDevicesOfflineText, deviceUnreachableText, devicesBlockedText } = await import("../src/core/text.js");
-const { mountInboxList } = await import("../src/core/inboxView.js");
+const { mountInboxList, setInboxView } = await import("../src/core/inboxView.js");
 const { initCompose, openCompose } = await import("../src/core/composeView.js");
 const { holdAppWhileNoDeviceAnswers } = await import("../src/views/gate.js");
 const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
@@ -983,6 +983,7 @@ describe("per-device connections", () => {
 
   it("keeps painting a lost device's rows with its cached presence", async () => {
     await connectEveryDevice();
+    setInboxView("projects");
     mountInboxList();
     await paintFeed();
     const rowOn = (deviceId) =>
@@ -998,6 +999,7 @@ describe("per-device connections", () => {
 
   it("keeps the same cached online row through a successful retry", async () => {
     await connectEveryDevice();
+    setInboxView("projects");
     mountInboxList();
     await paintFeed();
     const rowOn = (deviceId) =>

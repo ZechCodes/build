@@ -1,20 +1,7 @@
 import { visibleProjectRows } from "./archivedProjectModel.js";
-// The inbox rail's entries: the feed, the paint, the four things a row can do —
-// open, Done, mute, and say why it failed — and the one disclosure at the end
-// of the list, Recent.
-//
-// The rail has two faces. The inbox is the one list across every project; the
-// projects face is that same list grouped by project, with a Recent fold per
-// block, including blocks holding only quiet rows. Project heads stay in
-// activity order and open the project's own page, with Hide and New
-// workspace controls. The rows are the same rows either way, and so is
-// everything a row can do.
-//
-// WHICH rows appear and what they say is core/inbox.js and core/inboxProjects.js;
-// this module is the wiring. Read state is the bridge's now (`entity.seen`), so
-// opening an entry tells the daemon, and nothing about what has been read is
-// kept on the device.
-
+// The Inbox lists individual watched conversations. Projects keeps workspace
+// controls, captures, and its own per-project activity and Recent ordering.
+import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
 import { projectEnvironmentIdentity } from "./environmentIdentity.js";
 import { $, el } from "../dom.js";
@@ -31,13 +18,11 @@ import {
   dismissParamsOf,
   entryKeyOf,
   inboxEntries,
-  inboxEmptyHtml,
   inboxRowHtml,
   mergePendingRows,
   recentIsOpen,
   recentToggleHtml,
   workspaceEntryKey,
-  workspaceIsRecent,
   TRACKER_TASK,
 } from "./inbox.js";
 import { navigationUnreadEntries } from "./navigationUnread.js";
@@ -65,7 +50,6 @@ import {
   blockIsFolded,
   projectBlockHtml,
   projectHeadHtml,
-  projectsUnreadCount,
   rowDeviceNames,
   workspaceProjectBlocks,
 } from "./inboxProjects.js";
@@ -75,13 +59,14 @@ import { openNewRepo } from "../sheets/newRepo.js";
 import { branchOptions, mergeCaptureRows } from "./compose.js";
 import { pendingCaptureRows, subscribePendingCaptures } from "./composeView.js";
 import "../styles/shell.css";
-import { publishInboxAttentionCount } from "./inboxAttention.js";
+import { shellSelection } from "./shell.js";
 import { messageOf } from "./text.js";
 import { followWatchedTasks } from "./watchedTaskFollower.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { beginTaskWatchMutation, settleTaskWatchMutation } from "./taskWatchAuthority.js";
 import { createInboxClock } from "./inboxClock.js";
 
+let conversations = null;
 let items = [];
 let runs = [];
 // The board's rows for lifecycle verbs in flight (board.list's `pending`): a
@@ -130,7 +115,7 @@ const writeFolds = () => foldRecord?.write({ entries: [...folds] });
 let blocksPainted = new Map();
 const errors = new Map(); // row key → the message its row is showing
 const workspacesBeingFinished = new Set();
-// The watched unfinished tasks, followed through the cache
+// The watched tasks, followed through the cache
 // while the rail is mounted.
 let watchedTasks = null;
 const renderedInboxRow = (entry, ui) => entry.kind === TRACKER_TASK && watchedTasks
@@ -144,7 +129,7 @@ let environmentWatcher = null;
 // that over the row's optimistic move, so the row stays away until the cached
 // list has moved past the unwatch — a watch made after it brings it back.
 const unwatched = new Map();
-const watchedTaskRows = () => (watchedTasks?.entries() || []).filter((entry) => !heldAway(entry));
+const watchedTaskRows = options => (watchedTasks?.entries(options) || []).filter((entry) => !heldAway(entry));
 
 function heldAway(entry) {
   if (!unwatched.has(entry.key)) return false;
@@ -189,14 +174,7 @@ function onCaptureBlur(event) {
   });
 }
 
-/** The top badge (#183): every project's numeric unread total, over the rows
- *  either face paints, independent of the heads' status dots. */
-function publishAttentionCount(rows = railRows()) {
-  publishInboxAttentionCount(projectsUnreadCount(rows, projects));
-}
-
-/** The workspace rows and each project's own agent row (#103), together in
- * the inbox's anchor order on both faces. */
+/** Workspace and project rows on the Projects face. */
 function workRows(rows) {
   const taskUnread = watchedTasks?.taskUnread() || NO_TASK_UNREAD;
   const entries = navigationUnreadEntries({ projects, workspaces, items: rows, runs, taskUnread });
@@ -247,8 +225,7 @@ export function setInboxView(next) {
   draw();
 }
 
-/** Every row the rail paints, in one anchor order regardless of its kind or
- *  attention. The projects face groups these same rows by project. */
+/** Projects groups these rows by project after sorting by activity streak. */
 function railRows() {
   const rows = projectOptimistic(INBOX_SCOPE, mergedItems(), { keyOf: entryKeyOf });
   return visibleProjectRows([...captureEntries(rows, projects), ...watchedTaskRows(), ...workRows(rows)], projects).sort(byAnchor);
@@ -257,11 +234,29 @@ function railRows() {
 function draw() {
   paintCreationLabel();
   watchedTasks?.follow(projects);
-  const painted = railRows();
-  clock?.update(painted);
-  publishAttentionCount(painted);
   const list = $("#inbox-list");
-  if (!list) return;
+  if (!list || !conversations) return;
+  if (list.dataset.view !== view) {
+    rememberCaptureDrafts(list);
+    list.dataset.view = view;
+    list.replaceChildren();
+    list.onclick = null;
+    list.oninput = null;
+    list.onkeydown = null;
+    list.removeEventListener("focusout", onCaptureBlur);
+    entries = [];
+  }
+  const now = Date.now();
+  const deadline = conversations.update({
+    list, visible: view === "inbox", route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now,
+    feed: { projects, workspaces, items, runs, tasks: watchedTaskRows({ includeFinished: true }) },
+  });
+  const painted = view === "projects" ? railRows() : [];
+  clock?.update(painted, now, deadline);
+  if (view === "projects") paintProjectList(list, painted);
+}
+
+function paintProjectList(list, painted) {
   rememberCaptureDrafts(list);
   const restoreFocus = preserveRowFocus(list);
   const shown = withDeviceNames(painted);
@@ -270,16 +265,9 @@ function draw() {
   list.oninput = onCaptureInput;
   list.addEventListener("focusout", onCaptureBlur);
   list.onkeydown = onListKeydown;
-  // A different face is a different list: the one is emptied for the other,
-  // and every paint after that reconciles in place.
-  if (list.dataset.view !== view) {
-    list.dataset.view = view;
-    list.replaceChildren();
-  }
   const scroll = list.scrollTop;
   const heldActiveKey = focusedActiveCapture(list);
-  if (view === "projects") drawProjects(list, shown, heldActiveKey, offlineDeviceIds);
-  else drawWorkspaceList(list, shown, heldActiveKey);
+  drawProjects(list, shown, heldActiveKey, offlineDeviceIds);
   list.scrollTop = scroll;
   paintErrors(list);
   paintOfflineRows(list, entryOf, offlineDeviceIds);
@@ -298,20 +286,6 @@ function withDeviceNames(rows) {
   return rows.map((row) => ({ ...row, deviceName: names.get(row.projectKey) || null,
     environmentIdentity: projectEnvironmentIdentity(named.get(row.projectKey), projects, { ...environmentNavigation, devices: App.devices }),
   }));
-}
-
-/** The inbox face's flat list of every row kind. */
-function drawWorkspaceList(list, shown, heldActiveKey) {
-  entries = shown;
-  const ui = rowUi(true);
-  paintEmpty(list, entries.length === 0, inboxEmptyHtml, ".inbox-clear");
-  list.querySelector(":scope > .inbox-unsorted")?.remove();
-  list.querySelector(":scope > .inbox-projects")?.remove();
-  const nowMs = Date.now();
-  const active = shown.filter((entry) => !workspaceIsRecent(entry, nowMs, heldActiveKey));
-  const recent = shown.filter((entry) => workspaceIsRecent(entry, nowMs, heldActiveKey));
-  patchList(list, active, { keyOf, render: (entry) => renderedInboxRow(entry, ui) });
-  paintRecent(list, recent, ui, "inbox");
 }
 
 /** What every row is painted with. `showProject` is whether a row names its
@@ -407,16 +381,6 @@ function paintBlocks(host, blocks, ui) {
     paintRecent(element, block.recent, ui, block.projectKey);
     anchor = element;
   }
-}
-
-/** The line a container shows in place of rows when it is holding nothing. It
- *  is chrome, not a row, and it goes the moment there is a row — a row is
- *  placed after the last row, so nothing else may be sitting down there. */
-function paintEmpty(container, empty, html, selector) {
-  const standing = container.querySelector(selector);
-  if (empty === Boolean(standing)) return;
-  if (standing) standing.remove();
-  else container.appendChild(el(html()));
 }
 
 /** Recent: the disclosure at the end of a list, and behind it the rows that
@@ -681,6 +645,8 @@ function offersNewWorkspace() {
 }
 
 function paintCreationLabel() {
+  const button = $("#inbox-new-project");
+  if (button) button.hidden = view === "inbox";
   const label = $("#inbox-new-project span");
   const text = offersNewWorkspace() ? "New workspace" : "New project";
   if (label && label.textContent !== text) label.textContent = text;
@@ -981,6 +947,8 @@ export function unmountInboxList() {
   environmentWatcher?.dispose();
   environmentWatcher = null;
   environmentNavigation = {};
+  conversations?.dispose();
+  conversations = null;
   clock?.dispose();
   clock = null;
   document.removeEventListener("pointerdown", onOutsideMenu);
@@ -988,6 +956,21 @@ export function unmountInboxList() {
   recentRecord = null;
   menuRecord = null;
   disposeCaptureRows();
+}
+
+// Keep the task editor and its styles out of the shell until creation is requested.
+async function openCreateEditor(kind, projectKey, anchor) {
+  const owner = conversations;
+  try {
+    const { openInboxCreate } = await import("./inboxCreate.js");
+    if (owner !== conversations || view !== "inbox" || !anchor.isConnected) return;
+    openInboxCreate(kind, {
+      projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
+      getProjects: () => projects, deviceId: App.deviceFilter,
+    });
+  } catch (error) {
+    notifyError("Could not open the editor", messageOf(error));
+  }
 }
 
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
@@ -1000,6 +983,12 @@ export function mountInboxList() {
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
     draw();
+  });
+  conversations = createConversationInbox({
+    redraw: draw,
+    open: row => row?.route && goFromInbox(row.route),
+    create: openCreateEditor,
+    renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
   });
   clock = createInboxClock(draw);
   folds = new Map();
@@ -1052,6 +1041,7 @@ export function mountInboxList() {
       draw();
     }),
   ];
+  draw();
 }
 
 /** Repaint so the entry the route stands on is the marked one. */

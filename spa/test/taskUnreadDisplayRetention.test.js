@@ -249,7 +249,8 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
       await cache.writeCached({ deviceId: scope.deviceId, entityId: "", kind }, held);
     }
     shell = await import("../src/core/inboxView.js"); taskFeed = await import("../src/core/taskFeed.js");
-    shell.setInboxView("inbox"); shell.mountInboxList(); await taskFeed.startFeed();
+    // Recent is the Projects face's fold; the grouped Inbox has none.
+    shell.setInboxView("projects"); shell.mountInboxList(() => {}); await taskFeed.startFeed();
     await vi.waitFor(() => expect(document.querySelector("[data-recent-toggle] .inbox-recent-count")?.textContent).toBe("1"), WAIT);
     expect(document.querySelector(`[data-key="tracker_task:${taskId}"]`)).toBeNull();
     const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");

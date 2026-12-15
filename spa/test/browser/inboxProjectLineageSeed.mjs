@@ -1,7 +1,9 @@
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 import { deviceId, entityId, pinId, projectId, projectLineageFixture } from "../inboxProjectLineageFixture.js";
 
-/** Production inbox and chat rail, backed entirely by IndexedDB fixtures. */
+/** Production rail on its Projects face, where the project agent row and its
+ *  running count live (#1610), and the chat rail, backed entirely by
+ *  IndexedDB fixtures. */
 export async function mountProjectLineageInbox(page, basePath, { fixture = projectLineageFixture() } = {}) {
   await mountLayout(page, `<div id="shell"><aside id="inbox-rail" aria-label="Inbox">
     <div class="inbox-head">Inbox</div><div id="inbox-list"></div></aside><div id="view">
@@ -18,6 +20,7 @@ export async function mountProjectLineageInbox(page, basePath, { fixture = proje
     window.__projectLineageFixture = fixture;
     await helpers.writeProjectLineageFixture(cache, fixture);
     inbox.mountInboxList();
+    inbox.setInboxView("projects");
     await feed.startFeed();
     window.__projectLineageRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId, projectId, entityId, openAgentId: pinId, panelOpen: true,

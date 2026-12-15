@@ -12,7 +12,7 @@ beforeAll(async () => {
 afterAll(async () => { await session?.close(); });
 
 const toolbarControls = [".tb-project", ".tb-sel", ".tb-jump"];
-const headerControls = ['[data-inbox-view="inbox"]', '[data-inbox-view="projects"]', "#inbox-new-project", "#inbox-collapse"];
+const headerControls = ['[data-inbox-view="inbox"]', '[data-inbox-view="projects"]', "#inbox-add button", "#inbox-collapse"];
 
 async function expectInboxState(page, collapsed, popover) {
   await page.waitForFunction(({ collapsed, popover }) =>
@@ -44,7 +44,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (con
             return rect.width > 0 && rect.height > 0 && rect.top >= toolbar.top && rect.bottom <= toolbar.bottom
               && rect.left >= 0 && rect.right <= toolbar.right && getComputedStyle(element).visibility === "visible"
               && element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
-          }).map((element) => element.id ? `#${element.id}` : element.dataset.inboxView
+          }).map((element) => element.closest("#inbox-add") ? "#inbox-add button" : element.id ? `#${element.id}` : element.dataset.inboxView
             ? `[data-inbox-view="${element.dataset.inboxView}"]` : `.${element.classList[0]}`);
       });
       const docked = width > 900 && state === "open";

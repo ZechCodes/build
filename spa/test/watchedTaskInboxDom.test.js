@@ -35,6 +35,13 @@ const review = task({ id: "task-7", number: 7, title: "Wire 1.22", watched: true
 let modules, answers;
 const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry")];
 const rowFor = (id) => rows().find((row) => row.dataset.key === `tracker_task:${id}`) || null;
+/** The grouped Inbox face (#1610): one conversation row per watched task. */
+const conversationFor = (id) => document.querySelector(`#inbox-list .conversation-row[data-key="tracker_task:${id}"]`);
+const groupOf = (id) => conversationFor(id)?.closest("[data-inbox-group]")?.dataset.inboxGroup;
+const expandGroup = (group) => {
+  const heading = document.querySelector(`[data-inbox-group="${group}"] .conversation-heading`);
+  if (heading.getAttribute("aria-expanded") !== "true") heading.click();
+};
 
 /** The bridge: greets, and answers what a case scripted; anything else never
  *  answers, so what paints came from the cache. */
@@ -47,7 +54,7 @@ const call = vi.fn((method, params) => {
 
 /** A reload: the feed and the task records are already on disk. `greet`
  *  lands a session before the rail mounts; without it no machine answers. */
-async function boot({ greet = true, tasks = [review], rule = null, hello = GREETING, timelines = {}, agentRows = [], namesMakers = false, projectEntityId = null, workspaces = [], feedItems = [] } = {}) {
+async function boot({ greet = true, tasks = [review], rule = null, hello = GREETING, timelines = {}, agentRows = [], namesMakers = false, projectEntityId = null, workspaces = [], feedItems = [], view = "projects" } = {}) {
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
@@ -59,6 +66,7 @@ async function boot({ greet = true, tasks = [review], rule = null, hello = GREET
   Object.assign(App, { route: { name: "inbox" }, devices: [{ id: DEVICE, name: "Laptop", status: "online" }],
     selectedDeviceId: DEVICE, deviceFilter: null });
   modules = {
+    App,
     cache: await import("../src/core/localCache.js"),
     tracker: await import("../src/core/trackerCache.js"),
     taskFeed: await import("../src/core/taskFeed.js"),
@@ -90,8 +98,8 @@ async function boot({ greet = true, tasks = [review], rule = null, hello = GREET
     });
     await modules.connection.greetLiveBridge(context);
   }
-  modules.inboxView.setInboxView("inbox");
-  modules.inboxView.mountInboxList();
+  modules.inboxView.setInboxView(view);
+  modules.inboxView.mountInboxList(() => {});
   await modules.taskFeed.startFeed();
 }
 
@@ -109,7 +117,7 @@ describe("one inbox row order (#481)", () => {
     deviceId: DEVICE, projectKey: project.projectKey, workspaceKey: `${DEVICE}|${id}`,
     status: "ready", created_at: date(hours), session_started_ms: now - hours * 3600_000,
     last_activity_ms: now - 3600_000 });
-  const activeKeys = () => [...document.querySelectorAll("#inbox-list > .inbox-entry")].map((row) => row.dataset.key);
+  const activeKeys = () => [...document.querySelectorAll("#inbox-list .inbox-project-rows > .inbox-entry")].map((row) => row.dataset.key);
   const unreadTimeline = (one) => [
     comment({ id: "tc-01", task_id: one.id, author: { kind: "agent", agent_id: "a1" }, created_at: date(2.5) }),
     event({ id: "te-02", task_id: one.id, kind: "watched", at: date(2) }),
@@ -144,7 +152,7 @@ describe("one inbox row order (#481)", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it("interleaves captures, workspaces, assigned tasks, and project agents from cache", async () => {
+  it("interleaves workspaces, assigned tasks, and project agents in their project block, captures apart, from cache", async () => {
     const mine = task({ id: "task-mixed", watched: true, assignee: { kind: "user" }, created_at: date(3), updated_at: date(1),
       read_through: "te-00", watch_started_after: "te-02", unread_count: 2 });
     const workspaces = [workspace("older", 4), workspace("newer", 1)];
@@ -155,8 +163,10 @@ describe("one inbox row order (#481)", () => {
       workspaces, feedItems: [capture, projectRun], projectEntityId: "run-project", agentRows: [projectRun] });
     await vi.waitFor(() => expect(activeKeys()).toEqual([
       `workspace:${DEVICE}|older`, "tracker_task:task-mixed", `project-agent:${DEVICE}|${PROJECT}`,
-      "capture:capture-middle", `workspace:${DEVICE}|newer`,
+      `workspace:${DEVICE}|newer`,
     ]), WAIT);
+    // A capture belongs to no project until it is routed, so Projects lists it apart.
+    expect(rows().find((row) => row.dataset.key === "capture:capture-middle")?.closest(".inbox-project")).toBe(null);
     await vi.waitFor(() => expect(rowFor(mine.id).querySelector(".inbox-facts").textContent)
       .toBe("New comment · Assigned to you"), WAIT);
     expect(rowFor(mine.id).querySelector(".inbox-status-unread")).not.toBe(null);
@@ -183,11 +193,10 @@ describe("one inbox row order (#481)", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it.each(["inbox", "projects"])("moves a watched task from newer cached details before its list refreshes in %s", async (view) => {
+  it("moves a watched task from newer cached details before its list refreshes", async () => {
     const old = task({ id: "task-renewed", watched: true, created_at: date(72), updated_at: date(48),
       session_started_ms: now - 72 * 3600_000, last_activity_ms: now - 48 * 3600_000 });
     await boot({ greet: false, tasks: [old], workspaces: [workspace("current", 1)] });
-    modules.inboxView.setInboxView(view);
     await vi.waitFor(() => expect(document.querySelector("[data-recent-toggle] .inbox-recent-count")?.textContent).toBe("1"), WAIT);
     const visible = () => [...document.querySelectorAll("#inbox-list .inbox-entry")]
       .filter((row) => !row.closest(".inbox-recent") && !row.classList.contains("inbox-project-agent"))
@@ -201,6 +210,65 @@ describe("one inbox row order (#481)", () => {
       updated_at: new Date(now + 1).toISOString(), session_started_ms: now, last_activity_ms: now }, []));
     await vi.waitFor(() => expect(visible()).toEqual([`workspace:${DEVICE}|current`, "tracker_task:task-renewed"]), WAIT);
     expect(rowFor(old.id)).toBe(kept);
+    expect(call).not.toHaveBeenCalled();
+  });
+});
+
+describe("watched tasks in the grouped Inbox (#1610)", () => {
+  const now = Date.parse("2026-09-24T12:00:00Z");
+  const date = (hours) => new Date(now - hours * 3600_000).toISOString();
+  const unread = task({ id: "task-unread", number: 21, title: "Answer me", watched: true, status: "in_progress",
+    assignee: { kind: "user" }, read_through: "te-00", watch_started_after: "te-02", unread_count: 2,
+    updated_at: date(1) });
+  const unreadTimeline = [
+    event({ id: "te-02", task_id: unread.id, kind: "watched", at: date(2) }),
+    ...["tc-03", "tc-04"].map((id) => comment({ id, task_id: unread.id,
+      author: { kind: "agent", agent_id: "a1" }, created_at: date(1) })),
+  ];
+  const running = task({ id: "task-working", number: 22, watched: true, status: "in_progress",
+    assignee: { kind: "agent", agent_id: "agent-task" } });
+  const recentDone = task({ id: "task-done", number: 23, watched: true, status: "done", done_at: date(3), updated_at: date(3) });
+  const oldDone = task({ id: "task-done-old", number: 24, watched: true, status: "done", done_at: date(73), updated_at: date(73) });
+  const agents = (working) => ({ kind: "branch", project_id: PROJECT, run_id: "run-task",
+    agents: [{ id: "agent-task", working }] });
+
+  it("groups watched tasks as Unread, Working, Idle and Done from the cache, with no greeting", async () => {
+    await boot({ greet: false, view: "inbox", tasks: [unread, running, review, recentDone, oldDone],
+      timelines: { [unread.id]: unreadTimeline }, agentRows: [agents(true)] });
+    for (const group of ["working", "idle", "done"]) expandGroup(group);
+    await vi.waitFor(() => expect(groupOf(unread.id)).toBe("unread"), WAIT);
+    await vi.waitFor(() => expect(conversationFor(unread.id).querySelector(".conversation-count")?.textContent).toBe("2"), WAIT);
+    await vi.waitFor(() => expect(groupOf(running.id)).toBe("working"), WAIT);
+    expect(groupOf(review.id)).toBe("idle");
+    expect(groupOf(recentDone.id)).toBe("done");
+    // Done keeps a finished task for 72 hours, then lets it go.
+    expect(conversationFor(oldDone.id)).toBe(null);
+    expect(conversationFor(running.id).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Working");
+    expect(rowFor(unread.id)).toBe(null);
+    expect(call).not.toHaveBeenCalled();
+
+    // When the cached agent stops, the same row moves to Idle.
+    const kept = conversationFor(running.id);
+    await modules.cache.writeCached({ deviceId: DEVICE, entityId: "run-task", kind: "row" }, agents(false));
+    await vi.waitFor(() => expect(groupOf(running.id)).toBe("idle"), WAIT);
+    expect(conversationFor(running.id).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Idle");
+    expect(kept.isConnected).toBe(false);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("filters to tasks and says how many unread messages the filter hides", async () => {
+    const chat = { kind: "branch", run_id: "run-project", project_id: PROJECT, deviceId: DEVICE, projectKey: project.projectKey,
+      anchor: date(2.5), last_activity: date(1), agents: [{ id: "project-agent", watched: true, working: false, unread_count: 1 }] };
+    await boot({ greet: false, view: "inbox", tasks: [unread], timelines: { [unread.id]: unreadTimeline },
+      projectEntityId: "run-project", agentRows: [chat], feedItems: [chat] });
+    const unreadKeys = () => [...document.querySelectorAll('[data-inbox-group="unread"] .conversation-row')].map((row) => row.dataset.key);
+    await vi.waitFor(() => expect(unreadKeys()).toHaveLength(2), WAIT);
+    const kind = document.querySelector('[data-inbox-filter="kind"]');
+    kind.value = "task";
+    kind.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(unreadKeys()).toEqual([`tracker_task:${unread.id}`]), WAIT);
+    expect(document.querySelector(".conversation-banner").hidden).toBe(false);
+    expect(document.querySelector(".conversation-banner [role=status]").textContent).toBe("1 unread message is not shown");
     expect(call).not.toHaveBeenCalled();
   });
 });
@@ -310,10 +378,31 @@ describe("a watched task's inbox row", () => {
   it("paints from the cache on a reload, on both faces, and opens the task", async () => {
     await vi.waitFor(() => expect(rowFor(review.id)?.querySelector(".inbox-facts")?.textContent).toBe("In review"), WAIT);
     expect(call.mock.calls.some(([method]) => method === "tasks.list" || method === "tasks.get")).toBe(false);
-    modules.inboxView.setInboxView("projects");
-    await vi.waitFor(() => expect(rowFor(review.id)).not.toBe(null), WAIT);
     expect(rowFor(review.id).closest(".inbox-project")?.dataset.project).toBe(project.projectKey);
     modules.inboxView.setInboxView("inbox");
+    expandGroup("idle");
+    await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
+    expect(groupOf(review.id)).toBe("idle");
+    expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · In review");
+    conversationFor(review.id).querySelector("button").click();
+    await vi.waitFor(() => expect(modules.App.route).toMatchObject({ name: "trackerTask", deviceId: DEVICE, taskId: review.id }), WAIT);
+    await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);
+  });
+
+  it("leaves the grouped Inbox while Stop watching is in flight, and comes back if the bridge refuses", async () => {
+    let refuse;
+    answers["tasks.unwatch"] = () => new Promise((_, reject) => { refuse = reject; });
+    await vi.waitFor(() => expect(rowFor(review.id)).not.toBe(null), WAIT);
+    await unwatch();
+    await vi.waitFor(() => expect(rowFor(review.id)).toBe(null), WAIT);
+    modules.inboxView.setInboxView("inbox");
+    expandGroup("idle");
+    await vi.waitFor(() => expect(document.querySelector('[data-inbox-group="idle"] .conversation-heading span')?.textContent).toBe("0"), WAIT);
+    expect(conversationFor(review.id)).toBe(null);
+    await vi.waitFor(() => expect(refuse).toBeTypeOf("function"), WAIT);
+    refuse(new Error("Build cannot stop watching that task."));
+    await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
+    expect(groupOf(review.id)).toBe("idle");
   });
 
   it("goes the moment Stop watching is pressed, and the cached list says so", async () => {

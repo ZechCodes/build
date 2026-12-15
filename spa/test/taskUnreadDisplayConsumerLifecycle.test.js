@@ -132,7 +132,7 @@ async function mountActualPane() {
   await vi.waitFor(() => expect(document.querySelector("#consumer-pane .task-unread")?.textContent).toBe("3"), WAIT);
 }
 
-async function mountActualInbox(view = "inbox") {
+async function mountActualInbox(view = "projects") {
   document.body.innerHTML = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
   const { App } = await import("../src/app.js");
   Object.assign(App, { route: { name: "inbox" }, devices: [{ id: scope.deviceId, name: "Consumer device", status: "online" }],
@@ -143,7 +143,8 @@ async function mountActualInbox(view = "inbox") {
   }
   shell = await import("../src/core/inboxView.js");
   taskFeed = await import("../src/core/taskFeed.js");
-  shell.setInboxView(view); shell.mountInboxList(); await taskFeed.startFeed();
+  shell.setInboxView(view); shell.mountInboxList(() => {}); await taskFeed.startFeed();
+  if (view === "inbox") return;
   await vi.waitFor(() => {
     expect(inboxRow()).not.toBeNull();
     expect(inboxRow().querySelector(".inbox-status-unread")).not.toBeNull();
@@ -195,6 +196,18 @@ describe("D5 first actual consumer lifecycle boundaries", () => {
     expect(writes.captured).toBe(before + 1);
     await writes.release();
     expect((await note())?.task_unread_display?.inbox?.total).toBe(3);
+  });
+
+  it("publishes the grouped Inbox display only once its task conversation row is drawn", async () => {
+    await seedActualInputs();
+    await mountActualInbox("inbox");
+    const count = () => document.querySelector(`.conversation-row[data-key="tracker_task:${taskId}"] .conversation-count`);
+    await vi.waitFor(() => expect(count()?.textContent).toBe("3"), WAIT);
+    expect(count().closest("[data-inbox-group]").dataset.inboxGroup).toBe("unread");
+    await vi.waitFor(async () => expect((await note())?.task_unread_display?.inbox?.total).toBe(3), WAIT);
+    await publishActualList(5);
+    await vi.waitFor(() => expect(count()?.textContent).toBe("5"), WAIT);
+    await vi.waitFor(async () => expect((await note())?.task_unread_display?.inbox?.total).toBe(5), WAIT);
   });
 
   it("does not seed UNKNOWN Inbox history by rebinding a stale cloned actual entry to a later task source", async () => {

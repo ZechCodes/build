@@ -28,8 +28,9 @@ async function seedChat({ readThrough, unpinned, journalCursor }) {
   const now = new Date().toISOString();
   const agent = { id: "coordinator", name: "Build", topic: "Chat landing", ordinal: 1, provider: "codex",
     watched: true, unread_count: 30 - readThrough, read_through_sequence: journalCursor ? String(readThrough) : readThrough };
+  // Stamped as cacheSync writes feed rows (feedMerge.stampRow).
   const row = { kind: "project", entity_id: entityId, project_id: projectId, pinned_agent_id: agent.id,
-    anchor: now, last_activity: now, agents: [agent] };
+    anchor: now, last_activity: now, agents: [agent], deviceId, projectKey: `${deviceId}/${projectId}` };
   const address = { deviceId, entityId, kind: "thread", sub: agent.id };
   const message = (sequence, body = `Chat message ${sequence}`) => ({ type: "message", data: { sequence, role: "agent", body } });
   const items = Array.from({ length: 29 }, (_, index) => message(index + 2));
@@ -70,6 +71,17 @@ async function startCachedShell(hash) {
   if (hash) history.replaceState(null, "", hash);
   app.initRouter();
   app.render();
+}
+
+/** The grouped Inbox lists the coordinator as its own chat row (#1610); a
+ *  read chat sits in a folded group the reader opens first. */
+async function openInboxChat(page) {
+  const chat = page.locator('#inbox-list .conversation-row[data-kind="chat"] button');
+  await page.locator('#inbox-list [data-inbox-group] > button').first().waitFor();
+  const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  while (!(await chat.count()) && await folded.count()) await folded.first().click();
+  expect(await chat.count()).toBe(1);
+  await chat.click();
 }
 
 // Start sampling before navigation. Box geometry comes from the first visible
@@ -165,7 +177,7 @@ it.each([
     await recordFirstTranscriptFrame(page);
     if (route === "direct reload") await page.evaluate(startCachedShell);
     if (route === "project face") await page.locator('.rail-unpinned [data-agent="coordinator"]').click();
-    if (route === "inbox") await page.locator(".inbox-project-agent").click();
+    if (route === "inbox") await openInboxChat(page);
     await page.waitForSelector('#rail-body .thread-message[data-sequence="30"]');
     const first = await page.evaluate(() => window.__firstChatFrame);
     expect(first.scrollTop).toBeGreaterThan(0);

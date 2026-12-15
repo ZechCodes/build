@@ -275,6 +275,7 @@ function updateChatPlace(place) {
     if (route && sameChatHost(App.route, route)) Object.assign(route, place);
   }
   Object.assign(App.route, place);
+  inboxRouteChanged();
 }
 
 function acceptChatSubview(place) {

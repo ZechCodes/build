@@ -1,0 +1,343 @@
+// #1614: watched conversations fall into Unread / Working / Idle / Done,
+// filtered by project and kind, with the active row held in place for 5 s
+// when it would vanish from an expanded group.
+import { describe, expect, it } from "vitest";
+import { DONE_VISIBLE_MS, HOLD_MS, createInboxGroups } from "../src/core/inboxGroups.js";
+
+const HOUR = 3600 * 1000;
+const NOW = 1_000 * HOUR;
+const ALL = new Set(["unread", "working", "idle", "done"]);
+
+const row = (key, over = {}) => ({
+  key, kind: "chat", projectKey: "p1", unreadCount: 0, working: false, done: false,
+  doneAtMs: null, lastMessageMs: null, ...over,
+});
+const opts = (over = {}) => ({ projectKey: null, kind: null, expanded: ALL, activeKey: null, now: NOW, ...over });
+const keys = (result) => Object.fromEntries(Object.entries(result.groups).map(([name, rows]) => [name, rows.map((r) => r.key)]));
+
+describe("classification", () => {
+  it("puts unread first, then done, then working, else idle", () => {
+    const rows = [
+      row("u", { unreadCount: 2, working: true, done: true, doneAtMs: NOW - HOUR }),
+      row("d", { done: true, doneAtMs: NOW - HOUR, working: true }),
+      row("w", { working: true }),
+      row("i"),
+    ];
+    expect(keys(createInboxGroups().project(rows, opts()))).toEqual({
+      unread: ["u"], working: ["w"], idle: ["i"], done: ["d"],
+    });
+  });
+
+  it("keeps unread even when done long ago", () => {
+    const rows = [row("old", { unreadCount: 1, done: true, doneAtMs: NOW - 30 * 24 * HOUR })];
+    expect(keys(createInboxGroups().project(rows, opts())).unread).toEqual(["old"]);
+  });
+
+  it("shows done for 72 h from completion, then omits it", () => {
+    const rows = [
+      row("fresh", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS + 1 }),
+      row("expired", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS }),
+    ];
+    const result = createInboxGroups().project(rows, opts());
+    expect(keys(result).done).toEqual(["fresh"]);
+    expect(Object.values(result.groups).flat().map((r) => r.key)).not.toContain("expired");
+    expect(result.nextAt).toBe(NOW + 1);
+  });
+
+  it("omits read Done rows without evidence they finished in the last 72 hours", () => {
+    const result = createInboxGroups().project([row("d", { done: true })], opts());
+    expect(keys(result).done).toEqual([]);
+    expect(result.nextAt).toBeNull();
+  });
+
+  it("returns the original row objects", () => {
+    const r = row("a");
+    expect(createInboxGroups().project([r], opts()).groups.idle[0]).toBe(r);
+  });
+
+  it("dedups by key, keeping the latest message and counting it once", () => {
+    const older = row("a", { unreadCount: 2, lastMessageMs: 1 });
+    const newer = row("a", { unreadCount: 3, lastMessageMs: 2 });
+    const result = createInboxGroups().project([older, newer, row("b", { lastMessageMs: 5 })], opts());
+    expect(result.groups.unread).toEqual([newer]);
+    expect(keys(result).idle).toEqual(["b"]);
+    expect(result.totalUnread).toBe(3);
+  });
+
+  it("keeps the first of duplicates with the same or no message time", () => {
+    const first = row("a");
+    const second = row("a");
+    expect(createInboxGroups().project([first, second], opts()).groups.idle).toEqual([first]);
+  });
+});
+
+describe("ordering", () => {
+  it("sorts by last message descending, undated last, ties stable", () => {
+    const rows = [row("none1"), row("t1", { lastMessageMs: 10 }), row("new", { lastMessageMs: 30 }),
+      row("none2"), row("t2", { lastMessageMs: 10 })];
+    expect(keys(createInboxGroups().project(rows, opts())).idle).toEqual(["new", "t1", "t2", "none1", "none2"]);
+  });
+
+  it("ignores working, unread size and completion time when sorting", () => {
+    const rows = [
+      row("a", { unreadCount: 9, lastMessageMs: 1 }),
+      row("b", { unreadCount: 1, lastMessageMs: 2 }),
+    ];
+    expect(keys(createInboxGroups().project(rows, opts())).unread).toEqual(["b", "a"]);
+  });
+});
+
+describe("filters and counts", () => {
+  const rows = [
+    row("p1chat", { unreadCount: 2 }),
+    row("p1task", { kind: "task", unreadCount: 3 }),
+    row("p2chat", { projectKey: "p2", unreadCount: 4 }),
+    row("p2idle", { projectKey: "p2" }),
+  ];
+
+  it("filters by project", () => {
+    const result = createInboxGroups().project(rows, opts({ projectKey: "p2" }));
+    expect(keys(result)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], done: [] });
+    expect(result.totalUnread).toBe(9);
+    expect(result.hiddenUnread).toBe(5);
+  });
+
+  it("filters by kind", () => {
+    const result = createInboxGroups().project(rows, opts({ kind: "task" }));
+    expect(keys(result).unread).toEqual(["p1task"]);
+    expect(result.hiddenUnread).toBe(6);
+  });
+
+  it("combines project and kind", () => {
+    const result = createInboxGroups().project(rows, opts({ projectKey: "p1", kind: "chat" }));
+    expect(keys(result).unread).toEqual(["p1chat"]);
+    expect(result.hiddenUnread).toBe(7);
+  });
+
+  it("has nothing hidden without filters", () => {
+    const result = createInboxGroups().project(rows, opts());
+    expect(result.totalUnread).toBe(9);
+    expect(result.hiddenUnread).toBe(0);
+  });
+
+  it("does not count unread of a collapsed group as hidden", () => {
+    const result = createInboxGroups().project(rows, opts({ expanded: new Set() }));
+    expect(result.hiddenUnread).toBe(0);
+    expect(result.groups.unread).toHaveLength(3);
+  });
+});
+
+describe("active-row hold", () => {
+  const collapsedIdle = new Set(["unread", "working", "done"]);
+  const at = (now, activeKey = "a", over = {}) => opts({ activeKey, expanded: collapsedIdle, now, ...over });
+  const working = (key, over = {}) => row(key, { working: true, ...over });
+
+  it("holds the active row indefinitely while it stays active", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    for (const now of [NOW + 100, NOW + 30_000, NOW + 600_000]) {
+      const held = groups.project([row("a")], at(now));
+      expect(keys(held)).toEqual({ unread: [], working: ["a"], idle: [], done: [] });
+      expect(held.nextAt).toBeNull();
+    }
+  });
+
+  it("releases the hold 5 s after the user navigates away", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([row("a")], at(NOW + 30_000));
+    const navigated = groups.project([row("a")], at(NOW + 40_000, "b"));
+    expect(keys(navigated).working).toEqual(["a"]);
+    expect(navigated.nextAt).toBe(NOW + 40_000 + HOLD_MS);
+    expect(keys(groups.project([row("a")], at(NOW + 40_000 + HOLD_MS - 1, "b"))).working).toEqual(["a"]);
+    const released = groups.project([row("a")], at(NOW + 40_000 + HOLD_MS, "b"));
+    expect(keys(released)).toEqual({ unread: [], working: [], idle: ["a"], done: [] });
+    expect(released.nextAt).toBeNull();
+  });
+
+  it("treats no active row as navigating away", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([row("a")], at(NOW + 1));
+    expect(groups.project([row("a")], at(NOW + 2, null)).nextAt).toBe(NOW + 2 + HOLD_MS);
+  });
+
+  it("holds a change that first arrives within 5 s of navigating away", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    expect(keys(groups.project([working("a")], at(NOW + 1000, "b"))).working).toEqual(["a"]);
+    const late = groups.project([row("a")], at(NOW + 3000, "b"));
+    expect(keys(late).working).toEqual(["a"]);
+    expect(late.nextAt).toBe(NOW + 1000 + HOLD_MS);
+    expect(keys(groups.project([row("a")], at(NOW + 1000 + HOLD_MS, "b"))).idle).toEqual(["a"]);
+  });
+
+  it("does not hold a change arriving 5 s or more after navigating away", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([working("a")], at(NOW + 1000, "b"));
+    expect(keys(groups.project([row("a")], at(NOW + 1000 + HOLD_MS, "b"))).idle).toEqual(["a"]);
+  });
+
+  it("keeps an old done item the user just read for as long as they stay, then 5 s", () => {
+    const groups = createInboxGroups();
+    const old = { done: true, doneAtMs: NOW - 30 * 24 * HOUR };
+    groups.project([row("a", { unreadCount: 2, ...old })], at(NOW));
+    for (const now of [NOW + 1000, NOW + 30_000]) {
+      const read = groups.project([row("a", old)], at(now));
+      expect(keys(read).unread).toEqual(["a"]);
+      expect(read.nextAt).toBeNull();
+    }
+    const left = groups.project([row("a", old)], at(NOW + 30_000, "b"));
+    expect(keys(left).unread).toEqual(["a"]);
+    expect(left.nextAt).toBe(NOW + 30_000 + HOLD_MS);
+    const gone = groups.project([row("a", old)], at(NOW + 30_000 + HOLD_MS, "b"));
+    expect(Object.values(gone.groups).flat()).toEqual([]);
+  });
+
+  it("holds an active done row that ages out until 5 s after navigation", () => {
+    const groups = createInboxGroups();
+    const done = row("a", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS + 10 });
+    expect(groups.project([done], at(NOW)).nextAt).toBe(NOW + 10);
+    const aged = groups.project([done], at(NOW + 60_000));
+    expect(keys(aged).done).toEqual(["a"]);
+    expect(aged.nextAt).toBeNull();
+    groups.project([done], at(NOW + 61_000, "b"));
+    expect(keys(groups.project([done], at(NOW + 61_000 + HOLD_MS, "b"))).done).toEqual([]);
+  });
+
+  it("returns to indefinite when the user comes back during the 5 s", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([row("a")], at(NOW + 1));
+    groups.project([row("a")], at(NOW + 2, "b"));
+    const back = groups.project([row("a")], at(NOW + 3));
+    expect(back.nextAt).toBeNull();
+    expect(keys(groups.project([row("a")], at(NOW + 60_000))).working).toEqual(["a"]);
+  });
+
+  it("does not hold a row moving into an expanded group", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], opts({ activeKey: "a" }));
+    expect(keys(groups.project([row("a")], opts({ activeKey: "a" }))).idle).toEqual(["a"]);
+  });
+
+  it("does not hold a row that was never active", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW, "b"));
+    expect(keys(groups.project([row("a")], at(NOW + 1, "b"))).idle).toEqual(["a"]);
+  });
+
+  it("does not hold a row leaving a collapsed group", () => {
+    const groups = createInboxGroups();
+    const expanded = new Set(["unread", "done"]);
+    groups.project([working("a")], at(NOW, "a", { expanded }));
+    expect(keys(groups.project([row("a")], at(NOW + 1, "a", { expanded }))).idle).toEqual(["a"]);
+  });
+
+  it("cancels the hold when the row returns to its group", () => {
+    const groups = createInboxGroups();
+    const expanded = new Set(["unread", "working", "idle"]);
+    groups.project([working("a")], at(NOW, "a", { expanded }));
+    groups.project([row("a", { done: true, doneAtMs: NOW })], at(NOW + 1, "a", { expanded }));
+    expect(keys(groups.project([working("a")], at(NOW + 2, "a", { expanded }))).working).toEqual(["a"]);
+    // Now shown in working, leaving to expanded idle is an ordinary move.
+    expect(keys(groups.project([row("a")], at(NOW + 3, "a", { expanded }))).idle).toEqual(["a"]);
+  });
+
+  it("keeps holding in the first group when a held row moves between hidden places", () => {
+    const groups = createInboxGroups();
+    const expanded = new Set(["unread", "working"]);
+    groups.project([working("a")], at(NOW, "a", { expanded }));
+    groups.project([row("a")], at(NOW + 1, "a", { expanded }));
+    expect(keys(groups.project([row("a", { done: true, doneAtMs: NOW })], at(NOW + 2, "a", { expanded }))).working).toEqual(["a"]);
+  });
+
+  it("shows the latest row data while held, sorted by its latest message, never duplicated", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a", { lastMessageMs: 1 }), working("b", { lastMessageMs: 5 })], at(NOW));
+    const latest = row("a", { lastMessageMs: 9 });
+    const held = groups.project([latest, working("b", { lastMessageMs: 5 }), latest], at(NOW + 1));
+    expect(held.groups.working).toEqual([latest, expect.objectContaining({ key: "b" })]);
+    expect(Object.values(held.groups).flat().filter((r) => r.key === "a")).toHaveLength(1);
+  });
+
+  it("runs an independent 5 s for each row the user leaves", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a"), working("b")], at(NOW, "a"));
+    groups.project([row("a"), working("b")], at(NOW + 1000, "a"));
+    groups.project([row("a"), working("b")], at(NOW + 2000, "b"));
+    groups.project([row("a"), row("b")], at(NOW + 3000, "b"));
+    const both = groups.project([row("a"), row("b")], at(NOW + 4000, "c"));
+    expect(keys(both).working).toEqual(["a", "b"]);
+    expect(both.nextAt).toBe(NOW + 2000 + HOLD_MS);
+    const one = groups.project([row("a"), row("b")], at(NOW + 2000 + HOLD_MS, "c"));
+    expect(keys(one).working).toEqual(["b"]);
+    expect(one.nextAt).toBe(NOW + 4000 + HOLD_MS);
+    expect(keys(groups.project([row("a"), row("b")], at(NOW + 4000 + HOLD_MS, "c"))).working).toEqual([]);
+  });
+
+  it("lets unread promotion override a hold immediately, even into a collapsed group", () => {
+    const groups = createInboxGroups();
+    const expanded = new Set(["working"]);
+    groups.project([working("a")], at(NOW, "a", { expanded }));
+    groups.project([row("a")], at(NOW + 1, "a", { expanded }));
+    const promoted = groups.project([row("a", { unreadCount: 1 })], at(NOW + 2, "a", { expanded }));
+    expect(keys(promoted)).toEqual({ unread: ["a"], working: [], idle: [], done: [] });
+    expect(promoted.revealUnread).toBe(true);
+    const next = groups.project([row("a", { unreadCount: 2 })], at(NOW + 3, "a", { expanded }));
+    expect(next.revealUnread).toBe(false);
+  });
+
+  it("does not start a hold for an unread promotion", () => {
+    const groups = createInboxGroups();
+    const expanded = new Set(["working"]);
+    groups.project([working("a")], at(NOW, "a", { expanded }));
+    expect(keys(groups.project([row("a", { unreadCount: 1 })], at(NOW + 1, "a", { expanded }))).unread).toEqual(["a"]);
+  });
+
+  it("drops a held row immediately when it is unwatched", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([row("a")], at(NOW + 1));
+    const unwatched = groups.project([], at(NOW + 2));
+    expect(Object.values(unwatched.groups).flat()).toEqual([]);
+    expect(keys(groups.project([row("a")], at(NOW + 3))).idle).toEqual(["a"]);
+  });
+
+  it("preserves a hold across matching filter changes until filtered out", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([row("a")], at(NOW + 1));
+    const filter = (ms, over) => keys(groups.project([row("a")], at(NOW + ms, "a", over)));
+    expect(filter(2, { kind: "chat" }).working).toEqual(["a"]);
+    expect(filter(3, { kind: "chat", projectKey: "p1" }).working).toEqual(["a"]);
+    expect(filter(4, { projectKey: "p2" }).working).toEqual([]);
+    expect(filter(5, {}).idle).toEqual(["a"]);
+  });
+
+  it("drops a hold when its group is collapsed", () => {
+    const groups = createInboxGroups();
+    groups.project([working("a")], at(NOW));
+    groups.project([row("a")], at(NOW + 1, "b"));
+    const collapsed = groups.project([row("a")], at(NOW + 2, "b", { expanded: new Set() }));
+    expect(keys(collapsed).idle).toEqual(["a"]);
+    expect(collapsed.nextAt).toBeNull();
+  });
+
+  it("reports the earliest of hold and done expiries", () => {
+    const groups = createInboxGroups();
+    const done = row("d", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS + 9000 });
+    groups.project([working("a"), done], at(NOW));
+    groups.project([row("a"), done], at(NOW + 1));
+    expect(groups.project([row("a"), done], at(NOW + 2, "b")).nextAt).toBe(NOW + 2 + HOLD_MS);
+    expect(groups.project([row("a"), row("d", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS + 3000 })], at(NOW + 3, "b")).nextAt).toBe(NOW + 3000);
+  });
+
+  it("leaves the caller's rows and expanded set untouched", () => {
+    const rows = Object.freeze([Object.freeze(row("b", { lastMessageMs: 1 })), Object.freeze(row("a", { lastMessageMs: 2 }))]);
+    const expanded = new Set(["idle"]);
+    createInboxGroups().project(rows, opts({ expanded }));
+    expect([...expanded]).toEqual(["idle"]);
+  });
+});

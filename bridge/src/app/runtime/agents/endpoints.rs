@@ -1671,6 +1671,8 @@ impl AppState {
                 .clone()
                 .or_else(|| thread.first_user_line(TITLE_MAX_CHARS)),
         });
+        let working = tab.as_ref().is_some_and(|tab| tab.working);
+        insert_inbox_message_facts(&mut digest, thread, working);
         if let Some(surfaces) = tab.and_then(|tab| tab.surfaces) {
             digest["surfaces"] = surfaces;
         }
@@ -1743,6 +1745,40 @@ impl AppState {
             .entity_agents(&address.conversation_entity_id)?
             .resolve(Some(&address.conversation_id))?;
         Ok(agent.thread.session_instance_is_named(instance, named))
+    }
+}
+
+/// The inbox's chat facts (`inbox.messageFacts`), present only when known.
+/// A Complete ends the chat only while no turn is working on it.
+fn insert_inbox_message_facts(digest: &mut Value, thread: &crate::thread::Thread, working: bool) {
+    if let Some(at) = thread.last_message_at() {
+        digest["last_message_at"] = json!(at);
+    }
+    if let Some(at) = thread.completed_at().filter(|_| !working) {
+        digest["ended_at"] = json!(at);
+    }
+}
+
+#[cfg(test)]
+mod inbox_message_facts_tests {
+    use super::*;
+
+    #[test]
+    fn a_working_turn_keeps_a_complete_from_ending_the_chat() {
+        let mut thread = crate::thread::Thread::for_agent("agent-a");
+        thread.post_outcome(
+            crate::thread::MessageOutcome::Completed,
+            "done",
+            None,
+            "2026-12-14T11:00:00Z",
+        );
+        let mut idle = json!({});
+        insert_inbox_message_facts(&mut idle, &thread, false);
+        assert_eq!(idle["ended_at"], "2026-12-14T11:00:00Z");
+        let mut working = json!({});
+        insert_inbox_message_facts(&mut working, &thread, true);
+        assert_eq!(working["last_message_at"], "2026-12-14T11:00:00Z");
+        assert!(working.get("ended_at").is_none(), "{working:?}");
     }
 }
 

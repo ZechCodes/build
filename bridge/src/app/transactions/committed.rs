@@ -142,6 +142,10 @@ fn committed_agent(agent: &crate::agent::Agent) -> crate::agent::Agent {
         copy.thread.items = thread.items.clone();
         return copy;
     }
+    // Only a truncated history needs a new summary. A short rollback
+    // snapshot must match the original thread field for field.
+    copy.thread
+        .adopt_latest_sent_message(thread.latest_sent_message());
     copy.thread.adopt_stored_tail(
         thread.items[thread.items.len() - RESIDENT_CONVERSATION_TAIL..].to_vec(),
         thread.total_item_count() - RESIDENT_CONVERSATION_TAIL as u64,
@@ -156,11 +160,38 @@ fn bound_histories(agents: &mut [crate::agent::Agent]) {
         if thread.items.len() <= RESIDENT_CONVERSATION_TAIL {
             continue;
         }
+        thread.remember_latest_sent_message();
         let count = thread.total_item_count();
         let sequence = thread.last_sequence();
         let tail = thread
             .items
             .split_off(thread.items.len() - RESIDENT_CONVERSATION_TAIL);
         thread.adopt_stored_tail(tail, count - RESIDENT_CONVERSATION_TAIL as u64, sequence);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thread::MessageOutcome;
+
+    #[test]
+    fn bounded_copies_preserve_sent_dates_below_a_tail_of_notices() {
+        let at = "2026-12-14T12:00:00Z";
+        let mut agent = Agent::new("agent-copy", "run-copy", Default::default(), 1, at);
+        agent
+            .thread
+            .post_outcome(MessageOutcome::Completed, "finished", None, at);
+        for _ in 0..RESIDENT_CONVERSATION_TAIL {
+            agent
+                .thread
+                .post_user_from_build("notice", "2026-12-14T12:01:00Z");
+        }
+        let copy = committed_agent(&agent);
+        bound_histories(std::slice::from_mut(&mut agent));
+        for bounded in [copy, agent] {
+            assert_eq!(bounded.thread.items.len(), RESIDENT_CONVERSATION_TAIL);
+            assert_eq!(bounded.thread.completed_at().as_deref(), Some(at));
+        }
     }
 }

@@ -1,0 +1,103 @@
+/* The inbox's create modal (core/inboxCreate.js). Scoped to .inbox-create so
+   nothing here reaches another modal. */
+.inbox-create {
+  width: min(560px, calc(100vw - 32px));
+  max-height: 90dvh;
+  overflow: auto;
+}
+
+.inbox-create-heading {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.inbox-create-field[hidden] { display: none; }
+
+.inbox-create-field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.inbox-create-field select,
+.inbox-create-field input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.inbox-create-empty {
+  margin: -4px 0 12px;
+}
+
+.inbox-create-placements {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.inbox-create-placements legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.inbox-create-placement {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.inbox-create-placement:has(:checked) {
+  border-color: var(--accent);
+}
+
+.inbox-create-placement:has(input:disabled) {
+  cursor: default;
+  opacity: .6;
+}
+
+.inbox-create-placement > span {
+  display: grid;
+  gap: 2px;
+}
+
+.inbox-create-row {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* Subtle motion: a panel that changes with the project fades in. */
+@media (prefers-reduced-motion: no-preference) {
+  .inbox-create-panel > * {
+    animation: inbox-create-in 160ms ease-out;
+  }
+
+  .inbox-create-placement {
+    transition: border-color 120ms ease-out;
+  }
+}
+
+@keyframes inbox-create-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* The tracker opens a standalone sheet on phones. This composer already
+   lives in a modal with the project picker and shares its scroll area. */
+.inbox-create .task-compose {
+  position: static;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.inbox-create-placement input { accent-color: var(--accent); }

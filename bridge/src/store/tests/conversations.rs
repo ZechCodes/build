@@ -699,6 +699,7 @@ fn the_conversation_reads_seek_instead_of_walking() {
         THREAD_RUN_LAST_CALL_SQL,
         THREAD_TOOL_CALL_COUNT_SQL,
         THREAD_ACTIVITY_COUNT_SQL,
+        THREAD_LAST_SENT_MESSAGE_SQL,
     ] {
         let plan = query_plan(&connection, statement);
         assert!(

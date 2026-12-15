@@ -1,0 +1,323 @@
+// @vitest-environment jsdom
+// The inbox's create modal, driven the way a reader drives it: pick a project,
+// fill the form, press create, and see what reached the bridge.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+
+const mocks = vi.hoisted(() => ({
+  call: vi.fn(), navigate: vi.fn(), newRepo: vi.fn(), wizard: vi.fn(), capabilities: { agents: { projectWorkers: true } },
+}));
+vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: mocks.navigate }));
+vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: mocks.newRepo }));
+vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: mocks.wizard }));
+vi.mock("../src/core/inboxDevices.js", () => ({ creationCall: () => mocks.call }));
+vi.mock("../src/core/changeEvents.js", async (original) => ({
+  ...await original(), bridgeCapabilities: () => mocks.capabilities,
+}));
+vi.mock("../src/core/motion.js", async (original) => ({ ...await original(),
+  reveal: async (el) => { el.hidden = false; }, hide: async (el) => { el.hidden = true; }, settleHidden: (el) => { el.hidden = true; },
+}));
+
+const { openInboxCreate } = await import("../src/core/inboxCreate.js");
+const { SURFACE_SETTLE_MS } = await import("../src/core/inboxCreateProject.js");
+const { wipeUiRecords } = await import("../src/core/localUiStore.js");
+
+const projects = [
+  { id: "proj-1", name: "Build", deviceId: "dev-1", projectKey: "dev-1/proj-1" },
+  { id: "proj-2", name: "Atlas", deviceId: "dev-1", projectKey: "dev-1/proj-2" },
+];
+const workspaces = [{ id: "ws-1", workspace_id: "ws-1", name: "wire", deviceId: "dev-1", projectKey: "dev-1/proj-1" }];
+const devices = [{ id: "dev-1", name: "Laptop" }];
+
+const answers = {
+  "project.ensure_conversation": { entity_id: "run-p" },
+  "workspace.ensure_conversation": { entity_id: "run-w" },
+  "workspace.create": { id: "ws-new", name: "fresh" },
+  "agent.add": { agent: { id: "agent-9" } },
+  "tasks.create": { task: { id: "task-1", number: 4 } },
+};
+
+const flush = async (rounds = 10) => {
+  for (let i = 0; i < rounds; i++) await new Promise((done) => setTimeout(done, 0));
+};
+const settle = () => new Promise((done) => setTimeout(done, SURFACE_SETTLE_MS + 60));
+const dialog = () => document.querySelector(".inbox-create");
+const picker = () => dialog().querySelector("[data-create-project]");
+const field = (selector) => dialog().querySelector(selector);
+const type = (selector, value) => {
+  const input = field(selector);
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const choosePlacement = (value) => {
+  const radio = field(`[name=inbox-create-placement][value=${value}]`);
+  radio.checked = true;
+  radio.dispatchEvent(new Event("change", { bubbles: true }));
+};
+const pick = (value) => {
+  picker().value = value;
+  picker().dispatchEvent(new Event("change", { bubbles: true }));
+};
+const methods = () => mocks.call.mock.calls.map(([method]) => method);
+
+let opened;
+const open = async (kind, over = {}) => {
+  opened = openInboxCreate(kind, { projects, workspaces, devices, items: [], ...over });
+  await opened.ready;
+  await flush();
+  return opened;
+};
+
+beforeEach(async () => {
+  globalThis.indexedDB ||= new IDBFactory();
+  globalThis.IDBKeyRange = IDBKeyRange;
+  await wipeUiRecords();
+  document.body.innerHTML = '<button id="opener">New</button><div id="scrim"></div><div id="sheet"></div>';
+  document.querySelector("#opener").focus();
+  vi.clearAllMocks();
+  mocks.capabilities = { agents: { projectWorkers: true } };
+  mocks.call.mockImplementation(async (method) => answers[method]);
+  mocks.wizard.mockReturnValue({ ready: Promise.resolve(), close: vi.fn() });
+});
+
+afterEach(async () => {
+  await opened?.close();
+  opened = null;
+  await flush();
+});
+
+describe("the project picker", () => {
+  it("opens on the inbox's filter, lists projects by name and offers a new one", async () => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    expect(field("#inbox-create-title").textContent).toBe("New agent");
+    expect(picker().value).toBe("dev-1/proj-1");
+    expect([...picker().options].map((option) => option.textContent.trim()))
+      .toEqual(["Choose a project", "Atlas", "Build", "New project…"]);
+  });
+
+  it("asks for a project when there is no filter and more than one", async () => {
+    await open("agent");
+    expect(picker().value).toBe("");
+    expect(field("[data-create-panel]").hidden).toBe(true);
+  });
+});
+
+describe("making an agent", () => {
+  it("never carries a workspace assignment into a different project", async () => {
+    const other = { id: "ws-2", name: "other", projectKey: "dev-1/proj-2" };
+    await open("agent", { projectKey: "dev-1/proj-1", workspaces: [...workspaces, other] });
+    choosePlacement("workspace");
+    type("[name=workspace]", "ws-1");
+    pick("dev-1/proj-2");
+    expect(field("[name=inbox-create-placement]:checked").value).toBe("project");
+    expect(field("[name=workspace]").value).toBe("");
+  });
+
+  it("adds a named project worker and opens its conversation", async () => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    type("[name=agent-label]", "Rail");
+    field("form").requestSubmit();
+    await flush();
+    expect(mocks.call.mock.calls).toEqual([
+      ["project.ensure_conversation", { project_id: "proj-1" }],
+      ["agent.add", expect.objectContaining({ entity_id: "run-p", project_role: "worker", name: "Rail" })],
+    ]);
+    expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-1", deviceId: "dev-1", agent: "agent-9" }));
+    expect(dialog()).toBeNull();
+  });
+
+  it("joins an existing workspace", async () => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    choosePlacement("workspace");
+    const select = field("[name=workspace]");
+    select.value = "ws-1";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    field("form").requestSubmit();
+    await flush();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+    expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "ws-1", agent: "agent-9" }));
+  });
+
+  it("will not cut a new workspace without a name", async () => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    choosePlacement("new_workspace");
+    expect(field("[name=workspace-label]").closest("[data-for]").hidden).toBe(false);
+    field("form").requestSubmit();
+    await flush();
+    expect(field(".inbox-create-error").textContent).toBe("A new workspace needs a name.");
+    expect(mocks.call).not.toHaveBeenCalled();
+
+    type("[name=workspace-label]", "fresh");
+    field("form").requestSubmit();
+    await flush();
+    expect(mocks.call.mock.calls[0]).toEqual(["workspace.create", { project_id: "proj-1", name: "fresh" }]);
+    expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "ws-new" }));
+  });
+
+  it("keeps the workspace it cut when the agent is refused, so a retry does not cut another", async () => {
+    mocks.call.mockImplementation(async (method) => {
+      if (method === "agent.add") throw new Error("The device is busy.");
+      return answers[method];
+    });
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    choosePlacement("new_workspace");
+    type("[name=workspace-label]", "fresh");
+    field("form").requestSubmit();
+    await flush();
+    expect(field(".inbox-create-error").textContent).toBe("The device is busy.");
+    expect(field("[name=inbox-create-placement]:checked").value).toBe("workspace");
+    expect(field("[name=workspace]").value).toBe("ws-new");
+
+    mocks.call.mockClear();
+    mocks.call.mockImplementation(async (method) => answers[method]);
+    field("form").requestSubmit();
+    await flush();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+  });
+
+  it("says so when the device cannot add project workers", async () => {
+    mocks.capabilities = {};
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    field("form").requestSubmit();
+    await flush();
+    expect(field(".inbox-create-error").textContent).toBe("Update this device to use project agents.");
+    expect(mocks.call).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft through Escape and reopens with it", async () => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    choosePlacement("new_workspace");
+    type("[name=workspace-label]", "half-typed");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush(20);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement.id).toBe("opener");
+
+    await open("agent");
+    expect(picker().value).toBe("dev-1/proj-1");
+    expect(field("[name=inbox-create-placement]:checked").value).toBe("new_workspace");
+    expect(field("[name=workspace-label]").value).toBe("half-typed");
+  });
+});
+
+describe("filing a task", () => {
+  it("mounts the task composer for the project and files through tasks.create", async () => {
+    const onTaskFiled = vi.fn();
+    await open("task", { projectKey: "dev-1/proj-2", onTaskFiled });
+    expect(field(".task-compose").getAttribute("aria-label")).toBe("File a task in Atlas");
+    expect(field("[data-assignee-select], .task-compose-assignee")).not.toBeNull();
+    const title = field(".task-compose-title");
+    title.value = "Ship the inbox";
+    title.dispatchEvent(new Event("input"));
+    field("[data-compose-file]").click();
+    await flush(20);
+    expect(mocks.call).toHaveBeenCalledWith("tasks.create", expect.objectContaining({ project_id: "proj-2", title: "Ship the inbox" }));
+    expect(onTaskFiled).toHaveBeenCalledWith(answers["tasks.create"], expect.anything());
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      name: "trackerTask", projectId: "proj-2", deviceId: "dev-1", taskId: "task-1",
+    });
+    expect(dialog()).toBeNull();
+  });
+});
+
+describe("making a project on the way", () => {
+  it("steps aside for the New project sheet and returns with the project chosen", async () => {
+    mocks.newRepo.mockImplementation(() => document.querySelector("#scrim").classList.add("show"));
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    type("[name=agent-label]", "Keeper");
+    pick("__new__");
+    expect(dialog()).toBeNull();
+    expect(mocks.newRepo).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ devices, defaultDeviceId: "dev-1" }));
+
+    const [onDone] = mocks.newRepo.mock.calls[0];
+    onDone({ id: "proj-9", name: "Zephyr" }, { id: "dev-1" });
+    document.querySelector("#scrim").classList.remove("show");
+    await settle();
+    expect(picker().value).toBe("dev-1/proj-9");
+    expect(picker().selectedOptions[0].textContent).toBe("Zephyr");
+    expect(field("[name=agent-label]").value).toBe("Keeper");
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it("returns after cancellation even as background views continue to paint", async () => {
+    mocks.newRepo.mockImplementation(() => document.querySelector("#scrim").classList.add("show"));
+    await open("agent", { projectKey: "dev-1/proj-2" });
+    pick("__new__");
+    document.querySelector("#scrim").classList.remove("show");
+    const update = setInterval(() => document.querySelector("#opener").classList.toggle("active"), 30);
+    try {
+      await settle();
+      expect(dialog()).not.toBeNull();
+    } finally {
+      clearInterval(update);
+    }
+  });
+
+  it("returns to the project it was on when the sheet is cancelled", async () => {
+    mocks.newRepo.mockImplementation(() => document.querySelector("#scrim").classList.add("show"));
+    await open("agent", { projectKey: "dev-1/proj-2" });
+    pick("__new__");
+    document.querySelector("#scrim").classList.remove("show");
+    await settle();
+    expect(picker().value).toBe("dev-1/proj-2");
+  });
+
+  it("keeps the editor hidden across slow wizard startup and progress handoff", async () => {
+    const startup = Promise.withResolvers();
+    mocks.wizard.mockReturnValue({ ready: startup.promise });
+    await open("agent", { projectKey: "dev-1/proj-1", environmentNavigation: { creationSupport: { "dev-1": true } } });
+    type("[name=agent-label]", "Keeper");
+    pick("__new__");
+    await settle();
+    expect(dialog()).toBeNull();
+    const wizard = document.body.appendChild(document.createElement("div"));
+    wizard.id = "create-scrim";
+    startup.resolve();
+    await flush();
+    wizard.remove();
+    await flush();
+    const progress = document.body.appendChild(document.createElement("div"));
+    progress.id = "create-workspace-progress-scrim";
+    await settle();
+    expect(dialog()).toBeNull();
+    progress.remove();
+    await settle();
+    expect(field("[name=agent-label]").value).toBe("Keeper");
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it("returns the editor if the wizard cannot read its targets", async () => {
+    const startup = Promise.withResolvers();
+    mocks.wizard.mockReturnValue({ ready: startup.promise });
+    await open("agent", { projectKey: "dev-1/proj-2", environmentNavigation: { creationSupport: { "dev-1": true } } });
+    pick("__new__");
+    startup.reject(new Error("Targets unavailable"));
+    await settle();
+    expect(picker().value).toBe("dev-1/proj-2");
+    expect(dialog().textContent).toContain("Targets unavailable");
+  });
+
+  it("uses the wizard on environment devices, even with no projects, and keeps the route it made", async () => {
+    let scrim;
+    mocks.wizard.mockImplementation(() => {
+      scrim = Object.assign(document.createElement("div"), { id: "create-scrim" });
+      document.body.append(scrim);
+      return { ready: Promise.resolve(), close: vi.fn() };
+    });
+    const getProjects = () => [{ id: "proj-7", name: "Nova", deviceId: "dev-1", projectKey: "dev-1/proj-7" }];
+    await open("agent", { projects: [], environmentNavigation: { creationSupport: { "dev-1": true } }, getProjects });
+    expect(field(".inbox-create-empty").hidden).toBe(false);
+    pick("__new__");
+    expect(mocks.wizard).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false, navigate: expect.any(Function) }));
+    expect(mocks.newRepo).not.toHaveBeenCalled();
+
+    mocks.wizard.mock.calls[0][0].navigate({ name: "workspace", deviceId: "dev-1", projectId: "proj-7", workspaceId: "ws-7" });
+    scrim.remove();
+    await settle();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(picker().value).toBe("dev-1/proj-7");
+    expect(picker().selectedOptions[0].textContent).toBe("Nova");
+    expect(field("[name=inbox-create-placement]:checked").value).toBe("workspace");
+  });
+});

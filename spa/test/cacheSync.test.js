@@ -59,6 +59,7 @@ vi.mock("../src/appState.js", async () => ({ App: (await import("../src/app.js")
 vi.mock("../src/app.js", () => ({ App }));
 
 let registeredWatchers = [];
+let inboxDatesSupported = false;
 let projectWorkersSupported = false;
 let scopedSupported = false;
 let deviceScopedSupported = false;
@@ -69,7 +70,7 @@ vi.mock("../src/core/changeEvents.js", () => ({
   bridgeApiVersion: () => deviceWireVersion,
   // The greeting says which kinds a bridge carries; a stand-in that
   // answers none would have the sync layer ask for none of the new ones.
-  bridgeCapabilities: () => ({ sync: { device: deviceScopedSupported, projectTasks: scopedSupported, task: scopedSupported }, agents: { projectWorkers: projectWorkersSupported }, changes: { subscriptions: true, kinds: ["state", "thread", "git", "files", "terminals", "tasks"] } }),
+  bridgeCapabilities: () => ({ inbox: { messageFacts: inboxDatesSupported }, sync: { device: deviceScopedSupported, projectTasks: scopedSupported, task: scopedSupported }, agents: { projectWorkers: projectWorkersSupported }, changes: { subscriptions: true, kinds: ["state", "thread", "git", "files", "terminals", "tasks"] } }),
   // A stand-in bridge holds whatever it is asked to at once
   // (test/cacheSyncDelivery.test.js drives the real one).
   subscriptionsSettledFor: async () => {},
@@ -170,6 +171,7 @@ beforeEach(async () => {
   globalThis.IDBKeyRange = IDBKeyRange;
   delete globalThis.navigator?.locks;
   registeredWatchers = [];
+  inboxDatesSupported = false;
   projectWorkersSupported = false;
   scopedSupported = false;
   deviceScopedSupported = false;
@@ -3112,6 +3114,24 @@ const expectRuntimeBoard = (feed, observation) => {
   expect(feed.plans).toEqual(stampedRuntimeRows(observation.plans));
   expect(feed.runs).toEqual(stampedRuntimeRows(observation.runs));
 };
+
+it("hydrates scoped inbox dates for a watched idle project worker missing from the board", async () => {
+  vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
+  deviceScopedSupported = true; projectWorkersSupported = true; inboxDatesSupported = true;
+  script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
+  script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "device-cursor", changes: [] });
+  const pin = expectedDeviceProjectRoster.agents[1];
+  script["board.list"] = () => ({ items: [{ kind: "project", entity_id: "project-owner", agents: [pin] }] });
+  const date = "2026-12-14T16:30:00Z";
+  script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [
+    { ...expectedDeviceWorker, state: "idle", working: false, last_message_at: date, ended_at: date }, pin,
+  ] });
+  try {
+    sync.startCacheSync(); await passesSettled(sync, "dev-1");
+    expect((await read("project-owner", "project-agents")).value.agents[0])
+      .toMatchObject({ id: "worker", last_message_at: date, ended_at: date });
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it("refreshes a cached working project worker through the full roster on reconnect", async () => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });

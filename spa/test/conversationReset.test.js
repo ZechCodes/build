@@ -179,13 +179,14 @@ it("immediately replaces cached alias generations and summaries on another owner
   const otherRowAddress = { ...rowAddress, entityId: "other-owner" };
   const otherThreadAddress = { ...address, entityId: "other-owner" };
   const alias = { id: "alias-2", conversation_id: address.sub, thread_id: "old-thread", thread_generation_revision: 0,
+    last_message_at: "2026-12-01T00:00:00Z", ended_at: "2026-12-01T00:00:00Z",
     provider: "pi", model: "alias-model", choice_revision: 5, active_model: "old-active-model", topic: "old topic", unread_count: 8, working: true, last_context_tokens: 40000 };
   await writeCached(otherRowAddress, { agents: [alias], summary: "old summary", thread: { id: "old-thread", items: [item(10, "other owner old words")] } });
   await writeCached(otherThreadAddress, { thread_id: "old-thread", items: [item(10, "other owner old words")], deliveredSequence: 10 });
   await applyConversationReset(context, resetAnswer());
   const otherRow = (await readCached(otherRowAddress)).value;
   expect(otherRow.agents[0]).toMatchObject({ provider: "pi", model: "alias-model", thread_id: "new-thread", thread_generation_revision: 1,
-    choice_revision: 6, active_model: "alias-model", topic: null, unread_count: 0, working: false, last_context_tokens: null });
+    last_message_at: null, ended_at: null, choice_revision: 6, active_model: "alias-model", topic: null, unread_count: 0, working: false, last_context_tokens: null });
   expect(otherRow.thread.items).toEqual([]);
   expect(otherRow.summary).toBe("");
   expect((await readCached(otherThreadAddress)).value.items).toEqual([]);

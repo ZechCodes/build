@@ -1,0 +1,71 @@
+// Making an agent from the inbox's create modal.
+//
+// An agent needs a conversation owner to stand on. The project's own owner
+// takes it as a worker beside the pinned coordinator (`project_role`), an
+// existing workspace's owner takes it as one more agent, and a new workspace is
+// cut first and then treated as an existing one. Each owner is ensured with the
+// same verb the rail ensures it with (core/agentRailContext.js), so an owner
+// nobody has opened yet is minted rather than refused.
+//
+// `agent.add` carries no `made_by_agent`, so the bridge watches the new
+// conversation for the user: it lands in the watched inbox from creation.
+
+import { conversationRoute } from "./router.js";
+import { AGENT_PLACEMENTS } from "./inboxCreateModel.js";
+
+const ownerOf = (answer, verb) => {
+  const entityId = answer?.entity_id || answer?.run_id;
+  if (!entityId) throw new Error(`${verb} did not return an entity id`);
+  return entityId;
+};
+
+async function workspaceOwner(call, workspaceId) {
+  const verb = "workspace.ensure_conversation";
+  return { kind: "workspace", workspaceId, entityId: ownerOf(await call(verb, { workspace_id: workspaceId }), verb) };
+}
+
+/** How each placement finds (or makes) the owner the agent stands on. */
+const OWNERS = Object.freeze({
+  [AGENT_PLACEMENTS.project]: async ({ call, project, capabilities }) => {
+    if (!capabilities?.agents?.projectWorkers) throw new Error("Update this device to use project agents.");
+    const verb = "project.ensure_conversation";
+    const entityId = ownerOf(await call(verb, { project_id: project.projectId }), verb);
+    return { kind: "project", entityId, roleParams: { project_role: "worker" } };
+  },
+  [AGENT_PLACEMENTS.workspace]: ({ call, draft }) => workspaceOwner(call, draft.workspaceId),
+  [AGENT_PLACEMENTS.newWorkspace]: async ({ call, project, draft, onWorkspaceCreated }) => {
+    const created = await call("workspace.create", { project_id: project.projectId, name: draft.workspaceName.trim() });
+    const workspaceId = created?.workspace_id || created?.id;
+    if (!workspaceId) throw new Error("workspace.create did not return a workspace");
+    onWorkspaceCreated?.({ ...created, id: workspaceId });
+    return workspaceOwner(call, workspaceId);
+  },
+});
+
+/**
+ * Create the agent the draft describes. Answers the agent and the route to its
+ * conversation.
+ *
+ * `onWorkspaceCreated` hears about a workspace the moment it exists, so a
+ * caller whose agent is then refused can retry on that workspace instead of
+ * cutting another. `creationId` makes a retried `agent.add` answer the agent
+ * the first one made.
+ */
+export async function createInboxAgent({ call, project, draft, capabilities, creationId, onWorkspaceCreated = null }) {
+  const findOwner = OWNERS[draft.placement] || OWNERS[AGENT_PLACEMENTS.project];
+  const owner = await findOwner({ call, project, draft, capabilities, onWorkspaceCreated });
+  const name = String(draft.name || "").trim();
+  const added = await call("agent.add", {
+    entity_id: owner.entityId,
+    creation_id: creationId,
+    ...owner.roleParams,
+    ...(name ? { name } : null),
+  });
+  const agent = added?.agent;
+  if (!agent?.id) throw new Error("agent.add did not return the created agent");
+  const route = conversationRoute({
+    kind: owner.kind, projectId: project.projectId, deviceId: project.deviceId,
+    workspaceId: owner.workspaceId, agentId: agent.id,
+  });
+  return { agent, route };
+}

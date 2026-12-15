@@ -502,6 +502,56 @@ it("a retired conversation thread rejects stale device digests without advancing
   expect((await writer.readCursor()).cursor).toBe("cursor-1");
 });
 
+it("scoped inbox dates clear when a project chat resumes and when its last message is removed", async () => {
+  const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+  const { inboxConversations } = await import("../src/core/inboxConversations.js");
+  const owner = "project-owner", at = "2026-12-14T15:30:00Z";
+  const agent = { id: "child", thread_id: "thread", state: "live", working: false, turn_open: false };
+  const roster = (fields) => ({ entity_id: owner, pinned_agent_id: agent.id, agents: [{ ...agent, ...fields }] });
+  await cache.writeCached(address("project-agents", owner), roster({ last_message_at: at, ended_at: at }));
+  const readChat = async () => inboxConversations({ projects: [{
+    deviceId, id: "project", entity_id: owner, projectKey: "synthetic-device/project",
+    projectRoster: await raw("project-agents", owner),
+  }] })[0];
+  expect(await readChat()).toMatchObject({ done: true, doneAtMs: Date.parse(at) });
+  const update = (fields) => enrichDeviceRuntimeState(deviceId, owner, roster(fields), () => true, { complete: true });
+  await update({ working: true, turn_open: true, last_message_at: at });
+  expect(await readChat()).toMatchObject({ working: true, done: false, doneAtMs: null, lastMessageMs: Date.parse(at) });
+  await update({});
+  expect(await readChat()).toMatchObject({ working: false, done: false, lastMessageMs: null });
+});
+
+it("scoped inbox dates follow the latest digest across board reads, pushes and durable catch-up", async () => {
+  const writer = create();
+  await publish(writer, deviceRecords(), { snapshot: true });
+  const { enrichDeviceRuntimeState, enrichDeviceRuntimeBoard } = await import("../src/core/scopedDeviceRuntime.js");
+  const agent = { id: "agent-1", thread_id: "thread-1", thread_generation_revision: 1 };
+  const last_message_at = "2026-12-14T16:30:00Z";
+  const readAgent = async () => (await raw("row", "owner-1")).agents[0];
+  const push = (fields) => enrichDeviceRuntimeState(deviceId, "owner-1",
+    { agents: [{ ...agent, ...fields }] }, () => true, { pushed: true });
+  const capture = await writer.capture();
+  const done = { last_message_at, ended_at: last_message_at };
+  await enrichDeviceRuntimeBoard(deviceId, { items: [{ kind: "branch", entity_id: "owner-1",
+    agents: [{ ...agent, ...done, working: false }] }] }, () => true);
+  expect(await readAgent()).toMatchObject(done);
+  const record = deviceRecords().find((entry) => entry.kind === "inbox_conversation");
+  expect(await writer.publish({ capture, records: [{ ...record, revision: "2" }],
+    expectedCursor: "cursor-1", response: response("inbox-dates") })).toBe(true);
+  await push({ state: "idle" });
+  await push({ thread_id: "other", working: true });
+  expect(await readAgent()).toMatchObject(done);
+  await push({ state: "live", working: true, last_message_at });
+  expect(await readAgent()).not.toHaveProperty("ended_at");
+  expect(await readAgent()).toMatchObject({ last_message_at, working: true });
+  await push(done);
+  const newer = "2026-12-14T16:35:00Z";
+  await push({ working: false, last_message_at: newer });
+  const feed = (await raw("feed")).items.find((item) => item.entity_id === "owner-1");
+  expect(feed.agents[0]).toMatchObject({ last_message_at: newer });
+  expect(feed.agents[0]).not.toHaveProperty("ended_at");
+});
+
 it("runtime state enrichment during a capture does not cancel durable catch-up or lose its newer working fields", async () => {
   const writer = create(); await publish(writer, deviceRecords(), { snapshot: true });
   const captured = await writer.capture();

@@ -22,7 +22,10 @@ export const inboxLayoutModules = {
 };
 
 /** A mounted production rail fed entirely by local records. Its fake device
- * session answers no transport, account or bridge and records only row opens. */
+ * session answers no transport, account or bridge and records only row opens.
+ * It opens on the Projects face: the grouped Inbox lists only watched chats
+ * and tasks, so the workspace, project and capture rows these seeds exercise
+ * live on Projects (#1610). */
 export async function mountInboxLayout(page, basePath, { captures = false, environments = false, theme = "light" } = {}) {
   await page.clock.setFixedTime(LAYOUT_NOW);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -89,7 +92,7 @@ export async function mountInboxLayout(page, basePath, { captures = false, envir
       return {};
     }, close() {}, peer() {}, onCarrier() {}, onPush() {} });
     await rail.initInboxRail();
-    inbox.setInboxView("inbox");
+    inbox.setInboxView("projects");
     await feed.startFeed();
     if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
   }, { deviceId: LAYOUT_DEVICE, captures, environments, theme });

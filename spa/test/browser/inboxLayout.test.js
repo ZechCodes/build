@@ -28,38 +28,31 @@ async function measureRow(row) {
   });
 }
 
+/** Open every grouped Inbox section the reader has not opened yet. */
+async function expandInboxGroups(page) {
+  const headings = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  while (await headings.count()) await headings.first().click();
+}
+
+const LEGACY_ROWS = LAYOUT_ROWS.filter((entry) => !entry.key.startsWith("tracker_task:"));
+const TASK_ROWS = LAYOUT_ROWS.filter((entry) => entry.key.startsWith("tracker_task:"));
+
 for (const width of [1280, 390]) {
-  it(`puts the project above live rows and compact Recent names and facts at ${width}px`, async () => {
+  it(`leaves workspace and project rows to Projects and lists each watched task once on the Inbox at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountInboxLayout(page, basePath);
       await showInboxLayoutFace(page, "inbox");
-      const live = await measureRow(rowFor(page, LAYOUT_ROWS[0].key));
-      for (const entry of LAYOUT_ROWS) {
-        const row = rowFor(page, entry.key);
-        const measured = await measureRow(row);
-        expect(measured.projectText, entry.key).toBe(entry.project);
-        expect(measured.title, entry.key).toBe(entry.name);
-        expect(measured.projectInName, entry.key).toBe(false);
-        expect(measured.recent, entry.key).toBe(entry.recent);
-        expect(measured.project.width, entry.key).toBeGreaterThan(0);
-        expect(measured.name.width, entry.key).toBeGreaterThan(0);
-        expect(measured.facts.width, entry.key).toBeGreaterThan(0);
-        expect(measured.name.top, entry.key).toBeGreaterThanOrEqual(measured.project.bottom);
-        const compact = entry.recent && !entry.key.startsWith("tracker_task:");
-        expect(measured.floatingFacts, entry.key).toBe(compact);
-        if (compact) {
-          expect(Math.abs(measured.facts.centerY - measured.name.centerY), entry.key).toBeLessThanOrEqual(1);
-          expect(measured.facts.left, entry.key).toBeGreaterThanOrEqual(measured.titleBox.right);
-          expect(measured.name.left - live.name.left, entry.key).toBe(13);
-          expect(measured.project.left, entry.key).toBe(measured.name.left);
-          expect(Math.abs(measured.dot.centerY - measured.name.centerY), entry.key).toBeLessThanOrEqual(1);
-        } else expect(measured.facts.top, entry.key).toBeGreaterThanOrEqual(measured.name.bottom);
-        expect(measured.project.left, entry.key).toBeGreaterThanOrEqual(measured.row.left);
-        expect(measured.project.right, entry.key).toBeLessThanOrEqual(measured.row.right);
-        expect(measured.factsText, entry.key).not.toBe("");
-        if (entry.key.startsWith("workspace:")) {
-          expect(await row.locator("[data-workspace-done]").count(), entry.key).toBe(entry.recent ? 0 : 1);
-        }
+      await expandInboxGroups(page);
+      expect(await page.locator("#inbox-list .inbox-entry, #inbox-list .inbox-project").count()).toBe(0);
+      for (const entry of LEGACY_ROWS) {
+        expect(await page.locator(`#inbox-list [data-key="${entry.key}"]`).count(), entry.key).toBe(0);
+      }
+      for (const entry of TASK_ROWS) {
+        const row = page.locator(`#inbox-list .conversation-row[data-kind="task"][data-key="${entry.key}"]`);
+        expect(await row.count(), entry.key).toBe(1);
+        expect(await row.locator(".conversation-context").textContent(), entry.key).toContain(entry.project);
+        const box = await row.boundingBox();
+        expect(box.width, entry.key).toBeGreaterThan(0);
       }
       await disposeInboxLayout(page);
     }, { width, height: 960, hasTouch: width === 390 });
@@ -80,6 +73,10 @@ for (const width of [1280, 390]) {
           expect(compact.floatingFacts, entry.key).toBe(true);
           expect(Math.abs(compact.facts.centerY - compact.name.centerY), entry.key).toBeLessThanOrEqual(1);
           expect(compact.facts.left, entry.key).toBeGreaterThanOrEqual(compact.titleBox.right);
+          expect(Math.abs(compact.dot.centerY - compact.name.centerY), entry.key).toBeLessThanOrEqual(1);
+        }
+        if (entry.key.startsWith("workspace:")) {
+          expect(await row.locator("[data-workspace-done]").count(), entry.key).toBe(entry.recent ? 0 : 1);
         }
       }
       const own = rowFor(page, `project-agent:${LAYOUT_DEVICE}/live-project`);
@@ -114,23 +111,21 @@ for (const width of [1280, 390]) {
     }, { width, height: 960, hasTouch: width === 390 });
   }, 30_000);
 
-  it(`labels known-project captures above their existing rows without inventing unknown projects at ${width}px`, async () => {
+  it(`keeps known and unknown captures on Projects only, unlabelled under their blocks, at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountInboxLayout(page, basePath, { captures: true });
       for (const face of ["inbox", "projects"]) {
         await showInboxLayoutFace(page, face);
+        if (face === "inbox") await expandInboxGroups(page);
         for (const known of [false, true]) for (const quiet of [false, true]) {
-          const row = rowFor(page, `capture:layout-${known ? "known" : "unknown"}-${quiet ? "quiet" : "live"}`);
-          const project = row.locator(".inbox-project-line");
-          expect(await project.count()).toBe(known && face === "inbox" ? 1 : 0);
-          expect(await row.locator("[data-capture-reroute]").count()).toBe(1);
-          if (known && face === "inbox") {
-            const placement = await row.evaluate((element) => ({
-              project: element.querySelector(".inbox-project-line").getBoundingClientRect().bottom,
-              name: element.querySelector(".stitle").getBoundingClientRect().top,
-            }));
-            expect(placement.name).toBeGreaterThanOrEqual(placement.project);
+          const key = `capture:layout-${known ? "known" : "unknown"}-${quiet ? "quiet" : "live"}`;
+          if (face === "inbox") {
+            expect(await page.locator(`#inbox-list [data-key="${key}"]`).count(), key).toBe(0);
+            continue;
           }
+          const row = rowFor(page, key);
+          expect(await row.locator(".inbox-project-line").count(), key).toBe(0);
+          expect(await row.locator("[data-capture-reroute]").count(), key).toBe(1);
         }
       }
       await disposeInboxLayout(page);
@@ -138,10 +133,10 @@ for (const width of [1280, 390]) {
   }, 30_000);
 }
 
-it.each(["inbox", "projects"])("preserves workspace, task and project row nodes across a live cached reorder in %s", async (face) => {
+it("preserves workspace, task and project row nodes across a live cached reorder in projects", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountInboxLayout(page, basePath);
-    await showInboxLayoutFace(page, face);
+    await showInboxLayoutFace(page, "projects");
     const key = `workspace:${LAYOUT_DEVICE}/live-workspace`;
     await page.evaluate(async ({ key, deviceId }) => {
       window.__inboxLayoutNodes = [...document.querySelectorAll("#inbox-list .inbox-entry")]
@@ -151,9 +146,10 @@ it.each(["inbox", "projects"])("preserves workspace, task and project row nodes 
       await window.__layoutModules.cache.writeCached(address, rows.map((row) =>
         `workspace:${row.workspaceKey}` === key ? { ...row, session_started_ms: Date.now(), last_activity_ms: Date.now() } : row));
     }, { key, deviceId: LAYOUT_DEVICE });
-    const container = face === "inbox" ? "#inbox-list" : `.inbox-project[data-project="${LAYOUT_DEVICE}/live-project"] .inbox-project-rows`;
+    const container = `.inbox-project[data-project="${LAYOUT_DEVICE}/live-project"] .inbox-project-rows`;
     await page.waitForFunction(({ container, key }) => [...document.querySelector(container).children]
       .filter((row) => row.matches(".inbox-entry")).at(-1)?.dataset.key === key, { container, key });
+    expect(await page.evaluate(() => window.__inboxLayoutNodes.length)).toBeGreaterThanOrEqual(LAYOUT_ROWS.length);
     expect(await page.evaluate(() => window.__inboxLayoutNodes.every(([key, node]) =>
       [...document.querySelectorAll("#inbox-list .inbox-entry")].find((row) => row.dataset.key === key) === node))).toBe(true);
     await disposeInboxLayout(page);
@@ -161,24 +157,26 @@ it.each(["inbox", "projects"])("preserves workspace, task and project row nodes 
 }, 30_000);
 
 for (const width of [1280,390]) for (const theme of ["light","dark"]) {
-  it(`keeps environment badge letters out of inbox heads and flat labels at ${width}px in ${theme}`, async () => {
+  it(`keeps environment badge letters out of project heads and the grouped Inbox at ${width}px in ${theme}`, async () => {
     await session.withPage(async ({page,basePath}) => {
       await mountInboxLayout(page,basePath,{environments:true,theme});
-      for (const face of ["projects","inbox"]) {
-        await showInboxLayoutFace(page,face);
-        const label = face === "projects" ? blockFor(page).locator('.inbox-project-name')
-          : rowFor(page,`workspace:${LAYOUT_DEVICE}/live-workspace`).locator('.inbox-project-line .inbox-tag');
-        await label.locator('.identity-badge').waitFor({state:'attached'});
-        expect((await label.textContent()).trim()).toBe('Shared › Build');
-        const painted = await label.locator('.identity-badge').evaluate(badge => {
-          const rect=badge.getBoundingClientRect();
-          return {text:badge.textContent,size:[rect.width,rect.height],hidden:badge.getAttribute('aria-hidden'),
-            glyph:getComputedStyle(badge.querySelector('.identity-letters'),'::before').content};
-        });
-        expect(painted).toEqual({text:'',size:[16,16],hidden:'true',glyph:'"BU"'});
-        if(face === 'projects')expect(await label.ariaSnapshot()).toContain('button "Fold Build"');
-        await captureLayout(page,`inbox-badges-${face}-${width}-${theme}.png`);
-      }
+      await showInboxLayoutFace(page,"projects");
+      const label = blockFor(page).locator('.inbox-project-name');
+      await label.locator('.identity-badge').waitFor({state:'attached'});
+      expect((await label.textContent()).trim()).toBe('Shared › Build');
+      const painted = await label.locator('.identity-badge').evaluate(badge => {
+        const rect=badge.getBoundingClientRect();
+        return {text:badge.textContent,size:[rect.width,rect.height],hidden:badge.getAttribute('aria-hidden'),
+          glyph:getComputedStyle(badge.querySelector('.identity-letters'),'::before').content};
+      });
+      expect(painted).toEqual({text:'',size:[16,16],hidden:'true',glyph:'"BU"'});
+      expect(await label.ariaSnapshot()).toContain('button "Fold Build"');
+      await captureLayout(page,`inbox-badges-projects-${width}-${theme}.png`);
+      await showInboxLayoutFace(page,"inbox");
+      await expandInboxGroups(page);
+      expect(await page.locator('#inbox-list .conversation-row').count()).toBeGreaterThan(0);
+      expect(await page.locator('#inbox-list .identity-badge, #inbox-list .inbox-project-line').count()).toBe(0);
+      await captureLayout(page,`inbox-badges-inbox-${width}-${theme}.png`);
       await disposeInboxLayout(page);
     },{width,height:960,hasTouch:width<900});
   },30_000);

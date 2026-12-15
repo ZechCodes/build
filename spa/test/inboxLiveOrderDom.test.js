@@ -74,10 +74,10 @@ async function openBranch(projectId = "zulu") {
   return branchField();
 }
 
-it.each([ ["inbox", true], ["inbox", false], ["projects", true], ["projects", false] ])(
-  "keeps a capture branch draft when the cutoff remounts it in %s (focused: %s)", async (view, focused) => {
+it.each([true, false])(
+  "keeps a capture branch draft when the cutoff remounts it in Projects (focused: %s)", async (focused) => {
     const deadline = NOW + 10_000;
-    await boot(view, [], [capture({ last_activity: new Date(deadline - DAY).toISOString() })]);
+    await boot("projects", [], [capture({ last_activity: new Date(deadline - DAY).toISOString() })]);
     const field = await openBranch();
     field.focus();
     field.value = "build/typed-draft";
@@ -95,7 +95,7 @@ it.each([ ["inbox", true], ["inbox", false], ["projects", true], ["projects", fa
       await vi.waitFor(() => expect(field.isConnected).toBe(false), WAIT);
     }
     expect(field.isConnected).toBe(false);
-    const scope = view === "inbox" ? "inbox" : `${DEVICE}/zulu`;
+    const scope = `${DEVICE}/zulu`;
     document.querySelector(`[data-recent-toggle="${scope}"]`).click();
     await vi.waitFor(() => expect(branchField()?.value).toBe("build/typed-draft"), WAIT);
     expect(branchField()).not.toBe(field);
@@ -110,7 +110,7 @@ it.each([ ["inbox", true], ["inbox", false], ["projects", true], ["projects", fa
 );
 
 it("keeps destination drafts separate across face and rail remounts", async () => {
-  await boot("inbox", [], [capture()]);
+  await boot("projects", [], [capture()]);
   const zulu = await openBranch();
   zulu.value = "build/zulu-draft";
   zulu.dispatchEvent(new Event("input", { bubbles: true }));
@@ -120,6 +120,8 @@ it("keeps destination drafts separate across face and rail remounts", async () =
   alpha.dispatchEvent(new Event("input", { bubbles: true }));
   await openBranch("zulu");
   await vi.waitFor(() => expect(branchField()?.value).toBe("build/zulu-draft"), WAIT);
+  modules.inboxView.setInboxView("inbox");
+  expect(branchField()).toBeUndefined();
   modules.inboxView.setInboxView("projects");
   expect(branchField().value).toBe("build/zulu-draft");
 
@@ -133,7 +135,7 @@ it("keeps destination drafts separate across face and rail remounts", async () =
 });
 
 it("keeps a capture's branch draft on its original device", async () => {
-  await boot("inbox", [], [capture()]);
+  await boot("projects", [], [capture()]);
   const original = await openBranch();
   original.value = "build/original-device";
   original.dispatchEvent(new Event("input", { bubbles: true }));
@@ -156,12 +158,12 @@ it("keeps a capture's branch draft on its original device", async () => {
   await vi.waitFor(() => expect(branchField()?.value).toBe("build/original-device"), WAIT);
 });
 
-it.each(["inbox", "projects"])("moves rows and blocks after a cached activity push in %s", async (view) => {
+it("moves rows and blocks after a cached activity push in Projects", async () => {
   const longer = workspace("longer", "zulu", NOW - 6 * HOUR, NOW - HOUR);
   const shorter = workspace("shorter", "alpha", NOW - 2 * HOUR, NOW - HOUR);
-  await boot(view, [shorter, longer]);
+  await boot("projects", [shorter, longer]);
   expect(activeKeys()).toEqual([rowKey("longer"), rowKey("shorter")]);
-  if (view === "projects") expect(blockKeys()).toEqual([`${DEVICE}/zulu`, `${DEVICE}/alpha`]);
+  expect(blockKeys()).toEqual([`${DEVICE}/zulu`, `${DEVICE}/alpha`]);
   const kept = activeRows().find((row) => row.dataset.key === rowKey("longer"));
 
   // A new streak begins after a long gap. The existing row must move without
@@ -170,10 +172,10 @@ it.each(["inbox", "projects"])("moves rows and blocks after a cached activity pu
     { ...longer, session_started_ms: NOW, last_activity_ms: NOW }]);
   await vi.waitFor(() => expect(activeKeys()).toEqual([rowKey("shorter"), rowKey("longer")]), WAIT);
   expect(activeRows().find((row) => row.dataset.key === rowKey("longer"))).toBe(kept);
-  if (view === "projects") expect(blockKeys()).toEqual([`${DEVICE}/alpha`, `${DEVICE}/zulu`]);
+  expect(blockKeys()).toEqual([`${DEVICE}/alpha`, `${DEVICE}/zulu`]);
 });
 
-it.each(["inbox", "projects"])("keeps every node when a project agent reorders among workspace rows in %s", async (view) => {
+it("keeps every node when a project agent reorders among workspace rows in Projects", async () => {
   const ownedProject = { ...projects[1], entity_id: "project-run" };
   const early = workspace("early", "zulu", NOW - 6 * HOUR, NOW - HOUR);
   const late = workspace("late", "zulu", NOW - 2 * HOUR, NOW - HOUR);
@@ -182,36 +184,34 @@ it.each(["inbox", "projects"])("keeps every node when a project agent reorders a
     projectKey: ownedProject.projectKey, session_started_ms: NOW - 7 * HOUR, last_activity_ms: NOW,
     agents: [{ id: "pin", topic: "Project conversation", watched: true, unread_count: 2 }] };
   await modules.cache.writeCached(address("projects"), [projects[0], ownedProject]);
-  await boot(view, [early, late, other], [conversation]);
+  await boot("projects", [early, late, other], [conversation]);
   const agentKey = `project-agent:${ownedProject.projectKey}`;
   const allRows = () => [...document.querySelectorAll("#inbox-list .inbox-entry")];
   const keys = () => allRows().map((row) => row.dataset.key);
   // Alpha's agent was never talked to: the Projects face does not list it (#1215).
-  const firstKeys = view === "inbox"
-    ? [agentKey, rowKey("early"), rowKey("other"), rowKey("late"), `project-agent:${projects[0].projectKey}`]
-    : [agentKey, rowKey("early"), rowKey("late"), rowKey("other")];
+  const firstKeys = [agentKey, rowKey("early"), rowKey("late"), rowKey("other")];
   await vi.waitFor(() => expect(keys()).toEqual(firstKeys), WAIT);
   const kept = new Map(allRows().map((row) => [row.dataset.key, row]));
   const keptBlocks = new Map([...document.querySelectorAll(".inbox-project")].map((block) => [block.dataset.project, block]));
   await modules.cache.writeCached(address("workspaces"), [{ ...early, session_started_ms: NOW, last_activity_ms: NOW }, late, other]);
   await modules.cache.writeCached(address("feed"), { items: [{ ...conversation, session_started_ms: NOW - HOUR }], runs: [] });
   const expected = [rowKey("other"), rowKey("late"), agentKey, rowKey("early")];
-  await vi.waitFor(() => expect(keys()).toEqual(view === "projects" ? expected : [rowKey("other"), rowKey("late"), agentKey, rowKey("early"), `project-agent:${projects[0].projectKey}`]), WAIT);
+  await vi.waitFor(() => expect(keys()).toEqual(expected), WAIT);
   for (const row of allRows()) expect(row).toBe(kept.get(row.dataset.key));
   for (const block of document.querySelectorAll(".inbox-project")) expect(block).toBe(keptBlocks.get(block.dataset.project));
   expect(kept.get(agentKey).querySelector(".inbox-status-unread")).not.toBeNull();
 });
 
-it.each(["inbox", "projects"])("folds at the exact 24h cutoff without another push in %s", async (view) => {
+it("folds at the exact 24h cutoff without another push in Projects", async () => {
   const deadline = NOW + 1000;
-  await boot(view, [workspace("aging", "zulu", deadline - DAY - HOUR, deadline - DAY)]);
+  await boot("projects", [workspace("aging", "zulu", deadline - DAY - HOUR, deadline - DAY)]);
   await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
   expect(activeKeys()).toEqual([rowKey("aging")]);
   await vi.advanceTimersByTimeAsync(1);
   expect(activeKeys()).toEqual([]);
   const recent = document.querySelector('[data-recent-toggle]');
   expect(recent).not.toBeNull();
-  if (view === "projects") expect(recent.closest(".inbox-project").dataset.project).toBe(`${DEVICE}/zulu`);
+  expect(recent.closest(".inbox-project").dataset.project).toBe(`${DEVICE}/zulu`);
 });
 
 it("moves a mounted project below dated standing work at cutoff and back on new activity", async () => {
@@ -311,8 +311,8 @@ it("sinks a project whose conversation has no dated activity below dated work, a
   expect(document.activeElement).toBe(heading);
 });
 
-it.each(["inbox", "projects"])("rechecks suspended time when the page becomes visible in %s", async (view) => {
-  await boot(view, [workspace("suspended", "zulu", NOW - HOUR, NOW)]);
+it("rechecks suspended time when the page becomes visible in Projects", async () => {
+  await boot("projects", [workspace("suspended", "zulu", NOW - HOUR, NOW)]);
   vi.setSystemTime(NOW + DAY);
   document.dispatchEvent(new Event("visibilitychange"));
   expect(activeKeys()).toEqual([]);
@@ -320,7 +320,7 @@ it.each(["inbox", "projects"])("rechecks suspended time when the page becomes vi
 
 it("reschedules from the newest cached activity and cancels the clock on unmount", async () => {
   const aging = workspace("aging", "zulu", NOW - DAY - HOUR, NOW - DAY + 1000);
-  await boot("inbox", [aging]);
+  await boot("projects", [aging]);
   await modules.cache.writeCached(address("workspaces"), [{ ...aging, name: "Renewed", last_activity_ms: NOW }]);
   await vi.waitFor(() => expect(activeRows()[0]?.textContent).toContain("Renewed"), WAIT);
   await vi.advanceTimersByTimeAsync(1000);
@@ -352,4 +352,58 @@ it("keeps the block selected when the open project conversation goes quiet (#121
   expect(alphaBlock.isConnected).toBe(true);
   expect(alphaBlock.classList.contains("active")).toBe(true);
   expect(alphaBlock.querySelector(".inbox-entry.active")).toBeNull();
+});
+
+it("keeps the selected chat visible until five seconds after leaving, across read pushes and returns", async () => {
+  const { App } = await import("../src/app.js");
+  const choose = (agent) => {
+    App.route = { name: "workspace", workspaceId: "work", projectId: "zulu", deviceId: DEVICE, agent };
+    modules.inboxView.inboxListRouteChanged();
+  };
+  const feed = count => ({ items: [{ kind: "branch", entity_id: "run", project_id: "zulu",
+    projectKey: DEVICE + "/zulu", deviceId: DEVICE, agents: [{ id: "reader", watched: true, unread_count: count }] }] });
+  await modules.cache.writeCached(address("workspaces"), [{ ...workspace("work", "zulu", NOW, NOW), entity_id: "run" }]);
+  await modules.cache.writeCached(address("feed"), feed(1));
+  modules.inboxView.setInboxView("inbox");
+  modules.inboxView.mountInboxList();
+  await modules.taskFeed.startFeed();
+  const row = () => document.querySelector("[data-inbox-group=unread] .conversation-row");
+  await vi.waitFor(() => expect(row()).not.toBeNull(), WAIT);
+  choose("reader");
+  expect(row().querySelector("button").getAttribute("aria-current")).toBe("page");
+  await modules.cache.writeCached(address("feed"), feed(0));
+  await vi.waitFor(() => expect(row().querySelector(".conversation-count")).toBeNull(), WAIT);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(row()).not.toBeNull();
+  choose("other");
+  await vi.advanceTimersByTimeAsync(4999);
+  choose("reader");
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(row()).not.toBeNull();
+  choose("other");
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(row()).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(row()).toBeNull();
+  document.querySelector("[data-inbox-group=idle] button").click();
+  expect(document.querySelectorAll(".conversation-row")).toHaveLength(1);
+});
+
+it("changes visible message times to dates at local midnight without a cache update", async () => {
+  const midnight = new Date(2026, 9, 17).getTime();
+  const last = midnight - 60000;
+  vi.setSystemTime(midnight - 10000);
+  await modules.cache.writeCached(address("workspaces"), [{ ...workspace("work", "zulu", NOW, NOW), entity_id: "run" }]);
+  await modules.cache.writeCached(address("feed"), { items: [{ kind: "branch", entity_id: "run", project_id: "zulu",
+    projectKey: DEVICE + "/zulu", deviceId: DEVICE, agents: [{ id: "reader", watched: true, unread_count: 1, last_message_at: last }] }] });
+  modules.inboxView.setInboxView("inbox");
+  modules.inboxView.mountInboxList();
+  await modules.taskFeed.startFeed();
+  const label = () => document.querySelector("#group-unread time")?.textContent;
+  await vi.waitFor(() => expect(label()).toBeDefined(), WAIT);
+  const time = label();
+  await vi.advanceTimersByTimeAsync(midnight - Date.now() - 1);
+  expect(label()).toBe(time);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(label()).toBe(new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(last));
 });

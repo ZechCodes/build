@@ -164,7 +164,10 @@ CREATE TABLE IF NOT EXISTS conversation_retention (
     high_watermark INTEGER NOT NULL,
     -- Julian-day values for pruned messages; capped at the policy maximum.
     -- Counts survive out-of-order timestamp pruning without keeping bodies.
-    pruned_message_times TEXT NOT NULL DEFAULT '[]'
+    pruned_message_times TEXT NOT NULL DEFAULT '[]',
+    -- The newest sent message retention deleted, as SentMessageFacts JSON:
+    -- its sequence, time and completion only, never its body.
+    latest_sent_message TEXT
 );
 
 CREATE TABLE IF NOT EXISTS captures (
@@ -652,6 +655,39 @@ pub(super) const THREAD_LAST_SEQUENCE_SQL: &str =
 /// deserializes the activity that may separate the last message from the tail.
 pub(super) const THREAD_LAST_MESSAGE_SQL: &str = "SELECT sequence, item FROM thread_items \
      WHERE agent_id = ?1 AND message = 1 ORDER BY sequence DESC LIMIT 1";
+
+/// The inbox's newest sent message: Build's own notices are not sent words.
+/// Walks the message index back past every notice above it; SQLite checks the
+/// from_build field of each candidate, and a project agent can sit under many.
+pub(super) const THREAD_LAST_SENT_MESSAGE_SQL: &str = "SELECT sequence, item FROM thread_items \
+     WHERE agent_id = ?1 AND message = 1 \
+     AND COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+     ORDER BY sequence DESC LIMIT 1";
+
+/// The newest sent message retention has already deleted, if any.
+pub(super) const THREAD_PRUNED_SENT_MESSAGE_SQL: &str =
+    "SELECT latest_sent_message FROM conversation_retention WHERE agent_id = ?1";
+
+/// The newest sent message one retention batch is about to delete: the same
+/// rows as its delete, so nothing still stored is recorded as pruned. A
+/// projection of exactly the facts kept, read by SQLite, so retention never
+/// deserializes a message and old or sparse rows (an obsolete role, a row
+/// that is not JSON) cannot fail it. Completion mirrors `reported_outcome`:
+/// an agent message whose `outcome` is completed, or that predates outcomes
+/// and says `done`. Anything else, a missing role included, is not.
+pub(super) const RETENTION_BATCH_SENT_MESSAGE_SQL: &str = "SELECT sequence, created_at, COALESCE(completed, 0) FROM ( \
+     SELECT sequence, \
+         CASE WHEN json_valid(item) THEN json_extract(item, '$.data.created_at') END AS created_at, \
+         CASE WHEN json_valid(item) THEN json_extract(item, '$.data.role') = 'agent' \
+             AND COALESCE(json_extract(item, '$.data.outcome'), \
+                 CASE WHEN json_extract(item, '$.data.done') THEN 'completed' END) = 'completed' \
+             ELSE 0 END AS completed, \
+         CASE WHEN json_valid(item) THEN COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+             AND json_type(item, '$.data.created_at') = 'text' ELSE 0 END AS sent \
+     FROM thread_items WHERE agent_id = ?1 AND message = 1 \
+     AND sequence IN (SELECT sequence FROM thread_items WHERE agent_id = ?1 AND sequence < ?2 \
+         ORDER BY sequence LIMIT ?3)) \
+     WHERE sent ORDER BY sequence DESC LIMIT 1";
 
 /// The dismissal line: the newest message no other agent signed. Read on its
 /// own because a hand-off is a message — it is the newest one whenever a

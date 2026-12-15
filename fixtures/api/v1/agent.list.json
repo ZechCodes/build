@@ -210,5 +210,13 @@
       "agents[].compaction"
     ],
     "legacy": "compact_at_tokens retains the conversation override or last device scalar; compaction.configured resolves the per-harness scope chain. A pending save does not change active evidence."
+  },
+  "inbox_message_facts": {
+    "since": "3.56.0",
+    "capability": "inbox.messageFacts",
+    "optional_fields": [
+      "agents[].last_message_at",
+      "agents[].ended_at"
+    ]
   }
 }

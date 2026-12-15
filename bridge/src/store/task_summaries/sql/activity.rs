@@ -71,12 +71,20 @@ pub(in crate::store::task_summaries) fn append_update() -> String {
         done=done_at()).replace("c.","tracker_task_summary_context.")
 }
 
+/// The newest comment's stored time: one seek on `tracker_comments_by_task`.
+/// Ordered like `done_at`, by the stored RFC 3339 text the bridge writes.
+fn last_comment_at(id: &str) -> String {
+    format!("(SELECT substr(created_at,1,64) FROM tracker_comments WHERE task_id={id} ORDER BY created_at DESC,id DESC LIMIT 1)")
+}
+
 pub(in crate::store::task_summaries) fn patch_card(id: &str) -> String {
-    format!("UPDATE tracker_task_summaries SET record=(SELECT CASE WHEN c.watched=1 THEN json_set(tracker_task_summaries.record,
+    format!("UPDATE tracker_task_summaries SET record=(SELECT CASE WHEN {last} IS NULL THEN json_remove(r,'$.last_comment_at')
+        ELSE json_set(r,'$.last_comment_at',{last}) END FROM (SELECT CASE WHEN c.watched=1 THEN json_set(tracker_task_summaries.record,
         '$.unread_count',c.unread_count,'$.unread_agent_comments',c.unread_agent_comments,'$.unread_mentions',c.unread_mentions,'$.unread_service_mentions',c.unread_service_mentions,
         '$.session_started_ms',c.session_started_ms,'$.last_activity_ms',c.last_activity_ms,'$.done_at',c.done_at)
         ELSE json_set(json_remove(tracker_task_summaries.record,'$.unread_count','$.unread_agent_comments','$.unread_mentions','$.unread_service_mentions','$.session_started_ms','$.last_activity_ms'),
-            '$.done_at',c.done_at) END FROM tracker_task_summary_context c WHERE c.task_id={id}) WHERE task_id={id};")
+            '$.done_at',c.done_at) END r FROM tracker_task_summary_context c WHERE c.task_id={id})) WHERE task_id={id};",
+        last = last_comment_at(id))
 }
 
 fn bounded_marker(value: &str) -> String {

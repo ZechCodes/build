@@ -1,5 +1,5 @@
 // Device journals own durable facts. Legacy pushes can still enrich existing
-// projections with process observations, which the device wire omits deliberately.
+// projections with process observations and message dates absent from the journal.
 import { mergeCachedRecordsTogether } from "./localCache.js";
 import { entityIdOf } from "./entityId.js";
 import { FEED_COLLECTIONS, stampRow } from "./feedMerge.js";
@@ -28,9 +28,25 @@ function runtimeAgent(held, incoming, complete) {
   return runtime;
 }
 
+// Optional dates belong to the same digest. A partial activity update can
+// end a completion hold, but only a full digest can report an empty chat.
+function reconcileInboxDates(runtime, incoming, complete) {
+  const dated = Object.hasOwn(incoming, "last_message_at");
+  if (complete && !dated) delete runtime.last_message_at;
+  if (incoming.working || ((dated || complete) && !Object.hasOwn(incoming, "ended_at"))) {
+    delete runtime.ended_at;
+  }
+  return runtime;
+}
+
 function runtimeAgents(held, incoming, complete) {
   const byId = new Map(incoming.map((agent) => [agent.id, agent]));
-  return held.map((agent) => runtimeAgent(agent, byId.get(agent.id), complete));
+  return held.map((agent) => {
+    const observation = byId.get(agent.id);
+    const next = runtimeAgent(agent, observation, complete);
+    if (!observation || next === agent) return next;
+    return reconcileInboxDates(next, observation, complete);
+  });
 }
 
 function runtimeRow(held, incoming, complete = false) {

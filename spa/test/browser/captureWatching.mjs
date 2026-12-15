@@ -20,6 +20,7 @@ await withLayoutPage(async ({ page, basePath }) => {
     merge: "src/core/feedMerge.js",
     contexts: "src/core/deviceContexts.js",
     inbox: "src/core/inboxShell.js",
+    inboxView: "src/core/inboxView.js",
   }, basePath);
   await page.evaluate(async () => {
     const { App } = window.__layoutModules.app;
@@ -36,12 +37,18 @@ await withLayoutPage(async ({ page, basePath }) => {
       work_summary: { pushes: 0, behind: 0, additions: 0, deletions: 0 } };
     const visible = { ...base, id: "visible", name: "User work", entity_id: "visible-run" };
     const muted = { ...base, id: "muted", name: "Agent work", entity_id: "muted-run" };
+    // Projects only shows the project agent once its conversation has history.
+    const now = Date.now();
+    const projectRun = { kind: "branch", run_id: "project-run", project_id: "review-project",
+      session_started_ms: now - 90000, last_activity_ms: now - 60000,
+      agents: [{ id: "project-agent", name: "Coordinator", watched: true }] };
     const visibleRun = { kind: "branch", run_id: "visible-run", project_id: "review-project",
-      workspace_id: "visible", agents: [{ id: "visible-agent", watched: true }] };
+      workspace_id: "visible", session_started_ms: now - 30000, last_activity_ms: now,
+      agents: [{ id: "visible-agent", name: "Builder", watched: true }] };
     const mutedRun = { kind: "branch", run_id: "muted-run", project_id: "review-project",
       workspace_id: "muted", agents: [{ id: "muted-agent", watched: false }] };
-    const snapshot = liveFeedSnapshot({ items: [visibleRun], runs: [visibleRun, mutedRun] },
-      { projects: [{ id: "review-project", name: "Review" }] }, { workspaces: [visible, muted] }, "review-device");
+    const snapshot = liveFeedSnapshot({ items: [visibleRun, projectRun], runs: [visibleRun, mutedRun, projectRun] },
+      { projects: [{ id: "review-project", name: "Review", entity_id: "project-run" }] }, { workspaces: [visible, muted] }, "review-device");
     await writeCached({ deviceId: "review-device", entityId: "", kind: "projects" }, snapshot.projects);
     await writeCached({ deviceId: "review-device", entityId: "", kind: "workspaces" }, snapshot.workspaces);
     await writeCached({ deviceId: "review-device", entityId: "", kind: "feed" }, snapshot);
@@ -52,17 +59,26 @@ await withLayoutPage(async ({ page, basePath }) => {
     await initInboxRail();
     await startFeed();
   });
-  await page.waitForFunction(() => [...document.querySelectorAll("#inbox-list .inbox-entry")]
-    .map((entry) => entry.dataset.key).join("|") ===
-    "workspace:review-device/visible|project-agent:review-device/review-project");
-  const rows = await page.locator("#inbox-list .inbox-entry").evaluateAll((entries) =>
-    entries.map((entry) => ({ key: entry.dataset.key, text: entry.textContent })));
-  if (rows.length !== 2 || rows[0]?.key !== "workspace:review-device/visible" || !rows[0].text.includes("User work")
-    || rows[1]?.key !== "project-agent:review-device/review-project" || rows.some((row) => row.text.includes("Agent work"))) {
-    throw new Error(`Unexpected inbox rows: ${JSON.stringify(rows)}`);
+  await page.locator('[data-inbox-group="idle"] > button').click();
+  const chats = page.locator('#inbox-list .conversation-row[data-kind="chat"]');
+  await chats.filter({ hasText: "User work" }).waitFor();
+  await chats.filter({ hasText: "Coordinator" }).waitFor();
+  if (await chats.count() !== 2 || await page.locator("#inbox-list .inbox-entry").count()) {
+    throw new Error("Expected only the two watched agents after the muted workspace push");
   }
   await page.locator("#inbox-rail").screenshot({ path: join(output, "inbox-muted.png"), animations: "disabled" });
-}, { width: 1280, height: 430 });
+  await page.evaluate(() => window.__layoutModules.inboxView.setInboxView("projects"));
+  await page.waitForFunction(() => [...document.querySelectorAll("#inbox-list .inbox-entry")]
+    .map((entry) => entry.dataset.key).join("|") ===
+    "project-agent:review-device/review-project|workspace:review-device/visible");
+  const rows = await page.locator("#inbox-list .inbox-entry").evaluateAll((entries) =>
+    entries.map((entry) => ({ key: entry.dataset.key, text: entry.textContent })));
+  if (rows.length !== 2 || rows[1]?.key !== "workspace:review-device/visible" || !rows[1].text.includes("User work")
+    || rows[0]?.key !== "project-agent:review-device/review-project" || rows.some((row) => row.text.includes("Agent work"))) {
+    throw new Error(`Unexpected Projects rows: ${JSON.stringify(rows)}`);
+  }
+  await page.locator("#inbox-rail").screenshot({ path: join(output, "projects-muted.png"), animations: "disabled" });
+}, { width: 1280, height: 600 });
 
 await withLayoutPage(async ({ page, basePath }) => {
   await mountLayout(page, `<div id="shell"><aside id="inbox-rail"></aside><div id="view">

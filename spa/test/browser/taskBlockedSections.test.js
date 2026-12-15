@@ -108,7 +108,7 @@ it("blocked-user attention retains questions and restores assignment on cached u
     await page.waitForFunction(() => document.querySelector('[data-key="tracker_task:blocked-user"]')?.textContent.includes("Assigned to you"));
   }, { width: 390, height: 844 });
 }, 30_000);
-it("inbox blocker anchors receive click and keyboard navigation instead of opening the dependent row", async () => {
+it("Projects blocker anchors receive click and keyboard navigation instead of opening the dependent row", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountBlockedInbox(page, basePath);
     const blocker = page.locator('[data-key="tracker_task:blocked-user"] a[href*="missing-blocker"]');

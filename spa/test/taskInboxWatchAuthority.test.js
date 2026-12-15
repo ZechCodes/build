@@ -56,8 +56,9 @@ async function mountInbox() {
   session.call.mockImplementation((method) => method === "tasks.unwatch" ? pending.promise : new Promise(() => {}));
   const context = runtime.contexts.adoptDeviceSession(session);
   runtime.contexts.adoptBridgeSelection(context, { version: "3.27.0" }, { capabilities: { tasks: { watching: true } } });
-  runtime.inbox.setInboxView("inbox");
-  runtime.inbox.mountInboxList();
+  // Stop watching is a Projects-face row control; the grouped Inbox has none.
+  runtime.inbox.setInboxView("projects");
+  runtime.inbox.mountInboxList(() => {});
   await runtime.feed.startFeed();
   const control = () => document.querySelector('[data-unwatch="tracker_task:task-watch"]');
   await vi.waitFor(() => expect(control()).not.toBeNull());

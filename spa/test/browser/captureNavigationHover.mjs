@@ -13,13 +13,13 @@ const collapsedStates = [["rest", null], ["inbox-hover", "#inbox-open"], ["inbox
   ["tasks-hover", ".tb-tasks"], ["leaf-hover", ".tb-leaf"], ["workspace-hover", ".tb-workspace"],
   ["keyboard-focus", ".tb-jump"]];
 function captureStates(width) {
-  const header = [["inbox-view", '[data-inbox-view="inbox"]'], ["projects-view", '[data-inbox-view="projects"]'], ["new-project", "#inbox-new-project"]];
+  const header = [["inbox-view", '[data-inbox-view="inbox"]'], ["projects-view", '[data-inbox-view="projects"]'], ["add", "#inbox-add button"]];
   if (width > 900) header.push(["pin", "#inbox-collapse"]);
   const openStates = [["rest", null], ...header.flatMap(([name, selector]) => [[`${name}-hover`, selector], [`${name}-focus`, selector]])];
   return [
     ...collapsedStates.map(([name, selector]) => ["collapsed", name, selector]),
     ...openStates.map(([name, selector]) => ["open", name, selector]),
-    ["popover", "new-project-hover", "#inbox-new-project"],
+    ["popover", "add-hover", "#inbox-add button"],
   ];
 }
 try {

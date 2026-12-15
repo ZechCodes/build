@@ -139,7 +139,7 @@ pub(crate) use workspace_lifecycle::TaskStallReports;
 pub use conversations::items_decoded;
 pub(crate) use conversations::DismissalRange;
 pub use conversations::RESIDENT_CONVERSATION_TAIL;
-use conversations::{read_thread_page, stored_conversation_summary};
+use conversations::{read_thread_page, stored_conversation_summary, stored_latest_sent_message};
 use entities::{migrate_agents_to_v6, write_run, write_task};
 pub use entities::{
     PersistedArchivedWorktree, PersistedPlan, PersistedRun, PersistedTask, WorktreeFinishAction,
@@ -154,8 +154,9 @@ use schema::{
     HOISTED_ITEM_COLUMNS, SCHEMA, THREAD_ACTIVITY_COUNT_SQL, THREAD_ACTIVITY_RANGE_SQL,
     THREAD_CONVERSATION_FLOOR_SQL, THREAD_CURSOR_SQL, THREAD_FIRST_ATTENTION_AFTER_SQL,
     THREAD_FORWARD_PAGE_SQL, THREAD_ITEM_COUNT_SQL, THREAD_LAST_ATTENTION_SQL,
-    THREAD_LAST_MESSAGE_SQL, THREAD_LAST_OWN_MESSAGE_SQL, THREAD_LAST_SEQUENCE_SQL,
-    THREAD_MESSAGE_PAGE_SQL, THREAD_PAGE_SQL, THREAD_TOOL_CALL_COUNT_SQL,
+    THREAD_LAST_MESSAGE_SQL, THREAD_LAST_OWN_MESSAGE_SQL, THREAD_LAST_SENT_MESSAGE_SQL,
+    THREAD_LAST_SEQUENCE_SQL, THREAD_MESSAGE_PAGE_SQL, THREAD_PAGE_SQL,
+    THREAD_PRUNED_SENT_MESSAGE_SQL, THREAD_TOOL_CALL_COUNT_SQL,
 };
 pub use tracker::{TaskFilter, TaskSeek, TaskStretch};
 

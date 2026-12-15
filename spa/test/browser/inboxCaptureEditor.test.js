@@ -5,14 +5,14 @@ import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const NOW = new Date("2026-10-16T12:00:00Z");
 
-it.each(["inbox", "projects"])("dispatches an aged capture through a real editor click in %s", async (view) => {
+it("dispatches an aged capture through a real editor click in Projects", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await page.clock.setFixedTime(NOW);
     await mountLayout(page, body, { basePath });
     await loadBrowserModules(page, { app: "src/app.js", cache: "src/core/localCache.js",
       feed: "src/core/taskFeed.js", inbox: "src/core/inboxView.js", contexts: "src/core/deviceContexts.js",
       adapter: "src/core/bridgeApi/v1/index.js" }, basePath);
-    await page.evaluate(async (view) => {
+    await page.evaluate(async () => {
       const { app, cache, feed, inbox, contexts, adapter } = window.__layoutModules;
       const deviceId = "capture-editor-device";
       const projectId = "capture-project";
@@ -34,11 +34,13 @@ it.each(["inbox", "projects"])("dispatches an aged capture through a real editor
       await cache.writeCached({ deviceId, entityId: "", kind: "projects" },
         [{ id: projectId, project_id: projectId, projectKey, deviceId, name: "Build" }]);
       await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [capture], runs: [] });
-      inbox.setInboxView(view);
+      inbox.setInboxView("inbox");
       inbox.mountInboxList();
       await feed.startFeed();
-    }, view);
+    });
     const row = page.locator('[data-key="capture:editor-capture"]');
+    expect(await row.count()).toBe(0);
+    await page.evaluate(() => window.__layoutModules.inbox.setInboxView("projects"));
     await row.locator("[data-capture-reroute]").evaluate((button) => button.click());
     await row.locator("[data-reroute-branch-open]").evaluate((button) => button.click());
     const field = row.locator("[data-reroute-branch]");

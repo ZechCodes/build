@@ -307,11 +307,15 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.equal(approvals.api_version, "3.53.0");
   assert.ok(approvals.capabilities.includes("tasks.waitingOnReviewApproval"));
   assert.ok(!approvals.verbs.includes("webhooks.list"));
-  const withheld = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.54.json", import.meta.url)));
+  const withheld = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.54.json", import.meta.url)));
   assert.equal(withheld.api_version, "3.54.0");
   assert.ok(!withheld.capabilities.includes("webhooks.v1"));
   assert.ok(!withheld.verbs.includes("webhooks.list"));
-  assert.equal(greeting.api_version, "3.55.0");
+  const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.55.json", import.meta.url)));
+  assert.equal(prior.api_version, "3.55.0");
+  assert.ok(!prior.capabilities.includes("inbox.messageFacts"));
+  assert.equal(greeting.api_version, "3.56.0");
+  assert.ok(greeting.capabilities.includes("inbox.messageFacts"));
   assert.ok(greeting.capabilities.includes("tasks.waitingOnReviewApproval"));
   assert.ok(greeting.capabilities.includes("webhooks.v1"));
   for (const verb of ["webhooks.list", "webhooks.calls", "webhooks.delete", "webhooks.rotate"])

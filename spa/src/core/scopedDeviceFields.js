@@ -3,7 +3,7 @@
 export const deviceRuntimeRowFields = ["working", "working_time", "agents_running", "stat"];
 export const deviceRuntimeAgentFields = [...deviceRuntimeRowFields, "turn_open", "state", "active_model", "active_effort", "has_terminal", "can_interrupt",
   "start_error", "surface_session_generation", "surfaces", "last_context_tokens", "last_context_at",
-  "session_cache_read_tokens", "compaction", "compact_at_tokens", "max_context_tokens"];
+  "session_cache_read_tokens", "compaction", "compact_at_tokens", "max_context_tokens", "last_message_at", "ended_at"];
 export const deviceRuntimeWorkspaceFields = ["work_summary", "can_finish", "finish_blockers"];
 export const deviceRuntimeLifecycleFields = ["measured_at_ms", "last_activity_ms", "idle", "reclaimable", "holds",
   "dirty_files", "unpushed_commits", "behind_commits"];

@@ -41,8 +41,8 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
         created_at: minutesAgo(6), updated_at: minutesAgo(6) }),
       makeTask("review-watched-task", 477, "Agent review", { status: "in_review",
         created_at: minutesAgo(3), updated_at: minutesAgo(3) }),
-      makeTask("done-watched-task", 478, "Completed inbox work", { status: "done" }),
-      makeTask("closed-watched-task", 479, "Closed inbox work", { state: "closed" }),
+      makeTask("done-watched-task", 478, "Completed inbox work", { status: "done", done_at: minutesAgo(2) }),
+      makeTask("closed-watched-task", 479, "Closed inbox work", { state: "closed", closed_at: minutesAgo(1) }),
       makeTask("unwatched-task", 480, "Unwatched inbox work", { watched: false }),
     ];
     await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
@@ -61,7 +61,9 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
     }
     await rule.rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
     await rail.initInboxRail();
-    inbox.setInboxView("inbox");
+    // Watched task entries, their eye and byAnchor order live on Projects; the
+    // grouped Inbox lists each as a conversation row (#1610).
+    inbox.setInboxView("projects");
     await feed.startFeed();
     if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
     window.__watchedTaskFixture = tasks;

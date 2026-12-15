@@ -1,7 +1,6 @@
 // Capture the review images for #104 in a real Chromium against the production
-// app: a watched task's unread on the inbox's workspace and project status dots
-// (both faces), the project's Tasks face on its rail, the workspace's Tasks
-// face on its rail, and the per-task bubble on the dashboard, list and board.
+// app: unread counts in Inbox, status dots on Projects, the project and workspace
+// Tasks tabs, and the per-task bubble on the dashboard, list and board.
 // One scripted machine answers the tracker; everything else is the app's own.
 // Run from spa/: node test/browser/captureTaskUnread.mjs [output directory]
 import { mkdir, readFile } from "node:fs/promises";
@@ -170,15 +169,19 @@ await withLayoutPage(async ({ page, basePath }) => {
   const row = (key) => page.locator(`#inbox-list .inbox-entry[data-key="${key}"]`);
   const workspaceRow = row(`workspace:${DEVICE}/ws-1`);
   const agentRow = row(`project-agent:${PROJECT_KEY}`);
-  // The workspace holds watched news and running agents; the project holds
-  // agent and task news. Their numeric total remains on the inbox toggle.
+  // The toggle sums six task comments and four chat messages.
   await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "inbox count");
-  await expectStatus(workspaceRow, { unread: true, running: true });
-  await expectStatus(agentRow, { unread: true });
+  const group = page.locator('#inbox-list [data-inbox-group="unread"]');
+  for (const [number, count] of [[12, "3"], [7, "2"], [5, "1"]]) {
+    await expectText(group.locator(`[data-key="tracker_task:task-${number}"] .conversation-count`), count, `task ${number}`);
+  }
+  const chats = group.locator('.conversation-row[data-kind="chat"]');
+  await expectText(chats.filter({ hasText: "Builder" }).locator(".conversation-count"), "2", "Builder");
+  if (await group.locator(".conversation-row").count() !== 6 || await chats.count() !== 3 || await page.locator("#inbox-list .inbox-entry").count()) {
+    throw new Error("Expected only three watched tasks and three chats in Unread");
+  }
   await page.mouse.move(0, 0);
-  await page.locator("#inbox-rail").screenshot({ path: `${output}/inbox-face.png` });
-  await workspaceRow.screenshot({ path: `${output}/inbox-workspace-row.png` });
-  await agentRow.screenshot({ path: `${output}/inbox-project-agent-row.png` });
+  await page.locator("#inbox-rail").screenshot({ path: `${output}/inbox-face.png`, animations: "disabled" });
 
   await page.evaluate(() => window.__layoutModules.inboxView.setInboxView("projects"));
   const head = page.locator(`#inbox-list .inbox-project[data-project="${PROJECT_KEY}"] > .inbox-project-head`);
@@ -191,6 +194,8 @@ await withLayoutPage(async ({ page, basePath }) => {
   await expectStatus(agentRow, { unread: true });
   await expectStatus(workspaceRow, { unread: true, running: true });
   await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "expanded inbox count");
+  await workspaceRow.screenshot({ path: `${output}/inbox-workspace-row.png` });
+  await agentRow.screenshot({ path: `${output}/inbox-project-agent-row.png` });
   await page.locator("#inbox-rail").screenshot({ path: `${output}/projects-face-expanded.png` });
   await head.locator(".inbox-fold").click();
   await page.waitForFunction(() =>
@@ -200,7 +205,7 @@ await withLayoutPage(async ({ page, basePath }) => {
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);
   await page.locator("#inbox-rail").screenshot({ path: `${output}/projects-face-folded.png` });
-}, { width: 1280, height: 520 });
+}, { width: 1280, height: 820 });
 
 // ---- the project's Tasks tab, and the bubble on each view -------------------
 for (const [view, query] of [["dashboard", ""], ["list", "?view=list"], ["board", "?view=board"]]) {

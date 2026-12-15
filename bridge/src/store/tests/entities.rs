@@ -74,6 +74,100 @@ fn saving_a_tail_leaves_the_history_it_never_read_in_place() {
     );
 }
 
+/// The inbox's chat facts survive a load whose tail is all Build's notices:
+/// the Complete below it still says when the chat was sent its last word.
+#[test]
+fn a_complete_below_the_tail_still_dates_the_chat_after_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("tasks")).expect("store opens");
+    let mut record = run_record("run-1", None, NOW);
+    let thread = &mut record.agents[0].thread;
+    thread.post_user("do it", None, NOW);
+    thread.post_outcome(
+        crate::thread::MessageOutcome::Completed,
+        "done",
+        None,
+        "2026-12-14T10:00:00Z",
+    );
+    for _ in 0..RESIDENT_CONVERSATION_TAIL + 5 {
+        thread.post_user_from_build("Build restarted", "2026-12-14T11:00:00Z");
+    }
+    store.save_run(&record).expect("the conversation saves");
+
+    let reloaded = reload_run(&store, "run-1");
+    let thread = &reloaded.agents[0].thread;
+    assert_eq!(
+        thread.last_message_at().as_deref(),
+        Some("2026-12-14T10:00:00Z")
+    );
+    assert_eq!(
+        thread.completed_at().as_deref(),
+        Some("2026-12-14T10:00:00Z")
+    );
+}
+
+/// Retention may delete the Complete itself once Build's notices bury it.
+/// The pruned row leaves its date and completion behind, never its body, so
+/// a restart still dates the chat and keeps it done.
+#[test]
+fn a_pruned_complete_still_dates_the_chat_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("tasks")).expect("store opens");
+    let mut record = run_record("run-1", None, NOW);
+    let thread = &mut record.agents[0].thread;
+    thread.post_user("do it", None, "2026-12-01T09:00:00Z");
+    thread.post_outcome(
+        crate::thread::MessageOutcome::Completed,
+        "done",
+        None,
+        "2026-12-01T10:00:00Z",
+    );
+    for _ in 0..120 {
+        thread.post_user_from_build("Build restarted", "2026-12-01T11:00:00Z");
+    }
+    let agent_id = record.agents[0].id.clone();
+    store.save_run(&record).expect("the conversation saves");
+    // Delivered: an undelivered message protects its history from retention.
+    store
+        .connection()
+        .execute(
+            "UPDATE thread_items SET item = json_set(item, '$.data.seen_at', '2026-12-01T12:00:00Z') \
+             WHERE agent_id = ?1 AND json_extract(item, '$.data.role') = 'user'",
+            [&agent_id],
+        )
+        .unwrap();
+
+    let policy = crate::store::RetentionPolicy::default();
+    while store
+        .prune_conversation_batch(&agent_id, policy, "2026-12-14T12:00:00Z")
+        .expect("a batch prunes")
+        .has_more
+    {}
+    let sent: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM thread_items WHERE agent_id = ?1 AND message = 1 \
+             AND COALESCE(json_extract(item, '$.data.from_build'), 0) = 0",
+            [&agent_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sent, 0, "retention deleted every sent message");
+    drop(store);
+
+    let store = Store::new(dir.path().join("tasks")).expect("store reopens");
+    let reloaded = reload_run(&store, "run-1");
+    let thread = &reloaded.agents[0].thread;
+    assert_eq!(
+        thread.last_message_at().as_deref(),
+        Some("2026-12-01T10:00:00Z")
+    );
+    assert_eq!(
+        thread.completed_at().as_deref(),
+        Some("2026-12-01T10:00:00Z")
+    );
+}
+
 /// The end of the walk. Asking for what precedes the oldest item is the
 /// ordinary way a client learns the conversation has no more history, so
 /// it answers empty rather than failing or wrapping around.

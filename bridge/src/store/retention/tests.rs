@@ -1212,3 +1212,88 @@ fn prerelease_agent_alias_index_upgrades_once_and_preserves_corrupt_record_read_
         )
         .is_err());
 }
+
+/// Retention records the newest sent message it deletes as a projection read
+/// by SQLite: a pre-outcome `done` counts as a Complete, an ordinary reply,
+/// an obsolete role or a missing one does not, Build notices and rows without
+/// a time are stepped over, and no body is kept. (A row that is not JSON is
+/// a pending-delivery fence, so retention never deletes it.)
+#[test]
+fn pruning_records_the_newest_sent_message_it_deletes_without_its_body() {
+    let (_dir, store) = fixture(0);
+    let policy = RetentionPolicy {
+        min_messages: 0,
+        ..RetentionPolicy::default()
+    };
+    let prune = |rows: &[(i64, &str)]| -> serde_json::Value {
+        store.in_transaction(|tx| {
+            for (sequence, item) in rows {
+                tx.execute("INSERT INTO thread_items(agent_id,sequence,updated_sequence,message,item) VALUES ('a',?1,?1,1,?2)", rusqlite::params![sequence, item])?;
+            }
+            Ok(())
+        }).unwrap();
+        while store
+            .prune_conversation_batch("a", policy, "2026-11-24T12:00:00Z")
+            .unwrap()
+            .has_more
+        {}
+        assert_eq!(store.thread_item_count("a").unwrap(), 0);
+        let recorded: String = store
+            .connection()
+            .query_row(
+                "SELECT latest_sent_message FROM conversation_retention WHERE agent_id = 'a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!recorded.contains("words"), "{recorded}");
+        serde_json::from_str(&recorded).unwrap()
+    };
+
+    let legacy_complete = prune(&[
+        (
+            1,
+            r#"{"type":"message","data":{"created_at":"2026-10-01T10:00:00Z","role":"user","seen_at":"2026-10-01T10:00:01Z","body":"words"}}"#,
+        ),
+        (
+            2,
+            r#"{"type":"message","data":{"created_at":"2026-10-01T11:00:00Z","role":"agent","done":true,"body":"words"}}"#,
+        ),
+        (
+            3,
+            r#"{"type":"message","data":{"created_at":"2026-10-01T12:00:00Z","role":"user","from_build":true,"seen_at":"2026-10-01T12:00:01Z"}}"#,
+        ),
+    ]);
+    assert_eq!(
+        legacy_complete,
+        serde_json::json!({"sequence": 2, "created_at": "2026-10-01T11:00:00Z", "completed": true})
+    );
+
+    let ordinary_reply = prune(&[(
+        4,
+        r#"{"type":"message","data":{"created_at":"2026-10-02T10:00:00Z","role":"agent","body":"words"}}"#,
+    )]);
+    assert_eq!(
+        ordinary_reply,
+        serde_json::json!({"sequence": 4, "created_at": "2026-10-02T10:00:00Z", "completed": false})
+    );
+
+    let sparse = prune(&[
+        (
+            5,
+            r#"{"type":"message","data":{"created_at":"2026-10-03T10:00:00Z","role":"assistant","done":true}}"#,
+        ),
+        (
+            6,
+            r#"{"type":"message","data":{"created_at":"2026-10-03T11:00:00Z","outcome":"completed"}}"#,
+        ),
+        (
+            7,
+            r#"{"type":"message","data":{"role":"agent","outcome":"completed"}}"#,
+        ),
+    ]);
+    assert_eq!(
+        sparse,
+        serde_json::json!({"sequence": 6, "created_at": "2026-10-03T11:00:00Z", "completed": false})
+    );
+}

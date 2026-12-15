@@ -1710,5 +1710,12 @@
       "reviews_open": 1,
       "asks_open": 0
     }
+  },
+  "inbox_message_facts": {
+    "since": "3.56.0",
+    "capability": "inbox.messageFacts",
+    "optional_fields": [
+      "tasks[].last_comment_at"
+    ]
   }
 }

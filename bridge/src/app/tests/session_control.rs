@@ -365,3 +365,33 @@ async fn resumed_client_records_presence_despite_saturated_writers() {
         Some(arrival)
     );
 }
+
+/// Reproduce a producer capturing task metadata before arrival and installing
+/// it after the reply. Its old image must never roll the session back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_read_context_install_preserves_resumed_presence() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracker::tracked(temp.path());
+    app.user_session = Default::default();
+    let store = app.store.clone().unwrap();
+    let state = Arc::new(Mutex::new(app));
+    let service = ExecutionService::new(AppState::handler(state.clone()));
+    let client = HttpClient::open(&service);
+    let context = state.lock().unwrap().read_context.clone();
+    let delayed = context.load_full();
+    let reply = client.answer("user.present", json!({}), PROMPT).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    let arrival = reply["result"]["user_session"]["last_activity_ms"]
+        .as_i64()
+        .unwrap();
+    context.store(delayed);
+    let list = client
+        .answer("tasks.list", json!({"project_id":project}), PROMPT)
+        .await;
+    assert_eq!(list["ok"], true, "{list}");
+    assert_eq!(list["result"]["user_session"]["last_activity_ms"], arrival);
+    assert_eq!(
+        store.load_user_session().unwrap().unwrap().last_activity_ms,
+        Some(arrival)
+    );
+}

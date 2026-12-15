@@ -516,7 +516,7 @@ input.mini {
 .bridge-update-state { margin:12px 0 4px; font-weight:600; }
 .bridge-update-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .bridge-update-request { min-height:1.5em; margin:8px 0 0; }
-.bridge-update-error { color:var(--red, #bb3f3f); overflow-wrap:anywhere; }
+.bridge-update-error { color:var(--red); overflow-wrap:anywhere; }
 /* A filled button at half opacity still reads as pressable: a disabled
    install drops the fill and reads as the other disabled buttons do. */
 .bridge-update-actions .btn.primary:disabled { background:var(--panel); border-color:var(--line); color:var(--ink); }
@@ -1883,7 +1883,7 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
    exited. Veil it enough to read the offer, never enough to hide the evidence. */
 .agent-overlay.over-screen { background:color-mix(in srgb, var(--bg) 78%, transparent);
   backdrop-filter:blur(1.5px); }
-.agent-overlay.over-screen .agent-overlay-msg { color:var(--fg); font-weight:500; }
+.agent-overlay.over-screen .agent-overlay-msg { color:var(--ink); font-weight:500; }
 /* The pane's whole offer is one button — the agent it belongs to is locked to
    its harness, so there is nothing to choose. It carries room, standing alone
    in an open pane rather than in a row of controls. */

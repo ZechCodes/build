@@ -4,13 +4,11 @@ use super::{AppState, Value, Workspace};
 use std::sync::Arc;
 
 pub(in crate::app) struct WorkspaceSnapshotRefresh {
-    version: u64,
     discovery: Discovery,
     parked: Vec<Value>,
 }
 
 pub(in crate::app) struct WorkspaceChanges {
-    version: u64,
     aliases: Aliases,
     pub(in crate::app) returned: Vec<Value>,
     observations: Vec<Observation>,
@@ -33,7 +31,6 @@ impl WorkspaceSnapshotRefresh {
             .filter_map(|row| Observation::load(row, aliases.registration(&row.project_id)))
             .collect();
         WorkspaceChanges {
-            version: self.version,
             aliases,
             returned,
             observations,
@@ -68,7 +65,6 @@ impl Observation {
 impl AppState {
     pub(in crate::app) fn capture_workspace_snapshot_refresh(&self) -> WorkspaceSnapshotRefresh {
         WorkspaceSnapshotRefresh {
-            version: self.read_view.next_version(),
             discovery: Discovery::capture(self),
             parked: self.projects.parked().to_vec(),
         }
@@ -94,7 +90,8 @@ impl AppState {
     }
 
     fn apply_workspace_refresh(&mut self, changes: WorkspaceChanges, publish: bool) -> Vec<String> {
-        if !self.workspaces.accept_probe(changes.version) {
+        let version = changes.aliases.version();
+        if !self.workspaces.accept_probe(version) {
             return Vec::new();
         }
         self.device_lifecycle_holds += 1;
@@ -102,7 +99,7 @@ impl AppState {
         let result = changes
             .aliases
             .install(self)
-            .and_then(|_| self.install_workspace_observations(changes.observations));
+            .and_then(|_| self.install_workspace_observations(changes.observations, version));
         if let Err(error) = result {
             eprintln!("device sync workspace refresh: {error}");
         }
@@ -117,6 +114,7 @@ impl AppState {
     fn install_workspace_observations(
         &mut self,
         observations: Vec<Observation>,
+        version: u64,
     ) -> Result<(), String> {
         let current = self.workspaces.snapshot_rows();
         let observations = observations
@@ -126,6 +124,7 @@ impl AppState {
                 current
                     .get(&source.id)
                     .is_some_and(|row| Arc::ptr_eq(row, source))
+                    && self.workspaces.git_probe_is_current(source, version)
                     && self
                         .projects
                         .get(&source.project_id)

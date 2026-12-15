@@ -91,6 +91,7 @@ impl Owners {
 }
 
 pub(super) struct Discovery {
+    version: u64,
     owners: Owners,
     before: WorkspaceRows,
 }
@@ -105,6 +106,7 @@ pub(super) struct Aliases {
 impl Discovery {
     pub(super) fn capture(app: &AppState) -> Self {
         Self {
+            version: app.read_view.next_version(),
             owners: Owners::capture(app),
             before: app.workspaces.snapshot_rows(),
         }
@@ -236,6 +238,21 @@ fn holds(row: &Workspace, path: &std::path::Path) -> bool {
 }
 
 impl Aliases {
+    pub(super) fn version(&self) -> u64 {
+        self.source.version
+    }
+
+    fn git_inputs_are_current(&self, registry: &WorkspaceRegistry) -> bool {
+        let removed = self
+            .removed
+            .iter()
+            .filter_map(|id| self.source.before.get(id));
+        self.added
+            .iter()
+            .chain(removed)
+            .all(|row| registry.git_probe_is_current(row, self.version()))
+    }
+
     pub(super) fn registration(&self, project: &str) -> Option<u64> {
         self.source.owners.registrations.get(project).copied()
     }
@@ -246,6 +263,7 @@ impl Aliases {
         }
         if !self.source.before.ptr_eq(&app.workspaces.snapshot_rows())
             || self.source.owners != Owners::capture(app)
+            || !self.git_inputs_are_current(&app.workspaces)
             || self.removed.iter().any(|id| app.workspace_reserved(id))
             || self.added.iter().any(|row| app.workspace_reserved(&row.id))
         {

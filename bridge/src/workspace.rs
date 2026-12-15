@@ -166,6 +166,7 @@ pub struct WorkspaceRegistry {
     storage_anchor: crate::reclaim::containment::StorageAnchor,
     workspaces: WorkspaceRows,
     latest_probe: u64,
+    git_mutations: HashMap<PathBuf, u64>,
     /// Once per process across the workspace's agents; restart asks again if
     /// the creator's missing name has still not been supplied.
     name_requests: HashSet<String>,
@@ -180,6 +181,7 @@ impl WorkspaceRegistry {
             root,
             workspaces: WorkspaceRows::new(),
             latest_probe: 0,
+            git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
             observation_changes: Default::default(),
         };
@@ -202,6 +204,7 @@ impl WorkspaceRegistry {
             root,
             workspaces: WorkspaceRows::new(),
             latest_probe: 0,
+            git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
             observation_changes: Default::default(),
         }
@@ -559,6 +562,22 @@ impl WorkspaceRegistry {
         self.workspaces.clone()
     }
 
+    /// A checkout can change HEAD without replacing its Ready workspace row.
+    /// Include every alias resolved by the off-lock repository worker.
+    pub(crate) fn record_git_mutations(&mut self, roots: &[PathBuf], version: u64) {
+        for root in roots {
+            self.git_mutations.insert(root.clone(), version);
+        }
+    }
+
+    pub(crate) fn git_probe_is_current(&self, row: &Workspace, version: u64) -> bool {
+        row.directories.iter().all(|directory| {
+            self.git_mutations
+                .get(&directory.path)
+                .is_none_or(|mutation| *mutation <= version)
+        })
+    }
+
     /// A newer completed pass supersedes earlier sightings even if the
     /// newer pass did not need to change any rows.
     pub(crate) fn accept_probe(&mut self, version: u64) -> bool {
@@ -566,6 +585,8 @@ impl WorkspaceRegistry {
             return false;
         }
         self.latest_probe = version;
+        // The probe watermark now rejects every read older than these writes.
+        self.git_mutations.retain(|_, mutation| *mutation > version);
         true
     }
 

@@ -1,44 +1,39 @@
-"""The app's one ``WebhookQueue``: Skrift's session maker and the deployed
-fingerprint key.
+"""One hosted webhook queue per app, keyed by the app's own fingerprint key.
 
-The fingerprint key keys the sender-key and content MACs that deduplicate retries, so
-every replica and every restart must use the same one for the whole retention
-window. It is deployed as a file (``WEBHOOK_FINGERPRINT_KEY_FILE``) holding a
-base64-encoded 32-byte key; it is never generated here. It is independent of hook
-credentials, which rotate without changing any lookup.
+The key is made on first use and kept wrapped in the app's database
+(``webhook_fingerprint_key``), so every replica and every restart builds the same
+queue with no deployment step. When the key cannot be read the queue is not built:
+the error names what is wrong, never a key or a secret.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
-import os
-from pathlib import Path
-
 from advanced_alchemy.extensions.litestar import SQLAlchemyPlugin
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from buildapp.build_channel import provide_build_channel
+from buildapp.webhook_fingerprint_key import FingerprintKeyStore, KeyUnavailable
 from buildapp.webhook_queue import WebhookQueue
 
-KEY_FILE_ENV = "WEBHOOK_FINGERPRINT_KEY_FILE"
-KEY_BYTES = 32
 
+def app_secrets() -> tuple[bytes, ...]:
+    """The app secrets a wrap may be made under, the current one first."""
+    from skrift.config import get_settings
 
-def load_fingerprint_key() -> bytes:
     try:
-        with Path(os.environ[KEY_FILE_ENV]).open("rb") as stream:
-            key = base64.b64decode(stream.read(128).strip(), validate=True)
-        if len(key) != KEY_BYTES:
-            raise ValueError
-    except (KeyError, OSError, ValueError, binascii.Error):
-        raise ValueError(f"{KEY_FILE_ENV} must name a file with a base64-encoded 32-byte key") from None
-    return key
+        secret = get_settings().secret_key
+    except Exception:  # noqa: BLE001 - a settings error can quote what it was given
+        secret = ""
+    if not secret:
+        raise KeyUnavailable("the app secret (SECRET_KEY) is not set")
+    return (secret.encode(),)
 
 
 def app_session_maker(app) -> async_sessionmaker[AsyncSession]:
-    """This app's own Skrift session maker. advanced_alchemy renames the state key of
-    every config after the first in a process (``session_maker_class_1``, ...), so an
-    app without the default key is asked which key its SQLAlchemy plugin used."""
+    """The maker ``app`` itself was built over. An app keeps it on ``app.state``, under
+    a key advanced_alchemy renames for every config after the first in a process, so it
+    is read back through the app's own plugin config rather than a fixed name. The
+    test apps set ``session_maker_class`` directly and have no plugin."""
     maker = getattr(app.state, "session_maker_class", None)
     if maker is None:
         config = app.plugins.get(SQLAlchemyPlugin).config[0]
@@ -46,10 +41,20 @@ def app_session_maker(app) -> async_sessionmaker[AsyncSession]:
     return maker
 
 
-def webhook_queue_for_app(app) -> WebhookQueue:
+def key_store_for_app(app) -> FingerprintKeyStore:
+    """Built once per app and kept on ``app.state.webhook_key_store``."""
+    store = getattr(app.state, "webhook_key_store", None)
+    if store is None:
+        store = FingerprintKeyStore(app_session_maker(app), app_secrets(), environment=provide_build_channel())
+        app.state.webhook_key_store = store
+    return store
+
+
+async def webhook_queue_for_app(app) -> WebhookQueue:
     """Built once per app and kept on ``app.state.webhook_queue`` (tests may preset it)."""
     queue = getattr(app.state, "webhook_queue", None)
     if queue is None:
-        queue = WebhookQueue(app_session_maker(app), load_fingerprint_key())
+        key = await key_store_for_app(app).key()
+        queue = WebhookQueue(app_session_maker(app), key)
         app.state.webhook_queue = queue
     return queue

@@ -28,7 +28,7 @@ from skrift.hooks import APP_SHUTDOWN, APP_STARTUP, action
 from buildapp import bridge_http_auth as auth
 from buildapp.clock import utc_now
 from buildapp.email_message import provide_public_base_url
-from buildapp.webhook_queue import DeviceActor
+from buildapp.webhook_queue import DeviceActor, WebhookQueue
 from buildapp.webhook_queue_provider import app_session_maker, webhook_queue_for_app
 from buildapp.webhook_socket_session import ChannelClosed, DeliverySession
 from buildapp.webhook_socket_wakeups import listen_for_deliveries, registry
@@ -43,6 +43,7 @@ AUTH_TIMEOUT = 10.0
 MAX_INBOUND_BYTES = 32 * 1024
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_TOO_BIG = 1009
+CLOSE_TRY_AGAIN_LATER = 1013
 SOCKET_PATH = "/api/devices/{device_id:uuid}/webhook-socket"
 
 
@@ -137,12 +138,23 @@ class WebhookSocketController(Controller):
             if actor is None:
                 await channel.close(CLOSE_UNAUTHORIZED)
                 return
+            queue = await _queue(socket.app, channel)
+            if queue is None:
+                return
             with registry.subscribe(device_id) as wake:
-                await DeliverySession(
-                    webhook_queue_for_app(socket.app), actor, channel, wake=wake
-                ).run()
+                await DeliverySession(queue, actor, channel, wake=wake).run()
         except ChannelClosed:
             return
+
+
+async def _queue(app, channel: SocketChannel) -> WebhookQueue | None:
+    """The app's queue, or ``None`` after closing a socket it cannot serve yet."""
+    try:
+        return await webhook_queue_for_app(app)
+    except ValueError as error:  # says what is wrong, never a key or secret
+        logger.error("webhook socket unavailable: %s", error)
+        await channel.close(CLOSE_TRY_AGAIN_LATER)
+        return None
 
 
 # Background work for the life of the app

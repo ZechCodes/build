@@ -50,20 +50,20 @@ REFUSALS = {
 }
 
 
-def webhook_intake_for_app(app) -> WebhookIntake:
+async def webhook_intake_for_app(app) -> WebhookIntake:
     """Built once per app and kept on ``app.state.webhook_intake`` (tests may preset it).
-    Without a valid fingerprint key it raises, closing intake only."""
+    Without a usable fingerprint key it raises, closing intake only."""
     intake = getattr(app.state, "webhook_intake", None)
     if intake is None:
-        intake = WebhookIntake(webhook_queue_for_app(app))
+        intake = WebhookIntake(await webhook_queue_for_app(app))
         app.state.webhook_intake = intake
     return intake
 
 
-def _intake(request: Request) -> WebhookIntake:
+async def _intake(request: Request) -> WebhookIntake:
     try:
-        return webhook_intake_for_app(request.app)
-    except ValueError as error:  # the message names the setting, never the path or key
+        return await webhook_intake_for_app(request.app)
+    except ValueError as error:  # the message says what is wrong, never a key or secret
         logger.error("webhook intake unavailable: %s", error)
         raise Refusal(503, "intake_unavailable") from None
 
@@ -117,7 +117,7 @@ async def _receive(request: Request) -> Response:
     headers = _raw_headers(request)
     token = _token(headers)
     body = await _bounded_body(request, headers)
-    intake = _intake(request)
+    intake = await _intake(request)
     try:
         receipt = await intake.receive(token, body, _forwardable(headers))
     except tuple(REFUSALS) as error:

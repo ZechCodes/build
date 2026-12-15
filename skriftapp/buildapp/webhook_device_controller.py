@@ -117,17 +117,15 @@ class Services:
         ) or HookLifecycle(sessions)
         self._app = app
 
-    @property
-    def queue(self) -> WebhookQueue:
+    async def queue(self) -> WebhookQueue:
         try:
-            return webhook_queue_for_app(self._app)
-        except ValueError as error:  # names the setting only
+            return await webhook_queue_for_app(self._app)
+        except ValueError as error:  # says what is wrong, never a key or secret
             logger.error("webhook management unavailable: %s", error)
             raise Refusal(503, "webhooks_unavailable") from None
 
-    @property
-    def history(self) -> WebhookHistory:
-        return WebhookHistory.for_queue(self.queue)
+    async def history(self) -> WebhookHistory:
+        return WebhookHistory.for_queue(await self.queue())
 
 
 async def _body(request: Request) -> bytes:
@@ -272,12 +270,9 @@ def _withdraw_key(key_version: int) -> Operation:
 
 
 async def _list_hooks(services: Services, actor: DeviceActor, _body: bytes) -> Response:
+    queue = await services.queue()
     return _reply(
-        {
-            "hooks": [
-                _summary_json(summary) for summary in await services.queue.hooks(actor)
-            ]
-        }
+        {"hooks": [_summary_json(summary) for summary in await queue.hooks(actor)]}
     )
 
 
@@ -287,7 +282,8 @@ async def _hook_inventory(
     project_id, cursor, limit = _fields(
         _object(body), ("project_id", "cursor", "limit")
     )
-    page = await services.history.hooks(actor, project_id, cursor, limit)
+    history = await services.history()
+    page = await history.hooks(actor, project_id, cursor, limit)
     return _reply(
         {
             "hooks": [_entry_json(entry) for entry in page.hooks],
@@ -299,7 +295,8 @@ async def _hook_inventory(
 def _call_history(hook_id: str) -> Operation:
     async def calls(services: Services, actor: DeviceActor, body: bytes) -> Response:
         cursor, limit = _fields(_object(body), ("cursor", "limit"))
-        page = await services.history.calls(actor, hook_id, cursor, limit)
+        history = await services.history()
+        page = await history.calls(actor, hook_id, cursor, limit)
         return _reply(
             {
                 "calls": [_call_json(call) for call in page.calls],
@@ -320,7 +317,8 @@ async def _register_hook(
         "handler_revision",
         "label",
     )
-    registered = await services.queue.register(
+    queue = await services.queue()
+    registered = await queue.register(
         actor, HookRegistration(*_fields(_object(body), names))
     )
     payload = {

@@ -46,6 +46,8 @@ class Systemd:
             "systemd-run", "--user", "--wait", "--collect", "--quiet",
             "--service-type=exec", "--expand-environment=no", "--pipe",
             "--setenv=PATH", f"--setenv=HOME={self.env.home}",
+            *(f"--setenv={key}" for key in ("CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN")
+              if key in os.environ),
             "--", sys.executable, "-I", "-m", "buildctl.worker",
             "--env", self.env.name, "bridge", command,
         ]
@@ -53,6 +55,8 @@ class Systemd:
             args.extend(["--", ref])
         result = self.runner.run_service(args)
         if result.stderr.startswith("buildctl: "):
+            if result.returncode:
+                raise BuildctlError(result.stderr.removeprefix("buildctl: ").rstrip())
             print(redact(result.stderr), end="", file=sys.stderr)
         if result.returncode:
             raise BuildctlError(

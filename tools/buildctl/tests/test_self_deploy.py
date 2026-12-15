@@ -1,7 +1,6 @@
 """Exercise the real CLI and worker with no access to host service commands."""
 
 import json
-import os
 import shutil
 import signal
 import subprocess
@@ -36,15 +35,19 @@ if "rev-parse" in sys.argv:
     print("{TARGET}")
 """)
     executable(tmp_path / "systemd-run", """
-import subprocess, sys
+import os, stat, subprocess, sys
 args = sys.argv[1:]
 assert "--user" in args and "--wait" in args and "--scope" not in args
+assert "--expand-environment=no" in args
+assert "--setenv=PATH" in args and "--setenv=RUSTUP_HOME" in args
+assert all("BRIDGE_" not in arg for arg in args)
+assert all(stat.S_ISREG(os.fstat(fd).st_mode) for fd in (1, 2))
 # Model the user manager putting a service outside the caller's scope.
 raise SystemExit(subprocess.call(args[args.index("--") + 1:], start_new_session=True))
 """)
     with subprocess.Popen(["/bin/sh"], stdin=subprocess.PIPE) as process:
         executable(tmp_path / "systemctl", f"""
-import os, signal, sys
+import fcntl, os, signal, sys
 from pathlib import Path
 state = Path({str(state)!r})
 command = sys.argv[2]
@@ -56,6 +59,14 @@ if command == "stop":
     if (state / "caller").exists():
         os.killpg(int((state / "caller").read_text()), signal.SIGKILL)
 elif command == "start":
+    # The worker must still own both locks after losing the caller.
+    for path in [state / "buildctl.lock", state.parent / ".build-dev.migrate.lock"]:
+        with path.open() as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            raise AssertionError("lost management lock")
     (state / "log").mkdir()
     (state / "log/bridge.log").write_text("relay: authenticated\\n")
 elif command == "show":
@@ -63,7 +74,10 @@ elif command == "show":
 elif command == "is-active":
     print("active")
 """)
-        yield state, dict(os.environ, HOME=str(tmp_path), PATH=str(tmp_path))
+        yield state, {
+            "HOME": str(tmp_path), "PATH": str(tmp_path),
+            "RUSTUP_HOME": str(tmp_path / "rustup"), "BRIDGE_CHANNEL": "prod",
+        }
 
 
 @pytest.mark.parametrize("command", ["deploy", "rollback"])
@@ -118,5 +132,6 @@ def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
     assert result.returncode == 1
     assert not result.stdout
     assert "bridge pair" in result.stderr
+    assert "systemd-run" not in result.stderr
     assert "private-error" not in result.stderr
     assert not (state / "stopped").exists()

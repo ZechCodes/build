@@ -326,14 +326,17 @@ class Bridge:
             current = record["current"]
             if current is None:
                 raise BuildctlError("no verified build; deploy a build first")
-            pending = self.env.path(self.env.state_root / PENDING_FILE)
-            recover = pending.exists() or self.candidate() not in (None, current)
-            target = current if recover else record["previous"]
+            target = current if self.activation_pending(current) else record["previous"]
             if target is None:
                 raise BuildctlError("no previous verified build")
             # Historical staged binaries can predate the runtime command. Their
             # existing launcher, if any, stays beside that exact staged binary.
             return self.activate(target, install_runtime=False)
+
+    def activation_pending(self, current):
+        # Older deployments wrote only the candidate before stopping.
+        pending = self.env.path(self.env.state_root / PENDING_FILE)
+        return pending.exists() or self.candidate() not in (None, current)
 
     def candidate(self):
         path = self.env.path(self.env.state_root / CANDIDATE_FILE)
@@ -372,6 +375,7 @@ class Bridge:
             "unit": self.env.service,
             "state": self.service.state(),
             **record,
+            "activation_pending": self.activation_pending(record["current"]),
             "running": running,
             "paired": identity.is_file(),
             "http": self.http_status(),

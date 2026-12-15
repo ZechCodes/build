@@ -308,8 +308,10 @@ def test_rollback_recovers_current_after_interrupted_same_commit_activation(setu
         with pytest.raises(KeyboardInterrupt):
             bridge.deploy(B)
 
+    assert bridge.status()["activation_pending"] is True
     assert bridge.rollback()["current"] == B
     assert bridge.records() == {"current": B, "previous": A}
+    assert bridge.status()["activation_pending"] is False
 
 
 def test_rollback_recovers_current_with_legacy_unverified_candidate(setup):
@@ -319,8 +321,10 @@ def test_rollback_recovers_current_with_legacy_unverified_candidate(setup):
     bridge.deploy(B)
     (env.state_root / "buildctl-candidate").write_text(C + "\n")
 
+    assert bridge.status()["activation_pending"] is True
     assert bridge.rollback()["current"] == B
     assert bridge.records() == {"current": B, "previous": A}
+    assert bridge.status()["activation_pending"] is False
 
 
 def test_rollback_reverts_with_legacy_records_and_no_candidate(setup):

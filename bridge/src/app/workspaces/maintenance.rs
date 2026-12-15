@@ -92,7 +92,6 @@ impl AppState {
         if !self.workspaces.accept_probe(changes.version) {
             return;
         }
-        let revision = self.device_lifecycle_revision.get();
         self.device_lifecycle_holds += 1;
         self.revive_observed_projects(changes.returned);
         let result = changes
@@ -104,10 +103,6 @@ impl AppState {
         }
         if publish {
             self.publish_read_metadata();
-        } else if revision != self.device_lifecycle_revision.get() {
-            // Maintenance publishes one full projection after installing all
-            // producer observations, not a second one at workspace settlement.
-            self.publish_read_metadata_only();
         }
         self.device_lifecycle_holds -= 1;
         self.settle_device_lifecycle();

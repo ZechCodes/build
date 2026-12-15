@@ -1016,13 +1016,28 @@ checks the captured workspace row identity, including edits that restored
 the same value. Physical path and branch results carry revisions so a delayed
 probe cannot replace a newer observation. The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
+Discovery also checks project registration and current reservations. Board
+refresh schedules existing single-flight jobs from observed checkout paths.
+A vanished-run verdict must still match the checkout, branch, base, repository
+and completed stages before it can affect the run.
+
+The guarded installation step applies validated changes, refreshes read
+metadata even when no manifest changed, and captures row inputs and push
+facts. The maintenance worker releases the guard to index, sort, join and
+compare list fragments, then reacquires it for publication. A competing
+aggregate can win during assembly. Rejection leaves dirty revisions pending.
+Foreground saves retain their synchronous publication boundary. Live row
+capture and lifecycle writes such as manifest updates and scratch repair
+still need AppState while the individual owners migrate.
 
 Maintenance captures each project's task store key and
 publication generation under AppState, then loads counts and watched-task
 observations in one read-only SQLite transaction per project. The apply phase
 installs both from a successful load only while the project is still registered
 with the captured key and generation. Failed reads leave the accepted rows and
-counts available for the next pass.
+counts available for the next pass. Unchanged watched payloads retain their
+shared identity. A subsequent delivery or parent edit copies a retained row
+before changing it.
 
 ### Liveness and signaling
 

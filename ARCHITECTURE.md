@@ -1067,8 +1067,10 @@ Only authenticated requests matched to the opening contribute later stages.
 The method comes from the resource manifest. The record omits identifiers,
 headers and bodies.
 
-The line is emitted on the first resource result, refusal, cancellation,
-retirement or shutdown. A reaper pass reports incomplete mounted openings
+The line is emitted on the first non-greeting resource result, refusal,
+cancellation, retirement or shutdown. A failed greeting can be retried
+within the same opening. The record retains the latest greeting timing and
+result, the number of attempts and the first failure category. A reaper pass reports incomplete mounted openings
 after 30 seconds without closing them. A dash means the stage was unseen,
 and `pending` marks one still in progress.
 

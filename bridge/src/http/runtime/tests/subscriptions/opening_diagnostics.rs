@@ -204,3 +204,84 @@ async fn session_open_diagnostics_distinguish_expiry_from_an_sse_refusal() {
     assert!(log[0].contains("sse=409") && !log[0].contains("not-the-issued-handle"));
     assert!(log[1].contains("outcome=expired") && log[1].contains("sse=-"));
 }
+
+fn first_hello_refused(code: &'static str) -> HttpRuntime {
+    let first = AtomicBool::new(true);
+    let handler = FrameHandler::new(FrameClock::new(), move |_, frame, _| {
+        let id = &frame.payload["id"];
+        if frame.payload["method"] == "session.hello" && first.swap(false, Ordering::SeqCst) {
+            return json!({
+                "id": id, "ok": false, "error": "private refusal text",
+                "error_code": code, "retryable": true
+            });
+        }
+        json!({"id": id, "ok": true, "result": {}})
+    })
+    .with_greeting_reads(|epoch| json!({"bridge_epoch": epoch}));
+    runtime_with(ExecutionService::new(handler), verifier(authority()))
+}
+
+#[tokio::test]
+async fn session_open_diagnostics_hello_retry_tracks_the_first_frame_on_the_same_opening() {
+    let runtime = first_hello_refused("busy");
+    let app = runtime.router();
+    let opening = opened(&app).await;
+    let id = opening["session_id"].as_str().unwrap();
+    let ticket = subscription(&app, id).await;
+    let mut frames = stream(&app, id, &ticket).await;
+    assert_eq!(next_event(&mut frames).await.0, "hello");
+    for expected in [false, true] {
+        let (status, reply) = greeting_request(&app, id, Some(&ticket)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reply["ok"], expected);
+    }
+    assert_eq!(
+        resource_json(&app, "GET", "/v1/health", id, None).await.1["ok"],
+        true
+    );
+    runtime.shutdown();
+    let log = runtime.state.opening_log.lock().unwrap();
+    assert_eq!(log.len(), 1);
+    for field in [
+        "outcome=complete",
+        "hello=ok",
+        "hello_attempts=2",
+        "hello_first_failure=busy",
+        "method=ping",
+        "frame=ok",
+    ] {
+        assert!(log[0].contains(field), "{log:?}");
+    }
+    assert!(!log[0].contains("private refusal text"));
+}
+
+#[tokio::test]
+async fn session_open_diagnostics_hello_refusal_survives_close_without_echoing_the_error() {
+    let runtime = first_hello_refused("private-code");
+    let app = runtime.router();
+    let opening = opened(&app).await;
+    let id = opening["session_id"].as_str().unwrap();
+    let ticket = subscription(&app, id).await;
+    let mut frames = stream(&app, id, &ticket).await;
+    assert_eq!(next_event(&mut frames).await.0, "hello");
+    assert_eq!(
+        greeting_request(&app, id, Some(&ticket)).await.1["ok"],
+        false
+    );
+    assert_eq!(
+        app.oneshot(close_request(id)).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let log = runtime.state.opening_log.lock().unwrap();
+    assert_eq!(log.len(), 1);
+    for field in [
+        "outcome=closed",
+        "hello=rpc_error",
+        "hello_attempts=1",
+        "hello_first_failure=rpc_error",
+        "frame=-",
+    ] {
+        assert!(log[0].contains(field), "{log:?}");
+    }
+    assert!(!log[0].contains("private"));
+}

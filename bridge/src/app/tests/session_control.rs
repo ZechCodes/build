@@ -139,7 +139,11 @@ pub(in crate::app::tests) async fn saturate(
 ) -> Vec<(Call, tokio::sync::mpsc::UnboundedReceiver<EncodedEvent>)> {
     let mut held = Vec::new();
     while let Some(call) = client
-        .send("user.present", json!({}), Duration::from_millis(300))
+        .send(
+            "entity.seen",
+            json!({"entity_id":"busy"}),
+            Duration::from_millis(300),
+        )
         .await
     {
         held.push(call);
@@ -331,5 +335,33 @@ async fn unlisted_sources_are_refused_at_once_and_never_delay_a_greeting() {
     assert!(
         bus.list(sources.session.id()).is_empty(),
         "a refusal subscribes nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resumed_client_records_presence_despite_saturated_writers() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = reconnect_state(temp.path());
+    let service = ExecutionService::with_capacity(AppState::handler(state.clone()), 1, 1);
+    let busy = HttpClient::open(&service);
+    let app = HeldApp::hold(&state);
+    let _held = saturate(&busy).await;
+    let client = HttpClient::open(&service);
+    let renewed = service
+        .sessions()
+        .resume(http_caller(), client.session.id())
+        .unwrap();
+    assert_eq!(renewed.id(), client.session.id());
+    let greeting = client.answer("session.hello", json!({}), PROMPT).await;
+    assert_eq!(greeting["ok"], true, "{greeting}");
+    let reply = client.answer("user.present", json!({}), PROMPT).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    let arrival = reply["result"]["user_session"]["last_activity_ms"]
+        .as_i64()
+        .unwrap();
+    drop(app);
+    assert_eq!(
+        state.lock().unwrap().user_session().last_activity_ms,
+        Some(arrival)
     );
 }

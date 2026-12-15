@@ -28,9 +28,9 @@ mod secret_sources;
 mod sizes;
 mod snapshots;
 
+pub(in crate::app) use maintenance::{WorkspaceChanges, WorkspaceSnapshotRefresh};
 #[cfg(test)]
 pub(in crate::app) use ownership::work_counts as ownership_work_counts;
-pub(in crate::app) use maintenance::{WorkspaceChanges, WorkspaceSnapshotRefresh};
 pub(in crate::app) use ownership::{ProjectionOwnership, ProjectionStructure, RootsOwnership};
 #[cfg(test)]
 pub(in crate::app) use reclaim::probe_reclaim_stop_for_test;

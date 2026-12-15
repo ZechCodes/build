@@ -161,3 +161,29 @@ fn maintenance_git_probe_observes_after_capture_while_app_is_busy() {
     busy.install_workspace_snapshot_refresh(changes);
     assert!(busy.workspaces.get("late").unwrap().directories[0].is_git);
 }
+
+#[test]
+fn replaced_project_rejects_delayed_adoption_and_capability_updates() {
+    let (root, mut app) = fixture();
+    let alias = "legacy-proj-1";
+    app.workspaces.forget(alias);
+    let row = newly_initialized(&mut app, root.path(), "existing");
+    let registration = app.projects.get("proj-1").unwrap().registration_generation;
+    let settle = delayed_refresh(&app);
+    app.projects.remove("proj-1");
+    let entry = json!({"id":"proj-1","path":root.path().join("repository")});
+    assert_eq!(
+        app.restore_configured_project(&entry).as_deref(),
+        Some("proj-1")
+    );
+    assert_ne!(
+        registration,
+        app.projects.get("proj-1").unwrap().registration_generation
+    );
+    settle(&mut app);
+    assert!(app.workspaces.get(alias).is_none());
+    assert_eq!(app.workspaces.get("existing"), Some(&row));
+    delayed_refresh(&app)(&mut app);
+    assert!(app.workspaces.get(alias).is_some());
+    assert!(app.workspaces.get("existing").unwrap().directories[0].is_git);
+}

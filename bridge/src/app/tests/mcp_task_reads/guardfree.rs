@@ -26,6 +26,16 @@ async fn successful_group_with_budget(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_guardfree_sql_reads_complete_with_app_and_both_writer_turns_held() {
+    sql_reads(WATCHDOG).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated socket read latency; see timing.yml"]
+async fn mcp_guardfree_sql_reads_meet_latency_budget() {
+    sql_reads(held::READ_BUDGET).await;
+}
+
+async fn sql_reads(budget: Duration) {
     let fixture = Fixture::new();
     let requests = [
         fixture.get(),
@@ -45,7 +55,7 @@ async fn mcp_guardfree_sql_reads_complete_with_app_and_both_writer_turns_held() 
     .into_iter()
     .map(|action| legacy_request(&fixture, action))
     .collect();
-    successful_group(&fixture, requests).await;
+    successful_group_with_budget(&fixture, requests, budget).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

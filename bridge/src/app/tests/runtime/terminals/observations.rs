@@ -315,6 +315,16 @@ async fn terminal_observation_publishes_created_shell_while_unrelated_plan_is_bo
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_observation_publishes_closed_shell_while_unrelated_plan_is_borrowed() {
+    assert_closed_shell_publication_with_borrowed_plan(Duration::from_secs(5)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated release run in .github/workflows/timing.yml"]
+async fn terminal_observation_lists_before_and_after_close_within_100ms() {
+    assert_closed_shell_publication_with_borrowed_plan(Duration::from_millis(100)).await;
+}
+
+async fn assert_closed_shell_publication_with_borrowed_plan(budget: Duration) {
     use crate::app::tests::runtime::native_reads::NativeReads;
 
     let mut reads = NativeReads::new();
@@ -325,7 +335,7 @@ async fn terminal_observation_publishes_closed_shell_while_unrelated_plan_is_bor
     assert_eq!(created["ok"], true, "{created}");
     let id = created["result"]["term_id"].as_str().unwrap();
     let before = reads
-        .held_read("term.list", json!({"project_id":project}))
+        .held_read_with_budget("term.list", json!({"project_id":project}), budget)
         .await;
     assert_eq!(listed_ids(&before), [id], "{before}");
     let borrowed = {
@@ -337,7 +347,7 @@ async fn terminal_observation_publishes_closed_shell_while_unrelated_plan_is_bor
     let closed = call(&handler, "term.close", json!({"term_id":id}));
     assert_eq!(closed["ok"], true, "{closed}");
     let listed = reads
-        .held_read("term.list", json!({"project_id":project}))
+        .held_read_with_budget("term.list", json!({"project_id":project}), budget)
         .await;
     reads
         .state

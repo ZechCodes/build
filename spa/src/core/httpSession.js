@@ -3,6 +3,7 @@ import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
 import { createBridgeEpoch, endedOpeningError } from "./bridgeEpoch.js";
 import { httpFailure } from "./httpEndpoint.js";
 import { httpRequest } from "./httpFetch.js";
+import { createLargeCallLane } from "./httpLargeCalls.js";
 import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 
 const taskSecretDetailOperation = "tasks_secretDetail";
@@ -166,6 +167,9 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const route = routes.request(method, params);
     if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
     const heldOptions = optionsOf(options) || {};
+    return await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions));
+  };
+  const sendOnce = async (method, route, heldOptions) => {
     const timeoutMs = Object.hasOwn(heldOptions, "timeoutMs") ? heldOptions.timeoutMs : defaultTimeout(method);
     const assertCurrent = () => { check(); heldOptions.assertCurrent?.(); };
     const assertReplyCurrent = () => { check(); (heldOptions.assertReplyCurrent ?? heldOptions.assertCurrent)?.(); };
@@ -222,8 +226,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
         if (!outcome.error) return outcome.greeting;
         const delay = transientGreetingFailure(outcome.error) ? budget.pauseBefore(attempt + 1) : -1;
         if (delay < 0) throw outcome.error;
-        await pauseUnlessClosed(delay, held.signal);
-        check(); held.signal?.throwIfAborted();
+        await pauseOrEnd(delay, held.signal);
       }
     } catch (error) {
       greetingCall = null;
@@ -237,6 +240,11 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const timer = setTimeout(finish, delay);
     closeListeners.add(finish);
     signal?.addEventListener("abort", finish, { once: true });
+  });
+  const pauseOrEnd = async (delay, signal) => { await pauseUnlessClosed(delay, signal); check(); signal?.throwIfAborted(); };
+  const largeCalls = createLargeCallLane({
+    waitFor: async (turn, signal) => { await httpRequest(() => turn, { signal, timeoutMs: 0, isCurrent: current }); check(); },
+    pause: pauseOrEnd,
   });
 
   return {

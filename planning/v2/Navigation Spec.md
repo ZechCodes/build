@@ -332,8 +332,12 @@ On desktop, use an anchored dialog/popover wide enough for project context and
 the same list. It is a navigation dialog with ordinary destination links and a
 search field, not a menu of mutation commands. Do not nest buttons inside links.
 
-Tab reaches every control; Space/Enter opens picker buttons; arrows move the
-active result; Enter opens it; Escape dismisses and returns focus. Ctrl/Cmd+K
+Tab reaches every control; Space/Enter opens picker buttons. Up and Down move
+one visible result row and keep the column where that row has it: a project
+label or its chevron. Rows with one target take that target, and the wanted
+column returns on the next project row. Right moves from a project to its
+chevron and Left back; in search they edit the text. Crossing columns never
+opens, scopes or folds anything (#1651). Enter opens the focused result; Escape dismisses and returns focus. Ctrl/Cmd+K
 opens global Switch from non-editable app chrome. Do not intercept it inside
 inputs, contenteditable, code editors, terminal, composition, or another modal;
 their key handling wins. The visible control works everywhere those shortcuts

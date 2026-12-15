@@ -334,3 +334,85 @@ describe("current breadcrumb and picker destinations", () => {
     if (standing.name === "branch") expect(current.textContent).toBe("build/fix/navigation");
   });
 });
+
+describe("Jump arrow keys move by row and column", () => {
+  const press = (key) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    document.activeElement.dispatchEvent(event);
+    return event;
+  };
+  const projectLink = (id) => menu().querySelector(`.tbmenu-list a[data-project="device/${id}"]`);
+  const expandControl = (id) => menu().querySelector(`[data-navigation-browse-project="device/${id}"]`);
+  const focusSequence = (keys) => keys.map((key) => {
+    press(key);
+    const node = document.activeElement;
+    return node.dataset.navigationBrowseProject ? `expand:${node.dataset.navigationBrowseProject}`
+      : node.dataset.destination ? `${node.dataset.destinationKind}:${node.dataset.destination}` : node.className;
+  });
+  const openGlobalJump = async (query = "") => {
+    await initToolbar();
+    document.querySelector('[data-select="project"]').click();
+    const filter = menu().querySelector(".tb-filter");
+    expect(document.activeElement).toBe(filter);
+    if (query) {
+      filter.value = query;
+      filter.dispatchEvent(new Event("input"));
+    }
+    await vi.waitFor(() => expect(projectLink("project")).not.toBeNull());
+    return filter;
+  };
+
+  it("keeps the project column moving Down and Up, then the expand column", async () => {
+    await openGlobalJump();
+    expect(focusSequence(["ArrowDown", "ArrowDown", "ArrowUp"])).toEqual([
+      "project:device/project", "project:device/other", "project:device/project",
+    ]);
+    expect(focusSequence(["ArrowRight", "ArrowDown", "ArrowUp", "ArrowLeft"])).toEqual([
+      "expand:device/project", "expand:device/other", "expand:device/project", "project:device/project",
+    ]);
+  });
+
+  it("moves Right to the row's expand control and Left back without browsing", async () => {
+    await openGlobalJump();
+    projectLink("other").focus();
+    const scope = menu().dataset.list;
+    const right = press("ArrowRight");
+    expect(document.activeElement).toBe(expandControl("other"));
+    expect(right.defaultPrevented).toBe(true);
+    press("ArrowRight");
+    expect(document.activeElement).toBe(expandControl("other"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(projectLink("other"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(projectLink("other"));
+    expect(menu().dataset.list).toBe(scope);
+    expect(state.go).not.toHaveBeenCalled();
+  });
+
+  it("wraps at the list boundary in the same column", async () => {
+    await openGlobalJump();
+    expect(focusSequence(["ArrowUp"])).toEqual(["project:device/other"]);
+    expect(focusSequence(["ArrowDown", "ArrowRight", "ArrowUp"])).toEqual([
+      "project:device/project", "expand:device/project", "expand:device/other",
+    ]);
+  });
+
+  it("lands single-target rows on their link and keeps the wanted column past them", async () => {
+    deliver([workspace({ name: "Build docs" })]);
+    await openGlobalJump("Build");
+    await vi.waitFor(() => expect(menu().querySelector('.tbmenu-list a[data-workspace="device/workspace"]')).not.toBeNull());
+    expect(focusSequence(["ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", "ArrowLeft", "ArrowUp", "ArrowUp"])).toEqual([
+      "project:device/project", "expand:device/project", "workspace:device/workspace", "expand:device/project",
+      "expand:device/project", "project:device/project", "workspace:device/workspace", "project:device/project",
+    ]);
+  });
+
+  it("leaves Left and Right to the search field's text editing", async () => {
+    const filter = await openGlobalJump();
+    filter.value = "Bu";
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      expect(press(key).defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(filter);
+    }
+  });
+});

@@ -102,6 +102,16 @@ impl ProjectTaskRefresh {
     }
 }
 
+// Reuse the committed immutable payload, including across a reordering.
+fn reuse_watched_row(prior: &HashMap<&str, &Arc<Value>>, row: Value) -> Arc<Value> {
+    if let Some(previous) = row["task_id"].as_str().and_then(|id| prior.get(id)) {
+        if previous.as_ref() == &row {
+            return Arc::clone(previous);
+        }
+    }
+    Arc::new(row)
+}
+
 impl AppState {
     pub(in crate::app) fn capture_project_task_refresh(&self) -> ProjectTaskRefresh {
         let rows = self.snapshot_observations.project_tasks.lock().unwrap();
@@ -145,10 +155,16 @@ impl AppState {
             if rows.get(&scope.id).map_or(0, |row| row.generation) != scope.generation {
                 continue;
             }
+            let prior = rows
+                .get(&scope.id)
+                .into_iter()
+                .flat_map(|project| &project.watched)
+                .filter_map(|row| Some((row["task_id"].as_str()?, row)))
+                .collect::<HashMap<_, _>>();
             let watched = watched
                 .iter()
                 .filter_map(|observation| self.watched_task_observation_row(&scope.id, observation))
-                .map(Arc::new)
+                .map(|row| reuse_watched_row(&prior, row))
                 .collect();
             rows.insert(
                 scope.id,

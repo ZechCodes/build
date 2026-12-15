@@ -62,6 +62,10 @@ def key_store_for_app(app) -> FingerprintKeyStore:
     return store
 
 
+async def open_existing_key(app) -> None:
+    raise NotImplementedError
+
+
 async def webhook_queue_for_app(app) -> WebhookQueue:
     """The app's queue, built on its key and rebuilt only if that key changes. Tests
     may preset ``app.state.webhook_queue``, which is then used as it is."""

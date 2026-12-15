@@ -14,6 +14,7 @@ from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 
 APP_SECRET = b"the app secret these specs agree on"
 OTHER_APP_SECRET = b"another app secret, for a mismatch"
+THIRD_APP_SECRET = b"a third app secret, one rotation on"
 
 
 def replica(sessions, *app_secrets: bytes, environment: str = "dev", **options) -> FingerprintKeyStore:
@@ -32,6 +33,10 @@ async def markers(sessions) -> list[HostedWebhookKeyMarker]:
 
 async def wraps(sessions) -> list[HostedWebhookKeyWrap]:
     return await stored(sessions, HostedWebhookKeyWrap)
+
+
+async def versions(sessions) -> list[int]:
+    return sorted(wrap.version for wrap in await wraps(sessions))
 
 
 async def rows(sessions) -> tuple[list, list]:

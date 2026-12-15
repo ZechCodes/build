@@ -61,6 +61,7 @@ from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
 
 KEY_FILE_ENV = "WEBHOOK_FINGERPRINT_KEY_FILE"
+ROTATION_SECRET_ENV = "WEBHOOK_ROTATION_SECRET_KEY"
 KEY_BYTES = 32
 QUEUE = "hosted-webhooks"
 WRAP_LABEL = b"build/webhook-fingerprint-key/wrap/v1"
@@ -100,6 +101,12 @@ UNREADABLE = "the stored webhook fingerprint key cannot be read: its row is malf
 class KeyUnavailable(ValueError):
     """The key cannot be used now. The message says why and never quotes a key, a
     secret or a stored value; callers close webhook work on it and make no new key."""
+
+
+def associated_data(environment: str, key_id: UUID, version: int) -> bytes:
+    """What a wrap is bound to: it opens only for this environment, queue, key and version."""
+    fields = (environment, QUEUE, key_id.hex, str(version))
+    return b"\0".join(field.encode() for field in fields)
 
 
 def mounted_key() -> bytes | None:
@@ -235,6 +242,9 @@ class FingerprintKeyStore:
             raise KeyUnavailable(MOUNT_DIFFERS)
         return key
 
+    async def existing_key(self) -> bytes | None:
+        raise NotImplementedError
+
     async def _first_use(self, db: AsyncSession, mounted: bytes | None) -> StoredKey:
         """Commit the mounted key, or a new one, with its marker; or read the key a
         rival committed first."""
@@ -271,5 +281,4 @@ class FingerprintKeyStore:
         raise KeyUnavailable(SECRET_MISMATCH)
 
     def _associated_data(self, key_id: UUID, version: int) -> bytes:
-        fields = (self._environment, QUEUE, key_id.hex, str(version))
-        return b"\0".join(field.encode() for field in fields)
+        return associated_data(self._environment, key_id, version)

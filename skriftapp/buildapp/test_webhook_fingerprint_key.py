@@ -2,6 +2,7 @@
 in the database, so every replica and every restart reads the same one."""
 
 import base64
+import logging
 import shutil
 from uuid import uuid4
 
@@ -10,12 +11,21 @@ import pytest_asyncio
 from sqlalchemy import delete, update
 
 from buildapp.db_test_support import create_skrift_tables, engine_for, file_session_maker, session_maker_for
-from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, KeyUnavailable
+from buildapp.clock import utc_now
+from buildapp.webhook_fingerprint_key import (
+    KEY_FILE_ENV,
+    ROTATION_SECRET_ENV,
+    AppSecret,
+    FingerprintKeyStore,
+    KeyUnavailable,
+    associated_data,
+)
 from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
 from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
+    THIRD_APP_SECRET,
     CommitsAfterRival,
     as_deployed,
     markers,
@@ -23,6 +33,7 @@ from buildapp.webhook_key_test_support import (
     quotes,
     replica,
     rows,
+    versions,
     wraps,
 )
 from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
@@ -279,7 +290,139 @@ async def test_an_app_secret_unlike_the_restored_rows_fails_closed_and_makes_no_
     for _attempt in range(2):
         with pytest.raises(KeyUnavailable, match="does not match") as refusal:
             await replica(sessions, OTHER_APP_SECRET).key()
-    assert "SECRET_KEY" in str(refusal.value)
+    assert "SECRET_KEY" in str(refusal.value) and ROTATION_SECRET_ENV in str(refusal.value)
     assert not quotes(str(refusal.value), key, APP_SECRET, OTHER_APP_SECRET)
     assert await rows(sessions) == before
     assert await replica(sessions, APP_SECRET).key() == key
+
+
+# Rotating the app secret
+
+OLD, NEW, NEXT = APP_SECRET, OTHER_APP_SECRET, THIRD_APP_SECRET
+
+
+@pytest_asyncio.fixture
+async def rotated(sessions):
+    """A store whose key is wrapped under OLD and NEW; returns the key."""
+    key = await replica(sessions, OLD).key()
+    assert await replica(sessions, NEW, OLD).key() == key
+    return key
+
+
+async def test_a_second_configured_secret_gets_its_own_wrap_of_the_same_key(sessions):
+    key = await replica(sessions, OLD).key()
+    [marker] = await markers(sessions)
+    assert await replica(sessions, NEW, OLD).key() == key
+    assert await versions(sessions) == [1, 2]
+    first, second = await wraps(sessions)
+    assert first.root_id != second.root_id and first.nonce != second.nonce
+    assert first.ciphertext != second.ciphertext
+    assert [(row.key_id, row.source) for row in await markers(sessions)] == [(marker.key_id, "generated")]
+
+
+SETTINGS = {
+    "the new secret alone": (NEW,),
+    "new, with the old beside it": (NEW, OLD),
+    "old, with the new beside it": (OLD, NEW),
+    "a rollback to the old secret": (OLD,),
+}
+
+
+@pytest.mark.parametrize("configured", SETTINGS.values(), ids=SETTINGS)
+async def test_once_both_wraps_exist_either_secret_opens_the_same_key(sessions, rotated, configured):
+    before = await rows(sessions)
+    assert await replica(sessions, *configured).key() == rotated
+    assert await rows(sessions) == before
+
+
+async def test_the_next_secret_may_be_added_before_the_change(sessions):
+    key = await replica(sessions, OLD).key()
+    assert await replica(sessions, OLD, NEW).key() == key
+    assert await versions(sessions) == [1, 2]
+    assert await replica(sessions, NEW).key() == key
+
+
+async def test_at_most_two_wraps_are_kept(sessions, rotated):
+    assert await replica(sessions, NEXT, NEW).key() == rotated
+    assert await versions(sessions) == [2, 3]
+    assert await replica(sessions, NEW).key() == rotated  # the last rotation can still be rolled back
+    with pytest.raises(KeyUnavailable, match="does not match"):
+        await replica(sessions, OLD).key()
+    assert await versions(sessions) == [2, 3]
+
+
+async def test_replicas_adding_the_second_wrap_together_end_with_one(sessions):
+    key = await replica(sessions, OLD).key()
+    winner = replica(sessions, NEW, OLD)
+    loser = replica(CommitsAfterRival(sessions, winner.key), NEW, OLD)
+    assert await loser.key() == key == await winner.key()
+    assert await versions(sessions) == [1, 2]
+    assert await replica(sessions, NEW).key() == key
+
+
+async def test_a_wrap_is_bound_to_its_version(sessions, rotated):
+    async with sessions.begin() as db:
+        await db.execute(update(Wrap).where(Wrap.version == 2).values(version=5))
+    with pytest.raises(KeyUnavailable, match="failed authentication"):
+        await replica(sessions, NEW).key()
+
+
+@pytest.mark.parametrize("configured", [(NEW,), (NEW, OLD), (OLD, NEW)], ids=["new", "new+old", "old+new"])
+async def test_a_damaged_second_wrap_closes_while_its_secret_is_configured(sessions, rotated, configured):
+    async with sessions.begin() as db:
+        await db.execute(update(Wrap).where(Wrap.version == 2).values(ciphertext=b"\0" * 48))
+    damaged = await rows(sessions)
+    with pytest.raises(KeyUnavailable, match="failed authentication"):
+        await replica(sessions, *configured).key()
+    assert await rows(sessions) == damaged
+
+
+async def test_two_wraps_holding_different_keys_close(sessions):
+    key = await replica(sessions, OLD).key()
+    [marker] = await markers(sessions)
+    forged = AppSecret(NEW).wrap(bytes(32), 2, associated_data("dev", marker.key_id, 2))
+    async with sessions.begin() as db:
+        db.add(forged.row(utc_now()))
+    before = await rows(sessions)
+    with pytest.raises(KeyUnavailable, match="different keys") as refusal:
+        await replica(sessions, NEW, OLD).key()
+    assert await rows(sessions) == before and not quotes(str(refusal.value), key)
+    assert await replica(sessions, OLD).key() == key
+
+
+@pytest.mark.parametrize("given", [(), (OLD, NEW, NEXT)], ids=["none", "three"])
+async def test_a_store_takes_one_app_secret_or_two(sessions, given):
+    with pytest.raises(ValueError, match="one or two"):
+        FingerprintKeyStore(sessions, given, environment="dev")
+
+
+async def test_the_log_names_the_wrap_versions_and_never_a_key_or_a_secret(sessions, caplog):
+    with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        key = await replica(sessions, OLD).key()
+        assert "generated" in caplog.text and "wrap versions present: 1" in caplog.text
+        caplog.clear()
+        await replica(sessions, NEW, OLD).key()
+        assert "added wrap version 2" in caplog.text and "wrap versions present: 1, 2" in caplog.text
+        assert "SECRET_KEY opens wrap version 2" in caplog.text
+        assert f"{ROTATION_SECRET_ENV} opens wrap version 1" in caplog.text
+        await replica(sessions, NEXT, NEW).key()
+    assert "removed wrap version 1" in caplog.text and "wrap versions present: 2, 3" in caplog.text
+    assert not quotes(caplog.text, key, OLD, NEW, NEXT)
+    for wrap in await wraps(sessions):
+        assert not quotes(caplog.text, wrap.ciphertext, wrap.nonce)
+
+
+async def test_an_adopted_key_is_logged_as_adopted_without_its_path_or_contents(sessions, monkeypatch, tmp_path, caplog):
+    path = mount_key_file(monkeypatch, tmp_path)
+    with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        await replica(sessions).key()
+    assert "adopted" in caplog.text and str(path) not in caplog.text
+    assert not quotes(caplog.text, FINGERPRINT_KEY, APP_SECRET)
+
+
+async def test_a_replica_asked_only_for_an_existing_key_never_makes_one(sessions):
+    assert await replica(sessions, OLD).existing_key() is None
+    assert await rows(sessions) == ([], [])
+    key = await replica(sessions, OLD).key()
+    assert await replica(sessions, NEW, OLD).existing_key() == key
+    assert await versions(sessions) == [1, 2]

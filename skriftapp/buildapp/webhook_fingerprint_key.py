@@ -4,21 +4,36 @@ On first use the app generates 32 random bytes and commits them, wrapped, with a
 marker saying a key now exists. A unique constraint settles replicas that start
 together: one commit wins and every other replica reads the winner's row.
 
+Empty tables alone are not first use. A key is generated only by a process that has
+used no key, over a queue that holds no call, with no key file mounted. The calls a
+queue holds carry fingerprints made under its key, so while any is held that key is
+not replaced: with its rows gone the store refuses until they are restored or the
+original key is mounted. A running process also remembers the key it has used. If
+that key's rows vanish it makes no other, and if another key's rows take their place
+it refuses them; a process that has just started takes the database as it finds it.
+The marker, the wraps and whether the queue holds a call are read in one statement,
+so they describe one moment.
+
 The key is stored only wrapped. The wrapping key is HKDF-SHA-256 of the app secret
 under a versioned label; the wrap is AES-256-GCM under a fresh random nonce, with
 the environment, the queue, the key's id and the wrap version as authenticated
 data, so a row moved to another environment or queue does not open.
 
 A deployment made before this module mounted its key as a file
-(``WEBHOOK_FINGERPRINT_KEY_FILE``). A valid mounted key is imported unchanged on
-first use, so calls it already fingerprinted still deduplicate; after that the mount
-is optional. Only a setting that names no file counts as no mount. A file that is
-present but invalid closes webhook work instead of generating a key, and so does a
-mounted key that differs from the stored one: neither is ever picked silently.
+(``WEBHOOK_FINGERPRINT_KEY_FILE``). A valid mounted key is imported unchanged when
+no key is stored, at startup or on first use, so calls it already fingerprinted
+still deduplicate; after that the mount is optional. A store keeps a valid key it
+has read from the mount, so a file that goes away before the import is still
+imported. Only a setting that names no file counts as no mount. A file that is
+present but invalid, or larger than a key file is, closes webhook work instead of
+generating a key, and so does a mounted key that differs from the stored one:
+neither is ever picked silently, and the refusal says which of the two can match the
+calls the queue holds. One limit remains: a replica that starts with empty tables,
+a queue that holds no call and no file it can see cannot know that another replica
+has the file, and generates.
 
 ``key()`` reads the stored rows and the mount on every call and unwraps only when
-the rows changed, so a running replica closes, recovers or follows a restored
-database exactly as a replica that has just started would.
+the rows changed, so a running replica closes and recovers as its rows do.
 
 A restored database brings its key back with it. Each wrap records which app secret
 made it, as an HKDF-derived id that reveals nothing about the secret, so an app
@@ -27,21 +42,23 @@ reported as such.
 
 The app secret can rotate under the same key. A store takes one app secret or two
 (``SECRET_KEY`` and, during a rotation, ``WEBHOOK_ROTATION_SECRET_KEY``: the secret
-on the other side of the change). The key is opened with whichever of them has a
-wrap, and a configured secret that has none gets its own wrap of the same key. At
-most two wraps are kept, so the last rotation can be rolled back; a wrap is removed
-only to make room for ``SECRET_KEY``'s, and only when its own secret is no longer
-configured. Every wrap a configured secret can open must open, and to the same key.
-A rotation made without the other secret matches no wrap: it closes webhook work
-and makes no key.
+being rotated away from). Only ``SECRET_KEY`` is ever given a wrap; the other secret
+only opens the key. When ``SECRET_KEY`` has no wrap the store adds one and keeps
+beside it the wrap the key was opened with, so the last rotation can be rolled
+back; wraps older than that one are removed. A wrap newer than it belongs to a
+rotation this replica does not know: it is never displaced, and the rotation is
+refused before anything is written. Every wrap a configured secret can open must
+open, and to the same key. A rotation made without the other secret matches no
+wrap: it closes webhook work and makes no key.
 
-A key is made once. The marker row outlives any loss of the wrapped key, so a
-marker without a wrap, a wrap without its marker and a wrap that fails
-authentication or cannot be read all raise ``KeyUnavailable``: webhook work closes
-until the rows are restored, and no second key is ever made in their place.
+The marker row outlives any loss of the wrapped key, so a marker without a wrap, a
+wrap without its marker and a wrap that fails authentication or cannot be read all
+raise ``KeyUnavailable``: webhook work closes until the rows are restored, and no
+second key is made in their place.
 
-The log names what happened and which wrap versions exist. Nothing here logs or
-raises the key, a wrapping key, an app secret, a stored value or the mount's path.
+The log names what happened and which wrap versions exist. Nothing here logs,
+raises or shows in a ``repr`` the key, a wrapping key, an app secret, a stored value
+or the mount's path.
 """
 
 from __future__ import annotations
@@ -63,7 +80,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from sqlalchemy import delete, literal, select, true
+from sqlalchemy import delete, exists, literal, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -71,12 +88,14 @@ from buildapp.clock import utc_now
 from buildapp.webhook_key_models import MARKER_ID
 from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
+from buildapp.webhook_models import HostedWebhookDelivery as Delivery
 
 logger = logging.getLogger(__name__)
 
 KEY_FILE_ENV = "WEBHOOK_FINGERPRINT_KEY_FILE"
 ROTATION_SECRET_ENV = "WEBHOOK_ROTATION_SECRET_KEY"
 KEY_BYTES = 32
+KEY_FILE_BYTES = 128  # a key in base64 is 44 bytes; nothing this size or larger is a key file
 QUEUE = "hosted-webhooks"
 WRAP_LABEL = b"build/webhook-fingerprint-key/wrap/v1"
 ROOT_ID_LABEL = b"build/webhook-fingerprint-key/root-id/v1"
@@ -102,8 +121,28 @@ MOUNT_INVALID = (
     "fix the file or remove the mount (no key is generated while it is invalid)"
 )
 MOUNT_DIFFERS = (
-    f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; "
-    "neither is chosen: remove the mount to keep the stored key"
+    f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; neither is chosen. %s"
+)
+STORED_KEY_MATCHES = "The stored key matches every call the queue holds: remove the mount to keep it"
+MOUNTED_KEY_MAY_MATCH = (
+    "The stored key was generated after calls the queue still holds were received, so it cannot match "
+    "them, and the mounted key may: do not remove the mounted file until it is decided which key to keep"
+)
+ROWS_LOST = (
+    "this replica has been using a webhook fingerprint key whose rows are gone from the database; "
+    "restore the hosted_webhook_key_marker and hosted_webhook_key_wraps rows from a backup "
+    "(no second key is made)"
+)
+KEY_REPLACED = (
+    "the stored webhook fingerprint key is not the key this replica has been using: its rows were "
+    "replaced while the replica ran. Restore the rows it started with; a replica that starts afresh "
+    "takes the stored key as it is"
+)
+PRIOR_USE = (
+    "the queue already holds calls fingerprinted under a webhook fingerprint key, and that key's rows "
+    "are missing from the database; restore the hosted_webhook_key_marker and hosted_webhook_key_wraps "
+    f"rows from a backup, or mount the original key file at {KEY_FILE_ENV} "
+    "(no new key is made while those calls are held)"
 )
 SECRET_MISMATCH = (
     "the app secret does not match the stored webhook fingerprint key: no stored wrap was made "
@@ -125,13 +164,19 @@ ROTATION_CONFLICT = (
 
 
 _ALWAYS_ONE_ROW = select(literal(MARKER_ID).label("marker_id")).subquery("store")
-# The marker, if any, beside every wrap, if any: one row at least, with nulls for what is absent.
+_QUEUE_HOLDS_A_CALL = exists(select(Delivery.id)).label("used")
+# The marker, if any, beside every wrap, if any: one row at least, with nulls for what is
+# absent. Each row also says whether the queue holds a call, as of the same snapshot.
 STORED_KEY = (
-    select(Marker.key_id, Wrap.version, Wrap.root_id, Wrap.nonce, Wrap.ciphertext)
+    select(Marker.key_id, Wrap.version, Wrap.root_id, Wrap.nonce, Wrap.ciphertext, _QUEUE_HOLDS_A_CALL)
     .select_from(_ALWAYS_ONE_ROW)
     .outerjoin(Marker, Marker.id == _ALWAYS_ONE_ROW.c.marker_id)
     .outerjoin(Wrap, true())
     .order_by(Wrap.version)
+)
+# Whether the queue holds a call from before its stored key existed. Asked only to word a refusal.
+CALLS_OLDER_THAN_A_GENERATED_KEY = select(
+    exists().where(Marker.source == "generated", Delivery.received_at < Marker.initialised_at)
 )
 
 
@@ -153,7 +198,7 @@ def mounted_key() -> bytes | None:
         return None
     try:
         with Path(path).open("rb") as stream:
-            encoded = stream.read(128)
+            encoded = stream.read(KEY_FILE_BYTES)  # never more: what is read is all that is checked
     except FileNotFoundError:  # an optional Secret that does not exist leaves no file
         return None
     except OSError:
@@ -162,6 +207,8 @@ def mounted_key() -> bytes | None:
 
 
 def _decoded(encoded: bytes) -> bytes:
+    if len(encoded) >= KEY_FILE_BYTES:  # the file may go on past what was read
+        raise KeyUnavailable(MOUNT_INVALID)
     try:
         key = base64.b64decode(encoded.strip(), validate=True)
     except (ValueError, binascii.Error):
@@ -210,9 +257,9 @@ class StoredWrap:
     """One wrap as the database holds it. Plain values: a session's rows expire."""
 
     version: int
-    root_id: bytes
-    nonce: bytes
-    ciphertext: bytes
+    root_id: bytes = field(repr=False)
+    nonce: bytes = field(repr=False)
+    ciphertext: bytes = field(repr=False)
 
     @classmethod
     def of(cls, row) -> StoredWrap:
@@ -227,17 +274,21 @@ class StoredWrap:
 
 @dataclass(frozen=True)
 class StoredKey:
-    """What the database holds about the key: the marker's key id and the wraps."""
+    """What the database holds about the key: the marker's key id and the wraps.
+    ``used`` rides along without being part of it: whether the queue held a call when
+    these rows were read."""
 
     key_id: UUID | None
     wraps: tuple[StoredWrap, ...]
+    used: bool = field(default=False, compare=False)
 
     @classmethod
     async def read(cls, db: AsyncSession) -> StoredKey:
-        """Everything in one statement, so the marker and the wraps come from one
-        snapshot: READ COMMITTED gives two statements two."""
+        """Everything in one statement, so the marker, the wraps and the queue's use
+        come from one snapshot: READ COMMITTED gives two statements two."""
         rows = (await db.execute(STORED_KEY)).all()
-        return cls(rows[0].key_id, tuple(StoredWrap.of(row) for row in rows if row.version is not None))
+        wraps = tuple(StoredWrap.of(row) for row in rows if row.version is not None)
+        return cls(rows[0].key_id, wraps, bool(rows[0].used))
 
     @property
     def never_initialised(self) -> bool:
@@ -254,6 +305,27 @@ class StoredKey:
     @property
     def versions(self) -> str:
         return ", ".join(str(wrap.version) for wrap in self.wraps)
+
+
+@dataclass(frozen=True)
+class FirstKey:
+    """The key to commit when none is stored, and how it came to be."""
+
+    key: bytes = field(repr=False)
+    source: str
+    origin: str
+
+    @classmethod
+    def adopted(cls, key: bytes) -> FirstKey:
+        return cls(key, "adopted", "adopted from the mounted file")
+
+    @classmethod
+    def generated(cls, key: bytes) -> FirstKey:
+        return cls(key, "generated", "generated")
+
+
+def no_new_key() -> None:
+    """What a store generates when it was asked only for a key that exists."""
 
 
 @dataclass(frozen=True)
@@ -295,7 +367,8 @@ class Rewrap:
 
 
 class FingerprintKeyStore:
-    """One replica's way to the key: ``key()`` reads it, making it on first use."""
+    """One replica's way to the key: ``key()`` reads it, making it on first use. A
+    store lives as long as its process and remembers the key it has handed out."""
 
     def __init__(
         self,
@@ -310,45 +383,72 @@ class FingerprintKeyStore:
             raise ValueError("a fingerprint key store takes one or two app secrets")
         self._sessions, self._environment, self._clock = sessions, environment, clock
         self._mounted = mounted
+        self._seen_mount: bytes | None = None  # the last valid key read from the mount
+        self._in_use: bytes | None = None  # the key this process has handed out
         self._opened: tuple[StoredKey, Opened] | None = None
         self._said_ready: tuple[StoredKey, bool] | None = None
         self._roots = tuple(zip(SECRET_NAMES, (AppSecret(secret) for secret in app_secrets)))
 
     async def key(self) -> bytes:
-        """The key, made now if none was ever made."""
-        mounted = self._mounted()
-        async with self._sessions() as db:
-            stored = await StoredKey.read(db)
-            if stored.never_initialised:
-                stored = await self._first_use(db, mounted)
-            return await self._usable(db, stored, mounted)
+        """The key. One is made now only on first use: by a process that has used no
+        key, over a queue that holds no call."""
+        return await self._serve(lambda: secrets.token_bytes(KEY_BYTES))
 
     async def existing_key(self) -> bytes | None:
-        """The key if one was ever made, checked and rewrapped as ``key()`` does; this
-        never makes one."""
-        mounted = self._mounted()
+        """The key if one is stored or mounted, checked and rewrapped as ``key()``
+        does; this never generates one."""
+        return await self._serve(no_new_key)
+
+    async def _serve(self, generate: Callable[[], bytes | None]) -> bytes | None:
+        mounted = self._mount()
         async with self._sessions() as db:
             stored = await StoredKey.read(db)
             if stored.never_initialised:
-                return None
-            return await self._usable(db, stored, mounted)
+                first = self._first_key(stored, mounted, generate)
+                if first is None:
+                    return None
+                stored = await self._first_use(db, first)
+            self._in_use = await self._usable(db, stored, mounted)
+        return self._in_use
 
-    async def _first_use(self, db: AsyncSession, mounted: bytes | None) -> StoredKey:
-        """Commit the mounted key, or a new one, with its marker; or read the key a
-        rival committed first."""
-        adopting = mounted is not None
-        made = self._first_wrap(mounted if adopting else secrets.token_bytes(KEY_BYTES))
+    def _mount(self) -> bytes | None:
+        """The mounted key as the file holds it now; a valid one is kept in mind."""
+        mounted = self._mounted()
+        if mounted is not None:
+            self._seen_mount = mounted
+        return mounted
+
+    def _first_key(
+        self, stored: StoredKey, mounted: bytes | None, generate: Callable[[], bytes | None],
+    ) -> FirstKey | None:
+        """What to commit when no key is stored. The original comes first: the mounted
+        key, read now or earlier, unless this process has used a different one. Without
+        it, a process that has used a key and a queue that holds calls get no key."""
+        original = mounted if mounted is not None else self._seen_mount
+        if original is not None and self._is_the_key_in_use(original):
+            return FirstKey.adopted(original)
+        if self._in_use is not None:
+            raise KeyUnavailable(ROWS_LOST)
+        if stored.used:
+            raise KeyUnavailable(PRIOR_USE)
+        key = generate()
+        return None if key is None else FirstKey.generated(key)
+
+    def _is_the_key_in_use(self, key: bytes) -> bool:
+        return self._in_use is None or hmac.compare_digest(self._in_use, key)
+
+    async def _first_use(self, db: AsyncSession, first: FirstKey) -> StoredKey:
+        """Commit ``first`` with its marker, or read the key a rival committed first."""
+        made = self._first_wrap(first.key)
         now = self._clock()
-        source = "adopted" if adopting else "generated"
-        db.add(Marker(id=MARKER_ID, key_id=made.key_id, source=source, initialised_at=now))
+        db.add(Marker(id=MARKER_ID, key_id=made.key_id, source=first.source, initialised_at=now))
         db.add_all(wrap.row(now) for wrap in made.wraps)
         try:
             await db.commit()
         except IntegrityError:
             await db.rollback()
             return await StoredKey.read(db)
-        origin = "adopted from the mounted file" if adopting else "generated"
-        logger.warning("webhook fingerprint key: %s on first use", origin)
+        logger.warning("webhook fingerprint key: %s on first use", first.origin)
         return made
 
     def _first_wrap(self, key: bytes) -> StoredKey:
@@ -358,22 +458,26 @@ class FingerprintKeyStore:
         return StoredKey(key_id, (wrap,))
 
     async def _usable(self, db: AsyncSession, stored: StoredKey, mounted: bytes | None) -> bytes:
-        """The key in ``stored``, once it agrees with the mount and ``SECRET_KEY`` has
-        its wrap. A rotation that cannot be made closes webhook work before it writes."""
-        key = self._checked(stored, mounted)
+        """The key in ``stored``, once it is the key this process uses, agrees with the
+        mount and ``SECRET_KEY`` has its wrap. A rotation that cannot be made closes
+        webhook work before it writes."""
+        key = await self._checked(db, stored, mounted)
         rewrap = self._rewrap(stored)
         if rewrap.adding is not None:
             stored = await self._rewrapped(db, stored, key, rewrap)
-            key = self._checked(stored, mounted)
+            key = await self._checked(db, stored, mounted)
             if self._rewrap(stored).adding is not None:
                 return key  # a rival's unrelated write won; the next call makes the wrap
         self._say_ready(stored, mounted)
         return key
 
-    def _checked(self, stored: StoredKey, mounted: bytes | None) -> bytes:
+    async def _checked(self, db: AsyncSession, stored: StoredKey, mounted: bytes | None) -> bytes:
         key = self._opened_key(stored).key
+        if not self._is_the_key_in_use(key):
+            raise KeyUnavailable(KEY_REPLACED)
         if mounted is not None and not hmac.compare_digest(mounted, key):
-            raise KeyUnavailable(MOUNT_DIFFERS)
+            older_calls = await db.scalar(CALLS_OLDER_THAN_A_GENERATED_KEY)
+            raise KeyUnavailable(MOUNT_DIFFERS % (MOUNTED_KEY_MAY_MATCH if older_calls else STORED_KEY_MATCHES))
         return key
 
     def _opened_key(self, stored: StoredKey) -> Opened:

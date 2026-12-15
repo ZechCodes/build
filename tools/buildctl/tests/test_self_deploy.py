@@ -1,0 +1,98 @@
+"""Exercise the real CLI and worker with no access to host service commands."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+CURRENT, TARGET = "a" * 40, "b" * 40
+CLI = [sys.executable, "-m", "buildctl", "--env", "dev", "bridge"]
+
+
+def executable(path, contents):
+    path.write_text(f"#!{sys.executable}\n" + contents)
+    path.chmod(0o700)
+
+
+@pytest.fixture
+def isolated(tmp_path):
+    # Only these stand-ins are on PATH, even in the worker. A shell waiting
+    # on stdin supplies a real /proc/<pid>/exe matching the staged digest.
+    state = tmp_path / ".local/state/build-dev"
+    binary = state / "builds" / TARGET / "build-bridge"
+    binary.parent.mkdir(parents=True)
+    shutil.copy("/bin/sh", binary)
+    for command in ("install-runtime-launcher", "install-service"):
+        (tmp_path / command).write_text('test "$BRIDGE_CHANNEL" = dev\n')
+    (state / "buildctl.json").write_text(json.dumps({"current": CURRENT, "previous": TARGET}))
+    executable(tmp_path / "git", f"""
+import sys
+if "rev-parse" in sys.argv:
+    print("{TARGET}")
+""")
+    executable(tmp_path / "systemd-run", """
+import subprocess, sys
+args = sys.argv[1:]
+assert "--user" in args and "--wait" in args and "--scope" not in args
+# Model the user manager putting a service outside the caller's scope.
+raise SystemExit(subprocess.call(args[args.index("--") + 1:], start_new_session=True))
+""")
+    with subprocess.Popen(["/bin/sh"], stdin=subprocess.PIPE) as process:
+        executable(tmp_path / "systemctl", f"""
+import os, signal, sys
+from pathlib import Path
+state = Path({str(state)!r})
+command = sys.argv[2]
+assert sys.argv[1] == "--user"
+if command != "daemon-reload":
+    assert sys.argv[-1] == "build-bridge-dev.service"
+if command == "stop":
+    (state / "stopped").touch()
+    if (state / "caller").exists():
+        os.killpg(int((state / "caller").read_text()), signal.SIGKILL)
+elif command == "start":
+    (state / "log").mkdir()
+    (state / "log/bridge.log").write_text("relay: authenticated\\n")
+elif command == "show":
+    print("ab" * 16 if "--property=InvocationID" in sys.argv else {process.pid})
+elif command == "is-active":
+    print("active")
+""")
+        yield state, dict(os.environ, HOME=str(tmp_path), PATH=str(tmp_path))
+
+
+@pytest.mark.parametrize("command", ["deploy", "rollback"])
+def test_stop_kills_caller_but_service_verifies_and_records(tmp_path, isolated, command):
+    state, env = isolated
+    with subprocess.Popen(
+        [*CLI, command], cwd=tmp_path, env=env, start_new_session=True
+    ) as caller:
+        (state / "caller").write_text(str(caller.pid))
+        assert caller.wait(timeout=10) == -signal.SIGKILL
+    assert (state / "stopped").exists()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        record = json.loads((state / "buildctl.json").read_text())
+        if record["current"] == TARGET:
+            break
+        time.sleep(0.02)
+    assert record == {"current": TARGET, "previous": CURRENT}
+    assert not (state / "tasks/http-endpoint.restart").exists()
+
+
+def test_missing_launcher_fails_before_mutating_bridge(tmp_path, isolated):
+    state, env = isolated
+    (tmp_path / "systemd-run").unlink()
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 1
+    assert "systemd-run" in result.stderr
+    assert not (state / "buildctl-candidate").exists()
+    assert not (state / "stopped").exists()

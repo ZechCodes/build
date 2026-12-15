@@ -8,13 +8,13 @@
 import { ICON_INBOX, ICON_SEARCH } from "./icons.js";
 import { createInboxFilterMenu } from "./inboxFilterMenu.js";
 import { mountInboxAdd } from "./inboxGroupView.js";
-import { ICON_LIST_FILTER } from "./inboxIcons.js";
+import { ICON_FILTER } from "./inboxIcons.js";
 import { inboxMotion } from "./inboxMotion.js";
 
 const TITLE = `<span class="inbox-title">${ICON_INBOX}<span>Inbox</span></span>`;
 const FILTER = `<span class="inbox-filter">
   <button type="button" class="inbox-tool" data-inbox-filter-open title="Filter inbox">
-    ${ICON_LIST_FILTER}<span class="inbox-filter-count" hidden></span>
+    ${ICON_FILTER}<span class="inbox-filter-count" hidden></span>
   </button></span>`;
 const JUMP = `<button type="button" class="inbox-tool" data-inbox-jump title="Jump to…" aria-label="Jump to a project, workspace or task">${ICON_SEARCH}</button>`;
 const SLOT = '<span class="inbox-divider" aria-hidden="true"></span><span data-inbox-layout-slot></span>';

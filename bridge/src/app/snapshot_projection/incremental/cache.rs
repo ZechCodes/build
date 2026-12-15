@@ -193,6 +193,7 @@ impl GlobalProjection {
     ) -> SnapshotDelta {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.incremental.publish");
+        delta = delta.based_on_projection(previous);
         delta = rows::put(delta, previous, "board.list", "", self.board());
         delta = rows::put(
             delta,

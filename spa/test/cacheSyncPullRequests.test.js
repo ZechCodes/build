@@ -11,10 +11,8 @@ vi.mock("../src/core/deviceContexts.js", () => ({
   liveContexts: () => [],
   onDeviceStateChanged: () => () => {},
 }));
-vi.mock("../src/core/changeEvents.js", () => ({
+vi.mock("../src/core/changeEvents.js", async () => (await import("./changeEventsFixture.js")).changeEventsDouble({
   bridgeCapabilities: () => ({ changes: { subscriptions: true, kinds: ["state", "git", "tasks"] } }),
-  subscriptionsSettledFor: async () => {},
-  onSubscriptionHeld: () => () => {},
   watchChanges: (watcher) => { state.watchers.push(watcher); return { dispose() {} }; },
 }));
 

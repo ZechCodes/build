@@ -118,9 +118,10 @@ export function setLayoutPreference(mode) {
 /** Resolves once the last choice made here has reached the cache. */
 export const layoutSettled = () => lastWrite;
 
-/** Turn the single panel to a face, opening the floating panel to show it. */
-export function revealFace(face) {
-  commit(withFace(layoutFloats() ? withOpen(state, true) : state, face));
+/** Turn the single panel to a face, opening the floating panel to show it.
+ *  `still` is for a face the page arrives on: nothing slides at first paint. */
+export function revealFace(face, { still = false } = {}) {
+  commit(withFace(layoutFloats() ? withOpen(state, true) : state, face), { still });
 }
 
 export function setPanelOpen(open, { restoreFocus = false } = {}) {

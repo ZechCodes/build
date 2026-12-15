@@ -1,0 +1,234 @@
+// @vitest-environment jsdom
+// #1661: "Opening a conversation must leave the workspace in place until Open
+// in project is chosen." The page and the conversation host are two standings:
+// a conversation opens without moving the page, the page moves without closing
+// the conversation, and only a route that itself names a conversation — a deep
+// link, a notification — brings another one forward.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DESKTOP, EMPTY_FEED, PHONE, adoptDevice, resetShellPage } from "./shellHostFixture.js";
+
+const mountAgentRail = vi.fn(() => ({ dispose: vi.fn(), setAgentView: vi.fn(() => true), hostChanged: vi.fn() }));
+vi.mock("../src/core/agentRail.js", () => ({ mountAgentRail: (...args) => mountAgentRail(...args) }));
+const mountConsole = vi.fn(() => ({ dispose: vi.fn() }));
+vi.mock("../src/core/console.js", () => ({ mountConsole: (...args) => mountConsole(...args) }));
+vi.mock("../src/core/taskFeed.js", () => EMPTY_FEED);
+
+const shell = await import("../src/core/shell.js");
+const layout = await import("../src/core/layoutController.js");
+const { adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
+const { App } = await import("../src/app.js");
+const { hashFromRoute, routeFromHash } = await import("../src/core/router.js");
+
+const workspace = (workspaceId, more = {}) =>
+  ({ name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId, tab: "changes", ...more });
+const rails = () => mountAgentRail.mock.calls.map(([, context]) => context);
+const lastRail = () => rails().at(-1);
+const lastHandle = () => mountAgentRail.mock.results.at(-1).value;
+const consoles = () => mountConsole.mock.calls.map(([, context]) => context.workspaceId);
+const face = () => document.body.dataset.panelFace;
+
+/** Stand the page the way the router does: the URL, the route, then the shell. */
+function standOn(route) {
+  history.replaceState(null, "", hashFromRoute(route));
+  App.route = routeFromHash(location.hash);
+  return shell.standShell(App.route);
+}
+
+async function mountAt(width = DESKTOP) {
+  resetShellPage(width);
+  await layout.initLayout();
+  adoptDevice(adoptDeviceSession);
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  App.gated = false;
+  await mountAt();
+});
+
+afterEach(() => {
+  shell.stopShell();
+  layout.disposeLayout();
+  resetDeviceContexts();
+});
+
+describe("opening a conversation", () => {
+  it("leaves the page, its console and its selection where they are", () => {
+    const selection = standOn(workspace("w-1"));
+    expect(shell.openChatRoute(workspace("w-2", { agent: "agent-2" }))).toBe(true);
+    expect(lastRail()).toMatchObject({ kind: "workspace", workspaceId: "w-2", openAgentId: "agent-2", hosted: true });
+    expect(consoles()).toEqual(["w-1"]);
+    expect(shell.shellSelection()).toBe(selection);
+    expect(lastRail().selection).not.toBe(selection);
+    expect(location.hash).toBe(hashFromRoute(workspace("w-1")));
+  });
+
+  it("turns the panel to the conversation", () => {
+    standOn(workspace("w-1"));
+    expect(face()).toBe("list");
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    expect(face()).toBe("detail");
+  });
+
+  it("writes the URL only when the conversation is the page's own", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    expect(location.hash).toBe(hashFromRoute(workspace("w-1", { agent: "agent-1" })));
+    expect(lastRail().selection).toBe(shell.shellSelection());
+    // Another page's conversation takes the name back off this page's URL.
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    expect(location.hash).toBe(hashFromRoute(workspace("w-1")));
+    expect(lastRail().routeBound()).toBe(false);
+  });
+
+  it("does not rebuild the conversation that is already open", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const mounts = mountAgentRail.mock.calls.length;
+    layout.revealFace("list");
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    expect(mountAgentRail).toHaveBeenCalledTimes(mounts);
+    expect(face()).toBe("detail");
+  });
+
+  it("moves to another agent of the same workspace", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-3" }));
+    expect(lastRail()).toMatchObject({ workspaceId: "w-2", openAgentId: "agent-3" });
+  });
+
+  it("refuses a route that stands on no conversation", () => {
+    standOn(workspace("w-1"));
+    expect(shell.openChatRoute({ name: "inbox" })).toBe(false);
+    expect(face()).toBe("list");
+  });
+});
+
+describe("moving the page", () => {
+  it("leaves a chosen conversation open", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const chosen = lastHandle();
+    const mounts = mountAgentRail.mock.calls.length;
+    standOn(workspace("w-3"));
+    standOn({ name: "inbox" });
+    expect(chosen.dispose).not.toHaveBeenCalled();
+    expect(mountAgentRail).toHaveBeenCalledTimes(mounts);
+    expect(consoles()).toEqual(["w-1", "w-3"]);
+    expect(face()).toBe("detail");
+  });
+
+  it("gives the page a selection of its own while the conversation is elsewhere", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const chosen = lastRail().selection;
+    expect(standOn(workspace("w-3"))).not.toBe(chosen);
+  });
+
+  it("shares the conversation's selection with the page that arrives on it", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const mounts = mountAgentRail.mock.calls.length;
+    // Open in project: the page goes where the conversation already is.
+    expect(standOn(workspace("w-2", { agent: "agent-2" }))).toBe(lastRail().selection);
+    expect(mountAgentRail).toHaveBeenCalledTimes(mounts);
+    expect(lastRail().routeBound()).toBe(true);
+  });
+
+  it("takes an unchosen conversation along, unseen", () => {
+    standOn(workspace("w-1"));
+    expect(lastRail().hostShown()).toBe(false);
+    standOn(workspace("w-2"));
+    expect(lastRail()).toMatchObject({ workspaceId: "w-2", openAgentId: null });
+    expect(lastRail().selection).toBe(shell.shellSelection());
+    expect(face()).toBe("list");
+  });
+
+  it("brings forward the conversation a link names, over a chosen one", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    layout.revealFace("list");
+    standOn(workspace("w-3", { agent: "agent-9" }));
+    expect(lastRail()).toMatchObject({ workspaceId: "w-3", openAgentId: "agent-9" });
+    expect(face()).toBe("detail");
+  });
+
+  it("does not turn back to a conversation the URL merely still names", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    layout.revealFace("list"); // Back
+    standOn(workspace("w-1", { agent: "agent-1", tab: "files" }));
+    expect(face()).toBe("list");
+  });
+
+  it("drops an unchosen conversation where the page stands nowhere", () => {
+    standOn(workspace("w-1"));
+    const followed = lastHandle();
+    standOn({ name: "inbox" });
+    expect(followed.dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what the reader is looking at", () => {
+  it("is the chosen conversation, while the detail pane is on screen", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const { hostShown } = lastRail();
+    expect(hostShown()).toBe(true);
+    layout.revealFace("list");
+    expect(hostShown()).toBe(false);
+    layout.setLayoutPreference("two");
+    expect(hostShown()).toBe(true);
+  });
+
+  it("tells the rail whenever that may have changed", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    const { hostChanged } = lastHandle();
+    hostChanged.mockClear();
+    layout.revealFace("list");
+    expect(hostChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the chosen conversation for the list to mark", () => {
+    standOn(workspace("w-1"));
+    expect(shell.chosenChat()).toBe(null);
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    expect(shell.chosenChat()).toMatchObject({ agentId: "agent-2", route: { name: "workspace", workspaceId: "w-2" } });
+  });
+
+  it("is nothing once the reader turns to something else", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    const heard = vi.fn();
+    shell.subscribeChat(heard);
+    shell.releaseChat();
+    expect(heard).toHaveBeenCalled();
+    expect(shell.chosenChat()).toBe(null);
+    expect(lastRail().hostShown()).toBe(false);
+    expect(location.hash).toBe(hashFromRoute(workspace("w-1")));
+  });
+});
+
+describe("arriving", () => {
+  it("shows the conversation a cold link names without sliding", () => {
+    const seen = vi.fn();
+    layout.subscribeLayout(seen);
+    standOn(workspace("w-1", { agent: "agent-1" }));
+    expect(face()).toBe("detail");
+    expect(seen.mock.calls.at(-1)[2]).toEqual({ still: true });
+    expect(lastRail().hostShown()).toBe(true);
+  });
+
+  it("opens the floating panel for a link that names a conversation", async () => {
+    shell.stopShell();
+    layout.disposeLayout();
+    await mountAt(PHONE);
+    standOn(workspace("w-1"));
+    expect(document.body.classList.contains("panel-open")).toBe(false);
+    standOn(workspace("w-1", { agent: "agent-1" }));
+    expect(document.body.classList.contains("panel-open")).toBe(true);
+  });
+});

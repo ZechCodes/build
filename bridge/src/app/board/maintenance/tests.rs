@@ -170,3 +170,43 @@ fn vanished_sweep_checks_run_identity_before_fetching_stage_evidence() {
         StagePublication::Pushed
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn review17_rebound_after_git_dispatch() {
+    use crate::app::runtime::recovery::VanishedRunSweep;
+    use crate::app::OffLockJob;
+    use crate::run::RunState;
+    let root = tempfile::tempdir().unwrap();
+    let shared = completed_missing_run(root.path()).shared();
+    let fetch = root.path().join("repo/.git/FETCH_HEAD");
+    {
+        let mut app = shared.lock().unwrap();
+        let sweep = VanishedRunSweep {
+            queries: vec![app.vanished_query("moved", &app.runs["moved"])],
+            gate: None,
+        };
+        let decisions = sweep.decide();
+        app.vanished_run_sweep_in_flight = true;
+        VanishedRunSweep::apply(&mut app, (), decisions);
+        assert!(app.vanished_run_sweep_in_flight);
+        assert!(!fetch.exists());
+        // Current-thread runtime has not polled the second job yet.
+        app.runs.get_mut("moved").unwrap().worktree.path = root.path().join("also-missing");
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while shared.lock().unwrap().vanished_run_sweep_in_flight {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_ne!(
+        shared.lock().unwrap().runs["moved"].run.state,
+        RunState::Archived
+    );
+    println!(
+        "after rebound: FETCH_HEAD = {:?}",
+        std::fs::read_to_string(&fetch)
+    );
+    assert!(!fetch.exists(), "a superseded run triggered git fetch");
+}

@@ -53,7 +53,7 @@ import logging
 import os
 import secrets
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -83,7 +83,6 @@ ROOT_ID_LABEL = b"build/webhook-fingerprint-key/root-id/v1"
 NONCE_BYTES = 12
 ROOT_ID_BYTES = 16
 FIRST_VERSION = 1
-MAX_WRAPS = 2
 SECRET_NAMES = ("SECRET_KEY", ROTATION_SECRET_ENV)  # a store's app secrets, by position
 
 WRAP_MISSING = (
@@ -117,6 +116,12 @@ WRAPS_DIFFER = (
     "restore the hosted_webhook_key_wraps rows from a backup"
 )
 UNREADABLE = "the stored webhook fingerprint key cannot be read: its row is malformed"
+ROTATION_CONFLICT = (
+    "SECRET_KEY has no wrap of the webhook fingerprint key, and this rotation cannot make one: "
+    f"{ROTATION_SECRET_ENV} opens wrap version %d, but wrap version %d is newer, so another app secret "
+    "was rotated in after it. Nothing was written. Rotate on from that newest app secret (set it as "
+    f"{ROTATION_SECRET_ENV}), or set SECRET_KEY back"
+)
 
 
 _ALWAYS_ONE_ROW = select(literal(MARKER_ID).label("marker_id")).subquery("store")
@@ -252,30 +257,41 @@ class StoredKey:
 
 
 @dataclass(frozen=True)
-class Rewrap:
-    """The wraps to write so each configured app secret has one: ``adding`` names the
-    secrets that lack a wrap, ``removing`` the wraps that make room for them."""
+class Opened:
+    """A stored key once opened: the key, and which configured secret opened which wrap."""
 
-    adding: tuple[tuple[str, AppSecret], ...] = ()
+    key: bytes = field(repr=False)
+    openers: tuple[tuple[str, int], ...]
+
+    @property
+    def by_secret_key(self) -> bool:
+        return any(name == SECRET_NAMES[0] for name, _version in self.openers)
+
+    def __str__(self) -> str:
+        return "; ".join(f"{name} opens wrap version {version}" for name, version in self.openers)
+
+
+@dataclass(frozen=True)
+class Rewrap:
+    """The write that gives ``SECRET_KEY`` its wrap: ``adding`` is that secret when it
+    lacks one, ``removing`` the wraps older than the one the key was opened with."""
+
+    adding: AppSecret | None = None
     removing: tuple[StoredWrap, ...] = ()
 
-    def wraps(self, key: bytes, stored: StoredKey, environment: str) -> list[tuple[str, StoredWrap]]:
-        latest = max(wrap.version for wrap in stored.wraps)
-        return [
-            (name, root.wrap(key, version, associated_data(environment, stored.key_id, version)))
-            for version, (name, root) in enumerate(self.adding, start=latest + 1)
-        ]
+    def wrap(self, key: bytes, stored: StoredKey, environment: str) -> StoredWrap:
+        version = max(wrap.version for wrap in stored.wraps) + 1
+        return self.adding.wrap(key, version, associated_data(environment, stored.key_id, version))
 
-    def log(self, added: list[tuple[str, StoredWrap]]) -> None:
+    def log(self, added: StoredWrap) -> None:
         for wrap in self.removing:
             logger.warning(
-                "webhook fingerprint key: removed wrap version %d (its app secret is no longer configured)",
+                "webhook fingerprint key: removed wrap version %d (older than the wrap this rotation began from)",
                 wrap.version,
             )
-        for name, wrap in added:
-            logger.warning("webhook fingerprint key: added wrap version %d, made under %s", wrap.version, name)
-
-
+        logger.warning(
+            "webhook fingerprint key: added wrap version %d, made under %s", added.version, SECRET_NAMES[0],
+        )
 
 
 class FingerprintKeyStore:
@@ -294,7 +310,8 @@ class FingerprintKeyStore:
             raise ValueError("a fingerprint key store takes one or two app secrets")
         self._sessions, self._environment, self._clock = sessions, environment, clock
         self._mounted = mounted
-        self._opened: tuple[StoredKey, bytes] | None = None
+        self._opened: tuple[StoredKey, Opened] | None = None
+        self._said_ready: tuple[StoredKey, bool] | None = None
         self._roots = tuple(zip(SECRET_NAMES, (AppSecret(secret) for secret in app_secrets)))
 
     async def key(self) -> bytes:
@@ -341,23 +358,31 @@ class FingerprintKeyStore:
         return StoredKey(key_id, (wrap,))
 
     async def _usable(self, db: AsyncSession, stored: StoredKey, mounted: bytes | None) -> bytes:
-        """The key in ``stored``, once it agrees with the mount and each configured app
-        secret has its wrap."""
-        key = self._opened_key(stored)
+        """The key in ``stored``, once it agrees with the mount and ``SECRET_KEY`` has
+        its wrap. A rotation that cannot be made closes webhook work before it writes."""
+        key = self._checked(stored, mounted)
+        rewrap = self._rewrap(stored)
+        if rewrap.adding is not None:
+            stored = await self._rewrapped(db, stored, key, rewrap)
+            key = self._checked(stored, mounted)
+            if self._rewrap(stored).adding is not None:
+                return key  # a rival's unrelated write won; the next call makes the wrap
+        self._say_ready(stored, mounted)
+        return key
+
+    def _checked(self, stored: StoredKey, mounted: bytes | None) -> bytes:
+        key = self._opened_key(stored).key
         if mounted is not None and not hmac.compare_digest(mounted, key):
             raise KeyUnavailable(MOUNT_DIFFERS)
-        rewrap = self._rewrap(stored)
-        if not rewrap.adding:
-            return key
-        return self._opened_key(await self._rewrapped(db, stored, key, rewrap))
+        return key
 
-    def _opened_key(self, stored: StoredKey) -> bytes:
+    def _opened_key(self, stored: StoredKey) -> Opened:
         """The key in ``stored``, unwrapped once for as long as the rows stay the same."""
         if self._opened is None or self._opened[0] != stored:
             self._opened = (stored, self._open(stored))
         return self._opened[1]
 
-    def _open(self, stored: StoredKey) -> bytes:
+    def _open(self, stored: StoredKey) -> Opened:
         """Open every wrap a configured app secret has. They must all open, and to one key."""
         wraps = {wrap.root_id: wrap for wrap in stored.whole().wraps}
         opened = [
@@ -370,34 +395,47 @@ class FingerprintKeyStore:
         _name, _version, key = opened[0]
         if not all(hmac.compare_digest(key, other) for _name, _version, other in opened):
             raise KeyUnavailable(WRAPS_DIFFER)
-        openers = ", ".join(f"{name} opens wrap version {version}" for name, version, _key in opened)
-        logger.info("webhook fingerprint key ready; wrap versions present: %s; %s", stored.versions, openers)
-        return key
+        return Opened(key, tuple((name, version) for name, version, _key in opened))
+
+    def _say_ready(self, stored: StoredKey, mounted: bytes | None) -> None:
+        """Log, once per state, that this replica can use the key as it is configured:
+        the mount was compared and ``SECRET_KEY`` opens a wrap. A rollout waits for this
+        line from every replica."""
+        state = (stored, mounted is not None)
+        opened = self._opened_key(stored)
+        if state == self._said_ready or not opened.by_secret_key:
+            return
+        self._said_ready = state
+        mount = "the mounted key file agrees" if mounted is not None else "no key file is mounted"
+        logger.info(
+            "webhook fingerprint key ready; wrap versions present: %s; %s; %s", stored.versions, opened, mount,
+        )
 
     def _rewrap(self, stored: StoredKey) -> Rewrap:
-        """What to write so each configured secret has a wrap, keeping ``MAX_WRAPS`` at
-        most. Only ``SECRET_KEY``'s wrap may displace another, and only wraps whose secret
-        is not configured are displaced, oldest first."""
-        held = {wrap.root_id for wrap in stored.wraps}
-        missing = tuple((name, root) for name, root in self._roots if root.root_id not in held)
-        over = len(stored.wraps) + len(missing) - MAX_WRAPS
-        if over <= 0:
-            return Rewrap(missing)
-        configured = {root.root_id for _name, root in self._roots}
-        strangers = tuple(wrap for wrap in stored.wraps if wrap.root_id not in configured)
-        if missing[:1] != self._roots[:1] or len(strangers) < over:
+        """What to write so ``SECRET_KEY`` has a wrap; the other secret only ever opens.
+        The store then holds the wrap this replica opened the key with and the new one.
+        Every other wrap must be older than the opened one, which makes it the trace of
+        an earlier rotation; a newer one belongs to a rotation this replica does not
+        know, and is never displaced: the rotation is refused instead."""
+        held = {wrap.root_id: wrap for wrap in stored.wraps}
+        (_name, primary), others = self._roots[0], self._roots[1:]
+        if primary.root_id in held:
             return Rewrap()
-        return Rewrap(missing[:1], strangers[:over])
+        began_from = next(held[root.root_id] for _name, root in others if root.root_id in held)
+        removing = tuple(wrap for wrap in stored.wraps if wrap is not began_from)
+        newest = max(wrap.version for wrap in stored.wraps)
+        if newest > began_from.version:
+            raise KeyUnavailable(ROTATION_CONFLICT % (began_from.version, newest))
+        return Rewrap(primary, removing)
 
     async def _rewrapped(self, db: AsyncSession, stored: StoredKey, key: bytes, rewrap: Rewrap) -> StoredKey:
         """Commit ``rewrap`` and return the rows as they now are. A rival that wrote
         first wins: its rows are read back, and nothing is retried in this call."""
-        added = rewrap.wraps(key, stored, self._environment)
+        added = rewrap.wrap(key, stored, self._environment)
         await db.rollback()  # the read above began a transaction; the writes get their own
         if rewrap.removing:
             await db.execute(delete(Wrap).where(Wrap.version.in_([wrap.version for wrap in rewrap.removing])))
-        now = self._clock()
-        db.add_all(wrap.row(now) for _name, wrap in added)
+        db.add(added.row(self._clock()))
         try:
             await db.commit()
         except IntegrityError:

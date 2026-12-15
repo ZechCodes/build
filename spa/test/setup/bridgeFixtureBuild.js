@@ -43,19 +43,23 @@ export async function buildBridgeFixtures({ run = runFixtureCommand } = {}) {
 }
 
 const selectsCargoBackedSuite = (paths) => !paths || paths.some(isCargoBackedSuite);
+const endTheRun = (error) => { throw new Error(`the bridge fixtures did not build:\n${error.message}`); };
+const refusalFor = (error) => ({ refusal: error.message });
 
-/** The global setup, with the build it runs open to a test. A failed build is
- *  handed to the suites that needed it; the rest of the run is not theirs to
- *  lose. */
+/** The global setup: build for a run that selected a Rust-backed suite, and
+ *  again for a watch rerun that selects one. A build that fails ends the run
+ *  there, with Cargo's diagnostic, so the run fails whichever cases a name
+ *  filter left to read it. A watch rerun has no exit code to lose: its failed
+ *  build is handed to the suites that needed it. */
 export function bridgeFixtureSetup({ build = buildBridgeFixtures } = {}) {
   return async function buildSelectedBridgeFixtures(project) {
     if (!project.isRootProject()) return;
-    const provideFor = async (paths) => {
+    const provideFor = async (paths, onFailedBuild) => {
       if (!selectsCargoBackedSuite(paths)) return;
-      project.provide("bridgeFixtures", await build().catch((error) => ({ refusal: error.message })));
+      project.provide("bridgeFixtures", await build().catch(onFailedBuild));
     };
-    project.onTestsRerun((specifications) => provideFor(specifications.map((specification) => specification.moduleId)));
-    await provideFor(project.vitest.state?.getPaths?.());
+    project.onTestsRerun((specifications) => provideFor(specifications.map((specification) => specification.moduleId), refusalFor));
+    await provideFor(project.vitest.state?.getPaths?.(), endTheRun);
   };
 }
 

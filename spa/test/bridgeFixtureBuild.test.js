@@ -1,9 +1,13 @@
 // What the Rust-backed suites run is built once, before any file starts and
 // outside every test's budget (test/setup/bridgeFixtureBuild.js). These pin
 // when that build happens and what the suites are handed.
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { afterAll, expect, it, vi } from "vitest";
 import { CARGO_BACKED_SUITES } from "./bridgeFixture.js";
 import { bridgeFixtureSetup, buildBridgeFixtures, executableFrom } from "./setup/bridgeFixtureBuild.js";
 
@@ -84,11 +88,22 @@ it("builds for the root project only, whose provisions every project inherits", 
   expect(build).not.toHaveBeenCalled();
 });
 
-it("hands a failed build to the Rust-backed suites instead of ending the whole run", async () => {
-  const build = vi.fn(async () => { throw new Error("cargo test --no-run failed: exit 101\nerror[E0425]"); });
+const COMPILE_ERROR = "cargo test --no-run failed: exit 101\nerror[E0425]";
+const failedBuild = () => vi.fn(async () => { throw new Error(COMPILE_ERROR); });
+
+it("ends the run with Cargo's diagnostic when the build fails, whichever cases would have read it", async () => {
   const project = fakeProject(selected(CARGO_BACKED_SUITES[0]));
+  await expect(bridgeFixtureSetup({ build: failedBuild() })(project))
+    .rejects.toThrow(`the bridge fixtures did not build:\n${COMPILE_ERROR}`);
+  expect(project.provided).toEqual({});
+});
+
+it("hands a watch rerun's failed build to the suites that needed it, where there is no exit code to lose", async () => {
+  const build = failedBuild();
+  const project = fakeProject(selected("test/pinnedNode.test.js"));
   await bridgeFixtureSetup({ build })(project);
-  expect(project.provided).toEqual({ bridgeFixtures: { refusal: "cargo test --no-run failed: exit 101\nerror[E0425]" } });
+  await project.reruns[0](selected(CARGO_BACKED_SUITES[0]).map((moduleId) => ({ moduleId })));
+  expect(project.provided).toEqual({ bridgeFixtures: { refusal: COMPILE_ERROR } });
 });
 
 it("builds again for a rerun that selects a Rust-backed suite", async () => {
@@ -106,3 +121,28 @@ it("builds when the selection cannot be read, rather than leave a suite without 
   await bridgeFixtureSetup({ build })(project);
   expect(build).toHaveBeenCalledTimes(1);
 });
+
+// A real run against a Cargo that fails: the name filter below selects a
+// Rust-backed file and none of its cases that run a bridge binary.
+let scratch;
+afterAll(async () => {
+  if (scratch) await rm(scratch, { recursive: true, force: true });
+});
+
+async function runVitestWithFailingCargo(...args) {
+  scratch = await mkdtemp(join(tmpdir(), "failing-cargo-"));
+  const calls = join(scratch, "calls");
+  const withoutVitest = Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"));
+  const env = { ...Object.fromEntries(withoutVitest), FAILING_CARGO_CALLS: calls,
+    PATH: `${resolve("test/fixtures/failingCargo")}:${process.env.PATH}` };
+  const run = await promisify(execFile)(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...args], { env })
+    .then((done) => ({ ...done, code: 0 }), (failed) => failed);
+  return { code: run.code, output: run.stdout + run.stderr, cargoCalls: await readFile(calls, "utf8").catch(() => "") };
+}
+
+it("fails a filtered run whose build failed though no selected case runs a bridge binary", async () => {
+  const run = await runVitestWithFailingCargo("test/taskUnreadKinds183.test.js", "-t", "the SPA's count");
+  expect(run.cargoCalls).toMatch(/^test --no-run --lib /);
+  expect(run.output).toContain("error[E0425]: cannot find value `stub` in this scope");
+  expect(run.code).toBe(1);
+}, 120_000);

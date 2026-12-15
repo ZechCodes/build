@@ -361,9 +361,10 @@ includes the Chromium browser tests (`spa/test/browser/`), which need Chromium
 on `PATH` or `CHROMIUM_PATH`. A run that selects a Rust-backed suite
 (`CARGO_BACKED_SUITES` in `spa/test/bridgeFixture.js`) first builds the bridge's
 test binaries with Cargo, once and outside every test's budget; a cold build
-takes minutes. Run `npx vitest` only from inside `spa/`, so the repo's own
-vitest runs. It refuses to start on any Node but the `spa/.nvmrc` pin, with one
-line naming both versions.
+takes minutes, and a build that fails ends the run with Cargo's error. Run
+`npx vitest` only from inside `spa/`, so the repo's own vitest runs. It refuses
+to start on any Node but the `spa/.nvmrc` pin, with one line naming both
+versions.
 
 The scans (gitleaks before each push, semgrep before you post ready):
 

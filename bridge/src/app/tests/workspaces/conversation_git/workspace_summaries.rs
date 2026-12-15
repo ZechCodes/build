@@ -145,3 +145,25 @@ fn assert_working_blockers(state: &AppState, expected: &[bool]) {
         );
     }
 }
+
+#[test]
+fn physical_capture_and_install_collect_tab_paths_without_polling_agent_status() {
+    let (tmp, mut state, _) = ownership_fixture(4, false);
+    state.initialize_snapshot_projection();
+    let root = tmp.path().join("tab-only-root");
+    std::fs::create_dir(&root).unwrap();
+    state.session_registry.test_insert_tab(
+        crate::app::TabKey::agent(&root, "agent-00"),
+        dictated_agent_tab(
+            &root,
+            "run-00",
+            "agent-00",
+            DictatedSession::reporting(crate::harness::AgentStatus::Working),
+        ),
+    );
+    let (capture, before) = summary_counts::measure(|| state.capture_snapshot_observations());
+    let observed = capture.load();
+    let (_, after) = summary_counts::measure(|| state.install_snapshot_observations(observed));
+    assert!(state.snapshot_path_exists(&root));
+    assert_eq!((before.statuses, after.statuses), (0, 0));
+}

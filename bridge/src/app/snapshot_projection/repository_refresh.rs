@@ -92,7 +92,7 @@ impl RepositoryRefresh {
 
     /// Installation checks the current source inputs and the observation version
     /// before replacing any row; publication reads only these owned values.
-    pub(in crate::app) fn install(&self, app: &AppState) {
+    pub(in crate::app) fn install(&self, app: &mut AppState) {
         if let RefreshState::Observed(refresh, roots) =
             std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
         {

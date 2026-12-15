@@ -371,7 +371,7 @@ it("keeps Current on the standing project and reviews the standing workspace aft
     const before = await page.evaluate(() => ({ hash: location.hash, history: history.length }));
     await page.keyboard.press("Control+k");
     await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
     expect(await page.evaluate(() => document.activeElement.hasAttribute("data-navigation-browse-project"))).toBe(true);
     expect(await page.locator('[data-project="nav-device/build"]').textContent()).toContain("Current project");
     await captureLayout(page, "1621-desktop-dark-jump.png");

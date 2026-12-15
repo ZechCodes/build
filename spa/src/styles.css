@@ -149,30 +149,43 @@
    here if none of these says what you mean. */
 :root {
   color-scheme: light;
-  /* The page is the separator. --bg is the ground NOTHING is drawn on: every
-     top-level region (the inbox rail, the work column, the conversation panel)
-     is a --panel slab with a radius, floating on it with a gap between them, so
-     the negative space does the dividing a hairline used to. --bg is therefore
-     a step darker than --panel — enough that the slabs read as raised, not so
-     much that the page turns into a frame. --panel2 is the step INSIDE a slab:
-     a column seam, a nested card, a gutter fill — again a tone, never a line. */
-  --bg:#e1eaec; --panel:#f8fbfb; --panel2:#eaf1f2;
-  /* The shared top-level band above the inbox and the active view. It is
-     intentionally darker than either content surface; its own dim ink keeps
-     small labels readable against that denser fill. */
-  --shell-chrome:#e2ebed; --shell-chrome-dim:#506970;
-  --ink:#13262c; --ink2:#496169; --dim:#5d747c;
-  --line:#cbdadd; --line2:#dce7e9; --line3:#adc3c7;
-  /* The row affordance. Rows have no dividers any more, so hover is the whole
-     answer to the pointer — and it has to read on a --panel row AND on a
-     --panel2 column seam. --line2 clears both in light; dark needs its own
-     step (see below), which is why this is a token and not a raw --line2. */
-  --row-hover:var(--line2);
+  /* The approved palette (#1661), under the names the design gives it. It is
+     neutral: every ground, line and text colour is a true grey, so the only hue
+     on a page is one that means something — mint for what the reader can act on
+     or has selected, and the status colours further down. New rules read these
+     names. --app is the page and the gaps between regions, --inbox and --chat
+     the two reading columns, --raised whatever floats above them (a menu, a
+     popover), --input a field's fill and --hover the pointer's answer on any of
+     them. */
+  --app:#f4f4f4; --inbox:#fafafa; --chat:#ffffff; --raised:#ffffff; --input:#f5f5f5;
+  --line:#dedede; --hover:#ededed;
+  --text:#202020; --secondary:#606060;
+  /* Mint is two tokens because it does two jobs. --accent is mint as a
+     FOREGROUND — a link, an icon, an active control, a hairline — and is a deep
+     green here because #5affc2 is 1.2:1 on a light ground. --mint is mint as a
+     FILL, the same in both themes, and only ever carries --on-mint. */
+  --accent:#00684f; --mint:#5affc2; --on-mint:#131313;
+  --selected:#e0f8ee; --selected-border:#94d7bc; --selected-text:#005940;
+  /* The names the rest of the client was written against. Each one is the
+     approved token it always meant, so those rules follow the palette without
+     being touched. The page is still the separator: every top-level region is a
+     --panel slab floating on --bg with a gap between them. --panel2 is the step
+     INSIDE a slab — a column seam, a nested card, a gutter fill — and --dim the
+     third text step, for a label that should recede behind a second line. */
+  --bg:var(--app); --panel:var(--chat); --panel2:#f5f5f5;
+  /* The shared top-level band above the inbox and the active view stands on
+     the page ground itself. */
+  --shell-chrome:var(--app); --shell-chrome-dim:var(--secondary);
+  --ink:var(--text); --ink2:var(--secondary); --dim:#6b6b6b;
+  --line2:#e8e8e8; --line3:#c4c4c4;
+  /* The row affordance. Rows have no dividers, so hover is the whole answer to
+     the pointer. */
+  --row-hover:var(--hover);
   --inbox-hover-ink:var(--ink); --inbox-hover-weight:12%;
   --progress-blue:#186dc8;
-  --accent:#006d43; --accent-fill:#51ffb4; --accent-soft:#ddffed; --accent-ink:#062719;
-  --user-bubble:#d7f7e4; --user-bubble-ink:#113e2b;
-  --user-bubble-link:#075a39; --user-bubble-muted:#365c4b;
+  --accent-fill:var(--mint); --accent-soft:var(--selected); --accent-ink:var(--on-mint);
+  --user-bubble:#e0f8ee; --user-bubble-ink:#202020;
+  --user-bubble-link:#005940; --user-bubble-muted:#606060;
   --user-bubble-warn:#a04d00; --user-bubble-error:#a6293d;
   --green:#137344; --green-bg:#e3fff0;
   --red:#c43d52; --red-bg:#fbe9ec; --danger-ink:#fff;
@@ -181,57 +194,70 @@
      a merge left half-done). */
   --amber:#986411; --amber-bg:#fff3d5;
   --violet:#7456a6;
-  --code-bg:#edf3f4; --sel:#b8ffd8;
-  --scrim:rgba(7,21,27,.38); --shadow:rgba(15,42,50,.2); --shadow-soft:rgba(15,42,50,.1);
+  /* Selected text is an accent surface: mint laid over the page ground, deep
+     enough to see and pale enough that the text on it keeps its contrast. */
+  --code-bg:#f7f7f7; --sel:#bef8e2;
+  --scrim:rgba(0,0,0,.38); --shadow:rgba(0,0,0,.18); --shadow-soft:rgba(0,0,0,.09);
   --focus-ring:color-mix(in srgb, var(--accent) 32%, transparent);
-  --motion-fast:110ms; --motion-base:180ms; --motion-slow:280ms; --ease-out:cubic-bezier(.2,.8,.2,1);
+  /* Motion (#1661). --motion-fast is a control answering — a hover, a press, a
+     selection moving. --motion-panel is something travelling — a panel arriving,
+     a group moving, a disclosure opening. --motion-ease is the one curve both
+     use. Script reads the same three through core/motionTokens.js. The other
+     names are older steps that existing rules still use. */
+  --motion-fast:120ms; --motion-panel:190ms; --motion-ease:cubic-bezier(.2,0,0,1);
+  --motion-base:180ms; --motion-slow:280ms; --ease-out:cubic-bezier(.2,.8,.2,1);
   /* The comment popover is an inverted chip in BOTH themes, so anything drawn
      on it needs colours picked against a dark ground, not against --bg. */
-  --pop-bg:#10262f; --pop-ink:#eaf4f5; --pop-warn:#ffd36a;
+  --pop-bg:#232323; --pop-ink:#f0f0f0; --pop-warn:#ffd36a;
   /* diff: the ink inside an added/removed row, the hunk header, and the
      scroll-to-line flash */
-  --add-ink:#14532d; --del-ink:#7f1d1d; --hunk-bg:#f6f6fb;
+  --add-ink:#14532d; --del-ink:#7f1d1d; --hunk-bg:#f5f5f5;
   --hl-bg:#fef3c7; --hl-ln:#fde68a; --hl-ink:#92400e; --mark:#fde68a;
   /* A terminal is dark in both themes — that is what a terminal looks like. */
-  --term-bg:#07151b; --term-fg:#c2d6da;
+  --term-bg:#131313; --term-fg:#d6d6d6;
   --sans:"Inter",system-ui,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
 }
 /* Dark: easy on the eyes rather than maximum contrast — the page is a soft
-   near-black and the text a warm off-white, so a long review does not glare.
-   The accents are electric mint against that quiet ground, with dark ink
-   on top of a filled accent because near-black on neon is what reads. */
+   near-black and the text an off-white, so a long review does not glare. Mint
+   is bright enough here to be its own foreground, with dark ink on top of a
+   filled accent because near-black on mint is what reads. Only the values
+   change: the names that point at another token are declared once, above. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg:#040d12; --panel:#0b1b22; --panel2:#10262f;
-  --shell-chrome:#041016; --shell-chrome-dim:#839ea7;
-  --ink:#e5f1f2; --ink2:#9db2b8; --dim:#839ea7;
-  --line:#1b3640; --line2:#17323c; --line3:#31505a;
-  /* One step above --line2 here: a hover fill on a --panel2 seam has to survive
-     against a near-black column, and --line2 at seam tone is not a state. */
-  --row-hover:#1b3640;
-  /* Near-black green ink darkens every row fill. The dark rail needs a
-     stronger blend to show a step comparable to the normal hover. */
+  --app:#131313; --inbox:#191919; --chat:#1c1c1c; --raised:#232323; --input:#242424;
+  --line:#313131; --hover:#2a2a2a;
+  --text:#f0f0f0; --secondary:#a1a1a1;
+  --accent:#5affc2;
+  --selected:#20362e; --selected-border:#345044; --selected-text:#8affd4;
+  --panel2:#232323; --dim:#999999;
+  --line2:#2a2a2a; --line3:#454545;
+  /* Near-black ink darkens every row fill. The dark rail needs a stronger
+     blend to show a step comparable to the normal hover. */
   --inbox-hover-ink:rgb(from var(--accent-ink) calc(r * .1) calc(g * .1) calc(b * .1));
   --inbox-hover-weight:70%;
-  /* Electric mint is a clear affordance against the dark ground. --green stays
-     slightly quieter so merged and passed states do not compete with actions. */
+  /* --green stays slightly quieter than mint so merged and passed states do
+     not compete with actions. */
   --progress-blue:#58a6ff;
-  --accent:#51ffb4; --accent-fill:#51ffb4; --accent-soft:#123b29; --accent-ink:#062719;
-  --user-bubble:#174e36; --user-bubble-ink:#e8fff2;
-  --user-bubble-link:#7cffc2; --user-bubble-muted:#bde8d0;
+  --user-bubble:#20362e; --user-bubble-ink:#f0f0f0;
+  --user-bubble-link:#8affd4; --user-bubble-muted:#b4b4b4;
   --user-bubble-warn:#ffd176; --user-bubble-error:#ffb8c4;
   --green:#54e8a2; --green-bg:#103b29;
   --red:#ff5c72; --red-bg:#2a1620; --danger-ink:#26050b;
   --amber:#ffd447; --amber-bg:#2b2210;
   --violet:#c4a2ff;
-  /* Selection is an accent surface — both themes keep it mint-tinted. */
-  --code-bg:#0d2028; --sel:#1a6643;
+  --code-bg:#202020; --sel:#2c6650;
   --scrim:rgba(0,0,0,.6); --shadow:rgba(0,0,0,.62); --shadow-soft:rgba(0,0,0,.45);
-  --pop-bg:#10262f; --pop-ink:#e5f1f2; --pop-warn:#ffd447;
-  --add-ink:#b9f4cf; --del-ink:#ffc3cd; --hunk-bg:#1c2028;
+  --pop-warn:#ffd447;
+  --add-ink:#b9f4cf; --del-ink:#ffc3cd; --hunk-bg:#242424;
   --hl-bg:#3a2f10; --hl-ln:#4a3c12; --hl-ink:#ffd447; --mark:#4a3c12;
-  --term-bg:#061218; --term-fg:#c2d6da;
+}
+/* Reduced motion is a duration of nothing, declared once: a rule that times
+   itself with these tokens arrives instead of travelling and needs no media
+   query of its own. A 0ms transition fires no transitionend, so nothing may
+   wait on that event to finish its work. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast:0ms; --motion-panel:0ms; --motion-base:0ms; --motion-slow:0ms; }
 }
 /* ---- layout tokens ----------------------------------------------------------
    The tab shell's geometry, in one place. Every tab body resolves to this width

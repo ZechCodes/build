@@ -196,6 +196,8 @@ struct HttpState {
     reap_observer: Arc<Mutex<Option<TestObserver>>>,
     #[cfg(test)]
     open_observer: Arc<Mutex<Option<TestObserver>>>,
+    #[cfg(test)]
+    opening_log: Arc<Mutex<Vec<String>>>,
     /// Tests only: when set, every connection's stalled writes wait for this
     /// to be notified instead of the stalled-write clock.
     #[cfg(test)]
@@ -426,6 +428,8 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             reap_observer: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             open_observer: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            opening_log: Arc::default(),
             #[cfg(test)]
             stall_cut: Arc::new(Mutex::new(None)),
         },

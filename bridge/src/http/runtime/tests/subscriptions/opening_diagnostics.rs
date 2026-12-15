@@ -185,3 +185,22 @@ async fn session_open_diagnostics_reach_hello_while_app_state_is_held() {
     result.expect("the opening path must not wait for application state");
     assert_eq!(runtime.state.opening_log.lock().unwrap().len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn session_open_diagnostics_distinguish_expiry_from_an_sse_refusal() {
+    let grant = authority_with(Arc::new(AtomicBool::new(true)), Duration::from_secs(1));
+    let runtime = runtime_with(pushing_execution(), verifier(grant));
+    let app = runtime.router();
+    let first = opened(&app).await;
+    let id = first["session_id"].as_str().unwrap();
+    let _ticket = subscription(&app, id).await;
+    let refused = events(&app, id, "not-the-issued-handle").await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let _expiring = opened(&app).await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert_eq!(runtime.state.reap_ended(), 2);
+    let log = runtime.state.opening_log.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    assert!(log[0].contains("sse=409") && !log[0].contains("not-the-issued-handle"));
+    assert!(log[1].contains("outcome=expired") && log[1].contains("sse=-"));
+}

@@ -1,0 +1,183 @@
+// The inbox panel's layout, on the page.
+//
+// core/layoutModel.js decides; this module says it. The body carries the
+// answer for the sheet (styles/shell.css) — `data-layout`, `data-layout-pref`,
+// `data-panel-face`, `.panel-open` — and each pane that is not showing is made
+// inert in the same task, before any slide has started: a pane on its way out
+// takes no input, holds no focus and reports no reading, however much of it is
+// still on screen.
+//
+// Nothing here waits for a transition. The sheet moves from wherever a pane is
+// to wherever the body now says it belongs, so a reversal is one more change of
+// the same attributes and there is no completion callback to go stale.
+
+import { $ } from "../dom.js";
+import { uiAddress, watchUiState } from "./localUiState.js";
+import {
+  initialLayout, isLayout, paneVisibility, withFace, withOpen, withPreference, withWidth,
+} from "./layoutModel.js";
+
+/** The one thing that survives a reload: which layout the reader asked for. */
+export const LAYOUT_ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "mode" });
+
+/** A menu or popup laid over the page on the panel's behalf: a press in it is
+ *  not a press outside the panel. */
+const KEEPS_PANEL = "[data-keeps-panel]";
+
+const viewportWidth = () => globalThis.window?.innerWidth ?? 0;
+const fresh = () => initialLayout({ preferred: null, width: viewportWidth() });
+
+let state = fresh();
+let mount = null;
+let ownWrites = 0;
+let lastWrite = Promise.resolve();
+const subscribers = new Set();
+
+export const layoutState = () => state;
+export const layoutFloats = () => state.effective === "workspace";
+/** Whether a pane — "panel", "list" or "detail" — is on screen and live. */
+export const paneShown = (pane) => paneVisibility(state)[pane];
+
+/** `listener(state, previous, { still })` after every change; returns the way out. */
+export function subscribeLayout(listener) {
+  subscribers.add(listener);
+  return () => subscribers.delete(listener);
+}
+
+function focusedPane() {
+  const active = document.activeElement;
+  return ["list", "detail"].find((pane) => mount?.faces[pane]?.contains(active)) || null;
+}
+
+function setInert(element, hidden) {
+  if (!element) return;
+  if (hidden && element.contains(document.activeElement)) document.activeElement.blur();
+  element.toggleAttribute("inert", hidden);
+}
+
+function publish() {
+  const { body, panel, faces, opener } = mount;
+  const shown = paneVisibility(state);
+  const floating = layoutFloats();
+  body.dataset.layout = state.effective;
+  body.dataset.layoutPref = state.preferred;
+  body.dataset.panelFace = state.face;
+  body.classList.toggle("panel-open", floating && state.open);
+  // The names the toolbar's and the window controls' geometry already read.
+  body.classList.toggle("inbox-collapsed", floating);
+  body.classList.toggle("inbox-popover-open", floating && state.open);
+  setInert(panel, !shown.panel);
+  setInert(faces.list, !shown.list);
+  setInert(faces.detail, !shown.detail);
+  opener?.setAttribute("aria-expanded", String(shown.panel));
+}
+
+/** First paint and a restored preference arrive where they belong: the sheet
+ *  computes the new places with its transitions off, then gets them back. */
+function publishStill() {
+  const { body } = mount;
+  body.classList.add("layout-still");
+  publish();
+  void body.offsetWidth;
+  body.classList.remove("layout-still");
+}
+
+function commit(next, { still = false } = {}) {
+  if (next === state) return;
+  const previous = state;
+  state = next;
+  if (mount) (still ? publishStill : publish)();
+  for (const listener of [...subscribers]) listener(state, previous, { still });
+}
+
+function persist(mode) {
+  const record = mount?.record;
+  if (!record) return;
+  ownWrites += 1;
+  lastWrite = record.write({ mode }).finally(() => { ownWrites -= 1; });
+}
+
+/** The cache's word on the preference. A choice made here is already on the
+ *  page, so its own readback has nothing to add and an older one must not undo it. */
+function restore(saved) {
+  if (ownWrites || !isLayout(saved?.mode)) return;
+  commit(withPreference(state, saved.mode, { focus: focusedPane() }), { still: true });
+}
+
+const focusOpener = () => mount?.opener?.focus({ preventScroll: true });
+
+/** Choose a layout. It is on the page before this returns; the cache follows. */
+export function setLayoutPreference(mode) {
+  if (!isLayout(mode)) return;
+  const fromPanel = Boolean(mount?.panel?.contains(document.activeElement));
+  commit(withPreference(state, mode, { focus: focusedPane() }));
+  persist(mode);
+  if (fromPanel && !paneShown("panel")) focusOpener();
+}
+
+/** Resolves once the last choice made here has reached the cache. */
+export const layoutSettled = () => lastWrite;
+
+/** Turn the single panel to a face, opening the floating panel to show it. */
+export function revealFace(face) {
+  commit(withFace(layoutFloats() ? withOpen(state, true) : state, face));
+}
+
+export function setPanelOpen(open, { restoreFocus = false } = {}) {
+  if (!layoutFloats()) return;
+  commit(withOpen(state, open));
+  if (restoreFocus) focusOpener();
+}
+
+export const togglePanel = () => setPanelOpen(!state.open);
+
+const floatingOpen = () => layoutFloats() && state.open;
+
+function onResize() {
+  commit(withWidth(state, viewportWidth(), { focus: focusedPane() }));
+}
+
+function onEscape(event) {
+  if (event.key !== "Escape" || event.defaultPrevented || !floatingOpen()) return;
+  setPanelOpen(false, { restoreFocus: true });
+}
+
+const pressIsInside = (target) => mount.panel?.contains(target) || mount.opener?.contains(target)
+  || Boolean(target.closest?.(KEEPS_PANEL));
+
+/** A press outside puts the floating panel away and nothing else: focus goes
+ *  wherever the press itself sends it. */
+function onOutsidePress(event) {
+  if (floatingOpen() && !pressIsInside(event.target)) setPanelOpen(false);
+}
+
+/** Mount once. Resolves when the cached preference, if any, is on the page. */
+export function initLayout() {
+  if (mount) return mount.record.ready;
+  mount = {
+    body: document.body,
+    panel: $("#side-panel"),
+    faces: { list: $("#inbox-rail"), detail: $("#conversation-host") },
+    opener: $("#inbox-open"),
+    record: null,
+  };
+  state = fresh();
+  publishStill();
+  window.addEventListener("resize", onResize);
+  document.addEventListener("keydown", onEscape);
+  document.addEventListener("pointerdown", onOutsidePress);
+  mount.record = watchUiState(LAYOUT_ADDRESS, restore);
+  return mount.record.ready;
+}
+
+/** Take the controller off the page (tests mount a fresh one per case). */
+export function disposeLayout() {
+  if (!mount) return;
+  window.removeEventListener("resize", onResize);
+  document.removeEventListener("keydown", onEscape);
+  document.removeEventListener("pointerdown", onOutsidePress);
+  mount.record.dispose({ flushPending: false });
+  mount = null;
+  state = fresh();
+  subscribers.clear();
+}

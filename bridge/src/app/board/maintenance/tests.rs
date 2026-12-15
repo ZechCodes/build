@@ -26,7 +26,8 @@ fn fixture(root: &Path) -> AppState {
         app.projects.bind_entity(id.into(), project.clone());
         app.runs.insert(id.into(), run);
     }
-    app.warm_snapshot_observations_for_test();
+    app.initialize_snapshot_projection();
+    app.board.diff_mut().clear_run_stats();
     app
 }
 

@@ -5,14 +5,23 @@ from types import SimpleNamespace
 import logging
 
 import pytest
-from sqlalchemy import delete
-
 from buildapp.db_test_support import create_skrift_tables, engine_for, in_memory_session_maker
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, ROTATION_SECRET_ENV, KeyUnavailable
-from buildapp.webhook_key_models import HostedWebhookKeyMarker, HostedWebhookKeyWrap
-from buildapp.webhook_key_test_support import APP_SECRET, OTHER_APP_SECRET, markers, stored, versions
+from buildapp.webhook_key_models import HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    OTHER_APP_SECRET,
+    a_retained_receipt,
+    lose,
+    lose_the_key,
+    markers,
+    mount_key_file,
+    restore,
+    versions,
+)
+from buildapp.webhook_queue import WebhookQueue
 from buildapp.webhook_queue_provider import open_existing_key, webhook_queue_for_app
-from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY
+from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FINGERPRINT_KEY
 
 pytestmark = pytest.mark.asyncio
 
@@ -78,23 +87,6 @@ async def test_without_an_app_secret_no_queue_and_no_key_is_made(monkeypatch):
 # A running replica
 
 
-async def lose(maker, *models):
-    """Delete the rows of ``models``, returning plain copies to restore them from."""
-    async with maker.begin() as db:
-        kept = [(type(row), dict(vars(row))) for model in models for row in await stored(maker, model)]
-        for model in models:
-            await db.execute(delete(model))
-    return kept
-
-
-async def restore(maker, kept):
-    async with maker.begin() as db:
-        for model in {model for model, _values in kept}:
-            await db.execute(delete(model))
-        for model, values in kept:
-            db.add(model(**{name: value for name, value in values.items() if not name.startswith("_")}))
-
-
 async def test_a_running_replica_closes_on_a_lost_key_and_resumes_its_queue_when_restored():
     maker = await database()
     app = app_on(maker)
@@ -106,19 +98,28 @@ async def test_a_running_replica_closes_on_a_lost_key_and_resumes_its_queue_when
     assert await webhook_queue_for_app(app) is queue
 
 
-async def test_a_running_replica_follows_a_database_restored_to_another_key():
+async def test_a_running_replica_never_changes_the_key_under_its_queue():
     maker = await database()
     app = app_on(maker)
     queue = await webhook_queue_for_app(app)
-    current = await lose(maker, HostedWebhookKeyMarker, HostedWebhookKeyWrap)
-    # A snapshot from before first use: the next call makes that database's own key.
-    earlier = await webhook_queue_for_app(app)
-    assert earlier is not queue
-    assert earlier.derived_key(b"witness") != queue.derived_key(b"witness")
-    assert (await webhook_queue_for_app(app_on(maker))).derived_key(b"witness") == earlier.derived_key(b"witness")
-    await restore(maker, current)
-    back = await webhook_queue_for_app(app)
-    assert back.derived_key(b"witness") == queue.derived_key(b"witness")
+    original = await lose_the_key(maker)
+    with pytest.raises(KeyUnavailable, match="rows are gone"):
+        await webhook_queue_for_app(app)
+    assert await markers(maker) == []
+    # Another process starts cold over the emptied tables and makes that database's own key.
+    assert await witness(maker) != queue.derived_key(b"witness")
+    with pytest.raises(KeyUnavailable, match="not the key this replica has been using"):
+        await webhook_queue_for_app(app)
+    await restore(maker, original)
+    assert await webhook_queue_for_app(app) is queue
+
+
+async def test_a_used_queue_that_lost_its_key_builds_no_queue_and_no_key():
+    maker = await database()
+    await a_retained_receipt(maker)
+    with pytest.raises(KeyUnavailable, match="already holds calls"):
+        await webhook_queue_for_app(app_on(maker))
+    assert await markers(maker) == []
 
 
 # Rotating the app secret
@@ -185,6 +186,26 @@ async def test_startup_opens_an_existing_key_and_adds_the_second_wrap_without_a_
 async def test_startup_makes_no_key():
     maker = await database()
     await open_existing_key(app_on(maker))
+    assert await markers(maker) == []
+
+
+async def test_startup_adopts_a_mounted_key_before_any_call(monkeypatch, tmp_path):
+    maker = await database()
+    mount_key_file(monkeypatch, tmp_path)
+    await open_existing_key(app_on(maker))
+    [marker] = await markers(maker)
+    assert marker.source == "adopted"
+    monkeypatch.delenv(KEY_FILE_ENV)  # a replica that never saw the file reads the adopted key
+    queue = await webhook_queue_for_app(app_on(maker))
+    assert queue.derived_key(b"witness") == WebhookQueue(maker, FINGERPRINT_KEY).derived_key(b"witness")
+
+
+async def test_startup_reports_a_used_queue_without_its_key_and_carries_on(caplog):
+    maker = await database()
+    await a_retained_receipt(maker)
+    with caplog.at_level(logging.ERROR):
+        await open_existing_key(app_on(maker))
+    assert "already holds calls" in caplog.text
     assert await markers(maker) == []
 
 

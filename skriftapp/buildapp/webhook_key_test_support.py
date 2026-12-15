@@ -5,12 +5,20 @@ from __future__ import annotations
 
 import base64
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, FingerprintKeyStore
 from buildapp.webhook_key_models import HostedWebhookKeyMarker, HostedWebhookKeyWrap
-from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
+from buildapp.webhook_queue import WebhookQueue
+from buildapp.webhook_queue_test_support import (
+    FINGERPRINT_KEY,
+    FakeClock,
+    call,
+    paired_device,
+    registration,
+    seal,
+)
 
 APP_SECRET = b"the app secret these specs agree on"
 OTHER_APP_SECRET = b"another app secret, for a mismatch"
@@ -46,6 +54,49 @@ async def rows(sessions) -> tuple[list, list]:
         [(marker.id, marker.key_id, marker.source) for marker in await markers(sessions)],
         [(wrap.version, wrap.root_id, wrap.nonce, wrap.ciphertext) for wrap in await wraps(sessions)],
     )
+
+
+async def lose(sessions, *models) -> list:
+    """Delete the rows of ``models``, returning plain copies to restore them from."""
+    kept = [(type(row), dict(vars(row))) for model in models for row in await stored(sessions, model)]
+    async with sessions.begin() as db:
+        for model in models:
+            await db.execute(delete(model))
+    return kept
+
+
+async def lose_the_key(sessions) -> list:
+    """Both of the key's tables emptied, as a database writer or a rewind leaves them."""
+    return await lose(sessions, HostedWebhookKeyMarker, HostedWebhookKeyWrap)
+
+
+async def restore(sessions, kept) -> None:
+    async with sessions.begin() as db:
+        for model in {model for model, _values in kept}:
+            await db.execute(delete(model))
+        for model, values in kept:
+            db.add(model(**{name: value for name, value in values.items() if not name.startswith("_")}))
+
+
+async def a_retained_receipt(sessions, key: bytes = FINGERPRINT_KEY, clock: FakeClock | None = None) -> None:
+    """One call accepted under ``key`` and still held: the queue's record that it was
+    used, and the fingerprints a retry of that call must match."""
+    device = await paired_device(sessions)
+    queue = WebhookQueue(sessions, key, clock=clock or FakeClock())
+    hook = await queue.register(device.actor, registration())
+    await queue.accept(await queue.authenticate(hook.secret), call(), seal)
+
+
+def unreachable_once(sessions):
+    """Sessions whose database cannot be reached the first time it is asked for."""
+    failures = [ConnectionError("the database is not reachable yet")]
+
+    def maker():
+        if failures:
+            raise failures.pop()
+        return sessions()
+
+    return maker
 
 
 def quotes(text: str, *secrets: bytes) -> bool:

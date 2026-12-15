@@ -14,14 +14,16 @@ import pytest
 import pytest_asyncio
 
 from buildapp.webhook_fingerprint_key import KeyUnavailable
+from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 
 from buildapp.db_test_support import create_skrift_tables, disposable_postgres_database, session_maker_for
-from buildapp.test_webhook_key_migration import check_round_trip
+from buildapp.test_webhook_key_migration import check_downgrade_refused, check_round_trip
 from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
     THIRD_APP_SECRET,
     RivalCommitsAfterFirstRead,
+    a_retained_receipt,
     markers,
     replica,
     rows,
@@ -146,3 +148,26 @@ async def test_replicas_racing_to_different_secrets_keep_one_rotation_on_postgre
 async def test_the_fingerprint_key_migration_round_trips_on_postgres(engine):
     async with engine.begin() as connection:
         await connection.run_sync(check_round_trip)
+
+
+async def test_a_downgrade_refuses_to_drop_the_key_of_a_used_queue_on_postgres(engine, sessions):
+    key = await replica(sessions).key()
+    await a_retained_receipt(sessions, key)
+    before = await rows(sessions)
+    async with engine.begin() as connection:
+        await connection.run_sync(check_downgrade_refused)
+    assert await rows(sessions) == before and await replica(sessions).key() == key
+
+
+async def test_replicas_starting_together_over_a_used_queue_never_generate_on_postgres(sessions):
+    # Half of them see #22's file. The others wait for an adoption; none makes a key.
+    await a_retained_receipt(sessions)
+    mounts = (lambda: FINGERPRINT_KEY, lambda: None)
+    stores = [replica(sessions, mounted=mount) for mount in mounts for _ in range(REPLICAS // 2)]
+    outcomes = await asyncio.gather(*(outcome(store) for store in stores))
+    mounted, unmounted = outcomes[: REPLICAS // 2], outcomes[REPLICAS // 2 :]
+    assert set(mounted) == {FINGERPRINT_KEY}
+    assert all(result == FINGERPRINT_KEY or "already holds calls" in result for result in unmounted)
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted" and await versions(sessions) == [1]
+    assert {await store.key() for store in stores} == {FINGERPRINT_KEY}

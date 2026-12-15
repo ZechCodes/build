@@ -4,6 +4,7 @@ in the database, so every replica and every restart reads the same one."""
 import base64
 import logging
 import shutil
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
@@ -29,16 +30,20 @@ from buildapp.webhook_key_test_support import (
     THIRD_APP_SECRET,
     CommitsAfterRival,
     RivalCommitsAfterFirstRead,
+    a_retained_receipt,
     as_deployed,
+    lose_the_key,
     markers,
     mount_key_file,
     quotes,
     replica,
+    restore,
     rows,
+    unreachable_once,
     versions,
     wraps,
 )
-from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
+from buildapp.webhook_queue_test_support import FINGERPRINT_KEY, START, FakeClock
 
 pytestmark = pytest.mark.asyncio
 
@@ -159,6 +164,80 @@ async def test_a_key_wrapped_for_another_environment_does_not_open(sessions):
         await replica(sessions, environment="dev").key()
 
 
+# Both rows gone is not first use
+
+
+async def test_a_running_replica_whose_key_rows_vanish_makes_no_second_key(sessions):
+    store = replica(sessions)
+    key = await store.key()
+    kept = await lose_the_key(sessions)
+    for ask in (store.key, store.existing_key):
+        with pytest.raises(KeyUnavailable, match="rows are gone") as refusal:
+            await ask()
+        assert await rows(sessions) == ([], [])
+    assert not quotes(str(refusal.value), key)
+    await restore(sessions, kept)
+    assert await store.key() == key
+
+
+async def test_a_running_replica_refuses_a_key_put_in_place_of_its_own(sessions):
+    key = await replica(sessions, APP_SECRET).key()
+    store = replica(sessions, OTHER_APP_SECRET, APP_SECRET)  # mid-rotation: it would add a wrap
+    assert await store.key() == key
+    original = await lose_the_key(sessions)
+    other = await replica(sessions, APP_SECRET).key()  # a cold start over the emptied, unused queue
+    replaced = await rows(sessions)
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match="not the key this replica has been using") as refusal:
+            await store.key()
+        assert await rows(sessions) == replaced  # refused before the rotation writes to it
+    assert not quotes(str(refusal.value), key, other)
+    await restore(sessions, original)
+    assert await store.key() == key
+
+
+async def test_a_restart_accepts_the_key_the_database_now_holds(sessions):
+    # Only a running process knows which key it used; a restored database is taken as it is.
+    store = replica(sessions)
+    key = await store.key()
+    await lose_the_key(sessions)
+    other = await replica(sessions).key()
+    assert other != key and await replica(sessions).key() == other
+
+
+async def test_a_running_replica_gets_its_lost_rows_back_only_from_a_mount_of_the_key_it_used(
+    sessions, monkeypatch, tmp_path,
+):
+    store = replica(sessions)
+    key = await store.key()
+    await lose_the_key(sessions)
+    mount_key_file(monkeypatch, tmp_path)  # a valid key, but not the one this replica used
+    with pytest.raises(KeyUnavailable, match="rows are gone"):
+        await store.key()
+    assert await rows(sessions) == ([], [])
+    mount_key_file(monkeypatch, tmp_path, as_deployed(key))
+    assert await store.key() == key
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted" and await replica(sessions).key() == key
+
+
+async def test_a_used_queue_without_its_key_rows_gets_no_new_key(sessions):
+    await a_retained_receipt(sessions)
+    for ask in (replica(sessions).key, replica(sessions).key, replica(sessions).existing_key):
+        with pytest.raises(KeyUnavailable, match="already holds calls") as refusal:
+            await ask()
+        assert await rows(sessions) == ([], [])
+    assert KEY_FILE_ENV in str(refusal.value) and "hosted_webhook_key_wraps" in str(refusal.value)
+
+
+async def test_a_used_queue_adopts_the_original_key_when_it_is_mounted(sessions, monkeypatch, tmp_path):
+    await a_retained_receipt(sessions)
+    mount_key_file(monkeypatch, tmp_path)
+    assert await replica(sessions).key() == FINGERPRINT_KEY
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted"
+
+
 # The mounted file from #22
 
 
@@ -198,6 +277,8 @@ INVALID_FILES = {
     "a long key": base64.b64encode(FINGERPRINT_KEY + b"\0"),
     "not base64": b"!" * 44,
     "two keys": ENCODED + b"\n" + ENCODED,
+    "a key, then padding, then more past what was read": ENCODED + b"\n" * 128 + b"!",
+    "a key padded past the size a key file may have": ENCODED + b"\n" * 128,
 }
 
 
@@ -253,6 +334,95 @@ async def test_replicas_adopting_together_end_with_the_one_adopted_key(sessions,
     assert len(await markers(sessions)) == 1 and len(await wraps(sessions)) == 1
 
 
+async def test_a_replica_asked_only_for_an_existing_key_adopts_a_mounted_one(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    assert await replica(sessions).existing_key() == FINGERPRINT_KEY
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted" and len(await wraps(sessions)) == 1
+
+
+async def test_a_mount_seen_once_is_adopted_though_the_file_is_gone_by_first_use(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    store = replica(unreachable_once(sessions))
+    with pytest.raises(ConnectionError):
+        await store.existing_key()  # it read the file, then could not reach the database
+    monkeypatch.delenv(KEY_FILE_ENV)
+    assert await store.key() == FINGERPRINT_KEY
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted"
+
+
+async def test_removing_a_differing_mount_keeps_the_stored_key_in_a_running_replica(sessions, monkeypatch, tmp_path):
+    store = replica(sessions)
+    key = await store.key()
+    mount_key_file(monkeypatch, tmp_path)
+    with pytest.raises(KeyUnavailable, match="differ"):
+        await store.key()
+    monkeypatch.delenv(KEY_FILE_ENV)  # the mount it saw is not held against the stored key
+    assert await store.key() == key
+
+
+# Replicas that do not all see the mount
+
+
+def with_and_without_the_mount(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    return replica(sessions), replica(sessions, mounted=lambda: None)
+
+
+async def test_over_a_used_queue_a_replica_without_the_mount_waits_for_one_that_has_it(sessions, monkeypatch, tmp_path):
+    await a_retained_receipt(sessions)
+    mounted, unmounted = with_and_without_the_mount(sessions, monkeypatch, tmp_path)
+    with pytest.raises(KeyUnavailable, match="already holds calls"):
+        await unmounted.key()
+    assert await rows(sessions) == ([], [])
+    assert await mounted.key() == FINGERPRINT_KEY
+    assert await unmounted.key() == FINGERPRINT_KEY
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted" and len(await wraps(sessions)) == 1
+
+
+async def test_over_a_used_queue_a_replica_without_the_mount_follows_one_that_adopted_first(
+    sessions, monkeypatch, tmp_path,
+):
+    await a_retained_receipt(sessions)
+    mounted, unmounted = with_and_without_the_mount(sessions, monkeypatch, tmp_path)
+    assert await mounted.key() == FINGERPRINT_KEY
+    assert await unmounted.key() == FINGERPRINT_KEY
+    assert len(await markers(sessions)) == 1 and len(await wraps(sessions)) == 1
+
+
+async def test_over_a_used_queue_a_replica_without_the_mount_never_wins_a_race(sessions, monkeypatch, tmp_path):
+    await a_retained_receipt(sessions)
+    mounted, _unmounted = with_and_without_the_mount(sessions, monkeypatch, tmp_path)
+    unmounted = replica(RivalCommitsAfterFirstRead(sessions, mounted.key), mounted=lambda: None)
+    with pytest.raises(KeyUnavailable, match="already holds calls"):
+        await unmounted.key()  # it read the tables empty, just before the adoption committed
+    assert await unmounted.key() == FINGERPRINT_KEY == await mounted.key()
+
+
+async def test_over_an_unused_queue_a_replica_without_the_mount_follows_one_that_adopted_first(
+    sessions, monkeypatch, tmp_path,
+):
+    mounted, unmounted = with_and_without_the_mount(sessions, monkeypatch, tmp_path)
+    assert await mounted.key() == FINGERPRINT_KEY
+    assert await unmounted.key() == FINGERPRINT_KEY
+
+
+async def test_over_an_unused_queue_a_replica_without_the_mount_may_generate_first(sessions, monkeypatch, tmp_path):
+    # The stated limit: with empty tables, no call in the queue and no file it can see,
+    # a replica cannot know that another one holds #22's file.
+    mounted, unmounted = with_and_without_the_mount(sessions, monkeypatch, tmp_path)
+    generated = await unmounted.key()
+    assert generated != FINGERPRINT_KEY
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match="differ") as refusal:
+            await mounted.key()
+    assert "matches every call the queue holds" in str(refusal.value)  # there are none: nothing is lost
+    [marker] = await markers(sessions)
+    assert marker.source == "generated" and await unmounted.key() == generated
+
+
 async def test_a_replica_with_the_mount_that_loses_first_use_to_one_without_stops(sessions, monkeypatch, tmp_path):
     mount_key_file(monkeypatch, tmp_path)
     winner = replica(sessions, mounted=lambda: None)
@@ -262,6 +432,41 @@ async def test_a_replica_with_the_mount_that_loses_first_use_to_one_without_stop
     [marker] = await markers(sessions)
     assert marker.source == "generated" and len(await wraps(sessions)) == 1
     assert await winner.key() != FINGERPRINT_KEY
+
+
+# Which key matches the queue's history, when the mount and the store differ
+
+
+async def test_a_differing_mount_may_go_when_no_held_call_is_older_than_the_stored_key(sessions, monkeypatch, tmp_path):
+    key = await replica(sessions, clock=FakeClock(START - timedelta(days=1))).key()
+    await a_retained_receipt(sessions, key)
+    mount_key_file(monkeypatch, tmp_path)
+    with pytest.raises(KeyUnavailable, match="differ") as refusal:
+        await replica(sessions).key()
+    assert "matches every call the queue holds: remove the mount to keep it" in str(refusal.value)
+
+
+async def test_a_differing_mount_is_kept_when_held_calls_are_older_than_a_generated_key(sessions, monkeypatch, tmp_path):
+    key = await replica(sessions, clock=FakeClock(START + timedelta(days=1))).key()
+    await a_retained_receipt(sessions)  # received before that key was generated, under the mounted one
+    before = await rows(sessions)
+    mount_key_file(monkeypatch, tmp_path)
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match="differ") as refusal:
+            await replica(sessions).key()
+    assert "the mounted key may: do not remove the mounted file" in str(refusal.value)
+    assert "remove the mount to keep" not in str(refusal.value)
+    assert await rows(sessions) == before and not quotes(str(refusal.value), key, FINGERPRINT_KEY)
+
+
+async def test_a_mount_changed_after_its_key_was_adopted_may_go(sessions, monkeypatch, tmp_path):
+    await a_retained_receipt(sessions)
+    mount_key_file(monkeypatch, tmp_path)
+    await replica(sessions, clock=FakeClock(START + timedelta(days=1))).key()
+    mount_key_file(monkeypatch, tmp_path, as_deployed(bytes(reversed(FINGERPRINT_KEY))))
+    with pytest.raises(KeyUnavailable, match="differ") as refusal:
+        await replica(sessions).key()
+    assert "matches every call the queue holds: remove the mount to keep it" in str(refusal.value)
 
 
 # Restore
@@ -282,15 +487,18 @@ async def test_a_restored_database_brings_the_same_key_back(sessions, tmp_path):
         await engine_for(restored).dispose()
 
 
-async def test_a_restore_to_before_first_use_gets_a_new_key(sessions, tmp_path):
-    # The stated limit: the marker lives in the database it protects, so a snapshot
-    # taken before first use looks like a new queue.
+async def test_a_restore_to_before_first_use_gets_a_new_key_only_after_a_restart(sessions, tmp_path):
+    # The stated limit: the marker lives in the database it protects, so to a process
+    # that has just started, a snapshot taken before first use looks like a new queue.
     await engine_for(sessions).dispose()
     live, backup = tmp_path / DATABASE, tmp_path / "backup.sqlite"
     shutil.copyfile(live, backup)
-    lost = await replica(sessions).key()
+    running = replica(sessions)
+    lost = await running.key()
     await engine_for(sessions).dispose()
     shutil.copyfile(backup, live)
+    with pytest.raises(KeyUnavailable, match="rows are gone"):
+        await running.key()
     assert await replica(sessions).key() != lost
 
 

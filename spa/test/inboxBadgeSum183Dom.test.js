@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // #183, unmocked: the real cache, feed, task follower and rail, with no
 // session at all, so every number comes from what the cache holds. The top
-// badge the rail publishes counts all watched news — open or folded, on either
-// face — independently of the status dots (#380). The report's shape is two
+// badge counts unread messages on unfinished watched rows across both faces,
+// independently of folds and status dots (#380). The report's shape is two
 // projects, a Needs-you row with nothing unread, a watched task nobody holds
 // with a quiet row, finished tasks with unread counts, a workspace in Recent
 // and a folded block.
@@ -43,7 +43,10 @@ async function seed({ buildUnread = 1, buildWorking = false, oldWorking = false 
   // Build's workspace has said nothing for two days: it is in Recent.
   const workspaces = [workspace("old-work", "build", now - 48 * HOUR), workspace("bot-fix", "smarter", now - 60_000)];
   const items = [
-    run("run-build", "build", [agent("build-agent", { unread_count: buildUnread, working: buildWorking })]),
+    run("run-build", "build", [
+      agent("build-agent", { unread_count: buildUnread, working: buildWorking }),
+      agent("finished-agent", { state: "ended", ended_at: new Date(now - HOUR).toISOString(), unread_count: 4 }),
+    ]),
     run("run-old-work", "build", [agent("old-agent", { unread_count: 2, working: oldWorking })]),
     run("run-smarter", "smarter", [agent("smarter-agent", { unread_count: 1 })]),
     run("run-bot-fix", "smarter", [agent("bot-agent", { unread_count: 1 })]),
@@ -168,13 +171,15 @@ describe("the inbox's top badge", () => {
     expect(published).toBe(BUILD + SMARTER - 1);
   });
 
-  it("omits Done and closed tasks from Unread and keeps recent completions in Done", async () => {
+  it("omits finished tasks and chats from Unread and keeps recent completions in Done", async () => {
     await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
     modules.inboxView.setInboxView("inbox");
     expect(document.querySelector('#group-unread [data-key="tracker_task:i-50"]')).toBeNull();
     expect(document.querySelector('#group-unread [data-key="tracker_task:i-51"]')).toBeNull();
+    expect(document.querySelector('#group-unread [data-key*="finished-agent"]')).toBeNull();
     document.querySelector('[aria-controls="group-done"]').click();
     expect(document.querySelector('#group-done [data-key="tracker_task:i-51"]')).not.toBeNull();
+    expect(document.querySelector('#group-done [data-key*="finished-agent"] .conversation-count').textContent).toBe("4");
     expect(published).toBe(BUILD + SMARTER);
   });
 });

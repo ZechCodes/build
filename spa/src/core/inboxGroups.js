@@ -5,7 +5,8 @@
 // the list, stays in that group while it is the active row and for HOLD_MS
 // after the user navigates away, so the conversation being read does not jump
 // away under them. A change first arriving within those HOLD_MS is held the
-// same way. The caller schedules a redraw at `nextAt`.
+// same way. Completion ends any Unread hold immediately. The caller schedules
+// a redraw at `nextAt`.
 
 export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done"]);
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;

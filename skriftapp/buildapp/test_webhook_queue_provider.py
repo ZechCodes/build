@@ -3,10 +3,12 @@
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import delete
 
 from buildapp.db_test_support import create_skrift_tables, engine_for, in_memory_session_maker
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, KeyUnavailable
-from buildapp.webhook_key_test_support import markers
+from buildapp.webhook_key_models import HostedWebhookKeyMarker, HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import markers, stored
 from buildapp.webhook_queue_provider import webhook_queue_for_app
 from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY
 
@@ -68,3 +70,49 @@ async def test_without_an_app_secret_no_queue_and_no_key_is_made(monkeypatch):
     with pytest.raises(KeyUnavailable, match="SECRET_KEY"):
         await webhook_queue_for_app(app_on(maker))
     assert await markers(maker) == []
+
+
+# A running replica
+
+
+async def lose(maker, *models):
+    """Delete the rows of ``models``, returning plain copies to restore them from."""
+    async with maker.begin() as db:
+        kept = [(type(row), dict(vars(row))) for model in models for row in await stored(maker, model)]
+        for model in models:
+            await db.execute(delete(model))
+    return kept
+
+
+async def restore(maker, kept):
+    async with maker.begin() as db:
+        for model in {model for model, _values in kept}:
+            await db.execute(delete(model))
+        for model, values in kept:
+            db.add(model(**{name: value for name, value in values.items() if not name.startswith("_")}))
+
+
+async def test_a_running_replica_closes_on_a_lost_key_and_resumes_its_queue_when_restored():
+    maker = await database()
+    app = app_on(maker)
+    queue = await webhook_queue_for_app(app)
+    kept = await lose(maker, HostedWebhookKeyWrap)
+    with pytest.raises(KeyUnavailable, match="its wrapped key is missing"):
+        await webhook_queue_for_app(app)
+    await restore(maker, kept)
+    assert await webhook_queue_for_app(app) is queue
+
+
+async def test_a_running_replica_follows_a_database_restored_to_another_key():
+    maker = await database()
+    app = app_on(maker)
+    queue = await webhook_queue_for_app(app)
+    current = await lose(maker, HostedWebhookKeyMarker, HostedWebhookKeyWrap)
+    # A snapshot from before first use: the next call makes that database's own key.
+    earlier = await webhook_queue_for_app(app)
+    assert earlier is not queue
+    assert earlier.derived_key(b"witness") != queue.derived_key(b"witness")
+    assert (await webhook_queue_for_app(app_on(maker))).derived_key(b"witness") == earlier.derived_key(b"witness")
+    await restore(maker, current)
+    back = await webhook_queue_for_app(app)
+    assert back.derived_key(b"witness") == queue.derived_key(b"witness")

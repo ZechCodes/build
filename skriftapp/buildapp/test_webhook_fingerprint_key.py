@@ -2,6 +2,7 @@
 in the database, so every replica and every restart reads the same one."""
 
 import base64
+import shutil
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,8 @@ from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, KeyUnavailable
 from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
 from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    OTHER_APP_SECRET,
     CommitsAfterRival,
     as_deployed,
     markers,
@@ -238,3 +241,45 @@ async def test_a_replica_with_the_mount_that_loses_first_use_to_one_without_stop
     [marker] = await markers(sessions)
     assert marker.source == "generated" and len(await wraps(sessions)) == 1
     assert await winner.key() != FINGERPRINT_KEY
+
+
+# Restore
+
+
+async def test_a_restored_database_brings_the_same_key_back(sessions, tmp_path):
+    key = await replica(sessions).key()
+    await engine_for(sessions).dispose()
+    live, backup = tmp_path / DATABASE, tmp_path / "backup.sqlite"
+    shutil.copyfile(live, backup)
+    live.unlink()
+    shutil.copyfile(backup, live)
+    restored = await database(live)
+    try:
+        assert await replica(restored).key() == key
+        assert len(await markers(restored)) == 1 and len(await wraps(restored)) == 1
+    finally:
+        await engine_for(restored).dispose()
+
+
+async def test_a_restore_to_before_first_use_gets_a_new_key(sessions, tmp_path):
+    # The stated limit: the marker lives in the database it protects, so a snapshot
+    # taken before first use looks like a new queue.
+    await engine_for(sessions).dispose()
+    live, backup = tmp_path / DATABASE, tmp_path / "backup.sqlite"
+    shutil.copyfile(live, backup)
+    lost = await replica(sessions).key()
+    await engine_for(sessions).dispose()
+    shutil.copyfile(backup, live)
+    assert await replica(sessions).key() != lost
+
+
+async def test_an_app_secret_unlike_the_restored_rows_fails_closed_and_makes_no_key(sessions):
+    key = await replica(sessions, APP_SECRET).key()
+    before = await rows(sessions)
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match="does not match") as refusal:
+            await replica(sessions, OTHER_APP_SECRET).key()
+    assert "SECRET_KEY" in str(refusal.value)
+    assert not quotes(str(refusal.value), key, APP_SECRET, OTHER_APP_SECRET)
+    assert await rows(sessions) == before
+    assert await replica(sessions, APP_SECRET).key() == key

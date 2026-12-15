@@ -26,7 +26,15 @@ from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import WebhookQueue
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV
 from buildapp.webhook_key_models import HostedWebhookKeyWrap
-from buildapp.webhook_key_test_support import APP_SECRET, markers, mount_key_file, quotes, replica, wraps
+from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    OTHER_APP_SECRET,
+    markers,
+    mount_key_file,
+    quotes,
+    replica,
+    wraps,
+)
 from buildapp.webhook_queue_test_support import FINGERPRINT_KEY, FakeClock, registration
 from buildapp.webhook_recipient_keys import RecipientKeys
 
@@ -425,6 +433,16 @@ async def test_a_lost_key_closes_intake_only_and_is_never_replaced(cold_client, 
     assert not quotes(caplog.text, key, APP_SECRET) and world.hook.secret not in caplog.text
     assert await delivery_count(world) == 0
     assert len(await markers(world.sessions)) == 1 and await wraps(world.sessions) == []
+
+
+async def test_an_app_secret_unlike_the_restored_rows_closes_intake_and_makes_no_key(cold_client, world, caplog):
+    key = await replica(world.sessions, OTHER_APP_SECRET).key()  # rows from another deployment's secret
+    with caplog.at_level(logging.DEBUG):
+        reply = await post(cold_client, world)
+    assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+    assert "does not match" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET, OTHER_APP_SECRET)
+    assert await delivery_count(world) == 0 and len(await wraps(world.sessions)) == 1
 
 
 async def test_an_invalid_mounted_key_closes_intake_only_and_makes_no_key(cold_client, world, monkeypatch, tmp_path, caplog):

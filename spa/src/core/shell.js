@@ -23,7 +23,7 @@ import { takeEnvironmentSecretNavigation } from "./environmentSecretNavigation.j
 // reader sees when the page swaps inside the shell.
 
 import { $ } from "../dom.js";
-import { App, replaceChatSelection } from "../app.js";
+import { App, replaceChatSelection, setChatAgentView } from "../app.js";
 import { mountAgentRail } from "./agentRail.js";
 import { layoutFloats, layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { mountConsole } from "./console.js";
@@ -597,6 +597,7 @@ function mountRail(descriptor, context) {
     hostShown: chatIsShown,
     routeBound: chatIsOnPage,
     navigateChat: openChatRoute,
+    ...CHAT_PLACE,
     headerLayout: () => (layoutState().effective === "two" ? "two-column" : "single"),
     standingPlace: pagePlace,
     // One-shot, set right before navigating to a branch just cut from the
@@ -606,6 +607,35 @@ function mountRail(descriptor, context) {
     ...adoptingSupplier(descriptor),
   });
 }
+
+const chatRoute = () => routeFromHash(stoodAt);
+
+/** The conversation stays where it is and names something else: another agent,
+ *  the overview, a new agent. Only the page's own conversation is in the URL. */
+function replaceChatPlace(place) {
+  if (chatIsOnPage()) replaceChatSelection(place);
+  else recordChatRoute({ ...chatRoute(), ...chatPlaceOf(place) });
+  chatChanged();
+}
+
+/** Turn the conversation to a view of an agent (its grants) or back from one.
+ *  Over another page that is no history entry: the URL is not this one's. */
+function setChatView(agent, agentView) {
+  if (chatIsOnPage()) return setChatAgentView(agent, agentView);
+  const route = { ...chatRoute(), agent, agentView, newAgent: undefined };
+  const parts = shellPartsForRoute(route);
+  if (!chat.rail?.setAgentView?.(parts.rail)) standRail(parts, chat.context);
+  recordChatRoute(route);
+  return chatChanged();
+}
+
+/** Where the hosted rail stands and how it moves (core/agentRail.js `hostSeamOf`). */
+const CHAT_PLACE = {
+  place: () => (chatIsOnPage() ? App.route : chatRoute()),
+  replacePlace: replaceChatPlace,
+  setAgentView: setChatView,
+  projectHref: () => stoodAt,
+};
 
 /** Whether this mount is the one that was asked to open with the composer
  *  focused — true at most once per navigation. */

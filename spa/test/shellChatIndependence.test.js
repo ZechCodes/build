@@ -212,6 +212,80 @@ describe("what the reader is looking at", () => {
   });
 });
 
+// The rail asks the shell where it stands and tells it where it went, so a
+// conversation open over another page keeps its own place: its agent, its
+// grants view, its overview. The page's URL is the page's.
+describe("the conversation's own place", () => {
+  const openElsewhere = () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-2", { agent: "agent-2" }));
+    return lastRail();
+  };
+  const pageHash = () => hashFromRoute(workspace("w-1"));
+
+  it("is the conversation's route, not the page's", () => {
+    const rail = openElsewhere();
+    expect(rail.place()).toMatchObject({ name: "workspace", workspaceId: "w-2", agent: "agent-2" });
+    expect(rail.projectHref()).toBe(hashFromRoute(workspace("w-2", { agent: "agent-2" })));
+  });
+
+  it("is the page's route where the conversation is the page's own", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    expect(lastRail().place()).toBe(App.route);
+  });
+
+  it("moves to another agent without touching the page's URL", () => {
+    const rail = openElsewhere();
+    const heard = vi.fn();
+    shell.subscribeChat(heard);
+    rail.replacePlace({ agent: "agent-3" });
+    expect(location.hash).toBe(pageHash());
+    expect(App.route.agent).toBeUndefined();
+    expect(rail.place()).toMatchObject({ workspaceId: "w-2", agent: "agent-3" });
+    expect(shell.chosenChat().route).toMatchObject({ workspaceId: "w-2", agent: "agent-3" });
+    expect(heard).toHaveBeenCalled();
+  });
+
+  it("writes the page's URL where the conversation is the page's own", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    lastRail().replacePlace({ agent: "agent-4" });
+    expect(location.hash).toBe(hashFromRoute(workspace("w-1", { agent: "agent-4" })));
+  });
+
+  it("opens and shuts a view of an agent without touching the page's URL", () => {
+    const rail = openElsewhere();
+    const { setAgentView } = lastHandle();
+    const entries = history.length;
+    rail.setAgentView("agent-2", "secrets");
+    expect(setAgentView).toHaveBeenLastCalledWith(expect.objectContaining({ openAgentId: "agent-2", agentView: "secrets" }));
+    expect(rail.place()).toMatchObject({ workspaceId: "w-2", agent: "agent-2", agentView: "secrets" });
+    rail.setAgentView("agent-2", null);
+    expect(setAgentView.mock.calls.at(-1)[0].agentView).toBeUndefined();
+    expect(rail.place().agentView).toBeUndefined();
+    expect(location.hash).toBe(pageHash());
+    expect(history.length).toBe(entries);
+  });
+
+  it("stands the rail up again when it cannot turn to the view in place", () => {
+    const rail = openElsewhere();
+    lastHandle().setAgentView.mockReturnValue(false);
+    const mounts = mountAgentRail.mock.calls.length;
+    rail.setAgentView(null, "overview");
+    expect(mountAgentRail).toHaveBeenCalledTimes(mounts + 1);
+    expect(lastRail()).toMatchObject({ workspaceId: "w-2", agentView: "overview" });
+    expect(location.hash).toBe(pageHash());
+  });
+
+  it("gives the page's URL the view where the conversation is the page's own", () => {
+    standOn(workspace("w-1"));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    lastRail().setAgentView("agent-1", "secrets");
+    expect(location.hash).toBe(hashFromRoute(workspace("w-1", { agent: "agent-1", agentView: "secrets" })));
+  });
+});
+
 describe("arriving", () => {
   it("shows the conversation a cold link names without sliding", () => {
     const seen = vi.fn();

@@ -26,8 +26,10 @@ async function mount(page, basePath, mobile) {
     const items = projects.map((project, i) => ({ kind: "branch", project_id: project.id,
       deviceId, projectKey: project.projectKey, run_id: project.entity_id,
       agents: [
-        { id: "a" + i, watched: true, unread_count: i + 1, name: i ? "Design review" : "Bridge reconnect", last_message_at: ago(8 + i) },
-        { id: "w" + i, watched: true, working: true, name: i ? "Timeline" : "File previews", last_message_at: ago(24) },
+        { id: "a" + i, watched: true, unread_count: i + 1, provider: i ? "claude_adk" : "codex_app_server",
+          name: i ? "Design review" : "Bridge reconnect", last_message_at: ago(8 + i) },
+        { id: "w" + i, watched: true, working: true, provider: i ? "pi" : "opencode",
+          name: i ? "Timeline" : "File previews", last_message_at: ago(24) },
         { id: "i" + i, watched: true, name: "Drafts", last_message_at: ago(31) },
       ] }));
     await cache.writeCached(address("feed"), { items, runs: [], projects, workspaces: [] });
@@ -53,9 +55,18 @@ for (const width of [1280, 390]) {
       const names = list.locator(".conversation-name");
       expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Bridge reconnect", "Design review"]);
       expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const background = el => getComputedStyle(el).backgroundColor;
+      expect(await list.locator(".conversation-filters").evaluate(background))
+        .toBe(await page.locator("#inbox-rail").evaluate(background));
+      const icons = list.locator("#group-unread .conversation-icon");
+      expect(await icons.evaluateAll(nodes => nodes.map(node =>
+        node.querySelector("[data-harness-icon]")?.dataset.harnessIcon ?? null)))
+        .toEqual([null, "codex_app_server", "claude_adk"]);
       const working = list.locator("[data-inbox-group=working] button").first();
       await working.press("Enter");
       expect(await names.count()).toBe(5);
+      expect(await list.locator(".conversation-icon svg:visible").evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().width))).toEqual([15, 15, 15, 15, 15]);
       const duration = await list.locator("#group-working").evaluate(el => getComputedStyle(el).transitionDuration);
       // The global reduced-motion rule caps all transitions at .01ms.
       expect(parseFloat(duration) < 0.001).toBe(mobile);

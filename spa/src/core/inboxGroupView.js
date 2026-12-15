@@ -1,5 +1,6 @@
 // The grouped Inbox owns no connection state. Keep controls mounted across feed
 // updates, and patch only visible rows so folded history stays cheap.
+import { harnessIconHtml } from "./harnessIcon.js";
 import { ICON_CHEVRON_RIGHT, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
@@ -89,12 +90,13 @@ function rowContext(row, group, status) {
 
 function rowHtml(row, current, group, today) {
   const task = row.kind === "task";
+  const icon = task ? ICON_SQUARE_CHECK : harnessIconHtml(row.provider);
   const status = row.done ? "Done" : row.working ? "Working" : "Idle";
   const context = rowContext(row, group, status);
   const badge = row.unreadCount > 0 ? `<span class="conversation-count" role="img" aria-label="${row.unreadCount} unread">${row.unreadCount}</span>` : "";
   return `<div class="conversation-row" data-kind="${row.kind}">
     <button type="button" ${current ? 'aria-current="page"' : ""} title="${esc(row.name)} · ${esc(context)}">
-      <span class="conversation-icon" role="img" aria-label="${task ? "Task" : "Chat"}, ${status}">${task ? ICON_SQUARE_CHECK : ICON_MESSAGE_CIRCLE}</span>
+      <span class="conversation-icon" role="img" aria-label="${task ? "Task" : "Chat"}, ${status}">${icon}</span>
       <span class="conversation-name">${esc(row.name)}</span>${timeLabel(row.lastMessageMs, today)}
       <span class="conversation-context">${esc(context)}</span>${badge}
     </button></div>`;

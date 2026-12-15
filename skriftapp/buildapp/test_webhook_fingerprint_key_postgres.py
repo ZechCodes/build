@@ -13,6 +13,8 @@ import os
 import pytest
 import pytest_asyncio
 
+from buildapp.webhook_fingerprint_key import KeyUnavailable
+
 from buildapp.db_test_support import create_skrift_tables, disposable_postgres_database, session_maker_for
 from buildapp.test_webhook_key_migration import check_round_trip
 from buildapp.webhook_key_test_support import (
@@ -22,6 +24,7 @@ from buildapp.webhook_key_test_support import (
     RivalCommitsAfterFirstRead,
     markers,
     replica,
+    rows,
     versions,
 )
 
@@ -103,6 +106,41 @@ async def test_replicas_rotating_past_two_wraps_together_keep_two_on_postgres(se
     assert await all_keys(sessions, NEXT, NEW) == {key}
     assert await versions(sessions) == [2, 3] and len(await markers(sessions)) == 1
     assert await replica(sessions, NEXT).key() == key == await replica(sessions, NEW).key()
+
+
+async def outcome(store) -> bytes | str:
+    try:
+        return await store.key()
+    except KeyUnavailable as refusal:
+        return str(refusal)
+
+
+async def test_replicas_rotating_to_different_secrets_never_evict_each_other_on_postgres(sessions):
+    key = await replica(sessions, OLD).key()
+    assert await replica(sessions, NEW, OLD).key() == key
+    settled = await rows(sessions)
+    for _turn in range(4):
+        assert "another app secret was rotated in" in await outcome(replica(sessions, NEXT, OLD))
+        assert await rows(sessions) == settled
+        assert await replica(sessions, NEW, OLD).key() == key
+        assert await rows(sessions) == settled
+    assert await replica(sessions, NEW).key() == key
+    assert await replica(sessions, NEXT, NEW).key() == key  # the next orderly rotation
+    assert await versions(sessions) == [2, 3]
+
+
+async def test_replicas_racing_to_different_secrets_keep_one_rotation_on_postgres(sessions):
+    key = await replica(sessions, OLD).key()
+    racing = CommitTogether(sessions)
+    stores = [replica(racing, secret, OLD) for secret in (NEW, NEXT) for _ in range(REPLICAS // 2)]
+    outcomes = await asyncio.gather(*(outcome(store) for store in stores))
+    won, lost = outcomes[: REPLICAS // 2], outcomes[REPLICAS // 2 :]
+    if key not in won:
+        won, lost = lost, won
+    assert set(won) == {key} and all("another app secret was rotated in" in refusal for refusal in lost)
+    assert await versions(sessions) == [1, 2] and len(await markers(sessions)) == 1
+    settled = await rows(sessions)
+    assert await replica(sessions, OLD).key() == key and await rows(sessions) == settled
 
 
 async def test_the_fingerprint_key_migration_round_trips_on_postgres(engine):

@@ -24,6 +24,7 @@ from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
 from buildapp.webhook_key_test_support import (
     APP_SECRET,
+    FOURTH_APP_SECRET,
     OTHER_APP_SECRET,
     THIRD_APP_SECRET,
     CommitsAfterRival,
@@ -307,7 +308,7 @@ async def test_an_app_secret_unlike_the_restored_rows_fails_closed_and_makes_no_
 
 # Rotating the app secret
 
-OLD, NEW, NEXT = APP_SECRET, OTHER_APP_SECRET, THIRD_APP_SECRET
+OLD, NEW, NEXT, LATER = APP_SECRET, OTHER_APP_SECRET, THIRD_APP_SECRET, FOURTH_APP_SECRET
 
 
 @pytest_asyncio.fixture
@@ -344,11 +345,17 @@ async def test_once_both_wraps_exist_either_secret_opens_the_same_key(sessions, 
     assert await rows(sessions) == before
 
 
-async def test_the_next_secret_may_be_added_before_the_change(sessions):
+async def test_only_secret_key_is_ever_given_a_wrap(sessions):
+    # The other secret opens the key and nothing more: naming the next secret there
+    # ahead of the change writes nothing, whether or not there is room for a wrap.
     key = await replica(sessions, OLD).key()
+    before = await rows(sessions)
     assert await replica(sessions, OLD, NEW).key() == key
-    assert await versions(sessions) == [1, 2]
-    assert await replica(sessions, NEW).key() == key
+    assert await rows(sessions) == before
+    assert await replica(sessions, NEW, OLD).key() == key
+    rotated = await rows(sessions)
+    assert await replica(sessions, NEW, NEXT).key() == key
+    assert await rows(sessions) == rotated
 
 
 async def test_at_most_two_wraps_are_kept(sessions, rotated):
@@ -358,6 +365,58 @@ async def test_at_most_two_wraps_are_kept(sessions, rotated):
     with pytest.raises(KeyUnavailable, match="does not match"):
         await replica(sessions, OLD).key()
     assert await versions(sessions) == [2, 3]
+
+
+async def test_a_rolled_back_replica_still_opens_after_the_next_rotation(sessions, rotated):
+    assert await replica(sessions, NEXT, NEW).key() == rotated
+    after = await rows(sessions)
+    assert await replica(sessions, NEW, OLD).key() == rotated  # the last rollout's settings, back again
+    assert await rows(sessions) == after
+
+
+# Replicas that disagree about the rotation
+
+SHARED, ONE, ANOTHER = OLD, NEW, NEXT
+
+
+async def test_replicas_rotating_to_different_secrets_never_evict_each_other(sessions):
+    key = await replica(sessions, SHARED).key()
+    assert await replica(sessions, ONE, SHARED).key() == key
+    settled = await rows(sessions)
+    assert await versions(sessions) == [1, 2]
+    for _turn in range(3):
+        with pytest.raises(KeyUnavailable, match="another app secret was rotated in") as refusal:
+            await replica(sessions, ANOTHER, SHARED).key()
+        assert await rows(sessions) == settled  # refused before anything was written
+        assert await replica(sessions, ONE, SHARED).key() == key
+        assert await rows(sessions) == settled
+    assert not quotes(str(refusal.value), key, SHARED, ONE, ANOTHER)
+    assert await replica(sessions, ONE).key() == key  # a replica with only the first rotation's secret
+    assert await replica(sessions, SHARED).key() == key  # and one not yet rolled forward
+
+
+async def test_a_refused_rotation_leaves_the_next_orderly_rotation_open(sessions):
+    key = await replica(sessions, SHARED).key()
+    assert await replica(sessions, ONE, SHARED).key() == key
+    with pytest.raises(KeyUnavailable, match="another app secret was rotated in"):
+        await replica(sessions, ANOTHER, SHARED).key()
+    assert await replica(sessions, ANOTHER, ONE).key() == key  # rotating on from the newest wrap
+    assert await versions(sessions) == [2, 3]
+    assert await replica(sessions, LATER, ANOTHER).key() == key
+    assert await versions(sessions) == [3, 4]
+    assert await replica(sessions, LATER).key() == key
+
+
+async def test_a_replica_that_loses_the_race_to_a_different_secret_refuses_at_once(sessions):
+    key = await replica(sessions, SHARED).key()
+    winner = replica(sessions, ONE, SHARED)
+    loser = replica(CommitsAfterRival(sessions, winner.key), ANOTHER, SHARED)
+    with pytest.raises(KeyUnavailable, match="another app secret was rotated in"):
+        await loser.key()
+    assert await versions(sessions) == [1, 2]
+    assert await replica(sessions, ONE).key() == key
+    with pytest.raises(KeyUnavailable, match="does not match"):
+        await replica(sessions, ANOTHER).key()
 
 
 async def test_replicas_adding_the_second_wrap_together_end_with_one(sessions):
@@ -419,6 +478,35 @@ async def test_the_log_names_the_wrap_versions_and_never_a_key_or_a_secret(sessi
     assert not quotes(caplog.text, key, OLD, NEW, NEXT)
     for wrap in await wraps(sessions):
         assert not quotes(caplog.text, wrap.ciphertext, wrap.nonce)
+
+
+async def test_ready_is_logged_by_every_replica_whose_secret_key_opens_a_wrap(sessions, rotated, caplog):
+    # A replica that finds its wrap already made logs no "added": ready is the line to gate on.
+    with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        await replica(sessions, NEW, OLD).key()
+    assert "added wrap" not in caplog.text
+    assert "ready" in caplog.text and "SECRET_KEY opens wrap version 2" in caplog.text
+    assert "no key file is mounted" in caplog.text
+
+
+async def test_ready_is_not_logged_before_the_mounted_key_is_compared(sessions, monkeypatch, tmp_path, caplog):
+    key = await replica(sessions).key()
+    mount_key_file(monkeypatch, tmp_path)
+    with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        with pytest.raises(KeyUnavailable, match="differ"):
+            await replica(sessions).key()
+        assert "ready" not in caplog.text
+        mount_key_file(monkeypatch, tmp_path, as_deployed(key))
+        await replica(sessions).key()
+    assert "ready" in caplog.text and "the mounted key file agrees" in caplog.text
+    assert not quotes(caplog.text, key, FINGERPRINT_KEY)
+
+
+async def test_ready_is_not_logged_by_a_replica_whose_rotation_is_refused(sessions, rotated, caplog):
+    with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        with pytest.raises(KeyUnavailable, match="another app secret was rotated in"):
+            await replica(sessions, NEXT, OLD).key()
+    assert "ready" not in caplog.text
 
 
 async def test_an_adopted_key_is_logged_as_adopted_without_its_path_or_contents(sessions, monkeypatch, tmp_path, caplog):

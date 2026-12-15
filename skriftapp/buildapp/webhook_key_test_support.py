@@ -15,6 +15,7 @@ from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 APP_SECRET = b"the app secret these specs agree on"
 OTHER_APP_SECRET = b"another app secret, for a mismatch"
 THIRD_APP_SECRET = b"a third app secret, one rotation on"
+FOURTH_APP_SECRET = b"a fourth app secret, for a later rotation"
 
 
 def replica(sessions, *app_secrets: bytes, environment: str = "dev", **options) -> FingerprintKeyStore:

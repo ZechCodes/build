@@ -3,11 +3,13 @@
 // The click freezes each row's proven read bound before anything is awaited
 // (core/inboxReadBounds.js), so a message that arrives while the reports are
 // in flight is never covered by them. A row the cache has not proven is left
-// unread and warmed, and the outcome says so.
+// unread, and the outcome says so; its machine is then asked, so the next
+// click can mark it. That ask never opens the conversation.
 
 import { verbCall, deviceCall } from "./inboxDevices.js";
 import { createInboxReadBounds, isBulkReadTarget } from "./inboxReadBounds.js";
 import { markSeen } from "./inboxSeen.js";
+import { createInboxTaskDetailDemand } from "./inboxTaskDetailDemand.js";
 import { readCached } from "./localCache.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
@@ -18,8 +20,9 @@ import { advanceTaskReadThrough, readTaskRecord, taskAddress } from "./trackerCa
 const threadAddress = (row) => ({ deviceId: row.deviceId, entityId: row.entityId, kind: THREAD_RECORD_KIND,
   sub: row.conversationId || row.agentId });
 
-/** The cache the rest of the app already keeps, and the reads that warm it. */
-export const cachedReadSources = ({ refreshTask = async () => {} } = {}) => ({
+/** The cache the rest of the app already keeps, and the reads that warm it.
+ *  A task's detail is read on demand unless the caller brings its own read. */
+export const cachedReadSources = ({ refreshTask = createInboxTaskDetailDemand().refresh } = {}) => ({
   loadChat: async (row) => (await readCached(threadAddress(row)))?.value,
   loadTask: (row) => readTaskRecord(row.deviceId, row.projectId, row.taskId),
   refreshChat: (row) => syncThreadWindow({ deviceId: row.deviceId, call: verbCall(row), entityId: row.entityId,

@@ -156,6 +156,20 @@ describe("createInboxReadBounds", () => {
     expect(bounds.freeze([chat()]).ready[0].bound.through).toBe(12);
   });
 
+  it("reads a task's detail only when the reader asks, never to paint", async () => {
+    const held = [null, detailOf({ timeline_read_through: "tc-01C" })];
+    const source = io({ loadTask: vi.fn(async () => held.shift()) });
+    const bounds = createInboxReadBounds(source);
+    bounds.prepare([task()]);
+    await settle();
+    expect(source.refreshTask).not.toHaveBeenCalled();
+    expect(source.loadTask).toHaveBeenCalledTimes(1);
+    expect(bounds.freeze([task()]).unproven).toHaveLength(1);
+    await bounds.refresh([task()]);
+    expect(source.refreshTask).toHaveBeenCalledTimes(1);
+    expect(bounds.freeze([task()]).ready[0].bound.through).toBe("tc-01C");
+  });
+
   it("forgets rows that left the unread set", async () => {
     const source = io();
     const bounds = createInboxReadBounds(source);

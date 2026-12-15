@@ -5,7 +5,12 @@
 // has actually delivered: a chat's cached thread window, a task's cached
 // detail. Bounds are prepared while the rows are on screen, so a click can
 // freeze them synchronously; whatever the cache has not proven by then stays
-// unread and is warmed for the next try. Nothing here writes or sends.
+// unread and is asked for, for the next try. Nothing here writes or sends.
+//
+// Painting a chat row warms its thread window. Painting a task row reads only
+// the cache: a machine that reads task details lazily must not be asked for
+// every unopened timeline on screen, so a task's detail is asked for when the
+// reader clicks and not before.
 
 import { timelineRows } from "./trackerTimeline.js";
 import { latestTaskMark, taskUnreadKey, taskUnreadRules } from "./trackerUnread.js";
@@ -67,17 +72,23 @@ const signatureOf = (row) => JSON.stringify(isTask(row)
  */
 export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refreshTask }) {
   const held = new Map(); // row key -> { signature, bound }
+  const sources = {
+    chat: { bound: async (row) => chatBound(row, await loadChat(row)), refresh: refreshChat, warmsOnPaint: true },
+    task: { bound: async (row) => taskBound(row, await loadTask(row)), refresh: refreshTask, warmsOnPaint: false },
+  };
+  const sourceOf = (row) => isTask(row) ? sources.task : sources.chat;
+  const quietly = (work) => Promise.resolve().then(work).catch(() => null);
 
-  const load = async (row) => isTask(row) ? taskBound(row, await loadTask(row)) : chatBound(row, await loadChat(row));
-  const refreshed = (row) => Promise.resolve().then(() => (isTask(row) ? refreshTask : refreshChat)(row));
-  const quietly = (work) => work.catch(() => null);
-
-  async function prove(row, entry, { refreshFirst = false } = {}) {
-    if (refreshFirst) await quietly(refreshed(row));
-    let bound = await quietly(load(row));
-    if (!bound && !refreshFirst) {
-      await quietly(refreshed(row));
-      bound = await quietly(load(row));
+  /** `demanded` asks the machine first; a paint asks only a source that warms. */
+  async function prove(row, entry, { demanded = false } = {}) {
+    const source = sourceOf(row);
+    const read = () => quietly(() => source.bound(row));
+    const ask = () => quietly(() => source.refresh(row));
+    if (demanded) await ask();
+    let bound = await read();
+    if (!bound && !demanded && source.warmsOnPaint) {
+      await ask();
+      bound = await read();
     }
     if (held.get(row.key) === entry) entry.bound = bound;
   }
@@ -124,7 +135,7 @@ export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refresh
     return Promise.all(rows.map((row) => {
       const entry = { signature: signatureOf(row), bound: null };
       held.set(row.key, entry);
-      return prove(row, entry, { refreshFirst: true });
+      return prove(row, entry, { demanded: true });
     }));
   }
 

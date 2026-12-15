@@ -28,6 +28,9 @@
 //   chat.setHeader(mode); chat.feedMoved(); chat.focusComposer();
 //   chat.visibilityChanged(); chat.dispose();
 
+// The avatar and the comment body are the task page's; the chat can be the
+// first thing on screen that draws them.
+import "../styles/tasks.css";
 import "../styles/taskChat.css";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";

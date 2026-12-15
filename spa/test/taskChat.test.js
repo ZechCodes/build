@@ -70,7 +70,7 @@ const TIMELINE = [
   event(1, { kind: "created", actor: { kind: "user" } }),
   comment(2, { body: "Can the inbox open a task in place?" }),
   event(3, { kind: "moved", actor: AGENT, payload: { from: "backlog", to: "in_progress" } }),
-  event(4, { kind: "labeled", actor: AGENT, payload: { label: "inbox" }, at: "2026-08-21T10:04:30Z" }),
+  event(4, { kind: "labelled", actor: AGENT, payload: { added: ["inbox"] }, at: "2026-08-21T10:04:30Z" }),
   comment(5, { author: AGENT, body: "On it." }),
 ];
 

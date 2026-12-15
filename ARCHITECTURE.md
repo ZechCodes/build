@@ -7550,6 +7550,7 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Conversation and agent rail | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
 | Workspace navigation | linked project ancestry, the local workspace selector and global Jump picker in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`, `pickerGridFocus.js` for picker arrow keys); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
@@ -7832,10 +7833,12 @@ for deliberate syntax limits and regression evidence.
 
 ### Theming
 
-Tokens are CSS custom properties in `spa/src/styles.css`: `:root` holds the light
-theme and `:root[data-theme="dark"]` the dark one. `spa/src/core/theme.js` is
-the only code that sets `data-theme`, and `spa/public/theme-boot.js` sets it
-before first paint. Identity badge colors live only in `core/theme.js`:
+Tokens are CSS custom properties in `spa/src/styles.css`. The light theme
+lives on `:root` and the dark theme on `:root[data-theme="dark"]`.
+`spa/public/theme-boot.js` sets `data-theme` before first paint.
+`spa/src/core/theme.js` keeps the page and browser chrome in sync with the
+saved preference. System follows OS changes while the page is open.
+Identity badge colors live only in `core/theme.js`.
 `applyTheme` installs the twelve `--badge-1` … `--badge-12` backgrounds and
 `--badge-ink` for the resolved theme. Cached device-qualified environment keys
 select a stable hue; row names supply the first two Unicode letters, each
@@ -7844,13 +7847,22 @@ letter is kept; `?` without letters). Badges retain the original 16px SVG slots.
 Their letters are CSS-generated inside an aria-hidden SVG foreignObject, so
 badges contribute no DOM text or accessible name to neighboring labels.
 
-- `--accent` is the foreground and affordance colour (text, icons, borders). It
-  is `#006d43` in light and `#51ffb4` in dark.
-- `--accent-fill` is a background: `#51ffb4` in both themes. Controls and
-  badges pair it with `--accent-ink` text. Task progress dashes use it as a
-  fill. Never use it as a foreground.
+- `--app` fills the page and the gaps between panels. `--inbox` and `--chat`
+  fill the two reading surfaces. Menus and popovers use `--raised`, and
+  composers use `--input`. The older names `--bg` and `--panel` refer to
+  `--app` and `--chat` respectively.
+- Text and icons use `--text`, `--secondary` or `--accent`. The accent is
+  `#00684f` in Light and `#5affc2` in Dark. Selected rows use `--selected`,
+  `--selected-border` and `--selected-text`.
+- `--mint` (`--accent-fill`) fills controls and badges with `#5affc2` in both
+  themes. Pair it with `--on-mint` (`--accent-ink`) for legible text.
 - `--progress-blue` fills in-progress prerequisite dashes and has a value in
   each theme.
+
+Controls use `--motion-fast` (120 ms) and moving panels use `--motion-panel`
+(190 ms). Both follow `--motion-ease`. Scripted transitions read these values
+through `spa/src/core/motionTokens.js`. Reduced motion sets both durations to
+zero. Apply the final state immediately when the duration is zero.
 
 ### SPA tests
 

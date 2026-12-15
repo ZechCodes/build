@@ -148,6 +148,7 @@ pub(super) fn record_frame(timer: &FrameTimer) {
         for (name, elapsed) in [
             ("frame.held", spent.held),
             ("frame.lock_wait", spent.lock_wait),
+            ("frame.scope_wait", spent.scope_wait.unwrap_or_default()),
             ("frame.queued", spent.queued),
             ("frame.permit_wait", permit),
             ("frame.pool_wait", pool),

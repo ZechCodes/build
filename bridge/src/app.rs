@@ -37,6 +37,7 @@ mod rpc;
 mod rtc;
 mod runs;
 mod runtime;
+pub(crate) mod scopes;
 mod secret_edit;
 mod secret_publication;
 mod secret_reads;

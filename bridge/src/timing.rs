@@ -1,9 +1,8 @@
 //! What one frame spent its time on.
 //!
 //! A frame records its dispatch queue, semaphore and blocking-pool waits, its
-//! app-mutex wait and hold, and how long the whole thing took. They are measured
-//! in one place — nothing on the frame path calls `Instant::now` for itself —
-//! because the numbers only mean something together: a `board.list` that took a
+//! scope-lock wait, app-mutex wait and hold, and its total duration. The numbers
+//! mean something together: a `board.list` that took a
 //! second because it queued behind seven others is a different daemon from one
 //! that took a second inside the lock.
 //!
@@ -395,6 +394,7 @@ impl FrameClock {
 struct Spent {
     queued: Duration,
     lock_wait: Duration,
+    scope_wait: Option<Duration>,
     permit_wait: Option<Duration>,
     pool_wait: Option<Duration>,
     spawn_wait: Option<Duration>,
@@ -408,13 +408,14 @@ fn slow_frame_line(method: &str, spent: &Spent, queue_depth: usize) -> String {
         format!(" spawn_wait_ms={:.1}", waited.as_secs_f64() * 1000.0)
     });
     format!(
-        "slow frame {method} total={} queued={} lock_wait={} held={}{}{}{spawn_wait} waiting={queue_depth}",
+        "slow frame {method} total={} queued={} lock_wait={} held={}{}{}{}{spawn_wait} waiting={queue_depth}",
         millis(spent.total),
         millis(spent.queued),
         millis(spent.lock_wait),
         millis(spent.held),
         optional_wait("permit_wait", spent.permit_wait),
         optional_wait("pool_wait", spent.pool_wait),
+        optional_wait("scope_wait", spent.scope_wait),
     )
 }
 
@@ -458,6 +459,8 @@ impl QueuedFrame {
             queued: self.since.elapsed(),
             started: Instant::now(),
             lock_wait_micros: AtomicU64::new(0),
+            scope_wait_micros: AtomicU64::new(0),
+            scope_wait_recorded: AtomicBool::new(false),
             permit_wait_micros: AtomicU64::new(0),
             permit_wait_recorded: AtomicBool::new(false),
             pool_wait_micros: AtomicU64::new(0),
@@ -516,6 +519,8 @@ pub struct FrameTimer {
     queued: Duration,
     started: Instant,
     lock_wait_micros: AtomicU64,
+    scope_wait_micros: AtomicU64,
+    scope_wait_recorded: AtomicBool,
     permit_wait_micros: AtomicU64,
     permit_wait_recorded: AtomicBool,
     pool_wait_micros: AtomicU64,
@@ -547,6 +552,13 @@ impl WaitTimer {
 }
 
 impl FrameTimer {
+    /// Add time spent acquiring a scope lock.
+    pub(crate) fn record_scope_wait(&self, waited: Duration) {
+        self.scope_wait_micros
+            .fetch_add(micros(waited), Ordering::Relaxed);
+        self.scope_wait_recorded.store(true, Ordering::Relaxed);
+    }
+
     /// Add a semaphore acquisition, including reacquisition after deferred work.
     pub(crate) fn record_permit_wait(&self, waited: Duration) {
         self.permit_wait_micros
@@ -608,6 +620,10 @@ impl FrameTimer {
         Spent {
             queued: self.queued,
             lock_wait: Duration::from_micros(self.lock_wait_micros.load(Ordering::Relaxed)),
+            scope_wait: self
+                .scope_wait_recorded
+                .load(Ordering::Relaxed)
+                .then(|| Duration::from_micros(self.scope_wait_micros.load(Ordering::Relaxed))),
             permit_wait: self
                 .permit_wait_recorded
                 .load(Ordering::Relaxed)
@@ -892,6 +908,7 @@ struct MethodRecord {
     total: Histogram,
     queued: Histogram,
     lock_wait: Histogram,
+    scope_wait: Histogram,
     held: Histogram,
     lock_acquisition_wait: Histogram,
     lock_hold: Histogram,
@@ -904,6 +921,7 @@ impl MethodRecord {
             total: Histogram::new(),
             queued: Histogram::new(),
             lock_wait: Histogram::new(),
+            scope_wait: Histogram::new(),
             held: Histogram::new(),
             lock_acquisition_wait: Histogram::new(),
             lock_hold: Histogram::new(),
@@ -914,6 +932,7 @@ impl MethodRecord {
         self.total.record(spent.total);
         self.queued.record(spent.queued);
         self.lock_wait.record(spent.lock_wait);
+        self.scope_wait.record(spent.scope_wait.unwrap_or_default());
         self.held.record(spent.held);
     }
 
@@ -927,6 +946,7 @@ impl MethodRecord {
             "held_max_ms": as_millis(self.held.max_micros()),
             "queued": self.queued.stats(),
             "lock_wait": self.lock_wait.stats(),
+            "scope_wait": self.scope_wait.stats(),
             "held": self.held.stats(),
             "lock_acquisition_wait": self.lock_acquisition_wait.stats(),
             "lock_hold": self.lock_hold.stats(),

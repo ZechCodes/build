@@ -1,0 +1,127 @@
+//! Admission for writers on one device. The table mutex protects only the
+//! key map and the wait queue. A transferable grant owns the keys, and a
+//! synchronous section enters it on the thread doing the actual work.
+
+mod keys;
+pub(super) mod owners;
+mod table;
+#[cfg(test)]
+mod tests;
+
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub(crate) use keys::{OwnerChain, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
+pub(crate) use table::{Reservation, ScopeTable};
+
+fn report_wait(family: &'static str, waited: Duration) {
+    report_wait_to(family, waited, |line| crate::logline::say(line));
+}
+
+fn report_wait_to(family: &str, waited: Duration, sink: impl FnOnce(&str)) {
+    if waited > Duration::from_millis(100) {
+        sink(&format!(
+            "scope_wait={family}/{:.1}",
+            waited.as_secs_f64() * 1000.0
+        ));
+    }
+}
+
+thread_local! {
+    static ENTERED: RefCell<Option<Arc<ScopeSet>>> = const { RefCell::new(None) };
+    static STATE_GUARDS: Cell<usize> = const { Cell::new(0) };
+}
+
+const CHECK_ORDER: bool = cfg!(any(debug_assertions, test));
+
+fn assert_can_reserve() {
+    if CHECK_ORDER {
+        assert_eq!(STATE_GUARDS.get(), 0, "cannot reserve under a state guard");
+        assert!(!is_entered(), "one reservation per operation");
+    }
+}
+
+pub(crate) fn is_entered() -> bool {
+    ENTERED.with_borrow(Option::is_some)
+}
+
+/// Git can still call back into the app in both tracker and workspace code.
+/// Until all those paths are gone, waiting in the opposite direction can wedge.
+pub(crate) fn assert_git_order() {
+    assert_no_reserved_wait("Git common directory");
+}
+
+pub(crate) fn assert_no_reserved_wait(fence: &'static str) {
+    if CHECK_ORDER {
+        assert!(!is_entered(), "cannot wait for {fence} under a reservation");
+    }
+}
+
+pub(crate) fn assert_exclusive(key: &ScopeKey) {
+    if CHECK_ORDER {
+        ENTERED.with_borrow(|current| {
+            assert!(
+                current
+                    .as_ref()
+                    .is_some_and(|set| set.covers(key, ScopeMode::Exclusive)),
+                "missing exclusive owner scope for {key:?}"
+            );
+        });
+    }
+}
+
+/// The grant may move between threads. Its entered section, like an app
+/// guard, may not. Never leave thread state installed across an await.
+pub(crate) struct ActiveReservation {
+    reservation: Reservation,
+    _local: PhantomData<Rc<()>>,
+}
+
+impl ActiveReservation {
+    pub(crate) fn enter(reservation: Reservation) -> Self {
+        if CHECK_ORDER {
+            assert_can_reserve();
+            ENTERED.set(Some(Arc::clone(reservation.shared_set())));
+        }
+        Self {
+            reservation,
+            _local: PhantomData,
+        }
+    }
+
+    pub(crate) fn grant(&self) -> &Reservation {
+        &self.reservation
+    }
+}
+
+impl Drop for ActiveReservation {
+    fn drop(&mut self) {
+        if CHECK_ORDER {
+            ENTERED.take();
+        }
+    }
+}
+
+/// Installed immediately before taking the app mutex, removed with its guard.
+pub(crate) struct StateGuard(PhantomData<Rc<()>>);
+
+impl StateGuard {
+    pub(crate) fn enter() -> Self {
+        if CHECK_ORDER {
+            assert!(is_entered(), "app mutex requires an active reservation");
+            STATE_GUARDS.set(STATE_GUARDS.get() + 1);
+        }
+        Self(PhantomData)
+    }
+}
+
+impl Drop for StateGuard {
+    fn drop(&mut self) {
+        if CHECK_ORDER {
+            STATE_GUARDS.set(STATE_GUARDS.get() - 1);
+        }
+    }
+}

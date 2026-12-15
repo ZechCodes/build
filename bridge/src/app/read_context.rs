@@ -14,6 +14,8 @@ pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
 pub(in crate::app) mod mcp_tasks;
 
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
+use super::scopes::owners::{OwnerResolveError, ScopeOwners};
+use super::scopes::{OwnerChain, ScopeKey};
 use super::tracker::{TaskReadContext, TaskReadFence};
 use super::AppState;
 use crate::api::{self, ApiError};
@@ -33,6 +35,7 @@ pub(in crate::app) struct ReadContext {
     deletion_addresses: std::collections::HashSet<String>,
     pub(in crate::app) mutations: super::mutations::MutationAuthority,
     addresses: Arc<McpAddresses>,
+    scope_owners: ScopeOwners,
     bootstrap: Arc<McpBootstrap>,
 }
 
@@ -51,7 +54,32 @@ pub(in crate::app) struct ReadService {
     device_ready: bool,
 }
 
+impl ReadContext {
+    /// Callers that already loaded the published read context can resolve a
+    /// scope directly. They can resolve again from the latest context after
+    /// waiting for admission to detect project, workspace or binding changes.
+    pub(crate) fn resolve_scope_owner(
+        &self,
+        record: Option<&ScopeKey>,
+        agent: Option<&str>,
+    ) -> Result<OwnerChain, OwnerResolveError> {
+        self.scope_owners.resolve(record, agent)
+    }
+}
+
 impl AppState {
+    pub(crate) fn resolve_scope_owner(
+        &self,
+        record: Option<&ScopeKey>,
+        agent: Option<&str>,
+    ) -> Result<OwnerChain, OwnerResolveError> {
+        self.read_context
+            .load()
+            .as_ref()
+            .ok_or(OwnerResolveError::Uninitialized)?
+            .resolve_scope_owner(record, agent)
+    }
+
     pub(in crate::app) fn initialize_read_context(&self) {
         if self.read_context.load().is_some() {
             return;
@@ -60,6 +88,7 @@ impl AppState {
             tasks: self.task_read_context(),
             threads: self.thread_read_context(),
             addresses: Arc::new(McpAddresses::capture(self)),
+            scope_owners: ScopeOwners::capture(self),
             bootstrap: Arc::new(McpBootstrap::capture(self)),
             deleting_project: self.project_deletion_in_progress,
             deletion_addresses: self.deletion_pending_addresses(),
@@ -77,6 +106,7 @@ impl AppState {
         let _phase = crate::timing::phase_samples::phase("read_context.owner");
         self.update_read_context(|previous| {
             let mut next = previous.clone();
+            next.scope_owners.publish_owner(self, owner, saved);
             if saved {
                 next.threads.update_owner(self, owner);
                 Arc::make_mut(&mut next.addresses).update_owner(self, owner);
@@ -102,6 +132,7 @@ impl AppState {
         self.update_read_context(|previous| {
             let mut next = previous.clone();
             for owner in owners {
+                next.scope_owners.update_owner(self, owner, true);
                 next.threads.update_owner(self, owner);
                 Arc::make_mut(&mut next.addresses).update_owner(self, owner);
                 if !self.snapshot_projection_initialized() {
@@ -109,6 +140,7 @@ impl AppState {
                 }
             }
             next.tasks = self.task_read_context();
+            next.scope_owners.refresh_metadata(self);
             next.tasks
                 .retain_saved_owners(&previous.tasks, self, owners);
             next.deleting_project = self.project_deletion_in_progress;
@@ -123,6 +155,7 @@ impl AppState {
         self.update_read_context(|previous| {
             let mut next = previous.clone();
             next.threads.forget_owner(owner);
+            next.scope_owners.forget_owner(self, owner);
             Arc::make_mut(&mut next.addresses).forget_owner(self, owner);
             next.tasks = self.task_read_context();
             next.tasks.retain_live_owners(&previous.tasks, self, None);
@@ -162,7 +195,10 @@ impl AppState {
     fn read_metadata_from(&self, previous: &ReadContext) -> ReadContext {
         let mut addresses = Arc::clone(&previous.addresses);
         Arc::make_mut(&mut addresses).refresh_order(self);
+        let mut scope_owners = previous.scope_owners.clone();
+        scope_owners.refresh_metadata(self);
         let mut next = ReadContext {
+            scope_owners,
             tasks: self.task_read_context(),
             threads: previous.threads.clone(),
             addresses,

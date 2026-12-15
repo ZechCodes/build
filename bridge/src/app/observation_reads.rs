@@ -66,6 +66,8 @@ pub(in crate::app) struct ObservationContext {
     deleting_project: bool,
 }
 
+pub(in crate::app) use scopes::{indexed_workspace_aliases, PublishedScopeRoots};
+
 impl ObservationContext {
     pub(in crate::app) fn deleting_project(&self) -> bool {
         self.deleting_project

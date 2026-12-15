@@ -2,13 +2,8 @@ import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vite";
 import { channelIconsPlugin } from "./channelIcons.js";
-import { refuseUnpinnedNode } from "./test/setup/pinnedNode.js";
+import { pinnedNodeGate } from "./test/setup/pinnedNode.js";
 import { SuiteSequencer } from "./test/setup/suiteSequencer.js";
-
-// Vitest sets VITEST before it loads this file; `vite build` never does. The
-// suites pass or fail differently on other Node versions (Web Locks exist on
-// some and not others), so a run on the wrong one is refused before it starts.
-if (process.env.VITEST) refuseUnpinnedNode();
 
 // libsodium-wrappers' ESM build imports "./libsodium.mjs", which actually lives
 // in its sibling `libsodium` package — point the bundler at the real file.
@@ -72,7 +67,10 @@ export function versionStampPlugin(version) {
 // Every dependency is bundled locally — no CDN at runtime.
 export default defineConfig({
   base: "/app/static/",
-  plugins: [libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
+  // The suites pass or fail differently on other Node versions (Web Locks
+  // exist on some and not others), so the gate refuses a Vitest run on the
+  // wrong one before it starts. It never refuses a build.
+  plugins: [pinnedNodeGate(), libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
   build: {
     outDir: "../skriftapp/buildapp/static",
     emptyOutDir: true,

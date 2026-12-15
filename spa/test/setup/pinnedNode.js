@@ -17,3 +17,16 @@ export function refuseUnpinnedNode() {
   console.error(refusal);
   process.exit(1);
 }
+
+/** The Vite plugin that refuses a Vitest run on any other Node. Vitest sets
+ *  VITEST and then resolves the config to serve the suites; `vite build`
+ *  resolves the same config and is never refused, whatever it inherited. */
+export function pinnedNodeGate(env = process.env) {
+  return {
+    name: "pinned-node-gate",
+    enforce: "pre",
+    config(_config, { command }) {
+      if (env.VITEST && command !== "build") refuseUnpinnedNode();
+    },
+  };
+}

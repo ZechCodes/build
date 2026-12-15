@@ -389,10 +389,10 @@ it("keeps the selected chat visible until five seconds after leaving, across rea
   expect(document.querySelectorAll(".conversation-row")).toHaveLength(1);
 });
 
-it("changes visible message times to dates at local midnight without a cache update", async () => {
-  const midnight = new Date(2026, 9, 17).getTime();
-  const last = midnight - 60000;
-  vi.setSystemTime(midnight - 10000);
+it("moves a visible message's clock on from Now to minutes without a cache update", async () => {
+  const minuteOld = new Date(2026, 9, 17).getTime();
+  const last = minuteOld - 60000;
+  vi.setSystemTime(minuteOld - 10000);
   await modules.cache.writeCached(address("workspaces"), [{ ...workspace("work", "zulu", NOW, NOW), entity_id: "run" }]);
   await modules.cache.writeCached(address("feed"), { items: [{ kind: "branch", entity_id: "run", project_id: "zulu",
     projectKey: DEVICE + "/zulu", deviceId: DEVICE, agents: [{ id: "reader", watched: true, unread_count: 1, last_message_at: last }] }] });
@@ -401,9 +401,9 @@ it("changes visible message times to dates at local midnight without a cache upd
   await modules.taskFeed.startFeed();
   const label = () => document.querySelector("#group-unread time")?.textContent;
   await vi.waitFor(() => expect(label()).toBeDefined(), WAIT);
-  const time = label();
-  await vi.advanceTimersByTimeAsync(midnight - Date.now() - 1);
-  expect(label()).toBe(time);
+  expect(label()).toBe("Now");
+  await vi.advanceTimersByTimeAsync(minuteOld - Date.now() - 1);
+  expect(label()).toBe("Now");
   await vi.advanceTimersByTimeAsync(1);
-  expect(label()).toBe(new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(last));
+  expect(label()).toBe("1m");
 });

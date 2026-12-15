@@ -1,37 +1,81 @@
-// Project navigation stays independent. Both rail faces use the same watched
-// message totals for unfinished conversations, including filtered rows.
+// The global Inbox (#1666): every watched conversation and task, grouped,
+// under one header. Project navigation stays independent; both rail faces use
+// the same watched message totals for unfinished conversations, including
+// the rows a filter hides.
 import { visibleProjectRows } from "./archivedProjectModel.js";
-import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
-import { createInboxGroups } from "./inboxGroups.js";
-import { renderInboxGroups, mountInboxAdd } from "./inboxGroupView.js";
 import { publishInboxAttentionCount } from "./inboxAttention.js";
+import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
+import { activeFilterCount, deviceChoices, keptFilters, noFilters, withFilter } from "./inboxFilters.js";
+import { createInboxGroups } from "./inboxGroups.js";
+import { renderInboxGroups } from "./inboxGroupView.js";
+import { createInboxHeader } from "./inboxHeader.js";
+import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
+import { isBulkReadTarget } from "./inboxReadBounds.js";
+import { inboxClock } from "./inboxRelativeTime.js";
 import { projectMenuModel } from "./toolbarModel.js";
 
-// A message time becomes a date at local midnight, including on DST changes.
-function nextRedraw(list, now, deadline) {
-  if (!list.querySelector("time")) return deadline;
-  return Math.min(deadline ?? Infinity, new Date(now).setHours(24, 0, 0, 0));
+const NOTICE_MS = 6000;
+
+const earliest = (times) => {
+  const due = times.filter(Number.isFinite);
+  return due.length ? Math.min(...due) : null;
+};
+
+/** The rows of the feed, each saying its device where project names clash. */
+function namedRows(feed, projects) {
+  const rows = visibleProjectRows(inboxConversations(feed), feed.projects);
+  const names = new Map(projects.filter((item) => item.clash).map((item) => [item.key, item.deviceName || item.deviceId]));
+  for (const row of rows) row.deviceName = names.get(row.projectKey);
+  return rows;
 }
 
-export function createConversationInbox({ redraw, open, create, renderTask }) {
+/** When the rows on screen next read differently: a clock, a hold or a notice. */
+function nextChange(result, expanded, now, notice) {
+  const shown = Object.keys(result.groups).filter((id) => expanded.has(id)).flatMap((id) => result.groups[id]);
+  const clocks = shown.map((row) => inboxClock(row.lastMessageMs, now)?.nextAt);
+  return earliest([result.nextAt, notice?.until, ...clocks]);
+}
+
+/**
+ * `open(row)` shows a conversation; `create(choice, projectKey, anchor)` opens
+ * an editor; `jump(anchor)` opens the shell's jump menu. A shell that owns the
+ * device filter passes `onDeviceFilter` and hands the chosen device back on
+ * every `update`; without it the Inbox keeps the choice itself.
+ * `refreshTaskDetail(row)` may warm a task whose read bound the cache has not
+ * proven; `readPass` replaces the Mark all read pass whole.
+ */
+export function createConversationInbox({ redraw, open, create, renderTask, jump = null, onDeviceFilter = null,
+  refreshTaskDetail, readPass = null }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
-  let projectKey = null;
-  let kind = null;
-  const add = document.querySelector("#inbox-add");
-  const menu = add && mountInboxAdd(add, choice => create(choice, projectKey, add.querySelector("button")));
+  const bulk = readPass || createInboxMarkAllRead({ io: cachedReadSources({ refreshTask: refreshTaskDetail }) });
+  let filters = noFilters();
+  let notice = null;
+  let targets = [];
 
-  function onFilter(filter, value) {
-    if (filter === "project") projectKey = value;
-    else kind = value;
+  function refilter(next) {
+    filters = next;
+    notice = null;
     redraw();
   }
 
+  function onFilter(control, value) {
+    if (control === "device") onDeviceFilter?.(value);
+    refilter(withFilter(filters, control, value));
+  }
+
+  function onReset() {
+    if (filters.deviceId != null) onDeviceFilter?.(null);
+    refilter(noFilters());
+  }
+
+  const header = createInboxHeader({ host: document.querySelector("#inbox-header"), jump, onFilter, onReset,
+    create: (choice, anchor) => create(choice, filters.projectKey, anchor) });
+
   function onClear() {
-    projectKey = null;
-    kind = null;
     expanded.add("unread");
-    redraw();
+    onReset();
+    header.focusFilter();
   }
 
   function onToggle(group) {
@@ -40,26 +84,44 @@ export function createConversationInbox({ redraw, open, create, renderTask }) {
     redraw();
   }
 
-  function update({ list, visible, feed, route, selectedAgentId, devices, now }) {
-    if (add) add.hidden = !visible;
-    if (!visible && menu?.isOpen()) menu.closeMenu();
+  /** The rows are frozen by the click; nothing that arrives later is read. */
+  async function onMarkRead() {
+    const pass = bulk.run(targets);
+    notice = null;
+    redraw();
+    const outcome = await pass;
+    if (!outcome) return;
+    const message = bulkReadMessage(outcome);
+    notice = { ...message, until: message.retry ? null : Date.now() + NOTICE_MS };
+    redraw();
+  }
+
+  /** A shell that owns the device choice is believed over the popover. */
+  function settleFilters(shell, projects) {
+    const device = onDeviceFilter ? { deviceId: shell.deviceFilter ?? null } : null;
+    filters = keptFilters({ ...filters, ...device }, projects);
+    if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
+  }
+
+  function update({ list, visible, feed, devices, route, selectedAgentId, ...shell }) {
     const projects = projectMenuModel({ projects: feed.projects, devices });
-    if (!projects.some(item => item.key === projectKey)) projectKey = null;
-    const rows = visibleProjectRows(inboxConversations(feed), feed.projects);
-    const names = new Map(projects.filter(item => item.clash).map(item => [item.key, item.deviceName || item.deviceId]));
-    for (const row of rows) row.deviceName = names.get(row.projectKey);
-    const activeKey = activeConversationKey(rows, route, { selectedAgentId });
-    const options = { expanded, projectKey, kind, now, activeKey };
+    settleFilters(shell, projects);
+    const rows = namedRows(feed, projects);
+    const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
+    const options = { expanded, ...filters, now: shell.now, activeKey };
     const result = grouping.project(rows, options);
     if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
-    if (visible && list) {
-      renderInboxGroups(list, { ...options, ...result, projects, onFilter, onClear, onToggle,
-        renderTask, onOpen: key => open(rows.find(row => row.key === key)) });
-      return nextRedraw(list, now, result.nextAt);
-    }
-    return result.nextAt;
+    header.paint({ list, visible, activeCount: activeFilterCount(filters),
+      menu: { devices: deviceChoices(projects, devices, filters.deviceId), projects, filters, matchCount: result.matchCount } });
+    if (!visible || !list) return result.nextAt;
+    targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
+    bulk.prepare(targets);
+    renderInboxGroups(list, { ...options, ...result, notice, onClear, onToggle, onMarkRead, renderTask,
+      markRead: { count: targets.length, busy: bulk.isRunning() },
+      onOpen: (key) => open(rows.find((row) => row.key === key)) });
+    return nextChange(result, expanded, shell.now ?? Date.now(), notice);
   }
 
-  return { update, dispose: () => menu?.closeMenu() };
+  return { update, dispose: () => header.closeMenus() };
 }

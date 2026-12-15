@@ -383,7 +383,7 @@ describe("a watched task's inbox row", () => {
     expandGroup("idle");
     await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
     expect(groupOf(review.id)).toBe("idle");
-    expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · In review");
+    expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · #7 · In review");
     conversationFor(review.id).querySelector("button").click();
     await vi.waitFor(() => expect(modules.App.route).toMatchObject({ name: "trackerTask", deviceId: DEVICE, taskId: review.id }), WAIT);
     await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);

@@ -18,6 +18,7 @@ pub(in crate::app) struct WorkspaceChanges {
 
 struct Observation {
     source: Arc<Workspace>,
+    registration: Option<u64>,
     capabilities: Option<Workspace>,
     reopen: bool,
 }
@@ -29,7 +30,7 @@ impl WorkspaceSnapshotRefresh {
         let observations = aliases
             .rows
             .values()
-            .filter_map(Observation::load)
+            .filter_map(|row| Observation::load(row, aliases.registration(&row.project_id)))
             .collect();
         WorkspaceChanges {
             version: self.version,
@@ -41,12 +42,13 @@ impl WorkspaceSnapshotRefresh {
 }
 
 impl Observation {
-    fn load(source: &Arc<Workspace>) -> Option<Self> {
+    fn load(source: &Arc<Workspace>, registration: Option<u64>) -> Option<Self> {
         let capabilities = source.observe_capabilities();
         // Capability discovery can reveal a repository in a finished directory.
         let reopen = capabilities.as_ref().unwrap_or(source).needs_reopen();
         (capabilities.is_some() || reopen).then(|| Self {
             source: Arc::clone(source),
+            registration,
             capabilities,
             reopen,
         })
@@ -120,6 +122,11 @@ impl AppState {
                 current
                     .get(&source.id)
                     .is_some_and(|row| Arc::ptr_eq(row, source))
+                    && self
+                        .projects
+                        .get(&source.project_id)
+                        .map(|p| p.registration_generation)
+                        == observation.registration
                     && !self.workspace_reserved(&source.id)
                     && self.refuse_archived_project(&source.project_id).is_ok()
             })

@@ -2,6 +2,7 @@
 //! No alias is installed if its owner or the set of occupied roots changed.
 use super::{external_checkouts, same_path, AppState, PathBuf, Workspace, WorkspaceRegistry};
 use crate::workspace::WorkspaceRows;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(PartialEq)]
@@ -23,6 +24,9 @@ struct Run {
 
 #[derive(PartialEq)]
 struct Owners {
+    // Restoring a project can reuse its ID, source and path. Include all
+    // registrations because runs and managed workspaces can span sources.
+    registrations: HashMap<String, u64>,
     projects: Vec<Root>,
     runs: Vec<Run>,
     registry: PathBuf,
@@ -72,6 +76,11 @@ impl Owners {
             })
             .collect();
         Self {
+            registrations: app
+                .projects
+                .iter()
+                .map(|p| (p.id.clone(), p.registration_generation))
+                .collect(),
             projects,
             runs,
             registry: app.workspaces.root().to_owned(),
@@ -227,6 +236,10 @@ fn holds(row: &Workspace, path: &std::path::Path) -> bool {
 }
 
 impl Aliases {
+    pub(super) fn registration(&self, project: &str) -> Option<u64> {
+        self.source.owners.registrations.get(project).copied()
+    }
+
     pub(super) fn install(self, app: &mut AppState) -> Result<(), String> {
         if self.added.is_empty() && self.removed.is_empty() {
             return Ok(());

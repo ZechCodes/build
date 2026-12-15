@@ -8,6 +8,7 @@ use super::project_agent::rooted;
 use super::tracker::{filed, tracked};
 use super::tracker_tools::{call, coding_agent};
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::BridgeAction;
 use crate::session_summary::{UserSession, USER_SESSION_GAP_MS};
 
@@ -282,14 +283,13 @@ fn resume_stop_and_a_new_terminal_are_the_user_being_here() {
         insert_run(&mut app, &repo, dir.path(), "run-user", RunState::Building)
     };
     let agent_id = crate::agent::derived_agent_id("run-user");
-    let away = |state: &Arc<Mutex<AppState>>| {
+    let away = |state: &Arc<AppMutex>| {
         let mut app = state.lock().unwrap();
         left(&mut app, 10, 7);
         app.user_session()
     };
-    let moved = |state: &Arc<Mutex<AppState>>, before: UserSession| {
-        state.lock().unwrap().user_session() != before
-    };
+    let moved =
+        |state: &Arc<AppMutex>, before: UserSession| state.lock().unwrap().user_session() != before;
     let stop = json!({
         "entity_id": "run-user",
         "agent_id": agent_id,

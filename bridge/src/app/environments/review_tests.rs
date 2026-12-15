@@ -1,8 +1,8 @@
 use super::edit_tests::{fixture, ok};
 use crate::app::runtime::deferred::DeferredNext;
-use crate::app::{AppState, OffLockGate};
+use crate::app::{AppMutex, AppState, OffLockGate};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[test]
 fn environment_mutation_probes_leave_the_app_lock_free() {
@@ -31,7 +31,7 @@ fn environment_mutation_probes_leave_the_app_lock_free() {
         let (answer, job) = app.dispatch_deferring(method, &params);
         assert!(answer.is_ok(), "{answer:?}");
         let job = job.expect("a mutation must defer its repository and availability probes");
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let worker = std::thread::spawn(move || job.run());
         control.wait_for_arrival();
         {
@@ -127,7 +127,7 @@ fn orphan_environment_sources_sync_on_a_later_due_pass() {
         "environment.sync_source",
         json!({"environment_id":"env-1","source_id":id}),
     );
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     AppState::sync_sources(&state, SyncPass::Requested, 1000);
     AppState::sync_sources(&state, SyncPass::Due, 400000);
     let app = state.lock().unwrap();
@@ -263,7 +263,7 @@ fn orphan_shared_remote_is_pushed_immediately_after_timed_fetch() {
         "environment.sync_source",
         json!({"environment_id":"orphan","source_id":"source-1"}),
     );
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     AppState::sync_sources(&state, SyncPass::Requested, 1000);
     // The due pass must fetch after the immediate queue has drained.
     AppState::sync_sources(&state, SyncPass::Due, 400000);
@@ -305,7 +305,7 @@ fn git_environment_observation_leaves_the_app_lock_free() {
     let params = json!({"project_id":"proj-1","source_id":"source-2","source_path":checkout});
     let (answer, job) = app.dispatch_deferring("git.fetch", &params);
     assert!(answer.is_ok());
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let worker = std::thread::spawn(move || job.unwrap().run());
     control.wait_for_arrival();
     assert!(

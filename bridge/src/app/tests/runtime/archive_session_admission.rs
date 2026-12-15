@@ -1,12 +1,13 @@
 //! Archive and session side effects must serialize at their existing reservation lock.
 use super::*;
 use crate::api::ApiError;
+use crate::app::AppMutex;
 use std::os::unix::fs::PermissionsExt;
 
 struct Fixture {
     _repo: tempfile::TempDir,
     _root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     handler: FrameHandler,
     project: String,
     spawns: Arc<std::sync::atomic::AtomicUsize>,

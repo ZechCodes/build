@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 #[test]
 fn reset_plan_checkpoint_survives_failed_save_publication_and_retry() {
@@ -177,7 +178,7 @@ fn seed_reset_checkpoint_owner(app: &mut AppState, owner: &str) {
 }
 
 fn observe_reset_checkpoint(
-    app: &Arc<Mutex<AppState>>,
+    app: &Arc<AppMutex>,
     handler: &FrameHandler,
     sender: &SessionSender,
     owners: &[String],

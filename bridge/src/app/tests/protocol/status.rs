@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 #[test]
 fn agent_interrupt_stops_only_the_exact_running_turn() {
@@ -853,7 +854,7 @@ async fn the_board_reports_whether_an_agent_is_working_in_a_worktree() {
         .expect("discoverable")
         .id;
 
-    let entry_of = |state: &Arc<Mutex<AppState>>| {
+    let entry_of = |state: &Arc<AppMutex>| {
         let board = state.lock().unwrap().handle(req("board.list", json!({})));
         board["result"]["external_worktrees"]
             .as_array()
@@ -954,7 +955,7 @@ async fn a_bare_external_worktree_stays_off_the_board_no_matter_what_happens_in_
         .expect("discoverable")
         .id;
 
-    let has_branch_row = |state: &Arc<Mutex<AppState>>| {
+    let has_branch_row = |state: &Arc<AppMutex>| {
         let board = state.lock().unwrap().handle(req("board.list", json!({})));
         board["result"]["items"]
             .as_array()

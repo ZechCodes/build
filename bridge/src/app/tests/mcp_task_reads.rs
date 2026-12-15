@@ -1,6 +1,7 @@
 //! Independent MCP task reads must not queue behind mutation turns.
 use super::*;
 use crate::app::mcp::{handle_done_stream, ControlPlane, Turn as ControlTurn, MCP_CONTROL_METHOD};
+use crate::app::AppMutex;
 use crate::mcp::BridgeAction;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
@@ -27,7 +28,7 @@ mod sql_isolation;
 struct Fixture {
     _root: tempfile::TempDir,
     _repo: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     plane: Arc<ControlPlane>,
     project: String,
     owner: String,
@@ -50,7 +51,7 @@ impl Fixture {
         // Exercise the real initialized producers and control socket without
         // app.shared()'s background delivery services. Those services would
         // independently consume the no-drain sentinel and retire fake routers.
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let plane = ControlPlane::new(&state.lock().unwrap());
         Self {
             _root: root,
@@ -99,11 +100,7 @@ impl Fixture {
     }
 }
 
-async fn socket_reply(
-    state: Arc<Mutex<AppState>>,
-    plane: Arc<ControlPlane>,
-    frame: Value,
-) -> Value {
+async fn socket_reply(state: Arc<AppMutex>, plane: Arc<ControlPlane>, frame: Value) -> Value {
     let (client, daemon) = tokio::net::UnixStream::pair().unwrap();
     let server = tokio::spawn(handle_done_stream(state, daemon, plane));
     let mut client = tokio::io::BufReader::new(client);

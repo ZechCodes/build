@@ -1,4 +1,5 @@
 use super::sync_scopes::TaskSyncScope;
+use crate::app::AppMutex;
 use crate::store::{sync::SyncReadConnection, Store};
 use crate::tracker::{Actor, Assignee, Task};
 use serde_json::{json, Value};
@@ -1029,7 +1030,7 @@ async fn large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held() {
     drop(read);
 
     let samples = app.frame_clock.capture_phases();
-    let app = Arc::new(Mutex::new(app));
+    let app = Arc::new(AppMutex::new(app));
     let scheduled = Arc::new(Mutex::new(BTreeMap::new()));
     let scheduled_observer = Arc::clone(&scheduled);
     let handler =

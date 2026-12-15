@@ -1,12 +1,13 @@
 use super::*;
 use crate::app::workspaces::journal_creation::{WorkspaceCreationEvent, WorkspaceCreationObserver};
+use crate::app::AppMutex;
 use crate::timing::LoggedAppLock;
 use crate::workspace::Workspace;
 
 const STALE_PROJECT_IDENTITY: &str = "saved creation project identity is no longer available";
 
 pub(in crate::app) fn execute(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     mut record: MutationRecord,
 ) -> Result<(), String> {
     if matches!(record.state.as_str(), "succeeded" | "failed") {
@@ -80,10 +81,10 @@ pub(in crate::app) fn execute(
 }
 /// Keep deletion and reclaim fenced through publication and terminal recording.
 struct CreationActivity {
-    state: std::sync::Weak<Mutex<AppState>>,
+    state: std::sync::Weak<AppMutex>,
 }
 impl CreationActivity {
-    fn new(state: &Arc<Mutex<AppState>>, record: &MutationRecord) -> Result<Self, String> {
+    fn new(state: &Arc<AppMutex>, record: &MutationRecord) -> Result<Self, String> {
         let mut app = state.lock().unwrap();
         guard_archived_creation_record(&app, record)
             .map_err(crate::app::projects::archive_error_string)?;
@@ -101,7 +102,7 @@ impl Drop for CreationActivity {
     }
 }
 fn provision(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
 ) -> Result<Option<Value>, String> {
@@ -167,7 +168,7 @@ fn provision(
     creation_result(state, record, &id, result).map(Some)
 }
 fn complete_workspace(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
     evidence: &mut Value,
@@ -188,7 +189,7 @@ fn complete_workspace(
     Ok(())
 }
 fn creation_result(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     record: &MutationRecord,
     id: &str,
     result: Value,
@@ -215,7 +216,7 @@ fn creation_result(
     Ok(result)
 }
 pub(super) fn project_step(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     record: &MutationRecord,
 ) -> Result<Value, String> {
     let writer = state
@@ -325,7 +326,7 @@ pub(super) fn project_step(
     Ok(evidence)
 }
 fn observer(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
     evidence: Arc<Mutex<Value>>,
@@ -388,7 +389,7 @@ fn observer(
     })
 }
 fn run_workspace(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     reserved: &Workspace,
     observer: Option<WorkspaceCreationObserver>,
     no_prior_workspace_effects: bool,
@@ -403,7 +404,7 @@ fn run_workspace(
     };
     run_work(state, work)
 }
-fn run_work(state: &Arc<Mutex<AppState>>, work: crate::app::DeferredGit) -> Result<Value, String> {
+fn run_work(state: &Arc<AppMutex>, work: crate::app::DeferredGit) -> Result<Value, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work.run()));
     let mut app = LoggedAppLock::lock(state, "workspace.creation.settle");
     app.active_deferred_filesystem_jobs -= 1;
@@ -423,7 +424,7 @@ fn run_work(state: &Arc<Mutex<AppState>>, work: crate::app::DeferredGit) -> Resu
     result
 }
 fn finish_failure(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     prior: &MutationRecord,
     error: &str,
@@ -547,7 +548,7 @@ fn retain_failure(
     }
 }
 fn retain_nonterminal(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
     error: &str,
@@ -612,7 +613,7 @@ fn ambiguous_workspace(evidence: &Value, error: &str) -> bool {
             .as_str()
             .is_some_and(|root| std::fs::symlink_metadata(root).is_ok())
 }
-fn failure_resources(state: &Arc<Mutex<AppState>>, key: Option<&str>) -> (bool, Value) {
+fn failure_resources(state: &Arc<AppMutex>, key: Option<&str>) -> (bool, Value) {
     let app = state.lock().unwrap();
     let project = app
         .projects
@@ -637,7 +638,7 @@ fn failure_resources(state: &Arc<Mutex<AppState>>, key: Option<&str>) -> (bool, 
         None => (false, json!({"workspace":null})),
     }
 }
-fn validate_saved_project(state: &Arc<Mutex<AppState>>, evidence: &Value) -> Result<(), String> {
+fn validate_saved_project(state: &Arc<AppMutex>, evidence: &Value) -> Result<(), String> {
     let id = evidence["project_id"]
         .as_str()
         .ok_or(STALE_PROJECT_IDENTITY)?;
@@ -652,7 +653,7 @@ fn validate_saved_project(state: &Arc<Mutex<AppState>>, evidence: &Value) -> Res
     Ok(())
 }
 fn cleanup(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
 ) -> Result<Option<Value>, String> {
@@ -716,7 +717,7 @@ pub(super) fn set_step(evidence: &mut Value, step: &str, status: &str, detail: O
     });
 }
 pub(super) fn progress(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     id: &str,
     evidence: &Value,
     step: &str,
@@ -750,7 +751,7 @@ fn project_params(record: &MutationRecord) -> &Value {
         &record.params
     }
 }
-fn created_environment(state: &Arc<Mutex<AppState>>, record: &MutationRecord) -> Option<Value> {
+fn created_environment(state: &Arc<AppMutex>, record: &MutationRecord) -> Option<Value> {
     if record.method != "environment.create" {
         return None;
     }

@@ -1,14 +1,14 @@
 //! Correlate native input receipts with their durable reviewer operations.
 
-use crate::app::{off_the_workers, AppState};
+use crate::app::{off_the_workers, AppMutex};
 use crate::harness::{AgentSession, TurnReceiptSnapshot};
 use crate::thread::{MessageDeliveryStatus, SessionInstance};
 use crate::timing::LoggedAppLock;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 pub(in crate::app) fn spawn_receipt_pump(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     session: &Arc<dyn AgentSession>,
     instance: Option<SessionInstance>,
 ) {
@@ -43,7 +43,7 @@ pub(in crate::app) fn spawn_receipt_pump(
 
 #[cfg(test)]
 pub(in crate::app) fn record_receipts_for_test(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     instance: SessionInstance,
     snapshot: TurnReceiptSnapshot,
 ) -> bool {
@@ -59,7 +59,7 @@ pub(in crate::app) fn record_receipts_for_test(
 /// the blocking pool and back with each snapshot, because recording a receipt
 /// takes the app mutex.
 struct ReceiptPump {
-    state: Weak<Mutex<AppState>>,
+    state: Weak<AppMutex>,
     instance: SessionInstance,
     acknowledged: HashSet<(String, MessageDeliveryStatus)>,
 }

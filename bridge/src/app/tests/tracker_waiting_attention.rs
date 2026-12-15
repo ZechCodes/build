@@ -2,6 +2,7 @@
 use super::project_agent::project_agent;
 use super::tracker::{filed, seed_waiting_tasks, tracked};
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::{BridgeAction, DoneReport, DoneStatus};
 use crate::tracker::Actor;
 
@@ -1885,7 +1886,7 @@ fn review6_refresh_uses_no_writer_sql_under_lock() {
     let task = f.store.load_tracker_task(&f.dependent).unwrap().unwrap();
     let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
     let facts = f.store.release_facts_for_test(&notice);
-    let state = std::sync::Mutex::new(f.app);
+    let state = AppMutex::new(f.app);
     f.store
         .writer_for_test()
         .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(count));

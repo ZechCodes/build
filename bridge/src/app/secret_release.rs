@@ -5,9 +5,10 @@ use stage_backend::{SecretStageBackend, StageAdmission};
 mod transport;
 use super::runtime::sessions::SecretReleaseAuthority;
 use super::AppState;
+use crate::app::AppMutex;
 use crate::secrets::{Result, SecretError, SecretService, SecretValue};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 struct ReleaseBackend {
     authority: SecretReleaseAuthority,
@@ -36,7 +37,7 @@ impl transport::Backend for ReleaseBackend {
 }
 
 impl AppState {
-    pub fn spawn_secret_release_socket(state: Arc<Mutex<Self>>, control_path: String) {
+    pub fn spawn_secret_release_socket(state: Arc<AppMutex>, control_path: String) {
         tokio::spawn(async move {
             let (release, stage) = super::off_the_workers(move || {
                 let app = state.lock().unwrap();
@@ -227,7 +228,7 @@ async fn private_agent_stage_shipping_socket_refuses_unauthenticated_stage_and_s
 {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let root = tempfile::tempdir().unwrap();
-    let state = Arc::new(Mutex::new(AppState::new_unrooted(
+    let state = Arc::new(AppMutex::new(AppState::new_unrooted(
         root.path().join("worktrees"),
         "dev",
         true,

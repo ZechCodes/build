@@ -1,6 +1,7 @@
 //! Exercise the shared entry, real dispatcher and exact output lifetimes.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::execution::session::{
     DeliveryError, EncodedEvent, EventBinding, EventSink, HttpIdentity, ReplySink, StreamClass,
     VerifiedCaller,
@@ -538,7 +539,7 @@ async fn real_app_handler_respects_shared_update_exclusion_while_ping_survives()
         )
         .unwrap(),
     );
-    let state = Arc::new(Mutex::new(
+    let state = Arc::new(AppMutex::new(
         AppState::new_unrooted(root.path().join("worktrees"), "main", true, "unused.sock")
             .with_update_service(updates.clone()),
     ));

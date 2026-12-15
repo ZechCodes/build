@@ -18,16 +18,16 @@ pub(crate) enum ScopeKey {
 impl ScopeKey {
     // Plans, implementations and tracker tasks are independent namespaces
     // at the same level. The tag breaks ties between equal stable IDs.
-    fn order(&self) -> (u8, &str, u8) {
+    fn order(&self) -> (ScopeLevel, &str, u8) {
         match self {
-            Self::Device => (0, "", 0),
-            Self::Project(id) => (1, id, 0),
-            Self::Workspace(id) => (2, id, 0),
-            Self::Plan(id) => (3, id, 0),
-            Self::Run(id) => (3, id, 1),
-            Self::Task(id) => (3, id, 2),
-            Self::Conversation(id) => (4, id, 0),
-            Self::Agent(id) => (5, id, 0),
+            Self::Device => (ScopeLevel::Device, "", 0),
+            Self::Project(id) => (ScopeLevel::Project, id, 0),
+            Self::Workspace(id) => (ScopeLevel::Workspace, id, 0),
+            Self::Plan(id) => (ScopeLevel::Record, id, 0),
+            Self::Run(id) => (ScopeLevel::Record, id, 1),
+            Self::Task(id) => (ScopeLevel::Record, id, 2),
+            Self::Conversation(id) => (ScopeLevel::Conversation, id, 0),
+            Self::Agent(id) => (ScopeLevel::Agent, id, 0),
         }
     }
 }
@@ -50,7 +50,7 @@ pub(crate) enum ScopeMode {
     Exclusive,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ScopeLevel {
     Device,
     Project,

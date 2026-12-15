@@ -4,13 +4,13 @@ mod notice;
 mod policy;
 
 use super::StoredAnswer;
-use crate::app::{off_the_workers, AppState, DeliveryRunner};
+use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts, CustodyPass, PAGE};
 use crate::store::Store;
 use crate::timing::LoggedAppLock;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 use std::time::Duration;
 
@@ -29,7 +29,7 @@ impl Drop for TaskCustodyService {
 
 impl AppState {
     pub async fn spawn_task_custody_service(
-        state: Arc<Mutex<Self>>,
+        state: Arc<AppMutex>,
         startup_resume: tokio::sync::oneshot::Receiver<()>,
     ) -> Option<TaskCustodyService> {
         let weak = Arc::downgrade(&state);
@@ -83,7 +83,7 @@ impl AppState {
     }
 }
 
-fn sweep(state: &Arc<Mutex<AppState>>, store: &Store, now: i64, stop: &AtomicBool) {
+fn sweep(state: &Arc<AppMutex>, store: &Store, now: i64, stop: &AtomicBool) {
     let (projects, clock) = {
         let app = state.lock().unwrap();
         let projects = app

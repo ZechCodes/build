@@ -1,10 +1,10 @@
 use build_bridge::api::writes::ACK_CONFIRM_METHODS;
-use build_bridge::app::AppState;
+use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::SessionSender;
 use build_bridge::harness::HarnessContext;
 use build_bridge::transport::Frame;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[tokio::test]
 async fn greeting_reports_the_current_ack_confirm_method_allowlist() {
@@ -21,7 +21,7 @@ async fn greeting_reports_the_current_ack_confirm_method_allowlist() {
         true,
         context,
     );
-    let handler = AppState::handler(Arc::new(Mutex::new(app)));
+    let handler = AppState::handler(Arc::new(AppMutex::new(app)));
     let (sender, mut wire, key) = SessionSender::observable("allowlist-greeting");
     let reply = handler.call(
         sender.clone(),

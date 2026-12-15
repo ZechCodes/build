@@ -2,6 +2,7 @@
 //! agent's threshold, and delivering that turn once the compaction is over.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::compaction::AppliedCompactionPolicy;
 use crate::harness::{SessionStatusSnapshot, TurnContext};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -207,7 +208,7 @@ impl AgentSession for ExtensionSession {
 /// on `/compact` — through a live session waiting at its prompt.
 pub(super) struct CompactingAgent {
     _dir: tempfile::TempDir,
-    pub(super) state: Arc<Mutex<AppState>>,
+    pub(super) state: Arc<AppMutex>,
     pub(super) root: PathBuf,
     pub(super) agent_id: String,
     pub(super) log: SessionLog,
@@ -561,7 +562,9 @@ fn a_harness_that_cannot_compact_is_never_asked_to() {
 /// later snapshot still carries never asks for a second one.
 #[tokio::test]
 async fn one_compaction_per_reading_and_the_turn_follows_it() {
-    let agent = CompactingAgent::new();
+    // The synchronous drain must own the first turn. Only the status pump
+    // started below should retry it when compaction finishes.
+    let agent = CompactingAgent::without_background_services();
     let key = TabKey::agent(&AppState::canonical_root(&agent.root), &agent.agent_id);
     let (session, instance) = {
         let app = agent.state.lock().unwrap();

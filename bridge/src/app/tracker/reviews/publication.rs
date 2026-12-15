@@ -2,7 +2,7 @@ use super::super::StoredAnswer;
 use super::observation::ReviewInvalidation;
 use crate::api::v1::reviews::{errors, ReviewPushParams, ReviewUpdateParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::ReviewBranchBinding;
 use crate::reviews::publication::explicit::{
     self, BaseRequest, BaseSelection, PushRequest, PushSource,
@@ -13,7 +13,7 @@ use crate::tracker::Actor;
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Mutex, Weak};
+use std::sync::Weak;
 
 enum PublicationRequest {
     Push(PushRequest),
@@ -27,7 +27,7 @@ struct PublicationJob {
     expected_version: u64,
     workspace: Workspace,
     bindings: Vec<ReviewBranchBinding>,
-    shared: Option<Weak<Mutex<AppState>>>,
+    shared: Option<Weak<AppMutex>>,
     registry_root: PathBuf,
     request: PublicationRequest,
     observation: ReviewInvalidation,
@@ -61,6 +61,9 @@ impl DeferredGitWork for PublicationJob {
 
 impl PublicationJob {
     fn run_publication(&self) -> Result<Value, String> {
+        if self.shared.is_some() {
+            crate::app::scopes::assert_no_reserved_wait("explicit review publication fences");
+        }
         let check = || self.check_workspace();
         match &self.request {
             PublicationRequest::Push(request) => {

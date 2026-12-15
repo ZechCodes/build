@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::API_VERSION;
+use crate::app::AppMutex;
 
 // ==== Push invalidation ====================================================
 
@@ -36,7 +37,7 @@ pub(in crate::app::tests) fn greeted_push_session(
     repo: &std::path::Path,
     dir: &std::path::Path,
 ) -> (
-    Arc<Mutex<AppState>>,
+    Arc<AppMutex>,
     FrameHandler,
     SessionSender,
     PushReceiver,
@@ -128,7 +129,7 @@ fn board() -> String {
 /// Install a readable legacy Task without exercising its retired mutation
 /// surface, then publish the same invalidations a completed mutation tail
 /// would publish. These tests cover the push fanout, not Task creation.
-fn publish_legacy_task(state: &Arc<Mutex<AppState>>, goal: &str) -> String {
+fn publish_legacy_task(state: &Arc<AppMutex>, goal: &str) -> String {
     let mut state = state.lock().unwrap();
     let task_id = file_legacy_task(&mut state, goal);
     state.note_board_changed();
@@ -1295,7 +1296,7 @@ async fn a_git_item_past_the_diff_cap_names_the_size_and_carries_no_diff() {
 /// test is about. The worktree's own notes are paced by the settle window,
 /// so a git surface may take a second to arrive.
 async fn pushed_git_item(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     rx: &mut PushReceiver,
     key: &str,
     entity_id: &str,

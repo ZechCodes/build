@@ -3,6 +3,7 @@
 //! nothing twice.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::BridgeAction;
 use crate::tracker::{TaskEventKind, TimelineEntry};
 
@@ -265,7 +266,7 @@ async fn a_stale_worker_session_cannot_assign() {
     let WorkerProject {
         _home, _tmp, state, ..
     } = project;
-    let shared = Arc::new(Mutex::new(state));
+    let shared = Arc::new(AppMutex::new(state));
     let clock = Arc::clone(&shared.lock().unwrap().frame_clock);
     let plane = ControlPlane::new(&shared.lock().unwrap());
     let timer = clock.frame(crate::app::mcp::MCP_CONTROL_METHOD);

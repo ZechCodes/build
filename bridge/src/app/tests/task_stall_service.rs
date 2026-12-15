@@ -3,6 +3,7 @@ use super::runtime::frame_locks::{gated_tab, GatedHarness};
 use super::tracker::{filed, tracked};
 use super::workspace_reclaim::{call, daily, now_ms};
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::{AgentStatus, SessionStatusSnapshot};
 use crate::mcp::BridgeAction;
 use crate::tracker::Assignee;
@@ -116,7 +117,7 @@ fn assert_initial_report(reports: &[String]) {
 }
 
 fn assert_running_report_excluded(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     coordinator: &str,
     status: &watch::Sender<SessionStatusSnapshot>,
 ) {
@@ -182,7 +183,7 @@ fn seed_task(app: &mut AppState, project: &str, title: &str, parent: Option<&str
     id
 }
 
-fn seen_reports(state: &Arc<Mutex<AppState>>, owner: &str, coordinator: &str) -> Vec<String> {
+fn seen_reports(state: &Arc<AppMutex>, owner: &str, coordinator: &str) -> Vec<String> {
     let app = state.lock().unwrap();
     app.runs[owner]
         .agents
@@ -211,6 +212,6 @@ fn seen_reports(state: &Arc<Mutex<AppState>>, owner: &str, coordinator: &str) ->
         .collect()
 }
 
-fn detail(state: &Arc<Mutex<AppState>>, id: &str) -> Value {
+fn detail(state: &Arc<AppMutex>, id: &str) -> Value {
     call(state, "tasks.get", json!({"task_id":id}))["result"].clone()
 }

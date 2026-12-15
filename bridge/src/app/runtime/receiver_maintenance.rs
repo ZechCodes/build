@@ -1,11 +1,11 @@
 //! Receiver cleanup registration copies handles only; disk work stays in the
 //! dedicated niced service, outside RPC and the app mutex.
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::reviews::maintenance::{self, MaintenanceHandle, Registration};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 impl AppState {
-    pub fn spawn_receiver_maintenance(state: &Arc<Mutex<Self>>) -> Option<MaintenanceHandle> {
+    pub fn spawn_receiver_maintenance(state: &Arc<AppMutex>) -> Option<MaintenanceHandle> {
         let weak = Arc::downgrade(state);
         let alive = weak.clone();
         let capture = Arc::new(move || {

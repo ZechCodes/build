@@ -1,21 +1,17 @@
 //! Periodic maintenance loads task and review observations outside AppState.
 use super::*;
+use crate::app::AppMutex;
 use std::sync::mpsc;
 use std::time::Duration;
 
-fn fixture() -> (
-    tempfile::TempDir,
-    tempfile::TempDir,
-    Arc<Mutex<AppState>>,
-    String,
-) {
+fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Arc<AppMutex>, String) {
     let home = tempfile::tempdir().unwrap();
     let (repository, mut app, project) = tracked(home.path());
     let workspace = workspace(&mut app, &project, "maintenance observations");
     wire_actions::open(&mut app, &workspace);
     app.frame_clock = FrameClock::reporting_to(Arc::new(|_| {}));
     app.initialize_snapshot_projection();
-    (home, repository, Arc::new(Mutex::new(app)), workspace)
+    (home, repository, Arc::new(AppMutex::new(app)), workspace)
 }
 
 fn refresh(app: &mut AppState, workspace: &str, all: bool) {
@@ -170,7 +166,7 @@ async fn periodic_board_maintenance_allows_delivery_while_writer_is_held() {
     let store = app.store.clone().unwrap();
     let (before_review, task_load_finished) = OffLockGate::new();
     app.off_lock_review_observation_gate = Some(before_review);
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
 
     let (locked, writer_locked) = mpsc::channel();
@@ -204,7 +200,7 @@ async fn periodic_board_maintenance_allows_delivery_while_writer_is_held() {
     .await;
 }
 
-fn summary(shared: &Arc<Mutex<AppState>>, workspace: &str) -> Value {
+fn summary(shared: &Arc<AppMutex>, workspace: &str) -> Value {
     shared
         .lock()
         .unwrap()
@@ -282,7 +278,7 @@ fn delayed_maintenance_batch_does_not_restore_a_deleted_workspace_review() {
         .is_none());
 }
 
-fn refresh_reviews(shared: &Arc<Mutex<AppState>>) {
+fn refresh_reviews(shared: &Arc<AppMutex>) {
     let refresh = shared.lock().unwrap().refresh_snapshot_observations();
     let reviews = refresh.load();
     let mut app = shared.lock().unwrap();
@@ -724,7 +720,7 @@ fn maintenance_reports_repaired_scratch_as_finishable() {
 
 // A current-thread runtime queues real off-lock jobs without draining them
 // inline inside the installation being measured.
-fn install_and_measure(shared: &Arc<Mutex<AppState>>) -> (u64, u64) {
+fn install_and_measure(shared: &Arc<AppMutex>) -> (u64, u64) {
     let clock = shared.lock().unwrap().frame_clock.clone();
     let inputs = shared.lock().unwrap().capture_maintenance_inputs();
     let results = inputs.load();

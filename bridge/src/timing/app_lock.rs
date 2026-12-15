@@ -1,10 +1,10 @@
-use std::sync::{Mutex, MutexGuard};
+use super::scoped_mutex::{ReservedGuard, ScopedMutex};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Weak,
+    Arc, Mutex, Weak,
 };
 
 /// A single AppState acquisition held past the read latency budget.
@@ -12,20 +12,20 @@ pub(super) const LONG_APP_HOLD: Duration = Duration::from_millis(100);
 
 /// A raw AppState guard that only logs long holds. The static label identifies
 /// this particular acquisition without putting it in the per-frame stats.
-pub(crate) struct LoggedAppLock<'a, T, S: Fn(&str)> {
-    guard: Option<MutexGuard<'a, T>>,
+pub struct LoggedAppLock<'a, T, S: Fn(&str)> {
+    guard: Option<ReservedGuard<'a, T>>,
     callsite: &'static str,
     acquired_at: Instant,
     sink: S,
 }
 
 impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
-    pub(crate) fn lock(state: &'a Mutex<T>, callsite: &'static str) -> Self {
+    pub(crate) fn lock(state: &'a ScopedMutex<T>, callsite: &'static str) -> Self {
         Self::with_sink(state, callsite, say_raw_hold)
     }
 }
 
-fn say_raw_hold(line: &str) {
+pub(super) fn say_raw_hold(line: &str) {
     #[cfg(test)]
     if let Some(lines) = TEST_RAW_HOLD_LOG.with(|slot| slot.borrow().upgrade()) {
         lines.lock().unwrap().push(line.to_owned());
@@ -35,8 +35,14 @@ fn say_raw_hold(line: &str) {
 }
 
 impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
-    pub(super) fn with_sink(state: &'a Mutex<T>, callsite: &'static str, sink: S) -> Self {
-        let guard = state.lock().unwrap();
+    pub(super) fn with_sink(state: &'a ScopedMutex<T>, callsite: &'static str, sink: S) -> Self {
+        let guard = state
+            .lock_reserved(state.scopes().legacy(callsite))
+            .unwrap();
+        Self::acquired(guard, callsite, sink)
+    }
+
+    pub(super) fn acquired(guard: ReservedGuard<'a, T>, callsite: &'static str, sink: S) -> Self {
         Self {
             guard: Some(guard),
             callsite,

@@ -409,7 +409,7 @@ fn slow_maintenance_detail_preparation_leaves_the_app_lock_available() {
         false,
     );
     let results = app.capture_maintenance_inputs().load();
-    let state = std::sync::Arc::new(std::sync::Mutex::new(app));
+    let state = std::sync::Arc::new(crate::app::AppMutex::new(app));
     let (gate, handle) = crate::app::OffLockGate::new();
     let worker_state = state.clone();
     let worker = std::thread::spawn(move || {

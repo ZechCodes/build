@@ -1,5 +1,5 @@
 use crate::app::{
-    spawn_tab_pumps, AgentSpawnRequest, AppState, McpTokenLease, SpawnAvailability,
+    spawn_tab_pumps, AgentSpawnRequest, AppMutex, AppState, McpTokenLease, SpawnAvailability,
     SpawnClaimToken, Tab, TabKey, TabRole, NO_TERMINAL_LEFT, SPAWN_NEVER_OPENED,
 };
 use crate::delivery::{AgentSpawnPlan, ReadyToSpawn, StartFailure};
@@ -16,7 +16,7 @@ use crate::thread::{SessionInstance, SessionStart};
 use crate::timing::{FrameTimer, LockedFor, SpawnWaitLog};
 #[cfg(test)]
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Whether [`ensure_agent_tab`] found the tab or created it — the ONE input to
@@ -83,7 +83,7 @@ impl SpawnHolding {
     /// told here or they are told never.
     pub(in crate::app) fn abandon<E>(
         self,
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         error: E,
         timer: &FrameTimer,
     ) -> E {
@@ -119,7 +119,7 @@ pub(in crate::app) struct OpenedSession {
 /// aborts the process. Every background job that took something out of the
 /// registry before it left gives it back through one of these.
 #[derive(Clone)]
-pub(in crate::app) struct SettlingHandle(Option<std::sync::Weak<Mutex<AppState>>>);
+pub(in crate::app) struct SettlingHandle(Option<std::sync::Weak<AppMutex>>);
 
 impl SettlingHandle {
     /// Run `settle` under the app mutex, or not at all if the daemon is gone.
@@ -201,7 +201,7 @@ pub(in crate::app) const AGENT_SPAWN_WAIT: Duration = Duration::from_secs(30);
 /// bound plan/run: `owner` resolves the project whose orchestrator builds the
 /// spec (the MCP socket lives inside that closure and is unreachable from here).
 pub(in crate::app) fn ensure_agent_tab(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     root: &std::path::Path,
     request: AgentSpawnRequest<'_>,
     timer: &FrameTimer,
@@ -234,7 +234,7 @@ pub(in crate::app) fn ensure_agent_tab(
 /// winner's claim being released, so a caller that lost the race costs the
 /// daemon nothing while it waits.
 pub(in crate::app) fn claim_agent_spawn(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
     timer: &FrameTimer,
@@ -512,7 +512,7 @@ pub(in crate::app) fn agent_open_request(
 /// and nothing is written to disk, so the pruned directory is not resurrected
 /// by the scaffold a spawn would otherwise lay down.
 pub(in crate::app) fn open_agent_session(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     reserved: ReservedSpawn,
     key: &TabKey,
     conversation_id: &str,
@@ -630,7 +630,7 @@ fn agent_recovery_context(
 /// the gate that closed has to reach it, and no earlier check is atomic with
 /// it.
 pub(in crate::app) fn publish_agent_tab(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: &TabKey,
     opened: OpenedSession,
     conversation_id: &str,
@@ -882,7 +882,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let app = AppState::new_unrooted(home.path(), "main", true, "unused");
         let clock = Arc::clone(&app.frame_clock);
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(crate::app::AppMutex::new(app));
         let agent = crate::router::new_router_agent_id();
         let key = TabKey::agent(home.path(), &agent);
         let request = AgentSpawnRequest {

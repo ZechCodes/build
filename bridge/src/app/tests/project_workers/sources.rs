@@ -307,11 +307,15 @@ async fn a_running_worker_holds_the_sources_until_it_stops() {
     )
     .expect("the worker starts");
     let moved = init_repo_named(&root, "docs-moved");
+    let handler = AppState::handler(Arc::clone(&shared));
     let move_docs = || {
-        shared.lock().unwrap().handle(req(
-            "project.update_source",
-            json!({ "project_id": project_id, "source_id": "source-2", "path": moved }),
-        ))
+        handler.call(
+            SessionSender::detached("s"),
+            req(
+                "project.update_source",
+                json!({ "project_id": project_id, "source_id": "source-2", "path": moved }),
+            ),
+        )
     };
     refused_with(&move_docs(), "conflict");
 

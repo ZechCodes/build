@@ -2,6 +2,7 @@
 use super::*;
 use crate::app::read_view::ReadView;
 use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;
+use crate::app::AppMutex;
 use crate::harness::{SessionStatusSnapshot, TurnContext};
 use std::collections::BTreeMap;
 
@@ -104,7 +105,7 @@ fn a_native_resume_keeps_the_clock_until_the_resumed_work_finishes() {
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     pump: StatusPublicationProbe,
     session: Arc<dyn AgentSession>,
     key: TabKey,
@@ -154,7 +155,7 @@ impl Fixture {
             // Metadata reads exercise only this observer, without independent
             // delivery or maintenance producers racing its retained roots.
             app.initialize_read_context();
-            Arc::new(Mutex::new(app))
+            Arc::new(AppMutex::new(app))
         };
         let pump = StatusPublicationProbe::new(&state, key.clone(), &session, instance);
         Self {

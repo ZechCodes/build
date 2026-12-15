@@ -421,7 +421,10 @@ callers' failure behavior. The raw mutex is private to the wrapper.
   null params uses carried job ownership or falls back to Device. Where a
   narrowed operation crosses workers, move the Send `Reservation` to the
   destination worker and enter its non-Send `ActiveReservation` in the
-  synchronous section. Offload blocking waits
+  synchronous section. `Reservation::from(timed_guard)` unlocks the app
+  without releasing the keys. Use `ActiveReservation::enter` for a synchronous
+  save and `leave` to pass the token to `timer.lock_reserved` for publication.
+  Only the first hold charges the admission wait. Offload blocking waits
   from async workers. A state guard or thread-local activation cannot cross an
   await. Keep the shared deferred slot's set/take within one guarded section.
 - When the shared shell/agent spawn predicate must wait, release the reservation
@@ -551,9 +554,14 @@ use a stand-in reserving the same keys until real paths are available, then
 replace it and rerun after rebase. Tests cover sibling progress, cross-layer
 failed saves, late settles, alias/reset/delete races and queued-writer wakeup.
 
-Merge and deploy the foundation, #8, then #9 and #10 in either order, with one
-comparable 17-minute dev window each and rebases between merges. The all-legacy
-foundation is the control at equal guard lifetimes. Report to #5 the
+Merge and deploy in order, starting with the foundation, then #8, #9, #10
+and #11. Give each a comparable 17-minute dev window and rebase between
+merges. A path that crosses two layers stays device-exclusive until both
+layers are on dev. The later layer narrows it in its rebase onto the earlier
+one. In particular, #9 needs #8’s delivery contract for task writes that post
+to threads. Reclaim and deletion in #10 need #9’s versioned task writes.
+
+The all-legacy foundation is the control at equal guard lifetimes. Report to #5 the
 `app_lock_hold` totals by label, slow frames, `lock_wait` p95 and max, scope
 wait by family, active agent scopes and load average. Report bounded job/tool
 families for `app.off_lock_job.apply` and `mcp.control` to attribute cost.

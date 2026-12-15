@@ -62,6 +62,7 @@ pub(crate) struct Reservation {
     set: Arc<ScopeSet>,
     family: &'static str,
     waited: Duration,
+    charged: bool,
 }
 
 impl ScopeTable {
@@ -101,7 +102,7 @@ impl ScopeTable {
         assert_valid(&set);
         let started = Instant::now();
         let set = Arc::new(set);
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.try_lock().ok()?;
         let granted = state.can_grant(&set, None, Instant::now());
         if granted {
             state.grant(&set);
@@ -133,7 +134,10 @@ impl ScopeTable {
             deadline,
         });
         #[cfg(test)]
-        self.inner.queued.notify_all();
+        {
+            self.inner.queued.notify_all();
+            crate::timing::witness_scope_wait();
+        }
         loop {
             let now = Instant::now();
             let eligible = !expired(deadline, now) && state.can_grant(set, Some(ticket), now);
@@ -182,6 +186,7 @@ impl ScopeTable {
             set,
             family,
             waited,
+            charged: false,
         }
     }
 }
@@ -302,6 +307,11 @@ impl Reservation {
 
     pub(crate) fn shared_set(&self) -> &Arc<ScopeSet> {
         &self.set
+    }
+
+    /// One admission can cover several separate app holds.
+    pub(crate) fn take_frame_wait(&mut self) -> Option<Duration> {
+        (!std::mem::replace(&mut self.charged, true)).then_some(self.waited)
     }
 
     pub(crate) fn waited(&self) -> Duration {

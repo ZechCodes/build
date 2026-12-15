@@ -1,8 +1,9 @@
 use super::*;
+use crate::app::AppMutex;
 
 /// Run one frame against shared state without blocking the calling test.
 pub(in crate::app::tests) fn frame_on_a_thread(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     session_id: &'static str,
     method: &'static str,
     params: Value,

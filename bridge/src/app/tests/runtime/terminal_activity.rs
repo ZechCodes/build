@@ -1,6 +1,7 @@
 //! Terminal creation records presence and attention without waiting for SQLite
 //! while holding application state.
 use super::*;
+use crate::app::AppMutex;
 
 mod equivalence;
 
@@ -11,7 +12,7 @@ async fn terminal_activity_waits_for_store_without_holding_app_state() {
     app.term_shell = "/bin/sh".into();
     app.initialize_snapshot_projection();
     let workspace = app.workspaces.list(Some(&project))[0].id.clone();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
     let handler = AppState::handler(Arc::clone(&state));
     let (store, before_session) = {
@@ -107,7 +108,7 @@ fn assert_terminal_attention_does_not_wait(run_scope: bool) {
     app.initialize_snapshot_projection();
     let samples = app.frame_clock.capture_phases();
     let store = app.store.clone().unwrap();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
     let handler = AppState::handler(Arc::clone(&state));
     let mut subscription = BoardSubscriber::new(&state);
@@ -249,7 +250,7 @@ async fn terminal_attention_first_external_interaction_publishes_and_persists() 
     app.initialize_snapshot_projection();
     assert!(app.board.attention().attention(&owner).is_none());
     let store = app.store.clone().unwrap();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
     let handler = AppState::handler(Arc::clone(&state));
     let created = call(
@@ -306,7 +307,7 @@ struct BoardSubscriber {
 }
 
 impl BoardSubscriber {
-    fn new(state: &Arc<Mutex<AppState>>) -> Self {
+    fn new(state: &Arc<AppMutex>) -> Self {
         let bus = {
             let mut app = state.lock().unwrap();
             assert!(app

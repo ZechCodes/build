@@ -1,13 +1,14 @@
 //! Actual activity admission, persistence and immutable publication.
 use super::*;
 use crate::app::runtime::pumps::activity_probe::ActivityProbe;
+use crate::app::AppMutex;
 use crate::harness::{ActivityReport, AgentActivity};
 
 const OWNER: &str = "run-activity-publication";
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     session: Arc<dyn AgentSession>,
     key: TabKey,
     agent: String,
@@ -36,7 +37,7 @@ impl Fixture {
         let instance = tab.session_instance.clone().unwrap();
         let clock = crate::timing::FrameClock::reporting_to(Arc::new(|_| {}));
         app.frame_clock = Arc::clone(&clock);
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let pump = ActivityProbe::new(&state, key.clone(), &session, instance);
         Self {
             _directory: directory,

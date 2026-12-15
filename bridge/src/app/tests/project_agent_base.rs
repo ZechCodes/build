@@ -6,10 +6,11 @@
 
 use super::project_agent::{added_project, context, project_agent, rooted, workspace};
 use super::*;
+use crate::app::AppMutex;
 
 /// Put the project's agents on a harness that prints where it was started and
 /// stays up, and keep every [`SpawnOptions`] a spawn was built from.
-pub(super) fn record_spawns(state: &Arc<Mutex<AppState>>) -> Arc<Mutex<Vec<SpawnOptions>>> {
+pub(super) fn record_spawns(state: &Arc<AppMutex>) -> Arc<Mutex<Vec<SpawnOptions>>> {
     record_spawns_of(state, ready_project_harness)
 }
 
@@ -22,7 +23,7 @@ pub(super) fn ready_project_harness() -> HarnessSpec {
 
 /// The same, on the harness `spec` makes.
 fn record_spawns_of(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     spec: impl Fn() -> HarnessSpec + Send + Sync + 'static,
 ) -> Arc<Mutex<Vec<SpawnOptions>>> {
     let spawns: Arc<Mutex<Vec<SpawnOptions>>> = Arc::new(Mutex::new(Vec::new()));

@@ -1,5 +1,6 @@
 //! The remaining native reads complete through real intake while AppState is held.
 use super::*;
+use crate::app::AppMutex;
 use crate::carrier::testing::{client_request, session_init, ChannelWire};
 use crate::carrier::{FrameIntake, OutboundEnvelope};
 use std::sync::mpsc;
@@ -13,7 +14,7 @@ mod update_admission;
 const SESSION: &str = "remaining-native-reads";
 
 pub(in crate::app::tests) struct NativeReads {
-    pub state: Arc<Mutex<AppState>>,
+    pub state: Arc<AppMutex>,
     pub project: String,
     pub task: String,
     pub capture: String,
@@ -85,7 +86,7 @@ impl NativeReads {
                 app = app.with_update_service(updates);
                 app.migrate_task_read_fields().unwrap();
                 app.initialize_snapshot_projection();
-                Arc::new(Mutex::new(app))
+                Arc::new(AppMutex::new(app))
             }
             None => app.shared(),
         };

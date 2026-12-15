@@ -4,10 +4,11 @@
 use super::super::project_agent_base::record_spawns;
 use super::super::workspace_reclaim::{call, finish, impatient, linked_workspace, now_ms};
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::BridgeAction;
 
 /// Start `agent` of `owner` on the recorded harness, in the project's folder.
-fn start(state: &Arc<Mutex<AppState>>, owner: &str, agent: &str) -> PathBuf {
+fn start(state: &Arc<AppMutex>, owner: &str, agent: &str) -> PathBuf {
     let scratch = AppState::canonical_root(&state.lock().unwrap().runs[owner].worktree.path);
     let _spawns = record_spawns(state);
     ensure_agent_tab(
@@ -22,7 +23,7 @@ fn start(state: &Arc<Mutex<AppState>>, owner: &str, agent: &str) -> PathBuf {
     scratch
 }
 
-fn session_live(state: &Arc<Mutex<AppState>>, scratch: &Path, agent: &str) -> bool {
+fn session_live(state: &Arc<AppMutex>, scratch: &Path, agent: &str) -> bool {
     state
         .lock()
         .unwrap()

@@ -1,11 +1,11 @@
 //! Obligations skipped by archived boot, resumed independently after restore.
 use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
-use crate::app::{off_the_workers, AppState, OffLockJob, TabKey};
+use crate::app::{off_the_workers, AppMutex, AppState, OffLockJob, TabKey};
 use crate::orchestrator::ActiveRun;
 use crate::store::PersistedRun;
 use crate::timing::LoggedAppLock;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -26,6 +26,7 @@ struct RestoreRun {
     gate: Option<crate::app::OffLockGate>,
 }
 impl OffLockJob for RestoreRun {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.restore_run";
     type Claim = String;
     type Decided = (PersistedRun, RunRecoveryEvidence);
     fn claim(&mut self) -> String {
@@ -240,7 +241,7 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn spawn_restored_recovery_service(state: &Arc<Mutex<Self>>) {
+    pub(in crate::app) fn spawn_restored_recovery_service(state: &Arc<AppMutex>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };

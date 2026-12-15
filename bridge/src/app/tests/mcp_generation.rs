@@ -6,6 +6,7 @@ use crate::app::mcp::{
     authenticated_mcp_owner, handle_coding_mcp_frame, AddressedSession, ControlPlane, Turn,
     MCP_CONTROL_METHOD,
 };
+use crate::app::AppMutex;
 use crate::mcp::BridgeAction;
 
 fn admitted_frame(
@@ -47,8 +48,8 @@ async fn finish_admitted_frame(
     app: AppState,
     frame: &Value,
     endpoint: &AddressedSession,
-) -> (Arc<Mutex<AppState>>, Option<Value>) {
-    let state = Arc::new(Mutex::new(app));
+) -> (Arc<AppMutex>, Option<Value>) {
+    let state = Arc::new(AppMutex::new(app));
     let clock = Arc::clone(&state.lock().unwrap().frame_clock);
     let plane = ControlPlane::new(&state.lock().unwrap());
     let timer = clock.frame(MCP_CONTROL_METHOD);

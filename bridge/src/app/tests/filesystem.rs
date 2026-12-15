@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::fs::{FS_MEDIA_READ_MAX_BYTES, MOVED_SOURCE};
+use crate::app::AppMutex;
 use base64::Engine as _;
 
 fn paged_tree_fixture() -> (tempfile::TempDir, PathBuf, AppState, String) {
@@ -939,7 +940,7 @@ async fn fs_upload_review_closed_sessions_clean_up_without_touching_reopened_upl
     let other = SessionSender::detached("other");
     let old_id = begin_upload(&mut app, &ended, "old.bin", 0, false);
     let other_id = begin_upload(&mut app, &other, "other.bin", 0, false);
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let handler = AppState::handler(state.clone());
     let close = Frame {
         session_id: "uploader".into(),

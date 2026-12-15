@@ -2,6 +2,7 @@
 //! its workspace stays and neither agent is watched.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::tracker::{Assignee, Task};
 
 struct Fixture {
@@ -223,7 +224,7 @@ fn removed_live_agent_invalidates_tasks_even_if_saving_roster_fails() {
     removing_an_agent(true);
 }
 
-fn assert_routed_availability(state: &Arc<Mutex<AppState>>, fixture: &Fixture, available: bool) {
+fn assert_routed_availability(state: &Arc<AppMutex>, fixture: &Fixture, available: bool) {
     let (reads, pool) = {
         let app = state.lock().unwrap();
         (app.read_service(), app.tracker_store().unwrap().read_pool())

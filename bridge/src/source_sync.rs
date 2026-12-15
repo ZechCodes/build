@@ -428,6 +428,7 @@ impl SyncLock {
     /// Acquire a set in common-Git-dir order, with aliases deduplicated.
     /// The whole acquisition has one bounded deadline; partial holds drop on failure.
     pub(crate) fn acquire_many(paths: &[PathBuf], within: Duration) -> Result<Vec<Self>, String> {
+        crate::app::scopes::assert_git_order();
         let mut identities: Vec<_> = paths.iter().map(|path| sync_lock_identity(path)).collect();
         identities.sort();
         identities.dedup();
@@ -449,6 +450,7 @@ impl SyncLock {
     /// waiting at most `within`. The flag reports contention only; the prior
     /// holder might have mutated Git without fetching.
     pub fn acquire(path: &Path, within: Duration) -> Option<(Self, bool)> {
+        crate::app::scopes::assert_git_order();
         let path = sync_lock_identity(path);
         let (held, released) = held_checkouts();
         let expiry = std::time::Instant::now() + within;

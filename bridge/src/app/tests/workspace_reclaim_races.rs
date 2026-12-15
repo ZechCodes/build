@@ -13,18 +13,19 @@ use super::workspace_reclaim::{
 };
 use super::*;
 use crate::app::workspaces::PrunePhase;
+use crate::app::AppMutex;
 use crate::app::{DeferredNext, PendingAgentTurn, TurnText};
 use crate::carrier::SessionSender;
 use crate::git_fixture::git_in;
 use crate::reclaim::{GitProbe, ReclaimPolicy};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod reviews;
 
 /// An agent on the workspace's own conversation, as `(owner, agent_id)`, with
 /// nothing queued for it.
-fn agent_in(state: &Arc<Mutex<AppState>>, ws: &str) -> (String, String) {
+fn agent_in(state: &Arc<AppMutex>, ws: &str) -> (String, String) {
     let conversation = call(
         state,
         "workspace.ensure_conversation",
@@ -65,7 +66,7 @@ fn turn_at(root: &Path, (owner, agent_id): &(String, String)) -> PendingAgentTur
 }
 
 /// The turns a drain would hand out now, settled again at once.
-fn deliverable(state: &Arc<Mutex<AppState>>) -> Vec<String> {
+fn deliverable(state: &Arc<AppMutex>) -> Vec<String> {
     let mut app = state.lock().unwrap();
     let mut taken = app.take_pending_turns();
     let mut agents = Vec::new();
@@ -99,7 +100,7 @@ fn at(phase: PrunePhase, race: impl Fn()) -> impl Fn(PrunePhase) {
 #[allow(clippy::type_complexity)]
 fn ready_to_prune() -> (
     tempfile::TempDir,
-    Arc<Mutex<AppState>>,
+    Arc<AppMutex>,
     String,
     String,
     String,
@@ -492,7 +493,7 @@ fn probe_hanging_once(hang: &Path, pid: &Path) -> GitProbe {
 }
 
 /// Stop the service once the reading `pid` names has started.
-fn stop_when_reading(state: &Arc<Mutex<AppState>>, pid: &Path) -> std::thread::JoinHandle<()> {
+fn stop_when_reading(state: &Arc<AppMutex>, pid: &Path) -> std::thread::JoinHandle<()> {
     let (state, pid) = (Arc::clone(state), pid.to_path_buf());
     std::thread::spawn(move || {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);

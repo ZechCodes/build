@@ -7,6 +7,7 @@
 use super::project_agent::{added_project, context, workspace};
 use super::project_agent_base::{only_spawn, record_spawns};
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::{BridgeAction, McpSurface};
 use crate::project_roster::ProjectRole;
 
@@ -337,7 +338,7 @@ async fn stale_project_sessions_cannot_act_for_the_pin_or_a_removed_worker() {
     ));
     assert_eq!(reset["ok"], true, "{reset:?}");
 
-    let shared = Arc::new(Mutex::new(state));
+    let shared = Arc::new(AppMutex::new(state));
     let clock = Arc::clone(&shared.lock().unwrap().frame_clock);
     let plane = ControlPlane::new(&shared.lock().unwrap());
     let timer = clock.frame(crate::app::mcp::MCP_CONTROL_METHOD);

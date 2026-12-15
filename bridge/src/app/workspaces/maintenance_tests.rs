@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 fn fixture() -> (tempfile::TempDir, AppState) {
     let root = tempfile::tempdir().unwrap();
@@ -155,7 +156,7 @@ fn maintenance_git_probe_observes_after_capture_while_app_is_busy() {
         "root".into(),
         false,
     );
-    let app = std::sync::Mutex::new(app);
+    let app = AppMutex::new(app);
     let capture = app.lock().unwrap().capture_workspace_snapshot_refresh();
     let mut busy = app.lock().unwrap();
     git2::Repository::init(&path).unwrap();

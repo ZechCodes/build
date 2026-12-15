@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::carrier::SessionSender;
 use crate::execution::CallContext;
 use crate::secret_cli::stage_from_test_pipe;
@@ -150,7 +151,7 @@ async fn stage_before_filing(client: &StdinClient<'_>, root: &Path) -> Value {
 
 async fn register_task_attachments(
     root: &Path,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     client: &StdinClient<'_>,
     worker: &str,
     first: &Value,
@@ -219,7 +220,7 @@ fn refs(stage: &Value) -> Value {
 async fn invoke(
     root: &Path,
     agent: &str,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     name: &str,
     params: &Value,
 ) -> Value {

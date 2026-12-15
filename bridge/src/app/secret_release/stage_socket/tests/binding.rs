@@ -2,8 +2,8 @@ use super::*;
 use crate::app::mcp::{
     handle_authenticated_mcp_frame, handle_done_stream, ControlPlane, Turn, MCP_CONTROL_METHOD,
 };
+use crate::app::AppMutex;
 use crate::mcp::DoneServer;
-use std::sync::Mutex;
 
 const MCP: &str = "fixture-mcp-session";
 
@@ -43,7 +43,7 @@ fn frame(agent: &str, name: &str, args: &Value) -> Value {
     json!({"task_id":agent,"session_token":MCP,"request":action})
 }
 
-async fn answer(state: &Arc<Mutex<AppState>>, request: &Value, enabled: bool) -> Value {
+async fn answer(state: &Arc<AppMutex>, request: &Value, enabled: bool) -> Value {
     let (plane, timer) = {
         let app = state.lock().unwrap();
         let plane = if enabled {
@@ -87,7 +87,7 @@ fn assert_value_free(payload: &Value) {
 async fn stdio_call(
     dir: &Path,
     adapter: DoneServer,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     input: String,
 ) -> Value {
     stdio_request(dir, adapter, state, input, true).await
@@ -96,7 +96,7 @@ async fn stdio_call(
 async fn stdio_request(
     dir: &Path,
     adapter: DoneServer,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     input: String,
     protected: bool,
 ) -> Value {

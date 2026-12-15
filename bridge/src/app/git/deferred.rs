@@ -1,3 +1,4 @@
+use crate::app::AppMutex;
 #[cfg(test)]
 use crate::app::OffLockGate;
 use serde_json::Value;
@@ -162,5 +163,5 @@ pub(in crate::app) struct ScopedGitCall<S: GitCallScope> {
     pub(in crate::app) work: fn(&S, &Value) -> Result<Value, String>,
     pub(in crate::app) serialized: bool,
     pub(in crate::app) environments: Option<crate::app::snapshot_projection::RepositoryRefresh>,
-    pub(in crate::app) state: Option<std::sync::Weak<std::sync::Mutex<AppState>>>,
+    pub(in crate::app) state: Option<std::sync::Weak<AppMutex>>,
 }

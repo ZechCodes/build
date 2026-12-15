@@ -13,7 +13,7 @@ mod sql;
 
 use crate::app::off_the_workers;
 #[cfg(test)]
-use crate::app::AppState;
+use crate::app::AppMutex;
 use crate::mcp::{BridgeAction, DoneReport};
 use crate::timing::{FrameTimer, WaitTimer};
 use admission::ReadSession;
@@ -21,8 +21,6 @@ use job::{PreparedRead, ReadWork};
 use serde_json::Value;
 use service::{Inputs, McpReadService};
 use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
 
 pub(super) fn action(frame: &Value) -> Option<BridgeAction> {
     if frame.get("discover").is_some() {
@@ -207,7 +205,7 @@ fn finish(
 /// optional producer between them is deliberately outside the read's counter.
 #[cfg(test)]
 pub(super) fn probe_guarded_read(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     before_final: impl FnOnce(),
 ) -> (Value, usize) {
@@ -215,10 +213,7 @@ pub(super) fn probe_guarded_read(
 }
 
 #[cfg(test)]
-pub(super) fn probe_guarded_executables(
-    state: &Arc<Mutex<AppState>>,
-    frame: &Value,
-) -> (Value, usize) {
+pub(super) fn probe_guarded_executables(state: &Arc<AppMutex>, frame: &Value) -> (Value, usize) {
     probe_guarded_stages(state, frame, || {}, ProbeKind::GuardedExecutables)
 }
 
@@ -245,7 +240,7 @@ impl ProbeKind {
 
 #[cfg(test)]
 fn probe_guarded_stages(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     before_final: impl FnOnce(),
     probe: ProbeKind,

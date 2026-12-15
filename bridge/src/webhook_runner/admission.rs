@@ -37,14 +37,26 @@ pub trait AgentRoster {
     ) -> Option<WebhookFailureCode>;
 }
 
-impl<T: AgentRoster> AgentRoster for Mutex<T> {
+/// Both the claim probe and the drain use the device's own admission policy.
+pub trait SharedAgents {
+    type Agents: WebhookMessageSink + AgentRoster;
+    fn lock_agents(&self) -> impl std::ops::DerefMut<Target = Self::Agents> + '_;
+}
+
+impl<T: AgentRoster + WebhookMessageSink> SharedAgents for Mutex<T> {
+    type Agents = T;
+    fn lock_agents(&self) -> impl std::ops::DerefMut<Target = T> + '_ {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<T: SharedAgents> AgentRoster for T {
     fn webhook_target_refusal(
         &self,
         project_id: &str,
         target: &WebhookTarget,
     ) -> Option<WebhookFailureCode> {
-        self.lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_agents()
             .webhook_target_refusal(project_id, target)
     }
 }

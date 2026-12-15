@@ -3,7 +3,7 @@ use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
-    stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppState,
+    stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppMutex, AppState,
     DeferredNext, DeliveryRunner, PeersSlot,
 };
 use crate::execution::AfterReply;
@@ -16,7 +16,9 @@ use crate::transport;
 use crate::transport::Frame;
 use crate::update::AdmissionLease;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 
 /// The verbs that count as the human acting on an entity, and the param naming
 /// it. Deliberately asymmetric: opening a stage doc counts, because a task is
@@ -149,11 +151,7 @@ enum RequestAdmission {
 }
 
 impl RequestAdmission {
-    fn enter(
-        state: &Arc<Mutex<AppState>>,
-        method: &str,
-        timer: &FrameTimer,
-    ) -> Result<Self, ApiError> {
+    fn enter(state: &Arc<AppMutex>, method: &str, timer: &FrameTimer) -> Result<Self, ApiError> {
         if matches!(method, "ping" | "bridge.stats" | "bridge.update_status") {
             return Ok(Self::Bypassed);
         }
@@ -179,7 +177,7 @@ impl RequestAdmission {
 /// ([`crate::api::reply`]), so the success shape and the refusal shape — code,
 /// retryability, details — are written in exactly one place.
 fn dispatch_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     peers: &PeersSlot,
     sender: SessionSender,
     frame: Frame,
@@ -258,7 +256,7 @@ fn dispatch_frame(
 
 #[cfg(test)]
 pub(in crate::app) fn dispatch_frame_for_test(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     peers: &PeersSlot,
     sender: SessionSender,
     frame: Frame,
@@ -331,7 +329,7 @@ pub(in crate::app) fn terminal_session_refusal(
 /// never reach `dispatch`, whose stamp is the only other one; so a
 /// successful one is noted here. A refusal is not the user being here.
 fn noted_as_user_activity<E>(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     outcome: Result<Value, E>,
     timer: &FrameTimer,
@@ -348,7 +346,7 @@ fn noted_as_user_activity<E>(
 }
 
 /// Terminal creation's store wait must not extend any application guard.
-fn note_terminal_activity(state: &Arc<Mutex<AppState>>, now: i64, timer: &FrameTimer) {
+fn note_terminal_activity(state: &Arc<AppMutex>, now: i64, timer: &FrameTimer) {
     let (updated, store) = {
         let app = timer.lock(state);
         #[cfg(test)]
@@ -397,7 +395,7 @@ pub(crate) fn pong() -> Value {
 /// Reuse session mutation admission's app guard. Clock-only reads and
 /// attachment controls must not acquire a guard just to discover they are exempt.
 fn session_mutation_preflight(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     params: &Value,
     timer: &FrameTimer,
@@ -418,7 +416,7 @@ fn session_mutation_preflight(
 /// (a background producer or pump to spawn). `None` means "not one of mine",
 /// which is every verb `route` — and so `api::v1` — answers.
 fn session_scoped(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     method: &str,
     params: &Value,
@@ -508,7 +506,7 @@ fn session_scoped(
 /// Everything else: `route` (v1 first, legacy second) under a short-held lock,
 /// with the git work it defers run with the mutex released.
 fn routed(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     context: &SessionSender,
     method: &str,
     params: &Value,
@@ -521,7 +519,9 @@ fn routed(
     #[cfg(test)]
     timer.mark_request("dispatch_start");
     let (dispatched, deferred) = {
-        let mut app = timer.lock(state);
+        let mut app = state
+            .dispatch_lock(timer, method, params, None)
+            .map_err(ApiError::busy)?;
         if !context.method_is_live(method) {
             return Err(ApiError::unavailable("request authorization has ended"));
         }
@@ -627,7 +627,7 @@ pub(in crate::app) const PROJECT_DELETION_IN_PROGRESS: &str =
     "a project is being deleted; retry after deletion completes";
 
 #[cfg(test)]
-fn pause_terminal_create_after_admission(state: &Arc<Mutex<AppState>>, timer: &FrameTimer) {
+fn pause_terminal_create_after_admission(state: &Arc<AppMutex>, timer: &FrameTimer) {
     let gate = timer.lock(state).terminal_create_admission_gate.clone();
     if let Some(gate) = gate {
         gate.arrive();
@@ -730,7 +730,7 @@ impl AppState {
     /// The clock comes off the state, not the handler: the MCP done socket takes
     /// this mutex with no handler behind it, and both must record against one
     /// set of since-boot counters.
-    pub fn handler(state: Arc<Mutex<AppState>>) -> FrameHandler {
+    pub fn handler(state: Arc<AppMutex>) -> FrameHandler {
         let (
             clock,
             peers,
@@ -1265,7 +1265,7 @@ mod request_effect_lock_tests {
                 });
                 waiting
                     .recv_timeout(Duration::from_secs(10))
-                    .expect("app mutex contention witnessed");
+                    .expect("app admission contention witnessed");
                 request.cancellation().cancel();
                 drop(held);
                 let (result, spawned) = worker.join().unwrap();

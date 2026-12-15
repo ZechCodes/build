@@ -9,7 +9,7 @@
 //! a remote change when it still named the source's old `origin`.
 
 use super::{canonical_source_path, ProjectSource, ResolvedProjectSource};
-use crate::app::{expand_tilde, require_str, AppState};
+use crate::app::{expand_tilde, require_str, AppMutex, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::remote_url::usable_remote_url;
 use serde_json::{json, Value};
@@ -366,7 +366,7 @@ fn usable_remote_or_clear(remote: &str) -> Result<String, String> {
 pub(in crate::app) struct SerializedSourceUpdate {
     pub(in crate::app) mutation: UpdateSource,
     pub(in crate::app) captured: SourceUpdateScope,
-    pub(in crate::app) state: Option<std::sync::Weak<std::sync::Mutex<AppState>>>,
+    pub(in crate::app) state: Option<std::sync::Weak<AppMutex>>,
     pub(in crate::app) environments: Option<crate::app::snapshot_projection::RepositoryRefresh>,
     pub(in crate::app) configuration_probe: Option<(
         crate::app::snapshot_projection::ProjectSnapshotRefresh,

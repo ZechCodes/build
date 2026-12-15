@@ -1,11 +1,11 @@
 //! Client-independent assignment recovery. Resource work never holds the app lock.
-use crate::app::{off_the_workers, AppState, DeliveryRunner};
+use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::timing::LoggedAppLock;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 impl AppState {
-    pub(in crate::app) fn spawn_task_delivery_service(state: &Arc<Mutex<Self>>) {
+    pub(in crate::app) fn spawn_task_delivery_service(state: &Arc<AppMutex>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -40,7 +40,7 @@ impl AppState {
     }
 }
 
-fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
+fn delivery_step(weak: &Weak<AppMutex>) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
     let result = (|| {
         let screened = screen_next_release(&state)?;
@@ -65,9 +65,7 @@ fn delivery_step(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
 }
 
 /// Screens the next ready release on the store outside the app lock (#681).
-fn screen_next_release(
-    state: &Mutex<AppState>,
-) -> Result<Option<crate::store::ScreenedRelease>, String> {
+fn screen_next_release(state: &AppMutex) -> Result<Option<crate::store::ScreenedRelease>, String> {
     let (store, excluded) = {
         let app = state.lock().unwrap();
         let Ok(store) = app.tracker_store() else {

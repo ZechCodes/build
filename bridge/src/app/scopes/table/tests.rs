@@ -192,3 +192,36 @@ fn cached_device_grants_still_queue_as_distinct_requests() {
     first.join().unwrap();
     second.join().unwrap();
 }
+
+#[test]
+fn immediate_probes_never_queue_behind_admission_bookkeeping() {
+    let table = ScopeTable::default();
+    let metadata = table.inner.state.lock().unwrap();
+    let (sent, received) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            sent.send(table.try_reserve("probe", project("p")).is_none())
+                .unwrap();
+        });
+        let result = received.recv_timeout(Duration::from_secs(1));
+        drop(metadata);
+        assert_eq!(result, Ok(true));
+    });
+}
+
+#[test]
+fn lock_witness_observes_admission_while_the_app_mutex_is_free() {
+    let table = ScopeTable::default();
+    let held = table.try_reserve("borrow", project("p")).unwrap();
+    let (signal, observed) = mpsc::channel();
+    thread::scope(|workers| {
+        let table = table.clone();
+        workers.spawn(move || {
+            crate::timing::install_test_lock_witness(signal);
+            drop(table.legacy("writer"));
+        });
+        let result = observed.recv_timeout(TEST_TIMEOUT);
+        drop(held);
+        assert_eq!(result, Ok(()));
+    });
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn device_sync_wire_uses_leased_snapshot_and_replays_changes_off_app_lock() {
@@ -300,7 +301,7 @@ async fn device_sync_wire_retries_one_forced_busy_admission() {
     let key = crate::transport::generate_session_key();
     let transport = crate::transport::generate_transport_keypair();
     let intake = FrameIntake::new(
-        AppState::handler(Arc::new(std::sync::Mutex::new(app))),
+        AppState::handler(Arc::new(AppMutex::new(app))),
         transport.clone(),
     );
     let mut wire = ChannelWire::open();

@@ -1,5 +1,6 @@
 //! Durable PR work can outlive task completion and client connections.
 use super::*;
+use crate::app::AppMutex;
 use crate::reviews::actions::ActionSource;
 use crate::reviews::merge::{merge, MergeJob};
 use crate::reviews::model::*;
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 
 struct Fixture {
     home: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     workspace_id: String,
     store: Store,
     review: Review,

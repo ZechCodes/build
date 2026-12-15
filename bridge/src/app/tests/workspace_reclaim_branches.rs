@@ -8,14 +8,15 @@
 
 use super::workspace_reclaim::{call, finish, linked_workspace, root_and_checkout};
 use super::*;
+use crate::app::AppMutex;
 use crate::app::{DeferredJob, DeferredNext};
 use crate::git_fixture::git_in;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The source repository the workspace's one checkout was cut from, and the
 /// branch that checkout carries.
-fn source_and_branch(state: &Arc<Mutex<AppState>>, ws: &str) -> (PathBuf, String) {
+fn source_and_branch(state: &Arc<AppMutex>, ws: &str) -> (PathBuf, String) {
     let app = state.lock().unwrap();
     let directory = &app.workspaces.get(ws).unwrap().directories[0];
     (
@@ -39,7 +40,7 @@ fn has_branch(repo: &Path, branch: &str) -> bool {
 }
 
 /// The `branch_*` entries on the task's timeline.
-fn branch_entries(state: &Arc<Mutex<AppState>>, task: &str) -> Vec<Value> {
+fn branch_entries(state: &Arc<AppMutex>, task: &str) -> Vec<Value> {
     call(state, "tasks.get", json!({ "task_id": task }))["result"]["timeline"]
         .as_array()
         .unwrap()
@@ -54,7 +55,7 @@ fn branch_entries(state: &Arc<Mutex<AppState>>, task: &str) -> Vec<Value> {
 }
 
 /// Reclaim, and answer what the reclaim said of its branches.
-fn reclaim(state: &Arc<Mutex<AppState>>, ws: &str) -> Vec<Value> {
+fn reclaim(state: &Arc<AppMutex>, ws: &str) -> Vec<Value> {
     let reclaimed = call(state, "workspace.reclaim", json!({ "workspace_id": ws }));
     assert_eq!(reclaimed["ok"], true, "{reclaimed:?}");
     assert_eq!(reclaimed["result"]["workspace_id"], ws);
@@ -69,7 +70,7 @@ fn reclaim(state: &Arc<Mutex<AppState>>, ws: &str) -> Vec<Value> {
 }
 
 /// The id of the workspace's first source, as the answer names it.
-fn source_id(state: &Arc<Mutex<AppState>>, ws: &str) -> String {
+fn source_id(state: &Arc<AppMutex>, ws: &str) -> String {
     state
         .lock()
         .unwrap()
@@ -219,7 +220,7 @@ fn reclaim_keeps_the_branch_when_the_remote_default_cannot_be_confirmed() {
 
 /// The measurement and the decision under the lock, and the removal
 /// handed on: `(params, the removal still to run)`.
-fn decided(state: &Arc<Mutex<AppState>>, ws: &str) -> (Value, DeferredJob) {
+fn decided(state: &Arc<AppMutex>, ws: &str) -> (Value, DeferredJob) {
     let params = json!({ "workspace_id": ws });
     let (answered, deferred) = state
         .lock()
@@ -237,7 +238,7 @@ fn decided(state: &Arc<Mutex<AppState>>, ws: &str) -> (Value, DeferredJob) {
     }
 }
 
-fn settle(state: &Arc<Mutex<AppState>>, params: &Value, removing: DeferredJob) {
+fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
     let removed = removing.run();
     let next = state
         .lock()
@@ -391,7 +392,7 @@ fn a_branch_deleted_in_one_source_and_kept_in_another_is_told_apart() {
 
 /// A project over two repositories with origins, and a task:
 /// `(tempdir, state, project, task)`.
-fn two_source_project() -> (tempfile::TempDir, Arc<Mutex<AppState>>, String, String) {
+fn two_source_project() -> (tempfile::TempDir, Arc<AppMutex>, String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (mut state, project_id) = super::tracker::tracked_with_origin(&state_root);

@@ -4,6 +4,7 @@
 // which is what the client files under the workspace's entity.
 
 use super::*;
+use crate::app::AppMutex;
 
 mod global_publication;
 mod incremental_parity;
@@ -214,7 +215,7 @@ fn thread_push_facts_resolve_ownership_once_per_entity() {
 fn measure_thread_facts_publication(entities: usize, shared_root: bool) -> (usize, usize) {
     let (_tmp, mut state, owners) = ownership_fixture(entities, shared_root);
     add_tip_agents(&mut state, 1);
-    let state = Arc::new(Mutex::new(state));
+    let state = Arc::new(AppMutex::new(state));
     let handle = crate::app::facts::FactsHandle::default();
     {
         let mut app = state.lock().unwrap();

@@ -8,6 +8,7 @@
 //! runtime worker making progress before that holder releases it.
 use super::*;
 use crate::app::runtime::deferred::{spawn_off_lock, OffLockJob};
+use crate::app::AppMutex;
 
 /// The period of the timer-driven tasks under test: several ticks fall due
 /// inside one hold.
@@ -24,10 +25,7 @@ const DEADLOCK_GUARD: Duration = Duration::from_secs(5);
 /// timer-driven task must be spawned inside it: a tick that falls between the
 /// two would block on the lock unobserved, and the holder would wait out its
 /// watchdog for a section it can no longer see (#243).
-async fn the_worker_progresses_while_the_lock_is_held(
-    state: &Arc<Mutex<AppState>>,
-    due: impl FnOnce(),
-) {
+async fn the_worker_progresses_while_the_lock_is_held(state: &Arc<AppMutex>, due: impl FnOnce()) {
     let worker = tokio::spawn(async { std::thread::current().id() })
         .await
         .expect("the sole runtime worker reported its thread");
@@ -63,7 +61,7 @@ async fn the_worker_progresses_while_the_lock_is_held(
     );
 }
 
-fn unrooted_state(dir: &Path) -> Arc<Mutex<AppState>> {
+fn unrooted_state(dir: &Path) -> Arc<AppMutex> {
     AppState::new_unrooted(dir, "main", true, "unused").shared()
 }
 
@@ -269,7 +267,7 @@ async fn the_workspace_reclaim_loop_asks_whether_it_stopped_off_the_workers() {
 /// `serve_done_listener` serves it.
 #[cfg(unix)]
 fn an_agent_on(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     plane: &Arc<crate::app::mcp::ControlPlane>,
 ) -> std::os::unix::net::UnixStream {
     let (agent, daemon) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
@@ -436,11 +434,27 @@ async fn a_slow_workspace_operation_gives_its_turn_back_while_its_git_runs() {
     assert!(plane.most_at_the_lock() <= crate::app::mcp::CONTROL_FRAMES_AT_THE_LOCK);
 }
 
+#[test]
+fn off_lock_apply_logs_the_jobs_fixed_label() {
+    let state = crate::timing::ScopedMutex::new(());
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        let _guard = crate::timing::LoggedAppLock::lock(
+            &state,
+            crate::app::board::cache::DiffRefreshJob::APPLY_LABEL,
+        );
+    });
+    assert_eq!(
+        lines,
+        ["app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0"]
+    );
+}
+
 /// A job whose decide phase is immediate, so its apply phase falls due inside
 /// the hold.
 struct Immediate;
 
 impl OffLockJob for Immediate {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.test_immediate";
     type Claim = ();
     type Decided = ();
     fn claim(&mut self) {}

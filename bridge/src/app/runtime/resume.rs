@@ -10,13 +10,13 @@
 //! `agent.start` button queues — so the relaunch is the spawn path that already
 //! works, resume session id and all, rather than a second one to keep in step.
 
-use crate::app::{AppState, DeliveryRunner, PendingAgentTurn, TabKey, TurnText};
+use crate::app::{AppMutex, AppState, DeliveryRunner, PendingAgentTurn, TabKey, TurnText};
 use crate::resume::{
     clear_opt_out_file, restart_notice, resume_is_wanted, LiveRoster, ResumeRoster, ResumingAgent,
 };
 use crate::store::now_rfc3339;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// What a resume is timed under. It is not a relay method and not a tool call,
 /// so it gets a name of its own rather than borrowing one.
@@ -67,11 +67,7 @@ impl AppState {
     /// marker with it: opting out of one roll must not opt out of the next, and
     /// a roster left on disk would resurrect the same agents at every boot
     /// from here on.
-    pub fn resume_after_restart(
-        state: &Arc<Mutex<AppState>>,
-        dir: &Path,
-        version: &str,
-    ) -> Vec<String> {
+    pub fn resume_after_restart(state: &Arc<AppMutex>, dir: &Path, version: &str) -> Vec<String> {
         let admission = state.lock().unwrap().update_admission();
         let _lease = match admission {
             Some(gate) => match gate.try_enter() {
@@ -150,10 +146,7 @@ impl AppState {
     /// left it down — would start a harness in a directory that does not
     /// exist. The stored paths are copied under the mutex and looked for with
     /// it released: nothing here touches the filesystem while it is held.
-    fn drop_agents_whose_workspace_is_gone(
-        state: &Arc<Mutex<AppState>>,
-        roster: &mut ResumeRoster,
-    ) {
+    fn drop_agents_whose_workspace_is_gone(state: &Arc<AppMutex>, roster: &mut ResumeRoster) {
         let roots: Vec<_> = {
             let app = state.lock().unwrap();
             roster

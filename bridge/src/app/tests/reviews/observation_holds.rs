@@ -2,11 +2,12 @@
 //! Untimed merge progress locks and the background sync callback are outside
 //! FrameClock's existing hold instrumentation; no synthetic timings replace them.
 use super::*;
+use crate::app::AppMutex;
 
 struct Fixture {
     _home: tempfile::TempDir,
     _repository: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     handler: FrameHandler,
     workspace: String,
 }
@@ -18,7 +19,7 @@ impl Fixture {
         let workspace = workspace(&mut app, &project, "observation holds");
         app.frame_clock = FrameClock::reporting_to(Arc::new(|_| {}));
         app.initialize_snapshot_projection();
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
         let handler = AppState::handler(Arc::clone(&state));
         Self {

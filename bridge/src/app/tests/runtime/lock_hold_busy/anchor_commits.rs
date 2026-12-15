@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::tests::project_agent::project_agent;
 use crate::app::tests::workflow::lifecycle_offlock::frame_on_a_thread;
+use crate::app::AppMutex;
 use crate::reviews::model::ReviewSnapshot;
 
 const TOKEN: &str = "anchor-commit-off-lock-fixture";
@@ -10,7 +11,7 @@ const TOKEN: &str = "anchor-commit-off-lock-fixture";
 struct Fixture {
     _root: tempfile::TempDir,
     _repo: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     project: String,
     agent: String,
     task: String,
@@ -55,7 +56,7 @@ impl Fixture {
         // maintenance competing for the mutex being observed.
         app.initialize_read_context();
         app.initialize_snapshot_projection();
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
         Self {
             _root: root,

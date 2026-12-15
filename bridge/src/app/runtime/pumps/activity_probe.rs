@@ -1,11 +1,12 @@
 //! Drive the actual activity consumer without broadcast scheduling noise.
 use super::*;
+use crate::app::AppMutex;
 
 pub(in crate::app) struct ActivityProbe(Arc<ActivityPump>);
 
 impl ActivityProbe {
     pub(in crate::app) fn new(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         key: TabKey,
         session: &Arc<dyn AgentSession>,
         instance: SessionInstance,

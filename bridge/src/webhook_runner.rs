@@ -132,7 +132,7 @@ mod runner;
 mod service;
 mod targets;
 
-pub use admission::{drain_resolved, AgentRoster, ClaimTargets};
+pub use admission::{drain_resolved, AgentRoster, ClaimTargets, SharedAgents};
 pub use call::{prepare, Prepared};
 pub use keys::{prune_retired_keys, PruneError};
 pub use runner::{

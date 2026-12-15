@@ -1,5 +1,5 @@
 use super::runtime_tests::{rpc, state};
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use serde_json::{json, Value};
 
 pub(super) fn fixture(root: &std::path::Path) -> AppState {
@@ -303,7 +303,7 @@ fn environment_source_sync_runs_for_an_orphan_reference() {
         ),
         json!({"pending":true})
     );
-    let state = std::sync::Arc::new(std::sync::Mutex::new(app));
+    let state = std::sync::Arc::new(AppMutex::new(app));
     crate::app::AppState::sync_sources(
         &state,
         crate::app::projects::base_sync::SyncPass::Requested,
@@ -492,7 +492,7 @@ fn environment_sync_status_survives_project_configuration() {
         "environment.sync_source",
         json!({"environment_id":"env-1","source_id":id}),
     );
-    let state = std::sync::Arc::new(std::sync::Mutex::new(app));
+    let state = std::sync::Arc::new(AppMutex::new(app));
     AppState::sync_sources(
         &state,
         crate::app::projects::base_sync::SyncPass::Requested,

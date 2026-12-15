@@ -1,5 +1,6 @@
 //! MCP socket timing on the realistic busy-state seed.
 use super::*;
+use crate::app::AppMutex;
 
 mod cohort;
 mod fixture;
@@ -269,7 +270,7 @@ async fn focused_read_recipes_return_saved_witnesses() {
     app.delivery_queue.clear_queued();
     app.initialize_read_context();
     app.initialize_snapshot_projection();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let plane = ControlPlane::new(&state.lock().unwrap());
     let (client, daemon) = tokio::net::UnixStream::pair().unwrap();
     let server = tokio::spawn(handle_done_stream(state, daemon, plane));

@@ -1,11 +1,12 @@
 //! Pending shells hold only the checkout they will enter. Physical scope
 //! resolution is external work and must leave unrelated frames responsive.
 use super::*;
+use crate::app::AppMutex;
 use std::os::unix::fs::PermissionsExt;
 
 struct Fixture {
     _dir: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     handler: FrameHandler,
     projects: [String; 2],
     workspaces: [String; 2],

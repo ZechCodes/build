@@ -11,10 +11,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use build_bridge::app::AppState;
+use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::{FrameHandler, OutboundEnvelope, SessionSender};
 use build_bridge::changes;
 use build_bridge::transport::Frame;
@@ -192,7 +192,7 @@ fn subscription(id: &str, project_id: &str, row: &Value, kinds: Value) -> Value 
     })
 }
 
-fn daemon(dir: &Path, primary: &Path) -> Arc<Mutex<AppState>> {
+fn daemon(dir: &Path, primary: &Path) -> Arc<AppMutex> {
     let context =
         build_bridge::harness::HarnessContext::resolved(dir.join("mcp.sock"), dir.join("home"))
             .expect("a private harness context");

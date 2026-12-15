@@ -188,3 +188,19 @@ fn forty_agent_reservations_overlap_within_the_scope_wait_budget() {
         );
     });
 }
+
+#[test]
+fn leaving_a_worker_preserves_admission_and_clears_only_activation() {
+    let table = ScopeTable::default();
+    let grant = table.legacy("handoff");
+    let active = ActiveReservation::enter(grant);
+    let grant = active.leave();
+    assert!(!is_entered());
+    assert!(table
+        .try_reserve("other", ScopeSet::legacy_exclusive())
+        .is_none());
+    drop(grant);
+    assert!(table
+        .try_reserve("other", ScopeSet::legacy_exclusive())
+        .is_some());
+}

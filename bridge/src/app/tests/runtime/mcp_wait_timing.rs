@@ -1,17 +1,14 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::timing::{recording_clock, SLOW_FRAME};
+use std::sync::Mutex;
 
 const WAIT: Duration = Duration::from_millis(250);
 const WATCHDOG: Duration = Duration::from_secs(5);
 
 type Lines = Arc<Mutex<Vec<String>>>;
 
-fn fixture() -> (
-    tempfile::TempDir,
-    Arc<Mutex<AppState>>,
-    Arc<ControlPlane>,
-    Lines,
-) {
+fn fixture() -> (tempfile::TempDir, Arc<AppMutex>, Arc<ControlPlane>, Lines) {
     let dir = tempfile::tempdir().unwrap();
     let (clock, lines) = recording_clock();
     let mut app = AppState::new_unrooted(dir.path(), "main", true, "unused");
@@ -28,14 +25,68 @@ fn duration(line: &str, field: &str) -> f64 {
         .unwrap_or_else(|| panic!("missing {field} in {line}"))
 }
 
-fn measured_wait(lines: &Lines, field: &str) {
+fn measured_wait_for(lines: &Lines, method: &str, field: &str) {
     let lines = lines.lock().unwrap();
     assert_eq!(lines.len(), 1, "one completed slow frame: {lines:?}");
     let line = &lines[0];
-    assert!(line.starts_with("slow frame mcp.control "), "{line}");
+    assert!(line.starts_with(&format!("slow frame {method} ")), "{line}");
     assert!(
         duration(line, field) >= SLOW_FRAME.as_secs_f64() * 1000.0,
         "the coordinated wait is charged to {field}: {line}"
+    );
+}
+
+#[tokio::test]
+async fn mcp_control_stats_use_bounded_families() {
+    let (_dir, state, plane, _lines) = fixture();
+    let cases = [
+        (
+            json!({"request": {"action": "list_harnesses"}}),
+            "mcp.control.read",
+        ),
+        (
+            json!({"request": {"action": "set_topic", "topic": "private value"}}),
+            "mcp.control.conversation",
+        ),
+        (
+            json!({"request": {"action": "tracker_close_task", "task_id": "task-1"}}),
+            "mcp.control.task",
+        ),
+        (
+            json!({"request": {"action": "list_harnesses"}, "report": {
+                "status": "completed", "summary": "private value"
+            }}),
+            "mcp.control.report",
+        ),
+        (
+            json!({"discover": {}, "request": {"action": "list_harnesses"}}),
+            "mcp.control.discover",
+        ),
+        (
+            json!({"request": {"action": "tracker_private_action"}}),
+            "mcp.control.other",
+        ),
+    ];
+    for (frame, _) in &cases {
+        plane.answer(Arc::clone(&state), frame.clone()).await;
+    }
+    let stats = plane.clock.stats();
+    let methods = stats["methods"].as_object().unwrap();
+    let control_methods = methods
+        .keys()
+        .filter(|method| method.starts_with("mcp.control"))
+        .count();
+    assert_eq!(control_methods, cases.len(), "{methods:?}");
+    assert!(!methods.contains_key("other"), "{methods:?}");
+    for (_, method) in cases {
+        assert_eq!(methods[method]["served"], 1, "{method}: {stats}");
+    }
+    assert_eq!(methods["mcp.control.read"]["lock_hold"]["count"], 0);
+    assert!(
+        methods["mcp.control.conversation"]["lock_hold"]["count"]
+            .as_u64()
+            .unwrap()
+            > 0
     );
 }
 
@@ -46,7 +97,10 @@ async fn mcp_initial_semaphore_wait_is_reported() {
         .acquire_many_owned(CONTROL_FRAMES_AT_THE_LOCK as u32)
         .await
         .unwrap();
-    let answer = plane.answer(state, json!({}));
+    let answer = plane.answer(
+        state,
+        json!({"request": {"action": "set_topic", "topic": "topic"}}),
+    );
     tokio::pin!(answer);
     assert!(futures_util::poll!(answer.as_mut()).is_pending());
     tokio::time::sleep(WAIT).await;
@@ -55,13 +109,13 @@ async fn mcp_initial_semaphore_wait_is_reported() {
         .as_str()
         .unwrap()
         .contains("unauthorized"));
-    measured_wait(&lines, "permit_wait=");
+    measured_wait_for(&lines, "mcp.control.conversation", "permit_wait=");
 }
 
 #[tokio::test]
 async fn mcp_reacquiring_a_turn_reports_only_the_permit_wait() {
     let (_dir, _state, plane, lines) = fixture();
-    let timer = plane.clock.frame(MCP_CONTROL_METHOD);
+    let timer = plane.clock.frame("mcp.control.conversation");
     let mut turn = Turn::take(&plane, &timer).await;
     let (reserved, permits) = tokio::sync::oneshot::channel();
     let work = async {
@@ -86,7 +140,7 @@ async fn mcp_reacquiring_a_turn_reports_only_the_permit_wait() {
         aside.await;
     }
     drop(timer);
-    measured_wait(&lines, "permit_wait=");
+    measured_wait_for(&lines, "mcp.control.conversation", "permit_wait=");
     let lines = lines.lock().unwrap();
     assert!(
         duration(&lines[0], "total=") - duration(&lines[0], "permit_wait=") >= 200.0,
@@ -118,11 +172,11 @@ fn mcp_blocking_pool_wait_is_reported() {
         assert!(answer.await.is_some());
         blocker.await.unwrap().unwrap();
     });
-    measured_wait(&lines, "pool_wait=");
+    measured_wait_for(&lines, "mcp.control.other", "pool_wait=");
 }
 
 #[tokio::test]
-async fn mcp_admission_lock_wait_is_reported() {
+async fn mcp_admission_scope_wait_is_reported() {
     let (_dir, state, plane, lines) = fixture();
     let (held, is_held) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
@@ -146,7 +200,7 @@ async fn mcp_admission_lock_wait_is_reported() {
     release.send(()).unwrap();
     assert!(answer.await.is_some());
     holder.join().unwrap().unwrap();
-    measured_wait(&lines, "lock_wait=");
+    measured_wait_for(&lines, "mcp.control.other", "scope_wait=");
 }
 
 #[test]
@@ -166,7 +220,7 @@ fn mcp_deferred_pool_wait_excludes_job_execution() {
         app.take_deferred().unwrap()
     };
     runtime.block_on(async {
-        let timer = plane.clock.frame(MCP_CONTROL_METHOD);
+        let timer = plane.clock.frame("mcp.control.workspace");
         let mut turn = Turn::take(&plane, &timer).await;
         let (started, running) = tokio::sync::oneshot::channel();
         let (release, released) = std::sync::mpsc::channel::<()>();
@@ -183,7 +237,7 @@ fn mcp_deferred_pool_wait_excludes_job_execution() {
         assert_eq!(applying.await, Ok(json!({ "finished": true })));
         blocker.await.unwrap().unwrap();
     });
-    measured_wait(&lines, "pool_wait=");
+    measured_wait_for(&lines, "mcp.control.workspace", "pool_wait=");
     let lines = lines.lock().unwrap();
     assert!(
         duration(&lines[0], "total=") - duration(&lines[0], "pool_wait=") >= 200.0,
@@ -192,7 +246,7 @@ fn mcp_deferred_pool_wait_excludes_job_execution() {
 }
 
 #[test]
-fn rpc_admission_lock_wait_is_reported() {
+fn rpc_admission_scope_wait_is_reported() {
     let (_dir, state, _plane, lines) = fixture();
     let handler = AppState::handler(Arc::clone(&state));
     let guard = state.lock().unwrap();
@@ -222,7 +276,7 @@ fn rpc_admission_lock_wait_is_reported() {
         "{lines:?}"
     );
     assert!(
-        duration(&lines[0], "lock_wait=") >= SLOW_FRAME.as_secs_f64() * 1000.0,
-        "RPC admission is charged to lock_wait: {lines:?}"
+        duration(&lines[0], "scope_wait=") >= SLOW_FRAME.as_secs_f64() * 1000.0,
+        "RPC admission is charged to scope_wait: {lines:?}"
     );
 }

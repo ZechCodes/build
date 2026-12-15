@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 /// Shared state + handler for the keyed-terminal tests: the handler drives
 /// the RPC surface while the state handle lets tests inspect internals.
@@ -6,14 +7,14 @@ use super::*;
 /// reaches for an agent's pid, or spawns the warm TUI spec, is a test about
 /// a PTY session — so it says which provider it means instead of riding
 /// whatever the account's Claude Code mode happens to be.
-pub(in crate::app::tests) fn on_the_terminal_provider(state: &Arc<Mutex<AppState>>) {
+pub(in crate::app::tests) fn on_the_terminal_provider(state: &Arc<AppMutex>) {
     state.lock().unwrap().default_harness = AgentProvider::Claude;
 }
 
 pub(in crate::app::tests) fn shared_state_and_handler(
     repo: &std::path::Path,
     dir: &std::path::Path,
-) -> (Arc<Mutex<AppState>>, FrameHandler) {
+) -> (Arc<AppMutex>, FrameHandler) {
     state_and_handler_timed_by(FrameClock::new(), repo, dir)
 }
 
@@ -23,7 +24,7 @@ fn state_and_handler_timed_by(
     clock: Arc<FrameClock>,
     repo: &std::path::Path,
     dir: &std::path::Path,
-) -> (Arc<Mutex<AppState>>, FrameHandler) {
+) -> (Arc<AppMutex>, FrameHandler) {
     let mut app = AppState::new(
         repo.to_path_buf(),
         dir.join("wt"),
@@ -169,7 +170,7 @@ async fn a_delivery_is_timed_under_its_own_method_and_never_the_frames() {
 /// A session locator that stops where the test says. It is the first thing
 /// a spawn's lock-free phase does, so a spawn parked here is a delivery in
 /// flight and nothing else about the daemon is holding still.
-pub(in crate::app::tests) fn spawns_parked_at(state: &Arc<Mutex<AppState>>) -> OffLockGateHandle {
+pub(in crate::app::tests) fn spawns_parked_at(state: &Arc<AppMutex>) -> OffLockGateHandle {
     let (gate, handle) = OffLockGate::new();
     state.lock().unwrap().session_locator_factory = Arc::new(move |_, _| {
         gate.arrive();

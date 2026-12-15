@@ -1,6 +1,7 @@
 //! A listener created before snapshot warming follows successful cold config.
 use super::*;
 use crate::app::read_context::mcp_metadata_metrics;
+use crate::app::AppMutex;
 use crate::harness::installed::{CliProbe, CliReading, Readings};
 
 struct StableClis;
@@ -36,7 +37,7 @@ async fn mcp_cold_catalogue_existing_listener_follows_only_committed_settings() 
         crate::models::AgentProvider::Pi
     };
     let clock = app.frame_clock.clone();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     // Keep this same listener/service across every successful and failed save.
     let plane = ControlPlane::new(&state.lock().unwrap());
     let frame =
@@ -125,7 +126,7 @@ async fn mcp_cold_catalogue_existing_listener_follows_only_committed_settings() 
     );
 }
 
-fn cold_table(state: &Arc<Mutex<AppState>>) -> Value {
+fn cold_table(state: &Arc<AppMutex>) -> Value {
     let app = state.lock().unwrap();
     crate::app::mcp::mcp_action_response(Ok(app.harness_table()))
 }

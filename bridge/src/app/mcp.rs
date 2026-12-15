@@ -5,14 +5,16 @@ mod task_secret_capability;
 pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 
 use crate::app::{
-    apply_thread_action, off_the_workers, AppState, DeferredJob, DeferredNext, DeliveryRunner,
-    SessionRegistry,
+    apply_thread_action, off_the_workers, AppMutex, AppState, DeferredJob, DeferredNext,
+    DeliveryRunner, SessionRegistry,
 };
+#[cfg(unix)]
+use crate::mcp::control_timing;
 use crate::mcp::{BridgeAction, DoneReport, TASK_SECRET_MCP_UNAVAILABLE};
 use crate::store::now_rfc3339;
 use crate::timing::{FrameClock, FrameTimer, WaitTimer};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
@@ -47,9 +49,8 @@ impl McpConversationGeneration {
     }
 }
 
-/// What a frame off the daemon's control socket — an agent's `done` report or
-/// one of its MCP actions — is timed under. It is not a relay method, so it
-/// gets a name of its own rather than borrowing one from the wire.
+/// The private method name used when applying MCP deferred work. Socket timing
+/// uses the bounded families in `control_timing`.
 pub(in crate::app) const MCP_CONTROL_METHOD: &str = "mcp.control";
 
 /// How many mutation/report frames may enter the control plane's writer lane.
@@ -67,7 +68,7 @@ pub(in crate::app) fn is_independent_read(frame: &Value) -> bool {
 
 #[cfg(all(test, unix))]
 pub(in crate::app) fn probe_guarded_mcp_read(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     before_final: impl FnOnce(),
 ) -> (Value, usize) {
@@ -76,7 +77,7 @@ pub(in crate::app) fn probe_guarded_mcp_read(
 
 #[cfg(all(test, unix))]
 pub(in crate::app) fn probe_guarded_mcp_executables(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
 ) -> (Value, usize) {
     read_lane::probe_guarded_executables(state, frame)
@@ -133,11 +134,13 @@ impl ControlPlane {
     /// Route exact supported reads independently; other frames take a writer
     /// turn. The arrival timer includes permit, pool and app-lock waits.
     #[cfg(unix)]
-    async fn answer(self: &Arc<Self>, state: Arc<Mutex<AppState>>, frame: Value) -> Option<Value> {
-        let timer = self.clock.frame(MCP_CONTROL_METHOD);
+    async fn answer(self: &Arc<Self>, state: Arc<AppMutex>, frame: Value) -> Option<Value> {
+        let arrived = self.clock.queued();
         if let Some(action) = read_lane::action(&frame) {
+            let timer = arrived.start(control_timing::READ);
             return Some(read_lane::answer(Arc::clone(&self.reads), frame, action, timer).await);
         }
+        let timer = arrived.start(control_timing::writer(&frame));
         let turn = Turn::take(self, &timer).await;
         answer_off_the_workers(state, frame, timer, turn).await
     }
@@ -244,7 +247,7 @@ pub(in crate::app) fn authenticated_mcp_owner<'a>(
 /// socket's twin of the drain in [`dispatch_frame`], for a router's tool and a
 /// coding agent's report alike.
 pub(in crate::app) async fn apply_off_the_socket(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     timer: &FrameTimer,
     turn: &mut Turn,
     mut deferred: DeferredJob,
@@ -286,7 +289,7 @@ pub(in crate::app) fn bind_done_listener(
 
 #[cfg(unix)]
 pub(in crate::app) async fn serve_done_listener(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     listener: tokio::net::UnixListener,
 ) {
     let plane = {
@@ -321,7 +324,7 @@ pub(in crate::app) async fn serve_done_listener(
 
 #[cfg(unix)]
 pub(in crate::app) async fn handle_done_stream(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     stream: tokio::net::UnixStream,
     plane: Arc<ControlPlane>,
 ) {
@@ -357,7 +360,7 @@ pub(in crate::app) async fn handle_done_stream(
 /// are driven from the same blocking thread. Supported reads use read_lane.
 #[cfg(unix)]
 async fn answer_off_the_workers(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     frame: Value,
     timer: FrameTimer,
     mut turn: Turn,
@@ -374,7 +377,7 @@ async fn answer_off_the_workers(
 }
 
 pub(in crate::app) async fn handle_authenticated_mcp_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     timer: &FrameTimer,
     turn: &mut Turn,
@@ -429,7 +432,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
 }
 
 pub(in crate::app) async fn handle_router_mcp_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     capture_id: &str,
     timer: &FrameTimer,
@@ -458,7 +461,7 @@ pub(in crate::app) async fn handle_router_mcp_frame(
 }
 
 pub(in crate::app) async fn handle_coding_mcp_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     generation: &McpConversationGeneration,
     timer: &FrameTimer,
@@ -468,7 +471,11 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         serde_json::from_value::<DoneReport>(frame.get("report").cloned().unwrap_or(Value::Null))
     {
         let deferred = {
-            let mut app = timer.lock(state);
+            let mut app =
+                match state.dispatch_lock(timer, "done", &frame["report"], Some(generation)) {
+                    Ok(app) => app,
+                    Err(error) => return Some(mcp_action_response(Err(error.into()))),
+                };
             if let Err(error) = generation.guard(&app) {
                 return Some(mcp_action_response(Err(error)));
             }
@@ -493,7 +500,15 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
     let (answered, deferred) = {
-        let mut app = timer.lock(state);
+        let mut app = match state.dispatch_lock(
+            timer,
+            action.tool_name(),
+            &frame["request"],
+            Some(generation),
+        ) {
+            Ok(app) => app,
+            Err(error) => return Some(mcp_action_response(Err(error.into()))),
+        };
         match app.authorized_agent_action(frame, generation, action, &turn.plane) {
             Ok(dispatched) => dispatched,
             Err(error) => return Some(mcp_action_response(Err(error))),
@@ -571,7 +586,7 @@ impl AppState {
 
     /// Listen on the daemon control socket for `done` reports forwarded by the
     /// per-task `build-bridge mcp` servers, and route each to its task's `on_done`.
-    pub fn spawn_done_socket(state: Arc<Mutex<AppState>>, path: String) {
+    pub fn spawn_done_socket(state: Arc<AppMutex>, path: String) {
         tokio::spawn(async move {
             if let Some(parent) = std::path::Path::new(&path).parent() {
                 let _ = std::fs::create_dir_all(parent);

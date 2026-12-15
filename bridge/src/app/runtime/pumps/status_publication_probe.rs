@@ -1,5 +1,6 @@
 //! Correctness seam for the actual private observer, including stale-session refusals.
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::{SessionStatusSnapshot, TurnContext};
 use std::cell::RefCell;
 
@@ -28,7 +29,7 @@ pub(in crate::app) struct StatusPublicationProbe(StatusPump, Option<BeforePublic
 
 impl StatusPublicationProbe {
     pub(in crate::app) fn new(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         key: TabKey,
         session: &Arc<dyn AgentSession>,
         instance: SessionInstance,

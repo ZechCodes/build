@@ -1,9 +1,9 @@
 //! The durable dirty marker precedes a legacy alias install. Snapshot and
 //! settlement guards never wait on SQLite, including on a failed install.
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::store::{sync, StoreWriter};
 use crate::timing::FrameTimer;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub(in crate::app) type AdoptionObserver = Arc<dyn Fn(AdoptionPhase) + Send + Sy
 type RegistryFence = (i64, Vec<(String, String, i64)>);
 
 pub(in crate::app) struct AdoptionSync {
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     clock: Arc<crate::timing::FrameClock>,
     writer: StoreWriter,
     active: bool,
@@ -29,7 +29,7 @@ pub(in crate::app) struct AdoptionSync {
 
 impl AdoptionSync {
     pub(in crate::app) fn prepare(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
     ) -> Result<Option<Self>, String> {
         let sync = {
@@ -90,11 +90,7 @@ impl AdoptionSync {
         }
     }
 
-    fn reconcile(
-        &mut self,
-        state: &Arc<Mutex<AppState>>,
-        timer: &FrameTimer,
-    ) -> Result<(), String> {
+    fn reconcile(&mut self, state: &Arc<AppMutex>, timer: &FrameTimer) -> Result<(), String> {
         loop {
             let Some((generation, markers)) = self.writer_fence()? else {
                 self.mark()?;

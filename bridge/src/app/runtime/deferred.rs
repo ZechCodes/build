@@ -2,14 +2,14 @@ use crate::api::ApiError;
 use crate::app::runtime::lifecycle::{LifecycleOutcome, WorktreeLifecycleJob};
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
-    worktree_diff_json, AppState, DeferredGit,
+    worktree_diff_json, AppMutex, AppState, DeferredGit,
 };
 use crate::isolation::{Isolation, IsolationAvailability};
 use crate::lifecycle::{PendingRow, WorktreeChange};
 use crate::timing::LoggedAppLock;
 use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// One unit of work split the way the rule splits everything: `decide` runs
 /// with the state lock released, `apply` under it. The caller has already
@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 /// that never returns — a panic on the blocking pool — can still hand it back
 /// through `abandon`, or that claim would never be taken again.
 pub(in crate::app) trait OffLockJob: Send + 'static {
+    const APPLY_LABEL: &'static str;
     type Claim: Send + 'static;
     type Decided: Send + 'static;
     fn claim(&mut self) -> Self::Claim;
@@ -24,7 +25,7 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
     fn decide(self) -> Self::Decided;
     /// Queued jobs may need to revalidate inputs after waiting for the
     /// blocking pool. Inline tests already hold the state and skip this hook.
-    fn decide_on_worker(self, _state: &Mutex<AppState>) -> Self::Decided
+    fn decide_on_worker(self, _state: &AppMutex) -> Self::Decided
     where
         Self: Sized,
     {
@@ -617,7 +618,7 @@ impl ProjectListRow {
 /// loop needs. Returns the job back when there is no runtime to spawn onto
 /// (the synchronous unit tests), so the caller can decide what to do with it.
 pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     mut job: J,
 ) -> Result<(), J> {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -629,7 +630,7 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
         let decided =
             tokio::task::spawn_blocking(move || job.decide_on_worker(&worker_state)).await;
         off_the_workers(move || {
-            let mut app = LoggedAppLock::lock(&state, "app.off_lock_job.apply");
+            let mut app = LoggedAppLock::lock(&state, J::APPLY_LABEL);
             match decided {
                 Ok(decided) => J::apply(&mut app, claim, decided),
                 Err(_) => J::abandon(&mut app, claim),

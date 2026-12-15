@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::projects::test_support::register_sibling;
+use crate::app::AppMutex;
 
 fn rooted(root: &Path) -> AppState {
     let context = HarnessContext::resolved(root.join("mcp.sock"), root.to_path_buf()).unwrap();
@@ -548,7 +549,7 @@ async fn restore_run_recovery_keeps_git_off_lock_and_refuses_a_racing_start() {
     assert!(Path::new(&record.worktree_path).is_dir());
 }
 
-async fn wait_for_restore_claims_to_settle(state: &Arc<Mutex<AppState>>) {
+async fn wait_for_restore_claims_to_settle(state: &Arc<AppMutex>) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !state.lock().unwrap().restored_recovery.in_flight.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -651,7 +652,7 @@ fn new_project_runs_recover_to_their_project() {
     state.projects_dir = root.path().join("projects");
     state.add_project(home.clone(), "main".into());
     state.persist();
-    let shared = std::sync::Arc::new(std::sync::Mutex::new(state));
+    let shared = std::sync::Arc::new(AppMutex::new(state));
     let id = uuid::Uuid::new_v4().to_string();
     let record = crate::app::creation::admit(
         &shared,

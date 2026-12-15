@@ -1,5 +1,6 @@
 //! Admission belongs to the complete RPC, including its off-lock continuation.
 use super::*;
+use crate::app::AppMutex;
 use crate::timing::{phase_samples::PhaseSamples, FrameClock};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -10,8 +11,8 @@ mod lifetimes;
 
 const WATCHDOG: Duration = Duration::from_secs(5);
 
-fn passive_handler(app: AppState) -> (Arc<Mutex<AppState>>, FrameHandler, PhaseSamples) {
-    let state = Arc::new(Mutex::new(app));
+fn passive_handler(app: AppState) -> (Arc<AppMutex>, FrameHandler, PhaseSamples) {
+    let state = Arc::new(AppMutex::new(app));
     let handler = AppState::handler(Arc::clone(&state));
     let clock = Arc::clone(&state.lock().unwrap().frame_clock);
     let samples = clock.capture_phases();

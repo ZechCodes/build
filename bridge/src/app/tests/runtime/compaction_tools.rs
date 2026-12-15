@@ -7,6 +7,7 @@
 use super::compaction::{CompactingAgent, RUN};
 use super::*;
 use crate::app::tests::project_agent::{added_project, items, project_agent, rooted, workspace};
+use crate::app::AppMutex;
 use crate::harness::{AgentActivity, TurnContext};
 use crate::mcp::BridgeAction;
 
@@ -51,13 +52,13 @@ fn context(context_tokens: u64) -> TurnContext {
 }
 
 /// The drain the MCP socket runs after every tool call.
-fn drain(state: &Arc<Mutex<AppState>>) {
+fn drain(state: &Arc<AppMutex>) {
     DeliveryRunner::drain(state, &a_frame(state));
 }
 
 /// The one `Compaction` row an agent's conversation carries, as the client
 /// reads it.
-fn compaction_row(state: &Arc<Mutex<AppState>>, owner: &str, agent_id: &str) -> Value {
+fn compaction_row(state: &Arc<AppMutex>, owner: &str, agent_id: &str) -> Value {
     let items = items(&mut state.lock().unwrap(), owner, agent_id);
     let rows: Vec<Value> = items
         .into_iter()
@@ -68,7 +69,7 @@ fn compaction_row(state: &Arc<Mutex<AppState>>, owner: &str, agent_id: &str) -> 
 }
 
 /// The harness says it started compacting, then reports what it left.
-fn the_harness_compacts(state: &Arc<Mutex<AppState>>, owner: &str, agent_id: &str, after: u64) {
+fn the_harness_compacts(state: &Arc<AppMutex>, owner: &str, agent_id: &str, after: u64) {
     let mut app = state.lock().unwrap();
     app.record_agent_activity(
         owner,
@@ -480,7 +481,7 @@ fn an_automatic_compaction_row_carries_the_context_either_side_of_it() {
 struct ProjectWithWorker {
     _home: tempfile::TempDir,
     _dir: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     project_owner: String,
     project_agent: String,
     owner: String,

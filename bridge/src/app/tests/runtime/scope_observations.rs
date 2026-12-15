@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 #[test]
 fn file_and_git_observations_answer_while_the_app_mutex_is_held() {
@@ -91,7 +92,7 @@ struct ScopeFixture {
     directory: tempfile::TempDir,
     repository: PathBuf,
     project: String,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     handler: crate::carrier::FrameHandler,
 }
 

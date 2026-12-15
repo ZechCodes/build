@@ -5,6 +5,7 @@
 //! hold into exclusive phases, so growth with resident history is attributable.
 use super::*;
 use crate::app::runtime::pumps::activity_probe::ActivityProbe;
+use crate::app::AppMutex;
 use crate::harness::{ActivityReport, AgentActivity};
 use serde_json::json;
 
@@ -12,7 +13,7 @@ const OWNER: &str = "run-activity-resident";
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     pump: ActivityProbe,
     clock: Arc<crate::timing::FrameClock>,
 }
@@ -54,7 +55,7 @@ impl Fixture {
         let instance = tab.session_instance.clone().unwrap();
         let clock = crate::timing::FrameClock::reporting_to(Arc::new(|_| {}));
         app.frame_clock = Arc::clone(&clock);
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let pump = ActivityProbe::new(&state, key, &session, instance);
         Self {
             _directory: directory,

@@ -2,6 +2,7 @@
 //! key map and the wait queue. A transferable grant owns the keys, and a
 //! synchronous section enters it on the thread doing the actual work.
 
+pub(super) mod gate;
 mod keys;
 pub(super) mod owners;
 mod table;
@@ -76,8 +77,8 @@ pub(crate) fn assert_exclusive(key: &ScopeKey) {
 /// The grant may move between threads. Its entered section, like an app
 /// guard, may not. Never leave thread state installed across an await.
 pub(crate) struct ActiveReservation {
+    _local: Activation,
     reservation: Reservation,
-    _local: PhantomData<Rc<()>>,
 }
 
 impl ActiveReservation {
@@ -88,8 +89,13 @@ impl ActiveReservation {
         }
         Self {
             reservation,
-            _local: PhantomData,
+            _local: Activation(PhantomData),
         }
+    }
+
+    /// End this worker's synchronous section while retaining the keys.
+    pub(crate) fn leave(self) -> Reservation {
+        self.reservation
     }
 
     pub(crate) fn grant(&self) -> &Reservation {
@@ -97,7 +103,9 @@ impl ActiveReservation {
     }
 }
 
-impl Drop for ActiveReservation {
+struct Activation(PhantomData<Rc<()>>);
+
+impl Drop for Activation {
     fn drop(&mut self) {
         if CHECK_ORDER {
             ENTERED.take();

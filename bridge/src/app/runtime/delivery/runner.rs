@@ -4,13 +4,13 @@ pub(in crate::app) mod settlement_probe;
 
 use super::compaction::{send_compaction, CompactionSend};
 use crate::app::{
-    deliver, AppState, DeliveryOutcome, PendingAgentTurn, PendingTurns,
+    deliver, AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, PendingTurns,
     AGENT_START_DECLINED_SESSION_OVER,
 };
 use crate::operation::OperationStatus;
 use crate::timing::{FrameTimer, Priority, WaitTimer};
 use crate::update::AdmissionLease;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Sending the queued turns, off the frame that queued them.
 ///
@@ -34,7 +34,7 @@ impl DeliveryRunner {
     /// A turn left settling (a task notice waiting out its window) has
     /// nothing else to drain it when the window ends, so the same acquisition
     /// asks for a wake then.
-    pub(in crate::app) fn drain(state: &Arc<Mutex<AppState>>, timer: &FrameTimer) {
+    pub(in crate::app) fn drain(state: &Arc<AppMutex>, timer: &FrameTimer) {
         #[cfg(test)]
         timer.mark_request("delivery_admission_start");
         let admission = timer.lock(state).update_admission();
@@ -52,7 +52,7 @@ impl DeliveryRunner {
     /// The caller retains its original lease through the reply; background
     /// delivery and compaction own this clone until their work finishes.
     pub(in crate::app) fn drain_admitted(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         lease: Option<AdmissionLease>,
     ) {
@@ -93,7 +93,7 @@ impl DeliveryRunner {
     /// thread the way a turn is sent, and return at once. With no runtime
     /// under it they are sent here.
     fn spawn_compactions(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         compactions: Vec<CompactionSend>,
         lease: Option<AdmissionLease>,
@@ -133,7 +133,7 @@ impl DeliveryRunner {
     /// With no runtime under it there is no timer to set, and the synchronous
     /// tests end the window by hand instead.
     fn wake_at(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         at: std::time::Instant,
         method: &'static str,
@@ -178,7 +178,7 @@ impl DeliveryRunner {
     /// awaits, and a delivery that waited for its caller to await would be a
     /// delivery that never left the frame.
     pub(in crate::app) fn spawn(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         turns: PendingTurns,
         lease: Option<AdmissionLease>,
     ) {
@@ -211,11 +211,11 @@ impl DeliveryRunner {
     /// conversation's session lineage — the record the thread reads back as
     /// "the revise agent started here". A warm delivery continues the session
     /// already open.
-    pub(in crate::app) fn run(state: &Arc<Mutex<AppState>>, turns: PendingTurns) {
+    pub(in crate::app) fn run(state: &Arc<AppMutex>, turns: PendingTurns) {
         Self::run_queued(state, turns, WaitTimer::start());
     }
 
-    fn run_queued(state: &Arc<Mutex<AppState>>, mut turns: PendingTurns, queued_since: WaitTimer) {
+    fn run_queued(state: &Arc<AppMutex>, mut turns: PendingTurns, queued_since: WaitTimer) {
         let timer = turns
             .clock
             .queued_since(Priority::Foreground, queued_since)

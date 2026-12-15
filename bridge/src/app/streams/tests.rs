@@ -1,8 +1,9 @@
 use super::*;
+use crate::app::AppMutex;
 
 const STREAM: &str = "mixed-output";
 
-fn fixture(events: Vec<LogEvent>) -> (tempfile::TempDir, Arc<Mutex<AppState>>) {
+fn fixture(events: Vec<LogEvent>) -> (tempfile::TempDir, Arc<AppMutex>) {
     let root = tempfile::tempdir().unwrap();
     let mut app = AppState::new_unrooted(
         root.path().join("worktrees"),
@@ -20,7 +21,7 @@ fn fixture(events: Vec<LogEvent>) -> (tempfile::TempDir, Arc<Mutex<AppState>>) {
         },
     );
     app.initialize_snapshot_projection();
-    (root, Arc::new(Mutex::new(app)))
+    (root, Arc::new(AppMutex::new(app)))
 }
 
 fn mixed_events() -> Vec<LogEvent> {

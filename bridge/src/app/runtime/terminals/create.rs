@@ -3,15 +3,15 @@
 use super::scope_resolution::{self, CapturedScope, ResolvedScope, ScopeUse, Selector};
 use super::{require_shell_kind, shell_harness_spec, terminal_size};
 use super::{MAX_USER_TERMINALS, MOVED_TERMINAL_SOURCE, SHELL_TAB_KIND};
-use crate::app::{spawn_tab_pumps, AppState, SpawnClaimToken, Tab, TabKey};
+use crate::app::{spawn_tab_pumps, AppMutex, AppState, SpawnClaimToken, Tab, TabKey};
 use crate::execution::AfterReply;
 use crate::harness::SessionOutput;
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 pub(super) fn create(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: Option<&crate::execution::CallContext>,
     params: &Value,
     timer: &FrameTimer,
@@ -98,7 +98,7 @@ pub(super) fn create(
 }
 
 fn capture_scope(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: Option<&crate::execution::CallContext>,
     selector: &Selector,
     timer: &FrameTimer,
@@ -144,7 +144,7 @@ struct ReservedShell<'timer> {
 }
 
 fn reserve<'timer>(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     selector: &Selector,
     captured: &CapturedScope,
     resolved: &ResolvedScope,
@@ -204,7 +204,7 @@ fn validate_identity(
 /// until the child is registered or reaped, without blocking other checkouts.
 struct ShellHold<'timer> {
     token: Option<SpawnClaimToken>,
-    state: Weak<Mutex<AppState>>,
+    state: Weak<AppMutex>,
     timer: &'timer FrameTimer,
 }
 
@@ -213,7 +213,7 @@ impl<'timer> ShellHold<'timer> {
         app: &mut AppState,
         key: &TabKey,
         resolved: &ResolvedScope,
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &'timer FrameTimer,
     ) -> Self {
         Self {

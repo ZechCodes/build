@@ -3,6 +3,7 @@ use super::*;
 use crate::app::observation_reads::capture_metrics;
 use crate::app::read_view::{ReadView, SnapshotDelta};
 use crate::app::snapshot_projection::work_counts;
+use crate::app::AppMutex;
 use std::collections::BTreeSet;
 
 /// Isolate incremental input publication from the separately tested bootstrap
@@ -58,7 +59,7 @@ fn assert_owner_capture(
     }
 }
 
-fn fixture() -> (tempfile::TempDir, Arc<Mutex<AppState>>, String) {
+fn fixture() -> (tempfile::TempDir, Arc<AppMutex>, String) {
     let (dir, repo) = init_repo();
     let mut app = qa_state(&repo, dir.path());
     let mut owners = Vec::new();

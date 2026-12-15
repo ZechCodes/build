@@ -2,10 +2,11 @@
 use super::project_agent::{items, project_agent, workspace};
 use super::tracker::{filed, tracked};
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::adk::AdkSession;
 
 async fn deliver_settled_coordinator_notice(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     log: &SessionLog,
     expected: usize,
 ) {
@@ -283,7 +284,7 @@ async fn managed_block_scenario(scenario: ManagedBlockScenario) {
 struct ManagedBlockFixture {
     _temp: tempfile::TempDir,
     _home: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owner: String,
     agent: String,
     task_id: String,
@@ -738,7 +739,7 @@ fn restore_tail_after_managed_failure(app: &mut AppState, owner: &str, agent: &s
 }
 
 async fn assert_repeated_guard_never_queries_store(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     owner: &str,
     agent: &str,
 ) {

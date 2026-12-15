@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::{app::AppState, http::policy::HttpPolicy};
 use axum::http::header::{ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN};
 use serde_json::Value;
@@ -72,7 +73,7 @@ async fn https_view_clears_project_unread_on_a_fresh_opening() {
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let (app, owner, agent) = project_with_unread(&root);
     let store = app.attached_store_for_test().unwrap();
-    let execution = ExecutionService::new(AppState::handler(Arc::new(Mutex::new(app))));
+    let execution = ExecutionService::new(AppState::handler(Arc::new(AppMutex::new(app))));
     let runtime = runtime_with(
         execution,
         Arc::new(WitnessVerifier {

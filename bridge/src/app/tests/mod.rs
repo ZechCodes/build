@@ -16,7 +16,10 @@ use serde_json::Value;
 mod adk_turn_failures;
 mod provider_recovery;
 mod review_publication;
+mod scopes;
+mod tracker_scoped;
 mod turn_failures;
+mod workspace_scoped;
 
 /// The frame path as a test that is not measuring a frame calls it.
 ///
@@ -34,7 +37,7 @@ mod turn_failures;
 mod untimed {
     use super::*;
 
-    pub(super) fn a_frame(state: &Arc<Mutex<AppState>>) -> FrameTimer {
+    pub(super) fn a_frame(state: &Arc<crate::app::AppMutex>) -> FrameTimer {
         Arc::clone(&state.lock().unwrap().frame_clock).frame("test")
     }
 
@@ -42,7 +45,7 @@ mod untimed {
     /// tab in the registry by hand: the real function is handed what the
     /// tab holds, which a verb takes off the tab before it hands it over.
     pub(super) fn spawn_tab_pumps(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<crate::app::AppMutex>,
         key: TabKey,
         output: SessionOutput,
     ) {
@@ -57,7 +60,7 @@ mod untimed {
     }
 
     pub(super) fn spawn_activity_pump(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<crate::app::AppMutex>,
         key: TabKey,
         rx: Option<broadcast::Receiver<crate::harness::ActivityReport>>,
     ) {
@@ -87,7 +90,7 @@ mod untimed {
     }
 
     pub(super) fn spawn_status_pump(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<crate::app::AppMutex>,
         key: TabKey,
         session: Arc<dyn AgentSession>,
         instance: Option<SessionInstance>,
@@ -98,7 +101,7 @@ mod untimed {
     }
 
     pub(super) fn ensure_agent_tab(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<crate::app::AppMutex>,
         root: &std::path::Path,
         owner: &str,
         agent_id: &str,
@@ -128,7 +131,7 @@ mod untimed {
     }
 
     pub(super) fn deliver(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<crate::app::AppMutex>,
         root: &std::path::Path,
         owner: &str,
         agent_id: &str,
@@ -182,7 +185,7 @@ mod untimed {
 
     /// Take the queue and deliver it here and now, the way a test with no
     /// runtime under it has to.
-    pub(super) fn deliver_pending_agent_turns(state: &Arc<Mutex<AppState>>) {
+    pub(super) fn deliver_pending_agent_turns(state: &Arc<crate::app::AppMutex>) {
         let turns = state.lock().unwrap().take_pending_turns();
         DeliveryRunner::run(state, turns)
     }
@@ -212,7 +215,7 @@ fn screen_of(tab: &Tab) -> &ScreenHandle {
         .expect("a tab spawned in a PTY has a screen")
 }
 
-fn req(method: &str, params: Value) -> Frame {
+pub(super) fn req(method: &str, params: Value) -> Frame {
     Frame {
         session_id: "s".into(),
         message_id: "m".into(),

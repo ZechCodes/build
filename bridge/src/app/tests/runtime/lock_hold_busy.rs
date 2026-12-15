@@ -4,6 +4,7 @@ use super::*;
 use crate::app::mcp::{handle_done_stream, ControlPlane};
 use crate::app::read_view::ReadViewSlot;
 use crate::app::tests::tracker::{filed, tracked};
+use crate::app::AppMutex;
 use crate::carrier::testing::{client_request, session_init, ChannelWire};
 use crate::carrier::{FrameIntake, OutboundEnvelope};
 use crate::mcp::BridgeAction;
@@ -51,7 +52,7 @@ const MAX_BUSY_MCP_READ_RESPONSE_MS: f64 = 100.0;
 struct Busy {
     _home: tempfile::TempDir,
     _root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owners: Vec<(String, String)>,
     tasks: Vec<String>,
     hash: String,
@@ -313,7 +314,7 @@ struct ControlIdentity {
 }
 
 async fn control_agent(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     plane: Arc<ControlPlane>,
     identity: ControlIdentity,
     start: Arc<tokio::sync::Barrier>,
@@ -880,6 +881,7 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
     for phase in [
         "frame.held",
         "frame.lock_wait",
+        "frame.scope_wait",
         "frame.queued",
         "frame.queue_and_lock_wait",
     ] {
@@ -926,6 +928,11 @@ fn assert_expected_samples(measurements: &Value) {
     assert!(
         maximum <= MAX_BUSY_LOCK_WAIT_MS,
         "whole busy fixture exceeded {MAX_BUSY_LOCK_WAIT_MS}ms frame lock-wait limit: {method} waited {maximum}ms"
+    );
+    let (method, maximum) = overall_max_frame_sample(measurements, "frame.scope_wait");
+    assert!(
+        maximum <= MAX_BUSY_LOCK_WAIT_MS,
+        "scope wait for {method} reached {maximum}ms"
     );
     for metric in ["frame.permit_wait", "frame.pool_wait"] {
         let _ = overall_max_frame_sample(measurements, metric);

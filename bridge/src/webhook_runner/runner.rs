@@ -2,9 +2,9 @@
 //! run, settle; drain admissions; recover leases; prune.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use super::admission::{drain_resolved, AgentRoster, ClaimTargets};
+use super::admission::{drain_resolved, ClaimTargets, SharedAgents};
 use super::call::{prepare, Prepared};
 use super::keys::{prune_retired_keys, PruneError};
 use super::targets::{AllOf, LocalRegistry};
@@ -14,9 +14,7 @@ use crate::webhook_crypto::{KeyStoreError, RecipientKeyStore};
 use crate::webhook_handler::{
     HandlerFailure, HandlerLimits, ScriptRevision, ScriptStore, WebhookRequest,
 };
-use crate::webhook_inbox::{
-    ClaimError, DrainReport, TargetCheck, WebhookInbox, WebhookMessageSink, WebhookTargets,
-};
+use crate::webhook_inbox::{ClaimError, DrainReport, TargetCheck, WebhookInbox, WebhookTargets};
 use crate::webhook_socket::RevocationGate;
 
 /// How long past its script's deadline a claim stays leased, so a run that
@@ -103,7 +101,7 @@ pub struct RunnerParts<A> {
     pub gate: RevocationGate,
     pub handler: Arc<dyn CallHandler>,
     /// The app state behind the app lock.
-    pub agents: Arc<Mutex<A>>,
+    pub agents: Arc<A>,
     pub clock: RunnerClock,
 }
 
@@ -140,14 +138,14 @@ pub struct WebhookRunner<A> {
     gate: RevocationGate,
     registry: LocalRegistry,
     handler: Arc<dyn CallHandler>,
-    agents: Arc<Mutex<A>>,
+    agents: Arc<A>,
     clock: RunnerClock,
     stop: StopSignal,
     #[cfg(test)]
     probe: Option<Box<dyn Fn(Waypoint) + Send + Sync>>,
 }
 
-impl<A: WebhookMessageSink + AgentRoster> WebhookRunner<A> {
+impl<A: SharedAgents> WebhookRunner<A> {
     pub fn new(parts: RunnerParts<A>) -> Self {
         Self {
             registry: LocalRegistry::new(parts.store.clone()),
@@ -309,7 +307,7 @@ impl<A: WebhookMessageSink + AgentRoster> WebhookRunner<A> {
             return Ok(report);
         }
         self.reached(Waypoint::AppLock);
-        let mut agents = self.agents.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut agents = self.agents.lock_agents();
         let inbox = WebhookInbox::new(&self.store);
         for _ in 0..limit {
             if self.stop.is_stopped() {

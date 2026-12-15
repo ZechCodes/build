@@ -7,6 +7,7 @@
 use super::project_agent::{added_project, rooted, workspace};
 use super::*;
 use crate::agent::AgentLifecycle;
+use crate::app::AppMutex;
 use crate::resume::{LiveRoster, ResumeRoster, LIVE_ROSTER_FILE, OPT_OUT_FILE};
 
 mod stall_activity;
@@ -106,7 +107,7 @@ impl Standing {
     fn shared(
         self,
     ) -> (
-        Arc<Mutex<AppState>>,
+        Arc<AppMutex>,
         std::path::PathBuf,
         String,
         String,

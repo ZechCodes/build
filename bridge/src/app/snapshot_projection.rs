@@ -20,8 +20,6 @@ pub(in crate::app) use workspace_reviews::{WorkspaceReviewObservation, Workspace
 
 #[derive(Default)]
 pub(in crate::app) struct SnapshotObservations {
-    installing_maintenance: bool,
-    maintenance_notice: std::cell::Cell<Option<(u64, crate::changes::BoardLists)>>,
     #[cfg(feature = "testing")]
     maintenance_interval: Option<std::time::Duration>,
     ready: bool,
@@ -341,7 +339,7 @@ impl AppState {
 
     pub(in crate::app) fn can_publish_snapshot_projection(&self) -> bool {
         self.snapshot_observations.ready
-            && !self.snapshot_observations.installing_maintenance
+            && !self.installing_maintenance
             && !self.committed_entities.has_borrowed(self)
     }
 

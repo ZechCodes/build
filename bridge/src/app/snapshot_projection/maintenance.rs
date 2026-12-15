@@ -42,13 +42,13 @@ struct MaintenanceInstall<'a>(&'a mut AppState);
 
 impl Drop for MaintenanceInstall<'_> {
     fn drop(&mut self) {
-        self.0.snapshot_observations.installing_maintenance = false;
+        self.0.installing_maintenance = false;
     }
 }
 
 impl MaintenanceInstall<'_> {
     fn apply(self, mut results: MaintenanceResults) {
-        self.0.snapshot_observations.installing_maintenance = true;
+        self.0.installing_maintenance = true;
         let revived = self
             .0
             .install_workspace_snapshot_refresh(results.workspaces);
@@ -62,10 +62,10 @@ impl MaintenanceInstall<'_> {
 
 impl AppState {
     pub(in crate::app) fn defer_maintenance_notice(&self, mut lists: BoardLists) -> bool {
-        if !self.snapshot_observations.installing_maintenance {
+        if !self.installing_maintenance {
             return false;
         }
-        let pending = &self.snapshot_observations.maintenance_notice;
+        let pending = &self.maintenance_notice;
         if let Some((_, previous)) = pending.get() {
             lists.merge(previous);
         }
@@ -76,7 +76,7 @@ impl AppState {
     /// Rejected or superseded projections leave the notice for the next
     /// full capture. Readers must see the new board before being notified.
     pub(super) fn publish_maintenance_notice(&self, receipt: Option<u64>) {
-        let pending = &self.snapshot_observations.maintenance_notice;
+        let pending = &self.maintenance_notice;
         if let Some((revision, lists)) = pending.get() {
             if receipt == Some(revision) {
                 pending.set(None);

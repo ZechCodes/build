@@ -55,11 +55,7 @@ impl AppState {
         mut delta: SnapshotDelta,
         previous: &ReadView,
     ) -> (SnapshotDelta, FullProjection) {
-        delta.maintenance_notice = self
-            .snapshot_observations
-            .maintenance_notice
-            .get()
-            .map(|(revision, _)| revision);
+        delta.maintenance_notice = self.maintenance_notice.get().map(|(revision, _)| revision);
         let board = self.board_projection_rows();
         let projects = self.snapshot_project_list();
         let (workspaces, reusable) = match self.workspace_list_snapshot(&json!({})) {

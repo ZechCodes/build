@@ -67,6 +67,12 @@ function chatRow({ place, agent }, projectNames) {
     key: chatRowKey(place.projectKey, agent.id),
     kind: CHAT_ROW,
     agentId: agent.id,
+    // Where the transcript is stored and which thread it is, so a read report
+    // names the exact conversation its cached window belongs to (#1666).
+    entityId: place.entityId,
+    conversationId: agent.conversation_id || null,
+    threadId: agent.thread_id || null,
+    threadGeneration: agent.thread_generation_revision ?? null,
     provider: agent.provider,
     deviceId: place.page.deviceId,
     projectId: place.page.projectId,

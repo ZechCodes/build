@@ -44,6 +44,16 @@ describe("inboxConversations chat rows", () => {
     expect(coordinator.detail).toBeUndefined();
   });
 
+  it("names where each chat is stored and which thread it reads, for exact read reports", () => {
+    const rows = byKey(inboxConversations(snapshot({
+      workspaceAgents: [agent("worker", { conversation_id: "conversation-9", thread_id: "thread-3", thread_generation_revision: 5 })],
+    })));
+    expect(rows.get(chatKey("worker"))).toMatchObject({ deviceId: "device", entityId: "workspace-run", agentId: "worker",
+      conversationId: "conversation-9", threadId: "thread-3", threadGeneration: 5 });
+    expect(rows.get(chatKey("coordinator"))).toMatchObject({ entityId: "project-run", conversationId: null, threadId: null,
+      threadGeneration: null });
+  });
+
   it("leaves out unwatched agents and adds no workspace or project rows", () => {
     const rows = inboxConversations(snapshot({ workspaceAgents: [agent("worker", { watched: false })] }));
     expect(rows.map((row) => row.key)).toEqual([chatKey("coordinator")]);

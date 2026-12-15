@@ -12,7 +12,7 @@ const row = (key, over = {}) => ({
   key, kind: "chat", projectKey: "p1", unreadCount: 0, working: false, done: false,
   doneAtMs: null, lastMessageMs: null, ...over,
 });
-const opts = (over = {}) => ({ projectKey: null, kind: null, expanded: ALL, activeKey: null, now: NOW, ...over });
+const opts = (over = {}) => ({ deviceId: null, projectKey: null, kind: null, expanded: ALL, activeKey: null, now: NOW, ...over });
 const keys = (result) => Object.fromEntries(Object.entries(result.groups).map(([name, rows]) => [name, rows.map((r) => r.key)]));
 
 describe("classification", () => {
@@ -122,6 +122,23 @@ describe("filters and counts", () => {
     const result = createInboxGroups().project(rows, opts({ projectKey: "p1", kind: "chat" }));
     expect(keys(result).unread).toEqual(["p1chat"]);
     expect(result.hiddenUnread).toBe(7);
+  });
+
+  it("filters by device and combines it with project and kind", () => {
+    const mixed = [...rows.map(one => ({ ...one, deviceId: "d1" })),
+      row("d2chat", { deviceId: "d2", unreadCount: 1 }), row("d2task", { deviceId: "d2", kind: "task" })];
+    const onDevice = createInboxGroups().project(mixed, opts({ deviceId: "d2" }));
+    expect(keys(onDevice)).toEqual({ unread: ["d2chat"], working: [], idle: ["d2task"], done: [] });
+    expect(onDevice.hiddenUnread).toBe(9);
+    const combined = createInboxGroups().project(mixed, opts({ deviceId: "d1", projectKey: "p2", kind: "chat" }));
+    expect(keys(combined)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], done: [] });
+  });
+
+  it("counts the conversations that match the filters, whichever groups are open", () => {
+    const aged = row("aged", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS });
+    const all = createInboxGroups().project([...rows, aged], opts({ expanded: new Set() }));
+    expect(all.matchCount).toBe(4);
+    expect(createInboxGroups().project(rows, opts({ projectKey: "p2" })).matchCount).toBe(2);
   });
 
   it("has nothing hidden without filters", () => {

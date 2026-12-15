@@ -30,6 +30,8 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   their respective hosts by the configured cluster issuer.
 - `build-hosted-tunnel` Secret and ConfigMap for the dev provisioner, supplied
   by the operator as described below.
+- `build-webhook-fingerprint` Secret with data key `fingerprint-key` for the
+  dev app only. See [Webhook fingerprint key](#webhook-fingerprint-key).
 
 The protected `development` environment supplies `DEV_KUBECONFIG` as raw
 kubeconfig text. Its principal must be restricted to `build-dev` and only the
@@ -58,6 +60,44 @@ For the local dev bridge, authorized agents use only
 [Working against dev](../../../AGENTS.md#working-against-dev) for deploy, pairing,
 verification, status/logs, rollback and pruning. Validate changes on this dev
 stack before production; production bridge authorization is unchanged.
+
+## Webhook fingerprint key
+
+The app uses this dedicated key to recognise retries for 30 days. Keep it
+stable across replicas and restarts and back it up with the dev secrets.
+Keep it separate from hook credentials and from `build-app`, which the
+migration Job imports in full.
+
+For first creation only, use a private operator terminal with recording
+disabled and set `DEV_CONTEXT` to the verified dev context. This writes
+32 random bytes encoded as standard base64 to a private temporary file.
+If the Secret already exists, stop and verify its provenance before proceeding.
+
+```bash
+(
+  set +x
+  set -eu
+  umask 077
+  : "${DEV_CONTEXT:?set the verified dev context}"
+  key_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$key_dir"' EXIT
+  python3 - "$key_dir/fingerprint-key" <<'PYTHON'
+import base64
+from pathlib import Path
+import secrets
+import sys
+
+Path(sys.argv[1]).write_bytes(base64.b64encode(secrets.token_bytes(32)))
+PYTHON
+  kubectl --context="$DEV_CONTEXT" --namespace=build-dev create secret generic build-webhook-fingerprint \
+    --from-file="fingerprint-key=$key_dir/fingerprint-key"
+)
+```
+
+The optional, read-only directory mount lets the app start without the
+Secret. Intake returns HTTP 503 `intake_unavailable` until a valid file
+appears at `WEBHOOK_FINGERPRINT_KEY_FILE`. Once Kubernetes projects the
+file, the next request can initialise the queue without a restart.
 
 ## Hosted tunnel provisioner
 

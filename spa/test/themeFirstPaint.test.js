@@ -67,10 +67,9 @@ describe("first paint", () => {
 
   it("starts the document on each theme's page ground before any script runs", () => {
     const index = spaFile("index.html");
-    const meta = (scheme) => index.match(
-      new RegExp(`<meta name="theme-color" content="([^"]+)" media="\\(prefers-color-scheme: ${scheme}\\)"`),
-    )?.[1].toLowerCase();
-    expect({ light: meta("light"), dark: meta("dark") }).toEqual(ground);
+    const metas = index.matchAll(/<meta name="theme-color" content="([^"]+)" media="\(prefers-color-scheme: (light|dark)\)"/g);
+    const chrome = Object.fromEntries([...metas].map(([, colour, scheme]) => [scheme, colour.toLowerCase()]));
+    expect(chrome).toEqual(ground);
   });
 
   it("builds a terminal in the stylesheet's own colours before the stylesheet can be read", () => {

@@ -675,7 +675,7 @@ impl BoardLists {
         !self.projects && !self.environments && !self.workspaces && !self.usage_limits
     }
 
-    fn merge(&mut self, other: BoardLists) {
+    pub(crate) fn merge(&mut self, other: BoardLists) {
         self.projects |= other.projects;
         self.environments |= other.environments;
         self.workspaces |= other.workspaces;

@@ -1,35 +1,75 @@
 //! Share ownership resolution across every chunk prepared for one publication.
 use super::{AppState, Arc, BTreeSet, Mutex, ProjectionOwnership, Value};
 
+use std::thread::{self, ThreadId};
+
+#[derive(Default)]
+pub(super) struct RenderScopes(Mutex<std::collections::HashMap<ThreadId, RenderScope>>);
+
+struct RenderScope {
+    context: Arc<ProjectionOwnership>,
+    depth: usize,
+}
+
+// Preparation is synchronous. The guard cannot migrate to a different worker
+// or cross a Send future's suspension point.
+#[must_use]
 pub(in crate::app) struct ProjectionOwnershipGuard<'a> {
-    slot: &'a Mutex<Option<Arc<ProjectionOwnership>>>,
-    owns_context: bool,
+    scopes: &'a RenderScopes,
+    local: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 impl Drop for ProjectionOwnershipGuard<'_> {
     fn drop(&mut self) {
-        if self.owns_context {
-            *self.slot.lock().unwrap() = None;
+        let id = thread::current().id();
+        let mut scopes = self.scopes.0.lock().unwrap();
+        let scope = scopes.get_mut(&id).expect("active projection");
+        scope.depth -= 1;
+        if scope.depth == 0 {
+            let retired = scopes.remove(&id);
+            drop(scopes);
+            drop(retired);
         }
     }
 }
 
+impl super::SnapshotObservations {
+    fn active_ownership(&self) -> Option<Arc<ProjectionOwnership>> {
+        self.ownership
+            .0
+            .lock()
+            .unwrap()
+            .get(&thread::current().id())
+            .map(|scope| Arc::clone(&scope.context))
+    }
+}
+
 impl AppState {
-    /// Candidate preparation runs under the app lock. Nested preparation
-    /// reuses its context; the outer guard removes it before persistence or
-    /// canonical fields can change, including a failed candidate's rollback.
+    /// Nested helpers share the synchronous producer's render memos, never
+    /// another producer's candidate. Construct indexes outside the registry.
     pub(in crate::app) fn begin_snapshot_ownership(&self) -> ProjectionOwnershipGuard<'_> {
-        let slot = &self.snapshot_observations.ownership;
-        let owns_context = slot.lock().unwrap().is_none();
-        if owns_context {
+        let scopes = &self.snapshot_observations.ownership;
+        let id = thread::current().id();
+        let mut registry = scopes.0.lock().unwrap();
+        if let Some(active) = registry.get_mut(&id) {
+            active.depth += 1;
+        } else {
+            drop(registry);
             let context = Arc::new(self.capture_snapshot_ownership());
-            *slot.lock().unwrap() = Some(context);
+            scopes
+                .0
+                .lock()
+                .unwrap()
+                .insert(id, RenderScope { context, depth: 1 });
         }
-        ProjectionOwnershipGuard { slot, owns_context }
+        ProjectionOwnershipGuard {
+            scopes,
+            local: std::marker::PhantomData,
+        }
     }
 
     pub(in crate::app) fn snapshot_ownership_context(&self) -> Option<Arc<ProjectionOwnership>> {
-        self.snapshot_observations.ownership.lock().unwrap().clone()
+        self.snapshot_observations.active_ownership()
     }
 
     /// Pure structure is retained only by the delta's accepted global cache.
@@ -109,6 +149,29 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_projection_cannot_borrow_another_producers_render_memos() {
+        let root = tempfile::tempdir().unwrap();
+        let app = AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/projection-scopes.sock",
+        );
+        let _outer = app.begin_snapshot_ownership();
+        let observations = &app.snapshot_observations;
+        assert!(observations.active_ownership().is_some());
+        std::thread::scope(|scope| {
+            scope
+                .spawn(move || {
+                    assert!(observations.active_ownership().is_none());
+                })
+                .join()
+                .unwrap();
+        });
+        assert!(observations.active_ownership().is_some());
+    }
 
     #[test]
     fn nested_projection_reuses_ownership_until_the_outer_preparation_finishes() {

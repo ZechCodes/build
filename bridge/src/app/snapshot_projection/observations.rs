@@ -1,7 +1,32 @@
 //! Lifecycle-owned physical, review and task observations.
-use super::workspace_reviews::WorkspaceReviewRefresh;
+mod physical;
+#[cfg(test)]
+mod tests;
+
+use super::workspace_reviews::{RenderedWorkspaceReviewRefresh, WorkspaceReviewRefresh};
 use super::*;
+pub(super) use physical::PhysicalVersions;
+use physical::{PhysicalInputs, PhysicalObservations};
 use std::path::Path;
+
+pub(in crate::app) struct SnapshotObservationRefresh {
+    physical: PhysicalInputs,
+    reviews: WorkspaceReviewRefresh,
+}
+
+pub(in crate::app) struct RenderedSnapshotObservations {
+    physical: PhysicalObservations,
+    reviews: RenderedWorkspaceReviewRefresh,
+}
+
+impl SnapshotObservationRefresh {
+    pub(in crate::app) fn load(self) -> RenderedSnapshotObservations {
+        RenderedSnapshotObservations {
+            physical: self.physical.load(),
+            reviews: self.reviews.load(),
+        }
+    }
+}
 
 impl AppState {
     #[cfg(test)]
@@ -71,63 +96,40 @@ impl AppState {
             }
         }
     }
-    /// Lifecycle/background producer work. This is never called by a snapshot
-    /// read. Project repository/volume probes have a separate off-lock phase.
+    /// Startup owns the state exclusively. Keep the initial physical warmup
+    /// separate from loading review SQL, as in the periodic producer.
     pub(in crate::app) fn refresh_snapshot_observations(&mut self) -> WorkspaceReviewRefresh {
+        let capture = self.capture_snapshot_observations();
+        self.install_physical_observations(capture.physical.load());
+        capture.reviews
+    }
+
+    pub(in crate::app) fn capture_snapshot_observations(&mut self) -> SnapshotObservationRefresh {
         let plan_docs = self.capture_plan_doc_owners();
-        let previous_inputs = self.read_view.load();
-        let previous_branches = std::mem::take(&mut self.snapshot_observations.branches);
-        let mut paths = self.snapshot_paths();
-        paths.extend(
-            paths
-                .iter()
-                .map(|path| path.join(".git"))
-                .collect::<Vec<_>>(),
-        );
-        self.snapshot_observations.existing_paths =
-            paths.iter().filter(|path| path.exists()).cloned().collect();
-        self.snapshot_observations.branches = self
-            .runs
-            .iter()
-            .map(|(id, run)| (id.clone(), run.worktree.branch()))
-            .collect();
-        self.snapshot_observations.paths = paths
-            .into_iter()
-            .map(|path| {
-                let canonical = Self::canonical_root(&path);
-                (path, canonical)
-            })
-            .collect();
-        if let Some(context) = &previous_inputs.observations {
-            for owner in self.runs.keys() {
-                if context.scopes.physical_changed(self, owner)
-                    || previous_branches.get(owner)
-                        != self.snapshot_observations.branches.get(owner)
-                {
-                    self.mark_observation_owner_changed(owner);
-                }
-            }
-        }
         let workspaces = self
             .workspaces
             .list(None)
             .into_iter()
             .map(|workspace| workspace.id.clone())
-            .collect::<Vec<_>>();
-        self.snapshot_observations
-            .workspace_reviews
-            .retain(|id, _| workspaces.contains(id));
-        for id in &workspaces {
-            if previous_inputs
-                .observations
-                .as_ref()
-                .is_some_and(|context| context.scopes.workspace_physical_changed(self, id))
-            {
-                self.workspaces.observation_changes().mark(id);
-            }
+            .collect();
+        SnapshotObservationRefresh {
+            physical: self.capture_physical_observations(),
+            reviews: WorkspaceReviewRefresh::new(
+                self.workspace_review_reader(),
+                workspaces,
+                plan_docs,
+            ),
         }
-        WorkspaceReviewRefresh::new(self.workspace_review_reader(), workspaces, plan_docs)
     }
+
+    pub(in crate::app) fn install_snapshot_observations(
+        &mut self,
+        refresh: RenderedSnapshotObservations,
+    ) {
+        self.install_physical_observations(refresh.physical);
+        self.install_workspace_review_refresh(refresh.reviews);
+    }
+
     pub(in crate::app) fn refresh_workspace_snapshot_observation(&mut self, id: &str) {
         let Some(workspace) = self.workspaces.get(id).cloned() else {
             self.snapshot_observations.workspace_reviews.remove(id);
@@ -147,8 +149,13 @@ impl AppState {
         self.workspaces.observation_changes().mark(id);
     }
     fn observe_snapshot_path(&mut self, path: PathBuf) {
+        let version = self.read_view.next_version();
         let canonical = Self::canonical_root(&path);
         for observed in [path.clone(), path.join(".git")] {
+            self.snapshot_observations
+                .physical_versions
+                .paths
+                .insert(observed.clone(), version);
             if observed.exists() {
                 self.snapshot_observations.existing_paths.insert(observed);
             } else {
@@ -161,9 +168,11 @@ impl AppState {
         self.refresh_owner_plan_docs(owner);
         self.mark_observation_owner_changed(owner);
         if let Some(active) = self.runs.get(owner) {
-            self.snapshot_observations
-                .branches
-                .insert(owner.to_owned(), active.worktree.branch());
+            self.store_snapshot_branch(
+                owner,
+                active.worktree.branch(),
+                self.read_view.next_version(),
+            );
         }
         let path = self
             .plans
@@ -209,10 +218,21 @@ impl AppState {
     }
     pub(in crate::app) fn record_snapshot_run_branch(&mut self, owner: &str, branch: String) {
         self.mark_observation_owner_changed(owner);
-        self.snapshot_observations
-            .branches
-            .insert(owner.to_owned(), branch);
+        self.store_snapshot_branch(owner, branch, self.read_view.next_version());
     }
+
+    /// Successful repair supersedes the missing-path probe from this tick and
+    /// any older pass. The write already proved existence, so no new probe is needed.
+    pub(in crate::app) fn record_repaired_scratch(&mut self, owner: &str, path: PathBuf) {
+        self.snapshot_observations
+            .physical_versions
+            .paths
+            .insert(path.clone(), self.read_view.next_version());
+        self.snapshot_observations.existing_paths.insert(path);
+        self.mark_observation_owner_changed(owner);
+        self.mark_snapshot_owner_pending(owner);
+    }
+
     pub(in crate::app) fn snapshot_path_exists(&self, path: &Path) -> bool {
         if self.snapshot_observations.ready {
             self.snapshot_observations.existing_paths.contains(path)
@@ -249,6 +269,10 @@ impl AppState {
         path: &Path,
         canonical: &Path,
     ) {
+        self.snapshot_observations
+            .physical_versions
+            .paths
+            .insert(path.to_owned(), self.read_view.next_version());
         self.snapshot_observations
             .paths
             .insert(path.to_owned(), canonical.to_owned());
@@ -289,12 +313,7 @@ impl AppState {
                     }),
             )
             .chain(self.project_snapshot_scratch_paths())
-            .chain(
-                self.session_registry
-                    .agent_working_roots()
-                    .into_iter()
-                    .map(|(root, _)| root),
-            )
+            .chain(self.session_registry.agent_tab_roots())
             .collect()
     }
 }

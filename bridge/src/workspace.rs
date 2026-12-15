@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 #[cfg(test)]
 pub(crate) mod read_work_counts;
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub(crate) fn take_workspace_listing_visits() -> usize {
 }
 mod changes;
 mod file_reopen;
+mod observations;
 pub(crate) use file_reopen::FileReopen;
 #[cfg(test)]
 mod changes_tests;
@@ -153,12 +155,18 @@ pub struct WorkspaceFinish {
     pub repositories: Vec<RepositoryFinish>,
 }
 
+/// Maintenance captures one persistent root. A mutation replaces only the
+/// touched row's identity, even when restored to the same value later.
+pub(crate) type WorkspaceRows = imbl::HashMap<String, Arc<Workspace>>;
+
 /// In-memory index over manifests stored beneath a configured workspace root.
 #[derive(Debug)]
 pub struct WorkspaceRegistry {
     root: PathBuf,
     storage_anchor: crate::reclaim::containment::StorageAnchor,
-    workspaces: HashMap<String, Workspace>,
+    workspaces: WorkspaceRows,
+    latest_probe: u64,
+    git_mutations: HashMap<PathBuf, u64>,
     /// Once per process across the workspace's agents; restart asks again if
     /// the creator's missing name has still not been supplied.
     name_requests: HashSet<String>,
@@ -171,7 +179,9 @@ impl WorkspaceRegistry {
         let mut registry = Self {
             storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
             root,
-            workspaces: HashMap::new(),
+            workspaces: WorkspaceRows::new(),
+            latest_probe: 0,
+            git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
             observation_changes: Default::default(),
         };
@@ -192,7 +202,9 @@ impl WorkspaceRegistry {
         Self {
             storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
             root,
-            workspaces: HashMap::new(),
+            workspaces: WorkspaceRows::new(),
+            latest_probe: 0,
+            git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
             observation_changes: Default::default(),
         }
@@ -265,11 +277,12 @@ impl WorkspaceRegistry {
     }
 
     fn recover_interrupted(&mut self) -> Result<(), String> {
-        for workspace in self
+        for (_, workspace) in self
             .workspaces
-            .values_mut()
-            .filter(|workspace| workspace.status == WorkspaceStatus::Provisioning)
+            .iter_mut()
+            .filter(|(_, workspace)| workspace.status == WorkspaceStatus::Provisioning)
         {
+            let workspace = Arc::make_mut(workspace);
             workspace.status = WorkspaceStatus::Failed;
             self.observation_changes.mark(workspace.id.clone());
             for directory in workspace
@@ -356,7 +369,6 @@ impl WorkspaceRegistry {
             return Err("workspace.rename: name cannot be empty".to_string());
         }
         let mut workspace = self
-            .workspaces
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
@@ -376,7 +388,6 @@ impl WorkspaceRegistry {
     /// checkouts keep metadata here so their working copies remain untouched.
     pub fn set_locked(&mut self, id: &str, locked: bool) -> Result<Workspace, String> {
         let mut workspace = self
-            .workspaces
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
@@ -437,7 +448,7 @@ impl WorkspaceRegistry {
     }
 
     pub fn get(&self, id: &str) -> Option<&Workspace> {
-        self.workspaces.get(id)
+        self.workspaces.get(id).map(Arc::as_ref)
     }
 
     pub fn record_git_repository(
@@ -463,7 +474,6 @@ impl WorkspaceRegistry {
 
     pub fn reopen(&mut self, id: &str) -> Result<(), String> {
         let mut workspace = self
-            .workspaces
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
@@ -488,7 +498,7 @@ impl WorkspaceRegistry {
     /// Borrowed membership for exact structural validation; callers preserve
     /// their separately captured name/id ordering rather than using this order.
     pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = &Workspace> {
-        self.workspaces.values()
+        self.workspaces.values().map(Arc::as_ref)
     }
 
     pub fn list(&self, project_id: Option<&str>) -> Vec<&Workspace> {
@@ -497,8 +507,7 @@ impl WorkspaceRegistry {
         #[cfg(test)]
         warm_work_counts::workspace_list(self.workspaces.len());
         let mut workspaces = self
-            .workspaces
-            .values()
+            .iter()
             .filter(|workspace| {
                 #[cfg(test)]
                 LISTING_VISITS.with(|count| count.set(count.get() + 1));
@@ -519,30 +528,9 @@ impl WorkspaceRegistry {
 
     /// Capture local observations without changing memory or manifests.
     pub(crate) fn observe_local_capabilities(&self) -> Vec<Workspace> {
-        let mut observations = Vec::new();
-        for mut workspace in self.workspaces.values().cloned() {
-            let mut changed = false;
-            for directory in &mut workspace.directories {
-                let Ok(repository) = git2::Repository::open_ext(
-                    &directory.path,
-                    git2::RepositoryOpenFlags::NO_SEARCH,
-                    std::iter::empty::<&Path>(),
-                ) else {
-                    continue;
-                };
-                let branch = repository
-                    .head()
-                    .ok()
-                    .and_then(|head| head.shorthand().map(str::to_string));
-                changed |= !directory.is_git || directory.branch != branch;
-                directory.is_git = true;
-                directory.branch = branch;
-            }
-            if changed {
-                observations.push(workspace);
-            }
-        }
-        observations
+        self.iter()
+            .filter_map(Workspace::observe_capabilities)
+            .collect()
     }
 
     pub(crate) fn apply_local_capabilities(&mut self, workspace: Workspace) -> Result<(), String> {
@@ -564,26 +552,42 @@ impl WorkspaceRegistry {
     }
 
     pub(crate) fn observe_finished_local(&self) -> Vec<String> {
-        self.workspaces
-            .values()
-            .filter(|workspace| workspace.status == WorkspaceStatus::Finished)
-            .filter(|workspace| {
-                workspace.directories.iter().any(|directory| {
-                    if !directory.path.is_dir() {
-                        return true;
-                    }
-                    if !directory.is_git {
-                        return false;
-                    }
-                    let head = git_output(&directory.path, &["rev-parse", "HEAD"]);
-                    let dirty = git_output(&directory.path, &["status", "--porcelain"]);
-                    head.ok().as_ref() != directory.finished_head.as_ref()
-                        || dirty.is_err()
-                        || dirty.is_ok_and(|status| !status.is_empty())
-                })
-            })
-            .map(|workspace| workspace.id.clone())
+        self.iter()
+            .filter(|row| row.needs_reopen())
+            .map(|row| row.id.clone())
             .collect()
+    }
+
+    pub(crate) fn snapshot_rows(&self) -> WorkspaceRows {
+        self.workspaces.clone()
+    }
+
+    /// A checkout can change HEAD without replacing its Ready workspace row.
+    /// Include every alias resolved by the off-lock repository worker.
+    pub(crate) fn record_git_mutations(&mut self, roots: &[PathBuf], version: u64) {
+        for root in roots {
+            self.git_mutations.insert(root.clone(), version);
+        }
+    }
+
+    pub(crate) fn git_probe_is_current(&self, row: &Workspace, version: u64) -> bool {
+        row.directories.iter().all(|directory| {
+            self.git_mutations
+                .get(&directory.path)
+                .is_none_or(|mutation| *mutation <= version)
+        })
+    }
+
+    /// A newer completed pass supersedes earlier sightings even if the
+    /// newer pass did not need to change any rows.
+    pub(crate) fn accept_probe(&mut self, version: u64) -> bool {
+        if version <= self.latest_probe {
+            return false;
+        }
+        self.latest_probe = version;
+        // The probe watermark now rejects every read older than these writes.
+        self.git_mutations.retain(|_, mutation| *mutation > version);
+        true
     }
 
     /// Reserve and persist a workspace before any expensive copy starts.
@@ -1032,7 +1036,7 @@ impl WorkspaceRegistry {
         source_id: String,
         is_git: bool,
     ) -> Workspace {
-        if let Some(existing) = self.workspaces.get(&id) {
+        if let Some(existing) = self.get(&id) {
             return existing.clone();
         }
         let workspace =
@@ -1101,7 +1105,7 @@ impl WorkspaceRegistry {
 
     /// Install a validated memory-only adoption without filesystem work.
     pub(crate) fn install_prepared_root_adoption(&mut self, workspace: Workspace) -> Workspace {
-        if let Some(existing) = self.workspaces.get(&workspace.id) {
+        if let Some(existing) = self.get(&workspace.id) {
             return existing.clone();
         }
         self.install_workspace(workspace.clone());
@@ -1482,7 +1486,7 @@ mod tests {
         let sources = vec![source(temp.path(), "one", "one")];
         let mut registry = WorkspaceRegistry::load(temp.path().join("workspaces")).unwrap();
         let workspace = registry.begin("project", "finished", &sources).unwrap();
-        let finished = registry.workspaces.get_mut(&workspace.id).unwrap();
+        let finished = Arc::make_mut(registry.workspaces.get_mut(&workspace.id).unwrap());
         finished.status = WorkspaceStatus::Finished;
         persist(finished).unwrap();
         let manifest = workspace.root.join(MANIFEST_FILE);
@@ -1696,7 +1700,7 @@ mod tests {
         let root = temp.path().join("workspaces");
         let mut registry = WorkspaceRegistry::load(&root).unwrap();
         let workspace = registry.begin("project", "failed", &sources).unwrap();
-        let failed = registry.workspaces.get_mut(&workspace.id).unwrap();
+        let failed = Arc::make_mut(registry.workspaces.get_mut(&workspace.id).unwrap());
         failed.status = WorkspaceStatus::Failed;
         persist(failed).unwrap();
 

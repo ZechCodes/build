@@ -6,6 +6,8 @@ mod mcp_addresses;
 mod mcp_bootstrap;
 mod mcp_history;
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
 pub(in crate::app) use mcp_addresses::metrics as mcp_metadata_metrics;
 pub(in crate::app) use mcp_addresses::{FrozenMcpAddress, IssuedCodingAddress, McpAddresses};
 pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
@@ -54,7 +56,7 @@ impl AppState {
         if self.read_context.load().is_some() {
             return;
         }
-        self.read_context.store(Some(Arc::new(ReadContext {
+        let initial = Arc::new(ReadContext {
             tasks: self.task_read_context(),
             threads: self.thread_read_context(),
             addresses: Arc::new(McpAddresses::capture(self)),
@@ -62,7 +64,9 @@ impl AppState {
             deleting_project: self.project_deletion_in_progress,
             deletion_addresses: self.deletion_pending_addresses(),
             mutations: super::mutations::MutationAuthority::capture(self),
-        })));
+        });
+        self.read_context
+            .compare_and_swap(&None::<Arc<ReadContext>>, Some(initial));
     }
 
     /// Only this owner's durable save can add identities to read admission.
@@ -71,64 +75,61 @@ impl AppState {
     pub(in crate::app) fn publish_read_owner(&self, owner: &str, saved: bool) {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("read_context.owner");
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
-        let mut next = (*previous).clone();
-        if saved {
-            next.threads.update_owner(self, owner);
-            Arc::make_mut(&mut next.addresses).update_owner(self, owner);
-            if !self.snapshot_projection_initialized() {
-                Arc::make_mut(&mut next.bootstrap).update_owner(self, owner);
+        self.update_read_context(|previous| {
+            let mut next = previous.clone();
+            if saved {
+                next.threads.update_owner(self, owner);
+                Arc::make_mut(&mut next.addresses).update_owner(self, owner);
+                if !self.snapshot_projection_initialized() {
+                    Arc::make_mut(&mut next.bootstrap).update_owner(self, owner);
+                }
+            } else {
+                next.threads.retain_owner_agents(self, owner);
+                Arc::make_mut(&mut next.addresses).retain_owner_agents(self, owner);
             }
-        } else {
-            next.threads.retain_owner_agents(self, owner);
-            Arc::make_mut(&mut next.addresses).retain_owner_agents(self, owner);
-        }
-        next.tasks = self.task_read_context();
-        next.tasks
-            .retain_live_owners(&previous.tasks, self, Some((owner, saved)));
-        next.deleting_project = self.project_deletion_in_progress;
-        next.deletion_addresses = self.deletion_pending_addresses();
-        next.mutations = super::mutations::MutationAuthority::capture(self);
-        self.read_context.store(Some(Arc::new(next)));
+            next.tasks = self.task_read_context();
+            next.tasks
+                .retain_live_owners(&previous.tasks, self, Some((owner, saved)));
+            next.deleting_project = self.project_deletion_in_progress;
+            next.deletion_addresses = self.deletion_pending_addresses();
+            next.mutations = super::mutations::MutationAuthority::capture(self);
+            next
+        });
     }
 
-    /// Reset installs every alias and canonical head before this one store.
+    /// Reset installs every alias and canonical head in one publication.
     pub(in crate::app) fn publish_read_owners(&self, owners: &std::collections::HashSet<String>) {
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
-        let mut next = (*previous).clone();
-        for owner in owners {
-            next.threads.update_owner(self, owner);
-            Arc::make_mut(&mut next.addresses).update_owner(self, owner);
-            if !self.snapshot_projection_initialized() {
-                Arc::make_mut(&mut next.bootstrap).update_owner(self, owner);
+        self.update_read_context(|previous| {
+            let mut next = previous.clone();
+            for owner in owners {
+                next.threads.update_owner(self, owner);
+                Arc::make_mut(&mut next.addresses).update_owner(self, owner);
+                if !self.snapshot_projection_initialized() {
+                    Arc::make_mut(&mut next.bootstrap).update_owner(self, owner);
+                }
             }
-        }
-        next.tasks = self.task_read_context();
-        next.tasks
-            .retain_saved_owners(&previous.tasks, self, owners);
-        next.deleting_project = self.project_deletion_in_progress;
-        next.deletion_addresses = self.deletion_pending_addresses();
-        next.mutations = super::mutations::MutationAuthority::capture(self);
-        self.read_context.store(Some(Arc::new(next)));
+            next.tasks = self.task_read_context();
+            next.tasks
+                .retain_saved_owners(&previous.tasks, self, owners);
+            next.deleting_project = self.project_deletion_in_progress;
+            next.deletion_addresses = self.deletion_pending_addresses();
+            next.mutations = super::mutations::MutationAuthority::capture(self);
+            next
+        });
     }
 
     pub(in crate::app) fn forget_read_owner(&self, owner: &str) {
         self.publish_owner_snapshot_projection(owner);
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
-        let mut next = (*previous).clone();
-        next.threads.forget_owner(owner);
-        Arc::make_mut(&mut next.addresses).forget_owner(self, owner);
-        next.tasks = self.task_read_context();
-        next.tasks.retain_live_owners(&previous.tasks, self, None);
-        next.tasks.forget_live_owner(owner);
-        next.mutations = super::mutations::MutationAuthority::capture(self);
-        self.read_context.store(Some(Arc::new(next)));
+        self.update_read_context(|previous| {
+            let mut next = previous.clone();
+            next.threads.forget_owner(owner);
+            Arc::make_mut(&mut next.addresses).forget_owner(self, owner);
+            next.tasks = self.task_read_context();
+            next.tasks.retain_live_owners(&previous.tasks, self, None);
+            next.tasks.forget_live_owner(owner);
+            next.mutations = super::mutations::MutationAuthority::capture(self);
+            next
+        });
     }
 
     /// Project/workspace links are published independently
@@ -144,9 +145,21 @@ impl AppState {
     pub(in crate::app) fn publish_read_metadata_only(&self) {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("read_context.metadata");
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
+        self.update_read_context(|previous| self.read_metadata_from(previous));
+    }
+
+    /// A sibling may commit a different overlay while this candidate is being
+    /// built. Recompute from its accepted root on conflict. Keep persistence,
+    /// notices, and other one-shot effects outside the retryable update.
+    fn update_read_context(&self, mut update: impl FnMut(&ReadContext) -> ReadContext) {
+        self.read_context.rcu(|current| {
+            current
+                .as_deref()
+                .map(|previous| Arc::new(update(previous)))
+        });
+    }
+
+    fn read_metadata_from(&self, previous: &ReadContext) -> ReadContext {
         let mut addresses = Arc::clone(&previous.addresses);
         Arc::make_mut(&mut addresses).refresh_order(self);
         let mut next = ReadContext {
@@ -159,7 +172,7 @@ impl AppState {
             mutations: super::mutations::MutationAuthority::capture(self),
         };
         next.tasks.retain_live_owners(&previous.tasks, self, None);
-        self.read_context.store(Some(Arc::new(next)));
+        next
     }
 
     /// Before first snapshot warming, a listener reads its committed settings
@@ -177,22 +190,25 @@ impl AppState {
         {
             return;
         }
-        let mut next = (*previous).clone();
-        Arc::make_mut(&mut next.bootstrap).settings = HarnessSettings {
-            default_harness: self.default_harness,
-            role_models: self.role_models.clone(),
-        };
-        self.read_context.store(Some(Arc::new(next)));
+        self.update_read_context(|previous| {
+            let mut next = previous.clone();
+            Arc::make_mut(&mut next.bootstrap).settings = HarnessSettings {
+                default_harness: self.default_harness,
+                role_models: self.role_models.clone(),
+            };
+            next
+        });
     }
 
     /// A receipt transition must not republish a borrowed or unsaved roster.
     pub(in crate::app) fn publish_read_operations(&self) {
-        let Some(previous) = self.read_context.load_full() else {
-            return;
-        };
-        let mut next = (*previous).clone();
+        self.update_read_context(|previous| self.read_operations_from(previous));
+    }
+
+    fn read_operations_from(&self, previous: &ReadContext) -> ReadContext {
+        let mut next = previous.clone();
         next.threads.refresh_operations(self);
-        self.read_context.store(Some(Arc::new(next)));
+        next
     }
 
     pub(in crate::app) fn read_service(&self) -> ReadService {

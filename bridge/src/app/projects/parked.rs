@@ -11,11 +11,30 @@
 
 use super::configured_primary_path;
 use crate::app::AppState;
+use serde_json::Value;
 
 impl AppState {
     /// Load every parked project whose folder is back, and answer their ids.
     pub(in crate::app) fn revive_parked_projects(&mut self) -> Vec<String> {
-        if self.projects.parked().is_empty() {
+        let returned = Self::probe_parked_projects(self.projects.parked().to_vec());
+        self.revive_observed_projects(returned)
+    }
+
+    pub(in crate::app) fn probe_parked_projects(mut parked: Vec<Value>) -> Vec<Value> {
+        parked.retain(|entry| {
+            configured_primary_path(entry).is_some_and(|path| std::path::Path::new(path).exists())
+        });
+        parked
+    }
+
+    pub(in crate::app) fn revive_observed_projects(&mut self, returned: Vec<Value>) -> Vec<String> {
+        if returned.is_empty()
+            || !self
+                .projects
+                .parked()
+                .iter()
+                .any(|entry| returned.contains(entry))
+        {
             return Vec::new();
         }
         if let Err(error) = self.mark_device_lifecycle_dirty() {
@@ -23,9 +42,11 @@ impl AppState {
             return Vec::new();
         }
         self.device_lifecycle_holds += 1;
-        let returned = self.projects.take_returned(|entry| {
-            configured_primary_path(entry).is_some_and(|path| std::path::Path::new(path).exists())
-        });
+        // Match the complete captured configuration. Restoration checks the
+        // live deletion fence and re-parks folders that have disappeared.
+        let returned = self
+            .projects
+            .take_returned(|entry| returned.contains(entry));
         let revived: Vec<String> = returned
             .iter()
             .filter_map(|entry| self.restore_configured_project(entry))

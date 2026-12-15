@@ -1,11 +1,112 @@
 //! Periodic producers replace maintenance formerly triggered by list reads.
 use super::AppState;
 use crate::app::off_the_workers;
+use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub(in crate::app) struct MaintenanceInputs {
+    board: crate::app::board::BoardRefresh,
+    workspaces: crate::app::workspaces::WorkspaceSnapshotRefresh,
+    projects: super::ProjectSnapshotRefresh,
+    tasks: super::task_observations::ProjectTaskRefresh,
+    observations: super::observations::SnapshotObservationRefresh,
+}
+
+pub(in crate::app) struct MaintenanceResults {
+    board: crate::app::board::BoardChanges,
+    workspaces: crate::app::workspaces::WorkspaceChanges,
+    projects: super::RenderedProjectSnapshotRefresh,
+    tasks: super::task_observations::LoadedProjectTaskRefresh,
+    observations: super::observations::RenderedSnapshotObservations,
+}
+
+impl MaintenanceInputs {
+    pub(in crate::app) fn load(self) -> MaintenanceResults {
+        let workspaces = self.workspaces.load();
+        let tasks = self.tasks.with_returning(&workspaces.returned);
+        MaintenanceResults {
+            workspaces,
+            board: self.board.load(),
+            projects: self.projects.render(),
+            tasks: tasks.load(),
+            observations: self.observations.load(),
+        }
+    }
+}
+
+/// Lifecycle writes and attention stamps can each request immediate publication.
+/// During this exclusive edit they share the pass's one off-lock assembly.
+struct MaintenanceInstall<'a>(&'a mut AppState);
+
+impl Drop for MaintenanceInstall<'_> {
+    fn drop(&mut self) {
+        self.0.installing_maintenance = false;
+    }
+}
+
+impl MaintenanceInstall<'_> {
+    fn apply(self, mut results: MaintenanceResults) {
+        self.0.installing_maintenance = true;
+        let revived = self
+            .0
+            .install_workspace_snapshot_refresh(results.workspaces);
+        results.tasks.bind_revivals(self.0, &revived);
+        self.0.install_snapshot_observations(results.observations);
+        self.0.install_board_refresh(results.board);
+        self.0.install_project_task_refresh(results.tasks);
+        self.0.install_project_snapshot_refresh(results.projects);
+    }
+}
+
 impl AppState {
+    pub(in crate::app) fn defer_maintenance_notice(&self, mut lists: BoardLists) -> bool {
+        if !self.installing_maintenance {
+            return false;
+        }
+        let pending = &self.maintenance_notice;
+        if let Some((_, previous)) = pending.get() {
+            lists.merge(previous);
+        }
+        pending.set(Some((self.read_view.next_version(), lists)));
+        true
+    }
+
+    /// Rejected or superseded projections leave the notice for the next
+    /// full capture. Readers must see the new board before being notified.
+    pub(super) fn publish_maintenance_notice(&self, receipt: Option<u64>) {
+        let pending = &self.maintenance_notice;
+        if let Some((revision, lists)) = pending.get() {
+            if receipt == Some(revision) {
+                pending.set(None);
+                self.changes.note_board_lists(lists);
+            }
+        }
+    }
+
+    pub(in crate::app) fn capture_maintenance_inputs(&mut self) -> MaintenanceInputs {
+        MaintenanceInputs {
+            workspaces: self.capture_workspace_snapshot_refresh(),
+            board: self.capture_board_refresh(),
+            projects: self.capture_project_snapshot_refresh(),
+            tasks: self.capture_project_task_refresh(),
+            observations: self.capture_snapshot_observations(),
+        }
+    }
+
+    pub(in crate::app) fn install_maintenance_results(
+        &mut self,
+        results: MaintenanceResults,
+    ) -> Option<MaintenanceProjection> {
+        MaintenanceInstall(self).apply(results);
+        // Alias and live binding changes need a fresh admission overlay even
+        // on ticks where no workspace manifest required a write.
+        let _ownership = self.begin_snapshot_ownership();
+        self.publish_read_metadata_only();
+        self.capture_maintenance_projection()
+    }
+
     /// Let integration fixtures exercise the real periodic producer without
     /// waiting a full production interval.
     #[cfg(feature = "testing")]
@@ -36,33 +137,106 @@ impl AppState {
                 let Some(state) = state.upgrade() else {
                     return;
                 };
-                let captured = off_the_workers(move || {
-                    let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.capture");
-                    app.revive_parked_projects();
-                    app.refresh_workspace_snapshot_observations();
-                    app.refresh_board_observations();
-                    let reviews = app.refresh_snapshot_observations();
-                    (
-                        Arc::clone(&state),
-                        app.capture_project_snapshot_refresh(),
-                        app.capture_project_task_refresh(),
-                        reviews,
-                    )
-                })
-                .await;
                 off_the_workers(move || {
-                    let (state, refresh, tasks, reviews) = captured;
-                    let rendered = refresh.render();
-                    let tasks = tasks.load();
-                    let reviews = reviews.load();
-                    let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                    app.install_workspace_review_refresh(reviews);
-                    app.install_project_task_refresh(tasks);
-                    app.install_project_snapshot_refresh(rendered);
-                    app.publish_snapshot_projection();
+                    let inputs = LoggedAppLock::lock(&state, "snapshot.maintenance.capture")
+                        .capture_maintenance_inputs();
+                    let results = inputs.load();
+                    let captured = {
+                        let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
+                        app.install_maintenance_results(results)
+                    };
+                    if let Some(captured) = captured {
+                        let delta = captured.assemble();
+                        let app = LoggedAppLock::lock(&state, "snapshot.maintenance.publish");
+                        if app.can_publish_snapshot_projection() {
+                            app.publish_prepared_snapshot_projection(delta);
+                        }
+                    }
                 })
                 .await;
             }
         });
+    }
+}
+
+/// Keep the exact shared base through comparison and aggregate assembly.
+/// The installer checks it again inside the publication CAS loop.
+pub(in crate::app) struct MaintenanceProjection {
+    base: Arc<super::ReadView>,
+    delta: super::SnapshotDelta,
+    projection: super::incremental::FullProjection,
+}
+
+impl MaintenanceProjection {
+    pub(in crate::app) fn assemble(self) -> super::SnapshotDelta {
+        self.projection.assemble(self.delta, &self.base)
+    }
+}
+
+impl AppState {
+    pub(in crate::app) fn capture_maintenance_projection(&self) -> Option<MaintenanceProjection> {
+        if !self.can_publish_snapshot_projection() {
+            return None;
+        }
+        let receipts = self.snapshot_observations.pending_owners.snapshot();
+        let _ownership = self.begin_snapshot_ownership();
+        let base = self.read_view.load();
+        let delta = super::SnapshotDelta::new(self.read_view.next_version());
+        let (delta, projection) = {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("publication.global");
+            self.capture_full_projection(delta, &base)
+        };
+        let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
+        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
+        let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);
+        Some(MaintenanceProjection {
+            base,
+            delta: delta.with_owner_receipts(receipts),
+            projection,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maintenance_assembles_lists_while_a_sibling_publishes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/maintenance-assembly.sock",
+        );
+        app.initialize_snapshot_projection();
+        let clock = app.frame_clock.clone();
+        let samples = clock.capture_phases();
+        let state = Arc::new(Mutex::new(app));
+        let captured = {
+            let timer = clock.frame("other");
+            let app = timer.lock(&state);
+            app.capture_maintenance_projection().unwrap()
+        };
+        let app = state.lock().unwrap();
+        let worker = std::thread::spawn(move || captured.assemble());
+        app.mark_snapshot_owner_pending("next");
+        app.publish_owner_snapshot_projection("sibling");
+        let accepted = app.read_view.load();
+        app.publish_prepared_snapshot_projection(worker.join().unwrap());
+        assert!(Arc::ptr_eq(&accepted, &app.read_view.load()));
+        let phases = samples.snapshot();
+        let held = &phases["other"];
+        assert_eq!(held["entered.lock"]["count"], 1);
+        assert!(
+            held["publication.incremental.board_json"].is_null(),
+            "{held}"
+        );
+        assert!(
+            held["publication.incremental.list_json"].is_null(),
+            "{held}"
+        );
     }
 }

@@ -581,6 +581,16 @@ impl AppState {
 
     /// Render already observed board state without starting maintenance.
     pub(in crate::app) fn board_snapshot(&self) -> Value {
+        let mut board = self.board_projection_rows();
+        let items = board["items"].as_array_mut().expect("board items");
+        items.extend(self.snapshot_watched_task_rows());
+        crate::branch::sort_by_anchor(items);
+        board
+    }
+
+    /// Publication joins immutable task payloads and sorts the aggregate once.
+    /// Direct board reads above still materialize the complete wire response.
+    pub(in crate::app) fn board_projection_rows(&self) -> Value {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.board");
         let runs: Vec<Value> = {
@@ -633,7 +643,7 @@ impl AppState {
         // is what brings it in; from there its row leaves the same way every
         // other row does — Done, deleted, or dismissed — never on its own.
         // This filter is the feed list's alone.
-        let mut items: Vec<Value> = self
+        let items: Vec<Value> = self
             .cached_work_items(&checkouts.rows)
             .into_iter()
             .filter(|row| {
@@ -641,11 +651,6 @@ impl AppState {
                     || !row["run_id"].is_null()
             })
             .collect();
-        // The tasks the user is watching, in the same list as the
-        // conversations so the two interleave by `anchor` for free (spec:
-        // Tasks → Watching). A row's absence is how unwatching shows.
-        items.extend(self.snapshot_watched_task_rows());
-        crate::branch::sort_by_anchor(&mut items);
         #[cfg(test)]
         let _assemble_phase = crate::timing::phase_samples::phase("publication.board_assemble");
         super::assembly::BoardSnapshot {
@@ -780,7 +785,6 @@ impl AppState {
     }
 
     pub(in crate::app) fn observe_conversationless_rows(&mut self, external_worktrees: &[Value]) {
-        let now = now_rfc3339();
         let external_keys = external_worktrees.iter().filter_map(|entry| {
             let project_id = entry["project_id"].as_str()?;
             Some(match entry["branch"].as_str() {
@@ -788,8 +792,13 @@ impl AppState {
                 None => entry["worktree_id"].as_str()?.to_string(),
             })
         });
+        self.observe_checkout_keys(external_keys);
+    }
+
+    pub(super) fn observe_checkout_keys(&mut self, keys: impl IntoIterator<Item = String>) {
+        let now = now_rfc3339();
         let mut changed = false;
-        for key in external_keys {
+        for key in keys {
             changed |= self.board.attention_mut().observe_row(&key, &now);
         }
         if changed {

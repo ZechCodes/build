@@ -73,12 +73,14 @@ impl AppState {
         }
         Ok(value)
     }
-    pub(in crate::app) fn invalidate_observed_repository_roots(&self, roots: &[PathBuf]) {
+    pub(in crate::app) fn invalidate_observed_repository_roots(&mut self, roots: &[PathBuf]) {
         for root in roots {
             self.invalidate_snapshot_checkout_observations(root);
             self.note_git_at(root);
         }
         if !roots.is_empty() {
+            self.workspaces
+                .record_git_mutations(roots, self.read_view.next_version());
             self.note_board_lists_changed(crate::changes::BoardLists {
                 projects: true,
                 workspaces: true,

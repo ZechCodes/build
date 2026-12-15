@@ -75,7 +75,7 @@ pub(super) struct TaskRow {
     pub value: SharedJson,
 }
 
-pub(super) fn tasks(app: &AppState, previous: &[TaskRow]) -> Vec<TaskRow> {
+pub(super) fn tasks(sources: Vec<Arc<Value>>, previous: &[TaskRow]) -> Vec<TaskRow> {
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("publication.incremental.task_reuse");
     // SQL replaces one immutable task payload at a time. Keep both the digest
@@ -89,7 +89,7 @@ pub(super) fn tasks(app: &AppState, previous: &[TaskRow]) -> Vec<TaskRow> {
         .collect::<HashMap<_, _>>();
     #[cfg(test)]
     drop(_task_index_phase);
-    app.snapshot_watched_task_shared_rows()
+    sources
         .into_iter()
         .map(|source| {
             if let Some(old) = indexed.get(&Arc::as_ptr(&source)) {

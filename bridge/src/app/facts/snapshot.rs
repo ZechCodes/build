@@ -499,6 +499,11 @@ impl PushFacts {
         }
     }
 
+    pub(in crate::app) fn with_lists(mut self, lists: SharedJson) -> Self {
+        self.lists = lists;
+        self
+    }
+
     fn lists(&self, requested: BoardLists) -> Value {
         let fields = [
             ("projects", requested.projects),

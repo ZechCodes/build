@@ -46,6 +46,7 @@ impl WorkspaceRegistry {
         let current = self
             .workspaces
             .get_mut(id)
+            .map(Arc::make_mut)
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
         Ok(WorkspaceMutation {
             id: id.into(),
@@ -56,6 +57,10 @@ impl WorkspaceRegistry {
     }
 
     pub(super) fn install_workspace(&mut self, workspace: Workspace) {
+        self.install_shared_workspace(Arc::new(workspace));
+    }
+
+    pub(crate) fn install_shared_workspace(&mut self, workspace: Arc<Workspace>) {
         if !workspace.waiting_for_name {
             self.name_requests.remove(&workspace.id);
         }
@@ -72,31 +77,36 @@ impl WorkspaceRegistry {
         let refresh_legacy = loaded.is_some();
         let legacy = self.root.join(".legacy");
         let mut previous = std::mem::take(&mut self.workspaces);
-        let mut loaded = loaded.unwrap_or_default();
-        for (id, workspace) in &mut loaded {
+        let mut rows = WorkspaceRows::new();
+        for (id, mut workspace) in loaded.unwrap_or_default() {
             if !workspace.managed {
-                refresh_adopted_record(workspace, &legacy);
+                refresh_adopted_record(&mut workspace, &legacy);
             }
-            if previous.remove(id).as_ref() != Some(workspace) {
-                self.observation_changes.mark(id.clone());
-            }
+            let row = match previous.remove(&id) {
+                Some(old) if *old == workspace => old,
+                _ => {
+                    self.observation_changes.mark(id.clone());
+                    Arc::new(workspace)
+                }
+            };
+            rows.insert(id, row);
         }
         for (id, mut workspace) in previous {
             if workspace.managed {
                 self.observation_changes.mark(id);
             } else {
-                if refresh_legacy && refresh_adopted_record(&mut workspace, &legacy) {
+                if refresh_legacy && refresh_adopted_record(Arc::make_mut(&mut workspace), &legacy)
+                {
                     self.observation_changes.mark(id.clone());
                 }
-                loaded.insert(id, workspace);
+                rows.insert(id, workspace);
             }
         }
         self.name_requests.retain(|id| {
-            loaded
-                .get(id)
+            rows.get(id)
                 .is_some_and(|workspace| workspace.waiting_for_name)
         });
-        self.workspaces = loaded;
+        self.workspaces = rows;
     }
 }
 

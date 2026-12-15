@@ -15,9 +15,11 @@ mod branch_delete;
 mod deferred_creation;
 mod deletion;
 mod directories;
+mod discovery;
 pub(in crate::app) mod git_initialization;
 pub(in crate::app) mod journal_creation;
 mod lock;
+mod maintenance;
 mod naming;
 mod ownership;
 mod projection_rendering;
@@ -26,6 +28,7 @@ mod secret_sources;
 mod sizes;
 mod snapshots;
 
+pub(in crate::app) use maintenance::{WorkspaceChanges, WorkspaceSnapshotRefresh};
 #[cfg(test)]
 pub(in crate::app) use ownership::work_counts as ownership_work_counts;
 pub(in crate::app) use ownership::{ProjectionOwnership, ProjectionStructure, RootsOwnership};
@@ -492,51 +495,6 @@ impl AppState {
     pub(crate) fn workspace_list(&mut self, params: &Value) -> Result<Value, String> {
         self.refresh_workspace_snapshot_observations();
         self.workspace_list_snapshot(params)
-    }
-
-    pub(in crate::app) fn refresh_workspace_snapshot_observations(&mut self) {
-        self.device_lifecycle_holds += 1;
-        let result = self
-            .adopt_legacy_workspaces()
-            .and_then(|_| self.apply_workspace_snapshot_observations());
-        if let Err(error) = result {
-            eprintln!("device sync workspace refresh: {error}");
-        }
-        self.publish_read_metadata();
-        self.device_lifecycle_holds -= 1;
-        self.settle_device_lifecycle();
-    }
-
-    fn apply_workspace_snapshot_observations(&mut self) -> Result<(), String> {
-        let capabilities = self.workspaces.observe_local_capabilities();
-        let finished = self.workspaces.observe_finished_local();
-        if capabilities.is_empty() && finished.is_empty() {
-            return Ok(());
-        }
-        self.mark_device_lifecycle_dirty()?;
-        for workspace in capabilities
-            .into_iter()
-            .filter(|workspace| self.refuse_archived_project(&workspace.project_id).is_ok())
-            .collect::<Vec<_>>()
-        {
-            let id = workspace.id.clone();
-            if let Err(error) = self.workspaces.apply_local_capabilities(workspace) {
-                eprintln!("device sync workspace refresh {id}: {error}");
-            }
-        }
-        // Capabilities can reveal a new repository in a finished directory.
-        // Re-observe after applying them; the marker already covers this pass.
-        for id in self.workspaces.observe_finished_local() {
-            if self.workspaces.get(&id).is_some_and(|workspace| {
-                self.refuse_archived_project(&workspace.project_id).is_err()
-            }) {
-                continue;
-            }
-            if let Err(error) = self.workspaces.reopen(&id) {
-                eprintln!("device sync workspace reopen {id}: {error}");
-            }
-        }
-        Ok(())
     }
 
     fn workspace_json(&self, workspace: &Workspace) -> Value {
@@ -1395,219 +1353,10 @@ impl AppState {
 
     fn adopt_legacy_workspaces(&mut self) -> Result<(), String> {
         self.device_lifecycle_holds += 1;
-        let result = self.adopt_legacy_workspace_rows();
+        let result = discovery::Discovery::capture(self).load().install(self);
         self.device_lifecycle_holds -= 1;
         self.settle_device_lifecycle();
         result
-    }
-
-    fn adopt_legacy_workspace_rows(&mut self) -> Result<(), String> {
-        let primary = self
-            .projects
-            .iter()
-            .filter(|project| project.sources.len() == 1)
-            .map(|project| {
-                let source_id = project
-                    .sources
-                    .first()
-                    .map(|source| source.id.clone())
-                    .unwrap_or_else(|| "root".to_string());
-                (
-                    project.id.clone(),
-                    project.name.clone(),
-                    project.repo_path.clone(),
-                    source_id,
-                    project.is_git,
-                )
-            })
-            .collect::<Vec<_>>();
-        for (project_id, name, path, source_id, is_git) in primary {
-            let id = format!("legacy-{project_id}");
-            self.adopt_observed_root(&project_id, id, name, path, source_id, is_git)?;
-        }
-        // A durable workspace may use a run-shaped entity solely as its
-        // conversation owner. Such owners deliberately have no Git base branch;
-        // their root is already represented by the manifest, so do not also
-        // import them as legacy one-directory workspaces. Real Git adoptions
-        // retain their base branch and their run-id workspace compatibility.
-        //
-        // A project's conversation owner is the same shape and no workspace at
-        // all: it stands in Build's own scratch directory, which no manifest
-        // names, so the root test above would import it. A project is not one
-        // of its own workspaces — adopting it put the project agent in its own
-        // `list_workspaces`, where it found itself and sent itself work.
-        let workspace_roots = self
-            .workspaces
-            .list(None)
-            .into_iter()
-            .map(|workspace| workspace.root.clone())
-            .collect::<Vec<_>>();
-        let runs = self
-            .runs
-            .values()
-            .filter(|run| !self.is_project_conversation_owner(&run.run.id.0))
-            .filter(|run| {
-                !run.worktree.base_branch.is_empty()
-                    || !workspace_roots
-                        .iter()
-                        .any(|root| same_path(root, &run.worktree.path))
-            })
-            .map(|run| {
-                let project_id = self
-                    .projects
-                    .project_id_of(&run.run.id.0)
-                    .unwrap_or_default()
-                    .to_string();
-                let source_id = self
-                    .projects
-                    .get(&project_id)
-                    .and_then(|project| project.sources.first())
-                    .map(|source| source.id.clone())
-                    .unwrap_or_else(|| "root".to_string());
-                (
-                    project_id,
-                    run.run.id.0.clone(),
-                    run.worktree.name.clone(),
-                    run.worktree.path.clone(),
-                    source_id,
-                )
-            })
-            .collect::<Vec<_>>();
-        for (project_id, id, name, path, source_id) in runs {
-            self.adopt_observed_root(&project_id, id, name, path, source_id, true)?;
-        }
-        self.adopt_external_git_worktrees()
-    }
-
-    fn adopt_observed_root(
-        &mut self,
-        project_id: &str,
-        id: String,
-        name: String,
-        path: PathBuf,
-        source_id: String,
-        is_git: bool,
-    ) -> Result<(), String> {
-        if self.workspaces.get(&id).is_some() {
-            return Ok(());
-        }
-        let workspace = WorkspaceRegistry::prepare_root_adoption(
-            self.workspaces.root(),
-            project_id,
-            id,
-            name,
-            path,
-            source_id,
-            is_git,
-        );
-        self.mark_device_lifecycle_dirty()?;
-        self.workspaces.install_prepared_root_adoption(workspace);
-        Ok(())
-    }
-
-    /// Read only Git's local worktree registry. This deliberately avoids the
-    /// existing discovery scan because that synchronizes refs and computes
-    /// diffs; legacy adoption needs identity and paths only.
-    ///
-    /// The same pass takes rows away: a checkout Build does not own is only
-    /// ever a window onto a folder somebody else made, so the window closes
-    /// when the folder does ([`Self::prune_adopted_checkouts`]).
-    fn adopt_external_git_worktrees(&mut self) -> Result<(), String> {
-        let projects = self
-            .projects
-            .iter()
-            .filter(|project| project.is_git && project.sources.len() == 1)
-            .map(|project| {
-                (
-                    project.id.clone(),
-                    project.repo_path.clone(),
-                    project.sources[0].id.clone(),
-                    self.project_worktrees_root(&project.id),
-                )
-            })
-            .collect::<Vec<_>>();
-        let held_paths = self
-            .workspaces
-            .list(None)
-            .into_iter()
-            .flat_map(|workspace| {
-                std::iter::once(workspace.root.clone()).chain(
-                    workspace
-                        .directories
-                        .iter()
-                        .map(|directory| directory.path.clone()),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (project_id, repo_path, source_id, legacy_root) in projects {
-            let Some(checkouts) = external_checkouts(&repo_path, &legacy_root, &self.state_root)
-            else {
-                continue;
-            };
-            for (name, path) in &checkouts {
-                if !path.is_dir()
-                    || crate::workspace::is_managed_workspace_mount(path)
-                    || held_paths.iter().any(|held| same_path(held, path))
-                {
-                    continue;
-                }
-                let id = crate::worktree::external_worktree_id(path);
-                self.adopt_observed_root(
-                    &project_id,
-                    id,
-                    name.clone(),
-                    path.clone(),
-                    source_id.clone(),
-                    true,
-                )?;
-            }
-            let live = checkouts
-                .into_iter()
-                .map(|(_, path)| path)
-                .collect::<Vec<_>>();
-            self.prune_adopted_checkouts(&project_id, &live)?;
-        }
-        Ok(())
-    }
-
-    /// Take away the rows of checkouts that are no longer there.
-    ///
-    /// An adopted row holds no record of its own: it is minted from the
-    /// folder every time the list is read, so when the folder goes, or when
-    /// Git stops calling it a worktree, what is left is a name with nothing
-    /// behind it — no conversation, no work summary, and a Done that cannot
-    /// be pressed. Those rows outlived the worktrees they were cut for, so
-    /// the pass that adopts is also the pass that forgets.
-    ///
-    /// Only ids minted by checkout adoption are ever forgotten here: a
-    /// project's own repository and a run's worktree are adopted under their
-    /// own ids from records that are still live, and neither is this pass's
-    /// to remove.
-    fn prune_adopted_checkouts(
-        &mut self,
-        project_id: &str,
-        live: &[PathBuf],
-    ) -> Result<(), String> {
-        let stale = self
-            .workspaces
-            .list(Some(project_id))
-            .into_iter()
-            .filter(|workspace| {
-                !workspace.managed && crate::worktree::is_checkout_id(&workspace.id)
-            })
-            .filter(|workspace| {
-                !workspace.root.is_dir()
-                    || !live.iter().any(|path| same_path(path, &workspace.root))
-            })
-            .map(|workspace| workspace.id.clone())
-            .collect::<Vec<_>>();
-        for id in stale {
-            // Absence or an inspection error is not confirmed deletion;
-            // keep durable policy for a checkout that may return.
-            self.mark_device_lifecycle_dirty()?;
-            self.workspaces.forget(&id);
-        }
-        Ok(())
     }
 }
 
@@ -1772,3 +1521,6 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
 
 #[cfg(test)]
 mod secrets_tests;
+
+#[cfg(test)]
+mod maintenance_tests;

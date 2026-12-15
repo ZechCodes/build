@@ -117,6 +117,24 @@ impl ReadView {
     }
 
     fn accepts(&self, delta: &SnapshotDelta) -> bool {
+        if delta
+            .projection_base
+            .is_some_and(|base| base != self.projection_base())
+        {
+            return false;
+        }
+        self.accepts_updates(delta)
+    }
+
+    fn projection_base(&self) -> ProjectionBase {
+        ProjectionBase {
+            global: self.global_version,
+            has_cache: self.global.is_some(),
+            facts: self.facts_version,
+        }
+    }
+
+    fn accepts_updates(&self, delta: &SnapshotDelta) -> bool {
         delta.updates.keys().all(|key| {
             self.chunks
                 .get(key)
@@ -176,7 +194,18 @@ impl ReadView {
     }
 }
 
+/// Aggregates reuse unchanged siblings. A newer sequence alone does not
+/// establish that the builder saw the last installed sibling or facts patch.
+/// A disjoint older list write can also invalidate a cache at the same version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProjectionBase {
+    global: u64,
+    has_cache: bool,
+    facts: u64,
+}
+
 pub(in crate::app) struct SnapshotDelta {
+    projection_base: Option<ProjectionBase>,
     version: u64,
     updates: BTreeMap<ReadKey, Option<SharedJson>>,
     facts: Option<Arc<super::facts::PushFacts>>,
@@ -184,6 +213,8 @@ pub(in crate::app) struct SnapshotDelta {
     observations: Option<Arc<super::observation_reads::ObservationContext>>,
     observation_patch: Option<super::observation_reads::ObservationPatch>,
     observation_receipts: Option<super::observation_reads::ObservationReceipts>,
+    pub(super) owner_receipts: Vec<(String, u64)>,
+    pub(super) maintenance_notice: Option<u64>,
     attention_notice_receipts: Vec<(String, u64)>,
     global: Option<Option<Arc<super::snapshot_projection::incremental::GlobalProjection>>>,
 }
@@ -192,15 +223,28 @@ impl SnapshotDelta {
     pub fn new(version: u64) -> Self {
         Self {
             version,
+            projection_base: None,
             updates: BTreeMap::new(),
             facts: None,
             histories: BTreeMap::new(),
             observations: None,
             observation_patch: None,
             observation_receipts: None,
+            owner_receipts: Vec::new(),
+            maintenance_notice: None,
             attention_notice_receipts: Vec::new(),
             global: None,
         }
+    }
+
+    pub(super) fn based_on_projection(mut self, previous: &ReadView) -> Self {
+        self.projection_base = Some(previous.projection_base());
+        self
+    }
+
+    pub(super) fn with_owner_receipts(mut self, receipts: Vec<(String, u64)>) -> Self {
+        self.owner_receipts = receipts;
+        self
     }
 
     pub fn put(self, method: &'static str, owner: impl Into<String>, value: Value) -> Self {

@@ -90,51 +90,6 @@ impl GlobalProjection {
         }
     }
 
-    pub(super) fn seed(
-        app: &AppState,
-        board: Value,
-        projects: Value,
-        workspaces: Value,
-        reusable: bool,
-    ) -> Self {
-        let Value::Object(mut board) = board else {
-            unreachable!("board snapshot object")
-        };
-        let runs = rows::take_rows(&mut board, "runs", "run_id", false);
-        let (mut winners, captures) = split_items(board.remove("items"));
-        let summaries = rows::take_rows(&mut board, "workspace_summaries", "workspace_id", true);
-        let winners = app
-            .runs
-            .keys()
-            .filter_map(|id| winners.remove(id))
-            .collect();
-        let layout = reusable.then(|| Arc::new(Layout::capture(app)));
-        let active_owners = layout
-            .as_ref()
-            .map(|layout| layout.expand_owners(app, &BTreeSet::new()))
-            .unwrap_or_default();
-        Self {
-            structure: reusable
-                .then(|| app.snapshot_projection_structure())
-                .flatten(),
-            layout,
-            runs,
-            winners,
-            captures,
-            summaries,
-            active_owners,
-            stat_versions: Arc::new(stat_versions(app)),
-            agent_states: Arc::new(agent_states(app)),
-            tasks: rows::tasks(app, &[]),
-            projects: wrapped_rows(projects, "projects", "project_id", false),
-            workspaces: wrapped_rows(workspaces, "workspaces", "workspace_id", true),
-            board_fields: board
-                .into_iter()
-                .map(|(key, value)| (key, SharedJson::value(value)))
-                .collect(),
-        }
-    }
-
     pub(super) fn board(&self) -> SharedJson {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.incremental.board_json");
@@ -187,12 +142,13 @@ impl GlobalProjection {
 
     pub(super) fn publish(
         &self,
-        app: &AppState,
+        inputs: ListInputs,
         mut delta: SnapshotDelta,
         previous: &ReadView,
     ) -> SnapshotDelta {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.incremental.publish");
+        delta = delta.based_on_projection(previous);
         delta = rows::put(delta, previous, "board.list", "", self.board());
         delta = rows::put(
             delta,
@@ -221,11 +177,7 @@ impl GlobalProjection {
         #[cfg(test)]
         let _project_lists_phase =
             crate::timing::phase_samples::phase("publication.incremental.project_lists");
-        let projects = app
-            .projects
-            .iter()
-            .map(|project| project.id.as_str())
-            .collect::<BTreeSet<_>>();
+        let projects = inputs.projects;
         for key in previous
             .keys()
             .filter(|key| key.method == "workspace.list" && !key.owner.is_empty())
@@ -244,26 +196,14 @@ impl GlobalProjection {
                 delta,
                 previous,
                 "workspace.list",
-                project,
+                &project,
                 SharedJson::object([("workspaces".into(), SharedJson::array(rows))]),
             );
         }
         #[cfg(test)]
         drop(_project_lists_phase);
-        delta = put_changed(
-            delta,
-            previous,
-            "settings.get",
-            "",
-            app.settings_get_observed(app.snapshot_account_availability()),
-        );
-        put_changed(
-            delta,
-            previous,
-            "models.list",
-            "",
-            app.models_list_snapshot(),
-        )
+        delta = put_changed(delta, previous, "settings.get", "", inputs.settings);
+        put_changed(delta, previous, "models.list", "", inputs.models)
     }
 }
 
@@ -276,7 +216,7 @@ pub(super) fn captures(app: &AppState) -> Vec<Row> {
         .collect()
 }
 
-fn wrapped_rows(value: Value, field: &str, id: &str, structured: bool) -> Vec<Row> {
+pub(super) fn wrapped_rows(value: Value, field: &str, id: &str, structured: bool) -> Vec<Row> {
     let Value::Object(mut fields) = value else {
         return Vec::new();
     };
@@ -304,7 +244,7 @@ pub(super) fn agent_states(app: &AppState) -> BTreeMap<String, Vec<crate::agent:
         .collect()
 }
 
-fn split_items(items: Option<Value>) -> (HashMap<String, Row>, Vec<Row>) {
+pub(super) fn split_items(items: Option<Value>) -> (HashMap<String, Row>, Vec<Row>) {
     let mut winners = HashMap::new();
     let mut captures = Vec::new();
     let values = match items {

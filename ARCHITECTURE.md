@@ -896,8 +896,9 @@ every root, with repeated filesystem canonicalization under the app lock.
 Counting tests bound the path comparisons for a refresh as runs and workspaces
 grow; ownership tests retain direct IDs, terminal states, project conversations
 and symlink aliases.
-Snapshot preparation creates one ownership context shared by board, workspace,
-agent and push projections. Pure ownership indexes can reuse the accepted global
+Each synchronous producer has a separate render context. Nested board, workspace,
+agent and push projections share that context until its last guard drops.
+Overlapping producers cannot read each other's candidate memos. Pure ownership indexes can reuse the accepted global
 projection's structural data after validating current native paths, observed
 aliases, state root, project and parked bindings, exact run states, roster order
 and workspace name/ID precedence. Validation still walks the current inputs;
@@ -949,7 +950,19 @@ Each incremental refresh discovers current active owners once and builds one
 owner dependency index. Two independent closure walks compute dirty owners and
 the next active set. Previous active owners and explicit state/stat changes join
 the dirty set only; an idle owner receives its cleanup refresh without staying
-active. Failed saves retain pending-owner retries until an accepted publication.
+active. Each pending owner and its aliases carry a revision. Only an accepted
+publication acknowledges its captured revisions. A second mark for the same
+owner, a new sibling mark, or a rejected candidate leaves work for the next
+flush. Aggregate candidates validate the cache and push facts they started
+from as well as their sequence before the root swap. A later sequence cannot
+replace an intervening sibling publication from a stale base. Disjoint chunks
+and sparse observation changes keep their per-key checks.
+
+Read-context writers recompute their changes on the latest accepted overlay
+if another writer wins the compare-and-swap. All aliases of a reset still
+publish together. Operations, address retention, and cold harness settings
+preserve unrelated fields, including the project deletion fence. Persistence
+and notifications stay outside the retry loop.
 
 Within one candidate, an incremental board winner and its push state share the
 same normalized branch wire row, keyed by owner and exact stat input. The raw
@@ -994,12 +1007,57 @@ thread identities and replace only advancing leaves, updating cached row
 fragments in the same atomic delta. Preparing or rejecting a candidate cannot
 change the accepted fragments, and direct aggregate replacements invalidate
 their reuse cache. Watched task observations retain unchanged payloads by `Arc`.
-Periodic snapshot maintenance captures each project's task store key and
+Every ten seconds snapshot maintenance takes an owned set of inputs, including
+a persistent workspace map of shared rows, project and run identities, paths,
+and task and review generations. Git HEAD, workspace capability and finish
+checks, legacy alias discovery, parked-folder checks, path canonicalization
+and review and task reads run after releasing the app guard. The installer
+checks the captured workspace row identity, including edits that restored
+the same value. Physical path and branch results carry revisions so a delayed
+probe cannot replace a newer observation. The per-pass HEAD cache shares a
+checkout probe while preserving each run's recorded fallback branch.
+Discovery also checks project registration and current reservations. Board
+refresh schedules existing single-flight jobs from observed checkout paths.
+Git settlement stamps each affected repository path and its observed aliases.
+Capability, reopen and alias probes check these revisions because changing
+HEAD can leave a Ready workspace row unchanged. A successful project scratch
+repair records existence at a fresh revision before capturing finish eligibility.
+
+When a parked folder returns, the worker loads its task counts and watched
+rows alongside those of live projects. Only the matching registration revived
+by that pass can receive them. Board notifications from revival and newly
+observed checkout keys share the maintenance assembly. Each full capture
+records the pending notification revision. An accepted publication delivers
+the matching notification. A rejected or superseded capture leaves it pending.
+
+The vanished-run sweep captures the project ID and registration generation
+alongside the checkout, branch, base, repository and completed stages. Both
+workers check each run's binding in memory as they reach it, since an earlier
+fetch may delay later runs in the batch. They release the app guard before
+probing the path or calling Git. For a still-missing checkout with completed
+stages the second worker refreshes the upstream tracking ref once and judges
+the commits from project refs alone. It never publishes a restored checkout.
+Settlement repeats the identity and absence checks before archival, including
+when a project has returned at its old ID and path. An inconclusive filesystem
+probe leaves the run for a later sweep.
+
+The guarded installation step applies validated changes, refreshes read
+metadata even when no manifest changed, and captures row inputs and push
+facts. The maintenance worker releases the guard to index, sort, join and
+compare list fragments, then reacquires it for publication. A competing
+aggregate can win during assembly. Rejection leaves dirty revisions pending.
+Foreground saves retain their synchronous publication boundary. Live row
+capture and lifecycle writes such as manifest updates and scratch repair
+still need AppState while the individual owners migrate.
+
+Maintenance captures each project's task store key and
 publication generation under AppState, then loads counts and watched-task
 observations in one read-only SQLite transaction per project. The apply phase
 installs both from a successful load only while the project is still registered
 with the captured key and generation. Failed reads leave the accepted rows and
-counts available for the next pass.
+counts available for the next pass. Unchanged watched payloads retain their
+shared identity. A subsequent delivery or parent edit copies a retained row
+before changing it.
 
 ### Liveness and signaling
 

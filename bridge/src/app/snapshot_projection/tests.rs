@@ -68,6 +68,32 @@ fn preparing_owner_candidate_does_not_publish_it() {
 }
 
 #[test]
+fn pending_owner_flush_retains_only_work_newer_than_the_candidate() {
+    for new_mark in [Some("a"), Some("b"), None] {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = fixture(root.path());
+        app.initialize_snapshot_projection();
+        let before = app.read_view.load();
+        let candidate = app.prepare_owner_snapshot_projection("a").unwrap();
+        if let Some(owner) = new_mark {
+            app.mark_snapshot_owner_pending(owner);
+        }
+        app.publish_prepared_snapshot_projection(candidate);
+        let accepted = app.read_view.load();
+        assert!(!Arc::ptr_eq(&before, &accepted));
+        app.flush_pending_snapshot_projection();
+        let flushed = app.read_view.load();
+        assert_eq!(
+            !Arc::ptr_eq(&accepted, &flushed),
+            new_mark.is_some(),
+            "pending mark after capture: {new_mark:?}"
+        );
+        app.flush_pending_snapshot_projection();
+        assert!(Arc::ptr_eq(&flushed, &app.read_view.load()));
+    }
+}
+
+#[test]
 fn delayed_project_probe_cannot_replace_a_newer_observation() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("plain");
@@ -136,9 +162,9 @@ fn terminal_publication_preserves_unrelated_pending_owner_work() {
     assert!(app
         .snapshot_observations
         .pending_owners
-        .lock()
-        .unwrap()
-        .contains("pending-owner"));
+        .snapshot()
+        .iter()
+        .any(|(owner, _)| owner == "pending-owner"));
 }
 
 mod warm_work;

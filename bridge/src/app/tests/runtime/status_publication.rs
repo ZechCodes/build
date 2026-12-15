@@ -122,17 +122,18 @@ impl Fixture {
     }
 
     fn with_background_services(background_services: bool) -> Self {
+        Self::with_status_session(
+            background_services,
+            DictatedSession::reporting(AgentStatus::Waiting),
+        )
+    }
+
+    fn with_status_session(background_services: bool, live_session: DictatedSession) -> Self {
         let (directory, repo) = init_repo();
         let mut app = qa_state_before_admission(&repo, directory.path());
         let root = insert_run(&mut app, &repo, directory.path(), OWNER, RunState::Building);
         let agent = crate::agent::derived_agent_id(OWNER);
-        let key = insert_agent_tab(
-            &mut app,
-            &root,
-            OWNER,
-            &agent,
-            DictatedSession::reporting(AgentStatus::Waiting),
-        );
+        let key = insert_agent_tab(&mut app, &root, OWNER, &agent, live_session);
         app.seed_anchors_for_records_without_one();
         app.board.attention_mut().restore_entity_clocks(
             OWNER.into(),

@@ -1,0 +1,143 @@
+//! Snapshot lifecycle discovery, staged on immutable workspace inputs.
+use super::discovery::{Aliases, Discovery};
+use super::{AppState, Value, Workspace};
+use std::sync::Arc;
+
+pub(in crate::app) struct WorkspaceSnapshotRefresh {
+    version: u64,
+    discovery: Discovery,
+    parked: Vec<Value>,
+}
+
+pub(in crate::app) struct WorkspaceChanges {
+    version: u64,
+    aliases: Aliases,
+    returned: Vec<Value>,
+    observations: Vec<Observation>,
+}
+
+struct Observation {
+    source: Arc<Workspace>,
+    capabilities: Option<Workspace>,
+    reopen: bool,
+}
+
+impl WorkspaceSnapshotRefresh {
+    pub(in crate::app) fn load(self) -> WorkspaceChanges {
+        let returned = AppState::probe_parked_projects(self.parked);
+        let aliases = self.discovery.load();
+        let observations = aliases
+            .rows
+            .values()
+            .filter_map(Observation::load)
+            .collect();
+        WorkspaceChanges {
+            version: self.version,
+            aliases,
+            returned,
+            observations,
+        }
+    }
+}
+
+impl Observation {
+    fn load(source: &Arc<Workspace>) -> Option<Self> {
+        let capabilities = source.observe_capabilities();
+        // Capability discovery can reveal a repository in a finished directory.
+        let reopen = capabilities.as_ref().unwrap_or(source).needs_reopen();
+        (capabilities.is_some() || reopen).then(|| Self {
+            source: Arc::clone(source),
+            capabilities,
+            reopen,
+        })
+    }
+
+    fn install(self, app: &mut AppState) -> Result<(), String> {
+        if let Some(workspace) = self.capabilities {
+            app.workspaces.apply_local_capabilities(workspace)?;
+        }
+        if self.reopen {
+            app.workspaces.reopen(&self.source.id)?;
+        }
+        Ok(())
+    }
+}
+
+impl AppState {
+    pub(in crate::app) fn capture_workspace_snapshot_refresh(&self) -> WorkspaceSnapshotRefresh {
+        WorkspaceSnapshotRefresh {
+            version: self.read_view.next_version(),
+            discovery: Discovery::capture(self),
+            parked: self.projects.parked().to_vec(),
+        }
+    }
+
+    pub(in crate::app) fn install_workspace_snapshot_refresh(&mut self, changes: WorkspaceChanges) {
+        // A deferred manifest writer owns its settlement. Leave those probes
+        // for the next periodic pass rather than writing over its work.
+        if self.active_device_registry_jobs != 0 || self.project_deletion_in_progress {
+            return;
+        }
+        self.apply_workspace_refresh(changes, false);
+    }
+
+    /// Direct list calls and startup keep their immediate publication.
+    pub(in crate::app) fn refresh_workspace_snapshot_observations(&mut self) {
+        let mut refresh = self.capture_workspace_snapshot_refresh();
+        refresh.parked.clear();
+        self.apply_workspace_refresh(refresh.load(), true);
+    }
+
+    fn apply_workspace_refresh(&mut self, changes: WorkspaceChanges, publish: bool) {
+        if !self.workspaces.accept_probe(changes.version) {
+            return;
+        }
+        let revision = self.device_lifecycle_revision.get();
+        self.device_lifecycle_holds += 1;
+        self.revive_observed_projects(changes.returned);
+        let result = changes
+            .aliases
+            .install(self)
+            .and_then(|_| self.install_workspace_observations(changes.observations));
+        if let Err(error) = result {
+            eprintln!("device sync workspace refresh: {error}");
+        }
+        if publish {
+            self.publish_read_metadata();
+        } else if revision != self.device_lifecycle_revision.get() {
+            // Maintenance publishes one full projection after installing all
+            // producer observations, not a second one at workspace settlement.
+            self.publish_read_metadata_only();
+        }
+        self.device_lifecycle_holds -= 1;
+        self.settle_device_lifecycle();
+    }
+
+    fn install_workspace_observations(
+        &mut self,
+        observations: Vec<Observation>,
+    ) -> Result<(), String> {
+        let current = self.workspaces.snapshot_rows();
+        let observations = observations
+            .into_iter()
+            .filter(|observation| {
+                let source = &observation.source;
+                current
+                    .get(&source.id)
+                    .is_some_and(|row| Arc::ptr_eq(row, source))
+                    && self.refuse_archived_project(&source.project_id).is_ok()
+            })
+            .collect::<Vec<_>>();
+        if observations.is_empty() {
+            return Ok(());
+        }
+        self.mark_device_lifecycle_dirty()?;
+        for observation in observations {
+            let id = observation.source.id.clone();
+            if let Err(error) = observation.install(self) {
+                eprintln!("device sync workspace refresh {id}: {error}");
+            }
+        }
+        Ok(())
+    }
+}

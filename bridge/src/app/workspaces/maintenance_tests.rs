@@ -30,19 +30,9 @@ fn newly_initialized(app: &mut AppState, root: &Path, id: &str) -> Workspace {
     workspace
 }
 
-// Current refresh split at the probe/settle boundary.
 fn delayed_refresh(app: &AppState) -> impl FnOnce(&mut AppState) {
-    let capabilities = app.workspaces.observe_local_capabilities();
-    let finished = app.workspaces.observe_finished_local();
-    move |app| {
-        app.revive_parked_projects();
-        for workspace in capabilities {
-            app.workspaces.apply_local_capabilities(workspace).unwrap();
-        }
-        for id in finished {
-            app.workspaces.reopen(&id).unwrap();
-        }
-    }
+    let changes = app.capture_workspace_snapshot_refresh().load();
+    move |app| app.install_workspace_snapshot_refresh(changes)
 }
 
 #[test]
@@ -88,7 +78,7 @@ fn periodic_unchanged_workspace_pass_skips_duplicate_projection() {
     let (_root, mut app) = fixture();
     app.initialize_snapshot_projection();
     let before = app.read_view.load();
-    app.refresh_workspace_snapshot_observations();
+    delayed_refresh(&app)(&mut app);
     assert!(std::sync::Arc::ptr_eq(&before, &app.read_view.load()));
 }
 

@@ -35,11 +35,17 @@ fn fixture(root: &Path) -> AppState {
 fn maintenance_queues_only_matching_runs_without_canonicalizing_under_the_guard() {
     let root = tempfile::tempdir().unwrap();
     let mut app = fixture(root.path());
+    let (capture, probes) = count_path_canonicalizations(|| app.capture_board_refresh());
+    assert_eq!(probes, 0, "capture should copy identities alone");
+    let observations = std::thread::spawn(move || capture.load()).join().unwrap();
     let replacement = root.path().join("replacement");
     std::fs::create_dir(&replacement).unwrap();
     app.runs.get_mut("moved").unwrap().worktree.path = replacement;
-    let (_, probes) = count_path_canonicalizations(|| app.refresh_board_observations());
-    assert_eq!(probes, 0, "periodic maintenance must consume observed paths");
+    let (_, probes) = count_path_canonicalizations(|| app.install_board_refresh(observations));
+    assert_eq!(
+        probes, 0,
+        "periodic maintenance must consume observed paths"
+    );
     assert!(!app.has_cached_run_stat("moved"));
     assert!(app.has_cached_run_stat("sibling"));
 }

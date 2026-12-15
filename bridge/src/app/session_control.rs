@@ -10,7 +10,10 @@
 //! registry. So both intakes — HTTP's `submit` and a WebRTC wire's `accept`
 //! — hand them here before anything that could wait for the app.
 //!
-//! One thread runs them in arrival order, so a session's hello, subscribe
+//! Presence shares this intake but has its own bounded worker. Its SQLite
+//! save can wait without tying up greeting or subscription processing.
+//!
+//! One thread runs the three control verbs in arrival order, so a session's hello, subscribe
 //! and unsubscribe apply in the order it sent them. Its queue is bounded:
 //! past [`QUEUE_DEPTH`] a request is refused `busy`, which is safe because
 //! each verb is idempotent and the client retries. A subscribe whose kinds
@@ -64,7 +67,7 @@ pub(crate) fn answers(frame: &Frame) -> bool {
         && frame.payload.get("write").is_none()
         && matches!(
             frame.payload["method"].as_str(),
-            Some("session.hello" | "changes.subscribe" | "changes.unsubscribe")
+            Some("session.hello" | "changes.subscribe" | "changes.unsubscribe" | "user.present")
         )
 }
 
@@ -72,6 +75,9 @@ pub(crate) fn answers(frame: &Frame) -> bool {
 pub(in crate::app) struct ControlServices {
     pub(in crate::app) admission: Option<Arc<AdmissionGate>>,
     pub(in crate::app) greeting: Value,
+    presence: super::session_summaries::Presence,
+    context: super::read_context::ReadContextSlot,
+    store: Option<crate::store::Store>,
     pub(in crate::app) pushes: Arc<SessionPushes>,
     pub(in crate::app) sources: PushSources,
     pub(in crate::app) bus: Arc<ChangeBus>,
@@ -195,6 +201,7 @@ impl Reconciles {
 pub(crate) struct SessionControl {
     /// None wakes the lane to handle a failed reconcile pass.
     jobs: SyncSender<Option<Job>>,
+    presence: SyncSender<Option<Job>>,
     #[cfg(test)]
     reconciles: Arc<Reconciles>,
 }
@@ -218,9 +225,20 @@ impl SessionControl {
             reconciles: Arc::clone(&reconciles),
             reconcile_wait,
         });
+        let (presence, arrivals) = sync_channel(depth);
+        let worker = Arc::clone(&lane);
+        std::thread::Builder::new()
+            .name("user-presence".into())
+            .spawn(move || {
+                for job in arrivals.into_iter().flatten() {
+                    worker.run_job(job);
+                }
+            })
+            .expect("the presence thread starts");
         let reconciler = Arc::downgrade(&lane);
         let control = Arc::new(Self {
             jobs,
+            presence,
             #[cfg(test)]
             reconciles,
         });
@@ -258,7 +276,12 @@ impl SessionControl {
             arrived,
             runtime: tokio::runtime::Handle::try_current().ok(),
         };
-        if self.jobs.try_send(Some(job)).is_err() {
+        let queue = if method == "user.present" {
+            &self.presence
+        } else {
+            &self.jobs
+        };
+        if queue.try_send(Some(job)).is_err() {
             let id = frame.payload["id"].clone();
             sender.push_reply(ApiError::busy(BUSY).into_reply(id));
         }
@@ -362,6 +385,7 @@ impl Lane {
             Err(error) => Outcome::Answered(Err(error)),
             Ok(lease) => match method {
                 "session.hello" => Outcome::Answered(self.hello(&sender, &params, runtime)),
+                "user.present" => Outcome::Answered(self.present(&params)),
                 "changes.subscribe" => self.subscribe(&id, &sender, &params, lease),
                 _ => Outcome::Answered(self.unsubscribe(&sender, &params)),
             },
@@ -407,6 +431,28 @@ impl Lane {
         );
         sender.opening().mark_greeted();
         Ok(greeting)
+    }
+
+    fn present(&self, params: &Value) -> Result<Value, ApiError> {
+        use super::session_summaries::{now_ms, persist_activity};
+        let services = &self.services;
+        let updated = {
+            let context = services
+                .context
+                .load_full()
+                .ok_or_else(|| ApiError::unavailable("presence context unavailable"))?;
+            let projects = context.presence_projects()?;
+            crate::api::v1::parse_params::<crate::api::v1::NoParams>(params)?;
+            services.presence.observe(now_ms(), || {
+                for project in projects {
+                    services.bus.note_tasks(project, &[]);
+                }
+            })
+        };
+        persist_activity(services.store.as_ref(), updated);
+        to_value(crate::api::v1::board::UserPresent {
+            user_session: services.presence.view(),
+        })
     }
 
     fn subscribe(
@@ -603,6 +649,9 @@ impl AppState {
         ControlServices {
             admission: self.update_admission(),
             greeting: self.session_greeting(crate::bridge_epoch::current()),
+            presence: self.user_session.clone(),
+            context: Arc::clone(&self.read_context),
+            store: self.store.clone(),
             pushes: Arc::clone(&self.session_pushes),
             sources: self.push_sources(),
             bus: self.changes(),

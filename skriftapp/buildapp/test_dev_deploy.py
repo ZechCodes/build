@@ -129,6 +129,29 @@ def test_manifests_are_namespace_local_with_no_cluster_bootstrap():
         assert ingress["metadata"]["annotations"]["traefik.ingress.kubernetes.io/router.entrypoints"] == "websecure"
 
 
+def test_only_dev_app_mounts_the_optional_webhook_fingerprint_key():
+    phases = renderer().render(dev_resources(), APP_IMAGE, RELAY_IMAGE)
+    secret = "build-webhook-fingerprint"
+    for phase in ("migrate", "provisioner", "relay"):
+        assert secret not in yaml.safe_dump_all(phases[phase])
+
+    app = next(doc for doc in phases["app"] if doc["kind"] == "Deployment")
+    pod = app["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    mounts = {m["name"]: m for m in container["volumeMounts"]}
+    env = {e["name"]: e for e in container["env"]}
+    assert volumes["webhook-fingerprint"]["secret"] == {
+        "secretName": secret,
+        "optional": True,
+        "items": [{"key": "fingerprint-key", "path": "fingerprint-key"}],
+    }
+    mount = mounts["webhook-fingerprint"]
+    assert mount["readOnly"] is True
+    assert "subPath" not in mount and "subPathExpr" not in mount
+    assert env["WEBHOOK_FINGERPRINT_KEY_FILE"]["value"] == mount["mountPath"] + "/fingerprint-key"
+
+
 @pytest.mark.parametrize("channel, prefix", [("dev", "bd"), ("prod", "b")])
 def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settings(channel, prefix):
     resources = dev_resources() if channel == "dev" else [

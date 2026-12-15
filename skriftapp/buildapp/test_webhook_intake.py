@@ -385,7 +385,7 @@ def key_file(tmp_path, raw=FINGERPRINT_KEY):
 async def keyless_client(world, monkeypatch, tmp_path):
     """Started in setup: app startup reconfigures logging, which would drop caplog's
     handler if it ran inside the test body."""
-    monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "absent.key"))
+    monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "fingerprint-key"))
     app = asgi_app([WebhookIntakeController, unrelated], session_maker=world.sessions)
     async with AsyncTestClient(app=app) as client:
         yield client
@@ -405,6 +405,40 @@ async def test_an_invalid_fingerprint_key_closes_intake(world, monkeypatch, tmp_
     monkeypatch.setenv(KEY_FILE_ENV, str(key_file(tmp_path, b"short")))
     async with AsyncTestClient(app=asgi_app([WebhookIntakeController], session_maker=world.sessions)) as client:
         assert (await post(client, world)).json() == {"error": "intake_unavailable"}
+
+
+async def test_intake_recovers_when_the_key_is_projected_without_a_restart(keyless_client, world, tmp_path):
+    async def send():
+        return await post(keyless_client, world, **{"idempotency-key": "projection"})
+
+    async def assert_unavailable():
+        reply = await send()
+        assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+        assert await delivery_count(world) == 0
+
+    def project(name, contents):
+        # The visible file stays linked through ..data while kubelet swaps generations.
+        generation = tmp_path / name
+        generation.mkdir()
+        (generation / "fingerprint-key").write_bytes(contents)
+        pending = tmp_path / "..data_tmp"
+        pending.symlink_to(name, target_is_directory=True)
+        pending.replace(tmp_path / "..data")
+
+    await assert_unavailable()
+    await assert_unavailable()
+    (tmp_path / "fingerprint-key").symlink_to("..data/fingerprint-key")
+    encoded = base64.b64encode(FINGERPRINT_KEY)
+    project("truncated", encoded[:-4])
+    await assert_unavailable()
+    project("empty", b"")
+    await assert_unavailable()
+    project("valid", encoded)
+    first = await send()
+    assert first.status_code == 202 and first.json()["duplicate"] is False
+    retry = await send()
+    assert retry.status_code == 202 and retry.json() == {**first.json(), "duplicate": True}
+    assert await delivery_count(world) == 1
 
 
 async def test_a_retry_through_another_replica_after_rotation_is_still_a_duplicate(tmp_path, monkeypatch):

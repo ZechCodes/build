@@ -124,3 +124,40 @@ fn delayed_adoption_requires_current_project_identity() {
     settle(&mut app);
     assert!(app.workspaces.get(id).is_none());
 }
+
+#[test]
+fn workspace_probe_respects_a_new_reclaim_reservation_while_its_sibling_progresses() {
+    let (root, mut app) = fixture();
+    let reserved = newly_initialized(&mut app, root.path(), "reserved");
+    newly_initialized(&mut app, root.path(), "available");
+    let settle = delayed_refresh(&app);
+    app.reserve_workspace_for_test("reserved");
+    settle(&mut app);
+    assert!(app.workspaces.get("available").unwrap().directories[0].is_git);
+    assert_eq!(app.workspaces.get("reserved"), Some(&reserved));
+    app.release_workspace_reservation_for_test("reserved");
+    delayed_refresh(&app)(&mut app);
+    assert!(app.workspaces.get("reserved").unwrap().directories[0].is_git);
+}
+
+#[test]
+fn maintenance_git_probe_observes_after_capture_while_app_is_busy() {
+    let (root, mut app) = fixture();
+    let path = root.path().join("late");
+    std::fs::create_dir(&path).unwrap();
+    app.workspaces.adopt_root(
+        "proj-1",
+        "late".into(),
+        "late".into(),
+        path.clone(),
+        "root".into(),
+        false,
+    );
+    let app = std::sync::Mutex::new(app);
+    let capture = app.lock().unwrap().capture_workspace_snapshot_refresh();
+    let mut busy = app.lock().unwrap();
+    git2::Repository::init(&path).unwrap();
+    let changes = std::thread::spawn(move || capture.load()).join().unwrap();
+    busy.install_workspace_snapshot_refresh(changes);
+    assert!(busy.workspaces.get("late").unwrap().directories[0].is_git);
+}

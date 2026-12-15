@@ -12,7 +12,7 @@ from buildctl.registry import load_registry
 from buildctl.runtime import BuildctlError
 from buildctl.service import Systemd
 
-A, B = "a" * 40, "b" * 40
+A, B, C = "a" * 40, "b" * 40, "c" * 40
 REGISTRY = Path(__file__).parents[1] / "environments.toml"
 
 
@@ -258,12 +258,90 @@ def test_verification_failure_preserves_records(setup, failure):
     assert bridge.records() == {"current": A, "previous": None}
 
 
+def test_rollback_recovers_only_verified_build_after_failed_deploy(setup):
+    bridge, runner, _ = setup
+    bridge.deploy(A)
+    runner.sha = B
+    runner.auth = False
+    with pytest.raises(BuildctlError, match="verification"):
+        bridge.deploy(B)
+
+    runner.auth = True
+    assert bridge.rollback()["current"] == A
+    assert runner.installed == bridge.binary(A)
+    assert bridge.records() == {"current": A, "previous": None}
+    with pytest.raises(BuildctlError, match="previous"):
+        bridge.rollback()
+
+
+def test_rollback_retries_failed_recovery_before_reverting_to_previous(setup):
+    bridge, runner, _ = setup
+    bridge.deploy(A)
+    runner.sha = B
+    bridge.deploy(B)
+    runner.sha = C
+    runner.auth = False
+    with pytest.raises(BuildctlError, match="verification"):
+        bridge.deploy(C)
+    with pytest.raises(BuildctlError, match="verification"):
+        bridge.rollback()
+    assert runner.installed == bridge.binary(B)
+    assert bridge.records() == {"current": B, "previous": A}
+
+    runner.auth = True
+    assert bridge.rollback()["current"] == B
+    assert bridge.records() == {"current": B, "previous": A}
+    assert bridge.rollback()["current"] == A
+
+
+def test_rollback_recovers_current_after_interrupted_same_commit_activation(setup, monkeypatch):
+    bridge, runner, _ = setup
+    bridge.deploy(A)
+    runner.sha = B
+    bridge.deploy(B)
+
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bridge, "verify", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            bridge.deploy(B)
+
+    assert bridge.rollback()["current"] == B
+    assert bridge.records() == {"current": B, "previous": A}
+
+
+def test_rollback_recovers_current_with_legacy_unverified_candidate(setup):
+    bridge, runner, env = setup
+    bridge.deploy(A)
+    runner.sha = B
+    bridge.deploy(B)
+    (env.state_root / "buildctl-candidate").write_text(C + "\n")
+
+    assert bridge.rollback()["current"] == B
+    assert bridge.records() == {"current": B, "previous": A}
+
+
+def test_rollback_reverts_with_legacy_records_and_no_candidate(setup):
+    bridge, runner, env = setup
+    bridge.deploy(A)
+    runner.sha = B
+    bridge.deploy(B)
+    (env.state_root / "buildctl-candidate").unlink()
+
+    assert bridge.rollback()["current"] == A
+    assert bridge.records() == {"current": A, "previous": B}
+
+
 def test_first_run_pairs_staged_candidate(setup):
     bridge, runner, _ = setup
     runner.install_ok = False
     with pytest.raises(BuildctlError, match="pair"):
         bridge.deploy()
     assert bridge.records() == {"current": None, "previous": None}
+    with pytest.raises(BuildctlError, match="no verified build"):
+        bridge.rollback()
     assert "/approve-code" in bridge.pair()
     runner.install_ok = True
     bridge.deploy()
@@ -449,6 +527,7 @@ def test_follow_logs_redacts_appended_credentials(setup, capsys, monkeypatch):
     "relative",
     [
         "buildctl-candidate",
+        "buildctl-pending",
         "buildctl.json",
         f"builds/{A}/build-bridge",
     ],
@@ -500,6 +579,9 @@ def test_failed_rollback_does_not_leave_stale_pair_candidate(setup):
         bridge.rollback()
     bridge.pair()
     assert runner.pairs[-1] == env.binary_dir / A / "build-bridge"
+    runner.auth = True
+    assert bridge.rollback()["current"] == B
+    assert bridge.records() == {"current": B, "previous": A}
 
 
 @pytest.mark.parametrize("mode", ["hosted-ready", "personal-ready"])

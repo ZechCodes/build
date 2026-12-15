@@ -28,7 +28,7 @@ async fn maintenance_refreshes_retired_bindings_without_a_workspace_edit() {
     // changing any workspace manifest or the durable roster.
     app.session_registry.retire_agent_binding(&owner, &agent);
     assert!(published_availability(&app, &task, &agent).await);
-    app.install_maintenance_results(inputs.load());
+    let _candidate = app.install_maintenance_results(inputs.load());
 
     assert_eq!(app.device_lifecycle_revision.get(), revision);
     assert!(!published_availability(&app, &task, &agent).await);

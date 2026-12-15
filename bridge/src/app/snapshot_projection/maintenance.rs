@@ -44,12 +44,20 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn install_maintenance_results(&mut self, results: MaintenanceResults) {
+    pub(in crate::app) fn install_maintenance_results(
+        &mut self,
+        results: MaintenanceResults,
+    ) -> Option<MaintenanceProjection> {
         self.install_workspace_snapshot_refresh(results.workspaces);
         self.install_snapshot_observations(results.observations);
         self.install_board_refresh(results.board);
         self.install_project_task_refresh(results.tasks);
         self.install_project_snapshot_refresh(results.projects);
+        // Alias and live binding changes need a fresh admission overlay even
+        // on ticks where no workspace manifest required a write.
+        let _ownership = self.begin_snapshot_ownership();
+        self.publish_read_metadata_only();
+        self.capture_maintenance_projection()
     }
 
     /// Let integration fixtures exercise the real periodic producer without
@@ -88,8 +96,7 @@ impl AppState {
                     let results = inputs.load();
                     let captured = {
                         let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                        app.install_maintenance_results(results);
-                        app.capture_maintenance_projection()
+                        app.install_maintenance_results(results)
                     };
                     if let Some(captured) = captured {
                         let delta = captured.assemble();
@@ -128,7 +135,11 @@ impl AppState {
         let _ownership = self.begin_snapshot_ownership();
         let base = self.read_view.load();
         let delta = super::SnapshotDelta::new(self.read_view.next_version());
-        let (delta, projection) = self.capture_full_projection(delta, &base);
+        let (delta, projection) = {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("publication.global");
+            self.capture_full_projection(delta, &base)
+        };
         let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
         let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
         let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);

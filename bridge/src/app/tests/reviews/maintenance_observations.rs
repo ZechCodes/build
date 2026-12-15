@@ -82,8 +82,7 @@ fn maintenance_review_refresh_native_hold_samples() {
         let results = inputs.load();
         let captured = {
             let mut app = timer.lock(&shared);
-            app.install_maintenance_results(results);
-            app.capture_maintenance_projection().unwrap()
+            app.install_maintenance_results(results).unwrap()
         };
         let delta = captured.assemble();
         timer

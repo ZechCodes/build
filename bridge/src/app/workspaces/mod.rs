@@ -1772,3 +1772,6 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
 
 #[cfg(test)]
 mod secrets_tests;
+
+#[cfg(test)]
+mod maintenance_tests;

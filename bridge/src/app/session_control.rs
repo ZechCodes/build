@@ -13,7 +13,7 @@
 //! Presence shares this intake but has its own bounded worker. Its SQLite
 //! save can wait without tying up greeting or subscription processing.
 //!
-//! One thread runs the three control verbs in arrival order, so a session's hello, subscribe
+//! One thread runs the three control verbs in arrival order. Hello, subscribe
 //! and unsubscribe apply in the order it sent them. Its queue is bounded:
 //! past [`QUEUE_DEPTH`] a request is refused `busy`, which is safe because
 //! each verb is idempotent and the client retries. A subscribe whose kinds
@@ -207,7 +207,7 @@ pub(crate) struct SessionControl {
 }
 
 impl SessionControl {
-    /// Start the lane's two threads. They end when the handler holding the
+    /// Start the control, presence and reconciliation threads. They end when the handler holding the
     /// lane is gone.
     pub(in crate::app) fn start(services: ControlServices) -> Arc<Self> {
         Self::start_with(services, QUEUE_DEPTH, RECONCILE_WAIT)

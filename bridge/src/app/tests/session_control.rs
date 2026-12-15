@@ -140,8 +140,8 @@ pub(in crate::app::tests) async fn saturate(
     let mut held = Vec::new();
     while let Some(call) = client
         .send(
-            "entity.seen",
-            json!({"entity_id":"busy"}),
+            "entity.mute",
+            json!({"entity_id":"unknown-busy", "muted":true}),
             Duration::from_millis(300),
         )
         .await
@@ -355,6 +355,7 @@ async fn resumed_client_records_presence_despite_saturated_writers() {
     let state = reconnect_state(temp.path());
     let service = ExecutionService::with_capacity(AppState::handler(state.clone()), 1, 1);
     let busy = HttpClient::open(&service);
+    let presence = state.lock().unwrap().user_session.clone();
     let app = HeldApp::hold(&state);
     let _held = saturate(&busy).await;
     let client = HttpClient::open(&service);
@@ -370,11 +371,8 @@ async fn resumed_client_records_presence_despite_saturated_writers() {
     let arrival = reply["result"]["user_session"]["last_activity_ms"]
         .as_i64()
         .unwrap();
+    assert_eq!(presence.snapshot().last_activity_ms, Some(arrival));
     drop(app);
-    assert_eq!(
-        state.lock().unwrap().user_session().last_activity_ms,
-        Some(arrival)
-    );
 }
 
 /// Reproduce a producer capturing task metadata before arrival and installing

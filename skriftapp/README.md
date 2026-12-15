@@ -120,7 +120,8 @@ Changing `SECRET_KEY` without the steps in "Rotating SECRET_KEY"
 secret is supplied as `WEBHOOK_ROTATION_SECRET_KEY`; it never replaces the key.
 `WEBHOOK_ROTATION_SECRET_KEY` is optional and set only during a rotation.
 `WEBHOOK_FINGERPRINT_KEY_FILE` is optional: a key file from an earlier
-deployment is imported unchanged on first use.
+deployment is imported unchanged when no key is stored yet. Rotating
+`SECRET_KEY` does not change the fingerprint key or revoke access to it.
 
 `BUILD_RTC_BOOTSTRAP` controls the WebRTC bootstrap exception for accounts with
 tunnel access. It defaults to `on` when unset. Every explicit value except the

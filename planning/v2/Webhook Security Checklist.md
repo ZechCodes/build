@@ -12,8 +12,10 @@ ARCHITECTURE.md, "Webhook delivery". Verified for #1521 on `dev` at
 
 **Changed by #32:** control 11 and the section "Fingerprint key" (formerly
 "Rollout prerequisite") were reworded. They used to require a dedicated,
-file-mounted fingerprint key. The app now makes and keeps the key itself. The
-count stays 14/14; what the change costs is listed under "Fingerprint key".
+file-mounted fingerprint key. The app now makes and keeps the key itself.
+Control 11 now states which conditions stop queue work and which do not; it
+no longer says that every lost or altered row does. The count stays 14/14 on
+that wording. What the change costs is listed under "Fingerprint key".
 
 ## Delivery contract under test
 
@@ -45,7 +47,7 @@ and restored).
 | 8 | **Missed wakeups.** Wakes are hints: a failed wake keeps the 202, and the periodic pass delivers what a lost wake missed, across replicas. | `test_webhook_socket_session.py::test_a_missed_wake_is_covered_by_the_periodic_pass`; `test_webhook_intake.py::test_a_failing_wake_still_returns_the_committed_receipt`; `test_webhook_socket_wakeups.py::test_a_call_committed_on_one_replica_wakes_another` |
 | 9 | **Server failover.** A bridge that drops mid-call is served by another replica. Two sockets for one device store a call once. A receipt the store could not commit is never acknowledged, so the bridge resends. | `test_webhook_recovery.py` † (3 tests; control: acknowledge on a storage error) |
 | 10 | **Crash recovery before and after the ack.** A bridge dying mid-script reruns the script once and posts one message. A crash between settle and post posts once. A lost post reply is reconciled, never reposted. A killed unit leaves no background child. | `webhook_end_to_end.rs::a_bridge_that_dies_mid_script_reruns_it_once_and_posts_one_message` † (control: no attempt fence); `webhook_inbox/tests.rs::a_restart_between_settle_and_post_posts_once`; `webhook_runner/tests/runner.rs::a_post_whose_reply_was_lost_is_reconciled_after_restart_never_reposted`; `bridge/tests/webhook_unit_kill.rs` † (`--ignored`; control: `KillMode=process`) |
-| 11 | **Duplicate sender keys.** Same key and body is a duplicate on any replica sharing the fingerprint key. Same key with another body conflicts. Keys are scoped per hook. Calls without a key are never deduplicated. A replica with another key would store a retry twice, so there is one key: the app makes it on first use, keeps it wrapped under the app secret in its own database, and every replica and restart reads that row. A row that is lost, altered or not openable with the app secret closes webhook work (503) and is never replaced by a second key. (Reworded by #32; it read "so the key is one stable file".) | `test_webhook_queue.py::test_same_sender_key_with_a_different_body_conflicts`, `::test_sender_keys_are_scoped_per_hook`, `::test_calls_without_a_sender_key_are_never_deduplicated`; `test_webhook_recovery.py` † (2 tests; control: dedupe disabled). #32: `test_webhook_fingerprint_key.py::test_two_replicas_starting_together_end_with_the_one_committed_key`, `::test_a_damaged_store_closes_and_never_makes_a_second_key`, `::test_an_app_secret_unlike_the_restored_rows_fails_closed_and_makes_no_key`, `::test_a_mounted_key_that_differs_from_the_stored_key_stops_and_picks_neither`; `test_webhook_intake.py::test_first_use_needs_no_mounted_key_and_every_replica_agrees`, `::test_a_lost_key_closes_intake_only_and_is_never_replaced`; `test_webhook_fingerprint_key_postgres.py` (opt-in, run for #32; controls: a lost race not read back, a missing wrap or marker not refused) |
+| 11 | **Duplicate sender keys.** Same key and body is a duplicate on any replica sharing the fingerprint key. Same key with another body conflicts. Keys are scoped per hook. Calls without a key are never deduplicated. A replica with another key would store a retry twice, so there is one key: the app makes it on first use, keeps it wrapped under the app secret in its own database, and every replica and restart reads that row. **These stop queue work** (intake and hook management answer 503, a new delivery socket closes 1013, no key is made): a marker without a wrap or a wrap without its marker; a wrap made under a configured app secret that fails authentication, is malformed or opens to another key than its sibling; an app secret that made none of the stored wraps; both rows gone while the queue still holds a call or the running process has already used a key; a stored key other than the one the running process has used; a rotation that would displace a newer wrap; and, on the replica that sees it, a mounted key file that is invalid, oversized or differs from the stored key. **These do not:** both rows absent is first use, and gets a new key, when the process has used no key, the queue holds no call and no key file is mounted; a wrap that no configured app secret made is not checked, so losing or altering it leaves the key usable; a process that has just started takes whichever valid key its app secret opens; a delivery socket that is already connected keeps its queue until it reconnects. What each of these costs is under "Fingerprint key". (Reworded by #32; it read "so the key is one stable file".) | `test_webhook_queue.py::test_same_sender_key_with_a_different_body_conflicts`, `::test_sender_keys_are_scoped_per_hook`, `::test_calls_without_a_sender_key_are_never_deduplicated`; `test_webhook_recovery.py` † (2 tests; control: dedupe disabled). #32: `test_webhook_fingerprint_key.py::test_two_replicas_starting_together_end_with_the_one_committed_key`, `::test_a_damaged_store_closes_and_never_makes_a_second_key`, `::test_a_rival_committing_between_a_replicas_reads_is_not_a_missing_marker`, `::test_a_running_replica_whose_key_rows_vanish_makes_no_second_key`, `::test_a_running_replica_refuses_a_key_put_in_place_of_its_own`, `::test_a_used_queue_without_its_key_rows_gets_no_new_key`, `::test_a_used_queue_adopts_the_original_key_when_it_is_mounted`, `::test_an_app_secret_unlike_the_restored_rows_fails_closed_and_makes_no_key`, `::test_a_mounted_key_that_differs_from_the_stored_key_stops_and_picks_neither`, `::test_replicas_rotating_to_different_secrets_never_evict_each_other`; `test_webhook_key_migration.py::test_downgrade_refuses_to_drop_the_key_of_a_queue_that_still_holds_calls`; `test_webhook_intake.py::test_first_use_needs_no_mounted_key_and_every_replica_agrees`, `::test_a_lost_key_closes_intake_only_and_is_never_replaced`; `test_webhook_fingerprint_key_postgres.py` (opt-in, run for #32; controls: a lost race not read back, a missing wrap or marker not refused, the queue's use not read, the remembered key not compared, a newer wrap displaced) |
 | 12 | **Invalid scripts.** A missing pin, empty or invalid output, a nonzero exit and a timeout each settle `script_failed` with their code. On an unsupported platform no script runs and nothing registers, yet existing hooks stay manageable. | `webhook_end_to_end.rs::a_script_with_no_output_fails_script_output_invalid`, `::a_pinned_script_missing_from_the_store_fails_script_setup_failed`, `::a_call_on_an_unsupported_runner_fails_script_setup_failed_without_a_process` †; `webhook_controls/tests.rs::an_unsupported_platform_keeps_existing_hooks_manageable_and_registers_nothing` † |
 | 13 | **Cancellation.** Delete cancels pending and stored calls, purges envelopes and refuses new ones; a receipt after cancellation is refused; expiry and cancellation never overwrite a final outcome. | `test_webhook_queue.py::test_deletion_cancels_open_calls_and_refuses_new_ones`, `::test_a_stored_receipt_after_cancellation_is_refused`, `::test_expiry_and_cancellation_never_overwrite_a_final_outcome` |
 | 14 | **Project and device isolation.** Another device's hook is not found; an envelope for another device fails to open; a run moved to another project is refused; settings keep device and project scopes apart. | `test_webhook_history.py::test_another_devices_hook_is_not_found`; `webhook_crypto/tests.rs::an_envelope_for_another_device_is_wrong_device`; `webhook_end_to_end.rs::a_run_moved_to_another_project_is_refused_target_mismatch`; `spa/test/browser/webhookSettings.test.js` "keeps device and project scopes apart" |
@@ -67,47 +69,112 @@ secret, provisioned by an operator.
 The hosted app owns the key (`webhook_fingerprint_key.py`). There is no
 rollout step.
 
-- **First use.** When webhook work first needs the key and none exists, the
-  app generates 32 random bytes and commits them with an "initialised" marker
-  in one transaction. Unique constraints settle replicas that start together:
-  one commit wins and the others read its row.
+- **First use.** Empty key tables alone are not first use. The app generates
+  32 random bytes, and commits them with an "initialised" marker in one
+  transaction, only when all three hold: this process has used no key, the
+  queue holds no call, and no key file is mounted. Unique constraints settle
+  replicas that start together: one commit wins and the others read its row.
+  The marker, the wraps and whether the queue holds a call are read in one
+  statement, so a commit between two reads cannot look like a missing row.
 - **Stored wrapped.** AES-256-GCM under a key derived from the app secret
   (`SECRET_KEY`) by HKDF-SHA-256 with a versioned label, a random nonce per
-  wrap, and the environment, queue, key id and wrap version as authenticated
-  data. A row copied to another environment does not open.
-- **Never a second key.** The marker is a separate row. A marker without its
-  wrap, a wrap without its marker, a wrap that fails authentication and an
-  app secret that matches no wrap each close intake and hook management with
-  503 and the delivery socket with 1013, and log which of these it is. None
-  of them makes a key.
-- **The earlier mounted file.** A valid key at `WEBHOOK_FINGERPRINT_KEY_FILE`
-  is imported unchanged on first use; afterwards the mount is optional. A
-  file that is present but invalid, or one that differs from the stored key,
-  closes webhook work the same way. Neither key is picked silently.
-- **Restore and rotation.** A restored database brings its key back. The app
-  secret rotates under the same key: see "Rotating SECRET_KEY" in
-  `deploy/k8s/dev/README.md`.
-- **Logs.** They name what happened and the wrap versions present, never the
-  key, an app secret, a stored value or the mount's path.
+  wrap, and the build channel, queue, key id and wrap version as
+  authenticated data.
+- **Never a second key while the first is in use.** The calls the queue
+  holds carry fingerprints made under its key, and they are purged 30 days
+  after they close, so a queue that holds a call has a key some retry can
+  still match. While it does, missing key rows are a lost key, never first
+  use: the app refuses until the rows are restored or the original key file
+  is mounted. A running process also remembers the key it has used: if the
+  rows vanish it makes no other, and if another key's rows take their place
+  it refuses them.
+- **What stops queue work.** Each case in control 11's first list closes
+  intake and hook management with 503 and a new delivery socket with 1013,
+  and logs which case it is. So does any failure to build the queue that
+  nobody foresaw: it is logged by its type only.
+- **What recovers without a restart.** The rows and the mount are read on
+  every call, so a restored row, a restored app secret or a corrected mount
+  takes effect on the next request. Missing rows are also recovered by
+  mounting the original key: the app imports it. One case needs more: a
+  running process whose key was *replaced* keeps refusing until the rows it
+  started with are back or the process restarts.
+- **The earlier mounted file (#22).** A valid key at
+  `WEBHOOK_FINGERPRINT_KEY_FILE` is imported unchanged when no key is
+  stored, at startup or on first use; afterwards the mount is optional. A
+  process keeps a valid key it has read from the mount, so a file that goes
+  away before the import is still imported. A file that is present but
+  invalid or larger than a key file, and one that differs from the stored
+  key, close webhook work on the replica that sees them. Neither key is
+  picked silently, and the refusal says what the stored rows show: that the
+  stored key was generated before every held call (the mount can go), that
+  it was generated after some held call (the mounted key may be the one that
+  matches; keep the file), or that it was imported from a file that has
+  since changed. Fingerprints cannot be checked against a key, so this is
+  evidence from stored times, not proof.
+- **Rotation.** The app secret rotates under the same key; see "Rotating
+  SECRET_KEY" in `deploy/k8s/dev/README.md`. Only `SECRET_KEY` is given a
+  wrap. A rotation that would displace a wrap newer than the one it began
+  from is refused before anything is written.
+- **Logs and formatting.** Logs name what happened and the wrap versions
+  present. The key, a wrapping key, an app secret, a stored value and the
+  mount's path appear in no log line, error or `repr`. The intake, device
+  and socket handlers log the reviewed refusal text and, for any other
+  failure, its type alone.
 
-What this design costs, compared with a dedicated mounted file:
+What this design costs, compared with a dedicated mounted file. Items 1 to 5
+are the ones to weigh.
 
-1. **Who can recover the key.** Anything holding both the app secret and
-   database access can unwrap it: the app and the migration Job, and so
-   anyone who can read the `build-app` Secret (it holds `SECRET_KEY` and
-   `DATABASE_URL`) and reach the database. With the key, that holder can
-   tell which stored calls to one hook are retries of one another, and can
-   check a guessed body against a stored row's `content_mac`. It cannot read
-   a payload: payloads stay sealed to the device. A reader of the database
-   alone, or of a database backup alone, cannot do either.
-2. **The marker lives in the same database as the key row.** The app has
-   nowhere else durable. A database writer who deletes both rows, or a
-   restore to a snapshot taken before first use, looks like a new queue and
-   gets a new key.
-3. **A fresh database with no backup means a new key.** Retries of calls
-   received under the old key, arriving inside their 30-day window, are then
-   stored and delivered a second time. Nothing else is lost: nothing is
-   decrypted with this key.
+1. **Who can recover the key, and for how long.** Anything holding both the
+   app secret and database access can unwrap it: the app and the migration
+   Job, and so anyone who can read the `build-app` Secret (it holds
+   `SECRET_KEY` and `DATABASE_URL`) and reach the database. With the key,
+   that holder can tell which stored calls to one hook are retries of one
+   another, and can check a guessed body against a stored row's
+   `content_mac`. It cannot read a payload: payloads stay sealed to the
+   device. A reader of the database alone, or of a backup alone, can do
+   neither.
+   - **Rotating the app secret does not revoke access to the fingerprint
+     key.** The key itself never changes. The previous secret still opens
+     its wrap until the rotation after it removes that wrap.
+   - **An older backup with its matching secret recovers the same key still
+     in use.** That holds for as long as the backup is kept, even after the
+     live wrap is gone. Access ends only when every backup holding a wrap
+     under a leaked secret is destroyed.
+2. **"Environment" binding means build channel.** The wrap is bound to the
+   build channel, the queue name, the key id and the wrap version. Two
+   installations that share a channel and an app secret are not separated: a
+   key row copied from one opens in the other.
+3. **The marker lives in the same database as the key.** The app has
+   nowhere else durable. Key rows that are gone are told from first use only
+   by evidence the app has: a call the queue holds, or a key this process
+   has used. A freshly started process over a queue that holds no call has
+   neither, so a fresh database, a restore to a snapshot from before first
+   use, or a database writer who deletes the key rows and every call, gets a
+   new key.
+   - **A cold replica cannot see another replica's file (#22).** A replica
+     that starts with empty key tables, a queue that holds no call and no
+     file it can see cannot know that another replica has the old key file.
+     If it gets there first it generates a key, and the replica with the
+     file then stops with "differ" instead of importing. No held call is
+     affected, because the queue held none. Where the queue does hold calls,
+     the replica without the file refuses and waits for one that has it.
+4. **What a new key loses.** Retries of calls received under the old key,
+   arriving inside their 30-day window, are stored and delivered a second
+   time. Outstanding history cursors stop working, so a device paging
+   through history starts again from the first page.
+5. **A restore loses what came after the backup.** Restoring a database
+   brings the same key back, but retry records created after the backup are
+   gone, so those calls can be delivered twice. Hook changes and call
+   history after the backup are lost with them.
+6. **Rotation needs the previous secret once.** It is supplied as
+   `WEBHOOK_ROTATION_SECRET_KEY` for one rollout. Replicas configured with
+   different new secrets at once do not overwrite each other: the later one
+   is refused and its webhook work stays closed until the settings agree.
+7. **Downgrade.** Downgrading migration `c3a9f1e47b62` refuses to run while
+   the key tables hold a row and the queue holds a call, because dropping
+   the key would orphan those fingerprints. Once the queue holds no call the
+   downgrade is permitted and drops the initialised key; the next first use
+   makes another, and outstanding history cursors stop working.
 
 ## Open risks
 
@@ -120,8 +187,11 @@ What this design costs, compared with a dedicated mounted file:
 2. **Unavailable fingerprint key.** Intake and device HTTP routes answer
    503. Since #32 the delivery socket closes with 1013 after the device
    authenticates, where it used to raise. A socket that is already connected
-   keeps the queue it was given until it reconnects. The scheduled sweep
-   keeps running with the database alone.
+   keeps the queue it was given until it reconnects: it goes on delivering
+   stored calls and taking receipts while new calls are refused. The
+   scheduled sweep keeps running with the database alone. A mounted file
+   that is invalid or differs normally stops only the replicas that see it,
+   so a deployment can be partly closed.
 3. **Unmanaged runs.** Outside the installed unit, a script's background
    child outlives a killed bridge (`webhook_unit_kill.rs` shows it). The
    generated unit relies on systemd's default `KillMode=control-group`
@@ -134,7 +204,8 @@ What this design costs, compared with a dedicated mounted file:
    body size and times are visible to the hosted service. Whoever holds the
    fingerprint key could confirm a guessed body against a stored row's
    `content_mac`. Since #32 that is whoever holds the app secret and
-   database access (see "Fingerprint key").
+   database access, or an old app secret and a backup from its time (see
+   "Fingerprint key", cost 1).
 7. **Not run here:** the PostgreSQL race and advisory-lock cases (they need
    a disposable loopback database), and Linux aarch64. The fingerprint
    key's own PostgreSQL cases were run for #32.

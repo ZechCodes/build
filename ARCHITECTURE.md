@@ -1841,38 +1841,59 @@ step.
   app generates it and commits it with an "initialised" marker
   (`hosted_webhook_key_marker`) in one transaction. Unique constraints settle
   replicas that start together: one commit wins, the others read its row.
+  Empty tables alone are not first use: a key is generated only by a process
+  that has used no key, over a queue that holds no call, with no key file
+  mounted. The marker, the wraps and whether the queue holds a call are read
+  in one statement.
 - *Wrapped.* The key is stored only wrapped (`hosted_webhook_key_wraps`):
   AES-256-GCM under HKDF-SHA-256 of the app secret (`SECRET_KEY`) with a
-  versioned label, a random nonce per wrap, and the environment, queue, key
-  id and wrap version as authenticated data. Each wrap also records an
+  versioned label, a random nonce per wrap, and the build channel, queue,
+  key id and wrap version as authenticated data. Each wrap also records an
   HKDF-derived id of the app secret that made it, which reveals nothing
-  about the secret and tells a wrong secret apart from damage.
-- *Never a second key.* A marker without a wrap, a wrap without its marker,
-  a wrap that fails authentication and an app secret that matches no wrap
-  each raise `KeyUnavailable`. Intake answers 503 `intake_unavailable`, the
-  device's HTTP routes 503 `webhooks_unavailable`, and the delivery socket
-  closes with 1013, while the rest of the app works; the error log says
-  which case it is. The sweep uses only the database and continues. The
-  stored rows and the mount are read on every call and unwrapped only when
-  they change, so a running replica closes, recovers and follows a restored
-  database without a restart.
+  about the secret and tells a wrong secret apart from damage. Installations
+  that share a channel and an app secret are not separated by the wrap.
+- *Never a second key while the first is in use.* A marker without a wrap,
+  a wrap without its marker, a wrap a configured secret made that fails
+  authentication, an app secret that matches no wrap, key rows gone from
+  under a queue that holds calls or a process that has used a key, and a
+  stored key other than the one the running process has used each raise
+  `KeyUnavailable`. Intake answers 503 `intake_unavailable`, the device's
+  HTTP routes 503 `webhooks_unavailable`, and a new delivery socket closes
+  with 1013, while the rest of the app works; the error log says which case
+  it is, and names any other failure by its type alone
+  (`webhook_queue_provider.said_of`). A socket that is already connected
+  keeps its queue until it reconnects. The sweep uses only the database and
+  continues. The stored rows and the mount are read on every call and
+  unwrapped only when they change, so a running replica closes and recovers
+  with its rows without a restart. Its key never changes under it: only a
+  restart takes up a different stored key.
 - *The mounted file.* Earlier deployments mounted the key at
   `WEBHOOK_FINGERPRINT_KEY_FILE`. A valid mounted key is imported unchanged
-  on first use and the mount is optional afterwards. A file that is present
-  but invalid, or that differs from the stored key, closes webhook work;
-  only a setting that names no file counts as no mount.
+  when no key is stored, at startup or on first use, and the mount is
+  optional afterwards. A file that is present but invalid, oversized, or
+  that differs from the stored key closes webhook work on the replica that
+  sees it; only a setting that names no file counts as no mount. The
+  refusal for a differing file says what the stored times show about which
+  key can match the calls the queue holds.
 - *Rotating the app secret.* The app takes `SECRET_KEY` and, during a
-  rotation, `WEBHOOK_ROTATION_SECRET_KEY` (the secret on the other side of
-  the change). It opens the key with whichever has a wrap and writes a wrap
-  of the same key for the other. At most two wraps are kept. A rotation
-  without the other secret matches no wrap and closes webhook work; it never
-  makes a key. The procedure is in `deploy/k8s/dev/README.md`.
+  rotation, `WEBHOOK_ROTATION_SECRET_KEY` (the secret being replaced). It
+  opens the key with whichever has a wrap and writes a wrap of the same key
+  for `SECRET_KEY` only, keeping the wrap it began from and removing older
+  ones. A wrap newer than that one is never displaced: the rotation is
+  refused before anything is written. A rotation without the other secret
+  matches no wrap and closes webhook work; it never makes a key. Rotation
+  does not revoke access: the key is unchanged, and an old secret with a
+  backup from its time still recovers it. The procedure is in
+  `deploy/k8s/dev/README.md`.
 - *Restore and loss.* A restored database brings its key back and needs the
-  app secret it was written with. The marker lives in the same database, so
-  a database with neither row (a fresh one, or a snapshot from before first
-  use) gets a new key. Nothing is decrypted with this key, but retries of
-  calls received under the old key within 30 days are then stored a second
-  time.
+  app secret it was written with; records written after the backup are lost,
+  so retries of calls accepted after it can be stored a second time. The
+  marker lives in the same database, so a freshly started process over a
+  database with no key rows and no calls (a fresh one, or a snapshot from
+  before first use) gets a new key. Retries of calls received under the old
+  key within 30 days are then stored a second time, and outstanding history
+  cursors stop working. Downgrading the key's migration is refused while
+  the queue holds calls under a stored key.
 - *Who holds it.* Anything with both the app secret and database access can
   unwrap the key: the app, the migration Job, and whoever can read the
   `build-app` Secret and reach the database. A key holder could tell a

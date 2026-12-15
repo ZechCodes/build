@@ -12,6 +12,7 @@ use crate::run::{RunEvent, RunState, StageProgressState, StagePublication};
 use crate::store::{now_rfc3339, PersistedArchivedWorktree, PersistedPlan, PersistedRun, Store};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 pub(in crate::app) struct StoredTasks {
     pub(in crate::app) store: Store,
@@ -33,34 +34,64 @@ pub(in crate::app) struct DecidedVanishedRun {
     pub(in crate::app) published: StagePublications,
 }
 
+/// A project can be removed and restored at the same ID and path. Keep
+/// its original registration through both workers and final settlement.
+pub(in crate::app) struct VanishedRunQuery {
+    project_id: Option<String>,
+    registration: Option<u64>,
+    stages: StagePublicationQuery,
+}
+
+impl VanishedRunQuery {
+    fn current_on_worker(&self, state: &Mutex<AppState>) -> bool {
+        // Return a bool so the guard cannot span a path probe or a fetch.
+        crate::timing::LoggedAppLock::lock(state, "app.vanished_run.validate")
+            .vanished_binding_is_current(self)
+    }
+}
+
 /// The vanished runs one board read found, on their way to a verdict.
 pub(in crate::app) struct VanishedRunSweep {
-    pub(in crate::app) queries: Vec<StagePublicationQuery>,
+    pub(in crate::app) queries: Vec<VanishedRunQuery>,
     #[cfg(test)]
     pub(in crate::app) gate: Option<OffLockGate>,
 }
 
-impl OffLockJob for VanishedRunSweep {
-    type Claim = ();
-    type Decided = Vec<StagePublicationQuery>;
-
-    fn claim(&mut self) {}
-
+impl VanishedRunSweep {
     /// The board observation can be stale. Confirm absence without touching Git.
-    fn decide(self) -> Self::Decided {
+    fn probe(self, current: impl Fn(&VanishedRunQuery) -> bool) -> Vec<VanishedRunQuery> {
         #[cfg(test)]
         if let Some(gate) = self.gate {
             gate.arrive();
         }
         self.queries
             .into_iter()
-            .filter(|query| matches!(query.checkout.try_exists(), Ok(false)))
+            .filter(current)
+            .filter(|query| matches!(query.stages.checkout.try_exists(), Ok(false)))
             .collect()
+    }
+}
+
+impl OffLockJob for VanishedRunSweep {
+    type Claim = ();
+    type Decided = Vec<VanishedRunQuery>;
+
+    fn claim(&mut self) {}
+
+    fn decide(self) -> Self::Decided {
+        self.probe(|_| true)
+    }
+
+    fn decide_on_worker(self, state: &Mutex<AppState>) -> Self::Decided {
+        self.probe(|query| query.current_on_worker(state))
     }
 
     fn apply(state: &mut AppState, (): (), mut missing: Self::Decided) {
         missing.retain(|query| state.vanished_query_is_current(query));
-        if missing.iter().any(|query| !query.completions.is_empty()) {
+        if missing
+            .iter()
+            .any(|query| !query.stages.completions.is_empty())
+        {
             // Keep the single-flight claim until Git settles or abandons it.
             state.run_off_lock(VanishedStageCheck(missing));
             return;
@@ -69,7 +100,7 @@ impl OffLockJob for VanishedRunSweep {
             missing
                 .into_iter()
                 .map(|query| DecidedVanishedRun {
-                    run_id: query.run_id,
+                    run_id: query.stages.run_id,
                     published: StagePublications::default(),
                 })
                 .collect(),
@@ -82,22 +113,38 @@ impl OffLockJob for VanishedRunSweep {
 }
 
 /// Only a still-current missing run may refresh its upstream tracking ref.
-pub(in crate::app) struct VanishedStageCheck(pub(in crate::app) Vec<StagePublicationQuery>);
+pub(in crate::app) struct VanishedStageCheck(pub(in crate::app) Vec<VanishedRunQuery>);
+
+impl VanishedStageCheck {
+    fn classify(
+        self,
+        current: impl Fn(&VanishedRunQuery) -> bool,
+    ) -> Vec<(VanishedRunQuery, StagePublications)> {
+        self.0
+            .into_iter()
+            // Check lazily. A preceding fetch in this batch can take long
+            // enough for a later run to change bindings.
+            .filter(current)
+            .filter_map(|query| {
+                let published = query.stages.classify_vanished()?;
+                Some((query, published))
+            })
+            .collect()
+    }
+}
 
 impl OffLockJob for VanishedStageCheck {
     type Claim = ();
-    type Decided = Vec<(StagePublicationQuery, StagePublications)>;
+    type Decided = Vec<(VanishedRunQuery, StagePublications)>;
 
     fn claim(&mut self) {}
 
     fn decide(self) -> Self::Decided {
-        self.0
-            .into_iter()
-            .filter_map(|query| {
-                let published = query.classify_vanished()?;
-                Some((query, published))
-            })
-            .collect()
+        self.classify(|_| true)
+    }
+
+    fn decide_on_worker(self, state: &Mutex<AppState>) -> Self::Decided {
+        self.classify(|query| query.current_on_worker(state))
     }
 
     fn apply(state: &mut AppState, (): (), decided: Self::Decided) {
@@ -105,7 +152,7 @@ impl OffLockJob for VanishedStageCheck {
             .into_iter()
             .filter(|(query, _)| state.vanished_query_is_current(query))
             .map(|(query, published)| DecidedVanishedRun {
-                run_id: query.run_id,
+                run_id: query.stages.run_id,
                 published,
             })
             .collect();
@@ -861,7 +908,7 @@ impl AppState {
             return;
         }
         self.recut_project_scratches();
-        let queries: Vec<StagePublicationQuery> = self
+        let queries: Vec<VanishedRunQuery> = self
             .runs
             .iter()
             .filter(|(run_id, _)| {
@@ -879,7 +926,7 @@ impl AppState {
         self.schedule_vanished_runs(queries);
     }
 
-    pub(in crate::app) fn schedule_vanished_runs(&mut self, queries: Vec<StagePublicationQuery>) {
+    pub(in crate::app) fn schedule_vanished_runs(&mut self, queries: Vec<VanishedRunQuery>) {
         if queries.is_empty() || self.vanished_run_sweep_in_flight {
             return;
         }
@@ -1045,32 +1092,53 @@ impl AppState {
         &self,
         run_id: &str,
         active: &ActiveRun,
-    ) -> StagePublicationQuery {
-        self.publication_query_for_branch(run_id, active, active.worktree.recorded_branch.clone())
+    ) -> VanishedRunQuery {
+        let project_id = self.projects.project_id_of(run_id);
+        VanishedRunQuery {
+            project_id: project_id.map(str::to_owned),
+            registration: project_id
+                .and_then(|id| self.projects.get(id))
+                .map(|project| project.registration_generation),
+            stages: self.publication_query_for_branch(
+                run_id,
+                active,
+                active.worktree.recorded_branch.clone(),
+            ),
+        }
     }
 
-    fn vanished_query_is_current(&self, query: &StagePublicationQuery) -> bool {
-        if self.delivery_owner_held(&query.run_id)
-            || self.restored_recovery.deferred.contains(&query.run_id)
-            || self.is_project_conversation_owner(&query.run_id)
-        {
-            return false;
-        }
-        let Some(active) = self.runs.get(&query.run_id) else {
+    fn vanished_query_is_current(&self, query: &VanishedRunQuery) -> bool {
+        self.vanished_binding_is_current(query)
+            && !self.is_project_conversation_owner(&query.stages.run_id)
+    }
+
+    /// Compare only in-memory inputs. In particular, checking the live
+    /// checkout's HEAD or canonicalizing it here would itself be a stale probe.
+    fn vanished_binding_is_current(&self, query: &VanishedRunQuery) -> bool {
+        let id = &query.stages.run_id;
+        let Some(active) = self.runs.get(id) else {
             return false;
         };
-        let current = self.vanished_query(&query.run_id, active);
+        if self.delivery_owner_held(id) || self.restored_recovery.deferred.contains(id) {
+            return false;
+        }
+        let project_id = self.projects.project_id_of(id);
+        let project = project_id.and_then(|id| self.projects.get(id));
+        let stages = &query.stages;
+        let completed = active
+            .stages
+            .iter()
+            .filter_map(|stage| Some((&stage.stage_id, stage.completion_sha.as_ref()?)));
         !active.run.state.is_terminal()
             && active.run.state != RunState::Created
-            && current.checkout == query.checkout
-            && current.branch == query.branch
-            && current.base_branch == query.base_branch
-            && current.completions == query.completions
-            && current
-                .worktrees
-                .as_ref()
-                .map(|manager| manager.repo_path())
-                == query.worktrees.as_ref().map(|manager| manager.repo_path())
+            && project_id == query.project_id.as_deref()
+            && project.map(|p| p.registration_generation) == query.registration
+            && project.map(|p| p.orch.worktrees().repo_path())
+                == stages.worktrees.as_ref().map(|manager| manager.repo_path())
+            && active.worktree.path == stages.checkout
+            && active.worktree.recorded_branch == stages.branch
+            && active.worktree.base_branch == stages.base_branch
+            && completed.eq(stages.completions.iter().map(|(id, sha)| (id, sha)))
     }
 
     fn publication_query_for_branch(

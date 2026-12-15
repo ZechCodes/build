@@ -22,6 +22,14 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
     fn claim(&mut self) -> Self::Claim;
     /// MUST run with the state lock released.
     fn decide(self) -> Self::Decided;
+    /// Queued jobs may need to revalidate inputs after waiting for the
+    /// blocking pool. Inline tests already hold the state and skip this hook.
+    fn decide_on_worker(self, _state: &Mutex<AppState>) -> Self::Decided
+    where
+        Self: Sized,
+    {
+        self.decide()
+    }
     fn apply(state: &mut AppState, claim: Self::Claim, decided: Self::Decided);
     fn abandon(state: &mut AppState, claim: Self::Claim);
 }
@@ -617,7 +625,9 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
     };
     runtime.spawn(async move {
         let claim = job.claim();
-        let decided = tokio::task::spawn_blocking(move || job.decide()).await;
+        let worker_state = Arc::clone(&state);
+        let decided =
+            tokio::task::spawn_blocking(move || job.decide_on_worker(&worker_state)).await;
         off_the_workers(move || {
             let mut app = LoggedAppLock::lock(&state, "app.off_lock_job.apply");
             match decided {

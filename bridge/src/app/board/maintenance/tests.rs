@@ -60,7 +60,7 @@ fn a_delayed_vanished_run_verdict_cannot_archive_a_replacement_checkout() {
     let mut app = fixture(root.path());
     app.runs.get_mut("moved").unwrap().worktree.path = root.path().join("original");
     let sweep = VanishedRunSweep {
-        queries: vec![app.stage_publication_query("moved", &app.runs["moved"])],
+        queries: vec![app.vanished_query("moved", &app.runs["moved"])],
         gate: None,
     };
     let decisions = sweep.decide();
@@ -73,12 +73,14 @@ fn a_delayed_vanished_run_verdict_cannot_archive_a_replacement_checkout() {
 
 #[test]
 fn vanished_sweep_neither_publishes_nor_fetches_a_checkout_restored_before_decide() {
-    use crate::app::runtime::recovery::{StagePublicationQuery, VanishedRunSweep};
+    use crate::app::runtime::recovery::VanishedRunSweep;
     use crate::app::OffLockJob;
-    use crate::git_fixture::{git_in, init_repo};
-    use crate::worktree::WorktreeManager;
+    use crate::git_fixture::git_in;
+    use crate::run::{StageProgress, StageProgressState};
 
-    let (root, repo) = init_repo();
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let repo = root.path().join("repo");
     let checkout = root.path().join("checkout");
     let saved = root.path().join("saved");
     git_in(&repo, &["switch", "-c", "stage"]);
@@ -95,15 +97,16 @@ fn vanished_sweep_neither_publishes_nor_fetches_a_checkout_restored_before_decid
     let completion = tip();
 
     std::fs::rename(&checkout, &saved).unwrap();
+    let run = app.runs.get_mut("moved").unwrap();
+    run.worktree.path = checkout.clone();
+    run.worktree.recorded_branch = "stage".into();
+    run.worktree.base_branch = "main".into();
+    let mut stage = StageProgress::dispatched("stage-1");
+    stage.state = StageProgressState::Completed;
+    stage.completion_sha = Some(completion.to_string());
+    run.stages.push(stage);
     let sweep = VanishedRunSweep {
-        queries: vec![StagePublicationQuery {
-            run_id: "moved".into(),
-            worktrees: Some(WorktreeManager::new(&repo, root.path())),
-            checkout: checkout.clone(),
-            branch: "stage".into(),
-            base_branch: "main".into(),
-            completions: vec![("stage-1".into(), completion.to_string())],
-        }],
+        queries: vec![app.vanished_query("moved", &app.runs["moved"])],
         gate: None,
     };
     std::fs::rename(saved, checkout).unwrap();

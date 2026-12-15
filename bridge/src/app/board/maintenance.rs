@@ -3,7 +3,7 @@
 use super::cache::{
     DiffCacheRefresh, EXTERNAL_SCAN_INTERVAL, TASK_STAT_TTL, WORKSPACE_SUMMARY_TTL,
 };
-use crate::app::runtime::recovery::StagePublicationQuery;
+use crate::app::runtime::recovery::VanishedRunQuery;
 use crate::app::workspaces::ProjectionOwnership;
 use crate::app::AppState;
 use crate::run::RunState;
@@ -81,7 +81,7 @@ impl AppState {
         &mut self,
         id: &str,
         ownership: &ProjectionOwnership,
-    ) -> Option<StagePublicationQuery> {
+    ) -> Option<VanishedRunQuery> {
         if self.vanished_run_sweep_in_flight || self.refuse_archived_entity(id).is_err() {
             return None;
         }

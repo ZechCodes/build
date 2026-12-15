@@ -2519,10 +2519,11 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-comment-card { min-width:0; overflow:visible; border-radius:0; background:transparent; }
 .thread-body { padding:0; min-width:0; color:var(--text, var(--ink)); font-size:14px; line-height:1.65; }
 /* A row landing at the tail while the reader watches (core/chatArrival.js).
-   Opacity and a transform only: it takes no room, so nothing being read moves.
-   Not filled: a filled animation would leave its transform on the row. */
+   Opacity only: the row fades in where it stands, so it never overlaps a
+   neighbour and nothing being read moves. Not filled, so nothing is left on
+   the row when it ends. */
 .chat-enter { animation:chat-enter var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
-@keyframes chat-enter { from { opacity:0; transform:translateY(4px); } }
+@keyframes chat-enter { from { opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .chat-enter { animation:none; } }
 .chat-msg { display:grid; grid-template-columns:var(--chat-gutter) minmax(0, 1fr); align-items:start; }
 .chat-msg > * { grid-column:2; min-width:0; }

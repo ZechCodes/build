@@ -6,8 +6,9 @@
 // the tail of a conversation that was already on screen: a reply arriving, or
 // the reader's own message taking its place.
 //
-// The motion is opacity and a transform (styles.css, `.chat-enter`), so it
-// takes no room and moves nothing the reader is looking at.
+// The motion is opacity alone (styles.css, `.chat-enter`): the row fades in
+// where it stands, so it takes no room and moves nothing the reader is
+// looking at.
 
 import { prefersReducedMotion } from "./motionSettings.js";
 

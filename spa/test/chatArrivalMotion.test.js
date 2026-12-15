@@ -114,11 +114,13 @@ describe("the arrival's stylesheet", () => {
     expect(rule).not.toMatch(/forwards|both/);
   });
 
-  it("moves nothing that takes room: opacity and a transform only", () => {
+  it("moves nothing: the row fades in where it stands", () => {
+    // Not even a transform. A row that slid into place would overlap its
+    // neighbours while it did, and the rows on screen are held steady to
+    // within half a pixel as one arrives (browser/threadNoticeFolds.test.js).
     const frames = styles.match(/@keyframes chat-enter \{[\s\S]*?\}\s*\}/)?.[0] || "";
     expect(frames).toContain("opacity:0");
-    expect(frames).toContain("transform:translateY(");
-    expect(frames).not.toMatch(/height|margin|padding|max-/);
+    expect(frames).not.toMatch(/transform|translate|height|margin|padding|max-/);
   });
 
   it("stands still for a reader who asked for less motion", () => {

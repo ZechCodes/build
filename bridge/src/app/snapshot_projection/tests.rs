@@ -162,9 +162,9 @@ fn terminal_publication_preserves_unrelated_pending_owner_work() {
     assert!(app
         .snapshot_observations
         .pending_owners
-        .lock()
-        .unwrap()
-        .contains("pending-owner"));
+        .snapshot()
+        .iter()
+        .any(|(owner, _)| owner == "pending-owner"));
 }
 
 mod warm_work;

@@ -26,7 +26,7 @@ pub(in crate::app) struct SnapshotObservations {
     plan_docs: BTreeMap<String, plan_docs::PlanDocObservation>,
     pub(in crate::app) observation_owners: crate::observation_changes::ChangeKeys,
     pub(in crate::app) observation_reservations: crate::observation_changes::ChangeKeys,
-    pending_owners: Mutex<BTreeSet<String>>,
+    pending_owners: crate::observation_changes::ChangeKeys,
     deferred_attention_notices: crate::observation_changes::ChangeKeys,
     ownership: Mutex<Option<Arc<ProjectionOwnership>>>,
     paths: BTreeMap<PathBuf, PathBuf>,
@@ -163,19 +163,15 @@ impl AppState {
         if !self.can_publish_snapshot_projection() {
             return;
         }
+        let receipts = self.snapshot_observations.pending_owners.snapshot();
         let _ownership = self.begin_snapshot_ownership();
         let previous = self.read_view.load();
         let delta = self
             .prepare_global_snapshot(SnapshotDelta::new(self.read_view.next_version()), &previous);
         let delta = self.prepare_workspace_snapshot_details(delta, &previous, None);
-        let owners = self
-            .snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .clone();
+        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
         let delta = self.prepare_snapshot_owner_rows(delta, &previous, &owners, false);
-        self.publish_prepared_snapshot_projection(delta);
+        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
     }
 
     /// A committed task observation changes the watched-task rows. Keep the
@@ -184,15 +180,10 @@ impl AppState {
         if !self.can_publish_snapshot_projection() {
             return;
         }
-        let owners_pending = !self
-            .snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .is_empty();
+        let receipts = self.snapshot_observations.pending_owners.snapshot();
         let _ownership = self.begin_snapshot_ownership();
         let previous = self.read_view.load();
-        let delta = if owners_pending {
+        let delta = if !receipts.is_empty() {
             None
         } else {
             self.prepare_incremental_task_snapshot(
@@ -201,7 +192,7 @@ impl AppState {
             )
         }
         .unwrap_or_else(|| self.prepare_fallback_snapshot_projection(&previous));
-        self.publish_prepared_snapshot_projection(delta);
+        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
     }
 
     pub(in crate::app) fn publish_all_snapshot_projection(&self) {
@@ -214,17 +205,8 @@ impl AppState {
         if !self.snapshot_observations.ready {
             return None;
         }
-        let pending_histories = self
-            .snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .clone();
-        self.snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .extend(self.snapshot_owner_ids());
+        let pending = &self.snapshot_observations.pending_owners;
+        let (pending_histories, receipts) = pending.mark_and_snapshot(self.snapshot_owner_ids());
         if !self.can_publish_snapshot_projection() {
             return None;
         }
@@ -233,27 +215,16 @@ impl AppState {
         let delta = self
             .prepare_global_snapshot(SnapshotDelta::new(self.read_view.next_version()), &previous);
         let delta = self.prepare_workspace_snapshot_details(delta, &previous, None);
-        let owners = self
-            .snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .clone();
+        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
         let mut delta = self.prepare_snapshot_agent_rows(delta, &previous, &owners);
         for owner in pending_histories {
             delta = self.prepare_snapshot_histories(delta, Some(&owner));
         }
-        Some(delta)
+        Some(delta.with_owner_receipts(receipts))
     }
 
     pub(in crate::app) fn flush_pending_snapshot_projection(&self) {
-        if self
-            .snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .is_empty()
-        {
+        if self.snapshot_observations.pending_owners.is_empty() {
             return;
         }
         self.publish_snapshot_projection();
@@ -262,11 +233,7 @@ impl AppState {
     /// Include this owner's agent rows in the next atomic metadata publication.
     pub(in crate::app) fn mark_snapshot_owner_pending(&self, owner: &str) {
         if self.snapshot_observations.ready {
-            self.snapshot_observations
-                .pending_owners
-                .lock()
-                .unwrap()
-                .insert(owner.to_owned());
+            self.snapshot_observations.pending_owners.mark(owner);
         }
     }
 
@@ -314,22 +281,17 @@ impl AppState {
             return None;
         }
         self.mark_observation_owner_changed(owner);
-        self.snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .extend(self.snapshot_affected_owner_ids(owner));
+        let pending = &self.snapshot_observations.pending_owners;
+        for affected in self.snapshot_affected_owner_ids(owner) {
+            pending.mark(affected);
+        }
+        let receipts = pending.snapshot();
         if !self.can_publish_snapshot_projection() {
             return None;
         }
         let _ownership = self.begin_snapshot_ownership();
         let previous = self.read_view.load();
-        let owners = self
-            .snapshot_observations
-            .pending_owners
-            .lock()
-            .unwrap()
-            .clone();
+        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
         Some(
             match self.prepare_incremental_owner_snapshot(
                 SnapshotDelta::new(self.read_view.next_version()),
@@ -338,7 +300,8 @@ impl AppState {
             ) {
                 Some(delta) => self.prepare_snapshot_owner_rows(delta, &previous, &owners, false),
                 None => self.prepare_fallback_snapshot_projection(&previous),
-            },
+            }
+            .with_owner_receipts(receipts),
         )
     }
 
@@ -368,6 +331,7 @@ impl AppState {
             publication_clock.publication_phase(crate::timing::PublicationPhase::Install);
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.install");
+        let owners = std::mem::take(&mut delta.owner_receipts);
         let receipts = delta.take_observation_receipts();
         let attention_notices = delta.take_attention_notice_receipts();
         if self.read_view.publish_delta(delta) {
@@ -376,9 +340,7 @@ impl AppState {
             }
             self.snapshot_observations
                 .pending_owners
-                .lock()
-                .unwrap()
-                .clear();
+                .acknowledge(&owners);
             self.publish_attention_notice_receipts(&attention_notices);
         }
     }

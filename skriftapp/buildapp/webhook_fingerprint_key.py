@@ -63,7 +63,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from sqlalchemy import delete, select
+from sqlalchemy import delete, literal, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -117,6 +117,17 @@ WRAPS_DIFFER = (
     "restore the hosted_webhook_key_wraps rows from a backup"
 )
 UNREADABLE = "the stored webhook fingerprint key cannot be read: its row is malformed"
+
+
+_ALWAYS_ONE_ROW = select(literal(MARKER_ID).label("marker_id")).subquery("store")
+# The marker, if any, beside every wrap, if any: one row at least, with nulls for what is absent.
+STORED_KEY = (
+    select(Marker.key_id, Wrap.version, Wrap.root_id, Wrap.nonce, Wrap.ciphertext)
+    .select_from(_ALWAYS_ONE_ROW)
+    .outerjoin(Marker, Marker.id == _ALWAYS_ONE_ROW.c.marker_id)
+    .outerjoin(Wrap, true())
+    .order_by(Wrap.version)
+)
 
 
 class KeyUnavailable(ValueError):
@@ -199,7 +210,7 @@ class StoredWrap:
     ciphertext: bytes
 
     @classmethod
-    def of(cls, row: Wrap) -> StoredWrap:
+    def of(cls, row) -> StoredWrap:
         return cls(row.version, row.root_id, row.nonce, row.ciphertext)
 
     def row(self, created_at: datetime) -> Wrap:
@@ -218,9 +229,10 @@ class StoredKey:
 
     @classmethod
     async def read(cls, db: AsyncSession) -> StoredKey:
-        marker = await db.get(Marker, MARKER_ID)
-        wraps = await db.scalars(select(Wrap).order_by(Wrap.version))
-        return cls(marker and marker.key_id, tuple(StoredWrap.of(wrap) for wrap in wraps))
+        """Everything in one statement, so the marker and the wraps come from one
+        snapshot: READ COMMITTED gives two statements two."""
+        rows = (await db.execute(STORED_KEY)).all()
+        return cls(rows[0].key_id, tuple(StoredWrap.of(row) for row in rows if row.version is not None))
 
     @property
     def never_initialised(self) -> bool:

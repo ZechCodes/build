@@ -41,7 +41,9 @@ use super::session_pushes::{PushSources, SessionPushes};
 use super::watchers::WorktreeWatchers;
 use super::AppState;
 use crate::api::clients::DeclaredClient;
-use crate::api::v1::changes::{Subscribed, UnsubscribeParams, Unsubscribed};
+use crate::api::v1::changes::{
+    refused, source_refused, Subscribed, UnsubscribeParams, Unsubscribed,
+};
 use crate::api::ApiError;
 use crate::changes::{ChangeBus, Kind, KindNames, Scope, SubscriptionSpec};
 use crate::execution::CallContext as SessionSender;
@@ -59,6 +61,13 @@ pub(in crate::app) const RECONCILE_WAIT: Duration = Duration::from_secs(5);
 const BUSY: &str = "Build is busy reconnecting other clients. Try again in a moment.";
 const ENDED: &str = "request authorization has ended";
 const EVENTS_ENDED: &str = "application event binding has ended";
+
+fn control_refused(method: &str, reason: &'static str, error: ApiError) -> ApiError {
+    if method == "changes.subscribe" {
+        return refused(reason, error);
+    }
+    error
+}
 
 /// The verbs this lane answers. A frame carrying write metadata stays on the
 /// ordinary path, which owns write receipts.
@@ -283,7 +292,8 @@ impl SessionControl {
         };
         if queue.try_send(Some(job)).is_err() {
             let id = frame.payload["id"].clone();
-            sender.push_reply(ApiError::busy(BUSY).into_reply(id));
+            let error = control_refused(method, "control_queue_full", ApiError::busy(BUSY));
+            sender.push_reply(error.into_reply(id));
         }
         Ok(())
     }
@@ -330,11 +340,11 @@ impl Lane {
     /// wins even if it arrived while the failed pass was running.
     fn refuse_waiters(&self) {
         let mut waiting = self.reconciles.waiting();
-        let refused = waiting.take_refused(Instant::now());
-        let withdraw: Vec<_> = refused.iter().map(|w| waiting.settle(w)).collect();
+        let refused_waiters = waiting.take_refused(Instant::now());
+        let withdraw: Vec<_> = refused_waiters.iter().map(|w| waiting.settle(w)).collect();
         drop(waiting);
         let mut changed = false;
-        for (waiter, newest) in refused.into_iter().zip(withdraw) {
+        for (waiter, newest) in refused_waiters.into_iter().zip(withdraw) {
             guard_request(&waiter.sender, &waiter.id, || {
                 if newest {
                     self.services
@@ -342,9 +352,10 @@ impl Lane {
                         .unsubscribe_one_scoped(&waiter.sender, &waiter.spec.id);
                     changed = true;
                 }
+                let error = refused("watcher_reconcile", ApiError::busy(BUSY));
                 waiter
                     .sender
-                    .push_reply(ApiError::busy(BUSY).into_reply(waiter.id.clone()));
+                    .push_reply(error.into_reply(waiter.id.clone()));
             });
         }
         if changed {
@@ -382,7 +393,7 @@ impl Lane {
             .cloned()
             .unwrap_or_else(|| json!({}));
         let outcome = match self.admit(&sender) {
-            Err(error) => Outcome::Answered(Err(error)),
+            Err(error) => Outcome::Answered(Err(control_refused(method, "admission", error))),
             Ok(lease) => match method {
                 "session.hello" => Outcome::Answered(self.hello(&sender, &params, runtime)),
                 "user.present" => Outcome::Answered(self.present(&params)),
@@ -469,17 +480,20 @@ impl Lane {
         // Refuse before registering, so a refusal never leaves one behind.
         let waits = spec.kinds.needs_worktree();
         if waits && self.reconciles.waiting().len() >= MAX_RECONCILE_WAITERS {
-            return Outcome::Answered(Err(ApiError::busy(BUSY)));
+            return Outcome::Answered(Err(refused("watcher_queue_full", ApiError::busy(BUSY))));
         }
         let outcome = match self.services.bus.try_subscribe(sender, spec.clone()) {
             Ok(outcome) => outcome,
-            Err(error) => return Outcome::Answered(Err(error)),
+            Err(error) => return Outcome::Answered(Err(refused("registration", error))),
         };
         // A close that ran meanwhile already dropped this session's
         // subscriptions; this one must not outlive it.
         if !sender.events_are_live() {
             self.services.bus.unsubscribe_one_scoped(sender, &spec.id);
-            return Outcome::Answered(Err(ApiError::unavailable(EVENTS_ENDED)));
+            return Outcome::Answered(Err(refused(
+                "event_binding_ended",
+                ApiError::unavailable(EVENTS_ENDED),
+            )));
         }
         let mut waiting = self.reconciles.waiting();
         if !waits {
@@ -508,9 +522,13 @@ impl Lane {
         params: &Value,
     ) -> Result<SubscriptionSpec, ApiError> {
         if !sender.events_are_live() {
-            return Err(ApiError::unavailable(EVENTS_ENDED));
+            return Err(refused(
+                "event_binding_ended",
+                ApiError::unavailable(EVENTS_ENDED),
+            ));
         }
-        let named = crate::api::v1::parse_params::<SubscriptionSpec<KindNames>>(params)?;
+        let named = crate::api::v1::parse_params::<SubscriptionSpec<KindNames>>(params)
+            .map_err(|error| refused("invalid_spec", error))?;
         let spec = crate::api::v1::changes::prepare_subscription(named)?;
         self.check_source(&spec)?;
         Ok(spec)
@@ -537,10 +555,13 @@ impl Lane {
             .services
             .state
             .upgrade()
-            .ok_or_else(|| ApiError::unavailable(ENDED))?;
-        let app = state.try_lock().map_err(|_| ApiError::busy(BUSY))?;
-        app.check_source_subscription(&spec.scope, &spec.kinds)
-            .map_err(ApiError::classify)
+            .ok_or_else(|| refused("app_ended", ApiError::unavailable(ENDED)))?;
+        let app = state
+            .try_lock()
+            .map_err(|_| refused("app_busy", ApiError::busy(BUSY)))?;
+        let result = app.check_source_subscription(&spec.scope, &spec.kinds);
+        drop(app);
+        result.map_err(source_refused)
     }
 
     fn unsubscribe(&self, sender: &SessionSender, params: &Value) -> Result<Value, ApiError> {

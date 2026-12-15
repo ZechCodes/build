@@ -9,6 +9,7 @@
 // clock left in any of them.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import subscriptionFixture from "../../fixtures/api/v1/changes.subscribe.json";
 import { worktreeOf } from "./gitWireFixture.js";
 
 const settle = async () => {
@@ -34,6 +35,16 @@ const status = {
 
 const log = { branch: "build/login", commits: [], more: false };
 
+const sourceChangesSubscription = subscriptionFixture.project_changes_pane;
+const { project_id, source_id, source_path } = sourceChangesSubscription.scope;
+const originalSourceScope = { project_id, source_id, source_path };
+const sourceChangesGreeting = {
+  push_events: true,
+  api_version: "3.35.0",
+  capabilities: ["changes.subscriptions", "changes.projectSources", "changes.filesHints", "git.projectSources"],
+  changes: { subscriptions: true, mode: "subscriptions", kinds: ["state", "git", "files", "files.hints"] },
+};
+
 let mountGitPane;
 let armChangeEvents, dispatchChangeEvent, refetchEverything, resetChangeEvents, SAFETY_POLL_MS;
 
@@ -58,15 +69,17 @@ afterEach(() => {
 
 /** The Changes pane over a scripted channel, with its reads counted. One poll
  *  of this surface is exactly one git.status. */
-async function mountPane(scope = { run_id: "run-7" }) {
-  const callRpc = vi.fn(async (method) => {
+async function mountPane(scope = { run_id: "run-7" }, { cacheScope, worktree } = {}) {
+  const callRpc = vi.fn(async (method, params) => {
+    if (method === "git.status" && worktree) return worktree.status();
+    if (method === "git.diff" && worktree) return worktree.diff(params);
     if (method === "git.status") return status;
     if (method === "git.log") return log;
     return {};
   });
   const container = document.createElement("div");
   document.body.appendChild(container);
-  const pane = mountGitPane(container, { scope, callRpc });
+  const pane = mountGitPane(container, { scope, callRpc, cacheScope });
   await settle();
   const reads = () => callRpc.mock.calls.filter(([method]) => method === "git.status").length;
   return { pane, reads, callRpc, container };
@@ -165,6 +178,55 @@ describe("a surface against a bridge that pushes", () => {
     await settle();
     expect(reads()).toBe(before + 1);
     pane.dispose();
+  });
+
+  it("sends the bridge-validated subscription for original source Changes with file hints", async () => {
+    const { greetBridge, subscriptionsSettled } = await import("../src/core/changeEvents.js");
+    const bridge = vi.fn(async (method) => method === "session.hello" ? sourceChangesGreeting : {});
+    await greetBridge(bridge);
+    const { pane } = await mountPane(originalSourceScope);
+    try {
+      await subscriptionsSettled();
+      const requests = bridge.mock.calls.filter(([method]) => method === "changes.subscribe").map(([, params]) => params);
+      expect(requests).toEqual([{ ...sourceChangesSubscription, subscription_id: expect.stringMatching(/^sub-\d+$/u) }]);
+    } finally { pane.dispose(); }
+  });
+
+  it("shows a subscription refusal while keeping the original source Changes pane usable across reconnect", async () => {
+    const { greetBridge, subscriptionsSettled } = await import("../src/core/changeEvents.js");
+    const { scopeFor, releaseScope } = await import("../src/core/cacheScope.js");
+    const deviceId = "source-changes-refused";
+    const ready = vi.fn();
+    const subscribe = vi.fn(() => {
+      throw Object.assign(new Error("invalid project source subscription"), { error_code: "invalid_params" });
+    });
+    const opening = () => async (method, params) => {
+      if (method === "session.hello") return sourceChangesGreeting;
+      if (method === "changes.subscribe") return subscribe(params);
+      return {};
+    };
+    const options = { deviceId, beforeRefresh: ready };
+    await greetBridge(opening(), options);
+    const { pane, container } = await mountPane(originalSourceScope, {
+      cacheScope: scopeFor(deviceId), worktree: worktreeOf({ "local-edit.txt": "Local edit" }),
+    });
+    try {
+      await subscriptionsSettled();
+      const notice = "Live updates are unavailable for this checkout.";
+      await vi.waitFor(() => expect(container.textContent).toContain("local-edit.txt"));
+      expect(container.textContent).toContain(notice);
+      expect(subscribe).toHaveBeenCalledOnce();
+
+      await greetBridge(opening(), options);
+      await subscriptionsSettled();
+      expect(ready).toHaveBeenCalledTimes(2);
+      expect(subscribe).toHaveBeenCalledOnce();
+      expect(container.textContent).toContain(notice);
+      expect(container.textContent).toContain("local-edit.txt");
+    } finally {
+      pane.dispose();
+      releaseScope(deviceId);
+    }
   });
 
   it("reconciles source event coverage across greetings without changing checkout identity", async () => {

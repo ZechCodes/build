@@ -3,7 +3,7 @@ import {
 } from "./deviceContexts.js";
 import { httpEndpointFor, httpResourceRoutes, rememberHttpTerminalMode } from "./httpConnections.js";
 import { openHttpSession } from "./httpSession.js";
-import { dispatchChangeEvent } from "./changeEvents.js";
+import { dispatchChangeEvent, endSubscriptionOpening } from "./changeEvents.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 
 // Shares the existing device attempt and lifetime owners. An HTTP stream is
@@ -29,6 +29,7 @@ export async function openHttpDeviceConnection(deviceId, attempt, { greet, onLos
       onLost(lifetime, error);
     },
   });
+  session.onClose(() => endSubscriptionOpening(deviceId, session.call));
   if (!attempt.own(session, closeQuietly)) throw new Error("HTTP attempt superseded");
   await rememberHttpTerminalMode(deviceId, session.terminalTransport, current, selection);
   if (!current()) throw new Error("HTTP attempt superseded");

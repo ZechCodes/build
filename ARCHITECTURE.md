@@ -7139,13 +7139,20 @@ subscriptions. For HTTPS it holds at most seven ordinary subscriptions, so the
 mounted conversation fits even when talking to an older eight-slot bridge.
 It releases stale coverage before adding other watches and accounts for an
 uncertain subscribe until the ID is acknowledged or unsubscribed. A `busy`
-refusal, any refusal the bridge marks `retryable`, or an HTTPS subscription
-timeout stays pending on the current opening and records one `subscription`
-diagnostic per episode with the ID and code. Each episode retries on its own
-timer, with no push needed: 500 ms, doubling to a 10 s ceiling, ±20% jitter.
-Pushes never trigger a retry. A slot release or an updated spec can retry
-sooner. Permanent refusals still fail the opening. Restored coverage triggers a
-catch-up read into the cache.
+or `unavailable` refusal, another refusal the bridge marks `retryable`, or an
+HTTPS subscription timeout or uncoded request failure stays pending on the
+current opening. Each episode retries on its own timer: 500 ms, doubling to a
+10 s ceiling, ±20% jitter. A slot release or an updated spec can retry sooner.
+Restored coverage triggers a catch-up read into the cache. Closing an HTTP
+opening clears its retry timers.
+
+An HTTP opening releases ordinary reads after the initial subscription diff
+settles. Definitively refused watches give up their slots and report the
+failure to their surfaces. Diagnostics record the subscription, error code,
+scope kind, and requested kinds. Each device remembers a bounded set of
+`invalid_params` specs across reconnects on the same API version, including
+when a remounted pane generates a new subscription ID. A refusal naming
+unsupported kinds can still be followed by a narrower request.
 
 An HTTPS opening survives transient failures of its own upkeep
 (`httpBrowserEndpoint.js`, `httpSession.js`). A renewal that is refused

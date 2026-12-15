@@ -141,6 +141,52 @@ it("keeps the authenticated opening through two subscription timeouts and catche
   expect(endpoint.close).not.toHaveBeenCalled();
 });
 
+it("clears the unavailable subscription retry when its HTTP opening closes", async () => {
+  vi.spyOn(bridgeUpdates, "refreshBridgeUpdateStatus").mockResolvedValue(null);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const setTimer = vi.spyOn(globalThis, "setTimeout");
+  const clearTimer = vi.spyOn(globalThis, "clearTimeout");
+  const operations = manifest.operations.filter(({ method }) => ["session.hello", "changes.subscribe"].includes(method));
+  connections.configureHttpManifest({ ...manifest, operations });
+  const greeting = {
+    ...opening.greeting, push_events: true, journal_incarnation: "journal",
+    capabilities: [...opening.greeting.capabilities, "bridge.epoch", "changes.subscriptions"],
+  };
+  const offered = {
+    ...opening, greeting,
+    transport: { ...opening.transport, operation_ids: operations.map(({ operationId }) => operationId) },
+  };
+  const subscribe = vi.fn(() => ({
+    ok: false, error: "application event binding has ended", error_code: "unavailable", retryable: false,
+  }));
+  let loseOpening;
+  const endpoint = serveOpening({
+    open: vi.fn(async () => offered),
+    onLost: (listener) => { loseOpening = listener; },
+    async request(_held, route) {
+      if (route.operationId === "session_hello") return { ok: true, result: greeting, bridge_epoch: "epoch" };
+      return subscribe();
+    },
+  });
+  watchChanges({ id: "inbox", deviceId, scope: "all", kinds: ["state"], refresh() {} });
+
+  const onLost = vi.fn();
+  await attemptConnection(greetLiveBridge, onLost).result;
+  expect(subscribe).toHaveBeenCalledOnce();
+  const retry = setTimer.mock.calls.findIndex(([, delay]) => delay === 500);
+  expect(retry).toBeGreaterThanOrEqual(0);
+  const timer = setTimer.mock.results[retry].value;
+  expect(clearTimer).not.toHaveBeenCalledWith(timer);
+
+  loseOpening(Object.assign(new Error("lost"), { code: "stream_reset", stage: "stream" }));
+  expect(endpoint.close).toHaveBeenCalledOnce();
+  expect(onLost).toHaveBeenCalledOnce();
+  expect(clearTimer).toHaveBeenCalledWith(timer);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(subscribe).toHaveBeenCalledOnce();
+});
+
 it.each([
   ["renewal", "unavailable"],
   ["deadline", "scope_ended"],

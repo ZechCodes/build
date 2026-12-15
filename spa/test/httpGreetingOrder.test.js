@@ -25,15 +25,28 @@ describe("HTTP greeting subscribes before refresh", () => {
     dispose.dispose();
   });
 
-  it("fails closed on a permanent subscription refusal", async () => {
-    const refresh = vi.fn(); const ready = vi.fn();
-    const dispose = watchChanges({ deviceId: "device", scope: "all", kinds: ["state"], refresh });
-    await expect(greetBridge(async (method) => {
+  it("opens after a permanent refusal, fills the freed slot and reports the refused spec", async () => {
+    const ready = vi.fn();
+    const refresh = vi.fn();
+    const onSubscriptionRefused = vi.fn();
+    const refused = "private-entity";
+    const call = vi.fn(async (method, spec) => {
       if (method === "session.hello") return greeting;
-      throw Object.assign(Error("unknown kind"), { error_code: "invalid_params" });
-    }, { deviceId: "device", beforeRefresh: ready })).rejects.toThrow();
-    expect(ready).not.toHaveBeenCalled(); expect(refresh).not.toHaveBeenCalled();
-    dispose.dispose();
+      if (spec.scope.id === refused) throw Object.assign(Error("invalid scope"), { error_code: "invalid_params" });
+    });
+    watchChanges({ id: "bad", deviceId: "device", entity: refused, kinds: ["git"], refresh, onSubscriptionRefused });
+    for (let index = 0; index < 7; index += 1) {
+      watchChanges({ id: `healthy-${index}`, deviceId: "device", entity: `run-${index}`, kinds: ["state"], refresh() {} });
+    }
+    await expect(greetBridge(call, { deviceId: "device", beforeRefresh: ready })).resolves.toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(onSubscriptionRefused).toHaveBeenCalledWith("invalid_params", { deviceId: "device", subscriptionId: "bad:private-entity" });
+    expect(call).toHaveBeenCalledWith("changes.subscribe", expect.objectContaining({ subscription_id: "healthy-6:run-6" }));
+    const event = connectionDiagnosticHistory().find(({ event }) => event === "subscription");
+    expect(event).toMatchObject({ state: "refused", code: "invalid_params", scope: "entity", kinds: ["git"] });
+    expect(event.subscription).toBe("bad");
+    expect(JSON.stringify(event)).not.toContain(refused);
   });
 
   it("holds a slot for the mounted thread on a bridge with the old eight-slot limit", async () => {

@@ -60,6 +60,8 @@ describe("quiet recovery after repeated transient subscription refusals", () => 
     ["HTTPS busy", busy, true],
     ["WebRTC busy", busy, false],
     ["HTTPS retryable overloaded", overloaded, true],
+    ["HTTPS unavailable", () => Object.assign(Error("unavailable"), { error_code: "unavailable" }), true],
+    ["HTTPS uncoded error", () => new Error("request failed"), true],
   ])("%s: subscribes and catches up without any intervening push", async (_label, refusal, http) => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { bridge, catchUp } = await quietlyRecovers({ refusal, http });
@@ -118,13 +120,34 @@ describe("quiet recovery after repeated transient subscription refusals", () => 
     expect(unsubscribes).toHaveLength(5);
   });
 
-  it("still fails an opening closed on a permanent refusal", async () => {
+  it.each([true, false])("remembers an invalid spec across diffs and new watcher IDs (HTTP: %j)", async (http) => {
+    const asked = [];
     const ready = vi.fn();
-    watchChanges({ id: "inbox", deviceId: "device", scope: "all", kinds: ["state"], refresh() {} });
-    await expect(greetBridge(async (method) => {
+    const onSubscriptionRefused = vi.fn();
+    const connection = () => async (method, spec) => {
       if (method === "session.hello") return greeting;
-      throw Object.assign(Error("unknown kind"), { error_code: "invalid_params", retryable: false });
-    }, { deviceId: "device", beforeRefresh: ready })).rejects.toThrow();
-    expect(ready).not.toHaveBeenCalled();
+      if (method !== "changes.subscribe") return;
+      asked.push(spec);
+      if (spec.kinds.includes("unsupported")) throw Object.assign(Error("unknown kind"), { error_code: "invalid_params" });
+    };
+    const watch = (kinds) => watchChanges({ deviceId: "device", scope: "all", kinds, refresh() {}, onSubscriptionRefused });
+    const options = { deviceId: "device", ...(http && { beforeRefresh: ready }) };
+    const first = watch(["unsupported"]);
+    await greetBridge(connection(), options);
+    await subscriptionsSettled();
+    const second = watch(["unsupported"]);
+    first.dispose();
+    await subscriptionsSettled();
+    await greetBridge(connection(), options);
+    await subscriptionsSettled();
+    expect(asked.map((spec) => spec.kinds)).toEqual([["unsupported"]]);
+    expect(onSubscriptionRefused).toHaveBeenCalledWith("invalid_params", expect.objectContaining({ deviceId: "device" }));
+    expect(connectionDiagnosticHistory().filter(({ event }) => event === "subscription")).toHaveLength(1);
+    if (http) expect(ready).toHaveBeenCalledTimes(2);
+
+    second.dispose();
+    watch(["state"]);
+    await subscriptionsSettled();
+    expect(asked.map((spec) => spec.kinds)).toEqual([["unsupported"], ["state"]]);
   });
 });

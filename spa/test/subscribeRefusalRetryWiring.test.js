@@ -81,4 +81,12 @@ it("re-subscribes once without the kind the bridge named, keeping every other ki
   changeEvents.watchChanges({ refresh: () => {}, entity: "run-9", kinds: ["git"] });
   await changeEvents.subscriptionsSettled();
   expect(subscribes.filter((spec) => spec.subscription_id === "s-inbox")).toHaveLength(2);
+
+  const next = createSessionRpc({ bridgeEpoch: transportEpoch(), transport, sessionId: "sess-2", sessionKeyB64: "key-2", deviceId: "dev-1" });
+  next.rideOn(bridgeWire());
+  subscribes.length = 0;
+  await changeEvents.greetBridge(next.call, { deviceId: "dev-1" });
+  await changeEvents.subscriptionsSettled();
+  expect(subscribes.filter((spec) => spec.subscription_id === "s-inbox").map((spec) => spec.kinds))
+    .toEqual([kinds.filter((kind) => kind !== unknownKind)]);
 });

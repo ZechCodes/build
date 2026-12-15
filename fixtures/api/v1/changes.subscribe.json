@@ -85,6 +85,21 @@
     "conflict",
     "unavailable"
   ],
+  "project_changes_pane": {
+    "subscription_id": "sub-1",
+    "scope": {
+      "kind": "project_source",
+      "project_id": "p1",
+      "source_id": "code",
+      "source_path": "/repo"
+    },
+    "kinds": [
+      "git",
+      "files.hints"
+    ],
+    "mode": "realtime",
+    "priority": "foreground"
+  },
   "examples": [
     {
       "params": {

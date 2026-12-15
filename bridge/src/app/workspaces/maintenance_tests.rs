@@ -32,7 +32,9 @@ fn newly_initialized(app: &mut AppState, root: &Path, id: &str) -> Workspace {
 
 fn delayed_refresh(app: &AppState) -> impl FnOnce(&mut AppState) {
     let changes = app.capture_workspace_snapshot_refresh().load();
-    move |app| app.install_workspace_snapshot_refresh(changes)
+    move |app| {
+        app.install_workspace_snapshot_refresh(changes);
+    }
 }
 
 #[test]

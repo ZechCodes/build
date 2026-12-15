@@ -12,7 +12,7 @@ pub(in crate::app) struct WorkspaceSnapshotRefresh {
 pub(in crate::app) struct WorkspaceChanges {
     version: u64,
     aliases: Aliases,
-    returned: Vec<Value>,
+    pub(in crate::app) returned: Vec<Value>,
     observations: Vec<Observation>,
 }
 
@@ -74,13 +74,16 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn install_workspace_snapshot_refresh(&mut self, changes: WorkspaceChanges) {
+    pub(in crate::app) fn install_workspace_snapshot_refresh(
+        &mut self,
+        changes: WorkspaceChanges,
+    ) -> Vec<String> {
         // A deferred manifest writer owns its settlement. Leave those probes
         // for the next periodic pass rather than writing over its work.
         if self.active_device_registry_jobs != 0 || self.project_deletion_in_progress {
-            return;
+            return Vec::new();
         }
-        self.apply_workspace_refresh(changes, false);
+        self.apply_workspace_refresh(changes, false)
     }
 
     /// Direct list calls and startup keep their immediate publication.
@@ -90,12 +93,12 @@ impl AppState {
         self.apply_workspace_refresh(refresh.load(), true);
     }
 
-    fn apply_workspace_refresh(&mut self, changes: WorkspaceChanges, publish: bool) {
+    fn apply_workspace_refresh(&mut self, changes: WorkspaceChanges, publish: bool) -> Vec<String> {
         if !self.workspaces.accept_probe(changes.version) {
-            return;
+            return Vec::new();
         }
         self.device_lifecycle_holds += 1;
-        self.revive_observed_projects(changes.returned);
+        let revived = self.revive_observed_projects(changes.returned);
         let result = changes
             .aliases
             .install(self)
@@ -108,6 +111,7 @@ impl AppState {
         }
         self.device_lifecycle_holds -= 1;
         self.settle_device_lifecycle();
+        revived
     }
 
     fn install_workspace_observations(

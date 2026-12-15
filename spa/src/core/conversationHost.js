@@ -10,6 +10,7 @@
 
 import { go } from "../app.js";
 import { $ } from "../dom.js";
+import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
 import { layoutState, revealFace, subscribeLayout } from "./layoutController.js";
@@ -140,13 +141,17 @@ function dropTask() {
   const leaving = task;
   task = null;
   leaving.stopFeed();
+  leaving.lock.dispose();
   leaving.chat.dispose();
 }
 
 function mountTask(row, context) {
   dropTask();
   releaseChat();
-  const mounted = { key: row.key, row, chat: null, snapshot: null, header: headerFor(), stopFeed: null };
+  // The discussion refuses changes while its own project is archived, whatever
+  // page stands beside it.
+  const lock = mountArchivedProjectLock($("#task-chat"), { deviceId: row.deviceId, projectId: row.projectId });
+  const mounted = { key: row.key, row, chat: null, snapshot: null, header: headerFor(), stopFeed: null, lock };
   mounted.stopFeed = subscribeFeed((snapshot) => {
     mounted.snapshot = snapshot;
     mounted.chat?.feedMoved();

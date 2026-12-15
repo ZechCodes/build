@@ -19,6 +19,7 @@ const layout = await import("../src/core/layoutController.js");
 const { adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
 const { App } = await import("../src/app.js");
 const { hashFromRoute, routeFromHash } = await import("../src/core/router.js");
+const { writeCached } = await import("../src/core/localCache.js");
 
 const workspace = (workspaceId, more = {}) =>
   ({ name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId, tab: "changes", ...more });
@@ -283,6 +284,67 @@ describe("the conversation's own place", () => {
     shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
     lastRail().setAgentView("agent-1", "secrets");
     expect(location.hash).toBe(hashFromRoute(workspace("w-1", { agent: "agent-1", agentView: "secrets" })));
+  });
+});
+
+describe("an archived project", () => {
+  const ARCHIVED = { id: "p-2", name: "Old line", archived_at: "2026-12-01T00:00:00Z" };
+  const listProjects = (...rows) => writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" }, rows);
+  const sendButton = () => {
+    const send = document.createElement("button");
+    send.className = "composer-send";
+    document.querySelector("#agent-rail").append(send);
+    return send;
+  };
+  const archivedChat = () => workspace("w-9", { projectId: "p-2", agent: "agent-2" });
+
+  it("locks its own conversation, whatever page stands beside it", async () => {
+    await listProjects({ id: "p-1" }, ARCHIVED);
+    standOn(workspace("w-1"));
+    shell.openChatRoute(archivedChat());
+    const send = sendButton();
+    await vi.waitFor(() => expect(send.disabled).toBe(true));
+    const pressed = vi.fn();
+    send.disabled = false;
+    send.addEventListener("click", pressed);
+    send.click();
+    expect(pressed).not.toHaveBeenCalled();
+  });
+
+  it("leaves another project's conversation alone while its own page is open", async () => {
+    await listProjects({ id: "p-1" }, ARCHIVED);
+    standOn(workspace("w-9", { projectId: "p-2" }));
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    const send = sendButton();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(send.disabled).toBe(false);
+  });
+
+  it("lets go of the host when another project's conversation takes it", async () => {
+    await listProjects({ id: "p-1" }, ARCHIVED);
+    standOn(workspace("w-1"));
+    shell.openChatRoute(archivedChat());
+    const locked = sendButton();
+    await vi.waitFor(() => expect(locked.disabled).toBe(true));
+    locked.remove();
+    shell.openChatRoute(workspace("w-1", { agent: "agent-1" }));
+    const send = sendButton();
+    const pressed = vi.fn();
+    send.addEventListener("click", pressed);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(send.disabled).toBe(false);
+    send.click();
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it("unlocks the conversation when the project is restored", async () => {
+    await listProjects(ARCHIVED);
+    standOn(workspace("w-1"));
+    shell.openChatRoute(archivedChat());
+    const send = sendButton();
+    await vi.waitFor(() => expect(send.disabled).toBe(true));
+    await listProjects({ ...ARCHIVED, archived_at: null });
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
   });
 });
 

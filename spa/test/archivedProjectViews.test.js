@@ -101,6 +101,7 @@ beforeEach(async () => {
   await cacheProject(project);
 });
 afterEach(() => { extraViews.splice(0).forEach(view => view.dispose()); hideCommentPop(); window.getSelection()?.removeAllRanges(); App.viewDispose?.(); App.viewDispose = null; });
+const lockedOrDisabled = control => Boolean(control) && (control.disabled === true || control.getAttribute("aria-disabled") === "true");
 async function mountProject() {
   App.route = { name: "project", deviceId, projectId, tab: "changes" };
   await renderProject();
@@ -150,6 +151,27 @@ it("archived task and review views disable mutations", async () => {
   expect(document.querySelector("[data-review-repair]").disabled).toBe(true);
   expect(document.querySelector("[data-review-comment-batch]").disabled).toBe(true);
   expect(document.querySelector("[data-review-view=files]").disabled).toBe(false);
+});
+// #1661: the conversation host stands apart from the page and may hold another
+// project's conversation. Its lock is its own owner's (core/shell.js), so an
+// archived page leaves it alone.
+it.each([
+  ["project", () => mountProject(), "[data-project-sync-base]"],
+  ["task", () => mountTask(), "[data-task-status-chip]"],
+  ["branch", () => mountCommentingChanges(true, "branch"), ".pcx"],
+  ["workspace", () => mountCommentingChanges(true, "workspace"), ".pcx"],
+])("an archived %s page does not lock the conversation host", async (_name, mount, lockedControl) => {
+  await mount();
+  const send = document.createElement("button");
+  send.className = "composer-send";
+  const pressed = vi.fn();
+  send.addEventListener("click", pressed);
+  document.querySelector("#agent-rail").append(send);
+  await vi.waitFor(() => expect(lockedOrDisabled(document.querySelector(lockedControl))).toBe(true));
+  await new Promise(resolve => setTimeout(resolve, 0)); // the observer's turn
+  expect(send.disabled).toBe(false);
+  send.click();
+  expect(pressed).toHaveBeenCalledTimes(1);
 });
 it("project_archived refusal is shown verbatim", async () => {
   await mountProject(); // Direct archived links paint before any bridge read.

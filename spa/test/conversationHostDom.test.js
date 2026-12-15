@@ -32,6 +32,7 @@ const { App } = await import("../src/app.js");
 const { hashFromRoute, routeFromHash } = await import("../src/core/router.js");
 const { chatRowKey } = await import("../src/core/inboxConversations.js");
 const { surfaceContext } = await import("../src/core/surfaceContext.js");
+const { writeCached } = await import("../src/core/localCache.js");
 
 const workspace = (workspaceId, more = {}) =>
   ({ name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId, tab: "changes", ...more });
@@ -245,6 +246,24 @@ describe("opening a task's discussion", () => {
     await frames();
     expect(taskChats[0].focusComposer).toHaveBeenCalled();
     expect(document.activeElement).toBe(document.querySelector("#task-chat textarea"));
+  });
+
+  it("locks the discussion of an archived project's task, and lets go with it", async () => {
+    const sendButton = () => {
+      const send = document.createElement("button");
+      send.className = "composer-send";
+      document.querySelector("#task-chat").append(send);
+      return send;
+    };
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" },
+      [{ id: "p-1", archived_at: "2026-12-01T00:00:00Z" }, { id: "p-2" }]);
+    host.openConversation(taskRow("t-7"));
+    const locked = sendButton();
+    await vi.waitFor(() => expect(locked.disabled).toBe(true));
+    host.openConversation({ ...taskRow("t-8"), projectId: "p-2", projectKey: "dev-1/p-2" });
+    const send = sendButton();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(send.disabled).toBe(false);
   });
 
   it("opens the task's page instead where no task chat is built in", async () => {

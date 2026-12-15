@@ -25,6 +25,7 @@ import { takeEnvironmentSecretNavigation } from "./environmentSecretNavigation.j
 import { $ } from "../dom.js";
 import { App, replaceChatSelection, setChatAgentView } from "../app.js";
 import { mountAgentRail } from "./agentRail.js";
+import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { layoutFloats, layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { mountConsole } from "./console.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -304,6 +305,7 @@ function placeChat(parts, standing) {
 
 function disposeChat() {
   generation += 1;
+  dropChatLock();
   chat?.rail?.dispose?.();
   chat = null;
 }
@@ -374,6 +376,7 @@ function retargetChat(parts, { context, key }) {
 /** The rail over this standing, replacing whatever rail is up. */
 function standRail(parts, context) {
   const mine = ++generation;
+  dropChatLock();
   chat.rail?.dispose?.();
   chat.rail = null;
   if (parts.mintsProjectConversation) chat.projectRailReady = standProjectRail(parts, context, mine);
@@ -578,8 +581,21 @@ function standWhenListed(parts, context, mine) {
   };
 }
 
+/** The conversation refuses changes while its OWN project is archived: the
+ *  page beside it may be another project's, so no page holds this lock. One
+ *  at a time, as there is one conversation. */
+let chatLock = null;
+
+function dropChatLock() {
+  chatLock?.dispose();
+  chatLock = null;
+}
+
 function mountRail(descriptor, context) {
-  return mountAgentRail($("#agent-rail"), {
+  const host = $("#agent-rail");
+  dropChatLock();
+  chatLock = mountArchivedProjectLock(host, { deviceId: context.deviceId, projectId: descriptor.projectId });
+  return mountAgentRail(host, {
     ...descriptor,
     // The device's caller, not the session's: the machine can drop and resume
     // under a mounted shell, and the rail goes on asking the machine rather

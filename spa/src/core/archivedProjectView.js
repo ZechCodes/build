@@ -22,7 +22,13 @@ function mutationControl(node) {
   return node.matches(mutationSelectors) || node.closest("[data-archived-mutation]");
 }
 
-export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, archiveMutationHosts = [], onArchiveChanged = () => {} }) {
+/** The lock without the notice, for a surface that stands apart from the
+ *  project's page (#1661's conversation host): its mutation controls refuse
+ *  while its own project is archived, whatever page is open beside it. */
+export const mountArchivedProjectLock = (host, { deviceId, projectId }) =>
+  mountArchivedProjectView(host, { deviceId, projectId, callRpc: null, notice: false });
+
+export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, archiveMutationHosts = [], onArchiveChanged = () => {}, notice = true }) {
   host.setAttribute("data-project-archive-state", "unknown");
   let active = true, project = null, support = {}, refusal = "", reading = 0;
   let banner = null;
@@ -82,9 +88,12 @@ export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, a
     const archived = projectIsArchived(project);
     publishArchiveState(archived);
     if (!archived && !locked.size && !banner && !refusal) return;
+    if (notice) paintNotice(archived);
+    lockControls();
+  }
+  function paintNotice(archived) {
     if (archived || refusal) paintBanner(archived);
     else { banner?.remove(); banner = null; }
-    lockControls();
   }
   function paintBanner(archived) {
     if (!banner?.isConnected) {

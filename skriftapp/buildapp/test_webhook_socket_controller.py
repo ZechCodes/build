@@ -1,6 +1,7 @@
 """The webhook socket route: who gets through the handshake, and what they get."""
 
 import asyncio
+import logging
 import queue as queue_module
 from datetime import timedelta
 from uuid import UUID
@@ -10,6 +11,7 @@ from litestar import Litestar
 from litestar.di import Provide
 from litestar.exceptions import WebSocketDisconnect
 from litestar.testing import TestClient
+from sqlalchemy import delete
 
 from buildapp import bridge_http_auth as auth
 from buildapp import webhook_socket_controller as controller
@@ -22,12 +24,15 @@ from buildapp.db_test_support import (
 from buildapp.models import Device
 from buildapp.clock import utc_now
 from buildapp.test_bridge_http_auth import ISSUER, paired, signed
+from buildapp.webhook_key_models import HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import APP_SECRET, markers, quotes, replica, wraps
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import DELIVERY_TTL
 from buildapp.webhook_queue_test_support import (
     APPS_BY_STATE_KEY,
     FakeClock,
     call,
+    default_key_app,
     paired_device,
     queue_over,
     registration,
@@ -294,6 +299,41 @@ def test_first_socket_use_authenticates_and_queues_in_its_own_apps_database(
         assert welcome["type"] == "welcome"
         assert [h["hook_id"] for h in welcome["hooks"]] == [str(hook.hook_id)]
         assert handshake_frame(second, device, key) == 4401
+
+
+@pytest.fixture
+def cold_client(tmp_path, monkeypatch, app_secret):
+    """A replica that has opened no key yet. Started in setup: app startup
+    reconfigures logging, which would drop caplog's handler inside the test body."""
+    monkeypatch.setattr(
+        WebhookSocketController,
+        "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    maker = file_session_maker(tmp_path / "app.db")
+    with TestClient(app=socket_app(default_key_app, maker)) as test_client:
+        yield test_client
+
+
+async def lose_the_wrapped_key(db) -> None:
+    await db.execute(delete(HostedWebhookKeyWrap))
+    await db.commit()
+
+
+def test_a_lost_key_closes_the_socket_to_try_later_and_is_never_replaced(
+    cold_client, caplog
+):
+    maker = cold_client.app.state.make_session
+    _user, device, device_key = run(cold_client, paired)
+    key = run_queue(cold_client, replica(maker).key)
+    run(cold_client, lose_the_wrapped_key)
+    with caplog.at_level(logging.DEBUG):
+        for _attempt in range(2):
+            assert handshake_frame(cold_client, device, device_key) == 1013
+    assert "its wrapped key is missing" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET)
+    assert len(run_queue(cold_client, markers, maker)) == 1
+    assert run_queue(cold_client, wraps, maker) == []
 
 
 @pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)

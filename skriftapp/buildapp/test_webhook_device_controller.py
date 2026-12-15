@@ -12,7 +12,7 @@ import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from litestar.di import Provide
 from litestar.testing import AsyncTestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from buildapp.db_test_support import (
     asgi_app,
@@ -34,6 +34,8 @@ from buildapp.webhook_intake_controller import (
     WebhookIntakeController,
 )
 from buildapp.webhook_intake import WebhookIntake
+from buildapp.webhook_key_models import HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import APP_SECRET, markers, quotes, replica, wraps
 from buildapp.webhook_models import HostedWebhookHook
 from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FakeClock, queue_over
 from buildapp.webhook_recipient_keys import RecipientKeys
@@ -423,3 +425,38 @@ async def test_management_services_use_their_own_apps_maker(app_secret, app_over
         assert services.lifecycle._sessions is maker
         assert (await services.queue())._sessions is maker
         assert (await services.history())._sessions is maker  # both signed history routes
+
+
+# A key that cannot be opened
+
+
+@pytest_asyncio.fixture
+async def cold_bridge(sessions, monkeypatch, app_secret):
+    """A paired device over a replica that has opened no key yet. Started in setup:
+    app startup reconfigures logging, which would drop caplog's handler if it ran
+    inside the test body."""
+    monkeypatch.setattr(
+        WebhookDeviceController,
+        "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    app = asgi_app([WebhookDeviceController], session_maker=sessions)
+    async with AsyncTestClient(app=app) as client:
+        yield Bridge(client, await signing_device(sessions))
+
+
+async def test_a_lost_key_refuses_hook_management_and_is_never_replaced(
+    cold_bridge, sessions, caplog
+):
+    key = await replica(sessions).key()
+    async with sessions.begin() as db:
+        await db.execute(delete(HostedWebhookKeyWrap))
+    with caplog.at_level(logging.DEBUG):
+        for request in (("GET", "/hooks"), ("POST", "/hooks", HOOK)):
+            reply = await cold_bridge.call(*request)
+            assert reply.status_code == 503
+            assert reply.json() == {"error": "webhooks_unavailable"}
+    assert "its wrapped key is missing" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET)
+    assert await hook_rows(sessions) == []
+    assert len(await markers(sessions)) == 1 and await wraps(sessions) == []

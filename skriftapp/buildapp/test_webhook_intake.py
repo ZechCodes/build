@@ -14,7 +14,7 @@ import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from litestar import get
 from litestar.testing import AsyncTestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from buildapp.db_test_support import asgi_app, create_skrift_tables, engine_for, file_session_maker, in_memory_session_maker
 from buildapp.test_webhook_crypto import _decode_plaintext, _open
@@ -25,7 +25,8 @@ from buildapp.webhook_intake_controller import INTAKE_PATH, TOKEN_HEADER, Webhoo
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import WebhookQueue
 from buildapp.webhook_fingerprint_key import KEY_FILE_ENV
-from buildapp.webhook_key_test_support import markers
+from buildapp.webhook_key_models import HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import APP_SECRET, markers, quotes, replica, wraps
 from buildapp.webhook_queue_test_support import FINGERPRINT_KEY, FakeClock, registration
 from buildapp.webhook_recipient_keys import RecipientKeys
 
@@ -400,6 +401,30 @@ async def test_first_use_needs_no_mounted_key_and_every_replica_agrees(tmp_path,
     assert first.status_code == 202 and first.json()["duplicate"] is False
     assert again.status_code == 202 and again.json() == {**first.json(), "duplicate": True}
     assert await delivery_count(world) == 1 and len(await markers(sessions)) == 1
+
+
+@pytest_asyncio.fixture
+async def cold_client(world, monkeypatch, app_secret):
+    """A replica that has opened no key yet. Started in setup: app startup reconfigures
+    logging, which would drop caplog's handler if it ran inside the test body."""
+    monkeypatch.delenv(KEY_FILE_ENV, raising=False)
+    async with AsyncTestClient(app=replica_over(world.sessions)) as client:
+        yield client
+
+
+async def test_a_lost_key_closes_intake_only_and_is_never_replaced(cold_client, world, caplog):
+    key = await replica(world.sessions).key()
+    async with world.sessions.begin() as db:
+        await db.execute(delete(HostedWebhookKeyWrap))
+    with caplog.at_level(logging.DEBUG):
+        for _attempt in range(2):
+            reply = await post(cold_client, world)
+            assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+        assert (await cold_client.get("/api/unrelated")).status_code == 200
+    assert "its wrapped key is missing" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET) and world.hook.secret not in caplog.text
+    assert await delivery_count(world) == 0
+    assert len(await markers(world.sessions)) == 1 and await wraps(world.sessions) == []
 
 
 async def test_a_retry_through_another_replica_after_rotation_is_still_a_duplicate(tmp_path, monkeypatch, app_secret):

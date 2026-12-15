@@ -1,13 +1,17 @@
 """The hosted app owns its fingerprint key: made once on first use and kept wrapped
 in the database, so every replica and every restart reads the same one."""
 
+from uuid import uuid4
+
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import delete, update
 
-from buildapp.db_test_support import create_skrift_tables, engine_for, file_session_maker
-from buildapp.webhook_fingerprint_key import KEY_FILE_ENV
-from buildapp.webhook_key_test_support import CommitsAfterRival, markers, replica, wraps
+from buildapp.db_test_support import create_skrift_tables, engine_for, file_session_maker, session_maker_for
+from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, KeyUnavailable
+from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
+from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
+from buildapp.webhook_key_test_support import CommitsAfterRival, markers, quotes, replica, rows, wraps
 
 pytestmark = pytest.mark.asyncio
 
@@ -60,7 +64,8 @@ async def test_two_replicas_starting_together_end_with_the_one_committed_key(ses
 
 async def test_first_use_holds_nothing_a_commit_expires(sessions):
     # advanced_alchemy's own maker expires every row a session holds when it commits.
-    expiring = async_sessionmaker(engine_for(sessions))
+    expiring = session_maker_for(engine_for(sessions))
+    expiring.configure(expire_on_commit=True)
     assert await replica(expiring).key() == await replica(sessions).key()
 
 
@@ -84,3 +89,36 @@ async def test_each_wrap_uses_its_own_nonce(sessions, tmp_path):
         assert here.nonce != there.nonce
     finally:
         await engine_for(elsewhere).dispose()
+
+
+# Never a second key
+
+
+DAMAGE = {
+    "the wrapped key is gone": (delete(Wrap), "initialised, but its wrapped key is missing"),
+    "the marker is gone": (delete(Marker), "without its initialised marker"),
+    "the ciphertext is altered": (update(Wrap).values(ciphertext=b"\0" * 48), "failed authentication"),
+    "the ciphertext is cut short": (update(Wrap).values(ciphertext=b"\0"), "failed authentication"),
+    "the nonce is altered": (update(Wrap).values(nonce=b"\0" * 12), "failed authentication"),
+    "the nonce is empty": (update(Wrap).values(nonce=b""), "cannot be read"),
+    "the marker names another key": (update(Marker).values(key_id=uuid4()), "failed authentication"),
+}
+
+
+@pytest.mark.parametrize(("damage", "reason"), DAMAGE.values(), ids=DAMAGE)
+async def test_a_damaged_store_closes_and_never_makes_a_second_key(sessions, damage, reason):
+    key = await replica(sessions).key()
+    async with sessions.begin() as db:
+        await db.execute(damage)
+    damaged = await rows(sessions)
+    for _attempt in range(2):
+        with pytest.raises(KeyUnavailable, match=reason) as refusal:
+            await replica(sessions).key()
+        assert await rows(sessions) == damaged
+    assert not quotes(str(refusal.value), key)
+
+
+async def test_a_key_wrapped_for_another_environment_does_not_open(sessions):
+    await replica(sessions, environment="prod").key()
+    with pytest.raises(KeyUnavailable, match="failed authentication"):
+        await replica(sessions, environment="dev").key()

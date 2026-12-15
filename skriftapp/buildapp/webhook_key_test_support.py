@@ -3,6 +3,8 @@ started, and the stored rows read back."""
 
 from __future__ import annotations
 
+import base64
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,6 +31,26 @@ async def markers(sessions) -> list[HostedWebhookKeyMarker]:
 
 async def wraps(sessions) -> list[HostedWebhookKeyWrap]:
     return await stored(sessions, HostedWebhookKeyWrap)
+
+
+async def rows(sessions) -> tuple[list, list]:
+    """Everything stored about the key, to show that a refusal changed none of it."""
+    return (
+        [(marker.id, marker.key_id, marker.source) for marker in await markers(sessions)],
+        [(wrap.version, wrap.root_id, wrap.nonce, wrap.ciphertext) for wrap in await wraps(sessions)],
+    )
+
+
+def quotes(text: str, *secrets: bytes) -> bool:
+    """Whether ``text`` carries any of ``secrets``: raw, as a repr, in hex or in base64."""
+    return any(form in text for secret in secrets for form in _written_forms(secret))
+
+
+def _written_forms(secret: bytes) -> tuple[str, ...]:
+    return (
+        secret.decode("latin-1"), repr(secret), secret.hex(),
+        base64.b64encode(secret).decode(), base64.urlsafe_b64encode(secret).decode(),
+    )
 
 
 class CommitsAfterRival:

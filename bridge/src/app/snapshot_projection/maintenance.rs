@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub(in crate::app) struct MaintenanceInputs {
+    board: crate::app::board::BoardRefresh,
     workspaces: crate::app::workspaces::WorkspaceSnapshotRefresh,
     projects: super::ProjectSnapshotRefresh,
     tasks: super::task_observations::ProjectTaskRefresh,
@@ -13,6 +14,7 @@ pub(in crate::app) struct MaintenanceInputs {
 }
 
 pub(in crate::app) struct MaintenanceResults {
+    board: crate::app::board::BoardChanges,
     workspaces: crate::app::workspaces::WorkspaceChanges,
     projects: super::RenderedProjectSnapshotRefresh,
     tasks: super::task_observations::LoadedProjectTaskRefresh,
@@ -23,6 +25,7 @@ impl MaintenanceInputs {
     pub(in crate::app) fn load(self) -> MaintenanceResults {
         MaintenanceResults {
             workspaces: self.workspaces.load(),
+            board: self.board.load(),
             projects: self.projects.render(),
             tasks: self.tasks.load(),
             observations: self.observations.load(),
@@ -32,9 +35,9 @@ impl MaintenanceInputs {
 
 impl AppState {
     pub(in crate::app) fn capture_maintenance_inputs(&mut self) -> MaintenanceInputs {
-        self.refresh_board_observations();
         MaintenanceInputs {
             workspaces: self.capture_workspace_snapshot_refresh(),
+            board: self.capture_board_refresh(),
             projects: self.capture_project_snapshot_refresh(),
             tasks: self.capture_project_task_refresh(),
             observations: self.capture_snapshot_observations(),
@@ -44,6 +47,7 @@ impl AppState {
     pub(in crate::app) fn install_maintenance_results(&mut self, results: MaintenanceResults) {
         self.install_workspace_snapshot_refresh(results.workspaces);
         self.install_snapshot_observations(results.observations);
+        self.install_board_refresh(results.board);
         self.install_project_task_refresh(results.tasks);
         self.install_project_snapshot_refresh(results.projects);
     }

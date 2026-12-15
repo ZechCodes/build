@@ -500,3 +500,38 @@ fn retained_projection_roots_do_not_retain_replaced_or_removed_sessions() {
     assert_eq!(before, image(&old, &requests));
     assert_eq!(replaced_before, image(&replaced, &requests));
 }
+
+#[test]
+fn newer_version_from_stale_base_cannot_replace_a_published_sibling() {
+    let (_root, mut state) = fixture();
+    let shared_base = state.read_view.load();
+    state.runs.get_mut("run-00").unwrap().run.goal = "sibling".into();
+    let first = state.prepare_owner_snapshot_projection("run-00").unwrap();
+    // Both producers captured the same base. The second got a later sequence
+    // before the first could install its aggregate. Its fragments are stale.
+    let second = {
+        let _ownership = state.begin_snapshot_ownership();
+        state
+            .prepare_incremental_owner_snapshot(
+                SnapshotDelta::new(state.read_view.next_version()),
+                &shared_base,
+                &BTreeSet::from(["run-01".to_owned()]),
+            )
+            .unwrap()
+    };
+    state.publish_prepared_snapshot_projection(first);
+    let installed = state.read_view.load();
+    assert!(!Arc::ptr_eq(&shared_base, &installed));
+    assert!(!state.read_view.publish_delta(second));
+    assert!(Arc::ptr_eq(&installed, &state.read_view.load()));
+    state.runs.get_mut("run-01").unwrap().run.goal = "retried".into();
+    state.publish_owner_snapshot_projection("run-01");
+    let board = state.read_view.load().get_owned("board.list", "").unwrap();
+    for goal in ["sibling", "retried"] {
+        assert!(board["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|run| run["goal"] == goal));
+    }
+}

@@ -24,7 +24,7 @@ it("keeps task drafts separate through a layout change and temporary width fallb
     expect(await reply.inputValue()).toBe("");
     await reply.fill("Compare both options");
     await page.setViewportSize({ width: 390, height: 760 });
-    await page.waitForFunction(() => !document.querySelector("#inbox-list")?.getClientRects().length);
+    await list.waitFor({ state: "hidden" });
     expect(await reply.inputValue()).toBe("Compare both options");
     await page.setViewportSize({ width: 1720, height: 900 });
     await first.click();

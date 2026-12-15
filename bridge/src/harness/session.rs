@@ -513,6 +513,14 @@ pub trait AgentSession: Send + Sync {
         None
     }
 
+    /// Read live surface activity without copying surface bodies when the
+    /// provider holds a ledger that can answer directly.
+    fn surface_activity(&self) -> crate::harness::surfaces::SurfaceActivity {
+        self.surfaces()
+            .map(|surfaces| surfaces.activity_summary())
+            .unwrap_or_default()
+    }
+
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {
         None
     }

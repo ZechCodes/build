@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::protocol::{
     ItemLifecycle, ServerNotification, ThreadMetadataNotification, ThreadReadResult,
 };
-use crate::harness::surfaces::{AgentSurfaces, SurfaceAgent};
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity, SurfaceAgent};
 
 const MAX_SUBAGENTS: usize = 128;
 const LABEL_LIMIT: usize = 160;
@@ -160,6 +160,10 @@ impl CodexSubagents {
                 .collect(),
             ..AgentSurfaces::default()
         })
+    }
+
+    pub(super) fn activity_summary(&self) -> SurfaceActivity {
+        SurfaceActivity::from_execution(self.agents.iter().map(|agent| &agent.surface), &[], &[])
     }
 
     /// Applies only descriptive/configuration metadata for a child thread.

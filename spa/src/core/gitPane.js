@@ -90,7 +90,7 @@ import { App } from "../appState.js";
 import { commitPatchParams, createCommitDiffTarget, filteredCommitPatchKey } from "./commitDiffTarget.js";
 const projectSourceWatchScope = (scope) => scope.project_id && scope.source_id && scope.source_path
   ? { kind: "project_source", project_id: scope.project_id, source_id: scope.source_id, source_path: scope.source_path } : undefined;
-const needsLegacySourceWatch = (scope, capabilities) => Boolean(projectSourceWatchScope(scope))
+const needsLegacySourceWatch = (source, capabilities) => Boolean(source)
   && !(capabilities.changes?.projectSources && capabilities.changes?.filesHints);
 const alwaysActive = () => true;
 const workspaceDiffKeyFields = (ifDiffKey, address, before) =>
@@ -717,6 +717,7 @@ export function mountGitPane(
   let stopCommitMeasurement = () => {};
   let stopToolbarMeasurement = () => {};
   // What the rail was last drawn from — the same parts its trigger names.
+  let checkoutSubscriptionRefused = false;
   let railParts = { status: null, log: null, selected: null, review: null };
   let paintChangesetInto = null;
   let contextFrame = 0;
@@ -862,8 +863,14 @@ export function mountGitPane(
   // primitive, so its width and gutters match every other tab. Each region
   // updates
   // independently so a poll repaint never clobbers the review plug's DOM.
+  const paintSubscriptionNotice = () => {
+    const notice = container.querySelector(".gp-subscription-status");
+    const message = checkoutSubscriptionRefused ? "Live updates are unavailable for this checkout." : "";
+    if (notice && notice.textContent !== message) notice.textContent = message;
+  };
   const paintSkeleton = () => {
     container.innerHTML = `<div class="gitpane">
+      <div class="gp-subscription-status" role="status"></div>
       <div class="changes2 pane-split">
         <aside class="crail-host pane-list"></aside>
         <section class="cdetail">
@@ -872,6 +879,7 @@ export function mountGitPane(
           <div class="gp-commit"></div>
         </section>
       </div></div>`;
+    paintSubscriptionNotice();
     measureCommitHost(container.querySelector(".gp-commit"));
     measureToolbar(container.querySelector(".gp-toolbar"));
     // The rail is the drawer on a narrow viewport. Both kinds of row it holds —
@@ -2333,27 +2341,36 @@ export function mountGitPane(
     checkoutBindingCurrent = current;
     checkoutWatcher?.dispose();
     checkoutWatcher = null;
-    if (disposed || !readsForItself() || !checkoutReadsAllowed()) return;
-    const capabilities = bridgeCapabilities(cacheScope?.deviceId);
+    if (disposed || !readsForItself() || !checkoutReadsAllowed()) {
+      checkoutSubscriptionRefused = false;
+      paintSubscriptionNotice();
+      return;
+    }
+    const deviceId = cacheScope?.deviceId;
+    const source = projectSourceWatchScope(scope);
+    const legacyBoardFallback = needsLegacySourceWatch(source, bridgeCapabilities(deviceId));
+    const kinds = ["git", chooseFilePushKind(deviceId)];
+    if (!source || legacyBoardFallback) kinds.unshift("state");
     checkoutWatcher = watchChanges({
-        refresh: refreshCheckout,
-        onChanges: async (items) => {
-          if (!current()) return;
-          if (scope.project_id && scope.source_path) await applyCheckoutSourceChanges(items, current);
-          if (current()) refreshCheckout(true, current);
-        },
-        deviceId: cacheScope?.deviceId,
-        scope: projectSourceWatchScope(scope),
-        // Storage and RPC identity remain source/location-qualified. Older
-        // bridges announce this checkout through board state instead.
-        legacyBoardFallback: needsLegacySourceWatch(scope, capabilities),
-        entity: watchedEntity,
-        // Focus tier. A checkout the bridge names no entity for watches the
-        // board — where `state` is all there is, and the manager trims the ask
-        // to it.
-        kinds: ["state", "git", chooseFilePushKind(cacheScope?.deviceId)],
-        mode: "realtime",
-      });
+      refresh: refreshCheckout,
+      onChanges: async (items) => {
+        if (!current()) return;
+        if (scope.project_id && scope.source_path) await applyCheckoutSourceChanges(items, current);
+        if (current()) refreshCheckout(true, current);
+      },
+      onSubscriptionRefused: (code) => {
+        if (!current()) return;
+        checkoutSubscriptionRefused = code !== null;
+        paintSubscriptionNotice();
+      },
+      deviceId,
+      scope: source,
+      // Older bridges announce an original source's checkout through the board.
+      legacyBoardFallback,
+      entity: watchedEntity,
+      kinds,
+      mode: "realtime",
+    });
   };
   bindCheckoutWatcher();
   const stopCheckoutGreeting = onBridgeGreeted((deviceId) => {

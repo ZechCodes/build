@@ -1056,6 +1056,8 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    the row's width, centring and gutters are the shell's, and only what is
    inside the two columns is this pane's own. */
 .gitpane { height:100%; }
+.gitpane:has(> .gp-subscription-status) { display:flex; flex-direction:column; }
+.gp-subscription-status:not(:empty) { flex:none; color:var(--dim); padding:8px var(--pane-gutter); }
 /* Before the skeleton exists (loading, or a scope that no longer resolves) the
    pane is one message. It stands where the split's first column would, not
    against the frame the split no longer touches. */

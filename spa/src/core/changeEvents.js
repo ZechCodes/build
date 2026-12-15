@@ -163,6 +163,8 @@ function newBridgeState(deviceId) {
     apiVersion: PRE_ALPHA_API_VERSION,
     subscriptions: false, // whether this session is serving the contract
     live: new Map(), // subscription_id → the spec this bridge is holding
+    refused: new Map(), // subscription_id → this opening's definitive refusal
+    invalidSpecs: new Map(), // spec without an id → reduced kinds, or null if unusable
     refusalRetries: new Map(),
     deferred: new Set(),
     http: false,
@@ -384,11 +386,12 @@ const CALL_STALE = "stale";
 /// ApiError, and "unknown" for a refusal that named none.
 const refusalCode = (thrown) => thrown?.code || thrown?.error_code || "unknown";
 /// A transient refusal leaves the subscription pending on this opening and
-/// retries it on its own timer: a bridge's `busy`, any refusal it marked
-/// retryable (`overloaded`, `unavailable`), and an HTTPS timeout.
+/// retries it on its own timer: `busy`, `unavailable`, other refusals marked
+/// retryable, and an HTTPS timeout.
 const keepsSubscriptionPending = (state, refusal) => {
   const code = refusalCode(refusal);
-  return code === "busy" || refusal?.retryable === true || (state.http && code === "timeout");
+  return code !== "invalid_params"
+    && (code === "busy" || code === "unavailable" || refusal?.retryable === true || (state.http && code === "timeout"));
 };
 
 /// A refused subscribe, on the record.
@@ -398,8 +401,8 @@ const keepsSubscriptionPending = (state, refusal) => {
 /// the connection diagnostic history (core/connectionDiagnostics.js) so the
 /// next one is readable in Settings → Diagnostics rather than only in a console
 /// nobody has open — which on the phone where this was reported is no console
-/// at all. Enumerated words only: the subscription's own id and the bridge's
-/// code, both from closed sets.
+/// at all. Record the kind of scope and requested kinds without its path or
+/// identifiers.
 function noteRefusedSubscription(state, method, params, thrown) {
   if (method !== "changes.subscribe") return;
   const code = refusalCode(thrown);
@@ -407,8 +410,10 @@ function noteRefusedSubscription(state, method, params, thrown) {
   if (keepsSubscriptionPending(state, thrown) && typeof state.refusalRetries.get(id)?.wire === "string") return;
   recordConnectionDiagnostic(`${state.deviceId}:subscriptions`, "subscription", {
     state: "refused",
-    subscription: id,
+    subscription: id.split(":")[0],
     code,
+    scope: params.scope.kind,
+    kinds: [...params.kinds],
   });
 }
 
@@ -416,7 +421,8 @@ function noteRefusedSubscription(state, method, params, thrown) {
  *  when it was one. */
 async function askBridge(state, method, params) {
   const call = state.call;
-  const ownsReply = () => state.call === call && state.current();
+  const current = state.current;
+  const ownsReply = () => state.call === call && state.current === current && current();
   try {
     await call(method, params);
   } catch (thrown) {
@@ -444,18 +450,51 @@ function withoutRefusedKinds(spec, refusal) {
   return kinds.length && kinds.length < spec.kinds.length ? { ...spec, kinds } : null;
 }
 
-/// Subscribe one spec. A bridge that refuses it for kinds it does not know says
-/// which, so the spec is asked for once more without them and every other kind
-/// is still delivered — one unknown kind no longer costs the surface its push.
-/// Once, not in a loop: a second refusal is the spec's, as any refusal is.
+// A pane may re-register under another subscription ID on the next greeting.
+// Kind order and duplicate kinds do not change what the bridge validates.
+function subscriptionSpecKey({ scope, kinds, mode, priority }) {
+  return JSON.stringify([scope, [...new Set(kinds)].sort(), mode, priority]);
+}
+
+const INVALID_SUBSCRIPTION_LIMIT = 256;
+
+function rememberInvalidSpec(state, spec, reduced) {
+  const key = subscriptionSpecKey(spec);
+  state.invalidSpecs.delete(key);
+  state.invalidSpecs.set(key, reduced?.kinds ?? null);
+  if (state.invalidSpecs.size > INVALID_SUBSCRIPTION_LIMIT) {
+    state.invalidSpecs.delete(state.invalidSpecs.keys().next().value);
+  }
+}
+
+function subscriptionCandidate(state, spec) {
+  const kinds = state.invalidSpecs.get(subscriptionSpecKey(spec));
+  if (kinds === undefined) return spec;
+  if (kinds === null) return null;
+  const reduced = { ...spec, kinds };
+  return state.invalidSpecs.has(subscriptionSpecKey(reduced)) ? null : reduced;
+}
+
+const invalidSubscription = ({ outcome, refusal }) =>
+  outcome === CALL_REFUSED && refusalCode(refusal) === "invalid_params";
+
+/// Retry once with a different spec when the bridge names unsupported kinds.
+/// Remember both requests if both are invalid, across openings on this device.
 async function subscribeSpec(state, spec) {
-  const asked = await askBridge(state, "changes.subscribe", spec);
-  const retry = asked.outcome === CALL_REFUSED ? withoutRefusedKinds(spec, asked.refusal) : null;
-  return retry ? askBridge(state, "changes.subscribe", retry) : asked;
+  const candidate = subscriptionCandidate(state, spec);
+  const asked = await askBridge(state, "changes.subscribe", candidate);
+  if (!invalidSubscription(asked)) return asked;
+  const reduced = candidate === spec ? withoutRefusedKinds(candidate, asked.refusal) : null;
+  rememberInvalidSpec(state, candidate, reduced);
+  if (!reduced || !subscriptionCandidate(state, spec)) return asked;
+  const retried = await askBridge(state, "changes.subscribe", reduced);
+  if (invalidSubscription(retried)) rememberInvalidSpec(state, reduced, null);
+  return retried;
 }
 
 function clearSubscriptionState(state) {
   state.live.clear();
+  state.refused.clear();
   for (const id of state.refusalRetries.keys()) clearRefusalRetry(state, id);
   state.deferred.clear();
 }
@@ -524,6 +563,7 @@ function confirmSubscription(state, id, wire, watcher) {
   state.live.set(id, wire);
   const retried = clearRefusalRetry(state, id)?.wire === wire;
   const deferred = state.deferred.delete(id);
+  notifySubscriptionRefusal(state, id, watcher, null);
   announceHeld(state.deviceId, id);
   if (watcher?.catchUpOnHold || uncertain || retried || deferred) refreshCoveredWatcher(state, watcher);
 }
@@ -533,8 +573,16 @@ function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
   // A timed-out subscribe might have installed the id or replaced its spec.
   // Keep the slot, and require a fresh acknowledgment of HTTPS coverage.
   if (refusal?.uncertain && (state.http || !state.live.has(id))) state.live.set(id, null);
-  if (keepsSubscriptionPending(state, refusal)) rememberRefusalRetry(state, id, wire);
-  else if (state.http) clearRefusalRetry(state, id);
+  if (keepsSubscriptionPending(state, refusal)) {
+    rememberRefusalRetry(state, id, wire);
+    return;
+  }
+  clearRefusalRetry(state, id);
+  const code = refusalCode(refusal);
+  if (code === "unknown") return notifySubscriptionRefusal(state, id, watcher, code);
+  state.refused.set(id, { wire, code });
+  // Recompute admission so another watcher can use this slot.
+  scheduleSync(state.deviceId);
 }
 
 function refreshCoveredWatcher(state, watcher) {
@@ -551,7 +599,7 @@ async function addSubscription(state, id, { spec, watcher }) {
     clearRefusalRetry(state, id);
     return true;
   }
-  if (!shouldRetrySubscription(state, id, wire)) return true;
+  if (subscriptionRefusal(state, id, spec) || !shouldRetrySubscription(state, id, wire)) return true;
   if (!canAddSubscription(state, id)) {
     state.deferred.add(id);
     return true;
@@ -584,6 +632,33 @@ function announceHeld(deviceId, subscriptionId) {
   }
 }
 
+function subscriptionRefusal(state, id, spec) {
+  if (!subscriptionCandidate(state, spec)) return "invalid_params";
+  const refused = state.refused.get(id);
+  return refused?.wire === JSON.stringify(spec) ? refused.code : null;
+}
+
+function notifySubscriptionRefusal(state, id, watcher, code) {
+  if (!watcher?.onSubscriptionRefused || !watchers.has(watcher)) return;
+  try {
+    watcher.onSubscriptionRefused(code, { deviceId: state.deviceId, subscriptionId: id });
+  } catch (error) {
+    console.warn("a subscription listener threw:", error);
+  }
+}
+
+function eligibleSubscriptions(state) {
+  const desired = desiredSubscriptions(state.deviceId);
+  for (const id of state.refused.keys()) if (!desired.has(id)) state.refused.delete(id);
+  for (const [id, { spec, watcher }] of desired) {
+    const code = subscriptionRefusal(state, id, spec);
+    if (!code) continue;
+    notifySubscriptionRefusal(state, id, watcher, code);
+    desired.delete(id);
+  }
+  return desired;
+}
+
 /** The diff for one device: what its bridge holds and nobody wants goes, what is
  *  wanted and not held (or held at another cadence) is upserted. A spec that has
  *  not moved costs nothing. */
@@ -595,7 +670,7 @@ function updateDeferredCoverage(state, desired, admitted) {
 
 async function syncSubscriptions(state) {
   if (!state.subscriptions || !state.call || !state.current()) return;
-  const desired = desiredSubscriptions(state.deviceId);
+  const desired = eligibleSubscriptions(state);
   const admitted = admittedSubscriptions(state, desired);
   updateDeferredCoverage(state, desired, admitted);
   const mounted = admitted.get(MOUNTED_THREAD_SUBSCRIPTION);
@@ -733,6 +808,8 @@ function withDefaults(registration, defaults) {
  * `refresh` instead.
  * `catchUp` can read the affected cache records when coverage resumes.
  * `optional` marks subscriptions that give way first on bounded HTTPS openings.
+ * `onSubscriptionRefused(code, { deviceId, subscriptionId })` reports a
+ * settled refusal, or null when held. It may repeat on later diffs.
  *
  * `pausesWhileHidden: false` is for a surface that keeps up while the tab is
  * away; by default a hidden tab notes what it missed and acts on it when the
@@ -1180,7 +1257,9 @@ function announceGreeted(deviceId) {
 /** Publish the current selection to capability readers and subscriptions. */
 function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurrent, beforeRefresh) {
   const state = bridgeState(deviceId);
-  state.apiVersion = greetingVersion(greeting);
+  const apiVersion = greetingVersion(greeting);
+  if (state.apiVersion !== apiVersion) state.invalidSpecs.clear();
+  state.apiVersion = apiVersion;
   state.adapter = adapter || null;
   state.current = isCurrent;
   announceGreeted(state.deviceId);
@@ -1212,17 +1291,12 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   return changeEventsArmed(deviceId);
 }
 
-// HTTP settles the first subscription diff before releasing reads. A busy or
-// timed-out subscription can land later and catch up on this opening.
+// HTTP settles the first subscription diff before releasing reads. A refused
+// spec is local to that watch. A pending one can land later and catch up.
 async function refreshAfterSubscriptions(state, call, isCurrent, beforeRefresh) {
   await subscriptionsSettledFor(state.deviceId);
   if (state.call !== call || !isCurrent()) return false;
-  const desired = admittedSubscriptions(state, desiredSubscriptions(state.deviceId));
-  const complete = [...desired].every(([id, { spec }]) => {
-    const wire = JSON.stringify(spec);
-    return state.live.get(id) === wire || state.refusalRetries.get(id)?.wire === wire || state.deferred.has(id);
-  });
-  if (!state.subscriptions || !complete) throw new Error("The bridge could not establish live subscriptions.");
+  if (!state.subscriptions) throw new Error("The bridge could not establish live subscriptions.");
   beforeRefresh();
   if (state.call !== call || !isCurrent()) return false;
   refetchEverything(state.deviceId);

@@ -159,6 +159,25 @@ describe("a hosted rail's head", () => {
     expect(open.hidden).toBe(false);
   });
 
+  it("carries no pin: where the conversation sits is the layout's to say", async () => {
+    await mountRail();
+    expect(head().querySelector(".pinbtn")).toBeNull();
+    // The overview's head is painted by another path, and has none either.
+    host().querySelector('[data-bubble="overview"]').click();
+    await flush();
+    expect(head().querySelector(".pinbtn")).toBeNull();
+  });
+
+  it("takes the pin out of a head that forms its own controls", async () => {
+    await mountRail();
+    head().innerHTML = '<div class="chat-head-bar"></div><button class="iconbtn pinbtn"></button>';
+    head().dataset.chatHeader = "compact";
+
+    rail.hostChanged();
+
+    expect(head().querySelector(".pinbtn")).toBeNull();
+  });
+
   it("is first in the head with Back, so it reads before the conversation's name", async () => {
     await mountRail();
     expect(head().firstElementChild.matches("[data-chat-back]")).toBe(true);

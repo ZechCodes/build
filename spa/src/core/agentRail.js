@@ -2340,6 +2340,12 @@ function mountRailOnContext(host, context, swap) {
     host.querySelector(".rail-overview-list")?.focus();
   };
 
+  /** The pin's state on the standing head. A hosted head has no pin. */
+  const syncPanelPin = (panel) => {
+    const pin = panel.querySelector(`.${PIN_CLASS}`);
+    if (pin) syncPinButton(pin, { subject: PANEL_SUBJECT, pinned });
+  };
+
   /** The overview as the one panel's body (#148): a head that says "Agents"
    *  with only the pin, over the rows last read, which its own read then moves.
    *  Built once per visit; the conversation's body is rebuilt on the way back. */
@@ -2358,7 +2364,7 @@ function mountRailOnContext(host, context, swap) {
       syncOverviewHead();
       paintOverviewRows(overviewRead);
     }
-    syncPinButton(panel.querySelector(`.${PIN_CLASS}`), { subject: PANEL_SUBJECT, pinned });
+    syncPanelPin(panel);
   };
 
   /** The overview reads only while it is what the panel is showing. */
@@ -2720,8 +2726,7 @@ function mountRailOnContext(host, context, swap) {
     // is not a structural change: it re-reads on the title's beat rather than
     // waiting for a head the rail has no reason to rebuild.
     syncRemoveWording(panel, removalWho);
-    const pin = panel.querySelector(`.${PIN_CLASS}`);
-    if (pin) syncPinButton(pin, { subject: PANEL_SUBJECT, pinned });
+    syncPanelPin(panel);
     // Written onto the standing button rather than fingerprinted into the head:
     // a press moves this and nothing else, and rebuilding the head for it would
     // take the surface menu and the title's motion with it.

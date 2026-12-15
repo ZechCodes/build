@@ -1,11 +1,13 @@
 // What a conversation's head carries when it stands in the conversation host
 // (core/conversationHost.js): Back to the list before what it says, the layout
-// menu and Open in project after. The host answers the presses; the sheet
-// shows Back only where list and conversation share one panel.
+// menu and Open in project after, and no pin: where the conversation sits is
+// the layout's to say. The host answers the presses; the sheet shows Back only
+// where list and conversation share one panel.
 
 import { setHidden } from "../dom.js";
 import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK } from "./icons.js";
 import { layoutMenuButtonHtml } from "./layoutMenu.js";
+import { PIN_CLASS } from "./pinControl.js";
 import { esc } from "./text.js";
 
 const BACK = "[data-chat-back]";
@@ -40,6 +42,7 @@ function dress(head, href) {
  */
 export function standHostedHead(head, { href, onPage }) {
   if (!head) return;
+  head.querySelector(`.${PIN_CLASS}`)?.remove();
   if (!formsItsOwnControls(head)) dress(head, href);
   const open = head.querySelector(OPEN_IN_PROJECT);
   if (open) setHidden(open, onPage);

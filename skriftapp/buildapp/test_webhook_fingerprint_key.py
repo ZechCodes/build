@@ -710,6 +710,7 @@ async def test_ready_is_not_logged_before_the_mounted_key_is_compared(sessions, 
     key = await replica(sessions).key()
     mount_key_file(monkeypatch, tmp_path)
     with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        caplog.clear()  # the first replica had no mount and was ready; only the next one is judged
         with pytest.raises(KeyUnavailable, match="differ"):
             await replica(sessions).key()
         assert "ready" not in caplog.text

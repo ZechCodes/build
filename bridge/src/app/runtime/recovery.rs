@@ -33,15 +33,6 @@ pub(in crate::app) struct DecidedVanishedRun {
     pub(in crate::app) published: StagePublications,
 }
 
-impl DecidedVanishedRun {
-    pub(in crate::app) fn decide(query: StagePublicationQuery) -> DecidedVanishedRun {
-        DecidedVanishedRun {
-            published: query.classify(),
-            run_id: query.run_id,
-        }
-    }
-}
-
 /// The vanished runs one board read found, on their way to a verdict.
 pub(in crate::app) struct VanishedRunSweep {
     pub(in crate::app) queries: Vec<StagePublicationQuery>,
@@ -51,25 +42,36 @@ pub(in crate::app) struct VanishedRunSweep {
 
 impl OffLockJob for VanishedRunSweep {
     type Claim = ();
-    type Decided = Vec<DecidedVanishedRun>;
+    type Decided = Vec<(StagePublicationQuery, StagePublications)>;
 
     fn claim(&mut self) {}
 
     /// The git half — a bounded fetch and two graph walks per completed stage,
     /// per run.
-    fn decide(self) -> Vec<DecidedVanishedRun> {
+    fn decide(self) -> Self::Decided {
         #[cfg(test)]
         if let Some(gate) = self.gate {
             gate.arrive();
         }
         self.queries
             .into_iter()
-            .map(DecidedVanishedRun::decide)
+            .map(|query| {
+                let published = query.classify();
+                (query, published)
+            })
             .collect()
     }
 
-    fn apply(state: &mut AppState, (): (), decided: Vec<DecidedVanishedRun>) {
-        state.archive_vanished_runs(decided);
+    fn apply(state: &mut AppState, (): (), decided: Self::Decided) {
+        let current = decided
+            .into_iter()
+            .filter(|(query, _)| state.vanished_query_is_current(query))
+            .map(|(query, published)| DecidedVanishedRun {
+                run_id: query.run_id,
+                published,
+            })
+            .collect();
+        state.archive_vanished_runs(current);
     }
 
     fn abandon(state: &mut AppState, (): ()) {
@@ -834,9 +836,13 @@ impl AppState {
                     && !active.worktree.path.exists()
                     && !self.is_project_conversation_owner(run_id)
             })
-            .map(|(run_id, active)| self.stage_publication_query(run_id, active))
+            .map(|(run_id, active)| self.vanished_query(run_id, active))
             .collect();
-        if queries.is_empty() {
+        self.schedule_vanished_runs(queries);
+    }
+
+    pub(in crate::app) fn schedule_vanished_runs(&mut self, queries: Vec<StagePublicationQuery>) {
+        if queries.is_empty() || self.vanished_run_sweep_in_flight {
             return;
         }
         self.vanished_run_sweep_in_flight = true;
@@ -992,6 +998,43 @@ impl AppState {
         run_id: &str,
         active: &ActiveRun,
     ) -> StagePublicationQuery {
+        self.publication_query_for_branch(run_id, active, active.worktree.branch())
+    }
+
+    /// Once the checkout is missing, the recorded branch is the same fallback
+    /// used by Worktree::branch. Do not reopen the directory during settlement.
+    pub(in crate::app) fn vanished_query(
+        &self,
+        run_id: &str,
+        active: &ActiveRun,
+    ) -> StagePublicationQuery {
+        self.publication_query_for_branch(run_id, active, active.worktree.recorded_branch.clone())
+    }
+
+    fn vanished_query_is_current(&self, query: &StagePublicationQuery) -> bool {
+        let Some(active) = self.runs.get(&query.run_id) else {
+            return false;
+        };
+        let current = self.vanished_query(&query.run_id, active);
+        !active.run.state.is_terminal()
+            && active.run.state != RunState::Created
+            && current.checkout == query.checkout
+            && current.branch == query.branch
+            && current.base_branch == query.base_branch
+            && current.completions == query.completions
+            && current
+                .worktrees
+                .as_ref()
+                .map(|manager| manager.repo_path())
+                == query.worktrees.as_ref().map(|manager| manager.repo_path())
+    }
+
+    fn publication_query_for_branch(
+        &self,
+        run_id: &str,
+        active: &ActiveRun,
+        branch: String,
+    ) -> StagePublicationQuery {
         StagePublicationQuery {
             run_id: run_id.to_string(),
             worktrees: self
@@ -1000,7 +1043,7 @@ impl AppState {
                 .and_then(|project_id| self.projects.get(project_id))
                 .map(|project| project.orch.worktrees().clone()),
             checkout: active.worktree.path.clone(),
-            branch: active.worktree.branch(),
+            branch,
             base_branch: active.worktree.base_branch.clone(),
             completions: active
                 .stages

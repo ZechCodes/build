@@ -66,3 +66,70 @@ impl AppState {
         });
     }
 }
+
+// The periodic publisher owns the captured delta until final installation.
+struct MaintenanceProjection(super::SnapshotDelta);
+
+impl MaintenanceProjection {
+    fn assemble(self) -> super::SnapshotDelta {
+        self.0
+    }
+}
+
+impl AppState {
+    fn capture_maintenance_projection(&self) -> Option<MaintenanceProjection> {
+        if !self.can_publish_snapshot_projection() {
+            return None;
+        }
+        let _ownership = self.begin_snapshot_ownership();
+        let previous = self.read_view.load();
+        let delta = self.prepare_global_snapshot(
+            super::SnapshotDelta::new(self.read_view.next_version()),
+            &previous,
+        );
+        Some(MaintenanceProjection(delta))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maintenance_assembles_lists_while_a_sibling_publishes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/maintenance-assembly.sock",
+        );
+        app.initialize_snapshot_projection();
+        let clock = app.frame_clock.clone();
+        let samples = clock.capture_phases();
+        let state = Mutex::new(app);
+        let captured = {
+            let timer = clock.frame("other");
+            let app = timer.lock(&state);
+            app.capture_maintenance_projection().unwrap()
+        };
+        let app = state.lock().unwrap();
+        let worker = std::thread::spawn(move || captured.assemble());
+        app.mark_snapshot_owner_pending("next");
+        app.publish_owner_snapshot_projection("sibling");
+        let accepted = app.read_view.load();
+        app.publish_prepared_snapshot_projection(worker.join().unwrap());
+        assert!(Arc::ptr_eq(&accepted, &app.read_view.load()));
+        let phases = samples.snapshot();
+        let held = &phases["other"];
+        assert_eq!(held["entered.lock"]["count"], 1);
+        assert!(
+            held["publication.incremental.board_json"].is_null(),
+            "{held}"
+        );
+        assert!(
+            held["publication.incremental.list_json"].is_null(),
+            "{held}"
+        );
+    }
+}

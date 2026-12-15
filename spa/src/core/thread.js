@@ -25,6 +25,7 @@ import { mountSplitMenu } from "./splitButton.js";
 import { outcomeMarkHtml } from "./outcomeMark.js";
 import { providerLabel } from "./modelPicker.js";
 import { viewingContextChipsHtml } from "./viewingContext.js";
+import { contextGateHtml } from "./chatContextGate.js";
 import { ICON_CHECK } from "./icons.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
@@ -3000,7 +3001,10 @@ function mountViewingContext(root, inputId, viewingContext) {
   let paintedHtml = null;
   const paint = (context = viewingContext?.snapshot?.()) => {
     if (!tray) return;
-    const html = viewingContextChipsHtml(context, { removable: true });
+    const chips = viewingContextChipsHtml(context, { removable: true });
+    // Whether this place is the conversation's at all (core/chatContextGate.js)
+    // leads the line; the surface re-announces when the reader moves.
+    const html = contextGateHtml(viewingContext?.share?.(), Boolean(chips)) + chips;
     if (html === paintedHtml) return;
     paintedHtml = html;
     const expanded = new Set([...tray.querySelectorAll("details[data-context-group][open]")].map((detail) => detail.dataset.contextGroup));

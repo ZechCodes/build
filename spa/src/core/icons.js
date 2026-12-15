@@ -73,3 +73,6 @@ export { default as ICON_FILE_VIDEO } from "lucide-static/icons/file-video.svg?r
 export { default as ICON_FILE_SPREADSHEET } from "lucide-static/icons/file-spreadsheet.svg?raw";
 export { default as ICON_PANEL_LEFT_CLOSE } from "lucide-static/icons/panel-left-close.svg?raw";
 export { default as ICON_PANEL_LEFT_OPEN } from "lucide-static/icons/panel-left-open.svg?raw";
+export { default as ICON_LINK } from "lucide-static/icons/link-2.svg?raw";
+export { default as ICON_LINK_OFF } from "lucide-static/icons/link-2-off.svg?raw";
+export { default as ICON_SEND } from "lucide-static/icons/send.svg?raw";

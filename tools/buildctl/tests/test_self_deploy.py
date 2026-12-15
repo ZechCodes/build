@@ -135,3 +135,28 @@ def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
     assert "systemd-run" not in result.stderr
     assert "private-error" not in result.stderr
     assert not (state / "stopped").exists()
+
+
+def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):
+    _, env = isolated
+    executable(tmp_path / "systemd-run", """
+import sys
+print("ignored stdout")
+for index in range(50):
+    print(f"frame {index}", file=sys.stderr)
+print("password:", file=sys.stderr)
+print("hidden-value", file=sys.stderr)
+print("RuntimeError: worker crashed token=hidden-token", file=sys.stderr)
+sys.exit(7)
+""")
+    result = subprocess.run(
+        [*CLI, "rollback"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "exit 7" in result.stderr
+    assert "worker crashed" in result.stderr
+    assert "frame 49" in result.stderr
+    assert "frame 0" not in result.stderr
+    assert "hidden-" not in result.stderr
+    assert "ignored stdout" not in result.stderr

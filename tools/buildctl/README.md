@@ -69,8 +69,8 @@ a pairing candidate in `buildctl-candidate`, an unverified attempt marker in
 `buildctl-pending`, and a management lock in
 `buildctl.lock`. No identity contents are read or printed. Known secret fields
 and inherited credential values are redacted from public output. Failed Cargo
-builds expose a sanitized diagnostic tail; other subprocess failure diagnostics
-are suppressed. Pairing emits only the expected public
+builds and unexpected deployment worker failures show up to 40 redacted lines
+of stderr. Other subprocess failure diagnostics are suppressed. Pairing emits only the expected public
 approve link while the bridge waits for approval. All inherited `BRIDGE_*`
 variables are removed from both Cargo build and bridge invocations; channel and origins are
 set from the registry. The parent shell's environment stays unchanged.

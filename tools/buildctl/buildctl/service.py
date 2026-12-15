@@ -10,7 +10,7 @@ import sys
 from tempfile import NamedTemporaryFile
 from typing import Protocol
 
-from .runtime import BuildctlError, redact
+from .runtime import BuildctlError, diagnostic_tail, redact
 
 
 @dataclass(frozen=True)
@@ -59,10 +59,12 @@ class Systemd:
                 raise BuildctlError(result.stderr.removeprefix("buildctl: ").rstrip())
             print(redact(result.stderr), end="", file=sys.stderr)
         if result.returncode:
-            raise BuildctlError(
+            detail = diagnostic_tail(result.stderr)
+            message = (
                 f"systemd-run bridge {command} failed (exit {result.returncode}); "
                 "check the systemd user manager and bridge status/logs"
             )
+            raise BuildctlError(f"{message}\n{detail}" if detail else message)
         try:
             return json.loads(result.stdout)
         except ValueError as error:

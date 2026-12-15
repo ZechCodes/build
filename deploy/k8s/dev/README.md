@@ -80,7 +80,7 @@ If the Secret already exists, stop and verify its provenance before proceeding.
   : "${DEV_CONTEXT:?set the verified dev context}"
   key_dir="$(mktemp -d)"
   trap 'rm -rf -- "$key_dir"' EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
   python3 - "$key_dir/fingerprint-key" <<'PYTHON'
 import base64
 from pathlib import Path
@@ -100,8 +100,18 @@ tracing off and `pipefail` enabled, pipe only the Secret's
 `.data.fingerprint-key` through one base64 decode directly into the
 store's stdin import. This removes Kubernetes' encoding and preserves the
 base64 text the app needs. Never display the value or put it in an argument.
-Verify the import using the store's entry metadata. If creation was
-interrupted, check whether the Secret exists before trying again.
+Verify the import using the store's entry metadata.
+
+If creation was interrupted, check whether the Secret exists and remove
+any leftover private key file from that attempt before retrying. SIGKILL
+or power loss can prevent cleanup. Never overwrite an existing Secret.
+
+To restore a missing Secret from backup, use the same private terminal,
+context and cleanup traps as above. Replace the entire Python generation
+step with the encrypted store's file export to `"$key_dir/fingerprint-key"`.
+Preserve the backed-up base64 text exactly. Verify privately that it decodes
+to 32 bytes, then run the same `kubectl create` step with that file inside
+the subshell. Never generate a fresh key for a restore.
 
 The optional, read-only directory mount lets the app start without the
 Secret. Intake returns HTTP 503 `intake_unavailable` until a valid file
@@ -150,7 +160,7 @@ assignments encrypted with it exist.
   : "${DEV_CONTEXT:?set the verified dev context}"
   credentials_dir="$(mktemp -d)"
   trap 'rm -rf -- "$credentials_dir"' EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
   python3 - "$credentials_dir" <<'PYTHON'
 import base64
 import getpass

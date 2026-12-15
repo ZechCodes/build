@@ -35,6 +35,7 @@ fn delayed_refresh(app: &AppState) -> impl FnOnce(&mut AppState) {
     let capabilities = app.workspaces.observe_local_capabilities();
     let finished = app.workspaces.observe_finished_local();
     move |app| {
+        app.revive_parked_projects();
         for workspace in capabilities {
             app.workspaces.apply_local_capabilities(workspace).unwrap();
         }
@@ -89,4 +90,33 @@ fn periodic_unchanged_workspace_pass_skips_duplicate_projection() {
     let before = app.read_view.load();
     app.refresh_workspace_snapshot_observations();
     assert!(std::sync::Arc::ptr_eq(&before, &app.read_view.load()));
+}
+
+#[test]
+fn delayed_discovery_cannot_revive_reconfigured_parked_project() {
+    let (root, mut app) = fixture();
+    let path = root.path().join("returning");
+    std::fs::create_dir(&path).unwrap();
+    app.projects
+        .park(json!({"id":"proj-7","name":"before","path":path}));
+    let settle = delayed_refresh(&app);
+    app.projects.take_returned(|_| true);
+    app.projects
+        .park(json!({"id":"proj-7","name":"after","path":path}));
+    settle(&mut app);
+    assert!(app.projects.get("proj-7").is_none());
+    assert_eq!(app.projects.parked()[0]["name"], "after");
+    delayed_refresh(&app)(&mut app);
+    assert!(app.projects.get("proj-7").is_some());
+}
+
+#[test]
+fn delayed_capability_probe_yields_to_newer_unchanged_observation() {
+    let (root, mut app) = fixture();
+    let row = newly_initialized(&mut app, root.path(), "newer");
+    let settle = delayed_refresh(&app);
+    std::fs::remove_dir_all(row.root.join(".git")).unwrap();
+    delayed_refresh(&app)(&mut app);
+    settle(&mut app);
+    assert_eq!(app.workspaces.get("newer"), Some(&row));
 }

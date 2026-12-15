@@ -259,18 +259,19 @@ def migrate_command(args, envs, runner):
     )
 
 
-def environment_command(args, envs, runner, repo, fetch):
+def environment_command(args, envs, runner, repo, fetch, *, in_service):
     if args.env not in envs:
         raise BuildctlError(
             "unknown environment; add a registry entry and bridge channel support first"
         )
-    return dispatch(
-        args,
-        envs[args.env],
-        runner or Runner(),
-        repo or Path(__file__).resolve().parents[3],
-        fetch,
-    )
+    env = envs[args.env]
+    runner = runner or Runner()
+    repo = repo or Path(__file__).resolve().parents[3]
+    if not in_service and args.group == "bridge" and args.command in {"deploy", "rollback"}:
+        env.require_mutation()
+        service = service_manager(env, runner)
+        return service.run_deployment(args.command, getattr(args, "ref", None))
+    return dispatch(args, env, runner, repo, fetch)
 
 
 def secrets_command(args):
@@ -309,6 +310,7 @@ def main(
     repo=None,
     registry_path=None,
     fetch=default_fetch,
+    _in_service=False,
 ):
     command_parser = parser()
     raw_args = list(sys.argv[1:] if argv is None else argv)
@@ -321,7 +323,9 @@ def main(
         if args.group == "migrate":
             result = migrate_command(args, envs, runner or Runner())
         else:
-            result = environment_command(args, envs, runner, repo, fetch)
+            result = environment_command(
+                args, envs, runner, repo, fetch, in_service=_in_service
+            )
         if result is not None:
             mutation = getattr(args, "command", None) in MUTATIONS
             print(json.dumps(public_data(result), indent=None if mutation else 2))

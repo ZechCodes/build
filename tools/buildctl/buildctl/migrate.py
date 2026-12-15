@@ -26,7 +26,10 @@ DEVICE_TASK_FILES = {
 }
 DEVICE_TASK_PATHS = {Path('tasks') / name for name in DEVICE_TASK_FILES}
 
-OPERATIONAL = {'identity.json', 'log', 'builds', 'buildctl.json', 'buildctl-candidate', 'buildctl.lock'}
+OPERATIONAL = {
+    'identity.json', 'log', 'builds', 'buildctl.json', 'buildctl-candidate',
+    'buildctl-pending', 'buildctl.lock',
+}
 WORKTREE_KEYS = {'worktree_path', 'checkout', 'checkout_path', 'working_repository', 'root', 'cwd'}
 
 

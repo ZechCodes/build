@@ -104,6 +104,18 @@ def test_import_clears_stale_pre_environments(state):
     assert stale.read_bytes() == b'old dev snapshot'
 
 
+def test_migration_preserves_pending_target_activation_in_fresh_state(state):
+    migrator, source, target, _, _, _ = state
+    (source / 'buildctl-pending').write_text('a' * 40 + '\n')
+    pending = target / 'buildctl-pending'
+    pending.write_text('b' * 40 + '\n')
+
+    result = migrator.run(prod_stopped=True)
+
+    assert result['verified']
+    assert pending.read_text() == 'b' * 40 + '\n'
+
+
 def test_online_backup_preserves_rows_and_rewrites_state(state):
     migrator, source, target, original, projects, _ = state
     identity = (target / 'identity.json').read_bytes()

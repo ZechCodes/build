@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryFile
 
 
 class BuildctlError(Exception):
@@ -52,6 +53,20 @@ class Runner:
             )
             raise BuildctlError(message + "\n" + detail)
         return result
+
+    def run_service(self, args):
+        # systemd-run --pipe passes these descriptors to the unit. Anonymous
+        # files have no reader to lose on shutdown and leave no paths behind.
+        with TemporaryFile("w+") as output, TemporaryFile("w+") as errors:
+            try:
+                result = subprocess.run(
+                    args, stdin=subprocess.DEVNULL, stdout=output, stderr=errors
+                )
+            except OSError as error:
+                raise BuildctlError("cannot execute systemd-run for bridge deployment") from error
+            output.seek(0)
+            errors.seek(0)
+            return subprocess.CompletedProcess(args, result.returncode, output.read(), errors.read())
 
     def pair(self, binary, *, env, approve_url):
         """Stream only the expected public approve URL, never raw bridge output."""

@@ -18,6 +18,10 @@ from .runtime import BuildctlError, LogRedactor, digest, redact
 from .service import service_manager
 
 
+CANDIDATE_FILE = "buildctl-candidate"
+PENDING_FILE = "buildctl-pending"
+
+
 @contextmanager
 def management_lock(env):
     env.require_mutation()
@@ -147,9 +151,6 @@ class Bridge:
             self.records()  # Refuse corrupt records before building or changing the unit.
             sha = self.resolve(ref or f"origin/{self.env.branch}")
             self.build(sha)
-            atomic_write(
-                self.env, self.env.state_root / "buildctl-candidate", sha + "\n"
-            )
             return self.activate(sha)
 
     def resolve(self, ref):
@@ -263,6 +264,12 @@ class Bridge:
         record = self.records()
         binary = self.binary(sha)
         expected = digest(binary)
+        pending = self.env.path(self.env.state_root / PENDING_FILE)
+        candidate = self.env.path(self.env.state_root / CANDIDATE_FILE)
+        # Recovery can set the candidate to the same SHA as the verified record.
+        # Mark the attempt first so that candidate updates cannot hide it.
+        atomic_write(self.env, pending, sha + "\n")
+        atomic_write(self.env, candidate, sha + "\n")
         if install_runtime:
             self.install_runtime(binary, child_env)
         self.service.prepare_install()
@@ -283,6 +290,7 @@ class Bridge:
         atomic_write(
             self.env, self.env.state_root / "buildctl.json", json.dumps(record) + "\n"
         )
+        pending.unlink()
         return {**record, "environment": self.env.name, **evidence}
 
     def install_runtime(self, binary, child_env):
@@ -314,26 +322,31 @@ class Bridge:
 
     def rollback(self):
         with management_lock(self.env):
-            previous = self.records()["previous"]
-            if not previous:
-                raise BuildctlError(
-                    "no previous verified build; redeploy the recorded current ref to recover"
-                )
-            atomic_write(
-                self.env, self.env.state_root / "buildctl-candidate", previous + "\n"
-            )
+            record = self.records()
+            current = record["current"]
+            if current is None:
+                raise BuildctlError("no verified build; deploy a build first")
+            target = current if self.activation_pending(current) else record["previous"]
+            if target is None:
+                raise BuildctlError("no previous verified build")
             # Historical staged binaries can predate the runtime command. Their
             # existing launcher, if any, stays beside that exact staged binary.
-            return self.activate(previous, install_runtime=False)
+            return self.activate(target, install_runtime=False)
+
+    def activation_pending(self, current):
+        # Older deployments wrote only the candidate before stopping.
+        pending = self.env.path(self.env.state_root / PENDING_FILE)
+        return pending.exists() or self.candidate() not in (None, current)
+
+    def candidate(self):
+        path = self.env.path(self.env.state_root / CANDIDATE_FILE)
+        return path.read_text().strip() if path.exists() else None
 
     def pair(self):
         with management_lock(self.env):
-            candidate = self.env.path(self.env.state_root / "buildctl-candidate")
-            sha = (
-                candidate.read_text().strip()
-                if candidate.exists()
-                else self.records()["current"]
-            )
+            sha = self.candidate()
+            if sha is None:
+                sha = self.records()["current"]
             return self.runner.pair(
                 self.binary(sha),
                 env=self.env.bridge_env(os.environ),
@@ -362,6 +375,7 @@ class Bridge:
             "unit": self.env.service,
             "state": self.service.state(),
             **record,
+            "activation_pending": self.activation_pending(record["current"]),
             "running": running,
             "paired": identity.is_file(),
             "http": self.http_status(),

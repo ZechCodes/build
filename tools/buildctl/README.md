@@ -30,7 +30,9 @@ scripts/buildctl --env dev bridge status
 ```
 
 The wrapper runs the same locked uv project. Requires Python 3.11+, uv, Linux
-and a systemd user manager. Bridge builds also need Git, Cargo and `nice`; hosted
+and a systemd user manager. Deploy and rollback need `systemd-run` 254 or
+newer for literal argument handling (`--expand-environment=no`).
+Bridge builds also need Git, Cargo and `nice`; hosted
 status needs `gh` authenticated to the repository. Runtime has no third-party
 Python dependencies. A `ServiceManager` protocol isolates systemd; launchd is
 not implemented yet and unsupported platforms refuse bridge management.
@@ -63,7 +65,8 @@ user configuration directory.
 
 Dev state and logs live in `~/.local/state/build-dev/`, with builds under
 `builds/<full-commit>/build-bridge`, verification records in `buildctl.json`,
-a first-run candidate in `buildctl-candidate`, and a management lock in
+a pairing candidate in `buildctl-candidate`, an unverified attempt marker in
+`buildctl-pending`, and a management lock in
 `buildctl.lock`. No identity contents are read or printed. Known secret fields
 and inherited credential values are redacted from public output. Failed Cargo
 builds expose a sanitized diagnostic tail; other subprocess failure diagnostics
@@ -85,6 +88,19 @@ scripts/buildctl --env dev bridge rollback
 scripts/buildctl --env dev bridge prune --keep 3
 ```
 
+Deploy and rollback run in a transient systemd user service. It owns the
+migration and management locks for the entire operation, including verification
+and the record write. If systemd cannot launch it, the CLI fails before changing
+the bridge. The service uses the same Python environment and the caller’s
+`PATH`, `HOME`, and any configured `CARGO_HOME`, `RUSTUP_HOME` and
+`RUSTUP_TOOLCHAIN`. Other environment settings come from the user manager.
+
+The CLI waits for the service and reports its result. Stopping the bridge can
+end the calling agent session, but the service continues independently. After
+reconnecting, check `bridge status` for the expected `current` commit, an active
+unit and `activation_pending: false`. Check `bridge logs` if verification failed.
+A second mutation while the worker holds the locks fails immediately.
+
 Deploy resolves the ref to a full commit, refuses commits predating the required
 dev isolation fixes, builds in a temporary detached worktree with
 `nice -n 10 cargo build --release --locked --bin build-bridge`, stages the binary
@@ -96,8 +112,10 @@ Staged binaries are immutable and reused for the same commit. Installer
 stdout/stderr are suppressed. After installation,
 systemd is reloaded, the dev unit is stopped, log positions are sampled, and the
 unit starts again. Up to 60 seconds are allowed for an active unit, the running
-executable's SHA-256 matching the staged binary, and a new
-`relay: authenticated` log entry. Rotation/truncation resets the log position.
+executable's SHA-256 matching the staged binary, and fresh transport evidence.
+This is a new `relay: authenticated` log entry for WebRTC or a ready HTTPS
+marker for the new PID and systemd invocation. Rotation or truncation resets
+the log position.
 Only then does one atomic record advance current/previous. Mutating bridge
 operations are serialized with a nonblocking lock.
 
@@ -112,12 +130,18 @@ with no invented commit. Taking over the legacy service records the first
 verified current commit with previous unset; neither deploy nor prune deletes
 its externally staged binary.
 
-Verification failure leaves recorded current/previous unchanged, while the unit
-or running executable may have changed. Use status/logs to inspect it, then
-redeploy the recorded current ref to recover. `rollback` reinstalls the recorded
-previous build and performs the same verification; it requires a previous
-verified deployment. After a successful rollback, the previous/current records
-swap, allowing rollback to be reversed. Rollback replaces the pairing candidate
+An activation attempt sets `activation_pending` before installation. It clears
+only after verification and the atomic record write. Older deployments with a
+candidate different from `current` also count as pending. A failed verification
+leaves the records unchanged even if the service or unit has changed.
+
+- With a pending attempt, `rollback` reinstalls and verifies `current`, preserving
+  `previous`. This works with just one verified build. A failed recovery can be
+  retried. Without any verified build, use pair and deploy instead.
+- Otherwise, `rollback` needs a verified `previous`. Success swaps the two
+  records so the change can be reversed.
+
+Rollback replaces the pairing candidate
 with its target before installation, so even a failed attempt cannot leave pair
 pointing at a stale deployment candidate. It preserves any launcher already
 beside that staged build; rollback to a bridge predating secrets does not require

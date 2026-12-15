@@ -184,13 +184,14 @@ def test_direct_prod_mutators_refuse(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_deploy_prints_one_line_result(tmp_path, capsys, monkeypatch):
+def test_deployment_worker_prints_one_line_result(tmp_path, capsys, monkeypatch):
     bridge = Mock()
     bridge.deploy.return_value = {"current": "a" * 40, "relay": "authenticated"}
     monkeypatch.setattr("buildctl.cli.Bridge", Mock(return_value=bridge))
     assert (
         main(
             ["--env", "dev", "bridge", "deploy"],
+            _in_service=True,
             runner=Mock(),
             home=tmp_path,
             registry_path=REGISTRY,

@@ -120,3 +120,17 @@ fn delayed_capability_probe_yields_to_newer_unchanged_observation() {
     settle(&mut app);
     assert_eq!(app.workspaces.get("newer"), Some(&row));
 }
+
+#[test]
+fn delayed_adoption_requires_current_project_identity() {
+    let (_root, mut app) = fixture();
+    let id = "legacy-proj-1";
+    app.workspaces.forget(id);
+    delayed_refresh(&app)(&mut app);
+    assert!(app.workspaces.get(id).is_some());
+    app.workspaces.forget(id);
+    let settle = delayed_refresh(&app);
+    app.projects.remove("proj-1");
+    settle(&mut app);
+    assert!(app.workspaces.get(id).is_none());
+}

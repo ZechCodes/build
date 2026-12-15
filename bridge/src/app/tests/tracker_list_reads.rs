@@ -134,7 +134,7 @@ async fn user_activity_publishes_task_session_without_rebuilding_snapshots() {
     state.initialize_snapshot_projection();
     state.initialize_read_context();
     let previous = state.read_view.load();
-    let activity = state.user_session.last_activity_ms.unwrap_or(0) + 1;
+    let activity = state.user_session().last_activity_ms.unwrap_or(0) + 1;
 
     state.note_user_activity(activity);
 

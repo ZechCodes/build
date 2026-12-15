@@ -54,11 +54,12 @@ async fn terminal_attention_patched_views_match_full_rebuild() {
         .interact(workspace, "2000-01-01T00:00:00Z");
     // Presence has its own regression; this oracle isolates attention from
     // time-dependent user-session metadata without normalizing any output.
-    app.user_session = crate::session_summary::UserSession {
-        session_started_ms: Some(0),
-        last_activity_ms: Some(i64::MAX),
-        previous_session_ended_ms: None,
-    };
+    app.user_session
+        .restore(crate::session_summary::UserSession {
+            session_started_ms: Some(0),
+            last_activity_ms: Some(i64::MAX),
+            previous_session_ended_ms: None,
+        });
     app.initialize_snapshot_projection();
     app.publish_snapshot_projection();
     let state = Arc::new(Mutex::new(app));

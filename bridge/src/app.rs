@@ -376,7 +376,7 @@ pub struct AppState {
     /// The user's own session, device-wide. Updated by the verbs that are the
     /// user acting (`rpc::USER_ACTIVITY_VERBS`), persisted on every change, and
     /// replayed with the stored actions at boot.
-    user_session: crate::session_summary::UserSession,
+    user_session: session_summaries::Presence,
     /// Durable plan/run records under the bridge state dir, if persistence is
     /// enabled.
     store: Option<Store>,

@@ -27,7 +27,8 @@ fn presence_uses_one_admission(updates: bool) {
         app = app.with_update_service(service);
     }
     app.frame_clock = FrameClock::reporting_to(Arc::new(|_| {}));
-    app.user_session = crate::session_summary::UserSession::default();
+    app.user_session
+        .restore(crate::session_summary::UserSession::default());
     let (state, handler, samples) = passive_handler(app);
     let reply = handler.call(
         SessionSender::detached("arrival"),
@@ -39,12 +40,12 @@ fn presence_uses_one_admission(updates: bool) {
     assert!(session["session_started_ms"].is_i64(), "{reply}");
     assert_eq!(session["last_activity_ms"], session["session_started_ms"]);
     assert_eq!(
-        app.user_session.session_started_ms,
+        app.user_session().session_started_ms,
         session["session_started_ms"].as_i64()
     );
     assert_eq!(
         app.store.as_ref().unwrap().load_user_session().unwrap(),
-        Some(app.user_session)
+        Some(app.user_session())
     );
     let captured = samples.snapshot();
     assert_eq!(
@@ -76,7 +77,8 @@ fn deletion_refuses_routed_writes_before_taking_deferred_or_queued_work() {
         let witness = Arc::clone(&ran);
         let before = {
             let mut app = state.lock().unwrap();
-            app.user_session = crate::session_summary::UserSession::default();
+            app.user_session
+                .restore(crate::session_summary::UserSession::default());
             app.delivery_queue.enqueue(pending_turn(&repo));
             app.deferred_work = Some(DeferredWork::External(Box::new(move || {
                 witness.store(true, Ordering::SeqCst);
@@ -89,7 +91,7 @@ fn deletion_refuses_routed_writes_before_taking_deferred_or_queued_work() {
         let reply = handler.call(SessionSender::detached("refused"), req(method, json!({})));
         let mut app = state.lock().unwrap();
         let job = app.take_deferred();
-        let session = app.user_session;
+        let session = app.user_session();
         let queued = app.delivery_queue.queued_len();
         let unchanged = Arc::ptr_eq(&before, &app.read_view.load());
         app.project_deletion_in_progress = false;
@@ -130,7 +132,8 @@ async fn closed_update_gate_refuses_writes_but_exempt_drains_leave_work_queued()
     );
     let mut app = qa_state(&repo, dir.path()).with_update_service(Arc::clone(&updates));
     app.frame_clock = FrameClock::reporting_to(Arc::new(|_| {}));
-    app.user_session = crate::session_summary::UserSession::default();
+    app.user_session
+        .restore(crate::session_summary::UserSession::default());
     let (state, handler, samples) = passive_handler(app);
     state
         .lock()
@@ -152,7 +155,7 @@ async fn closed_update_gate_refuses_writes_but_exempt_drains_leave_work_queued()
         "{refused}"
     );
     assert_eq!(
-        app.user_session,
+        app.user_session(),
         crate::session_summary::UserSession::default()
     );
     assert_eq!(ping["result"], crate::app::rpc::pong());

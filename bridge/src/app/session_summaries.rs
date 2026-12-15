@@ -2,6 +2,64 @@ use super::AppState;
 use crate::orchestrator::ActiveRun;
 use crate::session_summary::{message_millis, SessionSummary, UserSession};
 use crate::thread::ThreadItem;
+use std::sync::Arc;
+
+/// The device session has a single timeline. Every task read context shares
+/// this cell, even when a producer installs metadata captured before arrival.
+#[derive(Clone, Default)]
+pub(super) struct Presence(Arc<arc_swap::ArcSwap<UserSession>>);
+
+impl Presence {
+    pub(super) fn snapshot(&self) -> UserSession {
+        **self.0.load()
+    }
+
+    /// Only boot recovery and fixture setup may replace the timeline.
+    pub(super) fn restore(&mut self, session: UserSession) {
+        self.0.store(Arc::new(session));
+    }
+
+    /// Competing actions can arrive out of timestamp order. Fold against
+    /// the winning predecessor, then notify once, outside the retry loop.
+    pub(super) fn observe(&self, ts: i64, boundary: impl FnOnce()) -> Option<UserSession> {
+        let before = *self.0.rcu(|session| session.updated(ts));
+        let updated = before.updated(ts);
+        if updated == before {
+            return None;
+        }
+        if updated.session_started_ms != before.session_started_ms
+            || updated.previous_session_ended_ms != before.previous_session_ended_ms
+        {
+            boundary();
+        }
+        Some(updated)
+    }
+
+    pub(super) fn view(&self) -> crate::api::v1::tasks::UserSessionView {
+        let session = self.snapshot();
+        crate::api::v1::tasks::UserSessionView {
+            session_started_ms: session.session_started_ms,
+            last_activity_ms: session.last_activity_ms,
+            previous_session_ended_ms: session.previous_session_ended_ms,
+            gap_ms: crate::session_summary::USER_SESSION_GAP_MS,
+            now_ms: now_ms(),
+        }
+    }
+}
+
+pub(super) fn now_ms() -> i64 {
+    i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX)
+}
+
+/// A slower producer may finish after a later observation. Never move the
+/// stored row or its sync projection back to an earlier session.
+pub(super) fn persist_activity(store: Option<&crate::store::Store>, updated: Option<UserSession>) {
+    if let Some((store, updated)) = store.zip(updated) {
+        if let Err(error) = store.save_user_session_if_newer(&updated) {
+            eprintln!("user session persist failed: {error}");
+        }
+    }
+}
 
 impl AppState {
     /// Observe only newly appended words. An in-place edit of an older item
@@ -155,60 +213,32 @@ impl AppState {
     /// user spent on their phone. Activity inside a session pushes nothing;
     /// no client decides anything from `last_activity_ms` alone for long.
     pub(in crate::app) fn note_user_activity(&mut self, ts: i64) {
-        if let Some(updated) = self.observe_user_activity(ts) {
-            if let Some(store) = self.store.as_ref() {
-                if let Err(error) = store.save_user_session(&updated) {
-                    eprintln!("user session persist failed: {error}");
-                }
-            }
-        }
+        let updated = self.observe_user_activity(ts);
+        persist_activity(self.store.as_ref(), updated);
     }
 
-    /// Publish presence in memory; callers that release the app mutex before
-    /// persistence must use the store's conditional save to preserve newer activity.
-    pub(in crate::app) fn observe_user_activity(&mut self, ts: i64) -> Option<UserSession> {
-        let before = self.user_session;
-        let updated = before.updated(ts);
-        if updated == before {
-            return None;
-        }
-        self.user_session = updated;
-        self.publish_read_user_session();
-        let new_boundary = updated.session_started_ms != before.session_started_ms
-            || updated.previous_session_ended_ms != before.previous_session_ended_ms;
-        if new_boundary {
+    pub(in crate::app) fn observe_user_activity(&self, ts: i64) -> Option<UserSession> {
+        self.user_session.observe(ts, || {
             for project in self.projects.iter() {
                 self.changes.note_tasks(&project.id, &[]);
             }
-        }
-        Some(updated)
+        })
     }
 
     #[cfg(test)]
     pub(in crate::app) fn user_session(&self) -> UserSession {
-        self.user_session
+        self.user_session.snapshot()
     }
 
-    /// The session as `tasks.list` and `user.present` answer it, with the
-    /// bridge's clock beside it: a client measures the six-hour silence and
-    /// the 96-hour absence against this, never against its own clock.
     pub(in crate::app) fn user_session_json(&self) -> serde_json::Value {
-        let session = self.user_session;
-        serde_json::json!({
-            "session_started_ms": session.session_started_ms,
-            "last_activity_ms": session.last_activity_ms,
-            "previous_session_ended_ms": session.previous_session_ended_ms,
-            "gap_ms": crate::session_summary::USER_SESSION_GAP_MS,
-            "now_ms": i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX),
-        })
+        serde_json::json!(self.user_session.view())
     }
 
     /// `user.present` — the user arrived at a client: its window came to the
     /// front, or they touched or navigated it. Recorded on this bridge's
     /// clock, so a reload, or another client, reads the same arrival.
     pub(crate) fn user_present(&mut self) -> serde_json::Value {
-        let now = i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX);
-        self.note_user_activity(now);
+        self.note_user_activity(now_ms());
         serde_json::json!({ "user_session": self.user_session_json() })
     }
 
@@ -233,13 +263,14 @@ impl AppState {
             .map_err(|error| format!("user session rebuild: {error}"))?
             .unwrap_or_default();
         let replay_after = saved.last_activity_ms.unwrap_or(i64::MIN);
-        self.user_session = times
+        let rebuilt = times
             .into_iter()
             .filter(|ts| *ts > replay_after)
             .fold(saved, UserSession::updated);
-        if self.user_session != saved {
+        self.user_session.restore(rebuilt);
+        if rebuilt != saved {
             store
-                .save_user_session(&self.user_session)
+                .save_user_session(&rebuilt)
                 .map_err(|error| format!("user session rebuild: {error}"))?;
         }
         Ok(())

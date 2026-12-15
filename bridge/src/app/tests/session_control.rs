@@ -383,7 +383,7 @@ async fn resumed_client_records_presence_despite_saturated_writers() {
 async fn delayed_read_context_install_preserves_resumed_presence() {
     let temp = tempfile::tempdir().unwrap();
     let (_home, mut app, project) = tracker::tracked(temp.path());
-    app.user_session = Default::default();
+    app.user_session.restore(Default::default());
     let store = app.store.clone().unwrap();
     let state = Arc::new(Mutex::new(app));
     let service = ExecutionService::new(AppState::handler(state.clone()));
@@ -411,7 +411,7 @@ async fn delayed_read_context_install_preserves_resumed_presence() {
 async fn presence_persistence_cannot_block_greetings_or_hold_app_state() {
     let temp = tempfile::tempdir().unwrap();
     let (_home, mut app, _) = tracker::tracked(temp.path());
-    app.user_session = Default::default();
+    app.user_session.restore(Default::default());
     let store = app.store.clone().unwrap();
     let state = Arc::new(Mutex::new(app));
     let service = ExecutionService::new(AppState::handler(state.clone()));

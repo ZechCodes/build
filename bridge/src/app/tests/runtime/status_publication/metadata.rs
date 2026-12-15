@@ -122,9 +122,13 @@ async fn attention_only_status_refreshes_user_session_once_and_unchanged_status_
     let prior = fixture.reader_image().await;
     let activity = {
         let mut app = fixture.observer.state.lock().unwrap();
-        let activity = app.user_session.last_activity_ms.unwrap_or(0) + 1;
+        let activity = app.user_session().last_activity_ms.unwrap_or(0) + 1;
         // The observer must refresh metadata itself, without a presence producer.
-        app.user_session.last_activity_ms = Some(activity);
+        app.user_session
+            .restore(crate::session_summary::UserSession {
+                last_activity_ms: Some(activity),
+                ..app.user_session()
+            });
         activity
     };
     working.last_worked_at = Some(STOP.into());

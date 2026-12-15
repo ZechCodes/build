@@ -394,8 +394,8 @@ async def test_first_use_needs_no_mounted_key_and_every_replica_agrees(tmp_path,
     await create_skrift_tables(engine_for(sessions))
     world = await World(sessions, FakeClock()).pair()
     replies = []
-    for replica in (replica_over(sessions), replica_over(file_session_maker(tmp_path / "shared.db"))):
-        async with AsyncTestClient(app=replica) as client:
+    for app in (replica_over(sessions), replica_over(file_session_maker(tmp_path / "shared.db"))):
+        async with AsyncTestClient(app=app) as client:
             replies.append(await post(client, world, **{"idempotency-key": "first-use"}))
     first, again = replies
     assert first.status_code == 202 and first.json()["duplicate"] is False

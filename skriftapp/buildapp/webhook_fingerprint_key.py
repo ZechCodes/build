@@ -9,6 +9,11 @@ under a versioned label; the wrap is AES-256-GCM under a fresh random nonce, wit
 the environment, the queue, the key's id and the wrap version as authenticated
 data, so a row moved to another environment or queue does not open.
 
+A key is made once. The marker row outlives any loss of the wrapped key, so a
+marker without a wrap, a wrap without its marker and a wrap that fails
+authentication or cannot be read all raise ``KeyUnavailable``: webhook work closes
+until the rows are restored, and no second key is ever made in their place.
+
 Nothing here logs or raises the key, a wrapping key or an app secret.
 """
 
@@ -21,6 +26,7 @@ from datetime import datetime
 from functools import cached_property
 from uuid import UUID, uuid4
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -41,6 +47,20 @@ ROOT_ID_LABEL = b"build/webhook-fingerprint-key/root-id/v1"
 NONCE_BYTES = 12
 ROOT_ID_BYTES = 16
 FIRST_VERSION = 1
+
+WRAP_MISSING = (
+    "the webhook fingerprint key was initialised, but its wrapped key is missing from the database; "
+    "restore the hosted_webhook_key_wraps row from a backup (no second key is made)"
+)
+MARKER_MISSING = (
+    "a wrapped webhook fingerprint key is stored without its initialised marker; "
+    "restore the hosted_webhook_key_marker row from a backup (the key is neither used nor replaced)"
+)
+NOT_AUTHENTIC = (
+    "the stored webhook fingerprint key failed authentication: its rows were altered, "
+    "or were written by another environment"
+)
+UNREADABLE = "the stored webhook fingerprint key cannot be read: its row is malformed"
 
 
 class KeyUnavailable(ValueError):
@@ -71,7 +91,15 @@ class AppSecret:
         return StoredWrap(version, self.root_id, nonce, self._cipher.encrypt(nonce, key, associated_data))
 
     def unwrap(self, wrap: StoredWrap, associated_data: bytes) -> bytes:
-        return self._cipher.decrypt(wrap.nonce, wrap.ciphertext, associated_data)
+        try:
+            key = self._cipher.decrypt(wrap.nonce, wrap.ciphertext, associated_data)
+        except InvalidTag:
+            raise KeyUnavailable(NOT_AUTHENTIC) from None
+        except ValueError:  # a nonce the cipher refuses; its message is not ours to repeat
+            raise KeyUnavailable(UNREADABLE) from None
+        if len(key) != KEY_BYTES:
+            raise KeyUnavailable(UNREADABLE)
+        return key
 
 
 @dataclass(frozen=True)
@@ -110,6 +138,14 @@ class StoredKey:
     @property
     def never_initialised(self) -> bool:
         return self.key_id is None and not self.wraps
+
+    def whole(self) -> StoredKey:
+        """This key, once it has both its marker and a wrap."""
+        if self.key_id is None:
+            raise KeyUnavailable(MARKER_MISSING)
+        if not self.wraps:
+            raise KeyUnavailable(WRAP_MISSING)
+        return self
 
 
 class FingerprintKeyStore:
@@ -153,7 +189,7 @@ class FingerprintKeyStore:
         return StoredKey(key_id, (wrap,))
 
     def _open(self, stored: StoredKey) -> bytes:
-        wrap = stored.wraps[0]
+        wrap = stored.whole().wraps[0]
         return self._roots[0].unwrap(wrap, self._associated_data(stored.key_id, wrap.version))
 
     def _associated_data(self, key_id: UUID, version: int) -> bytes:

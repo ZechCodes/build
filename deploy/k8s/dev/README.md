@@ -235,9 +235,13 @@ nothing else.
 2. Wait until the rollout has finished and no replica is still running on
    the old secret alone. Then read the app log. While
    `WEBHOOK_ROTATION_SECRET_KEY` is set, every replica checks the stored key
-   at startup and again every minute, with no webhook call needed, and each
-   check logs what it found. Go on only when the log shows one of these two
-   results. Silence is not one of them.
+   at startup and again every minute, with no webhook call needed. A check
+   that finds no key, or that fails, logs that every time. A check that
+   opens the key logs `ready` once and says nothing on later checks while
+   the stored key rows and the mount stay as they are, so do not wait for
+   `ready` to repeat. Go on only when the log shows one of these two
+   results. Time passing is not one of them, and neither is a log with no
+   result in it.
 
    **A key is stored.** Every replica has logged its own `ready` line naming
    the new wrap:
@@ -247,7 +251,10 @@ nothing else.
    (or `the mounted key file agrees` where the file is still mounted). A
    replica logs this line only after `SECRET_KEY` has opened its wrap and the
    mount has been compared, so it is the proof for that replica. Count one
-   per replica. The line appears at startup when a key is already stored. A
+   per replica now running, from that replica's own log since this rollout
+   started it; a line from a replica that has stopped, or from before this
+   rollout, does not count. The line appears at startup when a key is
+   already stored. A
    replica that started before the key was made logs it at its next check,
    within a minute of the key being made, even when a replica still on the
    old secret made the key and took every call. The first replica to write

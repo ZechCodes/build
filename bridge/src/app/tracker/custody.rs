@@ -59,7 +59,7 @@ impl AppState {
     }
 
     fn prepare_custody<'a>(
-        &self,
+        &mut self,
         facts: &'a CustodyFacts,
         now: i64,
     ) -> Result<Option<PreparedNotice<'a>>, String> {
@@ -108,7 +108,8 @@ impl PreparedNotice<'_> {
     }
 
     fn deliver(self, app: &mut AppState, facts: &CustodyFacts, now: i64) -> Result<bool, String> {
-        let recipient = app.custody_recipient(&self.project, self.watch.work, self.watch.merge)?;
+        let recipient =
+            app.existing_custody_recipient(&self.project, self.watch.work, self.watch.merge);
         if recipient
             .as_ref()
             .is_none_or(|(owner, agent)| owner != &self.owner || agent != &self.agent)
@@ -137,7 +138,7 @@ fn settle_candidate(
     stop: &AtomicBool,
     now: i64,
 ) -> Result<bool, String> {
-    let app = timer.lock(state);
+    let mut app = timer.lock(state);
     let Some(notice) = app.prepare_custody(facts, now)? else {
         return Ok(false);
     };

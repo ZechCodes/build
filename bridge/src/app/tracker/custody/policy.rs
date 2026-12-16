@@ -267,8 +267,20 @@ impl AppState {
         work: &CustodyTask,
         merge: bool,
     ) -> Result<Option<(String, String)>, String> {
-        if let Some(target) = work
-            .assignment_agent
+        if let Some(target) = self.existing_custody_recipient(project, work, merge) {
+            return Ok(Some(target));
+        }
+        self.project_ensure_conversation(&json!({"project_id":project}))?;
+        Ok(self.custody_pin(project))
+    }
+
+    pub(super) fn existing_custody_recipient(
+        &self,
+        project: &str,
+        work: &CustodyTask,
+        merge: bool,
+    ) -> Option<(String, String)> {
+        work.assignment_agent
             .as_deref()
             .and_then(|agent| self.custody_route(project, agent, merge))
             .or_else(|| {
@@ -277,11 +289,6 @@ impl AppState {
                     .and_then(|agent| self.custody_route(project, agent, false))
             })
             .or_else(|| self.custody_pin(project))
-        {
-            return Ok(Some(target));
-        }
-        self.project_ensure_conversation(&json!({"project_id":project}))?;
-        Ok(self.custody_pin(project))
     }
 
     fn custody_route(

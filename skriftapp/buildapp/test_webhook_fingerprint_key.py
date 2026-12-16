@@ -775,6 +775,26 @@ async def test_a_refused_rotation_leaves_the_next_orderly_rotation_open(sessions
     assert await replica(sessions, LATER).key() == key
 
 
+async def test_the_wrap_of_an_abandoned_secret_that_is_lost_goes_only_by_hand_and_the_key_stays(sessions):
+    """The README's last resort. ONE was rolled out, rolled back and then lost, so its
+    wrap is in the way of every later rotation and nothing held can open it. The app
+    never deletes it; with that one row deleted by hand the rotation goes on."""
+    key = await replica(sessions, SHARED).key()
+    assert await replica(sessions, ONE, SHARED).key() == key  # the rotation that was abandoned
+    settled = await rows(sessions)
+    with pytest.raises(KeyUnavailable, match="opens wrap version 1, but wrap version 2 is newer"):
+        await replica(sessions, ANOTHER, SHARED).key()
+    assert await replica(sessions, SHARED).key() == key  # the wrap that stays opens, checked first
+    assert await rows(sessions) == settled  # and the app has removed nothing
+    async with sessions.begin() as db:
+        await db.execute(delete(Wrap).where(Wrap.version == 2))
+    assert await replica(sessions, ANOTHER, SHARED).key() == key
+    assert await versions(sessions) == [1, 2]
+    assert await replica(sessions, SHARED).key() == key  # rolling this rotation back still opens
+    with pytest.raises(KeyUnavailable, match="does not match"):
+        await replica(sessions, ONE).key()  # the lost secret, were it found again, opens nothing
+
+
 async def test_a_replica_that_loses_the_race_to_a_different_secret_refuses_at_once(sessions):
     key = await replica(sessions, SHARED).key()
     winner = replica(sessions, ONE, SHARED)

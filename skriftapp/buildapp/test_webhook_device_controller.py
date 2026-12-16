@@ -473,6 +473,34 @@ async def test_a_lost_key_refuses_hook_management_and_is_never_replaced(
     assert len(await markers(sessions)) == 1 and await wraps(sessions) == []
 
 
+async def test_a_lost_key_leaves_credential_rotation_and_deletion_working(
+    cold_bridge, sessions
+):
+    """Only the routes that read or write the queue need the key. A hook's credential
+    can still be rotated, and the hook deleted, while the key cannot be opened."""
+    await cold_bridge.call(
+        "POST",
+        "/recipient-keys",
+        cold_bridge.key_registration(1, X25519PrivateKey.generate()),
+    )
+    hook = (await cold_bridge.call("POST", "/hooks", HOOK)).json()
+    async with sessions.begin() as db:
+        await db.execute(delete(HostedWebhookKeyWrap))
+    assert (await cold_bridge.call("GET", "/hooks")).status_code == 503
+    tail = f"/hooks/{hook['hook_id']}"
+    rotated = await cold_bridge.call(
+        "POST", f"{tail}/rotate", {"mode": "immediate", "operation_id": "op-1"}
+    )
+    assert rotated.status_code == 200 and rotated.json()["key_version"] == 2
+    deleted = await cold_bridge.call(
+        "POST", f"{tail}/delete", {"expected_pending": 0, "operation_id": "del-1"}
+    )
+    assert deleted.status_code == 200 and deleted.json()["replayed"] is False
+    [row] = await hook_rows(sessions)
+    assert row.deleted_at is not None
+    assert len(await markers(sessions)) == 1 and await wraps(sessions) == []
+
+
 @pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
 async def test_an_unexpected_failure_refuses_hook_management_and_its_text_goes_nowhere(
     cold_bridge, sessions, caplog, failure

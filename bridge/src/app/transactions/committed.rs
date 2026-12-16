@@ -131,6 +131,12 @@ impl CommittedEntities {
 }
 
 impl crate::app::AppState {
+    /// Ticketed deliveries own their settlement and outlive queue removal.
+    pub(in crate::app) fn discard_queued_turns_for_owner(&mut self, owner: &str) {
+        self.delivery_queue
+            .retain_queued(|turn| turn.owner != owner);
+    }
+
     /// A project binding is keyed by bare ID. It outlives either typed
     /// checkpoint if the sibling is live or temporarily out of the maps.
     pub(in crate::app) fn retire_record(&mut self, key: ScopeKey) {
@@ -146,6 +152,7 @@ impl crate::app::AppState {
             && self.committed_entities.run(id).is_none()
             && !self.has_read_owner(&sibling)
         {
+            self.discard_queued_turns_for_owner(id);
             self.projects.unbind_entity(id);
             self.board.attention_mut().remove_entity_clocks(id);
         }

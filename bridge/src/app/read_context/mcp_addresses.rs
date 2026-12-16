@@ -241,6 +241,34 @@ impl McpAddresses {
         })
     }
 
+    /// A binding can occur in several rosters, including multiple aliases
+    /// in one roster. Only a unique canonical address is safe for admission.
+    pub(super) fn conversation_members(
+        &self,
+        owner: &str,
+        id: Option<&str>,
+    ) -> Option<Vec<(super::ScopeKey, &str, &str)>> {
+        let target = self.resolve(owner, id).ok()?.issued;
+        let mut members = Vec::new();
+        for (key, roster) in &self.owners {
+            for agent in &roster.agents {
+                if agent.binding != target.conversation {
+                    continue;
+                }
+                let record = if roster.is_plan {
+                    super::ScopeKey::Plan(key.clone())
+                } else {
+                    super::ScopeKey::Run(key.clone())
+                };
+                members.push((record, agent.id.as_str(), agent.binding.as_str()));
+            }
+        }
+        members
+            .iter()
+            .any(|(_, id, binding)| id == binding)
+            .then_some(members)
+    }
+
     pub fn project_for(&self, target: &IssuedCodingAddress) -> Option<&str> {
         let owner_project = self.owners.get(&target.owner)?.project_id.as_deref()?;
         let canonical_project = self

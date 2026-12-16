@@ -852,7 +852,7 @@ fn status_observers(
 #[test]
 fn ordinary_status_observer_records_a_complete_named_frame() {
     let (dir, repo) = init_repo();
-    let mut app = qa_state(&repo, dir.path());
+    let mut app = qa_state_before_admission(&repo, dir.path());
     let owner = "run-status-frame";
     let root = insert_run(&mut app, &repo, dir.path(), owner, RunState::Building);
     let agent = crate::agent::derived_agent_id(owner);
@@ -863,6 +863,8 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
         &agent,
         DictatedSession::reporting(AgentStatus::Working),
     );
+    app.initialize_snapshot_projection();
+    app.initialize_read_context();
     let tab = app.session_registry.test_tab(&key).unwrap();
     let session = Arc::clone(&tab.session);
     let instance = tab.session_instance.clone().unwrap();
@@ -890,7 +892,7 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
             "the actual status guard participates in the whole-frame cohort"
         );
     }
-    assert_eq!(captured["agent.poll_status"]["entered.lock"]["count"], 1);
+    assert_eq!(captured["agent.poll_status"]["entered.lock"]["count"], 2);
 }
 
 fn expected_request_samples() -> Vec<(String, usize)> {

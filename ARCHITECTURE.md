@@ -719,15 +719,50 @@ wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
 holds the table mutex.
 
 RPC and coding MCP dispatch consult the agent, tracker and workspace
-`scoped.rs` hooks. They currently defer to exclusive Device, as do unconverted
-paths such as session and creation operations, mixed delivery and MCP settles.
+`scoped.rs` hooks. A plain run post or a coding message can claim the
+records, conversations and agents in `ReadContext::delivery_owners`.
+A message between agents takes the union for sender and recipient. Agent
+pumps, delivery and spawn phases resolve their own sets. Taking exclusive
+Device remains necessary for unresolved ownership, linked plan checkouts,
+reset, global recovery, pending registry reconciliation, mixed task effects
+and spawn admission with parked projects.
+
+The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
+handler can release the app mutex for persistence while keeping that grant.
+`AgentWrite` checks the addressed keys, project, roster bindings and thread
+generations before saving and again before installation. The old committed
+record stays visible during the write. A roster save uses the last observed
+checkout branch. A physical change reaches this field after a fresh checkout
+observation and a subsequent save. The shared SQL writer can still serialize
+saves. Publication and live roster replacement run under the app mutex.
+
+A post captures the physical checkout in its receipt and queued turn.
+A scoped run post releases the app mutex for that lookup while retaining
+the record reservation. Replays keep the accepted path. Before a provider
+interrupt, spawn decision, compaction or handoff, narrow admission takes
+the roster grant first. It keeps that grant while probing the owner's live
+path outside the app mutex, then verifies the raw path, ownership and
+binding on reentry. A conflicting cached observation requires a Device
+check. Handoff repeats the probe after pre-send persistence. A stale
+target ends the attempt. Changes to compaction inputs during a session
+poll require a fresh decision before the ordinary prompt.
+
+A failed session history save retires the child before pumps start.
+After saving a sent receipt, the delivery worker polls the process again.
+It checks the binding and live session before updating the working clock.
+An explicit stop invalidates outstanding polls for that agent across
+checkouts, even if there was no clock yet. Reset retires all retained
+registrations for each alias, including ended tabs at earlier checkouts.
+An unmatched live tab, spawn claim or delivery ticket keeps reset busy.
+
 Before exposing state, a narrowed dispatch reloads committed ownership under
 the app mutex and checks the guard's grant for every key and mode in every
 build. On a miss it unlocks state, releases the stale grant and retries up to
 three times. Unresolved ownership takes exclusive Device after both releases.
 Published facts and independent SQL reads bypass the gate. A source
-subscription missing from facts tries a shared project claim. Update
-admission scans live records and tries Device.
+subscription missing from facts tries a shared project claim. Cloning the
+startup update-admission handle takes shared Device. The update readiness
+probe scans live records and tries exclusive Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,
@@ -4456,6 +4491,23 @@ remain viewed across snapshots.
 
 ### Harnesses and the agents' slice
 
+A roster is the unit of persistence. Two agents on one roster share a record
+reservation. A status or activity writer takes the addressed agent and
+conversation, their records and every committed alias together. The scrollback
+remains in the live record while the writer saves a private candidate. The
+writer releases the app mutex for SQL, retains the same reservation and checks
+the roster identities and thread generations again on return. Only a successful
+save replaces the live roster. Its snapshot uses the latest committed peers,
+so another record can publish while that save is in flight.
+
+Agent and terminal creation share one set of spawn claims and a condition
+variable. Claim checks, registration and notification use the app mutex. The
+claim remains in the registry while the process starts outside admission.
+Waiting releases the reservation with the predicate protected, then waits
+atomically on the mutex. The wake guard is discarded before fresh admission
+and the final check against the original deadline. Shell capacity and ID
+allocation stay together with claim insertion.
+
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:
 
@@ -4725,6 +4777,19 @@ armed (`spa/src/core/harnessInventoryEvents.js`). Controls and evidence:
 
 ### Messages to agents
 
+A post owns its acceptance receipt and any secret binding through the same
+transaction as the roster save. A synchronous queue checkpoint marks the
+immediate and settling turns of one operation. Refusal discards that
+operation's tentative turns, preserving work from nested calls and retries
+that already received delivery tickets. A checkpoint ends before unlocking.
+A detached post keeps its delivery private until the save succeeds.
+
+Delivery discovers candidates, reserves the records, conversations and agents
+it needs, then checks coverage before removing a turn. It issues the ticket
+under that same guard. The ticket covers the handoff to the provider, which
+runs after the guard and reservation are released. Unresolved targets and
+shared maintenance work retain exclusive Device.
+
 A workspace created with a missing or whitespace-only name gets a placeholder
 label using the first eight characters of its id and retains a defaulted
 `waiting_for_name` flag in its manifest (schema remains 26). Named,
@@ -4809,6 +4874,11 @@ reads. Each harness's exact bytes for each scenario are pinned in
 `UPDATE_GOLDENS=1` only for a deliberate change, and review the diff.
 
 ### Conversation resets
+
+Reset still takes exclusive Device for claim and settlement. Its existing
+conversation fence spans the unlocked retirement interval. The pending turn
+and in-flight ticket checks include aliases. A stale completion cannot install
+authority for the replacement generation.
 
 An agent is a durable identity; its harness process and transcript are
 replaceable. `conversation.reset` keeps the agent ID, canonical conversation

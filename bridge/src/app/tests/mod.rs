@@ -115,7 +115,7 @@ mod untimed {
             .conversation_id;
         super::super::ensure_agent_tab(
             state,
-            root,
+            &AppState::canonical_root(root),
             AgentSpawnRequest {
                 owner,
                 agent_id,

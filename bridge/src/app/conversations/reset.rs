@@ -1,16 +1,20 @@
 use super::{reset_files::ResetFiles, AppState, ConversationAddress};
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
+use crate::app::scopes::{self, ScopeKey};
 use crate::app::{model_choice_from, require_str, DigestScope, TabKey};
 use crate::harness::{AgentSession, HarnessConversationCleanup};
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
 use crate::models::ModelChoice;
-use crate::thread::{SessionLineage, Thread};
+use crate::thread::{SessionInstance, SessionLineage, Thread};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+const DELIVERY_BUSY: &str =
+    "conversation.reset: session delivery is in progress; try again shortly";
 
 impl AppState {
     /// Replace history, keeping every durable identity and ownership link.
@@ -34,9 +38,8 @@ impl AppState {
         }
         let agents = self.reset_agents(&address, params, choice)?;
         let selected_limit = params.get("max_context_tokens").is_some();
-        self.refuse_reset_in_flight(&address, &agents)?;
-        let (homes, leaves) = self.reset_file_inputs(&address, &agents)?;
         let native = self.reset_native_inputs(&address, &agents)?;
+        let (homes, leaves) = self.reset_file_inputs(&address, &agents)?;
         let row = PendingRow::on_directory(
             format!("reset:{}", address.conversation_id),
             "Clearing conversation".into(),
@@ -53,7 +56,7 @@ impl AppState {
             let refusal = held.as_ref().err().cloned();
             let held = held.ok();
             let owns_reset_authority = held.is_some();
-            let completions = state.reset_delivery_completions(&agents);
+            let completions = state.reset_delivery_completions(&native);
             let native = if refusal.is_none() {
                 state.retire_reset_sessions(native)
             } else {
@@ -69,6 +72,9 @@ impl AppState {
                 refusal,
             };
             let settle = move |state: &mut AppState, outcome: Result<ResetArtifacts, String>| {
+                // Settlement has a new grant. Check every alias before
+                // removing the fence or committing any replacement.
+                state.assert_reset_scope(&address.conversation_id, &agents);
                 state
                     .resetting_conversations
                     .remove(&address.conversation_id);
@@ -326,23 +332,69 @@ impl AppState {
         agents: &[Agent],
     ) -> Result<(), String> {
         for agent in agents {
-            if self.projects.project_id_of(&agent.owner_id)
-                != self.projects.project_id_of(&address.entity_id)
-            {
-                return Err("conversation.reset: conversation does not belong to project".into());
-            }
-            let root = self.entity_agent_root(&agent.owner_id)?;
-            let key = TabKey::agent(&root, &agent.id);
-            if self.session_registry.claim_is_held(&key)
-                || (self.delivery_queue.agent_in_flight(&key)
-                    && !self.reset_session_is_established(&key, address, agent))
-            {
-                return Err(
-                    "conversation.reset: session delivery is in progress; try again shortly".into(),
-                );
-            }
+            self.reset_agent_sessions(address, agent)?;
         }
         Ok(())
+    }
+
+    /// A checkout link can move even under Device. Only the current checkout
+    /// may have a live process, but every retained EOF registration still
+    /// owns its own screen, artifacts and callback identity.
+    fn reset_agent_sessions(
+        &self,
+        address: &ConversationAddress,
+        agent: &Agent,
+    ) -> Result<(TabKey, Vec<ResetSession>), String> {
+        if self.projects.project_id_of(&agent.owner_id)
+            != self.projects.project_id_of(&address.entity_id)
+        {
+            return Err("conversation.reset: conversation does not belong to project".into());
+        }
+        let key = TabKey::agent(&self.entity_agent_root(&agent.owner_id)?, &agent.id);
+        if self.session_registry.agent_spawn_claim_is_held(&key) {
+            return Err(DELIVERY_BUSY.into());
+        }
+        let mut sessions = Vec::new();
+        let mut established = false;
+        for tab in self.session_registry.agent_snapshots_for(&agent.id) {
+            let instance = tab.instance.ok_or(DELIVERY_BUSY)?;
+            if (tab.live && tab.key != key)
+                || tab.role.agent() != Some((agent.owner_id.as_str(), agent.id.as_str()))
+                || instance.entity_id != agent.owner_id
+                || instance.agent_id != agent.id
+                || instance.conversation_id != address.conversation_id
+                || instance.checkout != tab.key.root.display().to_string()
+            {
+                return Err(DELIVERY_BUSY.into());
+            }
+            established |= tab.live;
+            sessions.push(ResetSession {
+                key: tab.key,
+                session: tab.session,
+                instance,
+                retirement: None,
+                captured_native_id: None,
+            });
+        }
+        if self
+            .delivery_queue
+            .execution_keys_for(&agent.id)
+            .any(|execution| execution != &key || !established)
+        {
+            return Err(DELIVERY_BUSY.into());
+        }
+        Ok((key, sessions))
+    }
+
+    fn assert_reset_scope(&self, conversation: &str, agents: &[Agent]) {
+        if cfg!(any(debug_assertions, test)) && (self.self_handle.is_some() || scopes::is_entered())
+        {
+            scopes::assert_exclusive(&ScopeKey::Conversation(conversation.into()));
+            for agent in agents {
+                scopes::assert_exclusive(&ScopeKey::Agent(agent.id.clone()));
+                self.assert_owner_record_scope(&agent.owner_id);
+            }
+        }
     }
 
     pub(in crate::app) fn reserve_reset_turns(
@@ -351,6 +403,7 @@ impl AppState {
         agents: &[Agent],
     ) -> Result<HeldConversationTurns, String> {
         self.guard_conversation_reservation(address)?;
+        self.assert_reset_scope(&address.conversation_id, agents);
         self.resetting_conversations
             .insert(address.conversation_id.clone());
         self.session_registry
@@ -367,34 +420,10 @@ impl AppState {
             .take_conversation(&address.conversation_id))
     }
 
-    fn reset_session_is_established(
-        &self,
-        key: &TabKey,
-        address: &ConversationAddress,
-        agent: &Agent,
-    ) -> bool {
-        self.session_registry
-            .agent_snapshot(key)
-            .is_some_and(|tab| {
-                tab.live
-                    && tab.role.agent() == Some((agent.owner_id.as_str(), agent.id.as_str()))
-                    && tab.instance.as_ref().is_some_and(|instance| {
-                        instance.entity_id == agent.owner_id
-                            && instance.agent_id == agent.id
-                            && instance.conversation_id == address.conversation_id
-                            && instance.checkout == key.root.display().to_string()
-                    })
-            })
-    }
-
-    fn reset_delivery_completions(&self, agents: &[Agent]) -> Vec<DeliveryCompletion> {
-        agents
+    fn reset_delivery_completions(&self, native: &[ResetNativeAgent]) -> Vec<DeliveryCompletion> {
+        native
             .iter()
-            .filter_map(|agent| {
-                let root = self.entity_agent_root(&agent.owner_id).ok()?;
-                self.delivery_queue
-                    .execution_completion(&TabKey::agent(&root, &agent.id))
-            })
+            .filter_map(|input| self.delivery_queue.execution_completion(&input.key))
             .collect()
     }
 
@@ -402,12 +431,10 @@ impl AppState {
         native
             .into_iter()
             .map(|mut input| {
-                let root = self
-                    .entity_agent_root(&input.agent.owner_id)
-                    .expect("validated agent root");
-                input.retirement =
-                    self.retire_tab(&TabKey::agent(&root, &input.agent.id), "conversation_reset");
-                self.retire_agent(&root, &input.agent.id);
+                for tab in &mut input.sessions {
+                    tab.retirement = self.retire_tab(&tab.key, "conversation_reset");
+                }
+                self.retire_agent(&input.key.root, &input.agent.id);
                 input
             })
             .collect()
@@ -468,45 +495,22 @@ impl AppState {
                 .by_id(&agent.id)
                 .expect("resolved alias")
                 .clone();
-            let root = self.entity_agent_root(&agent.owner_id)?;
-            let snapshot = self
-                .session_registry
-                .agent_snapshot(&TabKey::agent(&root, &agent.id));
+            let (key, mut sessions) = self.reset_agent_sessions(address, agent)?;
             let mut lineages: Vec<_> = thread
                 .sessions
                 .iter()
                 .filter(|lineage| lineage.agent_id == agent.id)
                 .cloned()
                 .collect();
-            let captured_native_id = snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.session.session_id());
-            let session_lineage_id = snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.instance.as_ref())
-                .map(|instance| instance.id.clone());
-            if let Some(snapshot) = &snapshot {
-                if let Some(named) = &captured_native_id {
-                    let lineage = snapshot.instance.as_ref().and_then(|instance| {
-                        lineages
-                            .iter_mut()
-                            .find(|lineage| lineage.id == instance.id)
-                    });
-                    let lineage = lineage.ok_or(
-                        "conversation.reset: live native history has no exact session lineage",
-                    )?;
-                    lineage.resume_session_id = Some(named.clone());
-                }
+            for tab in &mut sessions {
+                tab.refresh_native_id(&mut lineages)?;
             }
             lineages.retain(|lineage| !self.native_history_is_shared(address, lineage));
-            let session = snapshot.map(|snapshot| snapshot.session);
             native.push(ResetNativeAgent {
                 agent: old,
+                key,
                 lineages,
-                session,
-                retirement: None,
-                captured_native_id,
-                session_lineage_id,
+                sessions,
             });
         }
         Ok(native)
@@ -548,13 +552,12 @@ impl AppState {
         {
             return true;
         }
-        let live = self.entity_agent_root(owner).ok().and_then(|root| {
-            self.session_registry
-                .agent_snapshot(&TabKey::agent(&root, &agent.id))
-        });
-        // A live id without durable attribution is protected conservatively;
-        // it cannot establish exclusive ownership of a provider artifact.
-        if live.is_some_and(|live| live.session.session_id().as_deref() == Some(named)) {
+        // A peer may have an unpublished native ID at an earlier checkout.
+        if self
+            .session_registry
+            .agent_snapshots_for(&agent.id)
+            .any(|tab| tab.session.session_id().as_deref() == Some(named))
+        {
             return true;
         }
         self.agent_conversation(owner, Some(&agent.id))
@@ -567,6 +570,7 @@ impl AppState {
     }
 
     fn install_reset_agent(&mut self, agent: Agent) -> Result<(), String> {
+        self.assert_reset_scope(agent.conversation_id(), std::slice::from_ref(&agent));
         let root = self.entity_agent_root(&agent.owner_id)?;
         self.retire_agent(&root, &agent.id);
         self.compactions.forget(&agent.owner_id, &agent.id);
@@ -577,26 +581,7 @@ impl AppState {
         self.spent_task_completion_operations.remove(&agent.id);
         self.pending_task_completion_authority.remove(&agent.id);
         self.reminded_holdings.remove(&agent.id);
-        let owner = agent.owner_id.clone();
-        let id = agent.id.clone();
-        let roster = if let Some(run) = self.runs.get_mut(&owner) {
-            if run.agents.is_primary(&id) {
-                run.last_summary = None;
-                run.last_error = None;
-            }
-            &mut run.agents
-        } else {
-            let plan = self
-                .plans
-                .get_mut(&owner)
-                .expect("validated conversation owner");
-            if plan.agents.is_primary(&id) {
-                plan.last_summary = None;
-                plan.last_error = None;
-            }
-            &mut plan.agents
-        };
-        *roster.by_id_mut(&id).expect("validated agent") = agent;
+        self.replace_reset_agent_record(agent);
         Ok(())
     }
 }
@@ -634,27 +619,36 @@ fn reset_choice(params: &Value, old: &ModelChoice) -> Result<ModelChoice, String
 
 struct ResetNativeAgent {
     agent: Agent,
+    key: TabKey,
     lineages: Vec<SessionLineage>,
-    session: Option<Arc<dyn AgentSession>>,
-    retirement: Option<crate::reaper::Retirement>,
-    captured_native_id: Option<String>,
-    session_lineage_id: Option<String>,
+    sessions: Vec<ResetSession>,
 }
 
-impl ResetNativeAgent {
-    fn refresh_native_id(&mut self) -> Result<(), String> {
-        let named = self
-            .session
-            .as_ref()
-            .and_then(|session| session.session_id());
+struct ResetSession {
+    key: TabKey,
+    session: Arc<dyn AgentSession>,
+    instance: SessionInstance,
+    retirement: Option<crate::reaper::Retirement>,
+    captured_native_id: Option<String>,
+}
+
+impl ResetSession {
+    fn refresh_native_id(&mut self, lineages: &mut [SessionLineage]) -> Result<(), String> {
+        let named = self.session.session_id();
         if named.is_none() || named == self.captured_native_id {
             return Ok(());
         }
-        let lineage = self
-            .lineages
+        let lineage = lineages
             .iter_mut()
-            .find(|lineage| Some(&lineage.id) == self.session_lineage_id.as_ref())
-            .ok_or("conversation.reset: stopped native history has no exact session lineage")?;
+            .find(|lineage| {
+                lineage.id == self.instance.id
+                    && lineage.entity_id == self.instance.entity_id
+                    && lineage.agent_id == self.instance.agent_id
+                    && lineage.conversation_id == self.instance.conversation_id
+                    && lineage.checkout.as_deref() == Some(self.instance.checkout.as_str())
+            })
+            .ok_or("conversation.reset: native history has no exact session lineage")?;
+        self.captured_native_id = named.clone();
         lineage.resume_session_id = named;
         Ok(())
     }
@@ -673,8 +667,8 @@ struct ResetConversationWork {
 impl ResetConversationWork {
     fn wait_for_retirement(&mut self) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(10);
-        for input in &mut self.native {
-            if input.retirement.take().is_some_and(|retired| {
+        for tab in self.native.iter_mut().flat_map(|input| &mut input.sessions) {
+            if tab.retirement.take().is_some_and(|retired| {
                 !retired.wait(deadline.saturating_duration_since(Instant::now()))
             }) {
                 return Err(
@@ -684,9 +678,7 @@ impl ResetConversationWork {
         }
         for completion in &self.completions {
             if !completion.wait(deadline.saturating_duration_since(Instant::now())) {
-                return Err(
-                    "conversation.reset: session delivery is in progress; try again shortly".into(),
-                );
+                return Err(DELIVERY_BUSY.into());
             }
         }
         Ok(())
@@ -729,7 +721,9 @@ impl WorktreeMutation for ResetConversationWork {
         let mut cleanups = Vec::new();
         let mut lineages = Vec::new();
         for mut input in self.native {
-            input.refresh_native_id()?;
+            for tab in &mut input.sessions {
+                tab.refresh_native_id(&mut input.lineages)?;
+            }
             let mut cleanup = HarnessConversationCleanup::prepare(
                 &self.home,
                 &self.state_root,
@@ -738,13 +732,12 @@ impl WorktreeMutation for ResetConversationWork {
                 &input.lineages,
             )
             .map_err(|error| error.to_string())?;
-            if let Some(session) = input
-                .session
-                .filter(|session| !session.conversation_artifacts().is_empty())
-            {
-                cleanup
-                    .stage_session(&self.state_root, session.as_ref())
-                    .map_err(|error| error.to_string())?;
+            for tab in input.sessions {
+                if !tab.session.conversation_artifacts().is_empty() {
+                    cleanup
+                        .stage_session(&self.state_root, tab.session.as_ref())
+                        .map_err(|error| error.to_string())?;
+                }
             }
             lineages.extend(input.lineages);
             cleanups.push(cleanup);
@@ -822,5 +815,53 @@ mod reset_observer {
                 callback(view);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use crate::app::scopes::{
+        ScopeKey,
+        ScopeLevel::{Agent, Conversation, Record},
+    };
+    use crate::app::transactions::direct::tests::with_grant;
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Run")]
+    fn uncovered_reset_install() {
+        with_grant(
+            ScopeKey::Run("run".into()),
+            &[Agent, Conversation],
+            |state, agent| {
+                state.install_reset_agent(agent).unwrap();
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Agent")]
+    fn uncovered_reset_authority() {
+        with_grant(
+            ScopeKey::Run("run".into()),
+            &[Record, Conversation],
+            |state, agent| {
+                state.install_reset_agent(agent).unwrap();
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Conversation")]
+    fn uncovered_reset_fence() {
+        with_grant(
+            ScopeKey::Run("run".into()),
+            &[Record, Agent],
+            |state, agent| {
+                let address = state
+                    .resolve_conversation_address(&agent.owner_id, Some(&agent.id))
+                    .unwrap();
+                state.reserve_reset_turns(&address, &[agent]).unwrap();
+            },
+        );
     }
 }

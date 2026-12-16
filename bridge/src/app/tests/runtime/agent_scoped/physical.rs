@@ -1,0 +1,538 @@
+use super::*;
+use crate::app::runtime::agents::scoped::spawn::after_capture;
+use crate::app::runtime::delivery::preflight::preflight_delivery;
+use crate::app::scopes::Reservation;
+use crate::orchestrator::AgentTurn;
+use crate::thread::{MessageDeliveryStatus, ThreadItem};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) struct Alias {
+    dir: tempfile::TempDir,
+    pub(super) state: Arc<AppMutex>,
+    pub(super) turn: PendingAgentTurn,
+    pub(super) alias: PathBuf,
+    other: PathBuf,
+    log: SessionLog,
+}
+
+impl Alias {
+    pub(super) fn new(status: AgentStatus) -> Self {
+        let (dir, repo) = init_repo();
+        let mut app = qa_state_before_admission(&repo, dir.path());
+        let root = insert_run(&mut app, &repo, dir.path(), A, RunState::Building);
+        let alias = dir.path().join("link");
+        symlink(&root, &alias).unwrap();
+        let agent = crate::agent::derived_agent_id(A);
+        app.set_agent_model_choice(
+            A,
+            &agent,
+            ModelChoice {
+                provider: AgentProvider::CodexAppServer,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let run = app.runs.get_mut(A).unwrap();
+        run.worktree.path = alias.clone();
+        let mut turn = PendingAgentTurn::for_run(
+            A,
+            run,
+            AgentTurn {
+                cold: "cold".into(),
+                warm: "warm".into(),
+                phase: "test",
+            },
+        );
+        turn.wants_catch_up = false;
+        let log = SessionLog::default();
+        insert_agent_tab(
+            &mut app,
+            &root,
+            A,
+            &turn.agent_id,
+            DictatedSession::reporting(status)
+                .interruptible()
+                .recording_into(&log),
+        );
+        app.delivery_queue.clear_queued();
+        app.initialize_snapshot_projection();
+        app.initialize_read_context();
+        assert_eq!(app.snapshot_root(&alias), root);
+        Self {
+            dir,
+            state: Arc::new(AppMutex::new(app)),
+            turn,
+            alias,
+            other: AppState::canonical_root(&repo),
+            log,
+        }
+    }
+
+    pub(super) fn redirect(&self) {
+        fs::remove_file(&self.alias).unwrap();
+        symlink(&self.other, &self.alias).unwrap();
+    }
+}
+
+#[test]
+fn post_freezes_the_current_physical_destination_despite_a_stale_observation() {
+    let fixture = Alias::new(AgentStatus::Waiting);
+    fixture.redirect();
+    scoped_post(&fixture.state, "retarget-before-post").unwrap();
+    let app = fixture.state.lock().unwrap();
+    assert_eq!(
+        app.delivery_queue.queued_last().unwrap().root,
+        fixture.other
+    );
+    let receipt = app
+        .operation_receipt("retarget-before-post")
+        .unwrap()
+        .unwrap();
+    let pending = PendingAgentTurn::for_delivery_operation(&receipt).unwrap();
+    assert_eq!(pending.root, fixture.other);
+    drop(app);
+    assert!(matches!(
+        preflight_delivery(&fixture.state, &pending, &a_frame(&fixture.state)),
+        DeliveryPreflight::Proceed { .. }
+    ));
+}
+
+#[test]
+fn receipt_recovery_keeps_the_physical_destination_accepted_before_retarget() {
+    check_recovery(false);
+}
+
+#[test]
+fn receipt_recovery_does_not_follow_a_replacement_at_the_frozen_root() {
+    check_recovery(true);
+}
+
+fn check_recovery(replace: bool) {
+    let fixture = Alias::new(AgentStatus::Waiting);
+    scoped_post(&fixture.state, "retarget-on-restart").unwrap();
+    let receipt = fixture
+        .state
+        .lock()
+        .unwrap()
+        .operation_receipt("retarget-on-restart")
+        .unwrap()
+        .unwrap();
+    let launches =
+        super::reset::capture_spawns(&mut fixture.state.lock().unwrap(), fixture.other.clone());
+    if replace {
+        assert_eq!(receipt.delivery.as_ref().unwrap().root, fixture.turn.root);
+        fs::rename(&fixture.turn.root, fixture.dir.path().join("moved")).unwrap();
+        symlink(&fixture.other, &fixture.turn.root).unwrap();
+    } else {
+        fixture.redirect();
+    }
+    let state = &fixture.state;
+    {
+        let mut app = state.lock().unwrap();
+        app.delivery_queue.clear_queued();
+        app.restore_operations(vec![receipt]);
+        let retry = app
+            .delivery_queue
+            .queued()
+            .find(|turn| turn.operation_id.as_deref() == Some("retarget-on-restart"))
+            .expect("restore the queued post");
+        assert_eq!(retry.root, fixture.turn.root);
+    }
+    DeliveryRunner::drain(state, &a_frame(state));
+    assert!(fixture.log.turns().is_empty());
+    assert!(launches.lock().unwrap().is_empty());
+    let app = state.lock().unwrap();
+    assert_eq!(app.session_registry.test_counts().tabs, 1);
+    assert!(app.delivery_queue.is_idle());
+    let settled = app
+        .operation_receipt("retarget-on-restart")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settled.execution_error.as_deref(),
+        Some(AGENT_START_DECLINED_SESSION_OVER)
+    );
+}
+
+/// Change the link in the unlocked poll, after preflight has read the
+/// session or after the warm spawn has confirmed the original checkout.
+struct CheckoutSession {
+    inner: Arc<dyn AgentSession>,
+    redirect: Option<(PathBuf, PathBuf)>,
+    during_status: bool,
+    due: bool,
+    checked: AtomicBool,
+    next_admission: Mutex<Option<OffLockGate>>,
+}
+
+impl Alias {
+    fn observe(&self, retarget: bool, due: bool) -> Arc<CheckoutSession> {
+        let mut app = self.state.lock().unwrap();
+        let tab = app
+            .session_registry
+            .test_tab_mut(&self.turn.tab_key())
+            .unwrap();
+        let probe = Arc::new(CheckoutSession {
+            inner: Arc::clone(&tab.session),
+            redirect: retarget.then(|| (self.alias.clone(), self.other.clone())),
+            during_status: self.turn.interrupt,
+            due,
+            checked: AtomicBool::new(false),
+            next_admission: Mutex::new(None),
+        });
+        tab.session = probe.clone();
+        probe
+    }
+}
+
+impl CheckoutSession {
+    fn check(&self) {
+        if self.checked.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        assert!(!crate::app::scopes::is_entered());
+        if let Some((alias, other)) = &self.redirect {
+            fs::remove_file(alias).unwrap();
+            symlink(other, alias).unwrap();
+        }
+    }
+}
+
+impl AgentSession for CheckoutSession {
+    fn automatic_compaction_due(&self, _: Option<u64>) -> bool {
+        self.check();
+        if let Some(gate) = self.next_admission.lock().unwrap().take() {
+            after_capture::on_next(move || gate.arrive());
+        }
+        self.due
+    }
+    fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        self.inner.send_turn(turn)
+    }
+    fn interrupt(&self) -> Result<(), HarnessError> {
+        self.inner.interrupt()
+    }
+    fn status(&self) -> AgentStatus {
+        if self.during_status {
+            self.check();
+        }
+        self.inner.status()
+    }
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+    fn end(&self) {}
+    fn backdate_last_output(&self, _: Duration) {}
+}
+
+/// The writer keeps just the roster reservation, as during SQL. Wait for
+/// the provider admission to queue behind it before changing the raw link.
+fn behind_writer<T: Send>(
+    fixture: &Alias,
+    retarget: bool,
+    work: impl FnOnce(OffLockGate) -> T + Send,
+) -> T {
+    std::thread::scope(|threads| {
+        let (gate, pause) = OffLockGate::new();
+        let delivery = threads.spawn(move || work(gate));
+        pause.wait_for_arrival();
+        let state = &fixture.state;
+        let timer = FrameClock::new().frame("agent.activity");
+        let app = state.lock_agent(&timer, A, &fixture.turn.agent_id);
+        assert_eq!(app.snapshot_root(&fixture.alias), fixture.turn.root);
+        let grant = Reservation::from(app);
+        pause.release();
+        state.scopes().wait_for_queue_len(1);
+        if retarget {
+            fixture.redirect();
+        }
+        drop(grant);
+        delivery.join().unwrap()
+    })
+}
+
+#[test]
+fn changed_checkout_during_grant_wait_prevents_model_switch_interrupt() {
+    for retarget in [false, true] {
+        let mut fixture = Alias::new(AgentStatus::Working);
+        fixture.turn.interrupt = true;
+        fixture.turn.model_choice.model = Some("different".into());
+        let state = &fixture.state;
+        let decision = behind_writer(&fixture, retarget, |gate| {
+            after_capture::on_next(move || gate.arrive());
+            preflight_delivery(state, &fixture.turn, &a_frame(state))
+        });
+        assert_eq!(fixture.log.interrupted(), !retarget);
+        if retarget {
+            assert!(matches!(decision, DeliveryPreflight::Declined));
+        } else {
+            assert!(matches!(
+                decision,
+                DeliveryPreflight::Proceed { force_fresh: true }
+            ));
+        }
+    }
+}
+
+#[test]
+fn changed_checkout_during_grant_wait_prevents_named_native_handoff() {
+    check_native_wait(false);
+}
+
+#[test]
+fn changed_checkout_during_grant_wait_prevents_due_compaction() {
+    check_native_wait(true);
+}
+
+fn check_native_wait(due: bool) {
+    for retarget in [false, true] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let state = &fixture.state;
+        state
+            .lock()
+            .unwrap()
+            .set_agent_name(A, &fixture.turn.agent_id, "Named")
+            .unwrap();
+        let id = "native-behind-writer";
+        scoped_post(state, id).unwrap();
+        let receipt = state
+            .lock()
+            .unwrap()
+            .operation_receipt(id)
+            .unwrap()
+            .unwrap();
+        let turn = PendingAgentTurn::for_delivery_operation(&receipt).unwrap();
+        let session = fixture.observe(false, due);
+        let outcome = behind_writer(&fixture, retarget, |gate| {
+            // Arm only after warm spawn, at the last admission before
+            // either the automatic command or the ordinary prompt.
+            *session.next_admission.lock().unwrap() = Some(gate);
+            crate::app::deliver(state, &turn, &a_frame(state)).unwrap()
+        });
+        let sent = fixture.log.turns();
+        assert!(!fixture.log.interrupted());
+        if retarget {
+            assert!(sent.is_empty(), "sent to stale checkout: {sent:?}");
+            assert!(matches!(outcome, DeliveryOutcome::Delivered(None)));
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].contains(if due { "/compact" } else { "parked reply" }));
+            assert!(!sent[0].contains("set_name"));
+        }
+    }
+}
+
+#[test]
+fn changed_checkout_prevents_model_switch_interrupt() {
+    for retarget in [false, true] {
+        let mut fixture = Alias::new(AgentStatus::Working);
+        fixture.turn.interrupt = true;
+        fixture.turn.model_choice.model = Some("different".into());
+        let session = fixture.observe(retarget, false);
+        let decision = preflight_delivery(&fixture.state, &fixture.turn, &a_frame(&fixture.state));
+        assert!(session.checked.load(Ordering::SeqCst));
+        assert_eq!(fixture.log.interrupted(), !retarget, "retarget={retarget}");
+        if retarget {
+            assert!(matches!(decision, DeliveryPreflight::Declined));
+        } else {
+            assert!(matches!(
+                decision,
+                DeliveryPreflight::Proceed { force_fresh: true }
+            ));
+        }
+    }
+}
+
+#[test]
+fn changed_checkout_after_spawn_prevents_prompt_handoff() {
+    check_handoff(false);
+}
+
+#[test]
+fn changed_checkout_after_spawn_prevents_automatic_compaction() {
+    check_handoff(true);
+}
+
+fn check_handoff(due: bool) {
+    for retarget in [false, true] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let session = fixture.observe(retarget, due);
+        let state = &fixture.state;
+        let result = crate::app::deliver(state, &fixture.turn, &a_frame(state));
+        assert!(session.checked.load(Ordering::SeqCst));
+        let sent = fixture.log.turns();
+        if retarget {
+            assert!(sent.is_empty(), "sent to stale checkout: {sent:?}");
+            assert!(matches!(result, Ok(DeliveryOutcome::Delivered(None))));
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].contains(if due { "/compact" } else { "warm" }));
+            assert!(result.is_ok());
+        }
+    }
+}
+
+#[test]
+fn changed_checkout_during_name_save_prevents_warm_handoff() {
+    check_handoff_during_save(false);
+}
+
+#[test]
+fn changed_checkout_during_submitted_save_prevents_warm_handoff() {
+    check_handoff_during_save(true);
+}
+
+fn legacy_status(items: &[ThreadItem]) -> MessageDeliveryStatus {
+    items
+        .iter()
+        .find_map(|item| match item {
+            ThreadItem::Message(message) if message.body == "legacy input" => {
+                message.delivery_status
+            }
+            _ => None,
+        })
+        .expect("legacy input has a delivery status")
+}
+
+fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<AtomicBool> {
+    let alias = fixture.alias.clone();
+    let other = fixture.other.clone();
+    let checked = Arc::new(AtomicBool::new(false));
+    let check = Arc::clone(&checked);
+    let peer = Arc::clone(&fixture.state);
+    let probe = move || {
+        std::thread::spawn(move || {
+            let app = peer.try_project_read("proj-1").expect("save must unlock");
+            let agent = app.runs[A].agents.primary().unwrap();
+            assert_eq!(agent.name_asked, legacy);
+            if legacy {
+                assert_eq!(
+                    legacy_status(&agent.thread.items),
+                    MessageDeliveryStatus::Submitted
+                );
+            }
+            drop(app);
+            if retarget {
+                fs::remove_file(&alias).unwrap();
+                symlink(other, alias).unwrap();
+            }
+            check.store(true, Ordering::SeqCst);
+        })
+        .join()
+        .unwrap();
+    };
+    if legacy {
+        // The naming save runs first. Pause the roster save after the
+        // frozen messages have been marked Submitted in the store.
+        save_probe::on_next_save(move || save_probe::on_next_save(probe));
+    } else {
+        save_probe::on_next_save(probe);
+    }
+    checked
+}
+
+fn check_handoff_during_save(legacy: bool) {
+    for retarget in [false, true] {
+        let mut fixture = Alias::new(AgentStatus::Working);
+        fixture.turn.interrupt = true;
+        fixture.turn.wants_catch_up = legacy;
+        let state = &fixture.state;
+        let agent = &fixture.turn.agent_id;
+        if legacy {
+            state
+                .lock()
+                .unwrap()
+                .edit_agent_conversation(A, agent, |thread, _| {
+                    thread.post_user("legacy input", None, crate::store::now_rfc3339());
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let checked = probe_handoff_save(&fixture, legacy, retarget);
+        let result = crate::app::deliver(state, &fixture.turn, &a_frame(state)).unwrap();
+        assert!(checked.load(Ordering::SeqCst));
+        assert_eq!(fixture.log.interrupted(), !retarget);
+        let sent = fixture.log.turns();
+        if retarget {
+            assert!(sent.is_empty(), "sent to stale checkout: {sent:?}");
+            assert!(matches!(result, DeliveryOutcome::Delivered(None)));
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].contains(if legacy { "legacy input" } else { "warm" }));
+            assert!(matches!(result, DeliveryOutcome::Delivered(Some(_))));
+        }
+        assert_saved_handoff(&fixture, legacy, retarget);
+    }
+}
+
+fn assert_saved_handoff(fixture: &Alias, legacy: bool, retarget: bool) {
+    let agent = &fixture.turn.agent_id;
+    let app = fixture.state.lock().unwrap();
+    assert_eq!(
+        app.runs[A].agents.by_id(agent).unwrap().name_asked,
+        !retarget
+    );
+    if legacy {
+        let stored = app.require_store().unwrap().thread_items(agent).unwrap();
+        let thread = app.agent_conversation(A, Some(agent)).unwrap();
+        let expected = if retarget {
+            MessageDeliveryStatus::Queued
+        } else {
+            MessageDeliveryStatus::Sent
+        };
+        assert_eq!(legacy_status(&stored), expected);
+        assert_eq!(legacy_status(&thread.items), expected);
+    }
+}
+
+#[tokio::test]
+async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
+    check_cold_spawn(false);
+    check_cold_spawn(true);
+}
+
+fn check_cold_spawn(replace: bool) {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let agent = crate::agent::derived_agent_id(A);
+    let address = state
+        .lock()
+        .unwrap()
+        .resolve_conversation_address(A, Some(&agent))
+        .unwrap();
+    let launches = super::reset::capture_spawns(&mut state.lock().unwrap(), repo.clone());
+    if replace {
+        fs::rename(&root, dir.path().join("moved")).unwrap();
+        symlink(&repo, &root).unwrap();
+    }
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+    let mut app = state.lock().unwrap();
+    let tabs = app.session_registry.test_counts().tabs;
+    app.retire_tab(&TabKey::agent(&frozen, &agent), "test shutdown");
+    let expected = usize::from(!replace);
+    assert_eq!(
+        launches.lock().unwrap().len(),
+        expected,
+        "replace={replace}"
+    );
+    assert_eq!(tabs, expected);
+    assert_eq!(result.unwrap().is_some(), !replace);
+}

@@ -3,6 +3,7 @@
 use super::scope_resolution::{self, CapturedScope, ResolvedScope, ScopeUse, Selector};
 use super::{require_shell_kind, shell_harness_spec, terminal_size};
 use super::{MAX_USER_TERMINALS, MOVED_TERMINAL_SOURCE, SHELL_TAB_KIND};
+use crate::app::scopes::{ScopeKey, ScopeMode, ScopeSet};
 use crate::app::{spawn_tab_pumps, AppMutex, AppState, SpawnClaimToken, Tab, TabKey};
 use crate::execution::AfterReply;
 use crate::harness::SessionOutput;
@@ -22,7 +23,7 @@ pub(super) fn create(
     let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
     let selector = Selector::parse(params)?;
     let captured = capture_scope(state, sender, &selector, timer)?;
-    let resolved = captured.probe(ScopeUse::Create)?;
+    let resolved = captured.scope.probe(ScopeUse::Create)?;
     let mut reserved = reserve(state, &selector, &captured, &resolved, sender, timer)?;
     if sender.is_some_and(|sender| !sender.execution_is_live()) {
         return Err("request authorization has ended".into());
@@ -46,7 +47,7 @@ pub(super) fn create(
     if let Some(gate) = &reserved.spawn_gate {
         gate.arrive();
     }
-    let checked = captured.probe(ScopeUse::Create)?;
+    let checked = captured.scope.probe(ScopeUse::Create)?;
     if checked.terminal.root != resolved.terminal.root
         || checked.terminal.source != resolved.terminal.source
         || checked.project_id != resolved.project_id
@@ -57,7 +58,7 @@ pub(super) fn create(
         scope_resolution::commit(state, timer, &resolved, |app| {
             #[cfg(test)]
             let _phase = crate::timing::phase_samples::phase("term.create.commit");
-            validate_identity(app, &selector, &captured, &resolved)?;
+            validate_identity(app, &selector, &captured.scope, &resolved)?;
             if sender.is_some_and(|sender| !sender.execution_is_live()) {
                 return Err("request authorization has ended".to_string());
             }
@@ -102,7 +103,7 @@ fn capture_scope(
     sender: Option<&crate::execution::CallContext>,
     selector: &Selector,
     timer: &FrameTimer,
-) -> Result<CapturedScope, String> {
+) -> Result<ScopeCapture, String> {
     let captured = {
         let app = timer.lock(state);
         if sender.is_some_and(|sender| !sender.execution_is_live()) {
@@ -118,19 +119,21 @@ fn capture_scope(
         let gate = app.terminal_create_scope_probe_gate.take();
         ScopeCapture {
             scope,
+            claim: app.shell_claim_scope(selector),
             #[cfg(test)]
             gate,
         }
     };
     #[cfg(test)]
-    if let Some(gate) = captured.gate {
+    if let Some(gate) = &captured.gate {
         gate.arrive();
     }
-    Ok(captured.scope)
+    Ok(captured)
 }
 
 struct ScopeCapture {
     scope: CapturedScope,
+    claim: Option<ScopeSet>,
     #[cfg(test)]
     gate: Option<crate::app::OffLockGate>,
 }
@@ -146,18 +149,33 @@ struct ReservedShell<'timer> {
 fn reserve<'timer>(
     state: &Arc<AppMutex>,
     selector: &Selector,
-    captured: &CapturedScope,
+    captured: &ScopeCapture,
     resolved: &ResolvedScope,
     sender: Option<&crate::execution::CallContext>,
     timer: &'timer FrameTimer,
 ) -> Result<ReservedShell<'timer>, String> {
-    let mut app = timer.lock(state);
+    let mut app = state.lock_shell_claim(
+        timer,
+        selector,
+        captured.claim.as_ref(),
+        &resolved.raw_root,
+        &resolved.terminal.root,
+    )?;
     if sender.is_some_and(|sender| !sender.execution_is_live()) {
         return Err("request authorization has ended".into());
     }
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("term.create.reserve");
-    validate_identity(&app, selector, captured, resolved)?;
+    validate_identity(&app, selector, &captured.scope, resolved)?;
+    debug_assert!(app.reservation().covers(
+        &ScopeKey::Project(resolved.project_id.clone()),
+        ScopeMode::Shared
+    ));
+    debug_assert!(resolved.workspace_id.as_ref().is_none_or(|id| app
+        .reservation()
+        .covers(&ScopeKey::Workspace(id.clone()), ScopeMode::Shared)));
+    // Allocate the id and slot in the same registry critical section, even
+    // when simultaneous shell claims hold disjoint workspace reservations.
     if app.shell_tab_count() + app.session_registry.pending_shell_count() >= MAX_USER_TERMINALS {
         return Err(format!(
             "terminal limit reached ({MAX_USER_TERMINALS} open terminals) — close one first"
@@ -267,6 +285,87 @@ impl Drop for UnpublishedShell {
             // Keep the checkout reservation until this unregistered child is
             // gone, so a source move cannot race its retirement.
             tab.session.end();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::scopes::{OwnerChain, ScopeLevel};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn registered_shell_claim_blocks_only_matching_workspace_aliases() {
+        let home = tempfile::tempdir().unwrap();
+        let mut app = AppState::new(
+            home.path(),
+            home.path().join("trees"),
+            "main",
+            true,
+            "unused",
+        );
+        let checkout = home.path().join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        let link = home.path().join("alias");
+        std::os::unix::fs::symlink(&checkout, &link).unwrap();
+        app.workspaces.adopt_root(
+            "proj-1",
+            "workspace".into(),
+            "workspace".into(),
+            checkout,
+            "root".into(),
+            false,
+        );
+        app.warm_snapshot_observations_for_test();
+        let timer = app.frame_clock.frame("term.create");
+        let state = Arc::new(AppMutex::new(app));
+        let selector = Selector::Workspace("workspace".into());
+        let captured = capture_scope(&state, None, &selector, &timer).unwrap();
+        let resolved = captured.scope.probe(ScopeUse::Create).unwrap();
+        // A new alias observed during the probe must join the claim even
+        // though it was absent when the request captured its workspace.
+        let canonical = AppState::canonical_root(&link);
+        {
+            let mut app = state.lock().unwrap();
+            app.record_snapshot_root_observation(&link, &canonical);
+            app.workspaces.adopt_root(
+                "proj-1",
+                "alias".into(),
+                "alias".into(),
+                link,
+                "root".into(),
+                false,
+            );
+        }
+        for (id, waits) in [("alias", true), ("other", false)] {
+            let writer = OwnerChain {
+                workspaces: vec![id.into()],
+                ..OwnerChain::project("proj-1")
+            };
+            let set = ScopeSet::builder()
+                .exclusive(&writer, ScopeLevel::Workspace)
+                .build();
+            let held = state.scopes().reserve("workspace", set, None).unwrap();
+            let (signal, events) = mpsc::channel();
+            let mut slot = std::thread::scope(|threads| {
+                let worker = threads.spawn(|| {
+                    crate::timing::install_test_lock_witness(signal.clone());
+                    let slot =
+                        reserve(&state, &selector, &captured, &resolved, None, &timer).unwrap();
+                    signal.send(()).unwrap();
+                    slot
+                });
+                events.recv_timeout(Duration::from_secs(5)).unwrap();
+                drop(held);
+                worker.join().unwrap()
+            });
+            let mut app = state.lock().unwrap();
+            assert_eq!(app.session_registry.pending_shell_count(), 1);
+            slot.hold.settle(&mut app);
+            assert_eq!(app.session_registry.pending_shell_count(), 0);
+            assert_eq!(events.try_recv().is_ok(), waits, "{id}");
         }
     }
 }

@@ -139,8 +139,8 @@ impl AppState {
     }
 
     /// Every requested compaction a drain can send itself, taken out of the
-    /// ledger: ready, for an agent between turns, with nothing queued for it.
-    /// A queued turn sends the request ahead of itself instead.
+    /// ledger: ready, for an agent between turns, with no queued or ticketed
+    /// delivery. A pending turn sends the request ahead of itself instead.
     pub(in crate::app) fn take_ready_compactions(&mut self) -> Vec<CompactionSend> {
         self.compactions
             .ready_agents()
@@ -168,7 +168,17 @@ impl AppState {
             self.compactions.withdraw(owner, agent_id);
             return None;
         };
-        if queued || working {
+        // A turn polling its session is no longer queued. Its ticket keeps
+        // this request visible until the turn rechecks the ledger. A turn
+        // that completes without taking it triggers a drain on settlement.
+        if queued
+            || working
+            || self
+                .delivery_queue
+                .execution_keys_for(agent_id)
+                .next()
+                .is_some()
+        {
             return None;
         }
         let instructions = self.compactions.withdraw(owner, agent_id)?;

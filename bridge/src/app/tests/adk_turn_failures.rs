@@ -205,15 +205,18 @@ async fn cold_managed_fallback_compacts_saved_context_before_the_first_wake() {
         };
         assert!(fixture.worker.compaction_policy().is_none());
         let due = above >= 0;
-        assert_eq!(
-            crate::app::runtime::delivery::compaction::compact_before_turn(
-                &fixture.state,
-                &turn,
-                Spawned::Fresh,
-                "first wake",
-                &a_frame(&fixture.state),
+        let outcome = crate::app::runtime::delivery::compaction::compact_before_turn(
+            &fixture.state,
+            &turn,
+            Spawned::Fresh,
+            Some("first wake"),
+            &a_frame(&fixture.state),
+        );
+        assert!(
+            matches!(
+                (due, outcome),
+                (true, Some(DeliveryOutcome::Deferred)) | (false, None)
             ),
-            due,
             "only a due cold resumed managed fallback compacts before input"
         );
         if due {

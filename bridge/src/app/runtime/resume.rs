@@ -190,7 +190,10 @@ impl AppState {
 
     /// Where an entity's agents run, exactly as it was stored: no
     /// canonicalising, which would read the filesystem.
-    fn stored_checkout(&self, entity_id: &str) -> Option<std::path::PathBuf> {
+    pub(in crate::app::runtime) fn stored_checkout(
+        &self,
+        entity_id: &str,
+    ) -> Option<std::path::PathBuf> {
         if let Some(plan) = self.plans.get(entity_id) {
             return plan
                 .workspace

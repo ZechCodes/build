@@ -639,6 +639,17 @@ impl FrameTimer {
         self.priority
     }
 
+    /// The status probe spans several holds. Detached SQL time is neither
+    /// contention nor time spent inside the app mutex.
+    #[cfg(test)]
+    pub(crate) fn status_guard_totals(&self) -> (Duration, Duration) {
+        let spent = self.spent();
+        (
+            spent.lock_wait + spent.scope_wait.unwrap_or_default(),
+            spent.held,
+        )
+    }
+
     fn spent(&self) -> Spent {
         Spent {
             queued: self.queued,

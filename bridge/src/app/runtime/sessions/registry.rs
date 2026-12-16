@@ -37,17 +37,13 @@ pub(in crate::app) fn constant_time_token_eq(actual: &str, expected: &str) -> bo
 /// All daemon-local terminal and agent-session registrations.
 ///
 /// The enclosing AppState mutex remains the only lock protecting this value.
-/// In particular, `spawn_finished` is paired with that original mutex guard;
-/// SessionRegistry must never acquire an independent mutex.
 pub(in crate::app) struct SessionRegistry {
     tabs: Tabs,
     shell_generation: u64,
-    spawn_claims: HashSet<TabKey>,
-    shell_checkout_holds: HashMap<TabKey, ShellCheckoutHold>,
+    spawns: SpawnClaims,
     /// Accepted project attribution survives owner unbinding and tab removal.
     tab_projects: HashMap<TabKey, String>,
     retiring: Vec<ProjectRetirement>,
-    spawn_finished: Arc<Condvar>,
     waiting_screens: HashMap<TabKey, ScreenHandle>,
     mcp_tokens: HashMap<String, String>,
     mcp_read_authority: super::McpReadAuthority,
@@ -103,6 +99,42 @@ struct ProjectRetirement {
     project: String,
     blocker: String,
     receipt: Retirement,
+}
+
+/// Agent and shell claims share one predicate. The app mutex protects all
+/// changes and is the mutex passed to this condition variable, even when
+/// disjoint scope reservations allow two claimants to run concurrently.
+#[derive(Default)]
+struct SpawnClaims {
+    keys: HashSet<TabKey>,
+    shells: HashMap<TabKey, ShellCheckoutHold>,
+    finished: Arc<Condvar>,
+}
+
+impl SpawnClaims {
+    fn take(&mut self, key: TabKey) -> SpawnClaimToken {
+        Self::assert_owner(&key);
+        self.keys.insert(key.clone());
+        SpawnClaimToken { key }
+    }
+
+    fn held(&self, key: &TabKey) -> bool {
+        self.keys.contains(key)
+    }
+
+    fn settle(&mut self, key: &TabKey) -> Option<ShellCheckoutHold> {
+        Self::assert_owner(key);
+        let shell = self.shells.remove(key);
+        self.keys.remove(key);
+        self.finished.notify_all();
+        shell
+    }
+
+    fn assert_owner(key: &TabKey) {
+        if let Some(agent) = key.tab_id.strip_prefix("agent:") {
+            crate::app::runtime::agents::scoped::spawn::assert_agent(agent);
+        }
+    }
 }
 
 struct ShellCheckoutHold {
@@ -242,6 +274,20 @@ pub(in crate::app) struct AgentSessionSnapshot {
     pub live: bool,
 }
 
+impl AgentSessionSnapshot {
+    /// A removed session's last strong reference can run child shutdown.
+    /// Retain only its weak registration identity across readmission.
+    pub(in crate::app) fn spawn_probe(self) -> (ProjectionRegistration, Arc<dyn AgentSession>) {
+        let identity = ProjectionRegistration::Tab {
+            key: self.key,
+            role: self.role,
+            instance: self.instance,
+            session: Arc::downgrade(&self.session),
+        };
+        (identity, self.session)
+    }
+}
+
 pub(in crate::app) struct AgentDigestFacts {
     pub compaction: Option<crate::harness::compaction::AppliedCompactionPolicy>,
     /// Known Build fallback before the child confirms startup. Kept separate
@@ -284,11 +330,9 @@ impl SessionRegistry {
         Self {
             tabs: Tabs::new(),
             shell_generation: 0,
-            spawn_claims: HashSet::new(),
-            shell_checkout_holds: HashMap::new(),
+            spawns: SpawnClaims::default(),
             tab_projects: HashMap::new(),
             retiring: Vec::new(),
-            spawn_finished: Arc::new(Condvar::new()),
             waiting_screens: HashMap::new(),
             mcp_tokens: HashMap::new(),
             mcp_read_authority: super::McpReadAuthority::new(),
@@ -456,7 +500,7 @@ impl SessionRegistry {
         workspace_id: Option<String>,
         raw_root: std::path::PathBuf,
     ) -> SpawnClaimToken {
-        self.shell_checkout_holds.insert(
+        self.spawns.shells.insert(
             key.clone(),
             ShellCheckoutHold {
                 project_id,
@@ -468,7 +512,8 @@ impl SessionRegistry {
     }
 
     pub(in crate::app) fn pending_shell_for_project(&self, project_id: &str) -> bool {
-        self.shell_checkout_holds
+        self.spawns
+            .shells
             .values()
             .any(|hold| hold.project_id == project_id)
     }
@@ -505,33 +550,39 @@ impl SessionRegistry {
     }
 
     pub(in crate::app) fn pending_shell_for_workspace(&self, workspace_id: &str) -> bool {
-        self.shell_checkout_holds
+        self.spawns
+            .shells
             .values()
             .any(|hold| hold.workspace_id.as_deref() == Some(workspace_id))
     }
 
     pub(in crate::app) fn pending_shell_within(&self, root: &Path) -> bool {
-        self.spawn_claims
+        self.spawns
+            .keys
             .iter()
             .any(|key| !key.is_agent() && key.root.starts_with(root))
             || self
-                .shell_checkout_holds
+                .spawns
+                .shells
                 .values()
                 .any(|hold| hold.raw_root.starts_with(root))
     }
 
     pub(in crate::app) fn pending_shell_at(&self, root: &Path) -> bool {
-        self.spawn_claims
+        self.spawns
+            .keys
             .iter()
             .any(|key| !key.is_agent() && key.root == root)
             || self
-                .shell_checkout_holds
+                .spawns
+                .shells
                 .values()
                 .any(|hold| hold.raw_root == root)
     }
 
     pub(in crate::app) fn pending_shell_count(&self) -> usize {
-        self.spawn_claims
+        self.spawns
+            .keys
             .iter()
             .filter(|key| !key.is_agent())
             .count()
@@ -543,7 +594,8 @@ impl SessionRegistry {
             .filter(|(key, tab)| key.root.starts_with(root) && tab.role == TabRole::Shell)
             .map(|(key, _)| key)
             .chain(
-                self.spawn_claims
+                self.spawns
+                    .keys
                     .iter()
                     .filter(|key| !key.is_agent() && key.root.starts_with(root)),
             )
@@ -623,8 +675,27 @@ impl SessionRegistry {
         pumps
     }
 
+    /// Only a cold open can retire the previous session or clean up a
+    /// different owner's stale tabs. Either can require more than one save.
+    pub(in crate::app) fn spawn_may_retire_tabs(&self, key: &TabKey, owner: &str) -> bool {
+        self.tabs.contains_key(key)
+            || self.tabs.iter().any(|(other, tab)| {
+                other.root == key.root && tab.role.agent().is_some_and(|(id, _)| id != owner)
+            })
+    }
+
+    /// The unbound waiting screen belongs to the checkout until its first
+    /// agent opens. Its transfer remains a device-wide operation.
+    pub(in crate::app) fn has_other_waiting_screen(&self, key: &TabKey) -> bool {
+        self.waiting_screens
+            .keys()
+            .any(|other| other != key && other.root == key.root)
+    }
+
     /// Current live reuse semantics include owner and agent identity because
-    /// TabKey does not contain owner identity.
+    /// TabKey does not contain owner identity. Live means the stream is
+    /// open. The caller polls the process outside the guard and checks this
+    /// exact registration again before returning a warm tab.
     pub(in crate::app) fn spawn_availability(
         &self,
         key: &TabKey,
@@ -637,11 +708,11 @@ impl SessionRegistry {
                 .role
                 .agent()
                 .is_some_and(|(owner, agent)| owner == expected_owner && agent == expected_agent);
-            if same_target && tab.session_is_live() && !force_fresh {
+            if same_target && tab.live && !force_fresh {
                 return SpawnAvailability::Live(tab.wire_id());
             }
         }
-        if self.spawn_claims.contains(key) {
+        if self.spawns.held(key) {
             SpawnAvailability::Claimed
         } else {
             SpawnAvailability::Available
@@ -651,27 +722,32 @@ impl SessionRegistry {
     /// Infallible under the same uninterrupted AppState guard that observed
     /// `Available`. This preserves the existing branch structure.
     pub(in crate::app) fn take_spawn_claim(&mut self, key: TabKey) -> SpawnClaimToken {
-        self.spawn_claims.insert(key.clone());
-        SpawnClaimToken { key }
+        self.spawns.take(key)
     }
 
     pub(in crate::app) fn spawn_finished(&self) -> Arc<Condvar> {
-        Arc::clone(&self.spawn_finished)
+        Arc::clone(&self.spawns.finished)
     }
 
     pub(in crate::app) fn claim_is_held(&self, key: &TabKey) -> bool {
-        self.spawn_claims.contains(key)
+        self.spawns.held(key)
+    }
+
+    /// An unadopted spawn can still publish at a previous checkout.
+    pub(in crate::app) fn agent_spawn_claim_is_held(&self, key: &TabKey) -> bool {
+        self.spawns
+            .keys
+            .iter()
+            .any(|other| other.tab_id == key.tab_id)
     }
 
     /// The adapter must call this before an under-lock RAII wrapper is dropped.
     pub(in crate::app) fn settle_spawn_claim(&mut self, claim: SpawnClaimToken) {
-        if let Some(hold) = self.shell_checkout_holds.remove(&claim.key) {
+        if let Some(hold) = self.spawns.settle(&claim.key) {
             if self.tab_is_shell(&claim.key) {
                 self.tab_projects.insert(claim.key.clone(), hold.project_id);
             }
         }
-        self.spawn_claims.remove(&claim.key);
-        self.spawn_finished.notify_all();
     }
 
     pub(in crate::app) fn install_mcp_token(
@@ -1020,6 +1096,19 @@ impl SessionRegistry {
         })
     }
 
+    /// EOF retains the registration for the last screen and for the pump's
+    /// final self-report. A checkout change can leave several for one agent.
+    pub(in crate::app) fn agent_snapshots_for(
+        &self,
+        agent_id: &str,
+    ) -> impl Iterator<Item = AgentSessionSnapshot> + '_ {
+        let tab_id = super::agent_tab_id(agent_id);
+        self.tabs
+            .keys()
+            .filter(move |key| key.tab_id == tab_id)
+            .filter_map(move |key| self.agent_snapshot(key))
+    }
+
     pub(in crate::app) fn log_if_agent_current(
         &self,
         key: &TabKey,
@@ -1146,19 +1235,21 @@ impl SessionRegistry {
             .collect()
     }
 
-    /// Delivery writeback after the off-lock send. The same three-part fence
-    /// used by agent callbacks guards the mutation.
+    /// The caller polls this exact session after the send without holding
+    /// state. EOF, replacement or a changed binding invalidates that poll.
     pub(in crate::app) fn mark_delivered_if_current(
         &mut self,
         key: &TabKey,
         session: &Arc<dyn AgentSession>,
         instance: &SessionInstance,
+        status: AgentStatus,
         at: Instant,
     ) -> bool {
         let Some(tab) = self.tabs.get_mut(key) else {
             return false;
         };
-        if !tab.session_is_live()
+        if !tab.live
+            || matches!(status, AgentStatus::Ended { .. })
             || !Arc::ptr_eq(&tab.session, session)
             || tab.session_instance.as_ref() != Some(instance)
             || tab.role.agent() != Some((instance.entity_id.as_str(), instance.agent_id.as_str()))
@@ -1476,7 +1567,7 @@ impl SessionRegistry {
     pub(in crate::app) fn test_counts(&self) -> SessionRegistryCounts {
         SessionRegistryCounts {
             tabs: self.tabs.len(),
-            claims: self.spawn_claims.len(),
+            claims: self.spawns.keys.len(),
             waiting_screens: self.waiting_screens.len(),
             tokens: self.mcp_tokens.len(),
         }

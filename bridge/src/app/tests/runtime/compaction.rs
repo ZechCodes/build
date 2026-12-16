@@ -259,6 +259,22 @@ impl CompactingAgent {
         reports_turn_ends: bool,
         extension_failed: Option<Arc<AtomicBool>>,
     ) -> CompactingAgent {
+        Self::with_policy(
+            AgentProvider::CodexAppServer,
+            threshold,
+            reports_turn_ends,
+            extension_failed,
+            |_| {},
+        )
+    }
+
+    fn with_policy(
+        provider: AgentProvider,
+        threshold: Option<u64>,
+        reports_turn_ends: bool,
+        extension_failed: Option<Arc<AtomicBool>>,
+        configure: impl FnOnce(&mut AppliedCompactionPolicy),
+    ) -> CompactingAgent {
         let (dir, repo) = init_repo();
         let mut app = qa_state(&repo, dir.path());
         let root = insert_run(&mut app, &repo, dir.path(), RUN, RunState::Building);
@@ -272,7 +288,7 @@ impl CompactingAgent {
             RUN,
             &agent_id,
             ModelChoice {
-                provider: AgentProvider::CodexAppServer,
+                provider,
                 ..ModelChoice::default()
             },
         )
@@ -287,7 +303,7 @@ impl CompactingAgent {
             session
         };
         insert_agent_tab(&mut app, &root, RUN, &agent_id, session);
-        let mut policy = crate::harness::harness_for(AgentProvider::CodexAppServer)
+        let mut policy = crate::harness::harness_for(provider)
             .prepare_compaction_policy(
                 app.resolve_compaction_policy(RUN, &agent_id).unwrap(),
                 app.entity_agents(RUN)
@@ -305,10 +321,10 @@ impl CompactingAgent {
                 ),
             )
             .unwrap();
-        // This dictated fixture models a harness with manual compaction but
-        // no native automatic mechanism. Real Codex delegates to native.
+        // This dictated fixture has no native automatic mechanism.
         policy.enforcement = crate::harness::compaction::CompactionEnforcement::BetweenTurn;
         policy.native_settings = None;
+        configure(&mut policy);
         let key = TabKey::agent(&AppState::canonical_root(&root), &agent_id);
         let tab = app.session_registry.test_tab_mut(&key).unwrap();
         let mut session = Arc::clone(&tab.session);
@@ -420,6 +436,193 @@ fn below_the_threshold_the_turn_goes_straight_through() {
 
     assert_eq!(agent.log.turns(), vec!["warm".to_string()]);
     assert_eq!(agent.agent().last_context_tokens, Some(199_999));
+}
+
+struct PausedCompactionCheck {
+    inner: Arc<dyn AgentSession>,
+    first_check: std::sync::Mutex<Option<OffLockGate>>,
+}
+
+impl AgentSession for PausedCompactionCheck {
+    fn automatic_compaction_due(&self, context: Option<u64>) -> bool {
+        assert!(!crate::app::scopes::is_entered());
+        let due = self.inner.automatic_compaction_due(context);
+        if let Some(pause) = self.first_check.lock().unwrap().take() {
+            pause.arrive();
+        }
+        due
+    }
+    fn compaction_policy(&self) -> Option<&AppliedCompactionPolicy> {
+        self.inner.compaction_policy()
+    }
+    fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        self.inner.send_turn(turn)
+    }
+    fn status(&self) -> AgentStatus {
+        self.inner.status()
+    }
+    fn status_changed(&self) -> Option<tokio::sync::watch::Receiver<SessionStatusSnapshot>> {
+        self.inner.status_changed()
+    }
+    fn quiet_for(&self) -> Duration {
+        self.inner.quiet_for()
+    }
+    fn exited_within(&self, timeout: Duration) -> bool {
+        self.inner.exited_within(timeout)
+    }
+    fn end(&self) {
+        self.inner.end()
+    }
+    fn backdate_last_output(&self, ago: Duration) {
+        self.inner.backdate_last_output(ago)
+    }
+}
+
+pub(super) fn pause_compaction_check(
+    agent: &CompactingAgent,
+    turn: &PendingAgentTurn,
+) -> OffLockGateHandle {
+    let (pause, handle) = OffLockGate::new();
+    let mut app = agent.state.lock().unwrap();
+    let tab = app.session_registry.test_tab_mut(&turn.tab_key()).unwrap();
+    tab.session = Arc::new(PausedCompactionCheck {
+        inner: Arc::clone(&tab.session),
+        first_check: std::sync::Mutex::new(Some(pause)),
+    });
+    handle
+}
+
+fn change_during_compaction_check(context: u64, change: impl FnOnce(&mut AppState, &str)) {
+    let agent = CompactingAgent::new().with_context(context);
+    let turn = agent.turn(false);
+    let handle = pause_compaction_check(&agent, &turn);
+    agent.state.lock().unwrap().delivery_queue.enqueue(turn);
+    let state = Arc::clone(&agent.state);
+    let delivery = std::thread::spawn(move || deliver_pending_agent_turns(&state));
+    handle.wait_for_arrival();
+    change(&mut agent.state.try_lock().unwrap(), &agent.agent_id);
+    handle.release();
+    delivery.join().unwrap();
+    assert_eq!(agent.log.turns(), ["/compact"]);
+    assert_eq!(agent.still_queued(), 1);
+    deliver_pending_agent_turns(&agent.state);
+    assert_eq!(agent.log.turns(), ["/compact", "warm"]);
+    assert_eq!(agent.still_queued(), 0);
+}
+
+fn claude_with_compaction_disabled() -> CompactingAgent {
+    CompactingAgent::with_policy(AgentProvider::Claude, None, true, None, |policy| {
+        policy.capabilities.between_turn_compact = false;
+        policy.reason = Some("managed policy DISABLE_COMPACT".into());
+    })
+}
+
+#[test]
+fn compaction_rechecks_managed_refusal_at_the_threshold() {
+    use crate::thread::{MessageOutcome, ThreadItem};
+
+    let agent = claude_with_compaction_disabled().with_context(199_999);
+    let turn = agent.turn(false);
+    let handle = pause_compaction_check(&agent, &turn);
+    let wake = || crate::app::deliver(&agent.state, &turn, &a_frame(&agent.state)).unwrap();
+    let first = std::thread::scope(|threads| {
+        let delivery = threads.spawn(wake);
+        handle.wait_for_arrival();
+        agent.state.try_lock().unwrap().record_agent_turn_context(
+            RUN,
+            &agent.agent_id,
+            TurnContext {
+                context_tokens: 200_000,
+                cache_read_tokens: 7,
+            },
+        );
+        handle.release();
+        delivery.join().unwrap()
+    });
+    let store = agent.state.lock().unwrap().store.clone().unwrap();
+    let assert_refused = |outcome| {
+        assert!(matches!(
+            outcome,
+            DeliveryOutcome::Refused(reason) if reason.contains("DISABLE_COMPACT")
+        ));
+        assert!(agent.log.turns().is_empty());
+        let rows = store.thread_page(&agent.agent_id, None, 100).unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(row, ThreadItem::Message(message)
+                    if message.outcome == Some(MessageOutcome::Failed)))
+                .count(),
+            1
+        );
+    };
+    assert_refused(first);
+    assert_refused(wake());
+}
+
+#[test]
+fn stale_checkout_during_managed_compaction_declines_the_attempt() {
+    use crate::app::runtime::delivery::compaction::compact_before_turn;
+    use std::os::unix::fs::symlink;
+
+    let agent = claude_with_compaction_disabled().with_context(199_999);
+    let turn = agent.turn(false);
+    let handle = pause_compaction_check(&agent, &turn);
+    let original = agent._dir.path().join("original");
+    let other = tempfile::tempdir().unwrap();
+    let outcome = std::thread::scope(|threads| {
+        let decision = threads.spawn(|| {
+            compact_before_turn(
+                &agent.state,
+                &turn,
+                Spawned::Warm,
+                Some("warm"),
+                &a_frame(&agent.state),
+            )
+        });
+        handle.wait_for_arrival();
+        agent.edit(|record| record.last_context_tokens = Some(200_000));
+        std::fs::rename(&turn.root, &original).unwrap();
+        symlink(other.path(), &turn.root).unwrap();
+        handle.release();
+        decision.join().unwrap()
+    });
+    // Restore the checkout before handoff. Only a terminal decision keeps
+    // this attempt from bypassing the policy check it could not complete.
+    std::fs::remove_file(&turn.root).unwrap();
+    std::fs::rename(&original, &turn.root).unwrap();
+    assert!(matches!(outcome, Some(DeliveryOutcome::Delivered(None))));
+    assert!(!agent
+        .state
+        .lock()
+        .unwrap()
+        .has_managed_compaction_failure(RUN, &agent.agent_id));
+    assert!(matches!(
+        crate::app::deliver(&agent.state, &turn, &a_frame(&agent.state)).unwrap(),
+        DeliveryOutcome::Refused(reason) if reason.contains("DISABLE_COMPACT")
+    ));
+    assert!(agent.log.turns().is_empty());
+}
+
+#[test]
+fn compaction_rechecks_a_new_reading_above_the_threshold() {
+    change_during_compaction_check(210_000, |app, id| {
+        app.record_agent_turn_context(
+            RUN,
+            id,
+            TurnContext {
+                context_tokens: 220_000,
+                cache_read_tokens: 7,
+            },
+        );
+    });
+}
+
+#[test]
+fn compaction_rechecks_a_new_request_after_a_negative_decision() {
+    change_during_compaction_check(100_000, |app, id| {
+        app.compactions
+            .request(RUN, id, "keep the rail notes", false);
+    });
 }
 
 #[test]
@@ -764,15 +967,16 @@ fn stall_activity_ignores_only_automatic_compaction_before_restart_notices() {
             }
         }
         let timer = a_frame(&fixture.state);
-        assert!(
+        assert!(matches!(
             crate::app::runtime::delivery::compaction::compact_before_turn(
                 &fixture.state,
                 &turn,
                 Spawned::Warm,
-                "read your conversation",
+                Some("read your conversation"),
                 &timer,
-            )
-        );
+            ),
+            Some(DeliveryOutcome::Deferred)
+        ));
         assert!(fixture.log.turns()[0].starts_with("/compact"));
 
         let mut app = fixture.state.lock().unwrap();

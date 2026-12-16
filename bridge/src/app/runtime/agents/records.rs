@@ -1,3 +1,5 @@
+use super::scoped::spawn::assert_agent;
+use crate::app::transactions::AgentWrite;
 use crate::app::{
     activity_event_kind, open_session_id, open_session_lineage, record_session_death_in_thread,
     AppState, PendingAgentTurn, TabKey, AGENT_START_DECLINED_SESSION_OVER,
@@ -58,6 +60,16 @@ pub(in crate::app) fn record_activity(
     agent_id: &str,
     report: &crate::harness::ActivityReport,
 ) -> bool {
+    record_activity_in(&mut AgentWrite::inline(state), key, owner, agent_id, report)
+}
+
+pub(in crate::app) fn record_activity_in(
+    state: &mut AgentWrite<'_>,
+    key: &TabKey,
+    owner: &str,
+    agent_id: &str,
+    report: &crate::harness::ActivityReport,
+) -> bool {
     use crate::harness::AgentActivity;
     let parent_sequence = parent_row_sequence(state, key, report.parent_call_id.as_deref());
     // Only the canonical owner commit carries this owner's runtime projection.
@@ -93,6 +105,7 @@ pub(in crate::app) fn record_activity(
             )
             .is_some(),
         AgentActivity::Compaction { completed: true } => {
+            assert_agent(agent_id);
             state.clear_managed_compaction_failure(owner, agent_id);
             let landed = state
                 .edit_agent_conversation(owner, agent_id, |thread, _artifact| {
@@ -109,6 +122,7 @@ pub(in crate::app) fn record_activity(
             let minted =
                 state.record_agent_activity(owner, agent_id, &report.activity, parent_sequence);
             if let Some(sequence) = minted {
+                assert_agent(agent_id);
                 state
                     .session_registry
                     .insert_call_sequence(key, call_id.clone(), sequence);
@@ -124,6 +138,7 @@ pub(in crate::app) fn record_activity(
                 crate::harness::ToolOutcome::Unanswered => NO_ANSWER_TURN_ENDED,
                 _ => summary.as_str(),
             };
+            assert_agent(agent_id);
             let landed = mark_call_answered(state, key, call_id).is_some_and(|sequence| {
                 state.resolve_agent_tool_call(
                     owner,
@@ -184,7 +199,7 @@ pub(in crate::app) fn tool_call_outcome(
     }
 }
 
-impl AppState {
+impl AgentWrite<'_> {
     /// A cold delivery started a new harness for `turn.owner`: open the
     /// conversation's session lineage for it, exactly as the phase spawner used
     /// to. A warm delivery never calls this — the session it continues is
@@ -201,20 +216,20 @@ impl AppState {
         cwd: &std::path::Path,
         model_choice: &ModelChoice,
         phase: &str,
-    ) -> Option<SessionInstance> {
+    ) -> Result<Option<SessionInstance>, String> {
         // A router owns no conversation — it decides which one the capture
         // becomes. What its session start records is that there is now a
         // process to have lost, which is what makes a dead one detectable.
         if let Some(session) = self.router_sessions.get_mut(owner) {
             session.mark_started();
             self.note_board_changed();
-            return None;
+            return Ok(None);
         }
-        let mut opened = None;
         let checkout = checkout.display().to_string();
         let cwd = cwd.display().to_string();
-        if let Err(error) = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            opened = Some(open_session_lineage(
+        // Only the successful roster save may give the pumps a new identity.
+        let opened = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
+            Ok(open_session_lineage(
                 thread,
                 owner,
                 agent_id,
@@ -222,14 +237,32 @@ impl AppState {
                 &cwd,
                 model_choice,
                 phase,
-            ));
-            Ok(())
-        }) {
-            eprintln!("record_agent_session_start {owner}: {error}");
-        }
+            ))
+        })?;
+        assert_agent(agent_id);
         self.session_registry.forget_stall_nudge(owner, agent_id);
-        self.note_board_changed();
-        opened
+        self.note_owner_board_changed(owner);
+        Ok(Some(opened))
+    }
+}
+
+impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn record_agent_session_start_in(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        checkout: &std::path::Path,
+        cwd: &std::path::Path,
+        model_choice: &ModelChoice,
+        phase: &str,
+    ) -> Option<SessionInstance> {
+        // Some tab fixtures intentionally model an unmanaged checkout with
+        // no roster. Those tabs have no session lineage.
+        AgentWrite::inline(self)
+            .record_agent_session_start_in(owner, agent_id, checkout, cwd, model_choice, phase)
+            .ok()
+            .flatten()
     }
 
     /// A session started in its own checkout.
@@ -247,7 +280,7 @@ impl AppState {
 
     /// The agent process an id owns has ended: close the conversation's session
     /// lineage for it, and close the turn it died holding. The mirror of
-    /// [`record_agent_session_start_in`](Self::record_agent_session_start_in), and it
+    /// [`AgentWrite::record_agent_session_start_in`], and it
     /// is the PUMP that calls it — the only place that learns a harness died on
     /// its own. An owner that no longer exists (its record was deleted with the
     /// tab) has no lineage left to close, which is why this is quiet.
@@ -326,7 +359,9 @@ impl AppState {
             eprintln!("close_turn_of_dead_agent {owner}: {error}");
         }
     }
+}
 
+impl AgentWrite<'_> {
     /// Apply `edit` to `agent_id`'s own RECORD — what the agent IS, not what it
     /// said — and persist the entity that owns it.
     ///
@@ -356,21 +391,28 @@ impl AppState {
         agent_id: &str,
         edit: impl FnOnce(&mut crate::agent::Agent),
     ) -> Result<(), String> {
-        if self.plans.contains_key(owner) {
-            let mut active = self.take_plan(owner)?;
-            if let Some(agent) = active.agents.by_id_mut(agent_id) {
-                edit(agent);
-            }
-            return self.finish_plan_mutation(owner.to_string(), active);
-        }
-        if !self.runs.contains_key(owner) {
+        if !self.plans.contains_key(owner) && !self.runs.contains_key(owner) {
             return Ok(());
         }
-        let mut active = self.take_run(owner)?;
-        if let Some(agent) = active.agents.by_id_mut(agent_id) {
-            edit(agent);
-        }
-        self.finish_run_mutation(owner.to_string(), active)
+        self.edit_roster(owner, agent_id, |roster| {
+            if let Some(agent) = roster.by_id_mut(agent_id) {
+                edit(agent);
+            }
+            Ok(())
+        })
+    }
+}
+
+impl AppState {
+    /// Clearing a durable failure uses the full conversation recovery path.
+    /// Pumps and delivery check the loaded marker before choosing admission.
+    pub(in crate::app) fn has_managed_compaction_failure(
+        &self,
+        owner: &str,
+        agent_id: &str,
+    ) -> bool {
+        self.agent_conversation(owner, Some(agent_id))
+            .is_ok_and(|thread| thread.managed_compaction_failure_reported)
     }
 
     /// The transcript-tree reads a spawn makes, taken together so the
@@ -407,9 +449,24 @@ impl AppState {
         root: &std::path::Path,
         provider: AgentProvider,
     ) -> Option<String> {
+        self.resumable_session_id_in(owner, agent_id, root, provider, || {
+            self.agent_process_cwd(owner, root)
+        })
+    }
+
+    /// A queued coding turn already has its canonical working directory.
+    /// A physical spawn still checks where the child will actually stand.
+    pub(in crate::app) fn resumable_session_id_in(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        root: &std::path::Path,
+        provider: AgentProvider,
+        cwd: impl FnOnce() -> std::path::PathBuf,
+    ) -> Option<String> {
         let named = self.recorded_resume_id(owner, agent_id)?;
         let checkout = root.display().to_string();
-        let cwd = self.agent_process_cwd(owner, root).display().to_string();
+        let cwd = cwd().display().to_string();
         self.agent_conversation(owner, Some(agent_id))
             .ok()?
             .sessions
@@ -455,14 +512,23 @@ impl AppState {
                     && Self::canonical_root(session.scratch_dir()) == root
             });
         }
+        self.agent_binding_exists(owner, agent_id, conversation_id)
+            && self
+                .entity_agent_root(owner)
+                .is_ok_and(|actual| Self::canonical_root(&actual) == root)
+    }
+
+    pub(in crate::app) fn agent_binding_exists(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        conversation_id: &str,
+    ) -> bool {
         let Ok(address) = self.resolve_conversation_address(owner, Some(agent_id)) else {
             return false;
         };
         address.conversation_id == conversation_id
             && self.guard_conversation_reservation(&address).is_ok()
-            && self
-                .entity_agent_root(owner)
-                .is_ok_and(|actual| Self::canonical_root(&actual) == root)
     }
 
     /// Whether the exact process behind `instance` was launched with `choice`.
@@ -487,7 +553,9 @@ impl AppState {
                     && session.effort == choice.effort
             })
     }
+}
 
+impl AgentWrite<'_> {
     /// Write down the name the agent's live session gave its conversation, so
     /// the next spawn resumes it BY NAME instead of guessing the newest
     /// transcript in the checkout.
@@ -506,7 +574,9 @@ impl AppState {
             agent.resume_session_id = named;
         });
     }
+}
 
+impl AppState {
     pub(in crate::app) fn recorded_active_model(
         &self,
         owner: &str,
@@ -550,7 +620,9 @@ impl AppState {
             agent.start_error = None;
         });
     }
+}
 
+impl AgentWrite<'_> {
     /// Build ended the agent's session before it ran a turn (task #72: a child
     /// that opened another model than the agent asks for). The reason is the
     /// agent's `start_error`, so the row says why it never started instead of
@@ -659,7 +731,9 @@ impl AppState {
             }
         });
     }
+}
 
+impl AppState {
     /// `conversation.watch` / `conversation.unwatch` — whether this
     /// conversation is in the user's inbox.
     ///
@@ -741,7 +815,9 @@ impl AppState {
             agent.active_model = running;
         });
     }
+}
 
+impl AgentWrite<'_> {
     pub(in crate::app) fn record_agent_runtime_choice(
         &mut self,
         owner: &str,
@@ -771,12 +847,19 @@ impl AppState {
         agent_id: &str,
         working_since: Option<String>,
     ) {
+        // An explicit stop matters to pending delivery polls even when the
+        // durable clock is already empty and no roster edit is necessary.
+        if working_since.is_none() {
+            self.delivery_queue.note_clock_stop(agent_id);
+        }
         let maintenance = self
             .session_registry
             .stall_nudge_only(owner, agent_id, None);
         self.record_agent_turn_boundary(owner, agent_id, working_since, None, None, maintenance);
     }
+}
 
+impl AppState {
     /// Retiring an orphaned clock records no new agent activity.
     pub(in crate::app) fn retire_orphaned_agent_clock(&mut self, owner: &str, agent_id: &str) {
         if !self
@@ -787,10 +870,13 @@ impl AppState {
         {
             return;
         }
-        self.record_agent_turn_boundary(owner, agent_id, None, None, None, true);
+        AgentWrite::inline(self)
+            .record_agent_turn_boundary(owner, agent_id, None, None, None, true);
         self.observe_conversation_working(owner, &now_rfc3339());
     }
+}
 
+impl AgentWrite<'_> {
     fn record_agent_turn_boundary(
         &mut self,
         owner: &str,
@@ -831,6 +917,8 @@ impl AppState {
             return;
         }
         if starts_turn {
+            // A consumed dispatch can transfer completion authority here.
+            assert_agent(agent_id);
             self.begin_task_completion_turn(agent_id);
         }
         self.save_stall_activity(
@@ -843,7 +931,9 @@ impl AppState {
             },
         );
     }
+}
 
+impl AppState {
     /// A provider's background work can outlive its parent turn.
     pub(in crate::app) fn record_agent_stall_activity_at(
         &mut self,
@@ -862,7 +952,9 @@ impl AppState {
         };
         self.record_agent_stall_activity_ms(owner, agent_id, at_ms);
     }
+}
 
+impl AgentWrite<'_> {
     fn save_stall_activity(
         &mut self,
         owner: &str,
@@ -887,6 +979,7 @@ impl AppState {
         agent_id: &str,
         context: crate::harness::TurnContext,
     ) {
+        assert_agent(agent_id);
         self.stamp_sent_compaction(owner, agent_id, context.context_tokens);
         let unchanged = self
             .entity_agents(owner)
@@ -930,7 +1023,9 @@ impl AppState {
             self.record_agent_working_since(owner, agent_id, Some(now.to_string()));
         }
     }
+}
 
+impl AppState {
     /// Apply one provider-reported boundary to the exact agent whose session
     /// emitted it. The entity attention clock remains the aggregate of all
     /// agent intervals, while the execution clock itself never moves onto the
@@ -941,12 +1036,14 @@ impl AppState {
         agent_id: &str,
         snapshot: &crate::harness::SessionStatusSnapshot,
     ) {
-        if self.update_agent_status_snapshot(owner, agent_id, snapshot, None) {
+        if AgentWrite::inline(self).update_agent_status_snapshot(owner, agent_id, snapshot, None) {
             self.persist_attention_for_owner(owner);
             self.changes.note_entity(owner);
         }
     }
+}
 
+impl AgentWrite<'_> {
     /// The private status observer always publishes this owner after applying
     /// context and usage observations. Keep the independently committed roster
     /// write, but let that final publication carry the attention stamp too.
@@ -987,6 +1084,7 @@ impl AppState {
         let maintenance = self
             .session_registry
             .stall_nudge_only(owner, agent_id, Some(snapshot));
+        assert_agent(agent_id);
         let promoted = !maintenance && self.session_registry.forget_stall_nudge(owner, agent_id);
         self.record_agent_turn_boundary(
             owner,
@@ -1000,6 +1098,8 @@ impl AppState {
             self.publish_work_after_stall_maintenance(owner);
         }
         let working = self.entity_agents_working(owner);
+        // A repeated working interval can advance attention without a roster save.
+        self.assert_owner_record_scope(owner);
         self.board.attention_mut().observe_status(
             owner,
             working,
@@ -1017,7 +1117,7 @@ impl AppState {
     /// class rather than by living somewhere else.
     ///
     /// Quiet about an owner it cannot find, for the reason
-    /// [`edit_owner_thread`](Self::edit_owner_thread) is: a router owns no
+    /// [`Self::edit_agent_conversation`] is: a router owns no
     /// conversation, and an entity whose record was deleted with its tab has
     /// none left to speak in. Neither is worth a line per tool call.
     pub(in crate::app) fn record_agent_activity(
@@ -1104,33 +1204,18 @@ impl AppState {
     ) -> Result<T, String> {
         let address = self.resolve_conversation_address(entity_id, Some(agent_id))?;
         self.guard_conversation_reservation(&address)?;
-        if self.plans.contains_key(&address.conversation_entity_id) {
-            let mut active = self.take_plan(&address.conversation_entity_id)?;
-            let result = active
-                .agents
-                .resolve_mut(Some(&address.conversation_id))
-                .and_then(|agent| edit(&mut agent.thread, address.artifact));
-            let persisted =
-                self.finish_plan_mutation(address.conversation_entity_id.clone(), active);
-            let value = result?;
-            persisted?;
-            return Ok(value);
-        }
-        if self.runs.contains_key(&address.conversation_entity_id) {
-            let mut active = self.take_run(&address.conversation_entity_id)?;
-            let result = active
-                .agents
-                .resolve_mut(Some(&address.conversation_id))
-                .and_then(|agent| edit(&mut agent.thread, address.artifact));
-            let persisted =
-                self.finish_run_mutation(address.conversation_entity_id.clone(), active);
-            let value = result?;
-            persisted?;
-            return Ok(value);
-        }
-        Err(format!("unknown conversation owner: {entity_id}"))
+        self.edit_roster(
+            &address.conversation_entity_id,
+            &address.conversation_id,
+            |agents| {
+                let agent = agents.resolve_mut(Some(&address.conversation_id))?;
+                edit(&mut agent.thread, address.artifact)
+            },
+        )
     }
+}
 
+impl AppState {
     /// A turn never reached an agent: record why on the entity and on the agent
     /// itself, and persist it, so the surface says what happened instead of
     /// showing a working task with nobody working and a row still starting.
@@ -1274,5 +1359,142 @@ impl AppState {
     ) -> bool {
         let key = TabKey::agent(&Self::canonical_root(root), agent_id);
         self.delivery_queue.holds_agent(&key)
+    }
+
+    // Direct producers already have exclusive access. Keep their mutation and
+    // failure boundaries identical to the pumps that can unlock for persistence.
+    pub(in crate::app) fn edit_agent_record(
+        &mut self,
+        context: &str,
+        owner: &str,
+        agent_id: &str,
+        edit: impl FnOnce(&mut crate::agent::Agent),
+    ) {
+        AgentWrite::inline(self).edit_agent_record(context, owner, agent_id, edit)
+    }
+
+    fn edit_agent_record_checked(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        edit: impl FnOnce(&mut crate::agent::Agent),
+    ) -> Result<(), String> {
+        AgentWrite::inline(self).edit_agent_record_checked(owner, agent_id, edit)
+    }
+
+    pub(in crate::app) fn record_agent_resume_id(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        named: Option<String>,
+    ) {
+        AgentWrite::inline(self).record_agent_resume_id(owner, agent_id, named)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn record_agent_runtime_choice(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        model: Option<String>,
+        effort: Option<String>,
+    ) {
+        AgentWrite::inline(self).record_agent_runtime_choice(owner, agent_id, model, effort)
+    }
+
+    pub(in crate::app) fn record_agent_working_since(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        working_since: Option<String>,
+    ) {
+        AgentWrite::inline(self).record_agent_working_since(owner, agent_id, working_since)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn claim_agent_name_request(&mut self, owner: &str, agent_id: &str) -> bool {
+        AgentWrite::inline(self).claim_agent_name_request(owner, agent_id)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_agent_name(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value, String> {
+        AgentWrite::inline(self).set_agent_name(owner, agent_id, name)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_agent_topic(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        topic: &str,
+    ) -> Result<serde_json::Value, String> {
+        AgentWrite::inline(self).set_agent_topic(owner, agent_id, topic)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn start_agent_working(&mut self, owner: &str, agent_id: &str, now: &str) {
+        AgentWrite::inline(self).start_agent_working(owner, agent_id, now)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn record_agent_turn_context(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        context: crate::harness::TurnContext,
+    ) {
+        AgentWrite::inline(self).record_agent_turn_context(owner, agent_id, context)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn record_agent_status_snapshot_for_pump(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        snapshot: &crate::harness::SessionStatusSnapshot,
+        carried_clock: Option<String>,
+    ) -> bool {
+        AgentWrite::inline(self).record_agent_status_snapshot_for_pump(
+            owner,
+            agent_id,
+            snapshot,
+            carried_clock,
+        )
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn record_agent_activity(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        activity: &crate::harness::AgentActivity,
+        parent_sequence: Option<u64>,
+    ) -> Option<u64> {
+        AgentWrite::inline(self).record_agent_activity(owner, agent_id, activity, parent_sequence)
+    }
+
+    pub(in crate::app) fn resolve_agent_tool_call(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        sequence: u64,
+        outcome: crate::thread::ToolCallOutcome,
+        answer: &str,
+    ) -> bool {
+        AgentWrite::inline(self).resolve_agent_tool_call(owner, agent_id, sequence, outcome, answer)
+    }
+
+    pub(in crate::app) fn edit_agent_conversation<T>(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        edit: impl FnOnce(&mut crate::thread::Thread, crate::thread::ArtifactKind) -> Result<T, String>,
+    ) -> Result<T, String> {
+        AgentWrite::inline(self).edit_agent_conversation(entity_id, agent_id, edit)
     }
 }

@@ -1,11 +1,17 @@
 use super::board_index::EntityClock;
+use super::conversations::operation_ledger::PendingOperationAcceptance;
 use crate::app::{locate_conversations, plan_state_str, run_state_str, AppState, DigestScope};
 use crate::orchestrator::{ActivePlan, ActiveRun};
 use crate::store::{now_rfc3339, PersistedPlan, PersistedRun, Store};
 use crate::thread::ThreadDetail;
 
+mod agent_write;
+pub(in crate::app) use agent_write::AgentWrite;
 mod committed;
+pub(super) mod direct;
 mod notices;
+#[cfg(test)]
+pub(super) mod save_probe;
 mod staging;
 pub(in crate::app) use committed::CommittedEntities;
 use serde_json::Value;
@@ -16,6 +22,50 @@ enum RunMutationKind<'a> {
     Existing,
     Adoption,
     Notice(crate::store::RunNotice<'a>),
+    Post(&'a PendingOperationAcceptance),
+}
+
+impl<'a> RunMutationKind<'a> {
+    fn for_post(acceptance: Option<&'a PendingOperationAcceptance>) -> Self {
+        acceptance.map_or(Self::Existing, Self::Post)
+    }
+
+    fn acceptance(&self) -> Option<&'a PendingOperationAcceptance> {
+        match self {
+            Self::Post(acceptance) => Some(*acceptance),
+            _ => None,
+        }
+    }
+}
+
+/// Each candidate explicitly selects its atomic write. A custody or stall
+/// notice cannot pick up a receipt from a concurrent post to the same run.
+fn save_run_record(
+    store: &Store,
+    record: &PersistedRun,
+    roster: &[crate::agent::Agent],
+    kind: RunMutationKind<'_>,
+) -> Result<(), String> {
+    #[cfg(test)]
+    save_probe::before_sql();
+    match kind {
+        RunMutationKind::Post(acceptance) => {
+            acceptance.check_owner(&record.id)?;
+            store
+                .save_run_accepting_operation_with_secrets(
+                    record,
+                    roster,
+                    &acceptance.receipt,
+                    acceptance.secrets.as_ref(),
+                )
+                .map(|_| ())
+        }
+        RunMutationKind::Notice(notice) => store.save_run_with_roster(record, roster, Some(notice)),
+        RunMutationKind::Existing | RunMutationKind::Adoption => {
+            store.save_run_with_roster(record, roster, None)
+        }
+    }
+    .map_err(|e| format!("run store: {e}"))
 }
 
 impl AppState {
@@ -30,7 +80,7 @@ impl AppState {
         active: &ActivePlan,
     ) -> Result<(), String> {
         let clock = self.board.attention().clock(plan_id);
-        self.persist_plan_record_at(plan_id, active, clock)
+        self.persist_plan_record_at(plan_id, active, clock, None)
     }
 
     fn persist_plan_record_at(
@@ -38,20 +88,26 @@ impl AppState {
         plan_id: &str,
         active: &ActivePlan,
         clock: EntityClock,
+        acceptance: Option<&PendingOperationAcceptance>,
     ) -> Result<(), String> {
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
             publication_clock.publication_phase(crate::timing::PublicationPhase::Persist);
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.save");
+        if let Some(acceptance) = acceptance {
+            acceptance.check_owner(plan_id)?;
+        }
         let Some(store) = self.store.as_ref() else {
-            self.operation_ledger.remember_in_memory_acceptance(plan_id);
+            if let Some(acceptance) = acceptance {
+                self.operation_ledger
+                    .remember_in_memory_acceptance(&acceptance.receipt);
+            }
             return Ok(());
         };
         let mut record = self.plan_record(plan_id, active, clock);
         let roster = active.agents.agents();
-        let acceptance = self.operation_ledger.consume_acceptance_for(plan_id);
-        match acceptance.as_ref() {
+        match acceptance {
             Some(acceptance) => store
                 .save_task_plan_accepting_operation_with_secrets(
                     &record,
@@ -63,11 +119,7 @@ impl AppState {
             None => store.save_task_plan_with_roster(&record, roster),
         }
         .map_err(|e| format!("task store: {e}"))?;
-        self.notify_bound_post_secrets(
-            acceptance
-                .as_ref()
-                .and_then(|acceptance| acceptance.secrets.as_ref()),
-        );
+        self.notify_bound_post_secrets(acceptance.and_then(|post| post.secrets.as_ref()));
         self.board
             .attention_mut()
             .record_created_if_absent(plan_id, record.created_at.clone());
@@ -116,7 +168,7 @@ impl AppState {
         active: &ActiveRun,
     ) -> Result<(), String> {
         let clock = self.board.attention().clock(run_id);
-        self.persist_run_record_at(run_id, active, clock, None)
+        self.persist_run_record_at(run_id, active, clock, RunMutationKind::Existing)
     }
 
     fn persist_run_record_at(
@@ -124,15 +176,20 @@ impl AppState {
         run_id: &str,
         active: &ActiveRun,
         clock: EntityClock,
-        notice: Option<crate::store::RunNotice<'_>>,
+        kind: RunMutationKind<'_>,
     ) -> Result<(), String> {
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
             publication_clock.publication_phase(crate::timing::PublicationPhase::Persist);
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.save");
+        let acceptance = kind.acceptance();
         let Some(store) = self.store.as_ref() else {
-            self.operation_ledger.remember_in_memory_acceptance(run_id);
+            if let Some(acceptance) = acceptance {
+                acceptance.check_owner(run_id)?;
+                self.operation_ledger
+                    .remember_in_memory_acceptance(&acceptance.receipt);
+            }
             self.note_run_messages(run_id, active);
             return Ok(());
         };
@@ -142,24 +199,8 @@ impl AppState {
             self.run_record(run_id, active, clock)
         };
         let roster = active.agents.agents();
-        let acceptance = self.operation_ledger.consume_acceptance_for(run_id);
-        match acceptance.as_ref() {
-            Some(acceptance) => store
-                .save_run_accepting_operation_with_secrets(
-                    &record,
-                    roster,
-                    &acceptance.receipt,
-                    acceptance.secrets.as_ref(),
-                )
-                .map(|_| ()),
-            None => store.save_run_with_roster(&record, roster, notice),
-        }
-        .map_err(|e| format!("run store: {e}"))?;
-        self.notify_bound_post_secrets(
-            acceptance
-                .as_ref()
-                .and_then(|acceptance| acceptance.secrets.as_ref()),
-        );
+        save_run_record(store, &record, roster, kind)?;
+        self.notify_bound_post_secrets(acceptance.and_then(|post| post.secrets.as_ref()));
         self.board
             .attention_mut()
             .record_created_if_absent(run_id, record.created_at.clone());
@@ -182,6 +223,16 @@ impl AppState {
     }
 
     fn run_record(&self, run_id: &str, active: &ActiveRun, clock: EntityClock) -> PersistedRun {
+        self.run_record_with_branch(run_id, active, clock, active.worktree.branch())
+    }
+
+    fn run_record_with_branch(
+        &self,
+        run_id: &str,
+        active: &ActiveRun,
+        clock: EntityClock,
+        branch: String,
+    ) -> PersistedRun {
         let now = now_rfc3339();
         let created_at = clock.created_at.unwrap_or_else(|| now.clone());
         let updated_at = clock.updated_at.unwrap_or(now);
@@ -193,7 +244,7 @@ impl AppState {
             project_path,
             base_branch: active.worktree.base_branch.clone(),
             state: active.run.state,
-            branch: active.worktree.branch(),
+            branch,
             worktree_name: active.worktree.name.clone(),
             worktree_path: active.worktree.path.display().to_string(),
             base_sha: active.base_sha.clone(),
@@ -227,6 +278,15 @@ impl AppState {
         plan_id: String,
         active: ActivePlan,
     ) -> Result<(), String> {
+        self.finish_plan_post(plan_id, active, None)
+    }
+
+    pub(in crate::app) fn finish_plan_post(
+        &mut self,
+        plan_id: String,
+        active: ActivePlan,
+        acceptance: Option<&PendingOperationAcceptance>,
+    ) -> Result<(), String> {
         self.assert_record_scope(|| super::scopes::ScopeKey::Plan(plan_id.to_string()));
         let now = now_rfc3339();
         let state = plan_state_str(&active.plan.state);
@@ -236,7 +296,7 @@ impl AppState {
             .mutation_clock(&plan_id, &state, &now);
         let (active, projection) =
             self.prepare_plan_mutation_snapshot(&plan_id, active, &state, &now);
-        if let Err(error) = self.persist_plan_record_at(&plan_id, &active, clock) {
+        if let Err(error) = self.persist_plan_record_at(&plan_id, &active, clock, acceptance) {
             self.restore_plan_after_failed_save(&plan_id, active);
             self.settle_failed_mutation(&plan_id);
             return Err(error);
@@ -254,7 +314,17 @@ impl AppState {
         active: ActivePlan,
         thread_detail: ThreadDetail,
     ) -> (Value, Result<(), String>) {
-        let settled = self.finish_plan_mutation(plan_id.clone(), active);
+        self.answer_plan_post(plan_id, active, thread_detail, None)
+    }
+
+    pub(in crate::app) fn answer_plan_post(
+        &mut self,
+        plan_id: String,
+        active: ActivePlan,
+        thread_detail: ThreadDetail,
+        acceptance: Option<&PendingOperationAcceptance>,
+    ) -> (Value, Result<(), String>) {
+        let settled = self.finish_plan_post(plan_id.clone(), active, acceptance);
         let Some(active) = self.plans.get(&plan_id) else {
             return (Value::Null, settled);
         };
@@ -272,6 +342,15 @@ impl AppState {
         active: ActiveRun,
     ) -> Result<(), String> {
         self.finish_run_mutation_kind(run_id, active, RunMutationKind::Existing)
+    }
+
+    pub(in crate::app) fn finish_run_post(
+        &mut self,
+        run_id: String,
+        active: ActiveRun,
+        acceptance: Option<&PendingOperationAcceptance>,
+    ) -> Result<(), String> {
+        self.finish_run_mutation_kind(run_id, active, RunMutationKind::for_post(acceptance))
     }
 
     pub(in crate::app) fn finish_task_stall_report(
@@ -326,7 +405,9 @@ impl AppState {
     ) -> Result<(), String> {
         self.assert_record_scope(|| super::scopes::ScopeKey::Run(run_id.to_string()));
         let staged_adoption = match kind {
-            RunMutationKind::Existing | RunMutationKind::Notice(..) => None,
+            RunMutationKind::Existing | RunMutationKind::Notice(..) | RunMutationKind::Post(..) => {
+                None
+            }
             RunMutationKind::Adoption => self.stage_adoption_workspace(&run_id, &active),
         };
         let now = now_rfc3339();
@@ -334,11 +415,7 @@ impl AppState {
         let clock = self.board.attention().mutation_clock(&run_id, &state, &now);
         let (active, projection) =
             self.prepare_run_mutation_snapshot(&run_id, active, &state, &now);
-        let notice = match kind {
-            RunMutationKind::Notice(notice) => Some(notice),
-            _ => None,
-        };
-        if let Err(error) = self.persist_run_record_at(&run_id, &active, clock, notice) {
+        if let Err(error) = self.persist_run_record_at(&run_id, &active, clock, kind) {
             // Restore the alias before this failure can publish any deferred
             // notices belonging to successful nested owner mutations.
             self.rollback_adoption_workspace(staged_adoption);

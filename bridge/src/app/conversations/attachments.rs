@@ -235,6 +235,17 @@ impl AppState {
         owner: &str,
         mut payload: crate::operation::OperationPayload,
     ) -> crate::operation::OperationPayload {
+        let context_has_attachments = payload
+            .prior_context
+            .contains(&format!("{ATTACHMENTS_DIR}/"));
+        if !context_has_attachments
+            && payload
+                .messages
+                .iter()
+                .all(|message| message.attachments.is_empty())
+        {
+            return payload;
+        }
         let Some(root) = self.attachments_root_for_reader_elsewhere(owner) else {
             return payload;
         };
@@ -251,11 +262,7 @@ impl AppState {
             "Relative `{ATTACHMENTS_DIR}/…` paths in this context are under {}.",
             root.display()
         );
-        if payload
-            .prior_context
-            .contains(&format!("{ATTACHMENTS_DIR}/"))
-            && !payload.prior_context.starts_with(&note)
-        {
+        if context_has_attachments && !payload.prior_context.starts_with(&note) {
             payload.prior_context = format!("{note}\n{}", payload.prior_context);
         }
         payload
@@ -452,6 +459,9 @@ impl AppState {
             return Ok(Vec::new());
         };
         let listed = value.as_array().ok_or("attachments must be an array")?;
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
         if listed.len() > ATTACHMENTS_PER_MESSAGE_MAX {
             return Err(format!(
                 "a message carries at most {ATTACHMENTS_PER_MESSAGE_MAX} attachments"

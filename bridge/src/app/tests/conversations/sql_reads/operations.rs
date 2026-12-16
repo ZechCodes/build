@@ -5,10 +5,7 @@ fn accept_in_memory(state: &mut AppState, record: &PersistedRun) {
     state.store = None;
     state
         .operation_ledger
-        .stage_acceptance(record.id.clone(), read_receipt(record));
-    state
-        .operation_ledger
-        .remember_in_memory_acceptance(&record.id);
+        .remember_in_memory_acceptance(&read_receipt(record));
     state.initialize_read_context();
 }
 

@@ -460,12 +460,12 @@ fn overlapping_diff_refreshes_assemble_without_holding_app_state() {
     let worker_state = state.clone();
     let worker = std::thread::spawn(move || {
         DETAIL_GATE.set(Some(gate));
-        DiffRefreshJob::apply_on_worker(&worker_state, a, Some(diff_stat("run-a", 2)));
+        DiffRefreshJob::apply_on_worker(&worker_state, "run_stat", a, Some(diff_stat("run-a", 2)));
     });
     handle.wait_for_arrival();
     let available = state.try_lock().is_ok();
     let accepted = available.then(|| {
-        DiffRefreshJob::apply_on_worker(&state, b, Some(diff_stat("run-b", 3)));
+        DiffRefreshJob::apply_on_worker(&state, "run_stat", b, Some(diff_stat("run-b", 3)));
         let current = state.lock().unwrap().read_view.load();
         assert_diff_stats(&current, [2, 3]);
         current
@@ -495,7 +495,12 @@ fn invalidating_a_stat_during_assembly_rejects_its_projection() {
     let worker_state = state.clone();
     let worker = std::thread::spawn(move || {
         RUN_STAT_ASSEMBLY_GATE.with(|active| active.replace(Some(gate)));
-        DiffRefreshJob::apply_on_worker(&worker_state, claim, Some(diff_stat("run-a", 2)));
+        DiffRefreshJob::apply_on_worker(
+            &worker_state,
+            "run_stat",
+            claim,
+            Some(diff_stat("run-a", 2)),
+        );
     });
     handle.wait_for_arrival();
     state.try_lock().unwrap().invalidate_run_stat("run-a");
@@ -520,7 +525,7 @@ fn sibling_diff_projection_revalidates_a_stat_invalidated_after_capture() {
     let first_state = state.clone();
     let first_worker = std::thread::spawn(move || {
         DETAIL_GATE.set(Some(first_gate));
-        DiffRefreshJob::apply_on_worker(&first_state, a, Some(diff_stat("run-a", 2)));
+        DiffRefreshJob::apply_on_worker(&first_state, "run_stat", a, Some(diff_stat("run-a", 2)));
     });
     first.wait_for_arrival();
 
@@ -528,7 +533,7 @@ fn sibling_diff_projection_revalidates_a_stat_invalidated_after_capture() {
     let sibling_state = state.clone();
     let sibling_worker = std::thread::spawn(move || {
         RUN_STAT_ASSEMBLY_GATE.with(|active| active.replace(Some(sibling_gate)));
-        DiffRefreshJob::apply_on_worker(&sibling_state, b, Some(diff_stat("run-b", 3)));
+        DiffRefreshJob::apply_on_worker(&sibling_state, "run_stat", b, Some(diff_stat("run-b", 3)));
     });
     sibling.wait_for_arrival();
     let before = {
@@ -598,7 +603,7 @@ async fn exhausted_diff_projection_retries_publish_before_one_git_notice() {
     let normal_state = state.clone();
     let normal_worker = std::thread::spawn(move || {
         DETAIL_GATE.set(Some(normal_gate));
-        DiffRefreshJob::apply_on_worker(&normal_state, b, Some(diff_stat("run-b", 3)));
+        DiffRefreshJob::apply_on_worker(&normal_state, "run_stat", b, Some(diff_stat("run-b", 3)));
         RUN_STAT_SYNC_FALLBACKS.get()
     });
     normal.wait_for_arrival();
@@ -615,7 +620,7 @@ async fn exhausted_diff_projection_retries_publish_before_one_git_notice() {
     let worker = std::thread::spawn(move || {
         RUN_STAT_ASSEMBLY_GATE.with(|active| active.replace(Some(gate)));
         GUARDED_DETAIL_GATE.set(Some(fallback_gate));
-        DiffRefreshJob::apply_on_worker(&worker_state, a, Some(diff_stat("run-a", 2)));
+        DiffRefreshJob::apply_on_worker(&worker_state, "run_stat", a, Some(diff_stat("run-a", 2)));
         RUN_STAT_SYNC_FALLBACKS.get()
     });
     for _ in 0..2 {

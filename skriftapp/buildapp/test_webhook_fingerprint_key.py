@@ -192,7 +192,7 @@ async def test_a_running_replica_refuses_a_key_put_in_place_of_its_own(sessions)
     other = await replica(sessions, APP_SECRET).key()  # a cold start over the emptied, unused queue
     replaced = await rows(sessions)
     for _attempt in range(2):
-        with pytest.raises(KeyUnavailable, match="not the key this replica has been using") as refusal:
+        with pytest.raises(KeyUnavailable, match="not the key this replica read earlier") as refusal:
             await store.key()
         assert await rows(sessions) == replaced  # refused before the rotation writes to it
     assert not quotes(str(refusal.value), key, other)

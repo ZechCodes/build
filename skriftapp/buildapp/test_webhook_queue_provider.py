@@ -114,7 +114,7 @@ async def test_a_running_replica_never_changes_the_key_under_its_queue():
     assert await markers(maker) == []
     # Another process starts cold over the emptied tables and makes that database's own key.
     assert await witness(maker) != queue.derived_key(b"witness")
-    with pytest.raises(KeyUnavailable, match="not the key this replica has been using"):
+    with pytest.raises(KeyUnavailable, match="not the key this replica read earlier"):
         await webhook_queue_for_app(app)
     await restore(maker, original)
     assert await webhook_queue_for_app(app) is queue

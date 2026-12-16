@@ -8,9 +8,13 @@ Empty tables alone are not first use. A key is generated only by a process that 
 used no key, over a queue that holds no call, with no key file mounted. The calls a
 queue holds carry fingerprints made under its key, so while any is held that key is
 not replaced: with its rows gone the store refuses until they are restored or the
-original key is mounted. A running process also remembers the key it has used. If
-that key's rows vanish it makes no other, and if another key's rows take their place
-it refuses them; a process that has just started takes the database as it finds it.
+original key is mounted. A running process also remembers the stored key from the
+moment it opens it, whether or not it goes on to use it: a replica that refused a
+differing mount, or a rotation, still knows which key the queue has. If that key's
+rows vanish it makes no other and imports no mounted key but that one, and if another
+key's rows take their place it refuses them. A process that has just started knows no
+key: it takes the rows its app secret opens as it finds them, and cannot tell whether
+they belong to the calls the queue holds.
 The marker, the wraps and whether the queue holds a call are read in one statement,
 so they describe one moment.
 
@@ -138,12 +142,12 @@ MOUNT_CHANGED = (
     "put the file back, or remove the mount to keep the stored key"
 )
 ROWS_LOST = (
-    "this replica has been using a webhook fingerprint key whose rows are gone from the database; "
+    "this replica has read a webhook fingerprint key whose rows are gone from the database; "
     "restore the hosted_webhook_key_marker and hosted_webhook_key_wraps rows from a backup "
     "(no second key is made)"
 )
 KEY_REPLACED = (
-    "the stored webhook fingerprint key is not the key this replica has been using: its rows were "
+    "the stored webhook fingerprint key is not the key this replica read earlier: its rows were "
     "replaced while the replica ran. Restore the rows it started with; a replica that starts afresh "
     "takes the stored key as it is"
 )
@@ -385,7 +389,7 @@ class Rewrap:
 
 class FingerprintKeyStore:
     """One replica's way to the key: ``key()`` reads it, making it on first use. A
-    store lives as long as its process and remembers the key it has handed out."""
+    store lives as long as its process and remembers the stored key it has opened."""
 
     def __init__(
         self,
@@ -401,7 +405,7 @@ class FingerprintKeyStore:
         self._sessions, self._environment, self._clock = sessions, environment, clock
         self._mounted = mounted
         self._seen_mount: bytes | None = None  # the last valid key read from the mount
-        self._in_use: bytes | None = None  # the key this process has handed out
+        self._known: bytes | None = None  # the stored key this process has opened, handed out or not
         self._opened: tuple[StoredKey, Opened] | None = None
         self._said_ready: tuple[StoredKey, bool] | None = None
         self._roots = tuple(zip(SECRET_NAMES, (AppSecret(secret) for secret in app_secrets)))
@@ -425,8 +429,7 @@ class FingerprintKeyStore:
                 if first is None:
                     return None
                 stored = await self._first_use(db, first)
-            self._in_use = await self._usable(db, stored, mounted)
-        return self._in_use
+            return await self._usable(db, stored, mounted)
 
     def _mount(self) -> bytes | None:
         """The mounted key as the file holds it now; a valid one is kept in mind."""
@@ -439,20 +442,20 @@ class FingerprintKeyStore:
         self, stored: StoredKey, mounted: bytes | None, generate: Callable[[], bytes | None],
     ) -> FirstKey | None:
         """What to commit when no key is stored. The original comes first: the mounted
-        key, read now or earlier, unless this process has used a different one. Without
-        it, a process that has used a key and a queue that holds calls get no key."""
+        key, read now or earlier, unless this process has opened a different one. Without
+        it, a process that has opened a key and a queue that holds calls get no key."""
         original = mounted if mounted is not None else self._seen_mount
-        if original is not None and self._is_the_key_in_use(original):
+        if original is not None and self._is_the_known_key(original):
             return FirstKey.adopted(original)
-        if self._in_use is not None:
+        if self._known is not None:
             raise KeyUnavailable(ROWS_LOST)
         if stored.used:
             raise KeyUnavailable(PRIOR_USE)
         key = generate()
         return None if key is None else FirstKey.generated(key)
 
-    def _is_the_key_in_use(self, key: bytes) -> bool:
-        return self._in_use is None or hmac.compare_digest(self._in_use, key)
+    def _is_the_known_key(self, key: bytes) -> bool:
+        return self._known is None or hmac.compare_digest(self._known, key)
 
     async def _first_use(self, db: AsyncSession, first: FirstKey) -> StoredKey:
         """Commit ``first`` with its marker, or read the key a rival committed first."""
@@ -481,7 +484,7 @@ class FingerprintKeyStore:
         return StoredKey(key_id, wraps)
 
     async def _usable(self, db: AsyncSession, stored: StoredKey, mounted: bytes | None) -> bytes:
-        """The key in ``stored``, once it is the key this process uses, agrees with the
+        """The key in ``stored``, once it is the key this process knows, agrees with the
         mount and ``SECRET_KEY`` has its wrap. A rotation that cannot be made closes
         webhook work before it writes."""
         key = await self._checked(db, stored, mounted)
@@ -496,8 +499,9 @@ class FingerprintKeyStore:
 
     async def _checked(self, db: AsyncSession, stored: StoredKey, mounted: bytes | None) -> bytes:
         key = self._opened_key(stored).key
-        if not self._is_the_key_in_use(key):
+        if not self._is_the_known_key(key):
             raise KeyUnavailable(KEY_REPLACED)
+        self._known = key  # before any refusal below: a mount this key refuses is never adopted in its place
         if mounted is not None and not hmac.compare_digest(mounted, key):
             history = (await db.execute(STORED_KEY_HISTORY)).one()
             raise KeyUnavailable(MOUNT_DIFFERS % which_key_to_keep(history.source, history.older_calls))

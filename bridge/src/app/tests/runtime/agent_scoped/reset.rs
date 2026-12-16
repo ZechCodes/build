@@ -239,7 +239,7 @@ fn check_completion_reset_order(done_first: bool) {
         generation.guard(&app)?;
         Ok(app
             .take_task_completion_authority(owner, agent)
-            .map(|task| task.id))
+            .map(|(task, _authority)| task.id))
     };
     if done_first {
         assert_eq!(done().unwrap().unwrap(), task["id"]);

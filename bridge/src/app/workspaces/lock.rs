@@ -12,11 +12,7 @@ impl AppState {
             .ok_or_else(|| "locked must be a boolean".to_string())?;
         // Off-lock jobs write workspace snapshots back. Wait for them, and
         // never accept a lock after a removal has already been admitted.
-        if self.deferred_work.is_some()
-            || self.workspace_filesystem_busy(&workspace_id)
-            || self.workspace_reserved(&workspace_id)
-            || self.workspace_has_pending_shell(&workspace_id)
-        {
+        if self.workspace_metadata_busy(&workspace_id) {
             return Err(crate::reclaim::BUSY.to_string());
         }
         if self.workspaces.get(&workspace_id).is_none() {

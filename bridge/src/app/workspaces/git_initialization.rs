@@ -145,7 +145,9 @@ impl AppState {
         let workspace_id = require_str(params, "workspace_id")?;
         let source_id = require_str(params, "source_id")?;
         let targets = parse_git_init_targets(require_str(params, "target")?.as_str())?;
-        if self.workspace_reserved(&workspace_id) {
+        if self.workspace_manifest_busy(&workspace_id)
+            || self.workspace_contains_pending_shell(&workspace_id)
+        {
             return Err(crate::reclaim::BUSY.to_string());
         }
         let directory = self.resolve_workspace_directory(&workspace_id, &source_id)?;

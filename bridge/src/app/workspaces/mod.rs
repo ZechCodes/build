@@ -1193,7 +1193,7 @@ impl AppState {
             return Err("another filesystem operation is still running".to_string());
         }
         let workspace_id = require_str(params, "workspace_id")?;
-        if self.workspace_reserved(&workspace_id)
+        if self.workspace_manifest_busy(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
         {
             return Err(crate::reclaim::BUSY.to_string());

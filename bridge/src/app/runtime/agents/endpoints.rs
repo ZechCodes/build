@@ -866,6 +866,18 @@ impl AppState {
         root: &std::path::Path,
     ) -> Vec<Retirement> {
         let root = Self::canonical_root(root);
+        self.delivery_queue
+            .retain_queued(|turn| turn.tab_key().root != root);
+        self.retire_workspace_agent_sessions(&root)
+    }
+
+    /// A sequence of durable owner deletions may fail partway. Stop sessions
+    /// under this canonical checkout, leaving each queue to its own deletion.
+    #[track_caller]
+    pub(in crate::app) fn retire_workspace_agent_sessions(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Vec<Retirement> {
         let ended: Vec<SessionInstance> = self
             .session_registry
             .tab_keys()
@@ -873,9 +885,7 @@ impl AppState {
             .filter(|key| key.is_agent() && key.root == root)
             .filter_map(|key| self.session_registry.session_instance(&key))
             .collect();
-        self.delivery_queue
-            .retain_queued(|turn| turn.tab_key().root != root);
-        let retirements = self.retire_agent_tabs(&root);
+        let retirements = self.retire_agent_tabs(root);
         for instance in ended {
             self.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
         }

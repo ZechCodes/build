@@ -2,12 +2,13 @@
 //! preparation and the per-turn SettlingHandle guard remain in the runtime adapter.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 use std::time::Instant;
 
 use super::types::PendingAgentTurn;
 use crate::app::runtime::resume::RESUME_PHASE;
+use crate::app::scopes::{self, ScopeKey};
 use crate::app::TabKey;
 use crate::operation::OperationReceipt;
 use crate::templates::{without_trailing_standing_notes, USER_ASK_NOTE};
@@ -18,7 +19,8 @@ pub(in crate::app) use settling::NOTICE_SETTLE_WINDOW;
 
 #[derive(Default)]
 pub(in crate::app) struct DeliveryQueue {
-    queued: Vec<PendingAgentTurn>,
+    operations: Vec<Weak<()>>,
+    queued: Vec<QueuedTurn>,
     /// Turns that do not wake their agent yet. Not "on their way" to anyone:
     /// [`Self::holds_owner`] and [`Self::holds_agent`] do not count them, so no
     /// verb skips a turn of its own because one of these is waiting.
@@ -66,14 +68,50 @@ impl DeliveryCompletion {
 }
 
 pub(in crate::app) struct HeldConversationTurns {
-    queued: Vec<PendingAgentTurn>,
+    conversation_id: String,
+    queued: Vec<QueuedTurn>,
     settling: settling::SettlingTurns,
 }
 
-#[derive(Clone, Copy)]
+/// One synchronous mutation, entirely within its app guard. Dropping the
+/// checkpoint accepts its turns. Only refusal needs to visit the queue.
+#[must_use]
 pub(in crate::app) struct DeliveryCheckpoint {
-    queued: usize,
-    settling: usize,
+    operation: Arc<()>,
+    _local: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+struct QueuedTurn {
+    turn: PendingAgentTurn,
+    operation: Weak<()>,
+}
+
+impl QueuedTurn {
+    fn survives(&self, refused: &Weak<()>) -> bool {
+        if self.turn.survives_refusal || !self.operation.ptr_eq(refused) {
+            return true;
+        }
+        assert_conversation_scope(&self.turn.conversation_id);
+        false
+    }
+
+    /// A tentative turn cannot be the only carrier of another mutation's
+    /// notice. A committed turn can carry any later notice it will read.
+    fn carries(&self, other: &Self) -> bool {
+        self.turn.carries(&other.turn)
+            && (self.committed()
+                || (self.operation.ptr_eq(&other.operation) && !other.turn.survives_refusal))
+    }
+
+    fn committed(&self) -> bool {
+        self.turn.survives_refusal || self.operation.strong_count() == 0
+    }
+}
+
+fn assert_conversation_scope(id: &str) {
+    if cfg!(any(debug_assertions, test)) && scopes::is_entered() {
+        scopes::assert_exclusive(&ScopeKey::Conversation(id.to_owned()));
+    }
 }
 
 /// An exact pair of counters owed by one turn.
@@ -94,28 +132,31 @@ impl DeliveryQueue {
         &mut self,
         conversation_id: &str,
     ) -> HeldConversationTurns {
+        assert_conversation_scope(conversation_id);
         let (queued, remaining) = std::mem::take(&mut self.queued)
             .into_iter()
-            .partition(|turn: &PendingAgentTurn| turn.conversation_id == conversation_id);
+            .partition(|entry| entry.turn.conversation_id == conversation_id);
         self.queued = remaining;
         HeldConversationTurns {
+            conversation_id: conversation_id.to_owned(),
             queued,
             settling: self.settling.take_conversation(conversation_id),
         }
     }
 
     pub(in crate::app) fn restore_conversation(&mut self, mut held: HeldConversationTurns) {
-        // The deferred settlement's refusal checkpoint was taken while these
-        // earlier turns were held out of the queue. They still speak for a
-        // previously durable mutation, even if this reset is refused.
-        for turn in &mut held.queued {
-            turn.survives_refusal = true;
-        }
+        assert_conversation_scope(&held.conversation_id);
+        // Each turn keeps the operation it originally spoke for.
         self.queued.append(&mut held.queued);
         self.settling.restore(held.settling);
     }
+
     pub(in crate::app) fn enqueue(&mut self, turn: PendingAgentTurn) {
-        self.queued.push(turn);
+        assert_conversation_scope(&turn.conversation_id);
+        self.queued.push(QueuedTurn {
+            turn,
+            operation: self.operation(),
+        });
     }
 
     /// Queue a turn that waits out [`NOTICE_SETTLE_WINDOW`] before it wakes
@@ -134,25 +175,54 @@ impl DeliveryQueue {
     }
 
     fn enqueue_waiting(&mut self, turn: PendingAgentTurn, until: Option<Instant>) {
-        if self.queued.iter().any(|queued| queued.carries(&turn)) {
+        assert_conversation_scope(&turn.conversation_id);
+        let entry = QueuedTurn {
+            turn,
+            operation: self.operation(),
+        };
+        if self.queued.iter().any(|queued| queued.carries(&entry)) {
             return;
         }
-        self.settling.add(turn, until);
+        self.settling.add(entry, until);
     }
 
-    pub(in crate::app) fn checkpoint(&self) -> DeliveryCheckpoint {
+    pub(in crate::app) fn checkpoint(&mut self) -> DeliveryCheckpoint {
+        self.operations
+            .retain(|operation| operation.strong_count() > 0);
+        let operation = Arc::new(());
+        self.operations.push(Arc::downgrade(&operation));
         DeliveryCheckpoint {
-            queued: self.queued.len(),
-            settling: self.settling.len(),
+            operation,
+            _local: std::marker::PhantomData,
         }
+    }
+
+    /// A nested action has its own outcome. After it returns, any more
+    /// enqueues belong to the enclosing action again.
+    fn operation(&self) -> Weak<()> {
+        self.operations
+            .iter()
+            .rev()
+            .find(|operation| operation.strong_count() > 0)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub(in crate::app) fn refuse_since(&mut self, checkpoint: DeliveryCheckpoint) {
-        let earlier_len = checkpoint.queued.min(self.queued.len());
-        let mut appended = self.queued.split_off(earlier_len);
-        appended.retain(|turn| turn.survives_refusal);
-        self.queued.append(&mut appended);
-        self.settling.refuse_since(checkpoint.settling);
+        let refused = Arc::downgrade(&checkpoint.operation);
+        self.queued.retain(|entry| entry.survives(&refused));
+        self.settling.refuse(&refused);
+    }
+
+    /// Include every timed wake, even one that may expire during admission.
+    /// A passive reminder needs coverage only when a carrier exists.
+    pub(in crate::app) fn drain_candidates(&self) -> impl Iterator<Item = &PendingAgentTurn> {
+        self.queued()
+            .chain(self.settling.candidates(&self.queued))
+            .filter(|turn| {
+                self.agents_in_flight.is_empty()
+                    || !self.agents_in_flight.contains_key(&turn.tab_key())
+            })
     }
 
     /// Partition under the caller's existing AppState guard.
@@ -167,9 +237,15 @@ impl DeliveryQueue {
         mut hold: impl FnMut(&PendingAgentTurn) -> bool,
     ) -> Vec<PendingAgentTurn> {
         let agents_in_flight = &self.agents_in_flight;
-        let (held, mut ready) = std::mem::take(&mut self.queued)
-            .into_iter()
-            .partition(|turn| hold(turn) || agents_in_flight.contains_key(&turn.tab_key()));
+        let mut ready = Vec::new();
+        let mut held = Vec::new();
+        for entry in std::mem::take(&mut self.queued) {
+            if hold(&entry.turn) || agents_in_flight.contains_key(&entry.turn.tab_key()) {
+                held.push(entry);
+            } else {
+                ready.push(entry.turn);
+            }
+        }
         self.queued = held;
         self.settling.release(
             &mut ready,
@@ -193,6 +269,7 @@ impl DeliveryQueue {
     /// Mint accounting only after AppState-dependent preparation is complete.
     /// The caller must put this ticket into a per-turn RAII guard immediately.
     pub(in crate::app) fn start(&mut self, turn: &PendingAgentTurn) -> DeliveryTicket {
+        assert_conversation_scope(&turn.conversation_id);
         let ticket = DeliveryTicket {
             owner: turn.owner.clone(),
             told_agent: turn.says_something().then(|| turn.tab_key()),
@@ -248,12 +325,16 @@ impl DeliveryQueue {
 
     /// Re-entry happens before settling the old ticket under the same app lock.
     pub(in crate::app) fn requeue(&mut self, turn: PendingAgentTurn) {
-        self.queued.push(turn);
+        assert_conversation_scope(&turn.conversation_id);
+        // Once ticketed, the retry is independent of any open mutation.
+        self.queued.push(QueuedTurn {
+            turn,
+            operation: Weak::new(),
+        });
     }
 
     pub(in crate::app) fn holds_owner(&self, owner: &str) -> bool {
-        self.owners_in_flight.contains_key(owner)
-            || self.queued.iter().any(|turn| turn.owner == owner)
+        self.owners_in_flight.contains_key(owner) || self.queued().any(|turn| turn.owner == owner)
     }
 
     /// Archive admission includes waiting wakes, silent starts and executions.
@@ -264,8 +345,7 @@ impl DeliveryQueue {
     pub(in crate::app) fn holds_agent(&self, key: &TabKey) -> bool {
         self.agents_in_flight.contains_key(key)
             || self
-                .queued
-                .iter()
+                .queued()
                 .any(|turn| turn.says_something() && turn.tab_key() == *key)
     }
 
@@ -274,8 +354,7 @@ impl DeliveryQueue {
     pub(in crate::app) fn has_pending_wake(&self, key: &TabKey) -> bool {
         self.regular_wakes_in_flight.contains_key(key)
             || self
-                .queued
-                .iter()
+                .queued()
                 .any(|turn| !turn.is_stall_maintenance() && turn.tab_key() == *key)
             || self.settling.has_pending_wake(key)
     }
@@ -289,8 +368,7 @@ impl DeliveryQueue {
     }
 
     pub(in crate::app) fn agent_has_queued_resume(&self, key: &TabKey) -> bool {
-        self.queued
-            .iter()
+        self.queued()
             .any(|turn| turn.phase == RESUME_PHASE && turn.tab_key() == *key)
     }
 
@@ -318,8 +396,15 @@ impl DeliveryQueue {
         &mut self,
         mut keep: impl FnMut(&PendingAgentTurn) -> bool,
     ) {
-        self.queued.retain(|turn| keep(turn));
-        self.settling.retain(keep);
+        let mut checked = |turn: &PendingAgentTurn| {
+            let retained = keep(turn);
+            if !retained {
+                assert_conversation_scope(&turn.conversation_id);
+            }
+            retained
+        };
+        self.queued.retain(|entry| checked(&entry.turn));
+        self.settling.retain(checked);
     }
 
     /// Attach an accepted plan operation to the newest unassigned turn for its
@@ -337,16 +422,21 @@ impl DeliveryQueue {
             .payload
             .as_ref()
             .ok_or("thread.post: accepted plan operation has no bounded payload")?;
+        let operation = self.operation();
         let turn = self
             .queued
             .iter_mut()
             .rev()
+            .filter(|entry| entry.operation.ptr_eq(&operation))
+            .map(|entry| &mut entry.turn)
             .find(|turn| {
                 turn.operation_id.is_none()
                     && turn.owner == delivery.owner_id
                     && turn.agent_id == delivery.agent_id
             })
             .ok_or("thread.post: plan session opened without a delivery turn")?;
+        assert_conversation_scope(&turn.conversation_id);
+        assert_conversation_scope(&receipt.conversation_id);
         turn.operation_id = Some(receipt.operation_id.clone());
         turn.conversation_id = receipt.conversation_id.clone();
         turn.model_choice = delivery.model_choice.clone();
@@ -404,17 +494,17 @@ impl DeliveryQueue {
     }
 
     pub(in crate::app) fn queued(&self) -> impl Iterator<Item = &PendingAgentTurn> {
-        self.queued.iter()
+        self.queued.iter().map(|entry| &entry.turn)
     }
 
     #[cfg(test)]
     pub(in crate::app) fn queued_nth(&self, index: usize) -> Option<&PendingAgentTurn> {
-        self.queued.get(index)
+        self.queued.get(index).map(|entry| &entry.turn)
     }
 
     #[cfg(test)]
     pub(in crate::app) fn queued_last(&self) -> Option<&PendingAgentTurn> {
-        self.queued.last()
+        self.queued.last().map(|entry| &entry.turn)
     }
 
     #[cfg(test)]

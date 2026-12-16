@@ -17,11 +17,8 @@ import { layoutState, revealFace, subscribeLayout } from "./layoutController.js"
 import { layoutMenuButtonHtml } from "./layoutMenu.js";
 import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
 import { surfaceContext } from "./surfaceContext.js";
+import { mountTaskChat as builtInTaskChat } from "./taskChat.js";
 import { subscribeFeed } from "./taskFeed.js";
-
-// The task chat is another slice's module (#1665). Until it is in the tree a
-// task row opens its page, as it always has.
-const builtInTaskChat = Object.values(import.meta.glob("./taskChat.js", { eager: true }))[0]?.mountTaskChat ?? null;
 
 /** Chromium refuses `focus()` for a frame or two after an ancestor stops being
  *  inert, so a move of focus is asked again each frame until it lands. */

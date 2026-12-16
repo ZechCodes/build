@@ -126,7 +126,7 @@ function crumbsHtml(crumbs) {
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">
-    <button type="button" class="chat-head-back" data-chat-back>${ICON_CHEVRON_LEFT}<span>${BACK_TO}</span></button>
+    <button type="button" class="chat-head-back" data-chat-back aria-label="Back to Inbox">${ICON_CHEVRON_LEFT}<span>${BACK_TO}</span></button>
     ${crumbsHtml(head.crumbs)}
     <button type="button" class="chat-head-layout" data-chat-layout-menu aria-haspopup="menu" aria-expanded="false" title="${LAYOUT_MENU}" aria-label="${LAYOUT_MENU}">${ICON_COLUMNS}</button>
     ${openHtml(head.openHref)}

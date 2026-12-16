@@ -31,9 +31,9 @@ export const waitingHeadHtml = () =>
 /** The stand-in head under `host`, or null once a conversation is there. */
 export const waitingHead = (host) => host?.querySelector(`[${WAITING}]`) || null;
 
-/** A head formed by core/chatHeader.js says which form it took, and carries
- *  the controls of that form with the conversation's page already on them. */
-const formsItsOwnControls = (head) => head.dataset.chatHeader !== undefined;
+/** Agent chats bring their own controls. The plain Agents overview needs
+ *  the host's Back button and layout menu just like the loading header. */
+const formsItsOwnControls = (head) => ["compact", "single"].includes(head.dataset.chatHeader);
 
 function dress(head, href) {
   if (!head.querySelector(BACK)) {

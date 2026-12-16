@@ -28,8 +28,27 @@ it("keeps task drafts separate through a layout change and temporary width fallb
     expect(await reply.inputValue()).toBe("Compare both options");
     await page.setViewportSize({ width: 1720, height: 900 });
     await first.click();
-    expect(await reply.inputValue()).toBe("Keep the regression test");
+    // The task draft is restored from IndexedDB on remount.
+    await expect.poll(() => reply.inputValue()).toBe("Keep the regression test");
     expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual(workspace);
     await disposeWatchedTaskInbox(page);
   }, { width: 1720, height: 900 });
 }, 45000);
+
+it("leaves the docked task header draggable and Back clear of the window controls", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountWatchedTaskInbox(page, basePath, { unread: true });
+    await page.evaluate(() => {
+      document.documentElement.dataset.windowControlsOverlay = "";
+      document.documentElement.style.setProperty("--window-controls-x", "84px");
+      window.__layoutModules.inbox.setInboxView("inbox");
+    });
+    await page.locator("#inbox-list").getByText("Quiet task", { exact: true }).click();
+    const head = page.locator(".task-chat-header");
+    const back = head.locator("[data-task-chat-back]");
+    expect(await head.evaluate(el => getComputedStyle(el).webkitAppRegion)).toBe("drag");
+    expect(await back.evaluate(el => getComputedStyle(el).webkitAppRegion)).toBe("no-drag");
+    expect((await back.boundingBox()).x).toBeGreaterThanOrEqual(84);
+    await disposeWatchedTaskInbox(page);
+  }, { width: 1280, height: 800 });
+});

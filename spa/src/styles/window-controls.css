@@ -45,7 +45,7 @@
   }
   /* Back leans into the head's ordinary padding; here that padding is the
      clearance, and it stands clear with everything else. */
-  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .chat-back {
+  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-back, .chat-head-back, .task-chat-back) {
     margin-left:0;
   }
 }

@@ -433,3 +433,12 @@ it("applies host geometry changes atomically while the inbox floats", async () =
     expect(failures).toEqual([]);
   }, { width: 1280, height: 800 });
 }, 30_000);
+
+it("keeps the docked agent's Back button clear of the native controls", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountWindowControls(page, basePath, { layout: "one", chat: true });
+    const back = page.locator(".rail-head [data-chat-back]");
+    expect((await back.boundingBox()).x).toBeGreaterThanOrEqual(84);
+  }, { width: 1280, height: 800 });
+});

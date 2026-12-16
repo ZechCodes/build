@@ -38,7 +38,7 @@ export async function standHeaderChat(page, basePath, kind = "project") {
     await cache.writeCached({ deviceId: "nav-device", entityId, kind: "row" }, {
       kind, entity_id: entityId, project_id: "build", workspace_id: kind === "workspace" ? "current" : null, agents: [{
         id: "header-agent", ordinal: 1, provider: "claude_adk", state: "live",
-        name: "Build", topic: "Bridge roll and #564", model: "claude-opus-5",
+        name: "Build reviewer", topic: "Bridge roll and #564", model: "claude-opus-5",
         watched: true, working: false, unread_count: 0, has_terminal: false,
       }],
     });

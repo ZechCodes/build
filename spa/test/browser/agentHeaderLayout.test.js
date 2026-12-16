@@ -40,9 +40,10 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
           toolbarBottom: rect("#toolbar").bottom, panelTop: panel.top,
           headInPanel: within(rect(".rail-head"), panel),
           harnessInHead: within(rect(".rail-head .rail-harness-icon svg"), rect(".rail-head")),
-          reachable: ["#inbox-open", ".rail-head [data-chat-back]", ".rail-head [data-layout-menu]", "#railinput"].map(reachable),
-          order: [rect(".rail-head [data-chat-back]").right <= rect(".rail-head .rail-harness-icon svg").left,
-            rect(".rail-head .rail-who").right <= rect(".rail-head [data-layout-menu]").left],
+          reachable: ["#inbox-open", ".rail-head [data-chat-back]", ".rail-head [data-chat-layout-menu]", "#railinput"].map(reachable),
+          order: [rect(".rail-head [data-chat-back]").right <= rect(".rail-head .chat-head-crumbs").left,
+            rect(".rail-head .chat-head-crumbs").right <= rect(".rail-head [data-chat-layout-menu]").left,
+            rect(".rail-head .chat-head-bar").bottom <= rect(".rail-head .rail-who").top],
           overflow: document.documentElement.scrollWidth > innerWidth,
           // Back joined a head that was already full: the name keeps room to
           // be read, and no control is pushed out past the head's end.
@@ -61,7 +62,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
       expect(facts.headInPanel).toBe(true);
       expect(facts.harnessInHead).toBe(true);
       expect(facts.reachable).toEqual([true, true, true, true]);
-      expect(facts.order).toEqual([true, true]);
+      expect(facts.order).toEqual([true, true, true]);
       expect(facts.overflow).toBe(false);
       expect(await page.locator(".rail-head .agent-model-badge").count()).toBe(0);
     }, { width: 390, height: 844 });

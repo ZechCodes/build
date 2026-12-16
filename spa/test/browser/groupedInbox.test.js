@@ -224,6 +224,9 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
       return Math.abs(done.y + done.height - (frame.y + frame.height));
     };
     expect(await inReach()).toBeLessThan(1);
+    // Keep the pointer off the rows. Scrolling under it triggers hover
+    // transitions unrelated to the cache update this assertion measures.
+    await page.mouse.move(0, 0);
     await scroll.evaluate(el => {
       el.scrollTop = el.querySelector("[data-inbox-group=working]").offsetTop;
       for (const animation of el.getAnimations({ subtree: true })) animation.finish();

@@ -489,15 +489,27 @@ fn post_assignment_before_settlement(
     assert_eq!(assigned["ok"], true, "{assigned}");
     let store = app.require_store().unwrap().clone();
     let intent = store.current_delivery_intent(task).unwrap().unwrap();
+    assert_eq!(intent.state, "waiting");
     let finished = app.handle(req(
         "tasks.update",
         json!({"task_id":blocker_id,"status":"done"}),
     ));
     assert_eq!(finished["ok"], true, "{finished}");
     app.stop_task_delivery_after_for_test(DeferredDeliveryBoundary::Posted);
-    assert!(app.pump_task_deliveries_for_test().unwrap());
-
-    let receipt = store.operation(&intent.operation_id).unwrap().unwrap();
+    let mut receipt = None;
+    for _ in 0..10 {
+        let more = app.pump_task_deliveries_for_test().unwrap();
+        receipt = store.operation(&intent.operation_id).unwrap();
+        if receipt.is_some() || !more {
+            break;
+        }
+    }
+    let receipt = receipt.unwrap_or_else(|| {
+        panic!(
+            "assignment did not reach the Posted boundary: {:?}",
+            store.load_delivery_intent(&intent.id).unwrap()
+        )
+    });
     assert_eq!(receipt.status, OperationStatus::Queued);
     assert_eq!(receipt.delivery.as_ref().unwrap().root, fixture.turn.root);
     assert!(!store

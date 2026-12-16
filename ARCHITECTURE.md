@@ -4093,6 +4093,13 @@ previous binary's SQL. Task JSON and sync revisions keep their existing
 public shapes. Workspace bookkeeping appends its timeline event by ID in a
 transaction without rewriting the task row.
 
+Assignment settlement checks the current generation and the matching accepted
+receipt in the same transaction as the task write. A later blocker preserves
+the task's column while the accepted receipt settles. Before recording a
+failure, the writer checks whether the assessed prerequisite closures changed.
+If they did and no post was accepted, the next delivery pass prepares an
+updated brief for the same operation.
+
 The common tracker writer journals status, state and title changes, so ordinary
 updates, review lifecycle writes and workspace finish all reach the same
 reconciliation rule. `app/tracker/waiting_on.rs` drains bounded pages at startup

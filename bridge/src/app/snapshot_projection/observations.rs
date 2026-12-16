@@ -3,11 +3,14 @@ mod physical;
 #[cfg(test)]
 mod tests;
 
+use super::super::board::cache::DiffCacheRefresh;
+use super::super::{BoardWarmupTimings, CacheEffect};
 use super::workspace_reviews::{RenderedWorkspaceReviewRefresh, WorkspaceReviewRefresh};
 use super::*;
 pub(super) use physical::PhysicalVersions;
 use physical::{PhysicalInputs, PhysicalObservations};
 use std::path::Path;
+use std::time::Instant;
 
 pub(in crate::app) struct SnapshotObservationRefresh {
     physical: PhysicalInputs,
@@ -36,11 +39,46 @@ impl AppState {
         self.snapshot_observations.ready = true;
     }
 
-    pub(super) fn warm_snapshot_board_observations(&mut self) {
+    pub(super) fn warm_snapshot_board_observations(
+        &mut self,
+        startup: bool,
+    ) -> Option<BoardWarmupTimings> {
         #[cfg(test)]
         use crate::workspace::warm_work_counts::{self as work, Phase};
         #[cfg(test)]
         let _warm_phase = work::phase(Phase::Construction);
+        let capture_started = startup.then(Instant::now);
+        let jobs = self.capture_snapshot_board_warmup();
+        let mut timings = capture_started.map(|started| BoardWarmupTimings {
+            capture: started.elapsed(),
+            ..Default::default()
+        });
+
+        #[cfg(test)]
+        let _pass = work::phase(Phase::ComputeStore);
+        let mut board_changed = false;
+        for job in jobs {
+            #[cfg(test)]
+            work::job();
+            if let Some(timings) = timings.as_mut() {
+                board_changed |= self.install_measured_board_warmup_job(job, timings);
+            } else if let Some(entry) = job.compute(None) {
+                self.store_diff_entry(entry);
+            }
+        }
+        if let Some(timings) = timings.as_mut().filter(|_| board_changed) {
+            // One notice sees every entry in this pass. Clients and watcher
+            // reconciliation start after shared() publishes the first board.
+            let started = Instant::now();
+            self.note_board_changed();
+            timings.install += started.elapsed();
+        }
+        timings
+    }
+
+    fn capture_snapshot_board_warmup(&mut self) -> Vec<DiffCacheRefresh> {
+        #[cfg(test)]
+        use crate::workspace::warm_work_counts::{self as work, Phase};
         let run_ids = self.runs.keys().cloned().collect::<Vec<_>>();
         let project_ids = self
             .projects
@@ -86,15 +124,34 @@ impl AppState {
                 .filter(|(id, repositories)| self.workspace_summary_of(id, repositories).is_none())
                 .map(|(id, repositories)| self.workspace_summary_refresh(&id, repositories)),
         );
-        #[cfg(test)]
-        let _pass = work::phase(Phase::ComputeStore);
-        for job in jobs {
-            #[cfg(test)]
-            work::job();
-            if let Some(entry) = job.compute(None) {
-                self.store_diff_entry(entry);
+        jobs
+    }
+
+    fn install_measured_board_warmup_job(
+        &mut self,
+        job: DiffCacheRefresh,
+        timings: &mut BoardWarmupTimings,
+    ) -> bool {
+        let sample = match &job {
+            DiffCacheRefresh::RunStat { .. } => &mut timings.run_stat,
+            DiffCacheRefresh::ExternalScan { .. } => &mut timings.external_scan,
+            DiffCacheRefresh::WorkspaceSummary { .. } => &mut timings.workspace_summary,
+        };
+        let started = Instant::now();
+        let entry = job.compute(None);
+        sample.compute += started.elapsed();
+        sample.jobs += 1;
+        let Some(entry) = entry else { return false };
+
+        let started = Instant::now();
+        let mut board_changed = false;
+        for effect in self.install_diff_entry(entry) {
+            match effect {
+                CacheEffect::BoardChanged => board_changed = true,
             }
         }
+        timings.install += started.elapsed();
+        board_changed
     }
     /// Startup owns the state exclusively. Keep the initial physical warmup
     /// separate from loading review SQL, as in the periodic producer.

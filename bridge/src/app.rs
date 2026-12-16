@@ -705,6 +705,21 @@ struct StartupTimings {
     phase_started: Instant,
 }
 
+#[derive(Default)]
+struct BoardWarmupTimings {
+    capture: Duration,
+    install: Duration,
+    run_stat: BoardWarmupJobTiming,
+    external_scan: BoardWarmupJobTiming,
+    workspace_summary: BoardWarmupJobTiming,
+}
+
+#[derive(Default)]
+struct BoardWarmupJobTiming {
+    jobs: usize,
+    compute: Duration,
+}
+
 impl StartupTimings {
     fn new() -> Self {
         let started = Instant::now();
@@ -716,6 +731,29 @@ impl StartupTimings {
 
     fn phase(&mut self, name: &str) {
         Self::log(name, self.phase_started.elapsed());
+        self.phase_started = Instant::now();
+    }
+
+    fn projection_phase(&mut self, name: &str, warmup: Option<BoardWarmupTimings>) {
+        let Some(warmup) = warmup else {
+            self.phase(name);
+            return;
+        };
+        let ms = |elapsed: Duration| elapsed.as_secs_f64() * 1000.0;
+        crate::logline::say(format_args!(
+            "app.shared.startup phase={name} elapsed_ms={:.3} capture_ms={:.3} install_ms={:.3} \
+             run_stat_jobs={} run_stat_compute_ms={:.3} external_scan_jobs={} \
+             external_scan_compute_ms={:.3} workspace_summary_jobs={} workspace_summary_compute_ms={:.3}",
+            ms(self.phase_started.elapsed()),
+            ms(warmup.capture),
+            ms(warmup.install),
+            warmup.run_stat.jobs,
+            ms(warmup.run_stat.compute),
+            warmup.external_scan.jobs,
+            ms(warmup.external_scan.compute),
+            warmup.workspace_summary.jobs,
+            ms(warmup.workspace_summary.compute),
+        ));
         self.phase_started = Instant::now();
     }
 
@@ -1129,7 +1167,9 @@ impl AppState {
         }
         startup.phase("task_read_migration");
         let mut projection = StartupTimings::new();
-        self.initialize_snapshot_projection_with_phases(|name| projection.phase(name));
+        self.initialize_snapshot_projection_with_phases(Some(&mut |name, warmup| {
+            projection.projection_phase(name, warmup);
+        }));
         startup.phase("snapshot_projection");
         let state = Arc::new(AppMutex::new(self));
         let (changes, watchers, push_runtime) = {
@@ -1232,12 +1272,14 @@ fn shared_logs_startup_phase_durations() {
     if let Ok(entrypoint) = std::env::var(CHILD_ENV) {
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("mcp.sock");
-        let app = AppState::new_unrooted(
+        let mut app = AppState::new_unrooted(
             root.path().join("worktrees"),
             "main",
             true,
             socket.to_str().unwrap(),
         );
+        let repo = crate::git_fixture::init_repo_named(root.path(), "project");
+        app.add_project(repo, "main".into());
         let state = match entrypoint.as_str() {
             "shared" => app.shared(),
             "handler" => {
@@ -1281,9 +1323,20 @@ fn shared_logs_startup_phase_durations() {
 
             assert!(stamp.ends_with('Z'));
             time::OffsetDateTime::parse(stamp, &Rfc3339).unwrap();
-            let (phase, elapsed) = timing.split_once(" elapsed_ms=").unwrap();
+            let (phase, fields) = timing.split_once(' ').unwrap();
+            let mut fields = fields.split_whitespace();
+            let elapsed = fields.next().unwrap().strip_prefix("elapsed_ms=").unwrap();
             let elapsed = elapsed.parse::<f64>().unwrap();
             assert!(elapsed.is_finite() && elapsed >= 0.0);
+            let counts = match phase {
+                "snapshot.board_warmup_before_workspace_refresh" => Some([0, 1, 0]),
+                "snapshot.board_warmup_after_workspace_refresh" => Some([0, 0, 1]),
+                _ => None,
+            };
+            if let Some(counts) = counts {
+                assert_board_warmup_timing_fields(timing, fields.by_ref(), counts);
+            }
+            assert!(fields.next().is_none(), "{timing}");
             phase
         })
         .collect();
@@ -1310,6 +1363,41 @@ fn shared_logs_startup_phase_durations() {
         ],
         "{stderr}"
     );
+}
+
+#[cfg(test)]
+fn assert_board_warmup_timing_fields<'a>(
+    timing: &str,
+    fields: impl Iterator<Item = &'a str>,
+    counts: [usize; 3],
+) {
+    let fields = fields
+        .map(|field| field.split_once('=').unwrap())
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for name in [
+        "capture_ms",
+        "install_ms",
+        "run_stat_compute_ms",
+        "external_scan_compute_ms",
+        "workspace_summary_compute_ms",
+    ] {
+        let value = fields
+            .get(name)
+            .unwrap_or_else(|| panic!("missing {name}: {timing}"));
+        let value = value.parse::<f64>().unwrap();
+        assert!(value.is_finite() && value >= 0.0);
+    }
+    for (name, count) in [
+        "run_stat_jobs",
+        "external_scan_jobs",
+        "workspace_summary_jobs",
+    ]
+    .into_iter()
+    .zip(counts)
+    {
+        assert_eq!(fields[name].parse::<usize>().unwrap(), count, "{timing}");
+    }
+    assert_eq!(fields.len(), 8, "{timing}");
 }
 
 #[cfg(test)]

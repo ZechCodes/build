@@ -547,18 +547,22 @@ impl AppState {
     /// A computed entry, stored as if its refresh had just landed — for a
     /// flush that walked the checkout itself.
     pub(in crate::app) fn store_diff_entry(&mut self, entry: DiffCacheEntry) {
-        match entry {
+        let effects = self.install_diff_entry(entry);
+        self.apply_cache_effects(effects);
+    }
+
+    /// Install the cache value and return the board notice for the caller to send.
+    pub(in crate::app) fn install_diff_entry(&mut self, entry: DiffCacheEntry) -> Vec<CacheEffect> {
+        let now = std::time::Instant::now();
+        let publication = match entry {
             DiffCacheEntry::RunStat { run_id, stat } => {
-                self.store_run_stat(run_id, stat, std::time::Instant::now());
+                self.board.diff_mut().prepare_run_stat(run_id, stat, now)
             }
             entry => {
-                let effects = self
-                    .board
-                    .diff_mut()
-                    .store_entry_for_adapter(entry, std::time::Instant::now());
-                self.apply_cache_effects(effects);
+                CachePublication::Settled(self.board.diff_mut().store_entry_for_adapter(entry, now))
             }
-        }
+        };
+        self.finish_cache_publication(publication)
     }
 
     /// A run's diffstat, as of `now` — what a flush that walked the checkout
@@ -645,13 +649,19 @@ impl AppState {
     }
 
     fn apply_cache_publication(&mut self, publication: CachePublication) {
+        let effects = self.finish_cache_publication(publication);
+        self.apply_cache_effects(effects);
+    }
+
+    fn finish_cache_publication(&mut self, publication: CachePublication) -> Vec<CacheEffect> {
         match publication {
-            CachePublication::Settled(effects) => self.apply_cache_effects(effects),
+            CachePublication::Settled(effects) => effects,
             CachePublication::RunStatChanged(pending) => {
                 let run_id = pending.run_id().to_owned();
                 self.board.diff_mut().commit_changed_run_stat(pending);
                 self.publish_owner_snapshot_projection(&run_id);
                 self.note_entity_settled(&run_id);
+                Vec::new()
             }
         }
     }

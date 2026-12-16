@@ -25,7 +25,14 @@ const libsodiumShim = {
 // One env var feeds both sides of the comparison: import.meta.env in the
 // bundle, and the version.json the plugin below emits beside it.
 const buildVersion = process.env.VITE_BUILD_VERSION || "dev";
-const testWorkers = Math.max(1, Math.min(12, Math.floor(availableParallelism() / 2)));
+const spaWorkerBudget = {
+  name: "spa-worker-budget",
+  configureVitest({ vitest }) {
+    // The projects share the root budget. An inherited maxWorkers in their
+    // own config would take precedence over the root's CLI override.
+    vitest.config.maxWorkers ??= Math.max(1, Math.min(12, Math.floor(availableParallelism() / 2)));
+  },
+};
 
 /** A versioned bundle is deployable, so it must never inherit the browser-only
  * local relay fallback. Development builds keep the zero-config localhost
@@ -70,7 +77,7 @@ export default defineConfig({
   // The suites pass or fail differently on other Node versions (Web Locks
   // exist on some and not others), so the gate refuses a Vitest run on the
   // wrong one before it starts. It never refuses a build.
-  plugins: [pinnedNodeGate(), libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
+  plugins: [pinnedNodeGate(), spaWorkerBudget, libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
   build: {
     outDir: "../skriftapp/buildapp/static",
     emptyOutDir: true,
@@ -79,7 +86,6 @@ export default defineConfig({
   test: {
     // Unit and layout files share one worker budget. Each isolated layout
     // file reuses a local Chromium driver and starts fresh page contexts.
-    maxWorkers: testWorkers,
     sequence: { sequencer: SuiteSequencer },
     projects: [
       {

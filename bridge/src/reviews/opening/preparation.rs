@@ -223,14 +223,40 @@ fn prepare_directory(
 }
 
 #[cfg(test)]
+struct SourceLockProbe {
+    skip: usize,
+    callback: Box<dyn FnOnce()>,
+}
+
+#[cfg(test)]
 thread_local! {
-    static BEFORE_SOURCE_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    static BEFORE_SOURCE_LOCK: std::cell::RefCell<Option<SourceLockProbe>> =
         const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-pub(crate) fn before_next_source_lock_for_test(callback: impl FnOnce() + 'static) {
-    BEFORE_SOURCE_LOCK.with(|slot| slot.replace(Some(Box::new(callback))));
+pub(crate) fn before_source_lock_for_test(skip: usize, callback: impl FnOnce() + 'static) {
+    BEFORE_SOURCE_LOCK.with(|slot| {
+        slot.replace(Some(SourceLockProbe {
+            skip,
+            callback: Box::new(callback),
+        }))
+    });
+}
+
+#[cfg(test)]
+fn probe_source_lock() {
+    let ready = BEFORE_SOURCE_LOCK.with_borrow_mut(|slot| {
+        let probe = slot.as_mut()?;
+        if probe.skip == 0 {
+            return slot.take();
+        }
+        probe.skip -= 1;
+        None
+    });
+    if let Some(probe) = ready {
+        (probe.callback)();
+    }
 }
 
 fn checked_source_lock(
@@ -239,17 +265,23 @@ fn checked_source_lock(
     source: &std::path::Path,
     deadline: std::time::Instant,
 ) -> Result<crate::source_sync::SyncLock, String> {
-    hooks.check_workspace(&request.workspace)?;
-    #[cfg(test)]
-    if let Some(callback) = BEFORE_SOURCE_LOCK.with(|slot| slot.take()) {
-        callback();
+    loop {
+        hooks.check_workspace(&request.workspace)?;
+        #[cfg(test)]
+        probe_source_lock();
+        let (lock, _) = crate::source_sync::SyncLock::acquire(
+            source,
+            deadline.saturating_duration_since(std::time::Instant::now()),
+        )
+        .ok_or("busy: source repository is being synchronized")?;
+        if hooks.source_placement_current()? {
+            return Ok(lock);
+        }
+        drop(lock);
+        if std::time::Instant::now() >= deadline {
+            return Err("busy: review source placement kept changing".into());
+        }
     }
-    crate::source_sync::SyncLock::acquire(
-        source,
-        deadline.saturating_duration_since(std::time::Instant::now()),
-    )
-    .map(|(lock, _)| lock)
-    .ok_or_else(|| "busy: source repository is being synchronized".into())
 }
 
 fn capture_initial(

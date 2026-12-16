@@ -362,6 +362,9 @@ async fn authenticated_mcp_close_publishes_closed_workspace_before_reply() {
 
 #[test]
 fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
+    use crate::lifecycle::{PendingRow, PendingState};
+    use crate::worktree::{canonical_planned_path, external_worktree_id};
+
     let home = tempfile::tempdir().unwrap();
     let (_repository, mut app, project) = tracked(home.path());
     let workspace = workspace(&mut app, &project, "source move pending");
@@ -370,15 +373,19 @@ fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
         .clone();
     let (shared, handler) = shared_handler(app);
 
-    // The pending project hold outlives native Git in the detached source
-    // edit's settle window.
-    shared.lock().unwrap().source_moves.begin(&project);
+    // The source job's pending row outlives native Git in its settle window.
+    let pending = PendingRow::on_directory(
+        external_worktree_id(&canonical_planned_path(&source)),
+        "Pending source move".into(),
+        PendingState::Updating,
+    );
+    let row = shared.lock().unwrap().reserve_row(pending).unwrap();
     assert!(crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO).is_some());
     let refused = handler.call(
         SessionSender::detached("review-source-moving"),
         req("tasks.review.open", open_params(&workspace)),
     );
-    shared.lock().unwrap().source_moves.end(&project);
+    shared.lock().unwrap().release_row(&row.entity_id);
 
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(
@@ -394,7 +401,7 @@ fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
 #[test]
 fn opening_revalidates_a_source_repointed_before_native_git_admission() {
     use crate::reviews::model::ReviewPreparationState;
-    use crate::reviews::opening::before_next_source_lock_for_test;
+    use crate::reviews::opening::before_source_lock_for_test;
     use crate::test_support::off_lock::OffLockGate;
     use std::time::Duration;
 
@@ -415,13 +422,24 @@ fn opening_revalidates_a_source_repointed_before_native_git_admission() {
         .unwrap()
         .id;
     let workspace = workspace(&mut app, &project, "repoint before Git");
+    let review_source = app
+        .workspaces
+        .get(&workspace)
+        .unwrap()
+        .directories
+        .iter()
+        .find(|directory| directory.is_git)
+        .unwrap()
+        .source_path
+        .clone();
     let key = app.tracker_project_path(&project).unwrap();
     let store = app.tracker_store().unwrap().clone();
     let (shared, handler) = shared_handler(app);
     let job = deferred_open(&shared, &workspace);
     let (gate, pause) = OffLockGate::new();
     let worker = std::thread::spawn(move || {
-        before_next_source_lock_for_test(move || gate.arrive());
+        // Pause the lock acquisition for remote configuration.
+        before_source_lock_for_test(1, move || gate.arrive());
         job.run()
     });
     pause.wait_for_arrival();
@@ -432,7 +450,7 @@ fn opening_revalidates_a_source_repointed_before_native_git_admission() {
             json!({"project_id": project, "source_id": source, "path": replacement.path()}),
         ),
     );
-    let source_lock = crate::source_sync::SyncLock::acquire(original.path(), Duration::ZERO);
+    let source_lock = crate::source_sync::SyncLock::acquire(&review_source, Duration::ZERO);
     let free_after_repoint = source_lock.is_some();
     drop(source_lock);
     pause.release();
@@ -450,9 +468,9 @@ fn opening_revalidates_a_source_repointed_before_native_git_admission() {
         .load_review_opening(&key, "publish-workspace-review")
         .unwrap()
         .unwrap();
-    assert!(!opening.bindings.is_empty());
-    assert!(opening.bindings.iter().all(|binding| matches!(
-        binding.preparation,
-        ReviewPreparationState::Planned | ReviewPreparationState::BranchCreated
-    )));
+    assert_eq!(opening.bindings.len(), 1);
+    assert_eq!(
+        opening.bindings[0].preparation,
+        ReviewPreparationState::BranchCreated
+    );
 }

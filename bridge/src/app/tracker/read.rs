@@ -81,7 +81,10 @@ impl AppState {
 }
 
 impl TaskReadContext {
-    pub(in crate::app) fn task_scope_owner(&self, task: &str) -> Result<OwnerChain, OwnerResolveError> {
+    pub(in crate::app) fn task_scope_owner(
+        &self,
+        task: &str,
+    ) -> Result<OwnerChain, OwnerResolveError> {
         let key = self
             .admission_keys
             .get(task)

@@ -5,7 +5,7 @@ pub mod git;
 mod journal;
 mod preparation;
 #[cfg(test)]
-pub(crate) use preparation::before_next_source_lock_for_test;
+pub(crate) use preparation::before_source_lock_for_test;
 mod recovery;
 
 use delivery::{deliver_reviewer, initialize_dispatch};
@@ -52,8 +52,8 @@ pub enum OpeningStep {
 /// Git and file work run off that lock. Dispatch must deduplicate operation_id.
 pub trait OpeningHooks {
     fn check_workspace(&self, workspace: &Workspace) -> Result<(), String>;
-    /// Check the captured registry generation using only a fresh reader.
-    /// This hook runs with the source lock held and cannot call into app state.
+    /// Check the captured registry generation through a fresh read-only
+    /// snapshot while the source lock is held.
     fn source_placement_current(&self) -> Result<bool, String> {
         Ok(true)
     }

@@ -78,6 +78,14 @@ pub(in crate::app) struct ScanTotals {
 }
 
 impl ScanResult {
+    fn board_effects(self) -> Vec<CacheEffect> {
+        if self == Self::Material {
+            vec![CacheEffect::BoardChanged]
+        } else {
+            Vec::new()
+        }
+    }
+
     // Both callers discard the old row. Normalize only its sampled age so
     // derived equality still checks every other field, including future ones.
     fn replaced_row(old: &mut ExternalWorktree, new: &ExternalWorktree) -> Self {
@@ -487,13 +495,8 @@ impl DiffCache {
             ScanResult::AgeOnly => self.scan_totals.age_only += 1,
             ScanResult::Material => self.scan_totals.material += 1,
         }
-        let effects = if result == ScanResult::Material {
-            vec![CacheEffect::BoardChanged]
-        } else {
-            Vec::new()
-        };
         CachePublication::Settled {
-            effects,
+            effects: result.board_effects(),
             scan_result: Some(result),
         }
     }
@@ -568,21 +571,21 @@ impl DiffCache {
         else {
             return Vec::new();
         };
-        let changed = scan
+        let result = scan
             .worktrees
             .iter()
             .position(|known| known.path == worktree.path)
-            .is_none_or(|index| {
+            .map_or(ScanResult::Material, |index| {
                 let mut old = scan.worktrees.remove(index);
-                ScanResult::replaced_row(&mut old, &worktree) == ScanResult::Material
+                ScanResult::replaced_row(&mut old, &worktree)
             });
         scan.worktrees.push(worktree);
         crate::worktree::sort_checkouts(&mut scan.worktrees);
-        if !changed {
-            return Vec::new();
+        // Even a quiet age refresh can overtake a scan that saw a since-undone edit.
+        if result != ScanResult::Unchanged {
+            self.supersede(&DiffCacheKey::ExternalScan(project_id.to_string()));
         }
-        self.supersede(&DiffCacheKey::ExternalScan(project_id.to_string()));
-        vec![CacheEffect::BoardChanged]
+        result.board_effects()
     }
 
     /// The adapter supplies the already-canonical path. No filesystem work is

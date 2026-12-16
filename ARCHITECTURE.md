@@ -1355,11 +1355,17 @@ refresh schedules existing single-flight jobs from observed checkout paths.
 External scans and exact-path updates order checkouts by newest HEAD commit
 time, then canonical path, with undated commits last. The wire carries both
 `head_committed_at` and the sampled `head_age_seconds`. Only the age is ignored
-when comparing rows. An age-only scan refreshes the sample and scan TTL
-without advancing `changed_at` or publishing the board. Clients can retain an
-older age until the next publication. The first readable scan and the first
-failure in a sequence count as material changes. Repeated failures retain
-readable rows and refresh the retry clock without another board notice.
+when deciding whether to notify the board. An age-only scan refreshes the
+sample and scan TTL without advancing `changed_at` or publishing the board.
+Clients can retain an older age until the next publication.
+
+An exact-path update that changes only the sampled age quietly supersedes a
+pending full scan, which may have seen an edit already undone. An identical
+row leaves the scan in flight. Neither update extends the full scan TTL.
+
+The first readable scan and the first failure in a sequence count as material
+changes. Repeated failures retain readable rows and refresh the retry clock
+without another board notice.
 Recovery clears the failure timestamp and compares against the retained rows.
 An identical or age-only recovery stays quiet.
 

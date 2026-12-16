@@ -43,6 +43,11 @@
   :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.rail-head, .task-chat-header) {
     padding-left:max(16px, var(--window-controls-inset));
   }
+  /* Back leans into the head's ordinary padding; here that padding is the
+     clearance, and it stands clear with everything else. */
+  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .chat-back {
+    margin-left:0;
+  }
 }
 :root[data-window-controls-overlay] #verbar {
   min-height:44px; padding-left:env(titlebar-area-x, var(--window-controls-x));
@@ -66,15 +71,20 @@
   content:""; position:fixed; top:0; left:0; right:0; height:44px;
   pointer-events:none; -webkit-app-region:drag;
 }
-:root[data-window-controls-overlay] :is(.toolbar, .inbox-head, .rail-head) {
+:root[data-window-controls-overlay] :is(.toolbar, .inbox-head, .rail-head, .task-chat-header) {
   -webkit-app-region:drag;
 }
 /* Portalled menus live outside the bar. Mark the full popup and every child,
    plus every interactive target and descendant, so an SVG/text hit stays a
-   click. This rule only applies while native window chrome overlays the SPA. */
+   click. This rule only applies while native window chrome overlays the SPA.
+   The conversation host holds a tabindex only so focus can rest on it between
+   conversations (core/conversationHost.js): it is a pane, not a control, and
+   the head inside it is a bar like the others. `:where` keeps the rule's
+   weight where it was. */
 :root[data-window-controls-overlay] :is(button, a[href], input, select, textarea, summary,
-    [role="button"], [role="menu"], [role="menuitem"], [tabindex], [contenteditable="true"], .tbmenu, .splitmenu),
+    [role="button"], [role="menu"], [role="menuitem"], [tabindex]:where(:not(#conversation-host)),
+    [contenteditable="true"], .tbmenu, .splitmenu),
 :root[data-window-controls-overlay] :is(button, a[href], summary, [role="button"], [role="menu"],
-    [role="menuitem"], [tabindex], [contenteditable="true"], .tbmenu, .splitmenu) * {
+    [role="menuitem"], [tabindex]:where(:not(#conversation-host)), [contenteditable="true"], .tbmenu, .splitmenu) * {
   -webkit-app-region:no-drag;
 }

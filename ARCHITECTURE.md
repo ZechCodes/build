@@ -1022,10 +1022,13 @@ next acquisition starts fresh. Counter subtraction runs after unlock when
 the line is formatted. Deferred jobs retain the
 `app.off_lock_job.apply.<family>` label and append a fixed `job_kind` and
 `settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
-`run_stat`, `workspace_summary` and `external_scan` by kind. This covers named
-frames and labelled raw guards. A hold ending at a condition
-variable wait carries its recorded `released_at` timestamp when logged after
-the waiter next drops the guard. Each holder sample describes one hold even
+`run_stat`, `workspace_summary` and `external_scan` by kind. Accepted external
+scans append `scan_result=unchanged`, `scan_result=age-only` or
+`scan_result=material` to the same line. The counts cover only holds over
+100 ms. Superseded or abandoned jobs have no scan result. Hold logging covers
+named frames and labelled raw guards. A hold ending at a condition variable
+wait carries its recorded `released_at` timestamp when logged after the waiter
+next drops the guard. Each holder sample describes one hold even
 when a waiter encounters several. The priority queues' `p95_ms` fields describe
 total frame duration, and their depth counts dispatch waiting.
 Total duration, per-queue p95, slow-frame `total=`/`queued=` and the 200 ms
@@ -1342,6 +1345,16 @@ probe cannot replace a newer observation. The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
+
+External scans and exact-path updates order checkouts by newest HEAD commit
+time, then canonical path, with undated commits last. The wire carries both
+`head_committed_at` and the sampled `head_age_seconds`. Only the age is ignored
+when comparing rows. An age-only scan refreshes the sample and scan TTL
+without advancing `changed_at` or publishing the board. Clients can retain an
+older age until the next publication. The first scan, failure transitions
+and recovery count as material changes. Repeated failures retain readable
+rows and refresh the retry clock without another board notice.
+
 Git settlement stamps each affected repository path and its observed aliases.
 Capability, reopen and alias probes check these revisions because changing
 HEAD can leave a Ready workspace row unchanged. A successful project scratch

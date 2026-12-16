@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vite";
 import { channelIconsPlugin } from "./channelIcons.js";
+import { pinnedNodeGate } from "./test/setup/pinnedNode.js";
 import { SuiteSequencer } from "./test/setup/suiteSequencer.js";
 
 // libsodium-wrappers' ESM build imports "./libsodium.mjs", which actually lives
@@ -66,7 +67,10 @@ export function versionStampPlugin(version) {
 // Every dependency is bundled locally — no CDN at runtime.
 export default defineConfig({
   base: "/app/static/",
-  plugins: [libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
+  // The suites pass or fail differently on other Node versions (Web Locks
+  // exist on some and not others), so the gate refuses a Vitest run on the
+  // wrong one before it starts. It never refuses a build.
+  plugins: [pinnedNodeGate(), libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
   build: {
     outDir: "../skriftapp/buildapp/static",
     emptyOutDir: true,
@@ -100,6 +104,10 @@ export default defineConfig({
     // --localstorage-file, and vitest's jsdom environment will not replace a
     // global that is already there. Every suite is given one here instead.
     setupFiles: ["./test/setup/localStorage.js", "./test/setup/focusedWindow.js", "./test/setup/mediaBlob.js"],
+    // The Rust-backed suites run binaries Cargo builds from bridge/. They are
+    // built once here, for a run that selects one of those suites, so a cold
+    // compile is charged to no test's budget.
+    globalSetup: ["./test/setup/bridgeFixtureBuild.js"],
     // The DOM suites open with `await import("../src/app.js")`, which makes
     // the worker transform and execute the whole client module graph before
     // the first assertion. That is work, not waiting — and with the suite's

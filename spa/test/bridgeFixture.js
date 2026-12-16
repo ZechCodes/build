@@ -1,11 +1,28 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { resolve } from "node:path";
-import { ownProcessGroup } from "./lineProcess.js";
+import { relative, resolve } from "node:path";
+import { expect, inject } from "vitest";
+import { ownProcessGroup, startLineProcess } from "./lineProcess.js";
 
-// A standalone run may need a cold Cargo build. Timed preparation has its
-// own budget so compiler locks cannot hold a Vitest worker indefinitely.
-export const BRIDGE_FIXTURE_WAIT_MS = 480_000;
+/** The suites that run what Cargo builds from bridge/. A run that selects one
+ *  builds the bridge once before any file starts
+ *  (test/setup/bridgeFixtureBuild.js); a run that selects none needs no Rust
+ *  toolchain and builds nothing. */
+export const CARGO_BACKED_SUITES = Object.freeze([
+  "test/bridgeUpdateWire.test.js",
+  "test/doneSinceLeftWiring.test.js",
+  "test/namedCapabilitiesWiring.test.js",
+  "test/reconnectRepairWire.test.js",
+  "test/taskUnreadKinds183.test.js",
+  "test/watchedTaskInboxWire.test.js",
+  "test/browser/agentAttachmentPages.test.js",
+]);
+const cargoBackedPaths = new Set(CARGO_BACKED_SUITES.map((suite) => resolve(suite)));
+export const isCargoBackedSuite = (path) => cargoBackedPaths.has(path);
+
+// What a suite waits for here is a binary that is already built. Each answers
+// in about a second; the budget leaves a loaded machine sixty of them.
+export const BRIDGE_FIXTURE_WAIT_MS = 60_000;
 export const BRIDGE_FIXTURE_TEST_MS = BRIDGE_FIXTURE_WAIT_MS + 40_000;
 export const bridgeFixtureDeadline = () => performance.now() + BRIDGE_FIXTURE_WAIT_MS;
 export const bridgeFixtureRoot = resolve(process.cwd(), "../bridge");
@@ -51,8 +68,25 @@ export async function runFixtureCommand(command, args, {
   }
 }
 
-export function runBridgeProbe(name, { binary, args = [], ...options } = {}) {
-  const flags = ["--nocapture", ...args];
-  const commandArgs = binary ? [name, ...flags] : ["test", "--lib", name, "--", ...flags];
-  return runFixtureCommand(binary || "cargo", commandArgs, options);
+/** What the run's one Cargo build produced for the suite that is asking. A
+ *  suite outside the list would pass in a full run, on another suite's build,
+ *  and find nothing when run alone; it is refused both times instead. */
+function builtBridgeFixtures() {
+  const suite = expect.getState().testPath;
+  if (!isCargoBackedSuite(suite)) {
+    throw new Error(`${relative(process.cwd(), suite)} runs a bridge binary: list it in CARGO_BACKED_SUITES (test/bridgeFixture.js) so its run builds one`);
+  }
+  const built = inject("bridgeFixtures");
+  if (!built?.probes) throw new Error(`the bridge fixtures did not build:\n${built?.refusal || "the build did not run"}`);
+  return built;
+}
+
+/** Run one Rust test of the bridge library by name and answer what it printed. */
+export async function runBridgeProbe(name, { args = [], ...options } = {}) {
+  return runFixtureCommand(builtBridgeFixtures().probes, [name, "--nocapture", ...args], options);
+}
+
+/** Start the `session_bridge` example, speaking JSON lines (lineProcess.js). */
+export function startSessionBridge(options) {
+  return startLineProcess(builtBridgeFixtures().sessionBridge, [], { cwd: bridgeFixtureRoot, ...options });
 }

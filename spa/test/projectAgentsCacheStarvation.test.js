@@ -13,7 +13,10 @@ const address = projectAgentsAddress("device", "owner");
 const threadAddress = { deviceId: "device", entityId: "owner", kind: "thread", sub: "chat" };
 const options = { background: true, deviceId: "device", entityId: "owner", capabilities: { agents: { projectWorkers: true } } };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-beforeEach(async () => { await cache.wipeCache(); });
+// These cases are the unowned roster lanes. Where Web Locks exist (Node 26 has
+// them, the pinned Node 22 does not) the cache first loads the scoped sync
+// runtime, which takes seconds here.
+beforeEach(async () => { vi.stubGlobal("navigator", {}); await cache.wipeCache(); });
 
 it("background refreshes make progress before a coalesced trailing read completes", async () => {
   const first = deferred(), trailing = deferred();

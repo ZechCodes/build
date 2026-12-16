@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for Cargo in test/bridgeFixtureBuild.test.js: it records what it
+# was asked to build, then fails the way a bridge that does not compile does.
+printf '%s\n' "$*" >> "$FAILING_CARGO_CALLS"
+echo 'error[E0425]: cannot find value `stub` in this scope' >&2
+exit 101

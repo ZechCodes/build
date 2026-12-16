@@ -227,6 +227,19 @@ fn clock_ms() -> i64 {
 }
 
 #[cfg(test)]
+impl AppMutex {
+    pub(in crate::app) fn settle_custody_candidate_for_test(
+        &self,
+        store: &Store,
+        timer: &FrameTimer,
+        facts: &CustodyFacts,
+        now: i64,
+    ) -> Result<bool, String> {
+        settle_candidate(self, store, timer, facts, &AtomicBool::new(false), now)
+    }
+}
+
+#[cfg(test)]
 impl AppState {
     pub(in crate::app) fn settle_custody_for_test(
         &mut self,

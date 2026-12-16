@@ -1727,66 +1727,103 @@ fn review4_review_approval_gap() {
 }
 
 #[test]
-fn custody_waits_for_the_status_standin_and_keeps_both_changes() {
-    use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeSet};
+fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
+    use super::protocol::status::insert_agent_tab;
+    use super::tracker_scoped::{add_pending_ask, ask_pending};
+    use super::{req, DictatedSession, SessionSender};
+    use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;
+    use crate::app::transactions::save_probe;
+    use crate::harness::{AgentStatus, SessionStatusSnapshot};
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use serde_json::json;
     use std::sync::mpsc;
     use std::time::Duration;
 
     let temp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(temp.path());
     let (owner, coordinator) = project_agent(&mut app, &project);
-    let task = task(&app, &project, "Task without a holder");
+    let work = task(&app, &project, "Task without a holder");
+    let other = task(&app, &project, "Independent question");
     let store = app.tracker_store().unwrap().clone();
-    let facts = store
-        .custody_page(&task.project_path, "")
-        .unwrap()
-        .pop()
-        .unwrap();
+    let ask = add_pending_ask(&store, &other);
+    app.note_tasks_changed(&project, &work.id);
+    app.note_tasks_changed(&project, &other.id);
+    let custody = || {
+        store
+            .custody_page(&work.project_path, "")
+            .unwrap()
+            .into_iter()
+            .find(|facts| facts.task.id == work.id)
+            .unwrap()
+    };
+    let facts = custody();
+    let root = app.runs[&owner].worktree.path.clone();
+    let key = insert_agent_tab(
+        &mut app,
+        &root,
+        &owner,
+        &coordinator,
+        DictatedSession::reporting(AgentStatus::Waiting),
+    );
+    let tab = app.session_registry.test_tab(&key).unwrap();
+    let session = tab.session.clone();
+    let instance = tab.session_instance.clone().unwrap();
+    let clock = app.frame_clock.clone();
     let now = crate::session_summary::message_millis(AT).unwrap();
     let state = app.shared();
-    let (clock, chain) = {
-        let app = state.lock().unwrap();
-        app.initialize_read_context();
-        let chain = app
-            .resolve_scope_owner(Some(&ScopeKey::Run(owner.clone())), Some(&coordinator))
-            .unwrap();
-        (app.frame_clock.clone(), chain)
-    };
-    let keys = ScopeSet::builder()
-        .exclusive(&chain, ScopeLevel::Record)
-        .exclusive(&chain, ScopeLevel::Conversation)
-        .exclusive(&chain, ScopeLevel::Agent)
-        .build();
-    let grant = state
-        .scopes()
-        .reserve("tests.custody.status", keys, None)
-        .unwrap();
+    let handler = AppState::handler(state.clone());
+    let mut pump = StatusPublicationProbe::new(&state, key, &session, instance);
+    let timeout = Duration::from_secs(10);
 
-    // This stand-in holds the exact record while saving a working clock.
-    // Rebase onto #8's real status writer once its detached save is available.
     std::thread::scope(|workers| {
-        let (waiting, ready) = mpsc::channel();
-        let notice_state = &state;
-        let notice_facts = &facts;
-        let notice = workers.spawn(move || {
-            assert!(matches!(
-                notice_state.try_lock(),
-                Err(std::sync::TryLockError::WouldBlock)
-            ));
-            waiting.send(()).unwrap();
-            notice_state
-                .lock()
-                .unwrap()
-                .settle_custody_for_test(notice_facts, now)
+        let (gate, parked) = OffLockGate::new();
+        let status = workers.spawn(move || {
+            save_probe::on_next_save(move || gate.arrive());
+            assert!(pump.observe(&SessionStatusSnapshot::new(AgentStatus::Working)));
         });
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        let timer = clock.frame("tests.custody.status");
-        let mut app = timer.lock_reserved(&state, grant);
-        let mut run = app.take_run(&owner).unwrap();
-        run.agents.by_id_mut(&coordinator).unwrap().working_since = Some(AT.into());
-        app.finish_run_mutation(owner.clone(), run).unwrap();
-        drop(app);
+        parked.wait_for_arrival();
+
+        let (signal, waited) = mpsc::channel();
+        let notice = workers.spawn({
+            let (state, store, facts) = (&state, &store, &facts);
+            move || {
+                install_test_lock_witness(signal);
+                state.settle_custody_candidate_for_test(
+                    store,
+                    &clock.frame("tasks.custody"),
+                    facts,
+                    now,
+                )
+            }
+        });
+        let custody_waited = waited.recv_timeout(timeout).is_ok();
+
+        let (done, progress) = mpsc::channel();
+        let independent = workers.spawn({
+            let (task_id, comment_id) = (other.id.clone(), ask.clone());
+            move || {
+                let reply = handler.call(
+                    SessionSender::detached("custody-independent-ask"),
+                    req(
+                        "tasks.dismiss_ask",
+                        json!({"task_id":task_id,"comment_id":comment_id}),
+                    ),
+                );
+                done.send(reply).unwrap();
+            }
+        });
+        let dismissal = progress.recv_timeout(timeout);
+        let independent_committed = !ask_pending(&store, &ask);
+        let custody_pending = custody().receipt.is_none();
+        parked.release();
+        status.join().unwrap();
         assert!(notice.join().unwrap().unwrap());
+        independent.join().unwrap();
+
+        assert!(custody_waited && custody_pending);
+        assert!(independent_committed, "{dismissal:?}");
+        assert_eq!(dismissal.unwrap()["ok"], true);
     });
 
     let app = state.lock().unwrap();
@@ -1796,28 +1833,22 @@ fn custody_waits_for_the_status_standin_and_keeps_both_changes() {
         .unwrap()
         .by_id(&coordinator)
         .unwrap();
-    assert_eq!(live.working_since.as_deref(), Some(AT));
-    let committed = app.committed_run_snapshot(&owner).unwrap();
+    assert!(live.working_since.is_some());
+    let runs = store.load_all_runs().unwrap();
+    let committed = runs.iter().find(|run| run.id == owner).unwrap();
     let saved = committed
         .agents
         .iter()
         .find(|agent| agent.id == coordinator)
         .unwrap();
-    assert_eq!(saved.working_since.as_deref(), Some(AT));
+    assert_eq!(saved.working_since, live.working_since);
     assert!(saved
         .thread
         .items
         .iter()
         .any(|item| matches!(item, ThreadItem::Message(message)
         if message.body.ends_with(crate::templates::CUSTODY_MESSAGE_FOOTER))));
-    let receipt = store
-        .custody_page(&task.project_path, "")
-        .unwrap()
-        .pop()
-        .unwrap()
-        .receipt
-        .unwrap();
-    assert_eq!(receipt.count, 1);
+    assert_eq!(custody().receipt.unwrap().count, 1);
 }
 
 #[test]

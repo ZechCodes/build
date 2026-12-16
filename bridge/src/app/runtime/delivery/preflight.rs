@@ -555,25 +555,6 @@ pub(in crate::app) fn deliver(
             }
             pending
         };
-        if let (true, Some(instance)) = (
-            *interrupt && spawned == Spawned::Warm,
-            tab.instance.as_ref(),
-        ) {
-            let provider_thread_id = s.recorded_resume_id(owner, agent_id);
-            s.session_registry.log_if_agent_current(
-                &key,
-                &tab.session,
-                instance,
-                LifecycleDiagnostic {
-                    event: "interrupt_requested",
-                    origin: "deliver_warm_turn",
-                    reason: Some("thread_post_interrupt"),
-                    operation_id: turn.operation_id.as_deref(),
-                    provider_thread_id: provider_thread_id.as_deref(),
-                    caller: None,
-                },
-            );
-        }
         // Every entry path reaches this point: native and legacy posts,
         // notices, reminders, catch-up, and starts with no existing text.
         // Slash commands must remain unadorned for the provider to parse.
@@ -599,6 +580,48 @@ pub(in crate::app) fn deliver(
                 names.release(&mut s, owner, agent_id);
                 return Err(error);
             }
+        }
+        if (names.agent || turn.reads_unread_thread())
+            && s.store.is_some()
+            && !handoff_still_current(
+                &mut s,
+                turn,
+                device_wide,
+                &tab.session,
+                tab.instance.as_ref(),
+            )
+        {
+            names.release(&mut s, owner, agent_id);
+            if let Some(payload) = legacy_payload.as_ref() {
+                // No provider write was attempted. Make precisely the frozen
+                // messages eligible for the next delivery, including old rows.
+                s.record_legacy_delivery_status(
+                    owner,
+                    agent_id,
+                    payload,
+                    crate::thread::MessageDeliveryStatus::Queued,
+                )?;
+            }
+            return Ok(DeliveryOutcome::Delivered(None));
+        }
+        if let (true, Some(instance)) = (
+            *interrupt && spawned == Spawned::Warm,
+            tab.instance.as_ref(),
+        ) {
+            let provider_thread_id = s.recorded_resume_id(owner, agent_id);
+            s.session_registry.log_if_agent_current(
+                &key,
+                &tab.session,
+                instance,
+                LifecycleDiagnostic {
+                    event: "interrupt_requested",
+                    origin: "deliver_warm_turn",
+                    reason: Some("thread_post_interrupt"),
+                    operation_id: turn.operation_id.as_deref(),
+                    provider_thread_id: provider_thread_id.as_deref(),
+                    caller: None,
+                },
+            );
         }
         let maintenance =
             turn.only_stall_maintenance(legacy_payload.as_ref().map(|legacy| &legacy.payload));
@@ -751,6 +774,39 @@ pub(in crate::app) fn deliver(
         );
     }
     Ok(delivered)
+}
+
+/// History reads and pre-send saves can outlive the filesystem observation
+/// from lock_handoff. Probe the owner's raw path again under the same roster
+/// grant, then check the binding and exact live process after reentry.
+fn handoff_still_current(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    device_wide: bool,
+    session: &Arc<dyn AgentSession>,
+    instance: Option<&SessionInstance>,
+) -> bool {
+    let current = if device_wide {
+        app.queued_agent_target_exists(turn)
+    } else {
+        let Some(raw) = app.stored_checkout(&turn.owner) else {
+            return false;
+        };
+        app.delivery_root(&raw) == turn.root
+            && app.stored_checkout(&turn.owner).as_ref() == Some(&raw)
+            && app.agent_binding_exists(&turn.owner, &turn.agent_id, &turn.conversation_id)
+    };
+    current
+        && app
+            .session_registry
+            .agent_snapshot(&turn.tab_key())
+            .is_some_and(|tab| {
+                tab.live
+                    && Arc::ptr_eq(&tab.session, session)
+                    && tab.instance.as_ref() == instance
+                    && tab.role.agent() == Some((turn.owner.as_str(), turn.agent_id.as_str()))
+                    && instance.is_none_or(|i| i.checkout == turn.root.display().to_string())
+            })
 }
 
 fn record_sent_operation_delivery(

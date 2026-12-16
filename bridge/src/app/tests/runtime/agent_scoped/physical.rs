@@ -295,6 +295,43 @@ fn legacy_status(items: &[ThreadItem]) -> MessageDeliveryStatus {
         .expect("legacy input has a delivery status")
 }
 
+fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<AtomicBool> {
+    let alias = fixture.alias.clone();
+    let other = fixture.other.clone();
+    let checked = Arc::new(AtomicBool::new(false));
+    let check = Arc::clone(&checked);
+    let peer = Arc::clone(&fixture.state);
+    let probe = move || {
+        std::thread::spawn(move || {
+            let app = peer.try_project_read("proj-1").expect("save must unlock");
+            let agent = app.runs[A].agents.primary().unwrap();
+            assert_eq!(agent.name_asked, legacy);
+            if legacy {
+                assert_eq!(
+                    legacy_status(&agent.thread.items),
+                    MessageDeliveryStatus::Submitted
+                );
+            }
+            drop(app);
+            if retarget {
+                fs::remove_file(&alias).unwrap();
+                symlink(other, alias).unwrap();
+            }
+            check.store(true, Ordering::SeqCst);
+        })
+        .join()
+        .unwrap();
+    };
+    if legacy {
+        // The naming save runs first. Pause the roster save after the
+        // frozen messages have been marked Submitted in the store.
+        save_probe::on_next_save(move || save_probe::on_next_save(probe));
+    } else {
+        save_probe::on_next_save(probe);
+    }
+    checked
+}
+
 fn check_handoff_during_save(legacy: bool) {
     for retarget in [false, true] {
         let mut fixture = Alias::new(AgentStatus::Working);
@@ -312,39 +349,7 @@ fn check_handoff_during_save(legacy: bool) {
                 })
                 .unwrap();
         }
-        let alias = fixture.alias.clone();
-        let other = fixture.other.clone();
-        let checked = Arc::new(AtomicBool::new(false));
-        let check = Arc::clone(&checked);
-        let peer = Arc::clone(state);
-        let probe = move || {
-            std::thread::spawn(move || {
-                let app = peer.try_project_read("proj-1").expect("save must unlock");
-                let agent = app.runs[A].agents.primary().unwrap();
-                assert_eq!(agent.name_asked, legacy);
-                if legacy {
-                    assert_eq!(
-                        legacy_status(&agent.thread.items),
-                        MessageDeliveryStatus::Submitted
-                    );
-                }
-                drop(app);
-                if retarget {
-                    fs::remove_file(&alias).unwrap();
-                    symlink(other, alias).unwrap();
-                }
-                check.store(true, Ordering::SeqCst);
-            })
-            .join()
-            .unwrap();
-        };
-        if legacy {
-            // The naming save runs first. Pause the roster save after the
-            // frozen messages have been marked Submitted in the store.
-            save_probe::on_next_save(move || save_probe::on_next_save(probe));
-        } else {
-            save_probe::on_next_save(probe);
-        }
+        let checked = probe_handoff_save(&fixture, legacy, retarget);
         let result = crate::app::deliver(state, &fixture.turn, &a_frame(state)).unwrap();
         assert!(checked.load(Ordering::SeqCst));
         assert_eq!(fixture.log.interrupted(), !retarget);

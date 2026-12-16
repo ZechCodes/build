@@ -733,17 +733,12 @@ impl SessionRegistry {
         self.spawns.held(key)
     }
 
-    /// A spawn claim has no established session to retire. A tab at a
-    /// different checkout would escape retirement under the requested key.
-    pub(in crate::app) fn agent_reset_conflicts(&self, key: &TabKey) -> bool {
+    /// An unadopted spawn can still publish at a previous checkout.
+    pub(in crate::app) fn agent_spawn_claim_is_held(&self, key: &TabKey) -> bool {
         self.spawns
             .keys
             .iter()
             .any(|other| other.tab_id == key.tab_id)
-            || self
-                .tabs
-                .keys()
-                .any(|other| other.tab_id == key.tab_id && other != key)
     }
 
     /// The adapter must call this before an under-lock RAII wrapper is dropped.
@@ -1099,6 +1094,19 @@ impl SessionRegistry {
             instance: tab.session_instance.clone(),
             live: tab.live,
         })
+    }
+
+    /// EOF retains the registration for the last screen and for the pump's
+    /// final self-report. A checkout change can leave several for one agent.
+    pub(in crate::app) fn agent_snapshots_for(
+        &self,
+        agent_id: &str,
+    ) -> impl Iterator<Item = AgentSessionSnapshot> + '_ {
+        let tab_id = super::agent_tab_id(agent_id);
+        self.tabs
+            .keys()
+            .filter(move |key| key.tab_id == tab_id)
+            .filter_map(move |key| self.agent_snapshot(key))
     }
 
     pub(in crate::app) fn log_if_agent_current(

@@ -39,6 +39,7 @@ from buildapp.webhook_key_test_support import (
     APP_SECRET,
     SYNTHETIC,
     FailingKeyStore,
+    an_error_calls_it_unexpected,
     markers,
     quotes,
     replica,
@@ -483,6 +484,6 @@ async def test_an_unexpected_failure_refuses_hook_management_and_its_text_goes_n
             assert reply.status_code == 503
             assert reply.json() == {"error": "webhooks_unavailable"}
             assert not quotes(reply.text + str(reply.headers), SYNTHETIC)
-    assert "webhook management unavailable" in caplog.text
-    assert type(failure).__name__ in caplog.text and not quotes(caplog.text, SYNTHETIC)
+    assert an_error_calls_it_unexpected(caplog.records, "webhook management unavailable", failure)
+    assert not quotes(caplog.text, SYNTHETIC)
     assert await hook_rows(sessions) == [] and await markers(sessions) == []

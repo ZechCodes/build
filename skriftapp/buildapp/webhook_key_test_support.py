@@ -4,6 +4,7 @@ started, and the stored rows read back."""
 from __future__ import annotations
 
 import base64
+import logging
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
@@ -115,6 +116,13 @@ def unexpected_failures() -> list[Exception]:
 
 def type_name(error: Exception) -> str:
     return type(error).__name__
+
+
+def an_error_calls_it_unexpected(records: list[logging.LogRecord], what: str, failure: Exception) -> bool:
+    """Whether an error-level line says ``what`` met ``failure`` unexpectedly, by its
+    type: a bug must be loud and must not read as a refusal somebody reviewed."""
+    said = f"{what}: unexpected {type_name(failure)} "
+    return any(record.levelno == logging.ERROR and record.getMessage().startswith(said) for record in records)
 
 
 class FailingKeyStore:

@@ -29,6 +29,7 @@ from buildapp.webhook_key_test_support import (
     APP_SECRET,
     SYNTHETIC,
     FailingKeyStore,
+    an_error_calls_it_unexpected,
     markers,
     quotes,
     replica,
@@ -362,7 +363,7 @@ def test_an_unexpected_failure_closes_the_socket_to_try_later_and_its_text_goes_
     with caplog.at_level(logging.DEBUG):
         closed = handshake(cold_client, device, device_key)
     assert isinstance(closed, WebSocketDisconnect) and closed.code == 1013
-    assert "webhook socket unavailable" in caplog.text and type(failure).__name__ in caplog.text
+    assert an_error_calls_it_unexpected(caplog.records, "webhook socket unavailable", failure)
     assert not quotes(caplog.text + f"{closed!r} {closed} {vars(closed)!r}", SYNTHETIC)
     assert run_queue(cold_client, markers, maker) == []
 

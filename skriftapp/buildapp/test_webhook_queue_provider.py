@@ -14,6 +14,7 @@ from buildapp.webhook_key_test_support import (
     SYNTHETIC,
     FailingKeyStore,
     a_retained_receipt,
+    an_error_calls_it_unexpected,
     lose,
     lose_the_key,
     markers,
@@ -259,4 +260,5 @@ async def test_startup_says_no_more_of_an_unexpected_failure_than_its_type(failu
     app.state.webhook_key_store = FailingKeyStore(failure)
     with caplog.at_level(logging.DEBUG):
         await open_existing_key(app)
-    assert type(failure).__name__ in caplog.text and not quotes(caplog.text, SYNTHETIC)
+    assert an_error_calls_it_unexpected(caplog.records, "webhook fingerprint key not checked at startup", failure)
+    assert not quotes(caplog.text, SYNTHETIC)

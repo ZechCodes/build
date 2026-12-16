@@ -31,6 +31,7 @@ from buildapp.webhook_key_test_support import (
     OTHER_APP_SECRET,
     SYNTHETIC,
     FailingKeyStore,
+    an_error_calls_it_unexpected,
     markers,
     mount_key_file,
     quotes,
@@ -446,7 +447,7 @@ async def test_an_unexpected_failure_closes_intake_only_and_its_text_goes_nowher
         reply = await post(cold_client, world)
         assert (await cold_client.get("/api/unrelated")).status_code == 200
     assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
-    assert "webhook intake unavailable" in caplog.text and type(failure).__name__ in caplog.text
+    assert an_error_calls_it_unexpected(caplog.records, "webhook intake unavailable", failure)
     assert not quotes(caplog.text + reply.text + str(reply.headers), SYNTHETIC)
     assert await delivery_count(world) == 0 and await markers(world.sessions) == []
 

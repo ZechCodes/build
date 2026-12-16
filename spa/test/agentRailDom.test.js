@@ -8845,6 +8845,20 @@ describe("cached project worker rail", () => {
     expect(railHost().querySelector('[data-bubble="add"]').getAttribute("aria-label")).toBe("Add agent");
   });
 
+  it("explains shared source writes when the roster lands after a new agent link's form", async () => {
+    payload = { kind: "project", entity_id: owner, project_id: "p1", agents: [] };
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
+    await mount({ kind: "project", entityId: owner, addingAgent: true });
+    expect(panel().querySelector(".rail-newagent")).toBeTruthy();
+    expect(panel().querySelector(".rail-worker-notice")).toBeNull();
+    const name = panel().querySelector("[data-new-agent-name]");
+    name.value = "Docs";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await writeRoster();
+    await vi.waitFor(() => expect(panel().querySelector(".rail-worker-notice")?.textContent).toContain("Works in the original project sources."));
+    expect(panel().querySelector("[data-new-agent-name]").value).toBe("Docs");
+  });
+
   it("keeps project workers out of a named workspace including worker deep links", async () => {
     await mountWorkers();
     rail.dispose();

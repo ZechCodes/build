@@ -3123,12 +3123,15 @@ function mountRailOnContext(host, context, swap) {
   const paintNewAgent = (body) => {
     const chosen = newAgentChoice().provider;
     const providers = creatable().providers;
-    const offered = JSON.stringify(providers.map(({ id, label }) => [id, label]));
+    const notice = workerCreationNotice();
+    // The notice is part of what was offered: a form opened by its link paints
+    // before the roster says the project already has its coordinator.
+    const offered = JSON.stringify([providers.map(({ id, label }) => [id, label]), Boolean(notice)]);
     if (body.dataset.newAgent === chosen && body.dataset.newAgentProviders === offered) return;
     const choices = harnessChoicesHtml(providers, chosen);
     body.innerHTML = `<div class="rail-newagent">
       <p>Start a new conversation</p>
-      ${workerCreationNotice()}
+      ${notice}
       <div class="rail-harness-picker" role="group" aria-label="Agent harness">${choices}</div>
       <label class="rail-newagent-name">
         <span>Label <em>optional</em></span>

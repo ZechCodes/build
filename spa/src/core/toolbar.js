@@ -404,7 +404,7 @@ function onGlobalShortcut(event) {
   if (!globalShortcut(event)) return;
   const editable = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .cm-editor, .monaco-editor, .xterm, .terminal, .term-screen, .console-pane, [data-terminal]';
   if (event.target.closest?.(editable) || document.activeElement?.closest(editable)) return;
-  if (document.querySelector('[role="dialog"], dialog[open]')) return;
+  if (document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')) return;
   dispatchGlobalShortcut(event);
 }
 

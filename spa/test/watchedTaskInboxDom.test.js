@@ -379,7 +379,7 @@ describe("a watched task's inbox row", () => {
   beforeEach(() => boot());
 
   it("paints from the cache on a reload, on both faces, and opens the task's discussion beside the page", async () => {
-    const chat = { setHeader: vi.fn(), feedMoved: vi.fn(), focusComposer: vi.fn(), dispose: vi.fn() };
+    const chat = { setHeader: vi.fn(), visibilityChanged: vi.fn(), feedMoved: vi.fn(), focusComposer: vi.fn(), dispose: vi.fn() };
     const mountTaskChat = vi.fn(() => chat);
     const { initConversationHost } = await import("../src/core/conversationHost.js");
     const leaveHost = initConversationHost({ mountTaskChat });

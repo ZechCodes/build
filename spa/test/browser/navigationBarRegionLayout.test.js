@@ -146,7 +146,9 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
         expect(bounds.y, label).toBeGreaterThan(bar.y + bar.height);
         await hoverNavigationControl(page, control);
         const style = await navigationControlAppearance(control);
-        expect(style.shadow, label).toContain("inset");
+        // Filter and Jump have their own hover fill. An extra inset would darken it twice.
+        if (await control.evaluate((button) => button.matches(".inbox-tool"))) expect(style.shadow, label).toBe("none");
+        else expect(style.shadow, label).toContain("inset");
         expect(style.background, label).not.toBe("rgba(0, 0, 0, 0)");
       }
       // The card's head is there to be measured, the layout button with it.

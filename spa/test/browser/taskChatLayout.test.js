@@ -18,7 +18,7 @@ const STYLES = `
   #task-chat { flex:1 1 auto; min-height:0; }
 `;
 const markup = (width) => `<div id="frame">${width ? '<div id="list"></div>' : ""}
-  <div id="conversation-host" style="${width ? `flex:0 0 ${width}px` : "flex:1 1 auto"}"><div id="task-chat"></div></div></div>`;
+  <div id="conversation-host" data-conversation="task" style="${width ? `flex:0 0 ${width}px` : "flex:1 1 auto"}"><div id="task-chat"></div></div></div>`;
 
 const id = (prefix, number) => `${prefix}-01M37FGQD48628P29BG1A4B${String(number).padStart(3, "0")}`;
 const at = (number) => new Date(Date.UTC(2026, 7, 21, 9, number)).toISOString();
@@ -64,6 +64,9 @@ async function openChat(page, basePath, { header = "single", width = 0, record, 
   await mountLayout(page, markup(width), { basePath, styles: STYLES });
   await loadBrowserModules(page, modules, basePath);
   await page.evaluate(async ({ ids, header, record, feed }) => {
+    // Mirror the shell's visible detail pane when mounting the chat on its own.
+    document.body.dataset.layout = header === "compact" ? "two" : "workspace";
+    document.body.dataset.panelFace = "detail";
     const { chat, tracker } = window.__layoutModules;
     await tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, record);
     window.__writeTask = (next) => tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, next);

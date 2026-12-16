@@ -601,7 +601,7 @@
 .task-head-row .task-page-marks { flex-wrap:nowrap; }
 .task-page-marks .task-when { overflow:hidden; text-overflow:ellipsis; }
 .task-head-short-title {
-  grid-row:1; grid-column:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  pointer-events:none; grid-row:1; grid-column:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
   opacity:0; font-size:20px; font-weight:700; line-height:1.25; color:var(--ink);
 }
 [data-task-head-marks] { grid-row:1; grid-column:1; min-width:0; }

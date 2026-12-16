@@ -43,10 +43,7 @@
 [data-inbox-filter-reset] { border:0; padding:2px 0; background:none; font-size:12px; font-weight:600; color:var(--accent); }
 .inbox-filter-menu label { display:grid; grid-template-columns:60px minmax(0,1fr); align-items:center; gap:8px;
   font-size:12px; color:var(--secondary, var(--ink2)); }
-.inbox-filter-menu select { box-sizing:border-box; min-width:0; width:100%; height:30px; padding:0 8px;
-  border:1px solid var(--line); border-radius:8px; background-color:var(--input, var(--panel));
-  color:var(--text, var(--ink)); font:inherit; font-size:12px; }
-.inbox-filter-menu select.filtered { border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
+.inbox-filter-menu select { width:100%; }
 .inbox-filter-foot { padding-top:10px; border-top:1px solid var(--line); font-size:12px; color:var(--dim);
   font-variant-numeric:tabular-nums; }
 [data-inbox-filter-done] { height:28px; padding:0 12px; border:1px solid var(--line); border-radius:8px;
@@ -128,6 +125,6 @@
 }
 @media (pointer:coarse) {
   .conversation-heading, .conversation-mark-read, #inbox-add .caret, .inbox-tool,
-  .inbox-filter-menu select, [data-inbox-filter-done] { min-height:40px; }
+  [data-inbox-filter-done] { min-height:40px; }
   #inbox-add .caret, .inbox-tool { min-width:40px; }
 }

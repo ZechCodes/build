@@ -40,7 +40,7 @@ const { writeRailBoard } = await import("./railCacheFixture.js");
 const DEVICE_ID = "device-1";
 const PROJECT_ID = "proj-1";
 const WORKSPACE_ID = "ws-3f2a91c4";
-const OWN_HREF = `#/d/${DEVICE_ID}/project/${PROJECT_ID}/workspace/${WORKSPACE_ID}/changes?agent=wa-1`;
+const OWN_HREF = `#/device/${DEVICE_ID}/project/${PROJECT_ID}/workspace/${WORKSPACE_ID}/changes?agent=wa-1`;
 
 const agent = (id, ordinal) => ({
   id, ordinal, topic: `Topic of ${id}`, conversation_id: `conversation-${id}`, provider: "claude_adk",
@@ -81,6 +81,7 @@ const mountRail = async (more = {}) => {
     cacheScope: contextFor(DEVICE_ID).cacheScope,
     chatRepository: contextFor(DEVICE_ID).chatRepository,
     hosted: true,
+    headerLayout: () => "single",
     hostShown: () => hostShown,
     routeBound: () => onPage,
     projectHref: () => OWN_HREF,
@@ -180,7 +181,7 @@ describe("a hosted rail's head", () => {
 
   it("is first in the head with Back, so it reads before the conversation's name", async () => {
     await mountRail();
-    expect(head().firstElementChild.matches("[data-chat-back]")).toBe(true);
+    expect(head().querySelector(":scope > .chat-head-bar:first-child > [data-chat-back]:first-child")).not.toBeNull();
   });
 
   it("offers Open in project only while the page is somewhere else", async () => {
@@ -228,7 +229,7 @@ describe("a hosted rail's head", () => {
   });
 
   it("is left as it was on a rail that is not hosted", async () => {
-    await mountRail({ hosted: false, panelOpen: true });
+    await mountRail({ hosted: false, headerLayout: undefined, panelOpen: true });
     expect(head().querySelector("[data-chat-back]")).toBeNull();
     expect(head().querySelector(".pinbtn")).not.toBeNull();
   });

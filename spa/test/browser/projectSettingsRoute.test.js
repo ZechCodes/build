@@ -43,7 +43,7 @@ it("paints cached General under a held refresh and retains the live input, scrol
     const input = page.getByLabel("Project name");
     expect(await input.inputValue()).toBe("Cached Build");
     expect(await page.getByText("Cached Build environment", { exact: true }).isVisible()).toBe(true);
-    expect(await page.getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByRole("region", { name: "Project details" }).getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
     await page.waitForFunction(() => window.__settingsRefreshes?.some(call => call.deviceId === "flow-device"));
     await input.fill("Locally edited name");
     await input.evaluate(node => {
@@ -78,7 +78,7 @@ it("paints cached General under a held refresh and retains the live input, scrol
     }));
     expect(await page.getByLabel("Project name").inputValue()).toBe("Cached sibling");
     expect(await page.getByLabel("Project name").getAttribute("readonly")).not.toBeNull();
-    expect(await page.getByText("Other fixture", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByRole("region", { name: "Project details" }).getByText("Other fixture", { exact: true }).isVisible()).toBe(true);
     await page.evaluate(() => {
       window.__settingsRefreshes.find(call => call.deviceId === "flow-device").resolve({
         projects: [{ project_id: "p", name: "Late reply" }],

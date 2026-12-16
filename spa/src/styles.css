@@ -321,10 +321,10 @@ select {
 select.mini {
   height:var(--select-compact-height); font-size:12px; max-width:min(180px, 100%);
 }
-.conversation-filters select { font-size:12px; padding-left:8px; color:var(--ink2); }
-.conversation-filters select.filtered { color:var(--accent); border-color:var(--accent); }
+.inbox-filter-menu select { --select-field-bg:var(--input, var(--panel)); height:30px; padding-left:8px; font-size:12px; }
+.inbox-filter-menu select.filtered { border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
 @media (pointer:coarse) {
-  .conversation-filters select { min-height:40px; }
+  .inbox-filter-menu select { min-height:40px; }
 }
 /* The project source glyph sits inside the field and follows its text size. */
 .console-source-control { position:relative; display:inline-flex; flex:none; font-size:12px; }

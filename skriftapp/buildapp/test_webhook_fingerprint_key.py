@@ -533,7 +533,7 @@ async def test_a_differing_mount_is_told_what_the_rows_record_and_never_which_ke
 ):
     said = await differing_mount_refusal(sessions, made, received)
     assert recorded in said and gives_no_verdict(said)
-    assert len([known for _made, _received, known in RECORDED.values() if known in said]) == 1
+    assert {known for _made, _received, known in RECORDED.values() if known in said} == {recorded}
 
 
 async def test_a_mount_unlike_the_key_adopted_from_it_is_told_so_and_never_which_key_matches(

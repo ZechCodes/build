@@ -31,8 +31,10 @@ has read from the mount, so a file that goes away before the import is still
 imported. Only a setting that names no file counts as no mount. A file that is
 present but invalid, or larger than a key file is, closes webhook work instead of
 generating a key, and so does a mounted key that differs from the stored one:
-neither is ever picked silently, and the refusal says what the stored rows show
-about which of the two can match the calls the queue holds. One limit remains: a replica that starts with empty tables,
+neither is ever picked silently. That refusal says what the rows record (how the
+stored key came to be, and whether a held call's time is before, the same as or after
+the key's) and never which key to keep: no stored time shows which key a call was
+fingerprinted under. One limit remains: a replica that starts with empty tables,
 a queue that holds no call and no file it can see cannot know that another replica
 has the file, and generates.
 
@@ -86,7 +88,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from sqlalchemy import delete, exists, literal, select, true
+from sqlalchemy import delete, exists, func, literal, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -95,6 +97,7 @@ from buildapp.webhook_key_models import MARKER_ID
 from buildapp.webhook_key_models import HostedWebhookKeyMarker as Marker
 from buildapp.webhook_key_models import HostedWebhookKeyWrap as Wrap
 from buildapp.webhook_models import HostedWebhookDelivery as Delivery
+from buildapp.webhook_queue_scope import whole_milliseconds
 
 logger = logging.getLogger(__name__)
 
@@ -127,20 +130,23 @@ MOUNT_INVALID = (
     "fix the file or remove the mount (no key is generated while it is invalid)"
 )
 MOUNT_DIFFERS = (
-    f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; neither is chosen. %s"
+    f"the key mounted at {KEY_FILE_ENV} and the key stored in the database differ; neither is chosen. "
+    "%s. Keep the mounted file and the stored rows as they are until it is decided which key to keep"
 )
-STORED_KEY_MATCHES = (
-    "The stored key was generated before every call the queue holds was received, so it "
-    "matches every call the queue holds: remove the mount to keep it"
+IMPORTED_FROM_A_MOUNT = (
+    "The stored key was imported from a file mounted here, and the mounted file holds another key now"
 )
-MOUNTED_KEY_MAY_MATCH = (
-    "The stored key was generated after calls the queue still holds were received, so it cannot match "
-    "them, and the mounted key may: do not remove the mounted file until it is decided which key to keep"
+NO_CALL_HELD = "The queue holds no call"
+CALL_AND_KEY_TIMES = (
+    "The rows record %s. Those times are replica clocks' readings, kept to the millisecond, "
+    "and do not show which key any call was fingerprinted under"
 )
-MOUNT_CHANGED = (
-    "The stored key was imported from this mount, and the file has changed since: "
-    "put the file back, or remove the mount to keep the stored key"
-)
+# The oldest held call against the stored key's making, by its sign: earlier, tied, later.
+OLDEST_CALL = {
+    -1: "a held call received before the stored key was made",
+    0: "a held call received in the same millisecond the stored key was made, so which came first is unknown",
+    1: "no held call received before the stored key was made",
+}
 ROWS_LOST = (
     "this replica has read a webhook fingerprint key whose rows are gone from the database; "
     "restore the hosted_webhook_key_marker and hosted_webhook_key_wraps rows from a backup "
@@ -187,18 +193,26 @@ STORED_KEY = (
     .outerjoin(Wrap, true())
     .order_by(Wrap.version)
 )
-# How the stored key came to be, and whether the queue holds a call from before it
-# existed. Asked only to word a refusal: fingerprints cannot be checked against a key.
+# How the stored key came to be, when, and when the oldest call the queue holds was
+# received. Asked only to word a refusal: fingerprints cannot be checked against a key.
 STORED_KEY_HISTORY = select(
-    Marker.source, exists().where(Delivery.received_at < Marker.initialised_at).label("older_calls"),
+    Marker.source,
+    Marker.initialised_at.label("made"),
+    select(func.min(Delivery.received_at)).scalar_subquery().label("oldest_call"),
 )
 
 
-def which_key_to_keep(source: str, older_calls: bool) -> str:
-    """What the stored rows can say about a stored key and a mounted key that differ."""
+def what_the_rows_record(source: str, made: datetime, oldest_call: datetime | None) -> str:
+    """What is recorded of a stored key that differs from the mounted one: a fact, and
+    never which key to keep. The two times were read from replica clocks and say nothing
+    of the key a call was fingerprinted under, so they are compared at the precision a
+    call's time is kept to and a tie is called a tie."""
     if source == "adopted":
-        return MOUNT_CHANGED
-    return MOUNTED_KEY_MAY_MATCH if older_calls else STORED_KEY_MATCHES
+        return IMPORTED_FROM_A_MOUNT
+    if oldest_call is None:
+        return NO_CALL_HELD
+    made, oldest_call = whole_milliseconds(made), whole_milliseconds(oldest_call)
+    return CALL_AND_KEY_TIMES % OLDEST_CALL[(oldest_call > made) - (oldest_call < made)]
 
 
 class KeyUnavailable(ValueError):
@@ -504,7 +518,7 @@ class FingerprintKeyStore:
         self._known = key  # before any refusal below: a mount this key refuses is never adopted in its place
         if mounted is not None and not hmac.compare_digest(mounted, key):
             history = (await db.execute(STORED_KEY_HISTORY)).one()
-            raise KeyUnavailable(MOUNT_DIFFERS % which_key_to_keep(history.source, history.older_calls))
+            raise KeyUnavailable(MOUNT_DIFFERS % what_the_rows_record(*history))
         return key
 
     def _opened_key(self, stored: StoredKey) -> Opened:

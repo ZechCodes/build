@@ -19,9 +19,7 @@ impl PeriodicProjection {
 }
 
 impl AppState {
-    pub(in crate::app::snapshot_projection) fn capture_periodic_projection(
-        &self,
-    ) -> Option<PeriodicProjection> {
+    pub(in crate::app) fn capture_periodic_projection(&self) -> Option<PeriodicProjection> {
         if !self.can_publish_snapshot_projection() {
             return None;
         }

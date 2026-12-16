@@ -7,7 +7,7 @@ use assembly::{FullProjection, ListInputs};
 mod cache;
 mod layout;
 mod periodic;
-pub(super) use periodic::PeriodicProjection;
+pub(in crate::app) use periodic::PeriodicProjection;
 mod refresh;
 mod rows;
 

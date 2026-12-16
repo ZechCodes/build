@@ -68,6 +68,15 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
         self.decide()
     }
     fn apply(state: &mut AppState, claim: Self::Claim, decided: Self::Decided);
+    fn apply_on_worker(
+        state: &AppMutex,
+        label: &'static str,
+        claim: Self::Claim,
+        decided: Self::Decided,
+    ) {
+        let mut app = LoggedAppLock::lock_job(state, Self::APPLY_LABEL, label, "apply");
+        Self::apply(&mut app, claim, decided);
+    }
     fn abandon(state: &mut AppState, claim: Self::Claim);
 }
 
@@ -677,11 +686,13 @@ fn settle_job<J: OffLockJob>(
     claim: J::Claim,
     decided: Result<J::Decided, tokio::task::JoinError>,
 ) {
-    let settlement = if decided.is_ok() { "apply" } else { "abandon" };
-    let mut app = LoggedAppLock::lock_job(state, J::APPLY_LABEL, kind.label(), settlement);
+    let label = kind.label();
     match decided {
-        Ok(decided) => J::apply(&mut app, claim, decided),
-        Err(_) => J::abandon(&mut app, claim),
+        Ok(decided) => J::apply_on_worker(state, label, claim, decided),
+        Err(_) => {
+            let mut app = LoggedAppLock::lock_job(state, J::APPLY_LABEL, label, "abandon");
+            J::abandon(&mut app, claim);
+        }
     }
 }
 

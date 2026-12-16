@@ -435,6 +435,205 @@ fn slow_maintenance_detail_preparation_leaves_the_app_lock_available() {
         .is_some());
 }
 
+#[cfg(test)]
+#[test]
+fn overlapping_diff_refreshes_assemble_without_holding_app_state() {
+    use crate::app::board::cache::DiffRefreshJob;
+    use crate::app::{DiffCacheKey, OffLockJob};
+
+    let (_root, mut app) = diff_refresh_fixture();
+    let a = app.claim_diff_refresh_for_test(DiffCacheKey::RunStat("run-a".into()));
+    let b = app.claim_diff_refresh_for_test(DiffCacheKey::RunStat("run-b".into()));
+    let state = std::sync::Arc::new(crate::app::AppMutex::new(app));
+    let (gate, handle) = crate::app::OffLockGate::new();
+    let worker_state = state.clone();
+    let worker = std::thread::spawn(move || {
+        DETAIL_GATE.set(Some(gate));
+        DiffRefreshJob::apply_on_worker(&worker_state, a, Some(diff_stat("run-a", 2)));
+    });
+    handle.wait_for_arrival();
+    let available = state.try_lock().is_ok();
+    let accepted = available.then(|| {
+        DiffRefreshJob::apply_on_worker(&state, b, Some(diff_stat("run-b", 3)));
+        let current = state.lock().unwrap().read_view.load();
+        assert_diff_stats(&current, [2, 3]);
+        current
+    });
+    handle.release();
+    worker.join().unwrap();
+    let accepted = accepted.expect("assembling the first refresh held the app mutex");
+    let current = state.lock().unwrap().read_view.load();
+    assert!(
+        std::sync::Arc::ptr_eq(&accepted, &current),
+        "a stale candidate replaced an accepted newer board"
+    );
+    assert_diff_stats(&current, [2, 3]);
+}
+
+#[cfg(test)]
+#[test]
+fn invalidating_a_stat_during_assembly_rejects_its_projection() {
+    use crate::app::board::cache::{DiffRefreshJob, RUN_STAT_ASSEMBLY_GATE};
+    use crate::app::{DiffCacheKey, OffLockJob};
+
+    let (_root, mut app) = diff_refresh_fixture();
+    let before = app.read_view.load();
+    let claim = app.claim_diff_refresh_for_test(DiffCacheKey::RunStat("run-a".into()));
+    let state = std::sync::Arc::new(crate::app::AppMutex::new(app));
+    let (gate, handle) = crate::app::OffLockGate::new();
+    let worker_state = state.clone();
+    let worker = std::thread::spawn(move || {
+        RUN_STAT_ASSEMBLY_GATE.with(|active| active.replace(Some(gate)));
+        DiffRefreshJob::apply_on_worker(&worker_state, claim, Some(diff_stat("run-a", 2)));
+    });
+    handle.wait_for_arrival();
+    state.try_lock().unwrap().invalidate_run_stat("run-a");
+    handle.release();
+    worker.join().unwrap();
+    let app = state.lock().unwrap();
+    assert!(!app.has_cached_run_stat("run-a"));
+    assert!(std::sync::Arc::ptr_eq(&before, &app.read_view.load()));
+}
+
+#[cfg(test)]
+#[test]
+fn exhausted_diff_projection_retries_publish_before_one_git_notice() {
+    use crate::app::board::cache::{
+        DiffRefreshJob, RUN_STAT_ASSEMBLY_GATE, RUN_STAT_SYNC_FALLBACKS,
+    };
+    use crate::app::{DiffCacheKey, OffLockJob};
+    use crate::changes::{ChangeBus, Kind, Scope, SubscriptionSpec};
+
+    let (_root, mut app) = diff_refresh_fixture();
+    let a = app.claim_diff_refresh_for_test(DiffCacheKey::RunStat("run-a".into()));
+    let b = app.claim_diff_refresh_for_test(DiffCacheKey::RunStat("run-b".into()));
+    let bus = ChangeBus::new(std::time::Duration::ZERO);
+    app.changes = bus.clone();
+    // A bare mutex starts no maintenance. Only the settlement can publish.
+    let state = std::sync::Arc::new(crate::app::AppMutex::new(app));
+    let (subscriber, mut pushes, key) = crate::carrier::SessionSender::observable("git-only");
+    bus.subscribe(
+        &subscriber,
+        SubscriptionSpec {
+            id: "diff-stat-updates".into(),
+            scope: Scope::All,
+            kinds: [Kind::Git].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    let mut notice_for = |owner: &str| {
+        assert_eq!(bus.flush(), 1, "one Git-only push is due");
+        let envelope = pushes.try_recv().unwrap();
+        let frame = crate::carrier::SessionSender::decrypt_push(&key, &envelope);
+        let items = frame["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing push items: {frame}"));
+        assert_eq!(items.len(), 1, "{frame}");
+        assert_eq!(items[0]["entity_id"], owner);
+        assert!(items[0].get("git").is_some(), "{frame}");
+        assert!(!bus.has_pending());
+    };
+
+    DiffRefreshJob::apply_on_worker(&state, b, Some(diff_stat("run-b", 3)));
+    assert_eq!(RUN_STAT_SYNC_FALLBACKS.get(), 0);
+    notice_for("run-b");
+    assert_diff_stats(&state.lock().unwrap().read_view.load(), [1, 3]);
+
+    let (gate, handle) = crate::app::OffLockGate::new();
+    let worker_state = state.clone();
+    let worker = std::thread::spawn(move || {
+        RUN_STAT_ASSEMBLY_GATE.with(|active| active.replace(Some(gate)));
+        DiffRefreshJob::apply_on_worker(&worker_state, a, Some(diff_stat("run-a", 2)));
+        RUN_STAT_SYNC_FALLBACKS.get()
+    });
+    for _ in 0..2 {
+        handle.wait_for_arrival();
+        let app = state
+            .try_lock()
+            .expect("diff assembly released the app mutex");
+        assert!(!bus.has_pending(), "the cache update is still unpublished");
+        let current = app.read_view.load();
+        assert_diff_stats(&current, [1, 3]);
+        let newer =
+            SnapshotDelta::new(app.read_view.next_version()).set_facts(current.facts.clone());
+        assert!(
+            app.read_view.publish_delta(newer),
+            "the patched facts supersede the captured projection base"
+        );
+        drop(app);
+        handle.release();
+    }
+    drop(handle);
+    assert_eq!(
+        worker.join().unwrap(),
+        1,
+        "one synchronous fallback is allowed"
+    );
+    notice_for("run-a");
+    assert_diff_stats(&state.lock().unwrap().read_view.load(), [2, 3]);
+}
+
+#[cfg(test)]
+fn diff_refresh_fixture() -> (tempfile::TempDir, AppState) {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(
+        root.path().join("worktrees"),
+        "main",
+        true,
+        "/tmp/diff-refresh-assembly.sock",
+    );
+    let project = app.add_project(root.path().to_owned(), "main".into());
+    for owner in ["run-a", "run-b"] {
+        let path = root.path().join(owner);
+        std::fs::create_dir(&path).unwrap();
+        let workspace = format!("workspace-{owner}");
+        app.workspaces.adopt_root(
+            &project,
+            workspace.clone(),
+            workspace,
+            path.clone(),
+            "source-1".into(),
+            false,
+        );
+        app.runs.insert(
+            owner.to_owned(),
+            crate::orchestrator::ActiveRun::workspace_conversation(
+                crate::run::RunId::new(owner),
+                owner.to_owned(),
+                path,
+                crate::models::ModelChoice::default(),
+            ),
+        );
+        app.projects.bind_entity(owner.to_owned(), project.clone());
+        app.store_run_stat(
+            owner.to_owned(),
+            json!({"files_changed": 1}),
+            std::time::Instant::now(),
+        );
+    }
+    app.initialize_snapshot_projection();
+    (root, app)
+}
+
+#[cfg(test)]
+fn diff_stat(run_id: &str, files_changed: usize) -> crate::app::DiffCacheEntry {
+    crate::app::DiffCacheEntry::RunStat {
+        run_id: run_id.to_owned(),
+        stat: json!({"files_changed": files_changed}),
+    }
+}
+
+#[cfg(test)]
+fn assert_diff_stats(view: &ReadView, expected: [usize; 2]) {
+    let board = view.get_owned("board.list", "").unwrap();
+    let rows = board["runs"].as_array().unwrap();
+    for (owner, files_changed) in ["run-a", "run-b"].into_iter().zip(expected) {
+        let row = rows.iter().find(|row| row["run_id"] == owner).unwrap();
+        assert_eq!(row["stat"]["files_changed"], files_changed);
+    }
+}
+
 fn depends_on_owners(
     row: Cursor<'_>,
     owners: Option<&BTreeSet<String>>,

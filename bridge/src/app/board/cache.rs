@@ -2,17 +2,20 @@ use crate::app::runtime::deferred::JobKind;
 use crate::app::ActiveRun;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::changes::BoardLists;
+use crate::timing::LoggedAppLock;
 use crate::worktree::{ExternalWorktree, WorktreeManager};
 
 use super::super::board_index::CachePublication;
 pub(in crate::app) use super::super::board_index::{
     DiffCacheEntry, DiffCacheKey, ExternalScanCache,
 };
-use super::super::{AppState, CacheEffect, OffLockJob, RefreshClaim};
+use super::super::snapshot_projection::incremental::PeriodicProjection;
+use super::super::{AppMutex, AppState, CacheEffect, OffLockJob, RefreshClaim};
 
 /// External-worktree scans are refreshed at most this often per project; the
 /// board polls `board.list` every ~1.6 s and must never trigger a full rescan per
@@ -24,6 +27,8 @@ pub(in crate::app) const EXTERNAL_SCAN_INTERVAL: Duration = Duration::from_secs(
 pub(in crate::app) const TASK_STAT_TTL: Duration = Duration::from_secs(10);
 
 pub(in crate::app) const WORKSPACE_SUMMARY_TTL: Duration = Duration::from_secs(10);
+
+const RUN_STAT_PROJECTION_ATTEMPTS: usize = 2;
 
 /// A claimed diff-cache refresh on its way to the blocking pool: the git work
 /// and the test seam that watches it start.
@@ -58,9 +63,114 @@ impl OffLockJob for DiffRefreshJob {
         state.publish_diff_refresh(claim, entry);
     }
 
+    fn apply_on_worker(
+        state: &AppMutex,
+        label: &'static str,
+        claim: RefreshClaim,
+        entry: Option<DiffCacheEntry>,
+    ) {
+        let (run_id, changed_at, projection) = {
+            let mut app = LoggedAppLock::lock_job(state, Self::APPLY_LABEL, label, "apply");
+            let Some(run_id) = app.install_diff_refresh(claim, entry) else {
+                return;
+            };
+            if !app.snapshot_projection_initialized() {
+                app.note_entity_settled(&run_id);
+                return;
+            }
+            app.mark_post_attention_snapshot_owner_pending(&run_id);
+            let Some(projection) = capture_run_stat_projection(&app) else {
+                // A borrowed owner prevents a complete capture. Keep the
+                // dirty receipt for the next eligible publisher.
+                return;
+            };
+            let changed_at = app
+                .board
+                .diff()
+                .run_stat_changed_at(&run_id)
+                .expect("the changed stat was installed under this guard");
+            (run_id, changed_at, projection)
+        };
+        publish_run_stat_projection(state, label, &run_id, changed_at, projection);
+    }
+
     fn abandon(state: &mut AppState, claim: RefreshClaim) {
         state.release_diff_refresh(claim);
     }
+}
+
+fn capture_run_stat_projection(app: &AppState) -> Option<PeriodicProjection> {
+    let _ownership = app.begin_snapshot_ownership();
+    app.capture_periodic_projection()
+}
+
+fn publish_run_stat_projection(
+    state: &AppMutex,
+    label: &'static str,
+    run_id: &str,
+    changed_at: Instant,
+    mut projection: PeriodicProjection,
+) {
+    for attempt in 1..=RUN_STAT_PROJECTION_ATTEMPTS {
+        #[cfg(test)]
+        pause_run_stat_assembly_for_test();
+        let delta = projection.assemble();
+        let app = LoggedAppLock::lock_job(state, DiffRefreshJob::APPLY_LABEL, label, "apply");
+        if app.board.diff().run_stat_changed_at(run_id) != Some(changed_at) {
+            return;
+        }
+        if !app.can_publish_snapshot_projection() {
+            // The owner's dirty receipt still belongs to the next publisher.
+            return;
+        }
+        app.publish_prepared_snapshot_projection(delta);
+        if note_published_run_stat(&app, run_id) {
+            return;
+        }
+        // A sibling publication can supersede our base. Retry from the
+        // accepted view once, then use the synchronous publication boundary.
+        if attempt == RUN_STAT_PROJECTION_ATTEMPTS {
+            app.publish_owner_snapshot_projection(run_id);
+            note_published_run_stat(&app, run_id);
+            drop(app);
+            #[cfg(test)]
+            RUN_STAT_SYNC_FALLBACKS.with(|count| count.set(count.get() + 1));
+            crate::logline::say(format_args!(
+                "{} fallback=sync attempts={attempt}",
+                DiffRefreshJob::APPLY_LABEL,
+            ));
+            return;
+        }
+        projection =
+            capture_run_stat_projection(&app).expect("publication was eligible under this guard");
+    }
+}
+
+fn note_published_run_stat(app: &AppState, run_id: &str) -> bool {
+    // Only a projection that included this install can acknowledge its receipt.
+    let pending = app.snapshot_observations.pending_owners.snapshot();
+    if pending.iter().any(|(owner, _)| owner == run_id) {
+        return false;
+    }
+    app.note_entity_settled(run_id);
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::app) static RUN_STAT_ASSEMBLY_GATE: std::cell::RefCell<Option<crate::app::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+    pub(in crate::app) static RUN_STAT_SYNC_FALLBACKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn pause_run_stat_assembly_for_test() {
+    RUN_STAT_ASSEMBLY_GATE.with(|gate| {
+        if let Some(gate) = gate.borrow().as_ref() {
+            gate.arrive();
+        }
+    });
 }
 
 impl DiffCacheRefresh {
@@ -520,18 +630,43 @@ impl AppState {
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
     ) {
-        match self
+        if let Some(run_id) = self.install_diff_refresh(claim, entry) {
+            self.publish_owner_snapshot_projection(&run_id);
+            self.note_entity_settled(&run_id);
+        }
+    }
+
+    fn install_diff_refresh(
+        &mut self,
+        claim: RefreshClaim,
+        entry: Option<DiffCacheEntry>,
+    ) -> Option<String> {
+        let workspace_summary = matches!(entry, Some(DiffCacheEntry::WorkspaceSummary { .. }));
+        let publication = self
             .board
             .diff_mut()
-            .publish_refresh(claim, entry, std::time::Instant::now())
-        {
-            CachePublication::Settled(effects) => self.apply_cache_effects(effects),
-            CachePublication::RunStatChanged(pending) => {
-                let run_id = pending.run_id().to_owned();
-                self.board.diff_mut().commit_changed_run_stat(pending);
-                self.publish_owner_snapshot_projection(&run_id);
-                self.note_entity_settled(&run_id);
+            .publish_refresh(claim, entry, Instant::now());
+        match publication {
+            CachePublication::Settled(effects) if workspace_summary && !effects.is_empty() => {
+                self.note_workspace_summary_refresh();
+                None
             }
+            publication => {
+                let (run_id, effects) = self.install_cache_publication(publication);
+                self.apply_cache_effects(effects);
+                run_id
+            }
+        }
+    }
+
+    fn note_workspace_summary_refresh(&self) {
+        // The summary changes the board's Git counts and finish warnings.
+        // Checkout discovery and lifecycle producers update watcher roots.
+        self.settle_device_lifecycle();
+        let lists = BoardLists::default();
+        if !self.defer_maintenance_notice(lists) {
+            self.publish_read_metadata();
+            self.changes.note_board_lists(lists);
         }
     }
 
@@ -654,14 +789,24 @@ impl AppState {
     }
 
     fn finish_cache_publication(&mut self, publication: CachePublication) -> Vec<CacheEffect> {
+        let (run_id, effects) = self.install_cache_publication(publication);
+        if let Some(run_id) = run_id {
+            self.publish_owner_snapshot_projection(&run_id);
+            self.note_entity_settled(&run_id);
+        }
+        effects
+    }
+
+    fn install_cache_publication(
+        &mut self,
+        publication: CachePublication,
+    ) -> (Option<String>, Vec<CacheEffect>) {
         match publication {
-            CachePublication::Settled(effects) => effects,
+            CachePublication::Settled(effects) => (None, effects),
             CachePublication::RunStatChanged(pending) => {
                 let run_id = pending.run_id().to_owned();
                 self.board.diff_mut().commit_changed_run_stat(pending);
-                self.publish_owner_snapshot_projection(&run_id);
-                self.note_entity_settled(&run_id);
-                Vec::new()
+                (Some(run_id), Vec::new())
             }
         }
     }

@@ -195,6 +195,12 @@ fn pending_assignment_transitions(app: &mut AppState, project: &str) -> Task {
         .repair_task_summaries(std::slice::from_ref(&pending.id))
         .unwrap();
     assert_eq!(choices(app, project, "assignee"), vec![json!("any")]);
+    pending = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&pending.id)
+        .unwrap()
+        .unwrap();
     pending.assignee = Some(Assignee::Agent {
         agent_id: "AgentA\0suffix".into(),
     });

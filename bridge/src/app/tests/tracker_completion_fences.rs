@@ -613,3 +613,49 @@ fn delivered_receipt_reconstructs_completion_authority_without_payload() {
         .consume_task_completion_operation(&task.entity_id, &task.agent_id, &operation);
     task.assert_finish_reviews_task();
 }
+
+#[test]
+fn completion_rechecks_assignment_generation_inside_the_status_write() {
+    let mut task = DispatchedTask::new();
+    task.consume_turn();
+    let store = task.app.tracker_store().unwrap().clone();
+    let store_for_reassignment = store.clone();
+    let task_id = task.task_id.clone();
+    let agent_id = task.agent_id.clone();
+    let previous = store.current_delivery_intent(&task_id).unwrap().unwrap();
+    let generation = previous.generation;
+
+    task.app.before_task_completion_save_for_test(move || {
+        let before = store_for_reassignment
+            .load_tracker_task(&task_id)
+            .unwrap()
+            .unwrap();
+        let replacement = crate::store::DeliveryIntent {
+            id: String::new(),
+            operation_id: String::new(),
+            target: json!({"kind":"agent","agent_id":agent_id}),
+            ..previous
+        };
+        let accepted = store_for_reassignment
+            .accept_delivery_intent(&before, &[], replacement)
+            .unwrap();
+        assert!(accepted.generation > generation);
+        assert_eq!(
+            store_for_reassignment
+                .load_tracker_task(&task_id)
+                .unwrap()
+                .unwrap(),
+            before,
+            "the assignment changes authority without changing the task version",
+        );
+    });
+    task.assert_complete_leaves_task("in_progress");
+    assert!(
+        store
+            .current_delivery_intent(&task.task_id)
+            .unwrap()
+            .unwrap()
+            .generation
+            > generation
+    );
+}

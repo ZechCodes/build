@@ -35,7 +35,21 @@ use crate::store::TaskFilter;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState, IN_REVIEW_STATUS};
 use serde_json::json;
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_COMPLETION_SAVE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn before_task_completion_save_for_test(
+        &self,
+        run: impl FnOnce() + 'static,
+    ) {
+        BEFORE_COMPLETION_SAVE.with(|callback| callback.replace(Some(Box::new(run))));
+    }
+
     /// An agent reported Complete. Move the task THIS TURN was dispatched
     /// under, and nothing else.
     ///
@@ -100,6 +114,10 @@ impl AppState {
             // Already there. Committing nothing would still push and still
             // notify every tracker that the task "changed".
             return Ok(());
+        }
+        #[cfg(test)]
+        if let Some(run) = BEFORE_COMPLETION_SAVE.with(|callback| callback.take()) {
+            run();
         }
         self.commit_task_write(project_id, write, &now).map(|_| ())
     }

@@ -186,6 +186,12 @@ fn exact_attention_requires_source_predicate_and_done_cutoff_is_inclusive() {
             .unwrap()
             .is_empty()
     );
+    task = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&task.id)
+        .unwrap()
+        .unwrap();
     task.status = "backlog".into();
     app.tracker_store()
         .unwrap()

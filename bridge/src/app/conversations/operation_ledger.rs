@@ -4,75 +4,38 @@ use std::collections::HashMap;
 
 use crate::operation::{OperationReceipt, OperationStatus};
 
+/// Owned by the post through its save. It can move to the SQL worker with
+/// the candidate record and is dropped with that candidate on failure.
 pub(in crate::app) struct PendingOperationAcceptance {
     pub(in crate::app) conversation_owner_id: String,
     pub(in crate::app) receipt: OperationReceipt,
     pub(in crate::app) secrets: Option<crate::secrets::SecretPostBinding>,
 }
 
+impl PendingOperationAcceptance {
+    pub(in crate::app) fn check_owner(&self, owner_id: &str) -> Result<(), String> {
+        if self.conversation_owner_id != owner_id {
+            return Err("thread.post: conversation owner changed".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub(in crate::app) struct OperationLedger {
     receipts: HashMap<String, OperationReceipt>,
-    pending_acceptance: Option<PendingOperationAcceptance>,
 }
 
 impl OperationLedger {
     pub(in crate::app) fn forget_conversation(&mut self, conversation_id: &str) {
         self.receipts
             .retain(|_, receipt| receipt.conversation_id != conversation_id);
-        if self
-            .pending_acceptance
-            .as_ref()
-            .is_some_and(|pending| pending.receipt.conversation_id == conversation_id)
-        {
-            self.pending_acceptance = None;
-        }
-    }
-    /// Preserve the current single slot: staging replaces its prior value.
-    #[cfg(test)]
-    pub(in crate::app) fn stage_acceptance(
-        &mut self,
-        conversation_owner_id: String,
-        receipt: OperationReceipt,
-    ) {
-        self.stage_acceptance_with_secrets(conversation_owner_id, receipt, None);
     }
 
-    pub(in crate::app) fn stage_acceptance_with_secrets(
-        &mut self,
-        conversation_owner_id: String,
-        receipt: OperationReceipt,
-        secrets: Option<crate::secrets::SecretPostBinding>,
-    ) {
-        self.pending_acceptance = Some(PendingOperationAcceptance {
-            conversation_owner_id,
-            receipt,
-            secrets,
-        });
-    }
-
-    /// Store-backed success and failure both leave a matching value consumed.
-    pub(in crate::app) fn consume_acceptance_for(
-        &mut self,
-        owner_id: &str,
-    ) -> Option<PendingOperationAcceptance> {
-        if self
-            .pending_acceptance
-            .as_ref()
-            .is_some_and(|pending| pending.conversation_owner_id == owner_id)
-        {
-            self.pending_acceptance.take()
-        } else {
-            None
-        }
-    }
-
-    /// The only path that hydrates this process-local mirror.
-    pub(in crate::app) fn remember_in_memory_acceptance(&mut self, owner_id: &str) {
-        if let Some(acceptance) = self.consume_acceptance_for(owner_id) {
-            self.receipts
-                .insert(acceptance.receipt.operation_id.clone(), acceptance.receipt);
-        }
+    /// Only successful no-Store saves hydrate this process-local mirror.
+    pub(in crate::app) fn remember_in_memory_acceptance(&mut self, receipt: &OperationReceipt) {
+        self.receipts
+            .insert(receipt.operation_id.clone(), receipt.clone());
     }
 
     pub(in crate::app) fn cached(&self, operation_id: &str) -> Option<&OperationReceipt> {

@@ -259,10 +259,7 @@ fn store_free_operation_snapshot_preserves_owner_checks_and_receipts() {
     let receipt = read_receipt(&record);
     state
         .operation_ledger
-        .stage_acceptance(record.id.clone(), receipt.clone());
-    state
-        .operation_ledger
-        .remember_in_memory_acceptance(&record.id);
+        .remember_in_memory_acceptance(&receipt);
     let context = state.thread_read_context();
     for owner in ["run-operation", "run-other"] {
         let params = json!({"entity_id": owner, "operation_id": receipt.operation_id});

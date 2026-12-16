@@ -3,6 +3,7 @@ use super::inputs::{
     optional_operation_id, parse_option_choice, parse_thread_post_messages, parse_viewing_context,
     required_operation_id, with_post_receipt, PostOrigin, ReviewerMessage,
 };
+use super::operation_ledger::PendingOperationAcceptance;
 use super::read::thread_detail;
 use super::{AppState, ConversationAddress};
 use crate::app::{
@@ -333,7 +334,7 @@ impl AppState {
                 .apply(PlanEvent::Reply)
                 .expect("parked plan reply");
         }
-        let receipt = self.stage_post_acceptance(
+        let acceptance = Self::stage_post_acceptance(
             params,
             PostOrigin::human(operation_id),
             &address,
@@ -342,8 +343,12 @@ impl AppState {
             delivery.clone(),
             None,
         )?;
-        let (view, persisted) =
-            self.answer_plan_mutation(entity_id.clone(), active, thread_detail(params));
+        let (view, persisted) = self.answer_plan_post(
+            entity_id.clone(),
+            active,
+            thread_detail(params),
+            acceptance.as_ref(),
+        );
         if let Err(error) = persisted {
             let active = self
                 .plans
@@ -356,6 +361,7 @@ impl AppState {
             active.plan.state = previous_state;
             return Err(error);
         }
+        let receipt = acceptance.map(|accepted| accepted.receipt);
         self.note_user_message(&entity_id);
         if !inert {
             if let Some(delivery) = delivery {
@@ -637,7 +643,7 @@ impl AppState {
             if let Some(delivery) = delivery.as_mut() {
                 delivery.payload = payload;
             }
-            let receipt = match self.stage_post_acceptance(
+            let acceptance = match Self::stage_post_acceptance(
                 params,
                 origin,
                 address,
@@ -656,9 +662,11 @@ impl AppState {
                     return Err(error);
                 }
             };
-            if let Err(error) =
-                self.finish_plan_mutation(address.conversation_entity_id.clone(), active)
-            {
+            if let Err(error) = self.finish_plan_post(
+                address.conversation_entity_id.clone(),
+                active,
+                acceptance.as_ref(),
+            ) {
                 self.plans
                     .get_mut(&address.conversation_entity_id)
                     .expect("failed finish still restores the plan")
@@ -667,7 +675,7 @@ impl AppState {
                     .thread = previous_thread;
                 return Err(error);
             }
-            return Ok((sequence, receipt));
+            return Ok((sequence, acceptance.map(|accepted| accepted.receipt)));
         }
         let mut active = self.take_run(&address.conversation_entity_id)?;
         let previous_thread = active
@@ -719,7 +727,7 @@ impl AppState {
         if let Some(delivery) = delivery.as_mut() {
             delivery.payload = payload;
         }
-        let receipt = match self.stage_post_acceptance(
+        let acceptance = match Self::stage_post_acceptance(
             params,
             origin,
             address,
@@ -738,8 +746,11 @@ impl AppState {
                 return Err(error);
             }
         };
-        if let Err(error) = self.finish_run_mutation(address.conversation_entity_id.clone(), active)
-        {
+        if let Err(error) = self.finish_run_post(
+            address.conversation_entity_id.clone(),
+            active,
+            acceptance.as_ref(),
+        ) {
             self.runs
                 .get_mut(&address.conversation_entity_id)
                 .expect("failed finish still restores the run")
@@ -748,12 +759,10 @@ impl AppState {
                 .thread = previous_thread;
             return Err(error);
         }
-        Ok((sequence, receipt))
+        Ok((sequence, acceptance.map(|accepted| accepted.receipt)))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn stage_post_acceptance(
-        &mut self,
         params: &Value,
         origin: PostOrigin,
         address: &ConversationAddress,
@@ -761,7 +770,7 @@ impl AppState {
         posted_sequence: Option<u64>,
         delivery: Option<DeliveryIntent>,
         execution_error: Option<&str>,
-    ) -> Result<Option<OperationReceipt>, String> {
+    ) -> Result<Option<PendingOperationAcceptance>, String> {
         let Some(operation_id) = origin.operation_id else {
             return Ok(None);
         };
@@ -794,12 +803,11 @@ impl AppState {
             delivery,
             requested_by: origin.requested_by,
         };
-        self.operation_ledger.stage_acceptance_with_secrets(
-            address.conversation_entity_id.clone(),
-            receipt.clone(),
-            origin.secret_claim,
-        );
-        Ok(Some(receipt))
+        Ok(Some(PendingOperationAcceptance {
+            conversation_owner_id: address.conversation_entity_id.clone(),
+            receipt,
+            secrets: origin.secret_claim,
+        }))
     }
 
     pub(in crate::app) fn queue_message_delivery(

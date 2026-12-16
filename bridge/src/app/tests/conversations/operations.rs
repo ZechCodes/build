@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::conversations::operation_ledger::PendingOperationAcceptance;
 
 #[test]
 fn completion_message_correlation_survives_the_control_socket_round_trip() {
@@ -1387,9 +1388,14 @@ fn codex_slash_refusal_rolls_back_and_survives_reload_without_provider_input() {
         .operation_receipt("persist-daybreak")
         .unwrap()
         .is_none());
+    // A later plain save must never resurrect the failed acceptance.
+    let unchanged = state.take_run(&run_id).unwrap();
+    state
+        .finish_run_mutation(run_id.clone(), unchanged)
+        .unwrap();
     assert!(state
-        .operation_ledger
-        .consume_acceptance_for(&run_id)
+        .operation_receipt("persist-daybreak")
+        .unwrap()
         .is_none());
     state.thread_post(&params).unwrap();
     drop(state);
@@ -1594,5 +1600,137 @@ fn codex_slash_refusal_uses_addressed_choice_and_canonical_history() {
             .items
             .len(),
         before + 2
+    );
+}
+
+/// Split a post at the acceptance/save boundary so the second post can
+/// intervene even on paths that currently serialize both phases.
+fn staged_run_post(
+    state: &AppState,
+    owner: &str,
+    operation: &str,
+) -> (ActiveRun, PendingOperationAcceptance) {
+    let address = state.resolve_conversation_address(owner, None).unwrap();
+    let mut active = ActiveRun::reattach(
+        &state.committed_run_snapshot(owner).unwrap(),
+        state.runs[owner].plan_path.clone(),
+    );
+    let agent = active.agents.primary_mut().unwrap();
+    let thread = &mut agent.thread;
+    let previous = thread.last_sequence();
+    thread.post_user(operation, None, now_rfc3339());
+    let sequence = thread.last_sequence();
+    thread.bind_operation_messages(operation, previous, sequence);
+    let delivery = crate::operation::DeliveryIntent {
+        root: active.worktree.path.clone(),
+        owner_id: owner.into(),
+        agent_id: agent.id.clone(),
+        model_choice: agent.choice.clone(),
+        choice_revision: agent.choice_revision,
+        interrupt: false,
+        payload: None,
+    };
+    let acceptance = AppState::stage_post_acceptance(
+        &json!({"entity_id":owner, "body":operation, "operation_id":operation}),
+        crate::app::conversations::PostOrigin::human(Some(operation.into())),
+        &address,
+        agent.choice_revision,
+        Some(sequence),
+        Some(delivery),
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    (active, acceptance)
+}
+
+fn interleaved_post_failure(same_owner: bool) {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let b = adopted_run(&mut state, &repo, dir.path(), "post-b");
+    let a = if same_owner {
+        b.clone()
+    } else {
+        adopted_run(&mut state, &repo, dir.path(), "post-a")
+    };
+    let (sender, _receiver, _) = SessionSender::observable("interleaved-posts");
+    state.changes.subscribe(
+        &sender,
+        crate::changes::SubscriptionSpec {
+            id: "post-b".into(),
+            scope: crate::changes::Scope::Entity(b.clone()),
+            kinds: [crate::changes::Kind::Thread].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    state.changes.flush();
+    assert!(!state.changes.has_pending());
+    let failed = state.delivery_queue.checkpoint();
+    let (post_b, acceptance_b) = staged_run_post(&state, &b, "operation-b");
+    let (post_a, acceptance_a) = staged_run_post(&state, &a, "operation-a");
+    {
+        let _successful = state.delivery_queue.checkpoint();
+        state.take_run(&b).unwrap();
+        state
+            .finish_run_post(b.clone(), post_b, Some(&acceptance_b))
+            .unwrap();
+        let receipt = &acceptance_b.receipt;
+        state.queue_message_delivery(receipt.delivery.as_ref().unwrap(), Some(receipt));
+    }
+    assert!(state.changes.has_pending());
+    state.take_run(&a).unwrap();
+    state.store.as_ref().unwrap().fail_next_write();
+    let error = state
+        .finish_run_post(a, post_a, Some(&acceptance_a))
+        .unwrap_err();
+    assert!(error.contains("injected store failure"), "{error}");
+
+    state.delivery_queue.refuse_since(failed);
+    assert!(state.changes.has_pending());
+    assert_eq!(
+        state
+            .delivery_queue
+            .queued_last()
+            .and_then(|t| t.operation_id.as_deref()),
+        Some("operation-b")
+    );
+    assert_eq!(
+        state.operation_receipt("operation-b").unwrap(),
+        Some(acceptance_b.receipt)
+    );
+    assert!(state.operation_receipt("operation-a").unwrap().is_none());
+    assert!(primary_thread(&state.runs[&b].agents).items.iter().any(|item|
+        matches!(item, crate::thread::ThreadItem::Message(m) if m.operation_id.as_deref() == Some("operation-b"))
+    ));
+}
+
+#[test]
+fn interleaved_posts_keep_the_successful_receipt_in_one_run() {
+    interleaved_post_failure(true);
+}
+
+#[test]
+fn interleaved_posts_keep_the_successful_receipt_in_two_runs() {
+    interleaved_post_failure(false);
+}
+
+#[test]
+fn interleaved_posts_do_not_accept_on_an_unrelated_in_memory_save() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut state, &repo, dir.path(), "unrelated-save");
+    state.store = None;
+    let (post, acceptance) = staged_run_post(&state, &owner, "operation");
+    let ordinary = state.take_run(&owner).unwrap();
+    state.finish_run_mutation(owner.clone(), ordinary).unwrap();
+    assert!(state.operation_receipt("operation").unwrap().is_none());
+    state.take_run(&owner).unwrap();
+    state
+        .finish_run_post(owner, post, Some(&acceptance))
+        .unwrap();
+    assert_eq!(
+        state.operation_receipt("operation").unwrap(),
+        Some(acceptance.receipt)
     );
 }

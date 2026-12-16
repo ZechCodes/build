@@ -13,7 +13,7 @@ import { $ } from "../dom.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
-import { layoutState, revealFace, subscribeLayout } from "./layoutController.js";
+import { layoutState, paneShown, revealFace, subscribeLayout } from "./layoutController.js";
 import { layoutMenuButtonHtml } from "./layoutMenu.js";
 import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
 import { surfaceContext } from "./surfaceContext.js";
@@ -37,6 +37,7 @@ let parked = null;
 const listeners = new Set();
 
 const headerFor = () => (layoutState().effective === "two" ? "compact" : "single");
+const detailShown = () => paneShown("detail");
 const singlePanel = () => layoutState().effective !== "two";
 
 function shownKind() {
@@ -87,6 +88,12 @@ function sync() {
   host.element.dataset.header = headerFor();
   host.element.dataset.conversation = shownKind();
   followTaskHeader();
+  // The task stays mounted on Back. Stop reads as soon as its pane is
+  // inert and reconsider visible comments when the pane returns.
+  if (task && task.visible !== detailShown()) {
+    task.visible = detailShown();
+    task.chat.visibilityChanged();
+  }
   tellListeners();
 }
 
@@ -184,7 +191,7 @@ function mountTask(row, context) {
   // The discussion refuses changes while its own project is archived, whatever
   // page stands beside it.
   const lock = mountArchivedProjectLock($("#task-chat"), { deviceId: row.deviceId, projectId: row.projectId });
-  const mounted = { key: row.key, row, chat: null, snapshot: null, header: headerFor(), stopFeed: null, lock };
+  const mounted = { key: row.key, row, chat: null, snapshot: null, header: headerFor(), visible: detailShown(), stopFeed: null, lock };
   mounted.stopFeed = subscribeFeed((snapshot) => {
     mounted.snapshot = snapshot;
     mounted.chat?.feedMoved();
@@ -198,6 +205,7 @@ function mountTask(row, context) {
     writeOperations: context.writeOperations,
     feed: () => mounted.snapshot,
     header: mounted.header,
+    shown: detailShown,
     backLabel: "Inbox",
     onBack: closeConversation,
     onOpenInProject: openInProject,

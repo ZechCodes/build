@@ -52,6 +52,7 @@ const mountTaskChat = vi.fn((element, options) => {
     options,
     setHeader: vi.fn(),
     feedMoved: vi.fn(),
+    visibilityChanged: vi.fn(),
     focusComposer: vi.fn(() => element.querySelector("textarea").focus()),
     dispose: vi.fn(() => { element.innerHTML = ""; }),
   };
@@ -293,6 +294,30 @@ describe("opening a task's discussion", () => {
     standOn(workspace("w-3", { agent: "agent-3" }));
     expect(taskChats[1].dispose).toHaveBeenCalledTimes(1);
     expect(host.selectedConversationKey()).toBe(chatRowKey("dev-1/p-1", "agent-3"));
+  });
+
+  it("suspends task reads immediately on Back and when the floating panel closes", () => {
+    widthIs(MEDIUM);
+    host.openConversation(taskRow("t-7"));
+    const chat = taskChats[0];
+    expect(chat.options.shown()).toBe(true);
+    chat.visibilityChanged.mockClear();
+    chat.options.onBack();
+    expect(chat.options.shown()).toBe(false);
+    expect(chat.visibilityChanged).toHaveBeenCalledTimes(1);
+    host.openConversation(taskRow("t-7"));
+    expect(chat.options.shown()).toBe(true);
+    expect(chat.visibilityChanged).toHaveBeenCalledTimes(2);
+    layout.setLayoutPreference("workspace");
+    layout.setPanelOpen(true);
+    chat.visibilityChanged.mockClear();
+    layout.setPanelOpen(false);
+    expect(chat.options.shown()).toBe(false);
+    expect(chat.visibilityChanged).toHaveBeenCalledTimes(1);
+    layout.setPanelOpen(true);
+    expect(chat.options.shown()).toBe(true);
+    expect(chat.visibilityChanged).toHaveBeenCalledTimes(2);
+    expect(mountTaskChat).toHaveBeenCalledTimes(1);
   });
 
   it("follows the layout with its header, without mounting again", () => {

@@ -98,7 +98,7 @@ it.each(Object.keys(FACES))("opens assigned and unassigned cached %s tasks and m
         window.__taskChats.push(taskId);
         element.innerHTML = `<p data-stub-task="${taskId}">Discussion</p>
           <button type="button" data-chat-open-project>Open in project</button>`;
-        return { setHeader() {}, focusComposer() {}, feedMoved() {}, dispose() { element.innerHTML = ""; } };
+        return { setHeader() {}, focusComposer() {}, feedMoved() {}, visibilityChanged() {}, dispose() { element.innerHTML = ""; } };
       } });
       app.initRouter();
       inbox.mountInboxList();

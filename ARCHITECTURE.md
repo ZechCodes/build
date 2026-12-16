@@ -557,12 +557,21 @@ Uploads are bounded at 256 MiB, eight open uploads per client session and 64
 in total; a full upload pool returns `busy`. The initiating session opening
 owns the ID. Its end or ten minutes without a chunk removes staging, and Abort
 can cancel an owned upload while reclaim reserves its workspace. Scope roots
-are canonicalised before the no-follow parent walk. Before admitting clients
-on boot, the bridge sweeps its known scope roots for orphaned regular files in
-the reserved `.build-upload-<UUIDv4>.part` namespace, owned by its user with
-mode 0600. It skips active IDs, symlinks and `.git`, with bounded traversal.
-Creation refuses that reserved staging destination namespace, including case
-variants, so a published user file cannot be mistaken for an orphan on boot.
+are canonicalised before the no-follow parent walk. Staging is a
+`.build-upload-<UUIDv4>.part` file beside its destination, owned by the
+bridge's user with mode 0600. Creation refuses that reserved namespace as a
+destination, including case variants, so a published user file is never
+mistaken for staging.
+
+Only the upload that created a staging file removes it. The bridge does not
+clean staging when it starts: it walks no tree and deletes nothing. Two
+bridges can serve one root (prod and dev share their project and workspace
+roots after a migration), and a bridge looking at the tree cannot tell a file
+its own stopped upload left from a peer's live upload, so a staging file left
+by a bridge that stopped mid-upload stays until someone removes it. #42
+restores that cleanup from a record each bridge keeps of its own uploads. The
+boot-time sweep this replaces walked every known root with the app lock held
+and kept client frames waiting 53 s on a large machine (#27).
 
 File writes, creation, host `fs.mkdir`, and upload operations use the deferred
 drain in `app/fs/deferred.rs`. They capture source identities under the app
@@ -1792,7 +1801,7 @@ sealed webhook calls from the hosted service to its agents
 with no browser connected. The daemon builds it in
 `bridge/src/app/webhooks/device.rs`. That builder shares the hook controls'
 keyring and script root, and the service is spawned only after update
-probation and the startup sweep.
+probation and the startup secret-profile cleanup.
 
 - **Startup.** Calls the last process left running return to pending (the
   last attempt instead settles `script_interrupted`). Only then does the

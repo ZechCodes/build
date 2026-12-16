@@ -7,7 +7,6 @@ use crate::app::AppMutex;
 use crate::carrier::{Opening, SessionSender};
 use crate::scoped_upload::{Destination, StagedFile};
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -133,35 +132,6 @@ impl Upload {
 }
 
 impl AppState {
-    pub fn sweep_stale_uploads(&self) -> usize {
-        let mut roots: HashSet<PathBuf> = self.worktree_roots().into_values().collect();
-        for project in self.projects.iter() {
-            roots.insert(project.repo_path.clone());
-            roots.extend(project.sources.iter().map(|source| source.path.clone()));
-        }
-        for workspace in self.workspaces.list(None) {
-            roots.insert(workspace.root.clone());
-            roots.extend(
-                workspace
-                    .directories
-                    .iter()
-                    .map(|directory| directory.path.clone()),
-            );
-        }
-        for (id, run) in &self.runs {
-            roots.insert(self.run_git_root(id, &run.worktree.path));
-        }
-        let roots: HashSet<PathBuf> = roots
-            .into_iter()
-            .filter_map(|root| std::fs::canonicalize(root).ok())
-            .collect();
-        let active: HashSet<String> = self.uploads.keys().cloned().collect();
-        roots
-            .iter()
-            .map(|root| crate::scoped_upload::remove_stale_uploads(root, &active))
-            .sum()
-    }
-
     /// Collect dead binding resources under the app lock; staging is disposed
     /// by the caller after releasing it. A claimed finish retains its worker
     /// reference and settles publication even when its map entry is removed.

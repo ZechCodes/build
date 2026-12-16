@@ -591,6 +591,83 @@ async def test_a_rolled_back_replica_still_opens_after_the_next_rotation(session
     assert await rows(sessions) == after
 
 
+# First use while the app secret is being rotated
+
+ROLLOUTS = {
+    "the new replica asks first": ((NEW, OLD), (OLD,)),
+    "the old replica asks first": ((OLD,), (NEW, OLD)),
+}
+ORIGINS = {"generated": None, "adopted": lambda: FINGERPRINT_KEY}
+
+
+@pytest.mark.parametrize("origin", ORIGINS, ids=["a generated key", "a key adopted from the mounted file"])
+@pytest.mark.parametrize("rollout", ROLLOUTS.values(), ids=ROLLOUTS)
+async def test_a_key_first_made_during_a_rotation_opens_for_both_replicas_and_after_a_rollback(
+    sessions, rollout, origin,
+):
+    # No key exists when the rollout begins, so either replica may be the one to make it.
+    first, other = (replica(sessions, *secrets, mounted=ORIGINS[origin] or (lambda: None)) for secrets in rollout)
+    key = await first.key()
+    assert await other.key() == key == await first.key()
+    assert await versions(sessions) == [1, 2]
+    settled = await rows(sessions)
+    for configured in SETTINGS.values():  # the rollout finished, either way round, and rolled back
+        assert await replica(sessions, *configured).key() == key
+    assert await rows(sessions) == settled
+    [marker] = await markers(sessions)
+    assert marker.source == origin and (key == FINGERPRINT_KEY) is (origin == "adopted")
+
+
+async def test_a_key_first_made_during_a_rotation_is_wrapped_for_both_secrets_with_secret_keys_wrap_newest(sessions):
+    key = await replica(sessions, NEW, OLD).key()
+    previous, primary = sorted(await wraps(sessions), key=lambda wrap: wrap.version)
+    assert (previous.version, previous.root_id) == (1, AppSecret(OLD).root_id)
+    assert (primary.version, primary.root_id) == (2, AppSecret(NEW).root_id)
+    assert await replica(sessions, NEXT, NEW).key() == key  # the next orderly rotation goes on from it
+    assert await versions(sessions) == [2, 3]
+
+
+async def test_a_key_adopted_at_startup_during_a_rotation_opens_after_a_rollback(sessions, monkeypatch, tmp_path):
+    mount_key_file(monkeypatch, tmp_path)
+    assert await replica(sessions, NEW, OLD).existing_key() == FINGERPRINT_KEY
+    assert await versions(sessions) == [1, 2]
+    assert await replica(sessions, OLD).key() == FINGERPRINT_KEY
+
+
+@pytest.mark.parametrize("rollout", ROLLOUTS.values(), ids=["the new replica loses", "the old replica loses"])
+async def test_replicas_on_both_sides_of_a_rotation_making_the_key_together_end_with_one(sessions, rollout):
+    loses, wins = rollout
+    winner = replica(sessions, *wins)
+    loser = replica(CommitsAfterRival(sessions, winner.key), *loses)
+    key = await loser.key()
+    assert key == await winner.key()
+    assert len(await markers(sessions)) == 1
+    assert await replica(sessions, NEW, OLD).key() == key and await versions(sessions) == [1, 2]
+    assert await replica(sessions, OLD).key() == key == await replica(sessions, NEW).key()
+
+
+async def test_a_rotation_that_did_not_make_the_key_is_still_refused_after_one_that_did(sessions):
+    key = await replica(sessions, NEW, OLD).key()
+    settled = await rows(sessions)
+    with pytest.raises(KeyUnavailable, match="another app secret was rotated in"):
+        await replica(sessions, NEXT, OLD).key()  # a second rotation away from OLD, begun elsewhere
+    assert await rows(sessions) == settled and await replica(sessions, OLD).key() == key
+
+
+async def test_a_store_given_the_same_secret_twice_makes_one_wrap(sessions):
+    key = await replica(sessions, OLD, OLD).key()
+    assert await versions(sessions) == [1] and await replica(sessions, OLD).key() == key
+
+
+async def test_first_use_during_a_rotation_logs_both_wrap_versions_and_no_secret(sessions, caplog):
+    with caplog.at_level(logging.INFO, logger="buildapp.webhook_fingerprint_key"):
+        key = await replica(sessions, NEW, OLD).key()
+    assert "generated on first use" in caplog.text and "wrap versions present: 1, 2" in caplog.text
+    assert "SECRET_KEY opens wrap version 2" in caplog.text
+    assert f"{ROTATION_SECRET_ENV} opens wrap version 1" in caplog.text
+    assert not quotes(caplog.text, key, OLD, NEW)
+
+
 # Replicas that disagree about the rotation
 
 SHARED, ONE, ANOTHER = OLD, NEW, NEXT

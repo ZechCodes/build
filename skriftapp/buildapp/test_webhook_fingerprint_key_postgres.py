@@ -111,6 +111,37 @@ async def test_replicas_rotating_past_two_wraps_together_keep_two_on_postgres(se
     assert await replica(sessions, NEXT).key() == key == await replica(sessions, NEW).key()
 
 
+ROLLOUTS = {
+    "the new replica asks first": ((NEW, OLD), (OLD,)),
+    "the old replica asks first": ((OLD,), (NEW, OLD)),
+}
+MOUNTS = {"a generated key": lambda: None, "a key adopted from the mounted file": lambda: FINGERPRINT_KEY}
+
+
+@pytest.mark.parametrize("mounted", MOUNTS.values(), ids=MOUNTS)
+@pytest.mark.parametrize("rollout", ROLLOUTS.values(), ids=ROLLOUTS)
+async def test_a_key_first_made_during_a_rotation_opens_for_both_replicas_and_after_a_rollback_on_postgres(
+    sessions, rollout, mounted,
+):
+    first, other = (replica(sessions, *secrets, mounted=mounted) for secrets in rollout)
+    key = await first.key()
+    assert await other.key() == key == await first.key()
+    assert await versions(sessions) == [1, 2] and len(await markers(sessions)) == 1
+    settled = await rows(sessions)
+    for configured in ((NEW,), (NEW, OLD), (OLD, NEW), (OLD,)):  # finished either way round, and rolled back
+        assert await replica(sessions, *configured).key() == key
+    assert await rows(sessions) == settled
+
+
+async def test_replicas_on_both_sides_of_a_rotation_making_the_key_together_end_with_one_on_postgres(sessions):
+    racing = CommitTogether(sessions)
+    stores = [replica(racing, *secrets) for secrets in ((NEW, OLD), (OLD,)) for _ in range(REPLICAS // 2)]
+    [key] = set(await asyncio.gather(*(store.key() for store in stores)))
+    assert {await store.key() for store in stores} == {key}  # the new replicas have their wrap by now
+    assert await versions(sessions) == [1, 2] and len(await markers(sessions)) == 1
+    assert await replica(sessions, OLD).key() == key == await replica(sessions, NEW).key()
+
+
 async def outcome(store) -> bytes | str:
     try:
         return await store.key()

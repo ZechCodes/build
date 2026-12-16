@@ -222,6 +222,17 @@ fn prepare_directory(
     save(store, opening)
 }
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_SOURCE_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn before_next_source_lock_for_test(callback: impl FnOnce() + 'static) {
+    BEFORE_SOURCE_LOCK.with(|slot| slot.replace(Some(Box::new(callback))));
+}
+
 fn checked_source_lock(
     request: &OpenReviewRequest,
     hooks: &dyn OpeningHooks,
@@ -229,6 +240,10 @@ fn checked_source_lock(
     deadline: std::time::Instant,
 ) -> Result<crate::source_sync::SyncLock, String> {
     hooks.check_workspace(&request.workspace)?;
+    #[cfg(test)]
+    if let Some(callback) = BEFORE_SOURCE_LOCK.with(|slot| slot.take()) {
+        callback();
+    }
     crate::source_sync::SyncLock::acquire(
         source,
         deadline.saturating_duration_since(std::time::Instant::now()),

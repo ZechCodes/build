@@ -4,6 +4,8 @@ mod delivery;
 pub mod git;
 mod journal;
 mod preparation;
+#[cfg(test)]
+pub(crate) use preparation::before_next_source_lock_for_test;
 mod recovery;
 
 use delivery::{deliver_reviewer, initialize_dispatch};

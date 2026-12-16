@@ -359,3 +359,100 @@ async fn authenticated_mcp_close_publishes_closed_workspace_before_reply() {
     let detail = call(&handler, "workspace.get", json!({"workspace_id":workspace}));
     assert_eq!(detail["active_review"]["status"], "closed", "{detail}");
 }
+
+#[test]
+fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace = workspace(&mut app, &project, "source move pending");
+    let source = app.workspaces.get(&workspace).unwrap().directories[0]
+        .source_path
+        .clone();
+    let (shared, handler) = shared_handler(app);
+
+    // The pending project hold outlives native Git in the detached source
+    // edit's settle window.
+    shared.lock().unwrap().source_moves.begin(&project);
+    assert!(crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO).is_some());
+    let refused = handler.call(
+        SessionSender::detached("review-source-moving"),
+        req("tasks.review.open", open_params(&workspace)),
+    );
+    shared.lock().unwrap().source_moves.end(&project);
+
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("source edit is in progress")),
+        "{refused}"
+    );
+    let opened = call(&handler, "tasks.review.open", open_params(&workspace));
+    assert_workspace_review(&handler, &workspace, &opened);
+}
+
+#[test]
+fn opening_revalidates_a_source_repointed_before_native_git_admission() {
+    use crate::reviews::model::ReviewPreparationState;
+    use crate::reviews::opening::before_next_source_lock_for_test;
+    use crate::test_support::off_lock::OffLockGate;
+    use std::time::Duration;
+
+    let home = tempfile::tempdir().unwrap();
+    let original = tempfile::tempdir().unwrap();
+    let replacement = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let added = app.handle(req(
+        "project.add_source",
+        json!({"project_id": project, "path": original.path(), "name": "Live directory"}),
+    ));
+    assert_eq!(added["ok"], true, "{added}");
+    let source = app
+        .sources_for(&project)
+        .unwrap()
+        .into_iter()
+        .find(|source| source.path == original.path())
+        .unwrap()
+        .id;
+    let workspace = workspace(&mut app, &project, "repoint before Git");
+    let key = app.tracker_project_path(&project).unwrap();
+    let store = app.tracker_store().unwrap().clone();
+    let (shared, handler) = shared_handler(app);
+    let job = deferred_open(&shared, &workspace);
+    let (gate, pause) = OffLockGate::new();
+    let worker = std::thread::spawn(move || {
+        before_next_source_lock_for_test(move || gate.arrive());
+        job.run()
+    });
+    pause.wait_for_arrival();
+    let changed = handler.call(
+        SessionSender::detached("source-repoint"),
+        req(
+            "project.update_source",
+            json!({"project_id": project, "source_id": source, "path": replacement.path()}),
+        ),
+    );
+    let source_lock = crate::source_sync::SyncLock::acquire(original.path(), Duration::ZERO);
+    let free_after_repoint = source_lock.is_some();
+    drop(source_lock);
+    pause.release();
+    let done = worker.join().unwrap();
+
+    assert_eq!(changed["ok"], true, "{changed}");
+    assert!(free_after_repoint);
+    let refusal = shared
+        .lock()
+        .unwrap()
+        .apply_deferred("tasks.review.open", &open_params(&workspace), done)
+        .unwrap_err();
+    assert!(refusal.contains("placement changed"), "{refusal}");
+    let opening = store
+        .load_review_opening(&key, "publish-workspace-review")
+        .unwrap()
+        .unwrap();
+    assert!(!opening.bindings.is_empty());
+    assert!(opening.bindings.iter().all(|binding| matches!(
+        binding.preparation,
+        ReviewPreparationState::Planned | ReviewPreparationState::BranchCreated
+    )));
+}

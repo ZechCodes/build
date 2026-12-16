@@ -53,7 +53,7 @@ export async function chooseLayout(page, label) {
   const shut = await page.evaluate(() => document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open"));
   if (shut) await page.locator("#inbox-open").click();
   await page.locator("#inbox-rail .inbox-head:not([hidden]) [data-layout-menu]").click();
-  await page.getByRole("menuitemradio", { name: new RegExp(`^${label}`) }).click();
+  await page.getByRole("menuitemradio").filter({ has: page.getByText(label, { exact: true }) }).click();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 

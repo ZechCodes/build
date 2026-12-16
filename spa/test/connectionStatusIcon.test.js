@@ -442,7 +442,10 @@ describe("where the menu opens", () => {
   // a part of that row, so it has no place of its own to keep in step with the
   // console, and it is the press, so nothing may swallow it.
   const layoutSheet = readFileSync(resolve("src/styles/layout.css"), "utf8");
-  const layoutRule = (selector) => layoutSheet.match(new RegExp(`(?:^|\\n)${selector} \\{([^}]*)\\}`))?.[1].replace(/\s+/g, " ") ?? "";
+  const layoutRule = (selector) => {
+    const [, declarations] = `\n${layoutSheet}`.split(`\n${selector} {`);
+    return declarations?.slice(0, declarations.indexOf("}")).replace(/\s+/g, " ") ?? "";
+  };
 
   it("takes its place from the status tools, and is pressable", () => {
     const iconRule = ruleFor("#connection-status");

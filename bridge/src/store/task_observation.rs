@@ -5,7 +5,8 @@ use super::{
     TaskFilter,
 };
 use crate::reviews::model::ReviewSummary;
-use crate::tracker::{Task, TimelineEntry};
+use crate::tracker::{Task, TaskEvent, TimelineEntry};
+use rusqlite::params;
 use std::collections::BTreeSet;
 
 pub(crate) struct TrackerTaskPublication {
@@ -45,11 +46,10 @@ impl ReadTransaction<'_> {
         &self,
         task: &Task,
     ) -> Result<Option<BTreeSet<String>>, StoreError> {
-        // Review completion, workspace reclaim and conversation delivery
-        // require additional owners beyond the task and its dependency rows.
+        // Review completion, workspace reclaim and parent bookkeeping
+        // require additional owners in the task write itself.
         if task.links.parent_task_id.is_some()
             || !task.links.workspace_ids.is_empty()
-            || !task.trackers.is_empty()
             || self.load_review_summary(&task.id)?.is_some()
         {
             return Ok(None);
@@ -142,6 +142,40 @@ impl ReadTransaction<'_> {
 }
 
 impl Store {
+    /// Revalidate a committed tracker event without tying its notice to
+    /// unrelated edits to the task. Finishing already removed its recipients.
+    pub(crate) fn tracker_notice_is_current(
+        &self,
+        task: &Task,
+        event: &TaskEvent,
+        agent: &str,
+        finishing: bool,
+    ) -> Result<bool, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let read = ReadTransaction::new(&transaction);
+        let Some(current) = read.load_tracker_task(&task.id)? else {
+            return Ok(false);
+        };
+        if current.project_path != task.project_path
+            || (!finishing && !current.trackers.iter().any(|tracker| tracker == agent))
+        {
+            return Ok(false);
+        }
+        let current = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM tracker_events WHERE task_id = ?1 AND id = ?2)
+             AND NOT EXISTS (
+                 SELECT 1 FROM tracker_events WHERE task_id = ?1 AND (at, id) > (?3, ?2)
+                 AND json_extract(record, '$.kind') = 'untracked'
+                 AND json_extract(record, '$.payload.agent_id') = ?4
+             )",
+            params![task.id, event.id, event.at, agent],
+            |row| row.get(0),
+        )?;
+        transaction.commit()?;
+        Ok(current)
+    }
+
     pub(crate) fn board_move_inputs(
         &self,
         project: &str,

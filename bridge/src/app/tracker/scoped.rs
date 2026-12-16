@@ -11,6 +11,9 @@ use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
 mod board;
+mod tracker_notice;
+#[cfg(test)]
+pub(in crate::app) use board::pause_before_board_notices;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
 

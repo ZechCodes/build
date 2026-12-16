@@ -17,6 +17,17 @@ use std::collections::BTreeSet;
 
 pub(super) const UPDATE_TASK: &str = "tasks.update";
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_BOARD_NOTICES: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn pause_before_board_notices(gate: crate::test_support::off_lock::OffLockGate) {
+    BEFORE_BOARD_NOTICES.with_borrow_mut(|next| *next = Some(gate));
+}
+
 pub(super) struct MoveRequest {
     pub(super) task_id: String,
     status: String,
@@ -194,10 +205,22 @@ impl<'a> ClaimedMove<'a> {
         let (publication, events) = result.map_err(|error| {
             refine_task_update_error(&app, ApiError::classify(error.to_string()), &write.task.id)
         })?;
-        let reply = app.finish_task_write(&project, write, publication, events);
+        write.task = publication.current.task.clone();
+        write.events.extend(events);
+        app.publish_task_write_observation(&project, &write, &publication);
+        let notices = super::tracker_notice::prepare(&app, &project, &write);
+        app.push_task_news(&write);
+        let reply = json!({ "task": app.observed_task_json(&project, &publication.current) });
         let activity = app.observe_user_activity(now_ms());
         drop(app);
         persist_activity(Some(&store), activity);
+        if let Some(notices) = notices {
+            #[cfg(test)]
+            if let Some(gate) = BEFORE_BOARD_NOTICES.with_borrow_mut(Option::take) {
+                gate.arrive();
+            }
+            notices.deliver(state, timer, &store, &project, &write.task);
+        }
         Ok(reply)
     }
 }

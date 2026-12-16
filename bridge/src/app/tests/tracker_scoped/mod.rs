@@ -1,5 +1,7 @@
 //! Interleaving tests for scoped tracker operations.
 
+mod notices;
+
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::store::Store;
 use crate::tracker::{Task, TaskComment};

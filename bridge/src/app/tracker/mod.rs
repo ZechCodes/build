@@ -464,6 +464,16 @@ impl AppState {
         write: &TaskWrite,
         publication: &crate::store::TrackerTaskPublication,
     ) {
+        self.publish_task_write_observation(project, write, publication);
+        self.deliver_task_write(write);
+    }
+
+    fn publish_task_write_observation(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+        publication: &crate::store::TrackerTaskPublication,
+    ) {
         let workspace_changed = publication
             .current
             .review
@@ -489,7 +499,6 @@ impl AppState {
             self.changes
                 .note_board_lists(crate::changes::BoardLists::WORKSPACES);
         }
-        self.deliver_task_write(write);
     }
 
     fn note_observed_tasks_changed(

@@ -251,6 +251,24 @@ describe("a hosted rail's reader", () => {
   });
 });
 
+describe("a hosted rail's first read", () => {
+  // The hosted panel paints in the frame it is mounted in, before the rail has
+  // read its row. A rail handed its owner has addressed the conversation in
+  // full by then, and learning the same owner again is no reason to ask twice.
+  it("asks for the conversation once when the rail is handed its owner", async () => {
+    const pages = [];
+    const call = vi.fn(async (method, params) => {
+      if (method !== "thread.page") return {};
+      pages.push(params);
+      return { items: [{ type: "message", data: { sequence: 1, role: "agent", body: "Ready" } }],
+        thread_last_sequence: 1, thread_total: 1, oldest_sequence: 1, has_more: false };
+    });
+    await mountRail({ entityId: "run-workspace", chatRepository: undefined, call });
+    await flush();
+    expect(pages).toEqual([{ entity_id: "run-workspace", agent_id: "wa-1", limit: 100 }]);
+  });
+});
+
 describe("a hosted rail's place", () => {
   it("is written through the host, never onto the page's URL", async () => {
     await mountRail();

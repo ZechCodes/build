@@ -1384,6 +1384,22 @@ function mountRailOnContext(host, context, swap) {
   let retainedConversationWindow = null;
   let conversationOpening = 0;
   const conversationReadAdmissions = new Map();
+  // Until the rail has read its row it does not know who holds the
+  // conversation: the roster names the controller, and the controller the
+  // record. What the cache already holds is painted at once, but asking the
+  // bridge waits for the roster, or the same conversation is asked for twice,
+  // once by each name.
+  let rosterRead = false;
+  let readWithheld = false;
+  const readWaitsForRoster = () => {
+    readWithheld = !rosterRead;
+    return readWithheld;
+  };
+  const rosterWasRead = () => {
+    rosterRead = true;
+    if (readWithheld) threadAgentId = null;
+    readWithheld = false;
+  };
   const conversationSeedPromises = new WeakMap();
 
   const createBoundConversationCache = () => {
@@ -1949,6 +1965,7 @@ function mountRailOnContext(host, context, swap) {
   const standOnRow = (pushed) => {
     const row = rowAsRead(pushed);
     const answered = railEntity(row, context.kind);
+    rosterWasRead();
     grantsRosterEmpty = answered.agents.length === 0;
     if (answerLostTheAgents(answered)) {
       // The chat retains its last frame through a transient empty roster.
@@ -1975,6 +1992,14 @@ function mountRailOnContext(host, context, swap) {
     showTaskCompletions(answered.agents);
   };
 
+  /// The record holds no row for this rail: nobody else will name the
+  /// conversation, so what the rail was waiting to ask is asked now.
+  const answerWithoutRow = () => {
+    const waited = readWithheld;
+    rosterWasRead();
+    if (waited) paintChat();
+  };
+
   /// The rail's own work item, read again. Called on mount, whenever the record
   /// moves, and after a mutation this rail made — a verb answers before the push
   /// that says what it did, and the record is where that lands.
@@ -1990,11 +2015,13 @@ function mountRailOnContext(host, context, swap) {
     if (ownerChanged) {
       resetConversationCache();
       threadAgentId = null;
+      rosterRead = false;
     }
     paintChat();
     const row = await records.read(entityId);
     if (!standing()) return;
     if (row) standOnRow(row);
+    else answerWithoutRow();
     await refreshAlongside();
   };
 
@@ -2927,6 +2954,7 @@ function mountRailOnContext(host, context, swap) {
     const stamp = conversationOpeningStamp(identity.deviceId);
     const session = contextFor(identity.deviceId)?.session;
     await seedConversation(conversation, identity.deviceId);
+    if (readWaitsForRoster()) return;
     // Admission belongs to the logical opening, not a reader object. A
     // replaced reader can share it only if the address, incarnation, opening
     // and session still pass active() below.
@@ -2942,19 +2970,24 @@ function mountRailOnContext(host, context, swap) {
     if (!admitted && active()) await readConversationWindow(identity, address, active);
   };
 
+  /// Follow the cache record of the conversation the rail now stands on,
+  /// letting go of the one it stood on before.
+  const followConversationRecord = (conversation, address) => {
+    const generationKey = conversationGenerationKey(address);
+    if (watchedThreadKey === generationKey) return;
+    unwatchThread?.();
+    unwatchThread = null;
+    watchedThreadKey = generationKey;
+    if (address) unwatchThread = subscribeCache(address, () => void conversation.reread());
+  };
+
   const watchConversation = async () => {
     const conversation = bindConversationCache();
     const address = conversation.address();
-    const generationKey = conversationGenerationKey(address);
-    if (watchedThreadKey !== generationKey) {
-      unwatchThread?.();
-      unwatchThread = null;
-      watchedThreadKey = generationKey;
-      if (address) unwatchThread = subscribeCache(address, () => void conversation.reread());
-    }
+    followConversationRecord(conversation, address);
     if (lazyViewReadsEnabled(cacheIdentity()?.deviceId)) return watchLazyConversation(conversation, cacheIdentity(), address);
     const seeded = observeConversationSeed(conversation, context.deviceId, conversation.seed());
-    if (await seeded) return;
+    if (await seeded || readWaitsForRoster()) return;
     const identity = cacheIdentity();
     const askedKey = conversationGenerationKey(address);
     if (!identity || !address || !askedKey) return;
@@ -3325,6 +3358,13 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const newestRowSequence = (items) => items.at(-1)?.data?.sequence;
+  // What the drawn timeline previews. Asked for once per newest row and visit
+  // (core/activityRuns.js): a timeline that comes back into view unchanged is
+  // not drawn again, and a preview that failed in the last visit is still owed.
+  let paintedPreview = null;
+  const loadPaintedPreview = (runs) => {
+    if (paintedPreview) void runs.loadPreview(paintedPreview.digests, `${previewVisit}:${paintedPreview.newest}`);
+  };
   const paintTimeline = (body, thread, olderItemsPrepended) => {
     const provider = (agentOf(selectedId) || {}).provider;
     const agentLabel = providerLabel(provider);
@@ -3335,7 +3375,10 @@ function mountRailOnContext(host, context, swap) {
     const landing = prepareChatLanding(body, thread);
     const opening = landing.opening;
     const fingerprint = chatFingerprintOf(thread, agentLabel);
-    if (fingerprint === paintedChat && !opening) return;
+    if (fingerprint === paintedChat && !opening) {
+      loadPaintedPreview(runs);
+      return;
+    }
     const digests = digestsOf(thread);
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
@@ -3391,7 +3434,8 @@ function mountRailOnContext(host, context, swap) {
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
     });
-    void runs.loadPreview(built.previewDigests, `${previewVisit}:${newest}`);
+    paintedPreview = { digests: built.previewDigests, newest };
+    loadPaintedPreview(runs);
   };
 
   const chatIsVisible = () => standing() && hostShown() && panelVisible && !document.hidden && shownPanelMode() === "chat";
@@ -4999,6 +5043,9 @@ function mountRailOnContext(host, context, swap) {
       const mark = hostMark();
       if (mark === hostWas) return;
       hostWas = mark;
+      // Out of view is the end of a visit for what failed to load in it: the
+      // return asks once more. The reader's place in the conversation stays.
+      if (!hostShown()) previewVisit += 1;
       paint();
     },
     dispose() {

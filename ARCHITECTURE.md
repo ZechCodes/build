@@ -1890,7 +1890,12 @@ step.
   ones. A key first made or imported while both are set is committed with a
   wrap under each, `SECRET_KEY`'s the newer, so both sides of the rollout
   and a rollback open it. A wrap newer than that one is never displaced: the rotation is
-  refused before anything is written. A rotation without the other secret
+  refused before anything is written. While the rotation secret is set, each
+  replica checks the stored key at startup and every minute after, with no
+  webhook call: it writes `SECRET_KEY`'s wrap if a key is stored, logs that
+  none is stored otherwise, and never generates a key. With one app secret the
+  key is read at startup and on webhook calls only. A rotation without the
+  other secret
   matches no wrap and closes webhook work; it never makes a key. Rotation
   does not revoke access: the key is unchanged, and an old secret with a
   backup from its time still recovers it. The procedure is in

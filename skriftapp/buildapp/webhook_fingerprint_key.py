@@ -59,6 +59,11 @@ refused before anything is written. Every wrap a configured secret can open must
 open, and to the same key. A rotation made without the other secret matches no
 wrap: it closes webhook work and makes no key.
 
+A store writes ``SECRET_KEY``'s wrap when it is asked for the key, so a replica
+that was asked before the key existed has to be asked again. The app does that
+itself while it has both secrets (``webhook_queue_provider``): it asks for the
+existing key at startup and every minute after, which never generates one.
+
 The marker row outlives any loss of the wrapped key, so a marker without a wrap, a
 wrap without its marker and a wrap that fails authentication or cannot be read all
 raise ``KeyUnavailable``: webhook work closes until the rows are restored, and no

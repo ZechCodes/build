@@ -6,6 +6,11 @@ queue with no deployment step. The key is read on every call: when it cannot be
 read no queue is returned. A running app's key never changes under it
 (``webhook_fingerprint_key`` refuses that), so its queue is built once.
 
+Startup opens the key if one is stored and makes none. An app given a rotation
+secret repeats that check every minute and logs each result, so the secret
+being rotated away from is removed on what the log shows and not on whether a
+webhook call happened to arrive.
+
 What is written about a queue that could not be built is ``said_of`` the failure:
 the reviewed text of a ``KeyUnavailable``, which names what is wrong and never a
 key, a secret or a stored value, and for any other failure its type alone. A

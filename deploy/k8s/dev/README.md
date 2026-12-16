@@ -232,33 +232,67 @@ nothing else.
 
 1. In `build-app`, set `WEBHOOK_ROTATION_SECRET_KEY` to the current
    `SECRET_KEY` value and `SECRET_KEY` to the new value. Roll the app out.
-2. Read the app log. Do not go on until every replica has logged its own
-   `ready` line naming the new wrap:
+2. Wait until the rollout has finished and no replica is still running on
+   the old secret alone. Then read the app log. While
+   `WEBHOOK_ROTATION_SECRET_KEY` is set, every replica checks the stored key
+   at startup and again every minute, with no webhook call needed, and each
+   check logs what it found. Go on only when the log shows one of these two
+   results. Silence is not one of them.
+
+   **A key is stored.** Every replica has logged its own `ready` line naming
+   the new wrap:
 
    `webhook fingerprint key ready; wrap versions present: M, N; SECRET_KEY opens wrap version N; WEBHOOK_ROTATION_SECRET_KEY opens wrap version M; no key file is mounted`
 
    (or `the mounted key file agrees` where the file is still mounted). A
    replica logs this line only after `SECRET_KEY` has opened its wrap and the
    mount has been compared, so it is the proof for that replica. Count one
-   per replica. The line appears at startup, before any webhook call. The
-   first replica to start also logs
+   per replica. The line appears at startup when a key is already stored. A
+   replica that started before the key was made logs it at its next check,
+   within a minute of the key being made, even when a replica still on the
+   old secret made the key and took every call. The first replica to write
+   the wrap also logs
    `webhook fingerprint key: added wrap version N, made under SECRET_KEY`;
    that line appears once, and not at all when the step is repeated after a
    rollback, so do not wait for it.
 
-   If no key has been made yet, no replica logs `ready` at startup and none
-   logs a key error: there is nothing to rewrap and nothing to wait for. A
-   key first made during the rollout is safe on both sides of it. A replica
-   that has both secrets commits the key with a wrap under each (`wrap
-   versions present: 1, 2`, `SECRET_KEY`'s the newer). A replica still on
-   the old secret commits one wrap, and the first replica with both adds the
-   second. Either way the old replicas, the new replicas and a rollback to
-   the old secret alone open the same key. A key first made after step 3 has
-   one wrap, under the new secret; going back to the old secret is then a
-   rotation like any other.
+   **No key has been made yet.** No replica has logged `ready`, and a replica
+   has logged this line twice since the last replica on the old secret
+   stopped:
+
+   `webhook fingerprint key: none stored at a rotation check; this rotation has no key to wrap yet`
+
+   One line is not enough: the check behind the first line after the stop
+   may have read the tables just before that replica's last write. The
+   second check started after it. From then on only replicas with the new
+   secret can make the key, and they give it a wrap under `SECRET_KEY`.
+
+   A replica that logs `webhook fingerprint key unavailable at a rotation
+   check` or `not checked at a rotation check` has confirmed neither. Find
+   the cause in the table above; the replica checks again every minute and
+   logs one of the two results once it can.
+
+   A key first made during the rollout is safe on both sides of it. A
+   replica that has both secrets commits the key with a wrap under each
+   (`wrap versions present: 1, 2`, `SECRET_KEY`'s the newer). A replica
+   still on the old secret commits one wrap, and each replica with both
+   adds or finds the second at its next check or its next webhook call,
+   whichever comes first. Either way the old replicas, the new replicas and
+   a rollback to the old secret alone open the same key. A key first made
+   after step 3 has one wrap, under the new secret; going back to the old
+   secret is then a rotation like any other.
 3. Only then remove `WEBHOOK_ROTATION_SECRET_KEY` from `build-app` and roll
    out again. Each replica now logs
-   `ready; wrap versions present: M, N; SECRET_KEY opens wrap version N; …`.
+   `ready; wrap versions present: M, N; SECRET_KEY opens wrap version N; …`
+   when a key is stored. The minute check stops with the setting: a replica
+   with one app secret reads the key at startup and on webhook calls only.
+
+If step 3 is taken before step 2 showed one of its results, a key made by a
+replica on the old secret may have no wrap under the new one. Webhook work
+then answers 503 and the log says `the app secret does not match the stored
+webhook fingerprint key`. The key is intact. Set
+`WEBHOOK_ROTATION_SECRET_KEY` to the previous secret again, roll out, and
+wait for step 2's `ready` lines.
 
 The wrap the rotation began from stays in the database beside the new one,
 so step 1 can be rolled back by restoring the old `SECRET_KEY`. That holds

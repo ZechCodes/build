@@ -28,18 +28,16 @@ export function hostedShellHtml({ toolbar = "", root = "" } = {}) {
 /** What a fixture adds to its own modules to stand the layout. */
 export const hostedLayoutModule = { layout: "src/core/layoutController.js" };
 
-/** What a fixture adds to the rail's context: the host's rail has no strip, no
- *  pin and no card of its own (core/agentRail.js `hostSeamOf`). */
-export const HOSTED_RAIL = { hosted: true };
-
 /**
  * Runs in the page, before the rail is mounted: the layout controller on its
  * default preference with the conversation as the panel's face. From 901px
  * that is the docked One column; below it the floating panel, opened.
+ * `page.evaluate(standHostedLayout, "list")` leaves the panel on the inbox, the
+ * conversation mounted behind it and unseen.
  */
-export async function standHostedLayout() {
+export async function standHostedLayout(face = "detail") {
   const { layout } = window.__layoutModules;
   layout.disposeLayout();
   await layout.initLayout();
-  layout.revealFace("detail", { still: true });
+  if (face === "detail") layout.revealFace("detail", { still: true });
 }

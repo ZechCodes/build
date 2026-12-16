@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession(); });
@@ -36,7 +37,7 @@ async function seedFilteredConversation({ lean, hiddenCount }) {
   ];
   window.__filteredPages = [];
   window.__filteredRail = mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, panelOpen: true,
+    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
       if (method !== "thread.page") return {};
@@ -57,8 +58,9 @@ it.each([
     await mountLayout(page, shellHtml("mobile"), { basePath, styles: SHELL_STYLES });
     await loadBrowserModules(page, {
       app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
-      events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js",
+      events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", ...hostedLayoutModule,
     }, basePath);
+    await page.evaluate(standHostedLayout);
     await page.evaluate(seedFilteredConversation, { lean, hiddenCount });
     await page.waitForFunction(() => document.querySelector(".thread-empty")?.textContent === "Nothing at this level.");
     const held = await page.evaluate(async () => (await window.__layoutModules.cache.readCached({

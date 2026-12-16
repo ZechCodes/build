@@ -7,7 +7,8 @@ read no queue is returned. A running app's key never changes under it
 (``webhook_fingerprint_key`` refuses that), so its queue is built once.
 
 Startup opens the key if one is stored and makes none. An app given a rotation
-secret repeats that check every minute and logs each result, so the secret
+secret repeats that check every minute. It logs every check that finds no key
+or fails, and logs ``ready`` once per state of the stored key, so the secret
 being rotated away from is removed on what the log shows and not on whether a
 webhook call happened to arrive.
 

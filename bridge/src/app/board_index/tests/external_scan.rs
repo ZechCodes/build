@@ -64,23 +64,70 @@ fn edits_head_moves_and_membership_changes_still_publish() {
 }
 
 #[test]
-fn age_only_upsert_refreshes_the_sample_without_superseding_a_scan() {
-    let (_dir, mut row) = checkout();
+fn age_only_upsert_quietly_supersedes_an_older_dirty_scan() {
+    let (_dir, row) = checkout();
+    let repo = git2::Repository::open(&row.path).unwrap();
+    let committed = repo
+        .head()
+        .unwrap()
+        .peel_to_commit()
+        .unwrap()
+        .time()
+        .seconds();
+    let sample = |age| describe_checkout(&row.path, "main", committed + age).unwrap();
     let mut cache = DiffCache::default();
     cache.register_project(PROJECT.into());
     let start = Instant::now();
-    publish(&mut cache, vec![row.clone()], start);
+    publish(&mut cache, vec![sample(10)], start);
+
+    // The full scan sees an edit. Before it settles, the edit is undone
+    // and a newer exact-path observation matches the original clean row.
     let key = DiffCacheKey::ExternalScan(PROJECT.into());
     let claim = cache.claim_refresh(key.clone()).unwrap();
-    row.head_age_seconds += 1;
+    let readme = row.path.join("README.md");
+    let original = std::fs::read(&readme).unwrap();
+    std::fs::write(&readme, "temporary edit\n").unwrap();
+    let dirty = sample(11);
+    assert_eq!(dirty.dirty_files, 1);
+    std::fs::write(&readme, original).unwrap();
+    let clean = sample(12);
+    assert_eq!(clean.dirty_files, 0);
     assert!(cache
-        .note_worktree_appeared(PROJECT, row.clone())
+        .note_worktree_appeared(PROJECT, clean.clone())
         .is_empty());
-    assert!(!cache.refresh_is_superseded(&key));
-    let current = cache.external_scan_cache(PROJECT).unwrap();
-    assert_eq!(current.worktrees, [row.clone()]);
-    assert_eq!((current.scanned_at, current.changed_at), (start, start));
+    assert!(cache.claim_refresh(key.clone()).is_none());
 
+    let stale = DiffCacheEntry::ExternalScan {
+        project_id: PROJECT.into(),
+        worktrees: vec![dirty],
+    };
+    let publication = cache.publish_refresh(claim, Some(stale), start + Duration::from_secs(3));
+    let current = cache.external_scan_cache(PROJECT).unwrap();
+    let totals = cache.scan_totals();
+    assert_eq!(
+        (
+            current.worktrees[0].dirty_files,
+            current.worktrees[0].head_age_seconds,
+            publication.is_empty(),
+            totals.material,
+        ),
+        (0, 12, true, 1),
+        "{publication:?}"
+    );
+    assert_eq!(current.worktrees, [clean]);
+    assert_eq!((current.scanned_at, current.changed_at), (start, start));
+    assert_eq!((totals.unchanged, totals.age_only), (0, 0));
+    assert!(cache.claim_refresh(key).is_some());
+}
+
+#[test]
+fn material_upsert_supersedes_the_scan_and_publishes() {
+    let (_dir, mut row) = checkout();
+    let mut cache = DiffCache::default();
+    cache.register_project(PROJECT.into());
+    publish(&mut cache, vec![row.clone()], Instant::now());
+    let key = DiffCacheKey::ExternalScan(PROJECT.into());
+    let claim = cache.claim_refresh(key.clone()).unwrap();
     row.behind = Some(33);
     assert_eq!(
         cache.note_worktree_appeared(PROJECT, row.clone()),

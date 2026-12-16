@@ -6,6 +6,7 @@ use crate::store::{now_rfc3339, PersistedPlan, PersistedRun, Store};
 use crate::thread::ThreadDetail;
 
 mod committed;
+pub(super) mod direct;
 mod notices;
 #[cfg(test)]
 pub(super) mod save_probe;

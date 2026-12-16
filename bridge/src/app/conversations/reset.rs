@@ -1,6 +1,7 @@
 use super::{reset_files::ResetFiles, AppState, ConversationAddress};
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
+use crate::app::scopes::{self, ScopeKey};
 use crate::app::{model_choice_from, require_str, DigestScope, TabKey};
 use crate::harness::{AgentSession, HarnessConversationCleanup};
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
@@ -69,6 +70,9 @@ impl AppState {
                 refusal,
             };
             let settle = move |state: &mut AppState, outcome: Result<ResetArtifacts, String>| {
+                // Settlement has a new grant. Check every alias before
+                // removing the fence or committing any replacement.
+                state.assert_reset_scope(&address.conversation_id, &agents);
                 state
                     .resetting_conversations
                     .remove(&address.conversation_id);
@@ -345,12 +349,24 @@ impl AppState {
         Ok(())
     }
 
+    fn assert_reset_scope(&self, conversation: &str, agents: &[Agent]) {
+        if cfg!(any(debug_assertions, test)) && (self.self_handle.is_some() || scopes::is_entered())
+        {
+            scopes::assert_exclusive(&ScopeKey::Conversation(conversation.into()));
+            for agent in agents {
+                scopes::assert_exclusive(&ScopeKey::Agent(agent.id.clone()));
+                self.assert_reset_record_scope(&agent.owner_id);
+            }
+        }
+    }
+
     pub(in crate::app) fn reserve_reset_turns(
         &mut self,
         address: &ConversationAddress,
         agents: &[Agent],
     ) -> Result<HeldConversationTurns, String> {
         self.guard_conversation_reservation(address)?;
+        self.assert_reset_scope(&address.conversation_id, agents);
         self.resetting_conversations
             .insert(address.conversation_id.clone());
         self.session_registry
@@ -567,6 +583,7 @@ impl AppState {
     }
 
     fn install_reset_agent(&mut self, agent: Agent) -> Result<(), String> {
+        self.assert_reset_scope(agent.conversation_id(), std::slice::from_ref(&agent));
         let root = self.entity_agent_root(&agent.owner_id)?;
         self.retire_agent(&root, &agent.id);
         self.compactions.forget(&agent.owner_id, &agent.id);
@@ -577,26 +594,7 @@ impl AppState {
         self.spent_task_completion_operations.remove(&agent.id);
         self.pending_task_completion_authority.remove(&agent.id);
         self.reminded_holdings.remove(&agent.id);
-        let owner = agent.owner_id.clone();
-        let id = agent.id.clone();
-        let roster = if let Some(run) = self.runs.get_mut(&owner) {
-            if run.agents.is_primary(&id) {
-                run.last_summary = None;
-                run.last_error = None;
-            }
-            &mut run.agents
-        } else {
-            let plan = self
-                .plans
-                .get_mut(&owner)
-                .expect("validated conversation owner");
-            if plan.agents.is_primary(&id) {
-                plan.last_summary = None;
-                plan.last_error = None;
-            }
-            &mut plan.agents
-        };
-        *roster.by_id_mut(&id).expect("validated agent") = agent;
+        self.replace_reset_agent_record(agent);
         Ok(())
     }
 }
@@ -822,5 +820,53 @@ mod reset_observer {
                 callback(view);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use crate::app::scopes::{
+        ScopeKey,
+        ScopeLevel::{Agent, Conversation, Record},
+    };
+    use crate::app::transactions::direct::tests::with_grant;
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Run")]
+    fn uncovered_reset_install() {
+        with_grant(
+            ScopeKey::Run("run".into()),
+            &[Agent, Conversation],
+            |state, agent| {
+                state.install_reset_agent(agent).unwrap();
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Agent")]
+    fn uncovered_reset_authority() {
+        with_grant(
+            ScopeKey::Run("run".into()),
+            &[Record, Conversation],
+            |state, agent| {
+                state.install_reset_agent(agent).unwrap();
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Conversation")]
+    fn uncovered_reset_fence() {
+        with_grant(
+            ScopeKey::Run("run".into()),
+            &[Record, Agent],
+            |state, agent| {
+                let address = state
+                    .resolve_conversation_address(&agent.owner_id, Some(&agent.id))
+                    .unwrap();
+                state.reserve_reset_turns(&address, &[agent]).unwrap();
+            },
+        );
     }
 }

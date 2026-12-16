@@ -1605,12 +1605,10 @@ mod tests {
         let id = fixture.unsettled(b"its record became a pipe");
         let pipe = fixture.marker(&id);
         std::fs::remove_file(&pipe).unwrap();
-        let made = std::process::Command::new("mkfifo")
-            .args(["-m", "600"])
-            .arg(&pipe)
-            .status()
-            .unwrap();
-        assert!(made.success());
+        let path = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo reads the NUL-terminated path and writes nothing.
+        let made = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+        assert_eq!(made, 0);
         let state = fixture.state.clone();
         let (finished, cleanup) = std::sync::mpsc::channel();
         std::thread::spawn(move || finished.send(clean_generations_before(&state, RESTARTED)));

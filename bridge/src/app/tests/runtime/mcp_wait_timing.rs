@@ -177,25 +177,25 @@ fn mcp_blocking_pool_wait_is_reported() {
 
 #[tokio::test]
 async fn mcp_admission_scope_wait_is_reported() {
-    let (_dir, state, plane, lines) = fixture();
+    // Create the state outside Tokio so no background service can be the
+    // waiter observed by the holder.
+    let (_dir, state, plane, lines) = std::thread::spawn(fixture).join().unwrap();
     let (held, is_held) = std::sync::mpsc::channel();
+    let (queued, is_queued) = tokio::sync::oneshot::channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
     let locked = Arc::clone(&state);
     let holder = std::thread::spawn(move || {
         let _guard = locked.lock().unwrap();
         held.send(()).unwrap();
+        locked.scopes().wait_for_queue_len(1);
+        queued.send(()).unwrap();
         released.recv_timeout(WATCHDOG)
     });
     is_held.recv_timeout(WATCHDOG).unwrap();
-    let (_observation, mut sections) =
-        crate::app::runtime::off_the_workers::observe_sections_for_test();
     let answer = plane.answer(state, json!({}));
     tokio::pin!(answer);
     assert!(futures_util::poll!(answer.as_mut()).is_pending());
-    tokio::time::timeout(WATCHDOG, sections.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    is_queued.await.unwrap();
     tokio::time::sleep(WAIT).await;
     release.send(()).unwrap();
     assert!(answer.await.is_some());
@@ -250,9 +250,7 @@ fn rpc_admission_scope_wait_is_reported() {
     let (_dir, state, _plane, lines) = fixture();
     let handler = AppState::handler(Arc::clone(&state));
     let guard = state.lock().unwrap();
-    let (started, running) = std::sync::mpsc::channel();
     let answering = std::thread::spawn(move || {
-        started.send(()).unwrap();
         handler.call(
             crate::carrier::SessionSender::detached("admission-timing"),
             crate::transport::Frame {
@@ -265,7 +263,7 @@ fn rpc_admission_scope_wait_is_reported() {
             },
         )
     });
-    running.recv_timeout(WATCHDOG).unwrap();
+    state.scopes().wait_for_queue_len(1);
     std::thread::sleep(WAIT);
     drop(guard);
     answering.join().unwrap();

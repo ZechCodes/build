@@ -102,10 +102,21 @@ fn deadline_applies_before_grant_and_leaves_queue_available() {
     assert!(table.reserve("late", project("p"), Some(deadline)).is_err());
 
     let held = table.try_reserve("held", project("p")).unwrap();
-    let deadline = Instant::now() + Duration::from_millis(20);
-    assert!(table
-        .reserve("blocked", project("p"), Some(deadline))
-        .is_err());
+    let (signal, queued) = mpsc::channel();
+    let (result, expired) = mpsc::channel();
+    let blocked = table.clone();
+    let waiter = thread::spawn(move || {
+        crate::timing::install_test_lock_witness(signal);
+        let deadline = Instant::now() + Duration::from_millis(20);
+        let outcome = blocked.reserve("blocked", project("p"), Some(deadline));
+        result.send((outcome, Instant::now(), deadline)).unwrap();
+    });
+    // The witness fires at insertion, even if this thread misses the entire wait.
+    queued.recv_timeout(TEST_TIMEOUT).unwrap();
+    let (outcome, returned, deadline) = expired.recv_timeout(TEST_TIMEOUT).unwrap();
+    assert!(matches!(outcome, Err(ScopeWaitExpired)));
+    assert!(returned >= deadline, "a blocked reservation expired early");
+    waiter.join().unwrap();
     assert!(table.inner.state.lock().unwrap().queue.is_empty());
     drop(held);
     assert!(table.try_reserve("next", project("p")).is_some());

@@ -94,11 +94,26 @@ fn timed_mutation(method: &str) -> (f64, f64) {
         drop(probe);
         std::thread::sleep(SERVICE);
     });
+    let phases = clock.capture_phases();
     let started = Instant::now();
     let response = handler.call(sender, req(method, params));
     let elapsed = started.elapsed().as_secs_f64() * 1000.;
     service_test::clear();
     assert_eq!(response["ok"], true, "{method}: {response:?}");
+    let samples = phases.snapshot();
+    let refresh = &samples[method]["read_context.scope_owners.total"];
+    let count = refresh["count"].as_u64().unwrap_or_default();
+    if method == "fs.write" {
+        assert!(
+            count > 0,
+            "missing scope owner refresh during settlement: {samples}"
+        );
+    }
+    eprintln!(
+        "scope_owners {method}: count={count} sum_ms={:.6} max_ms={:.6}",
+        refresh["sum_ms"].as_f64().unwrap_or_default(),
+        refresh["max_ms"].as_f64().unwrap_or_default()
+    );
     let stats = clock.stats();
     (
         stats["methods"][method]["held"]["max_ms"].as_f64().unwrap(),

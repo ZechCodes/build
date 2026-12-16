@@ -1,3 +1,6 @@
+mod admission;
+mod publication;
+
 use super::*;
 use crate::agent::{derived_agent_id, AgentRoster};
 use crate::orchestrator::ActiveRun;
@@ -146,7 +149,7 @@ fn publishes_created_rebound_and_removed_agents_and_retains_old_context() {
     );
 
     app.runs.remove("canonical").unwrap();
-    app.forget_read_owner("canonical");
+    app.forget_read_owner(&run_key("canonical"));
     assert!(app.resolve_scope_owner(None, Some(&agent)).is_err());
     assert!(app
         .resolve_scope_owner(Some(&run_key("canonical")), None)

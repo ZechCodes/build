@@ -652,18 +652,31 @@ tracker task, conversation, then agent. A plan and a run each own a complete
 roster and history. Their typed IDs are independent of tracker tasks.
 `ReadContext::resolve_scope_owner` keeps each committed owner addressable while
 borrowed and includes every applicable workspace alias. Two runs can use one
-checkout and a project run can have no workspace. The builder adds shared
-ancestors, unions keys and gives exclusive requests precedence. Admission
-grants the entire set together. Conflicting requests wait in FIFO order.
-A try cannot pass a conflicting waiter. Only bookkeeping holds the table mutex.
+checkout and a project run can have no workspace. Retirement names the typed
+record, so a borrowed plan survives retirement of a run with the same ID.
+The index retains raw checkouts and an immutable version of the observed roots.
+A newly observed alias can therefore affect a borrowed record. Publication
+refreshes admission on acceptance, before notices. Uncertain roots require
+exclusive Device. A plan's own chain omits its linked implementation checkout.
+Every path that depends on that checkout, including `take_plan` locating
+conversations, keeps exclusive Device until a layer includes and revalidates
+the implementation's claims.
+
+The builder adds shared ancestors, unions keys and gives exclusive requests
+precedence. Admission grants the entire set together. Conflicting requests
+wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
+holds the table mutex.
 
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. They currently defer to exclusive Device, as do unconverted
 paths such as session and creation operations, mixed delivery and MCP settles.
-A narrowed dispatch rechecks the published owners after acquisition and drops
-stale claims before retrying up to three times. Published facts and independent
-SQL reads bypass the gate. A source subscription missing from facts tries a
-shared project claim. Update admission scans live records and tries Device.
+Before exposing state, a narrowed dispatch reloads committed ownership under
+the app mutex and checks the guard's grant for every key and mode in every
+build. On a miss it unlocks state, releases the stale grant and retries up to
+three times. Unresolved ownership takes exclusive Device after both releases.
+Published facts and independent SQL reads bypass the gate. A source
+subscription missing from facts tries a shared project claim. Update
+admission scans live records and tries Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,

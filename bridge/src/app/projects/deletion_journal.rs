@@ -1,5 +1,6 @@
 //! Deletion is admitted under the app lock; evidence and durable work run on
 //! the existing deferred lane. Every continuation checks its per-project claim.
+use crate::app::scopes::ScopeKey;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::store::{ProjectDeletion, ProjectDeletionPlan, Store};
 use serde_json::{json, Value};
@@ -209,10 +210,7 @@ impl AppState {
         for id in &plan.plan_ids {
             self.plans.remove(id);
             self.retire_entity_hooks(id);
-            self.committed_entities.forget(id);
-            self.projects.unbind_entity(id);
-            self.board.attention_mut().remove_entity_clocks(id);
-            self.forget_live_roster_entity(id);
+            self.retire_record(ScopeKey::Plan(id.clone()));
         }
         for id in &plan.capture_ids {
             self.captures.remove(id);

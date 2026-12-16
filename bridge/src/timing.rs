@@ -686,6 +686,10 @@ pub struct LockedFor<'a, T> {
 }
 
 impl<'a, T> LockedFor<'a, T> {
+    pub(crate) fn reservation(&self) -> &Reservation {
+        self.guard.as_ref().expect("live app guard").reservation()
+    }
+
     /// Release the mutex, wait for `condvar` until `ready` holds or `timeout`
     /// expires, and take it again.
     ///
@@ -1483,7 +1487,16 @@ mod tests {
                 assert!(*guard);
             });
             state.scopes().wait_for_queue_len(2);
-            let app = waiter.wait_until(&signal, Duration::from_secs(5), &mut log, |ready| *ready);
+            let (app, timed_out) = waiter.wait_once(
+                &signal,
+                Duration::from_secs(5),
+                &mut log,
+                OffsetDateTime::now_utc,
+            );
+            assert!(
+                !timed_out,
+                "the publisher must wake the waiter before timeout"
+            );
             assert!(*app);
             drop(app);
             publisher.join().unwrap();

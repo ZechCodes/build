@@ -91,7 +91,7 @@ fn narrower_guard_on_another_worker_cannot_take_an_uncovered_record() {
         let clock = FrameClock::new();
         let timer = clock.frame("agent.activity");
         let mut app = timer.lock_reserved(&state, grant);
-        assert!(app.take_run("permitted").is_err());
+        crate::app::scopes::assert_exclusive(&ScopeKey::Run("permitted".into()));
         app.take_plan("different").err()
     });
     let panic = worker.join().expect_err("uncovered owner mutation");
@@ -181,4 +181,44 @@ fn worker_handoff_can_unlock_state_without_releasing_the_record_or_charging_wait
     .unwrap();
     drop(timer.lock_reserved(&state, grant));
     assert!(state.try_lock().is_ok());
+}
+
+#[test]
+fn dispatch_rechecks_mode_even_when_the_keys_are_unchanged() {
+    use crate::app::scopes::{Reservation, ScopeMode};
+    let (_root, state) = fixture();
+    let clock = FrameClock::new();
+    let timer = clock.frame("agent.activity");
+    let shared = ScopeSet::builder()
+        .shared(&OwnerChain::project("p"), ScopeLevel::Project)
+        .build();
+    let mut claims = [shared, project("p"), project("p")].into_iter();
+    let guard = state.reserve_dispatch(&timer, || claims.next()).unwrap();
+    let grant = Reservation::from(guard);
+    assert!(grant.covers(&ScopeKey::Project("p".into()), ScopeMode::Exclusive));
+    assert!(!grant.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    assert!(claims.next().is_none());
+}
+
+#[test]
+fn an_unresolved_record_in_a_hook_requires_device() {
+    use crate::app::scopes::{Reservation, ScopeMode};
+    let (_root, state) = fixture();
+    let clock = FrameClock::new();
+    let timer = clock.frame("agent.activity");
+    let record = OwnerChain {
+        record: Some(ScopeKey::Plan("missing".into())),
+        ..OwnerChain::project("p")
+    };
+    let guard = state
+        .reserve_dispatch(&timer, || {
+            Some(
+                ScopeSet::builder()
+                    .exclusive(&record, ScopeLevel::Record)
+                    .build(),
+            )
+        })
+        .unwrap();
+    let grant = Reservation::from(guard);
+    assert!(grant.covers(&ScopeKey::Device, ScopeMode::Exclusive));
 }

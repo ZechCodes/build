@@ -14,7 +14,7 @@ pub(super) struct Layout {
     project_paths: Vec<(PathBuf, PathBuf)>,
     project_sources: Vec<Vec<crate::app::projects::ProjectSource>>,
     workspaces: Vec<Workspace>,
-    paths: BTreeMap<PathBuf, PathBuf>,
+    paths: imbl::OrdMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,
     reviews: BTreeMap<String, Arc<Value>>,

@@ -314,6 +314,7 @@ impl Reservation {
         (!std::mem::replace(&mut self.charged, true)).then_some(self.waited)
     }
 
+    #[cfg(test)]
     pub(crate) fn waited(&self) -> Duration {
         self.waited
     }

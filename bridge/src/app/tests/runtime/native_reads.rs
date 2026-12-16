@@ -482,8 +482,9 @@ async fn task_stages_snapshot_refreshes_committed_manifest_and_retires_with_owne
     {
         let mut app = reads.state.lock().unwrap();
         app.plans.remove(&reads.task).unwrap();
-        app.committed_entities.forget(&reads.task);
-        app.forget_read_owner(&reads.task);
+        app.committed_entities
+            .forget(&crate::app::scopes::ScopeKey::Plan(reads.task.clone()));
+        app.forget_read_owner(&crate::app::scopes::ScopeKey::Plan(reads.task.clone()));
     }
     for method in ["task.get", "task.stages"] {
         let answer = reads.held_read(method, json!({"task_id":reads.task})).await;

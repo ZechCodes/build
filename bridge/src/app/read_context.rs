@@ -14,7 +14,7 @@ pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
 pub(in crate::app) mod mcp_tasks;
 
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
-use super::scopes::owners::{OwnerResolveError, ScopeOwners};
+use super::scopes::owners::{record_id, OwnerResolveError, ScopeOwners};
 use super::scopes::{OwnerChain, ScopeKey};
 use super::tracker::{TaskReadContext, TaskReadFence};
 use super::AppState;
@@ -73,11 +73,21 @@ impl AppState {
         record: Option<&ScopeKey>,
         agent: Option<&str>,
     ) -> Result<OwnerChain, OwnerResolveError> {
+        let current = self.read_context.load();
+        let context = current.as_ref().ok_or(OwnerResolveError::Uninitialized)?;
+        // Under the app guard we can detect observed paths and registry edits
+        // that have not reached the immutable admission context yet.
+        if !context.scope_owners.observations_current(self) {
+            return Err(OwnerResolveError::UncertainRoot);
+        }
+        context.resolve_scope_owner(record, agent)
+    }
+
+    pub(in crate::app) fn has_read_owner(&self, key: &ScopeKey) -> bool {
         self.read_context
             .load()
             .as_ref()
-            .ok_or(OwnerResolveError::Uninitialized)?
-            .resolve_scope_owner(record, agent)
+            .is_some_and(|context| context.scope_owners.contains(key))
     }
 
     pub(in crate::app) fn initialize_read_context(&self) {
@@ -150,12 +160,13 @@ impl AppState {
         });
     }
 
-    pub(in crate::app) fn forget_read_owner(&self, owner: &str) {
+    pub(in crate::app) fn forget_read_owner(&self, key: &ScopeKey) {
+        let owner = record_id(key).expect("only a plan or run can retire a read owner");
         self.publish_owner_snapshot_projection(owner);
         self.update_read_context(|previous| {
             let mut next = previous.clone();
             next.threads.forget_owner(owner);
-            next.scope_owners.forget_owner(self, owner);
+            next.scope_owners.forget_owner(self, key);
             Arc::make_mut(&mut next.addresses).forget_owner(self, owner);
             next.tasks = self.task_read_context();
             next.tasks.retain_live_owners(&previous.tasks, self, None);
@@ -179,6 +190,24 @@ impl AppState {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("read_context.metadata");
         self.update_read_context(|previous| self.read_metadata_from(previous));
+    }
+
+    /// Called only after the projection CAS accepts its inputs. Re-read the
+    /// winning observations without capturing any candidate roster.
+    pub(in crate::app) fn publish_scope_observations(&self) {
+        if self
+            .read_context
+            .load()
+            .as_ref()
+            .is_none_or(|context| context.scope_owners.observations_current(self))
+        {
+            return;
+        }
+        self.update_read_context(|previous| {
+            let mut next = previous.clone();
+            next.scope_owners.refresh_metadata(self);
+            next
+        });
     }
 
     /// A sibling may commit a different overlay while this candidate is being

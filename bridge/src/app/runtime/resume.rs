@@ -10,6 +10,7 @@
 //! `agent.start` button queues — so the relaunch is the spawn path that already
 //! works, resume session id and all, rather than a second one to keep in step.
 
+use crate::app::scopes::{owners::record_id, ScopeKey};
 use crate::app::{AppMutex, AppState, DeliveryRunner, PendingAgentTurn, TabKey, TurnText};
 use crate::resume::{
     clear_opt_out_file, restart_notice, resume_is_wanted, LiveRoster, ResumeRoster, ResumingAgent,
@@ -52,9 +53,10 @@ impl AppState {
     }
 
     /// The entity has left the maps for good: nobody on it is resumed.
-    pub(in crate::app) fn forget_live_roster_entity(&mut self, entity_id: &str) {
+    pub(in crate::app) fn forget_live_roster_entity(&mut self, key: ScopeKey) {
+        let entity_id = record_id(&key).expect("only a plan or run has a live roster");
         self.session_registry.forget_retired_owner(entity_id);
-        self.forget_read_owner(entity_id);
+        self.forget_read_owner(&key);
         if let Some(live) = &self.live_roster {
             live.forget_entity(entity_id);
         }

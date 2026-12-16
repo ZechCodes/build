@@ -30,7 +30,7 @@ pub(in crate::app) struct SnapshotObservations {
     pending_owners: crate::observation_changes::ChangeKeys,
     deferred_attention_notices: crate::observation_changes::ChangeKeys,
     ownership: ownership::RenderScopes,
-    paths: BTreeMap<PathBuf, PathBuf>,
+    paths: imbl::OrdMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,
     project_tasks: Mutex<BTreeMap<String, task_observations::ProjectTaskRows>>,
@@ -342,6 +342,7 @@ impl AppState {
             self.snapshot_observations
                 .pending_owners
                 .acknowledge(&owners);
+            self.publish_scope_observations();
             self.publish_attention_notice_receipts(&attention_notices);
             self.publish_maintenance_notice(maintenance_notice);
         }

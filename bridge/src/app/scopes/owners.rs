@@ -21,6 +21,7 @@ pub(crate) enum OwnerResolveError {
     UnknownConversation,
     AmbiguousConversation,
     ConflictingProject,
+    UncertainRoot,
 }
 
 #[derive(Clone)]
@@ -30,7 +31,8 @@ pub(in crate::app) struct ScopeOwners {
     project_revisions: (u64, u64),
     parked_projects: Arc<ParkedProjects>,
     observations: Option<PublishedScopeRoots>,
-    cold_workspaces: Option<Arc<ColdWorkspaces>>,
+    workspaces: Arc<WorkspaceIndex>,
+    registry_settled: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -38,20 +40,21 @@ struct Record {
     project: Result<String, OwnerResolveError>,
     scratch: Option<PathBuf>,
     checkout: Option<PathBuf>,
-    cached_checkout: Option<PathBuf>,
     agents: OrdMap<String, String>,
 }
 
-struct ColdWorkspaces {
-    revision: u64,
+// The two persistent maps version both sides of the alias join. A physical
+// observation can change without any registry edit, including during a borrow.
+struct WorkspaceIndex {
     warmed: bool,
     rows: WorkspaceRows,
     by_root: OrdMap<PathBuf, OrdSet<String>>,
     canonical: OrdMap<String, PathBuf>,
-    checkout_roots: OrdMap<PathBuf, PathBuf>,
+    paths: OrdMap<PathBuf, PathBuf>,
+    unobserved_projects: BTreeSet<String>,
 }
 
-fn record_id(record: &ScopeKey) -> Result<&str, OwnerResolveError> {
+pub(in crate::app) fn record_id(record: &ScopeKey) -> Result<&str, OwnerResolveError> {
     match record {
         ScopeKey::Plan(id) | ScopeKey::Run(id) => Ok(id),
         _ => Err(OwnerResolveError::InvalidRecord),
@@ -123,11 +126,8 @@ impl Record {
     ) -> Self {
         Self {
             project: project_for(app, parked, id),
-            scratch: app
-                .project_snapshot_scratch_path(id)
-                .map(|path| app.cached_snapshot_root(&path)),
+            scratch: app.project_snapshot_scratch_path(id),
             checkout: checkout.map(Path::to_owned),
-            cached_checkout: checkout.map(|path| app.cached_snapshot_root(path)),
             agents: roster
                 .iter()
                 .map(|agent| (agent.id.clone(), agent.conversation_id().to_owned()))
@@ -136,30 +136,46 @@ impl Record {
     }
 }
 
-impl ColdWorkspaces {
-    fn capture<'a>(
-        app: &AppState,
-        rows: WorkspaceRows,
-        revision: u64,
-        checkouts: impl Iterator<Item = &'a Path>,
-    ) -> Self {
+impl WorkspaceIndex {
+    fn capture(app: &AppState) -> Self {
+        let paths = app.snapshot_ownership_paths().clone();
+        let rows = app.workspaces.snapshot_rows();
+        let warmed = app.snapshot_projection_initialized();
+        let mut unobserved_projects = BTreeSet::new();
         let mut by_root = OrdMap::<PathBuf, OrdSet<String>>::new();
         let mut canonical = OrdMap::new();
         for (id, workspace) in &rows {
+            if warmed && !paths.contains_key(&workspace.root) {
+                // Until this path is observed it could alias any checkout in
+                // this project. Never canonicalize under the state mutex.
+                unobserved_projects.insert(workspace.project_id.clone());
+                continue;
+            }
             let root = app.cached_snapshot_root(&workspace.root);
             by_root.entry(root.clone()).or_default().insert(id.clone());
             canonical.insert(id.clone(), root);
         }
-        let checkout_roots = checkouts
-            .map(|path| (path.to_owned(), app.cached_snapshot_root(path)))
-            .collect();
         Self {
-            revision,
-            warmed: app.snapshot_projection_initialized(),
             rows,
+            paths,
+            warmed,
             by_root,
             canonical,
-            checkout_roots,
+            unobserved_projects,
+        }
+    }
+
+    fn current(&self, app: &AppState) -> bool {
+        self.warmed == app.snapshot_projection_initialized()
+            && self.rows.ptr_eq(&app.workspaces.snapshot_rows())
+            && self.paths.ptr_eq(app.snapshot_ownership_paths())
+    }
+
+    fn root<'a>(&'a self, path: &'a Path) -> Result<&'a Path, OwnerResolveError> {
+        match self.paths.get(path) {
+            Some(observed) => Ok(observed),
+            None if !self.warmed => Ok(path),
+            None => Err(OwnerResolveError::UncertainRoot),
         }
     }
 
@@ -180,7 +196,8 @@ impl ScopeOwners {
             project_revisions: project_revisions(app),
             parked_projects: Arc::new(parked_projects(app)),
             observations: None,
-            cold_workspaces: None,
+            workspaces: Arc::new(WorkspaceIndex::capture(app)),
+            registry_settled: false,
         };
         for id in app.plans.keys().chain(app.runs.keys()) {
             owners.update_owner(app, id, true);
@@ -286,25 +303,23 @@ impl ScopeOwners {
         }
     }
 
-    pub(in crate::app) fn forget_owner(&mut self, app: &AppState, id: &str) {
-        for key in [ScopeKey::Run(id.into()), ScopeKey::Plan(id.into())] {
-            let retired = match key {
-                ScopeKey::Run(_) => !app.runs.contains_key(id),
-                ScopeKey::Plan(_) => !app.plans.contains_key(id),
-                _ => unreachable!(),
-            };
-            if retired {
-                if let Some(record) = self.records.remove(&key) {
-                    for agent in record.agents.keys() {
-                        self.remove_membership(agent, &key);
-                    }
-                }
+    pub(in crate::app) fn contains(&self, key: &ScopeKey) -> bool {
+        self.records.contains_key(key)
+    }
+
+    pub(in crate::app) fn forget_owner(&mut self, app: &AppState, key: &ScopeKey) {
+        // A same-ID sibling missing from the live maps may just be borrowed.
+        if let Some(record) = self.records.remove(key) {
+            for agent in record.agents.keys() {
+                self.remove_membership(agent, key);
             }
         }
         self.refresh_metadata(app);
     }
 
     pub(in crate::app) fn refresh_metadata(&mut self, app: &AppState) {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::stage("read_context.scope_owners");
         self.refresh_workspaces(app);
         let revisions = project_revisions(app);
         let parked = parked_projects(app);
@@ -319,50 +334,39 @@ impl ScopeOwners {
             let id = record_id(&key).expect("the index stores records only");
             let mut next = record.as_ref().clone();
             next.project = project_for(app, &self.parked_projects, id);
-            next.scratch = app
-                .project_snapshot_scratch_path(id)
-                .map(|path| app.cached_snapshot_root(&path));
+            next.scratch = app.project_snapshot_scratch_path(id);
             if &next != record.as_ref() {
                 self.records.insert(key, Arc::new(next));
             }
         }
     }
 
+    pub(in crate::app) fn observations_current(&self, app: &AppState) -> bool {
+        if !self.workspaces.current(app)
+            || self.registry_settled != app.workspaces.observation_changes().is_empty()
+        {
+            return false;
+        }
+        match (&self.observations, &app.read_view.load().observations) {
+            (Some(index), Some(accepted)) => index.matches(&accepted.scopes),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     fn refresh_workspaces(&mut self, app: &AppState) {
-        let changes = app.workspaces.observation_changes();
-        // Acknowledgment follows publication. Check the dirty keys before
-        // loading the root so a concurrent acknowledgment cannot bless an old root.
-        let settled = changes.is_empty();
+        if !self.workspaces.current(app) {
+            self.workspaces = Arc::new(WorkspaceIndex::capture(app));
+        }
+        // Dirty registry changes are committed independently, even while
+        // publication of the board is waiting on a borrowed record.
+        self.registry_settled = app.workspaces.observation_changes().is_empty();
         self.observations = app
             .read_view
             .load()
             .observations
             .as_ref()
             .map(|view| view.scopes.published_scope_roots());
-        if self.observations.is_some() && settled {
-            self.cold_workspaces = None;
-            return;
-        }
-
-        // A committed registry change can reach read admission while board
-        // publication is waiting for a borrowed owner. Capture that topology
-        // now, using only already-observed canonical paths.
-        let rows = app.workspaces.snapshot_rows();
-        let revision = changes.revision();
-        if self.cold_workspaces.as_ref().is_some_and(|cached| {
-            cached.revision == revision
-                && cached.warmed == app.snapshot_projection_initialized()
-                && cached.rows.ptr_eq(&rows)
-        }) {
-            return;
-        }
-        let checkouts = self
-            .records
-            .values()
-            .filter_map(|record| record.checkout.as_deref());
-        self.cold_workspaces = Some(Arc::new(ColdWorkspaces::capture(
-            app, rows, revision, checkouts,
-        )));
     }
 
     pub(in crate::app) fn resolve(
@@ -383,7 +387,7 @@ impl ScopeOwners {
             .get(key)
             .ok_or(OwnerResolveError::UnknownRecord)?;
         let project = record.project.as_ref().map_err(|error| *error)?;
-        let mut workspaces = self.workspaces_for(project, key, record);
+        let mut workspaces = self.workspaces_for(project, key, record)?;
         let conversation = match agent {
             Some(agent) => {
                 let binding = record
@@ -438,36 +442,73 @@ impl ScopeOwners {
             if canonical.project.as_deref() != Ok(project) {
                 return Err(OwnerResolveError::ConflictingProject);
             }
-            workspaces.extend(self.workspaces_for(project, key, canonical));
+            workspaces.extend(self.workspaces_for(project, key, canonical)?);
         }
         Ok(())
     }
 
-    fn workspaces_for(&self, project: &str, key: &ScopeKey, record: &Record) -> BTreeSet<String> {
+    fn workspaces_for(
+        &self,
+        project: &str,
+        key: &ScopeKey,
+        record: &Record,
+    ) -> Result<BTreeSet<String>, OwnerResolveError> {
         let Some(raw) = record.checkout.as_deref() else {
-            return BTreeSet::new();
+            return Ok(BTreeSet::new());
         };
-        let scope = self.observations.as_ref();
+        let root = self.workspaces.root(raw)?;
         let run_id = match key {
             ScopeKey::Run(id) => Some(id.as_str()),
             _ => None,
         };
-        let root = self
-            .cold_workspaces
-            .as_ref()
-            .and_then(|workspaces| workspaces.checkout_roots.get(raw).map(PathBuf::as_path))
-            .or_else(|| scope.and_then(|scope| scope.published_scope_checkout(run_id?, raw)))
-            .or(record.cached_checkout.as_deref())
-            .unwrap_or(raw);
-        if run_id.is_some() && record.scratch.as_deref() == Some(root) {
-            return BTreeSet::new();
+        // A maintenance install can precede acceptance of its off-lock
+        // projection. Never admit a run against the previous checkout.
+        let accepted = self.observations.as_ref();
+        if accepted
+            .zip(run_id)
+            .is_some_and(|(scope, id)| scope.published_scope_checkout(id, raw) != Some(root))
+        {
+            return Err(OwnerResolveError::UncertainRoot);
         }
-        if let Some(workspaces) = &self.cold_workspaces {
-            return workspaces.aliases(project, run_id, root);
+        if run_id.is_some()
+            && record
+                .scratch
+                .as_deref()
+                .and_then(|path| self.workspaces.root(path).ok())
+                == Some(root)
+        {
+            return Ok(BTreeSet::new());
         }
-        scope
-            .map(|scope| scope.scope_workspace_aliases(project, run_id, root))
-            .unwrap_or_default()
+        if self.workspaces.unobserved_projects.contains(project) {
+            return Err(OwnerResolveError::UncertainRoot);
+        }
+        let aliases = self.workspaces.aliases(project, run_id, root);
+        if let Some(scope) = accepted {
+            let published = scope.scope_workspace_aliases(project, run_id, root);
+            if !self.aliases_consistent(scope, &published, &aliases) {
+                return Err(OwnerResolveError::UncertainRoot);
+            }
+        }
+        Ok(aliases)
+    }
+
+    fn aliases_consistent(
+        &self,
+        scope: &PublishedScopeRoots,
+        published: &BTreeSet<String>,
+        current: &BTreeSet<String>,
+    ) -> bool {
+        // Registry additions and removals can commit during a borrow. A
+        // retargeted physical root on an unchanged row must wait for the
+        // matching publication, even when the workspace is marked dirty.
+        published.symmetric_difference(current).all(|id| {
+            !self.registry_settled
+                && self
+                    .workspaces
+                    .rows
+                    .get(id)
+                    .is_none_or(|row| !scope.has_workspace_root(id, &row.root))
+        })
     }
 }
 

@@ -139,8 +139,9 @@ impl AppState {
         #[cfg(test)]
         drop(apply);
         let applied = Instant::now();
-        // Alias and live binding changes need a fresh admission overlay even
-        // on ticks where no workspace manifest required a write.
+        // Registry edits and live bindings commit independently of assembly.
+        // Conflicting checkout observations require Device until the accepted
+        // projection refreshes admission in publish_scope_observations.
         #[cfg(test)]
         let metadata = crate::timing::phase_samples::stage("maintenance.metadata");
         let _ownership = self.begin_snapshot_ownership();

@@ -1,8 +1,8 @@
 use crate::app::runtime::terminals::{terminal_scope_root, TerminalAttachError};
 use crate::app::{
     agent_tab_id, attach_to_tab, attach_view, optional_nonempty_string, require_str,
-    AddressedSession, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic, PendingAgentTurn, SelfReport,
-    TabFacts, TabKey, TurnText,
+    AddressedSession, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic, PendingAgentTurn,
+    SelfReport, TabFacts, TabKey, TurnText,
 };
 #[cfg(test)]
 use crate::app::{Tab, TabRole};

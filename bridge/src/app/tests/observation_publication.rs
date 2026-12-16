@@ -285,7 +285,8 @@ fn observation_rejected_owner_delta_keeps_pending_wire_and_input_retry() {
     app.runs.remove(&owner);
     // A permanent removal also retires the committed checkpoint. Leaving it
     // installed would correctly defer publication as a temporarily borrowed owner.
-    app.committed_entities.forget(&owner);
+    app.committed_entities
+        .forget(&crate::app::scopes::ScopeKey::Run(owner.clone()));
     capture_metrics::start();
     app.publish_snapshot_projection();
     let retries = capture_metrics::take();

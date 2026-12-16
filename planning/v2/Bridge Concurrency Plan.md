@@ -443,10 +443,21 @@ Resolve claims with `read_context.resolve_scope_owner(record, agent)` against
 committed ownership, including during a record borrow. It includes qualifying
 same-project workspace aliases for the typed record. Check for aliases across
 projects before narrowing any operation that touches the same physical checkout.
-Discover, reserve the complete set, then validate ownership again. If discovery
-changed, release and recompute with at most three retries. For
-identities minted during ensure, preallocate the key or use a verified exclusive
-ancestor, including legacy Device.
+Each retirement names a typed record. Use the latest accepted checkout and
+root observations, including new aliases observed during a borrow. Keep
+exclusive Device for uncertain roots. A plan's chain currently omits the
+checkout of its linked implementation. **#8 and #10 must keep exclusive Device
+on every path depending on that checkout**, including conversation location
+in `take_plan`, until a layer includes and revalidates the implementation's claims.
+
+Discover and reserve the complete set. Under the app mutex, reload committed
+ownership and check the actual grant against every required key and mode
+before exposing state. This check runs in release builds. On a miss,
+`Reservation::from(guard)` unlocks state, then `recompute` drops the old grant
+before waiting. Retry at most three times. For unresolved ownership release
+both and take exclusive Device. Charge each admission wait once. For identities
+minted during ensure, preallocate the key or use a verified exclusive ancestor,
+including legacy Device.
 
 | State | Exclusive key or write boundary | Owner |
 | --- | --- | --- |

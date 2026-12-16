@@ -123,6 +123,10 @@ fn map_try_guard<T, U>(result: TryLockResult<T>, wrap: impl FnOnce(T) -> U) -> T
 }
 
 impl<'a, T> ReservedGuard<'a, T> {
+    pub(super) fn reservation(&self) -> &Reservation {
+        self.operation.grant()
+    }
+
     pub(super) fn into_reservation(self) -> Reservation {
         drop(self.data);
         drop(self.state);

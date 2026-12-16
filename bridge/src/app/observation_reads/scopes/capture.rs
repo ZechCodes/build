@@ -147,6 +147,13 @@ impl ScopePatch {
 }
 
 impl PublishedScopeRoots {
+    pub(in crate::app) fn matches(&self, scopes: &ScopeReadContext) -> bool {
+        self.runs.ptr_eq(&scopes.runs)
+            && self.workspaces.ptr_eq(&scopes.workspaces)
+            && self.workspace_roots.ptr_eq(&scopes.workspace_roots)
+            && self.workspace_canonical.ptr_eq(&scopes.workspace_canonical)
+    }
+
     pub(in crate::app) fn published_scope_checkout(
         &self,
         run: &str,
@@ -156,6 +163,10 @@ impl PublishedScopeRoots {
             .get(run)
             .filter(|owner| owner.checkout == checkout)
             .map(|owner| owner.canonical_checkout.as_path())
+    }
+
+    pub(in crate::app) fn has_workspace_root(&self, id: &str, raw: &std::path::Path) -> bool {
+        self.workspaces.get(id).is_some_and(|row| row.root == raw)
     }
 
     pub(in crate::app) fn scope_workspace_aliases(

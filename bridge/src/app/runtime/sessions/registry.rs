@@ -733,6 +733,19 @@ impl SessionRegistry {
         self.spawns.held(key)
     }
 
+    /// A spawn claim has no established session to retire. A tab at a
+    /// different checkout would escape retirement under the requested key.
+    pub(in crate::app) fn agent_reset_conflicts(&self, key: &TabKey) -> bool {
+        self.spawns
+            .keys
+            .iter()
+            .any(|other| other.tab_id == key.tab_id)
+            || self
+                .tabs
+                .keys()
+                .any(|other| other.tab_id == key.tab_id && other != key)
+    }
+
     /// The adapter must call this before an under-lock RAII wrapper is dropped.
     pub(in crate::app) fn settle_spawn_claim(&mut self, claim: SpawnClaimToken) {
         if let Some(hold) = self.spawns.settle(&claim.key) {

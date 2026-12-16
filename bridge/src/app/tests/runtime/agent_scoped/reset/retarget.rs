@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const BUSY: &str = "conversation.reset: session delivery is in progress; try again shortly";
+const OPERATION: &str = "retarget-after-sent";
 
 /// A terminal with no turn reports. Only the unlocked poll after the
 /// handoff pauses, so reset can run while its delivery ticket is still out.
@@ -36,7 +37,14 @@ impl AgentSession for SentPoll {
     fn backdate_last_output(&self, _: Duration) {}
 }
 
-const OPERATION: &str = "retarget-after-sent";
+fn assert_refused(state: &AppMutex, params: &Value) {
+    assert_eq!(begin_reset(state, params).err().as_deref(), Some(BUSY));
+    let app = state.lock().unwrap();
+    assert_eq!(
+        app.agent_conversation(A, None).unwrap().id,
+        params["expected_thread_id"]
+    );
+}
 
 fn pause_sent_poll(fixture: &Alias) -> (Value, impl FnOnce()) {
     let state = &fixture.state;
@@ -100,10 +108,13 @@ fn retarget_during_sent_poll_cannot_reset_under_the_old_session() {
             );
         }
         assert_eq!(refusal.as_deref(), Some(BUSY));
-        assert_eq!(reset_params(&app, A, &fixture.turn.agent_id), params);
+        assert_eq!(
+            app.agent_conversation(A, None).unwrap().id,
+            params["expected_thread_id"]
+        );
     }
     // The ticket is gone, but the old live session still needs retirement.
-    assert_eq!(begin_reset(state, &params).err().as_deref(), Some(BUSY));
+    assert_refused(state, &params);
     std::fs::remove_file(&fixture.alias).unwrap();
     std::os::unix::fs::symlink(&key.root, &fixture.alias).unwrap();
     finish_reset(state, &params, begin_reset(state, &params).unwrap());
@@ -146,14 +157,14 @@ fn retarget_cannot_hide_a_spawn_claim_or_silent_delivery_from_reset() {
         (params, app.session_registry.take_spawn_claim(key))
     };
     fixture.redirect();
-    assert_eq!(begin_reset(state, &params).err().as_deref(), Some(BUSY));
+    assert_refused(state, &params);
     fixture.turn.say = None;
     let ticket = {
         let mut app = state.lock().unwrap();
         app.session_registry.settle_spawn_claim(claim);
         app.delivery_queue.start(&fixture.turn)
     };
-    assert_eq!(begin_reset(state, &params).err().as_deref(), Some(BUSY));
+    assert_refused(state, &params);
     state.lock().unwrap().delivery_queue.settle(ticket);
     finish_reset(state, &params, begin_reset(state, &params).unwrap());
 }

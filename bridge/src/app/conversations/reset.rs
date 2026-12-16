@@ -35,9 +35,8 @@ impl AppState {
         }
         let agents = self.reset_agents(&address, params, choice)?;
         let selected_limit = params.get("max_context_tokens").is_some();
-        self.refuse_reset_in_flight(&address, &agents)?;
-        let (homes, leaves) = self.reset_file_inputs(&address, &agents)?;
         let native = self.reset_native_inputs(&address, &agents)?;
+        let (homes, leaves) = self.reset_file_inputs(&address, &agents)?;
         let row = PendingRow::on_directory(
             format!("reset:{}", address.conversation_id),
             "Clearing conversation".into(),
@@ -54,7 +53,7 @@ impl AppState {
             let refusal = held.as_ref().err().cloned();
             let held = held.ok();
             let owns_reset_authority = held.is_some();
-            let completions = state.reset_delivery_completions(&agents);
+            let completions = state.reset_delivery_completions(&native);
             let native = if refusal.is_none() {
                 state.retire_reset_sessions(native)
             } else {
@@ -330,23 +329,37 @@ impl AppState {
         agents: &[Agent],
     ) -> Result<(), String> {
         for agent in agents {
-            if self.projects.project_id_of(&agent.owner_id)
-                != self.projects.project_id_of(&address.entity_id)
-            {
-                return Err("conversation.reset: conversation does not belong to project".into());
-            }
-            let root = self.entity_agent_root(&agent.owner_id)?;
-            let key = TabKey::agent(&root, &agent.id);
-            if self.session_registry.claim_is_held(&key)
-                || (self.delivery_queue.agent_in_flight(&key)
-                    && !self.reset_session_is_established(&key, address, agent))
-            {
-                return Err(
-                    "conversation.reset: session delivery is in progress; try again shortly".into(),
-                );
-            }
+            self.reset_agent_key(address, agent)?;
         }
         Ok(())
+    }
+
+    /// A checkout link can move even under Device. Check each alias by its
+    /// stable agent ID and pin the exact key for snapshot, wait and retirement.
+    fn reset_agent_key(
+        &self,
+        address: &ConversationAddress,
+        agent: &Agent,
+    ) -> Result<TabKey, String> {
+        if self.projects.project_id_of(&agent.owner_id)
+            != self.projects.project_id_of(&address.entity_id)
+        {
+            return Err("conversation.reset: conversation does not belong to project".into());
+        }
+        let key = TabKey::agent(&self.entity_agent_root(&agent.owner_id)?, &agent.id);
+        if self.session_registry.agent_reset_conflicts(&key)
+            || self
+                .delivery_queue
+                .execution_keys_for(&agent.id)
+                .any(|execution| {
+                    execution != &key || !self.reset_session_is_established(&key, address, agent)
+                })
+        {
+            return Err(
+                "conversation.reset: session delivery is in progress; try again shortly".into(),
+            );
+        }
+        Ok(key)
     }
 
     fn assert_reset_scope(&self, conversation: &str, agents: &[Agent]) {
@@ -403,14 +416,10 @@ impl AppState {
             })
     }
 
-    fn reset_delivery_completions(&self, agents: &[Agent]) -> Vec<DeliveryCompletion> {
-        agents
+    fn reset_delivery_completions(&self, native: &[ResetNativeAgent]) -> Vec<DeliveryCompletion> {
+        native
             .iter()
-            .filter_map(|agent| {
-                let root = self.entity_agent_root(&agent.owner_id).ok()?;
-                self.delivery_queue
-                    .execution_completion(&TabKey::agent(&root, &agent.id))
-            })
+            .filter_map(|input| self.delivery_queue.execution_completion(&input.key))
             .collect()
     }
 
@@ -418,12 +427,8 @@ impl AppState {
         native
             .into_iter()
             .map(|mut input| {
-                let root = self
-                    .entity_agent_root(&input.agent.owner_id)
-                    .expect("validated agent root");
-                input.retirement =
-                    self.retire_tab(&TabKey::agent(&root, &input.agent.id), "conversation_reset");
-                self.retire_agent(&root, &input.agent.id);
+                input.retirement = self.retire_tab(&input.key, "conversation_reset");
+                self.retire_agent(&input.key.root, &input.agent.id);
                 input
             })
             .collect()
@@ -484,10 +489,8 @@ impl AppState {
                 .by_id(&agent.id)
                 .expect("resolved alias")
                 .clone();
-            let root = self.entity_agent_root(&agent.owner_id)?;
-            let snapshot = self
-                .session_registry
-                .agent_snapshot(&TabKey::agent(&root, &agent.id));
+            let key = self.reset_agent_key(address, agent)?;
+            let snapshot = self.session_registry.agent_snapshot(&key);
             let mut lineages: Vec<_> = thread
                 .sessions
                 .iter()
@@ -518,6 +521,7 @@ impl AppState {
             let session = snapshot.map(|snapshot| snapshot.session);
             native.push(ResetNativeAgent {
                 agent: old,
+                key,
                 lineages,
                 session,
                 retirement: None,
@@ -632,6 +636,7 @@ fn reset_choice(params: &Value, old: &ModelChoice) -> Result<ModelChoice, String
 
 struct ResetNativeAgent {
     agent: Agent,
+    key: TabKey,
     lineages: Vec<SessionLineage>,
     session: Option<Arc<dyn AgentSession>>,
     retirement: Option<crate::reaper::Retirement>,

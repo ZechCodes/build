@@ -174,7 +174,7 @@ async fn alias_delivery_ticket_refuses_reset_then_reset_fences_the_retry() {
     assert!(!launch.continue_session);
 }
 
-fn capture_spawns(app: &mut AppState, repo: PathBuf) -> Arc<Mutex<Vec<SpawnOptions>>> {
+pub(super) fn capture_spawns(app: &mut AppState, repo: PathBuf) -> Arc<Mutex<Vec<SpawnOptions>>> {
     let launches = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&launches);
     app.resume_id_probe = Arc::new(|_, _, _| true);

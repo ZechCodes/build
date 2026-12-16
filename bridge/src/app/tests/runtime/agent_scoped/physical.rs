@@ -238,6 +238,11 @@ fn check_handoff(due: bool) {
 
 #[tokio::test]
 async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
+    check_cold_spawn(false);
+    check_cold_spawn(true);
+}
+
+fn check_cold_spawn(replace: bool) {
     let (dir, repo) = init_repo();
     let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
     let frozen = AppState::canonical_root(&root);
@@ -247,8 +252,11 @@ async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
         .unwrap()
         .resolve_conversation_address(A, Some(&agent))
         .unwrap();
-    fs::rename(&root, dir.path().join("moved")).unwrap();
-    symlink(&repo, &root).unwrap();
+    let launches = super::reset::capture_spawns(&mut state.lock().unwrap(), repo.clone());
+    if replace {
+        fs::rename(&root, dir.path().join("moved")).unwrap();
+        symlink(&repo, &root).unwrap();
+    }
     let result = crate::app::ensure_agent_tab(
         &state,
         &frozen,
@@ -261,8 +269,16 @@ async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
             phase: "test",
         },
         &a_frame(&state),
-    )
-    .unwrap();
-    assert!(result.is_none(), "spawned in the replacement checkout");
-    assert_eq!(state.lock().unwrap().session_registry.test_counts().tabs, 0);
+    );
+    let mut app = state.lock().unwrap();
+    let tabs = app.session_registry.test_counts().tabs;
+    app.retire_tab(&TabKey::agent(&frozen, &agent), "test shutdown");
+    let expected = usize::from(!replace);
+    assert_eq!(
+        launches.lock().unwrap().len(),
+        expected,
+        "replace={replace}"
+    );
+    assert_eq!(tabs, expected);
+    assert_eq!(result.unwrap().is_some(), !replace);
 }

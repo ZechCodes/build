@@ -128,22 +128,35 @@ fn retrying_a_sub_tasks_delivery_with_notify_user_watches_the_ask() {
         .as_str()
         .unwrap()
         .to_string();
-    let moved = tree.state.handle(req(
-        "tasks.update",
-        json!({ "task_id": blocker["id"], "status": "done" }),
-    ));
-    assert_eq!(moved["ok"], true, "{moved}");
-    let store = tree.state.tracker_store().unwrap();
+    let store = tree.state.tracker_store().unwrap().clone();
+    let change_blocker = |status: &str| {
+        use crate::tracker::{Actor, TaskEvent, TaskEventKind};
+
+        let id = blocker["id"].as_str().unwrap();
+        let mut task = store.load_tracker_task(id).unwrap().unwrap();
+        let event = TaskEvent::new(
+            id,
+            Actor::User,
+            TaskEventKind::Moved,
+            json!({"from": task.status, "to": status}),
+            &crate::store::now_rfc3339(),
+        );
+        task.status = status.into();
+        store
+            .save_tracker_task_activity(&task, &[], &[event])
+            .unwrap();
+    };
+    // Make the intent ready without running the app delivery pump.
+    change_blocker("done");
     store.reconcile_waiting_on(100).unwrap();
     let saved = store.load_delivery_intent(&intent).unwrap().unwrap();
-    assert!(store
-        .fail_delivery_intent(&intent, saved.generation, "injected failure")
-        .unwrap());
-    let reopened = tree.state.handle(req(
-        "tasks.update",
-        json!({ "task_id": blocker["id"], "status": "ready" }),
-    ));
-    assert_eq!(reopened["ok"], true, "{reopened}");
+    assert!(
+        store
+            .fail_delivery_intent(&intent, saved.generation, "injected failure")
+            .unwrap(),
+        "{saved:?}"
+    );
+    change_blocker("ready");
     assert!(!watched(&mut tree.state, &tree.ask));
 
     let retried = mcp(

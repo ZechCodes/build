@@ -575,11 +575,6 @@ impl AppState {
         intent: &DeliveryIntent,
         error: &str,
     ) -> Result<(), String> {
-        // Admission may have observed a closure or reopening after the last worker check.
-        // A fresh turn of the delivery service will freeze the assessed brief.
-        if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
-            return Ok(());
-        }
         let failed = self
             .tracker_store()?
             .fail_delivery_intent(&intent.id, intent.generation, error)

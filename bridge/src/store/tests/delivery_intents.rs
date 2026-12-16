@@ -828,3 +828,41 @@ fn frozen_delivery_cannot_settle_before_the_receipt_is_durable() {
                 if event.kind == TaskEventKind::Dispatched)
         }));
 }
+
+#[test]
+fn delivery_failure_refreshes_an_assessment_changed_without_reblocking() {
+    use crate::store::{ConditionalEdge, DependencyCondition, WaitingOnEdge};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let (task, intent) = assignment(&store);
+    store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap();
+    freeze_post(&store, &task, &intent, "owner-stale-assessment");
+    assert!(!store
+        .reset_stale_assessment(&intent.id, intent.generation)
+        .unwrap());
+
+    let mut draft = Task::drafted(PROJECT, "Unmerged prerequisite", Actor::User, NOW);
+    draft.state = crate::tracker::TaskState::Closed;
+    let prerequisite = store.create_tracker_task(draft, &[]).unwrap();
+    let edge = WaitingOnEdge::Conditional(ConditionalEdge {
+        task_id: prerequisite.id,
+        condition: DependencyCondition::ReviewApproved,
+    });
+    store
+        .edit_waiting_on_observed(&task, &[edge], &[], &Actor::User, NOW)
+        .unwrap();
+    assert!(store
+        .delivery_intent_is_current(&intent.id, intent.generation)
+        .unwrap());
+
+    assert!(!store
+        .fail_delivery_intent(&intent.id, intent.generation, "stale assessment")
+        .unwrap());
+    let saved = store.load_delivery_intent(&intent.id).unwrap().unwrap();
+    assert_eq!(saved.state, "provisioning");
+    assert!(saved.admitted.is_none());
+    assert!(store.delivery_notices_ready(1).unwrap().is_empty());
+}

@@ -140,17 +140,10 @@ impl Store {
             let Some(mut intent) = load(tx, id)? else {
                 return Ok(false);
             };
-            if intent.generation != generation
-                || intent.admitted.is_none()
-                || !authority(tx, &intent)?
-                || has_receipt(tx, &intent)?
-                || assesses_current_closures(tx, &intent)?
-            {
+            if intent.generation != generation || !authority(tx, &intent)? {
                 return Ok(false);
             }
-            intent.admitted = None;
-            write(tx, &intent)?;
-            Ok(true)
+            clear_stale_assessment(tx, &mut intent)
         })
     }
 
@@ -170,15 +163,16 @@ impl Store {
             {
                 return Ok(false);
             }
+            // Rebuild an outdated assessment on the next delivery pass.
+            // Check it in this transaction so a newly closed prerequisite
+            // cannot turn an otherwise ready delivery into a stale failure.
+            if clear_stale_assessment(tx, &mut intent)? {
+                return Ok(false);
+            }
             let ready = matches!(intent.state.as_str(), "queued" | "provisioning")
                 && is_ready(tx, &intent)?;
-            // A committed receipt can still be recovered after the task
-            // reblocks. An unadmitted worker must leave a fresh wait intact.
-            if !ready
-                && crate::store::ReadTransaction::new(tx)
-                    .operation(&intent.operation_id)?
-                    .is_none()
-            {
+            // An accepted delivery is recoverable even if it has reblocked.
+            if !ready && !has_receipt(tx, &intent)? {
                 return Ok(false);
             }
             intent.state = "failed".into();
@@ -244,12 +238,18 @@ impl Store {
             if intent.state == "delivered" {
                 return Ok(None);
             }
-            if task.id != intent.task_id
-                || task.project_path != intent.project_path
-                || intent.admitted.is_none()
-            {
+            let Some(frozen) = intent
+                .admitted
+                .as_ref()
+                .filter(|_| task.id == intent.task_id && task.project_path == intent.project_path)
+            else {
                 return Err(invalid("settlement requires its admitted task delivery"));
-            }
+            };
+            let read = crate::store::ReadTransaction::new(tx);
+            let receipt = read
+                .operation(&intent.operation_id)?
+                .ok_or_else(|| invalid("settlement requires its accepted delivery receipt"))?;
+            check_frozen_request(frozen, &receipt)?;
             // Already admitted work may acquire a new blocker before receipt
             // recovery. Preserve the task column in that case; never repost.
             let mut saved = task.clone();
@@ -273,8 +273,7 @@ impl Store {
             intent.state = "delivered".into();
             intent.error = None;
             write(tx, &intent)?;
-            let observation =
-                crate::store::ReadTransaction::new(tx).tracker_task_publication(saved, &[])?;
+            let observation = read.tracker_task_publication(saved, &[])?;
             Ok(Some((observation, additional)))
         })
     }
@@ -321,6 +320,21 @@ pub(in crate::store) fn check_operation_admission(
     check_frozen_receipt(&intent, receipt)
 }
 
+fn clear_stale_assessment(
+    tx: &Transaction,
+    intent: &mut DeliveryIntent,
+) -> Result<bool, StoreError> {
+    if intent.admitted.is_none()
+        || has_receipt(tx, intent)?
+        || assesses_current_closures(tx, intent)?
+    {
+        return Ok(false);
+    }
+    intent.admitted = None;
+    write(tx, intent)?;
+    Ok(true)
+}
+
 fn assesses_current_closures(
     tx: &Transaction,
     intent: &DeliveryIntent,
@@ -346,6 +360,14 @@ fn check_frozen_receipt(
     receipt: &crate::operation::OperationReceipt,
 ) -> Result<(), StoreError> {
     let frozen = intent.admitted.as_ref().expect("admission checked");
+    check_frozen_request(frozen, receipt)?;
+    check_frozen_origin(frozen, receipt)
+}
+
+fn check_frozen_request(
+    frozen: &Value,
+    receipt: &crate::operation::OperationReceipt,
+) -> Result<(), StoreError> {
     let params = &frozen["params"];
     if receipt.method != crate::operation::THREAD_POST_METHOD
         || params["entity_id"].as_str() != Some(&receipt.entity_id)
@@ -362,7 +384,7 @@ fn check_frozen_receipt(
     {
         return Err(invalid("delivery receipt differs from frozen request"));
     }
-    check_frozen_origin(frozen, receipt)
+    Ok(())
 }
 
 fn check_frozen_origin(

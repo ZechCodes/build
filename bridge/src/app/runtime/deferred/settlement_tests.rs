@@ -112,9 +112,16 @@ fn scan_fixture() -> (tempfile::TempDir, AppMutex, String, ExternalWorktree) {
     (root, AppMutex::new(app), project, row)
 }
 
-fn settle_scan(state: &AppMutex, project: &str, rows: Option<Vec<ExternalWorktree>>, stale: bool) {
+fn settle_scan(
+    state: &AppMutex,
+    project: &str,
+    rows: Option<Vec<ExternalWorktree>>,
+    stale: bool,
+    hold_ms: u64,
+) {
     let key = DiffCacheKey::ExternalScan(project.into());
     let claim = {
+        let _setup = crate::timing::TestLockClock::stepping(0);
         let mut app = state.lock().unwrap();
         let claim = app.claim_diff_refresh_for_test(key.clone());
         if stale {
@@ -131,6 +138,7 @@ fn settle_scan(state: &AppMutex, project: &str, rows: Option<Vec<ExternalWorktre
             project_id: project.into(),
         },
     };
+    let _settlement = crate::timing::TestLockClock::stepping(hold_ms);
     settle_job::<DiffRefreshJob>(state, JobKind::ExternalScan, claim, Ok(Some(entry)));
 }
 
@@ -138,14 +146,12 @@ fn settle_scan(state: &AppMutex, project: &str, rows: Option<Vec<ExternalWorktre
 fn three_short_scans_and_one_long_scan_report_all_four_on_one_line() {
     let (_root, state, project, mut row) = scan_fixture();
     let lines = crate::timing::capture_raw_holds_for_test(|| {
-        let _short = crate::timing::TestLockClock::stepping(10);
-        settle_scan(&state, &project, Some(vec![row.clone()]), false);
-        settle_scan(&state, &project, Some(vec![row.clone()]), false);
+        settle_scan(&state, &project, Some(vec![row.clone()]), false, 10);
+        settle_scan(&state, &project, Some(vec![row.clone()]), false, 10);
         row.head_age_seconds += 1;
-        settle_scan(&state, &project, Some(vec![row.clone()]), false);
-        let _long = crate::timing::TestLockClock::stepping(125);
+        settle_scan(&state, &project, Some(vec![row.clone()]), false, 10);
         row.head_age_seconds += 1;
-        settle_scan(&state, &project, Some(vec![row]), false);
+        settle_scan(&state, &project, Some(vec![row]), false, 125);
     });
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 "));
@@ -171,7 +177,7 @@ fn external_scan_totals_cover_direct_and_claimed_scans_and_exclude_stale_results
     }
     let check = |rows, stale, result: &str, [unchanged, age, material]: [u64; 3]| {
         let lines = crate::timing::capture_raw_holds_for_test(|| {
-            settle_scan(&state, &project, rows, stale);
+            settle_scan(&state, &project, rows, stale, 125);
         });
         assert_eq!(lines.len(), 1, "{lines:?}");
         let suffix = lines[0]

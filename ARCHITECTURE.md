@@ -4456,6 +4456,23 @@ remain viewed across snapshots.
 
 ### Harnesses and the agents' slice
 
+A roster is the unit of persistence. Two agents on one roster share a record
+reservation. A status or activity writer takes the addressed agent and
+conversation, their records and every committed alias together. The scrollback
+remains in the live record while the writer saves a private candidate. The
+writer releases the app mutex for SQL, retains the same reservation and checks
+the roster identities and thread generations again on return. Only a successful
+save replaces the live roster. Its snapshot uses the latest committed peers,
+so another record can publish while that save is in flight.
+
+Agent and terminal creation share one set of spawn claims and a condition
+variable. Claim checks, registration and notification use the app mutex. The
+claim remains in the registry while the process starts outside admission.
+Waiting releases the reservation with the predicate protected, then waits
+atomically on the mutex. The wake guard is discarded before fresh admission
+and the final check against the original deadline. Shell capacity and ID
+allocation stay together with claim insertion.
+
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:
 
@@ -4725,6 +4742,19 @@ armed (`spa/src/core/harnessInventoryEvents.js`). Controls and evidence:
 
 ### Messages to agents
 
+A post owns its acceptance receipt and any secret binding through the same
+transaction as the roster save. A synchronous queue checkpoint marks the
+immediate and settling turns of one operation. Refusal discards that
+operation's tentative turns, preserving work from nested calls and retries
+that already received delivery tickets. A checkpoint ends before unlocking.
+A detached post keeps its delivery private until the save succeeds.
+
+Delivery discovers candidates, reserves the records, conversations and agents
+it needs, then checks coverage before removing a turn. It issues the ticket
+under that same guard. The ticket covers the handoff to the provider, which
+runs after the guard and reservation are released. Unresolved targets and
+shared maintenance work retain exclusive Device.
+
 A workspace created with a missing or whitespace-only name gets a placeholder
 label using the first eight characters of its id and retains a defaulted
 `waiting_for_name` flag in its manifest (schema remains 26). Named,
@@ -4809,6 +4839,11 @@ reads. Each harness's exact bytes for each scenario are pinned in
 `UPDATE_GOLDENS=1` only for a deliberate change, and review the diff.
 
 ### Conversation resets
+
+Reset still takes exclusive Device for claim and settlement. Its existing
+conversation fence spans the unlocked retirement interval. The pending turn
+and in-flight ticket checks include aliases. A stale completion cannot install
+authority for the replacement generation.
 
 An agent is a durable identity; its harness process and transcript are
 replaceable. `conversation.reset` keeps the agent ID, canonical conversation

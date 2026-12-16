@@ -112,7 +112,11 @@ impl Store {
             tx.execute("UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending') WHERE id=?1", [comment_id])?;
             advance_resolution(tx, task_id)?;
             task_summaries::ask_resolution_changed(tx, task_id)?;
-            read.tracker_task_publication(task, &[]).map(Some)
+            Ok(Some(TrackerTaskPublication {
+                current: read.tracker_task_observation(task)?,
+                related: Vec::new(),
+                stall_cleared_ancestors: Vec::new(),
+            }))
         })
     }
 

@@ -1,4 +1,5 @@
 use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
+use crate::app::runtime::deferred::JobKind;
 #[cfg(test)]
 use crate::app::OffLockGate;
 use crate::app::{
@@ -76,6 +77,10 @@ impl OffLockJob for VanishedRunSweep {
     type Claim = ();
     type Decided = Vec<VanishedRunQuery>;
 
+    fn kind(&self) -> JobKind {
+        JobKind::VanishedRunSweep
+    }
+
     fn claim(&mut self) {}
 
     fn decide(self) -> Self::Decided {
@@ -137,6 +142,10 @@ impl OffLockJob for VanishedStageCheck {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.vanished_stage_check";
     type Claim = ();
     type Decided = Vec<(VanishedRunQuery, StagePublications)>;
+
+    fn kind(&self) -> JobKind {
+        JobKind::VanishedStageCheck
+    }
 
     fn claim(&mut self) {}
 

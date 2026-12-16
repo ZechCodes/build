@@ -1,5 +1,6 @@
 //! Obligations skipped by archived boot, resumed independently after restore.
 use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
+use crate::app::runtime::deferred::JobKind;
 use crate::app::{off_the_workers, AppMutex, AppState, OffLockJob, TabKey};
 use crate::orchestrator::ActiveRun;
 use crate::store::PersistedRun;
@@ -29,6 +30,10 @@ impl OffLockJob for RestoreRun {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.restore_run";
     type Claim = String;
     type Decided = (PersistedRun, RunRecoveryEvidence);
+    fn kind(&self) -> JobKind {
+        JobKind::RestoreRun
+    }
+
     fn claim(&mut self) -> String {
         self.expected.id.clone()
     }

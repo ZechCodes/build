@@ -1,5 +1,6 @@
 use super::source_directory_claims::{paths_overlap, SourceDirectoryLease};
 use super::{canonical_source_path, ProjectSource};
+use crate::app::runtime::deferred::JobKind;
 use crate::app::{AppState, OffLockJob};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,10 @@ impl OffLockJob for RemoveUnregisteredProject {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.remove_unregistered_project";
     type Claim = SourceDirectoryLease;
     type Decided = ();
+    fn kind(&self) -> JobKind {
+        JobKind::RemoveUnregisteredProject
+    }
+
     fn claim(&mut self) -> Self::Claim {
         self.lease.clone()
     }

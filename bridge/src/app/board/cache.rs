@@ -1,3 +1,4 @@
+use crate::app::runtime::deferred::JobKind;
 use crate::app::ActiveRun;
 
 use std::sync::Arc;
@@ -36,6 +37,14 @@ impl OffLockJob for DiffRefreshJob {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.diff_refresh";
     type Claim = RefreshClaim;
     type Decided = Option<DiffCacheEntry>;
+
+    fn kind(&self) -> JobKind {
+        match self.refresh {
+            DiffCacheRefresh::RunStat { .. } => JobKind::RunStat,
+            DiffCacheRefresh::ExternalScan { .. } => JobKind::ExternalScan,
+            DiffCacheRefresh::WorkspaceSummary { .. } => JobKind::WorkspaceSummary,
+        }
+    }
 
     fn claim(&mut self) -> RefreshClaim {
         self.claim.take().expect("diff refresh claim taken once")

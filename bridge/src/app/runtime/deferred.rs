@@ -11,6 +11,36 @@ use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// Bounded log labels, captured before the worker consumes the job.
+#[derive(Clone, Copy)]
+pub(in crate::app) enum JobKind {
+    RunStat,
+    WorkspaceSummary,
+    ExternalScan,
+    VanishedRunSweep,
+    VanishedStageCheck,
+    RestoreRun,
+    RemoveUnregisteredProject,
+    #[cfg(test)]
+    Probe,
+}
+
+impl JobKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::RunStat => "run_stat",
+            Self::WorkspaceSummary => "workspace_summary",
+            Self::ExternalScan => "external_scan",
+            Self::VanishedRunSweep => "vanished_run_sweep",
+            Self::VanishedStageCheck => "vanished_stage_check",
+            Self::RestoreRun => "restore_run",
+            Self::RemoveUnregisteredProject => "remove_unregistered_project",
+            #[cfg(test)]
+            Self::Probe => "probe",
+        }
+    }
+}
+
 /// One unit of work split the way the rule splits everything: `decide` runs
 /// with the state lock released, `apply` under it. The caller has already
 /// taken this job's single-flight claim; `claim` names it, so a decide phase
@@ -20,6 +50,7 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
     const APPLY_LABEL: &'static str;
     type Claim: Send + 'static;
     type Decided: Send + 'static;
+    fn kind(&self) -> JobKind;
     fn claim(&mut self) -> Self::Claim;
     /// MUST run with the state lock released.
     fn decide(self) -> Self::Decided;
@@ -625,21 +656,25 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
         return Err(job);
     };
     runtime.spawn(async move {
+        let kind = job.kind();
         let claim = job.claim();
         let worker_state = Arc::clone(&state);
         let decided =
             tokio::task::spawn_blocking(move || job.decide_on_worker(&worker_state)).await;
-        off_the_workers(move || settle_job::<J>(&state, claim, decided)).await;
+        off_the_workers(move || settle_job::<J>(&state, kind, claim, decided)).await;
     });
     Ok(())
 }
 
 fn settle_job<J: OffLockJob>(
     state: &AppMutex,
+    kind: JobKind,
     claim: J::Claim,
     decided: Result<J::Decided, tokio::task::JoinError>,
 ) {
-    let mut app = LoggedAppLock::lock(state, J::APPLY_LABEL);
+    let settlement = if decided.is_ok() { "apply" } else { "abandon" };
+    let mut app =
+        LoggedAppLock::lock(state, J::APPLY_LABEL).for_job(kind.label(), settlement);
     match decided {
         Ok(decided) => J::apply(&mut app, claim, decided),
         Err(_) => J::abandon(&mut app, claim),
@@ -1172,28 +1207,4 @@ impl AppState {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn app_lock_job_settlement_distinguishes_apply_and_abandon() {
-    use super::recovery::{VanishedRunSweep, VanishedStageCheck};
-
-    let root = tempfile::tempdir().unwrap();
-    let state = AppMutex::new(AppState::new_unrooted(root.path(), "main", true, "unused"));
-    let pending = tokio::spawn(std::future::pending::<()>());
-    pending.abort();
-    let cancelled = pending.await.unwrap_err();
-    let lines = crate::timing::capture_raw_holds_for_test(|| {
-        settle_job::<VanishedRunSweep>(&state, (), Ok(vec![]));
-        settle_job::<VanishedStageCheck>(&state, (), Err(cancelled));
-    });
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    for (line, expected) in lines.iter().zip([
-        "job_kind=vanished_run_sweep settlement=apply",
-        "job_kind=vanished_stage_check settlement=abandon",
-    ]) {
-        assert!(
-            line.starts_with("app_lock_hold=app.off_lock_job.apply."),
-            "{line}"
-        );
-        assert!(line.ends_with(expected), "{line}");
-    }
-}
+mod settlement_tests;

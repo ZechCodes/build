@@ -7,6 +7,7 @@
 //! worker, a holder keeping the lock from a thread of its own, and the
 //! runtime worker making progress before that holder releases it.
 use super::*;
+use crate::app::runtime::deferred::JobKind;
 use crate::app::runtime::deferred::{spawn_off_lock, OffLockJob};
 use crate::app::AppMutex;
 
@@ -455,6 +456,10 @@ impl OffLockJob for Immediate {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.test_immediate";
     type Claim = ();
     type Decided = ();
+    fn kind(&self) -> JobKind {
+        JobKind::Probe
+    }
+
     fn claim(&mut self) {}
     fn decide(self) {}
     fn apply(_state: &mut AppState, _claim: (), _decided: ()) {}

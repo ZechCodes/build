@@ -17,6 +17,7 @@ pub struct LoggedAppLock<'a, T, S: Fn(&str)> {
     guard: Option<ReservedGuard<'a, T>>,
     callsite: &'static str,
     acquired_at: ClockSample,
+    detail: HoldDetail,
     sink: S,
 }
 
@@ -48,6 +49,7 @@ impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
             guard: Some(guard),
             callsite,
             acquired_at: ClockSample::now(),
+            detail: HoldDetail::Plain,
             sink,
         }
     }
@@ -68,6 +70,11 @@ impl<T, S: Fn(&str)> std::ops::DerefMut for LoggedAppLock<'_, T, S> {
 }
 
 impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
+    pub(crate) fn for_job(mut self, kind: &'static str, settlement: &'static str) -> Self {
+        self.detail = HoldDetail::Job { kind, settlement };
+        self
+    }
+
     /// End this acquisition and retain its timing even below the log threshold.
     pub(crate) fn release(mut self) -> Elapsed {
         self.unlock()
@@ -76,7 +83,7 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
     fn unlock(&mut self) -> Elapsed {
         let held = ClockSample::now().since(self.acquired_at);
         drop(self.guard.take());
-        report_app_lock_hold(self.callsite, held, None, &self.sink);
+        report_app_lock_hold(self.callsite, held, self.detail, &self.sink);
         held
     }
 }
@@ -89,19 +96,32 @@ impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum HoldDetail {
+    Plain,
+    ReleasedAt(time::OffsetDateTime),
+    Job {
+        kind: &'static str,
+        settlement: &'static str,
+    },
+}
+
 pub(super) fn report_app_lock_hold(
     callsite: &str,
     held: Elapsed,
-    released_at: Option<time::OffsetDateTime>,
+    detail: HoldDetail,
     sink: impl FnOnce(&str),
 ) {
     if held.wall > LONG_APP_HOLD {
         use std::fmt::Write;
         let mut line = format!("app_lock_hold={callsite}/{:.1}", held.wall_ms());
-        if let Some(at) = released_at {
+        if let HoldDetail::ReleasedAt(at) = detail {
             write!(line, " released_at={}", crate::logline::stamp_at(at)).unwrap();
         }
         write!(line, " cpu_ms={}", held.cpu_ms()).unwrap();
+        if let HoldDetail::Job { kind, settlement } = detail {
+            write!(line, " job_kind={kind} settlement={settlement}").unwrap();
+        }
         sink(&line);
     }
 }

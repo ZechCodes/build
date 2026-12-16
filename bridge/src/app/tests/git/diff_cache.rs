@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::runtime::deferred::JobKind;
 use crate::app::AppMutex;
 
 // ==== stale-while-revalidate for the poll diff caches ======================
@@ -695,6 +696,10 @@ impl OffLockJob for ProbeJob {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.test_probe";
     type Claim = std::sync::mpsc::Sender<&'static str>;
     type Decided = &'static str;
+
+    fn kind(&self) -> JobKind {
+        JobKind::Probe
+    }
 
     fn claim(&mut self) -> Self::Claim {
         self.outcomes.clone()

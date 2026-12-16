@@ -272,6 +272,10 @@ fn wait_for_cut_fetch(listener: &TcpListener) -> TcpStream {
 fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proceeds() {
     let f = Fixture::new();
     let (independent, _) = independent_source(&f);
+    let before = remote_main(&f.sync_path);
+    let advanced = advance_cut_origin(&f);
+    assert_ne!(before, advanced);
+    assert_eq!(remote_main(&f.sync_path), before);
     let retry = json!({"workspace_id": failed_cut(&f)});
     let (admitted, removal) = f.dispatch_removal("workspace.delete");
     assert!(admitted.is_ok(), "{admitted:?}");
@@ -285,10 +289,21 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
         refused["error_code"], "busy",
         "cut raced repository removal: {refused}"
     );
+    assert_eq!(
+        remote_main(&f.sync_path),
+        before,
+        "the refused cut must not fetch"
+    );
     let refused_retry = call(&f.state, "workspace.retry", retry.clone());
     assert_eq!(
         refused_retry["error_code"], "busy",
         "retry raced repository removal: {refused_retry}"
+    );
+
+    assert_eq!(
+        remote_main(&f.sync_path),
+        before,
+        "the refused retry must not fetch"
     );
 
     let other = call(
@@ -303,6 +318,42 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
     f.finish_removal("workspace.delete", removal.unwrap());
     let recovered = call(&f.state, "workspace.retry", retry);
     assert_eq!(recovered["ok"], true, "{recovered}");
+    assert_eq!(remote_main(&f.sync_path), advanced);
+    let checkout = PathBuf::from(
+        recovered["result"]["directories"][0]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("linked-update.txt")).unwrap(),
+        "linked origin update\n"
+    );
+}
+
+fn remote_main(path: &Path) -> git2::Oid {
+    git2::Repository::open(path)
+        .unwrap()
+        .refname_to_id("refs/remotes/origin/main")
+        .unwrap()
+}
+
+fn advance_cut_origin(f: &Fixture) -> git2::Oid {
+    let source = git2::Repository::open(&f.sync_path).unwrap();
+    let origin = source.find_remote("origin").unwrap();
+    let root = f.temp.path();
+    let editing = root.join("cut-origin-update");
+    git_in(
+        root,
+        &["clone", origin.url().unwrap(), editing.to_str().unwrap()],
+    );
+    std::fs::write(editing.join("linked-update.txt"), "linked origin update\n").unwrap();
+    git_in(&editing, &["add", "linked-update.txt"]);
+    git_in(&editing, &["commit", "-m", "Update the linked cut origin"]);
+    git_in(&editing, &["push", "origin", "HEAD:refs/heads/main"]);
+    git2::Repository::open(&editing)
+        .unwrap()
+        .refname_to_id("HEAD")
+        .unwrap()
 }
 
 fn failed_cut(f: &Fixture) -> String {

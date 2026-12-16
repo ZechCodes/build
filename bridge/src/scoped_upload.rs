@@ -1,7 +1,7 @@
 //! New entries published relative to a fenced, no-follow directory descriptor.
 
 use crate::api::ApiError;
-use crate::staging_ledger::{Marker, StagingLedger};
+use crate::staging_ledger::{remove_staged, Marker, Outcome, StagingLedger};
 use std::ffi::{CStr, CString};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
@@ -115,7 +115,7 @@ impl Destination {
     ) -> Result<StagedFile, ApiError> {
         self.check_target(replace)?;
         let marker = ledger
-            .claim(upload_id, &self.location)
+            .claim(upload_id, &self.location, &self.directory)
             .map_err(|error| marker_error(&error))?;
         let temp_name = staging_name(upload_id);
         // SAFETY: the parent and C string are live, flags create a new file without following symlinks.
@@ -316,12 +316,14 @@ fn rename_no_replace(
 impl Drop for StagedFile {
     fn drop(&mut self) {
         // A reused temp name belongs to the process that replaced it, not this upload.
-        if !entry_matches(&self.destination.directory, &self.temp_name, &self.file) {
-            return;
-        }
-        let unlinked = unlink_at(&self.destination.directory, &self.temp_name);
-        if unlinked.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
-            // The file is still staged: the next start removes it by its marker.
+        let outcome = match stat_file(&self.file) {
+            Some(opened) => remove_staged(&self.destination.directory, &self.temp_name, |entry| {
+                same_file(entry, &opened)
+            }),
+            None => Outcome::Deferred,
+        };
+        if matches!(outcome, Outcome::Deferred) {
+            // The file may still be staged: the next start settles it by its marker.
             self.marker.keep();
         }
     }
@@ -366,6 +368,11 @@ fn entry_matches(directory: &File, name: &CString, file: &File) -> bool {
     let (Ok(Some(entry)), Some(opened)) = (stat_at(directory, name), stat_file(file)) else {
         return false;
     };
+    same_file(&entry, &opened)
+}
+
+/// Whether the entry at a staging name is the regular file an upload holds open.
+fn same_file(entry: &libc::stat, opened: &libc::stat) -> bool {
     entry.st_mode & libc::S_IFMT == libc::S_IFREG
         && entry.st_dev == opened.st_dev
         && entry.st_ino == opened.st_ino

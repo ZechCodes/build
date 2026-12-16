@@ -7,20 +7,31 @@
 //! therefore names a staging file an earlier process of this bridge left
 //! behind. Startup removes that file and no other: it looks each marker up
 //! once and never lists a directory outside the state directory.
+//!
+//! A marker is acted on only when it is whole. It records the directory as
+//! the writer spells it, the place that directory was (filesystem type,
+//! volume and directory inode, where the filesystem gives a trustworthy one)
+//! and the inode of the staging file. Cleanup unlinks only a regular file of
+//! this user with that inode, in a directory it has opened without following
+//! a link and found to be that place. Anything less leaves the file alone.
 
 use crate::scoped_upload::{staging_name, stat_at, unlink_at};
-use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat};
+use rustix::io::Errno;
+use std::ffi::{CStr, CString, OsString};
+use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 const LEDGER_DIRECTORY: &str = "upload-staging";
 const HEADER: &[u8] = b"build upload staging marker 1\n";
-/// A marker holds one path and one number; anything longer is not a marker.
-const MARKER_LIMIT: u64 = 16 * 1024;
+/// A marker holds one path and four numbers; anything longer is not a marker.
+const MARKER_LIMIT: usize = 16 * 1024;
+/// Room the staging file's inode takes once the upload has one.
+const INODE_LINE_LIMIT: usize = "inode 18446744073709551615\n".len();
 
 /// One name per process. Markers are filed under it, so the cleanup a new
 /// process runs while it already accepts uploads handles only the markers of
@@ -33,7 +44,9 @@ fn process_generation() -> &'static str {
 /// The markers one process writes, under `<state>/upload-staging/<generation>`.
 #[derive(Clone)]
 pub(crate) struct StagingLedger {
-    generation: PathBuf,
+    state_root: PathBuf,
+    generation: String,
+    observe: Observe,
 }
 
 impl StagingLedger {
@@ -43,66 +56,123 @@ impl StagingLedger {
 
     fn for_generation(state_root: &Path, generation: &str) -> Self {
         Self {
-            generation: state_root.join(LEDGER_DIRECTORY).join(generation),
+            state_root: state_root.to_path_buf(),
+            generation: generation.to_string(),
+            observe: observe_directory,
         }
     }
 
-    /// Record that this process is about to stage `upload_id` in `directory`.
-    /// The marker is on disk when this returns; the caller creates the staging
-    /// file only afterwards, so no staging file exists without one.
-    pub(crate) fn claim(&self, upload_id: &str, directory: &Path) -> io::Result<Marker> {
+    /// Record that this process is about to stage `upload_id` in `directory`,
+    /// which it opened at `location`. The marker is on disk when this
+    /// returns; the caller creates the staging file only afterwards, so no
+    /// staging file exists without one.
+    pub(crate) fn claim(
+        &self,
+        upload_id: &str,
+        location: &Path,
+        directory: &File,
+    ) -> io::Result<Marker> {
         let upload = canonical_upload_id(upload_id)
             .ok_or_else(|| invalid("upload id is not a version 4 UUID"))?;
-        if !directory.is_absolute() {
-            return Err(invalid("staging directory is not absolute"));
+        if !is_recordable(location) {
+            return Err(invalid("staging directory is not a plain absolute path"));
         }
-        self.create_generation()?;
-        let path = self.generation.join(upload);
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let record = encode_claim(location, (self.observe)(directory)?.verified());
+        if record.len() + INODE_LINE_LIMIT > MARKER_LIMIT {
+            return Err(invalid("staging directory is too long to record"));
+        }
+        let generation = self.open_generation()?;
+        let name = CString::new(upload).map_err(|_| invalid("upload id holds a NUL"))?;
+        let create = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
+        let private = Mode::RUSR | Mode::WUSR;
+        let file = rustix::fs::openat(&generation, &name, create | OFlags::CLOEXEC, private)?;
         let mut marker = Marker {
-            path,
-            file: Some(file),
+            generation,
+            name,
+            file: Some(File::from(file)),
             kept: false,
         };
-        marker.write(&encode_directory(directory))?;
-        File::open(&self.generation)?.sync_all()?;
+        marker.write(&record)?;
+        rustix::fs::fsync(&marker.generation)?;
         Ok(marker)
     }
 
-    fn create_generation(&self) -> io::Result<()> {
-        if self.generation.is_dir() {
-            return Ok(());
-        }
-        crate::private_dir::create_all(&self.generation)?;
-        // The new directories must outlive a power cut as surely as the marker.
-        for created in self.generation.ancestors().skip(1).take(2) {
-            File::open(created)?.sync_all()?;
-        }
-        Ok(())
+    /// This process's generation directory, private and on disk. Every claim
+    /// syncs the directories above it, not only the claim that created them:
+    /// an upload starting beside the first one finds the generation already
+    /// there, and must not go on before it would survive a power cut.
+    fn open_generation(&self) -> io::Result<OwnedFd> {
+        crate::private_dir::create_all(&self.state_root)?;
+        let state = open_state(&self.state_root)?;
+        let ledger = create_private(&state, LEDGER_DIRECTORY)?;
+        let generation = create_private(&ledger, self.generation.as_str())?;
+        rustix::fs::fsync(&ledger)?;
+        rustix::fs::fsync(&state)?;
+        Ok(generation)
     }
+}
+
+fn open_state(state_root: &Path) -> io::Result<OwnedFd> {
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    Ok(rustix::fs::open(state_root, directory, Mode::empty())?)
+}
+
+fn create_private<Name: rustix::path::Arg + Copy>(
+    parent: &OwnedFd,
+    name: Name,
+) -> io::Result<OwnedFd> {
+    match rustix::fs::mkdirat(parent, name, Mode::RWXU) {
+        Ok(()) | Err(Errno::EXIST) => open_private(parent, name),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Open a ledger directory only if nobody else can have written in it: it is
+/// a directory and not a link, this user's, and closed to group and others.
+fn open_private<Name: rustix::path::Arg>(parent: &OwnedFd, name: Name) -> io::Result<OwnedFd> {
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let opened = rustix::fs::openat(parent, name, directory, Mode::empty())?;
+    if !is_private(&rustix::fs::fstat(&opened)?, effective_user()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "upload staging ledger is not private to this user",
+        ));
+    }
+    Ok(opened)
+}
+
+fn is_private(entry: &Stat, user: u32) -> bool {
+    entry.st_uid == user && entry.st_mode & 0o077 == 0
+}
+
+fn is_private_marker(entry: &Stat, user: u32) -> bool {
+    FileType::from_raw_mode(entry.st_mode) == FileType::RegularFile && is_private(entry, user)
+}
+
+fn effective_user() -> u32 {
+    rustix::process::geteuid().as_raw()
 }
 
 /// One upload's claim on a staging file. Dropping it removes the marker.
 pub(crate) struct Marker {
-    path: PathBuf,
+    /// The verified generation directory the marker was created in. The
+    /// marker is removed through it, never by resolving a path again.
+    generation: OwnedFd,
+    name: CString,
     file: Option<File>,
     kept: bool,
 }
 
 impl Marker {
     /// Record which file the claim became, once that file exists. Until this
-    /// is on disk the marker stands only for an empty file.
+    /// is on disk the marker names no file and removes none.
     pub(crate) fn identify(&mut self, inode: libc::ino_t) -> io::Result<()> {
         self.write(format!("inode {inode}\n").as_bytes())?;
         self.file = None;
         Ok(())
     }
 
-    /// Leave the marker for the next start: the staging file is still there.
+    /// Leave the marker for the next start: the staging file may still be there.
     pub(crate) fn keep(&mut self) {
         self.kept = true;
     }
@@ -120,9 +190,65 @@ impl Marker {
 impl Drop for Marker {
     fn drop(&mut self) {
         if !self.kept {
-            let _ = std::fs::remove_file(&self.path);
+            let _ = rustix::fs::unlinkat(&self.generation, &self.name, AtFlags::empty());
         }
     }
+}
+
+/// Where a staging file was created: the type of the filesystem, the volume
+/// it reports for the directory, and the directory's inode. All three are
+/// read from one open directory, the one the staging name is created in and
+/// later the one it would be unlinked from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    filesystem: u64,
+    volume: u64,
+    directory: u64,
+}
+
+/// The filesystems whose volume id has been read in their source: Btrfs
+/// (filesystem UUID and subvolume), ext2/3/4 (UUID), XFS (device number) and
+/// tmpfs (generated per mount). Everything else records no place.
+const VERIFIED_FILESYSTEMS: [u64; 4] = [0x9123_683E, 0xEF53, 0x5846_5342, 0x0102_1994];
+
+impl Place {
+    /// The place, if it can stand as an identity: a listed filesystem that
+    /// reports a volume. Zero is what a filesystem without one reports.
+    fn verified(self) -> Option<Self> {
+        (VERIFIED_FILESYSTEMS.contains(&self.filesystem) && self.volume != 0).then_some(self)
+    }
+}
+
+/// How a place is read from an open directory. Production reads it from the
+/// kernel; tests stand in for filesystems the test host does not have.
+type Observe = fn(&File) -> io::Result<Place>;
+
+/// One `fstatfs` gives the type and the volume together, and `fstat` the
+/// inode, all on the descriptor the caller goes on to use.
+#[cfg(target_os = "linux")]
+fn observe_directory(directory: &File) -> io::Result<Place> {
+    let filesystem = rustix::fs::fstatfs(directory)?;
+    // SAFETY: rustix, pinned to one version, declares `Fsid` as `repr(C)` over
+    // the kernel's two ints and gives no accessor; the sizes are checked here.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let halves =
+        unsafe { std::mem::transmute::<rustix::fs::Fsid, [libc::c_int; 2]>(filesystem.f_fsid) };
+    let [high, low] = halves.map(|half| u64::from(u32::from_ne_bytes(half.to_ne_bytes())));
+    Ok(Place {
+        filesystem: u64::try_from(filesystem.f_type).unwrap_or(0),
+        volume: high << 32 | low,
+        directory: rustix::fs::fstat(directory)?.st_ino,
+    })
+}
+
+/// No filesystem off Linux has been verified, so none records a place.
+#[cfg(not(target_os = "linux"))]
+fn observe_directory(_directory: &File) -> io::Result<Place> {
+    Ok(Place {
+        filesystem: 0,
+        volume: 0,
+        directory: 0,
+    })
 }
 
 /// What startup cleanup did with the markers earlier processes left.
@@ -130,9 +256,12 @@ impl Drop for Marker {
 pub struct Cleanup {
     /// Staging files of an earlier process, removed.
     pub removed: usize,
-    /// Entries now at a recorded name that are not the staged file, kept.
+    /// Markers retired with their file kept: what is at the recorded name is
+    /// not the staged file, or its directory cannot be shown to be the one
+    /// the upload staged in.
     pub left: usize,
-    /// Markers kept for the next start because their file could not be reached.
+    /// Markers kept for the next start because the marker, the directory or
+    /// the file could not be read or unlinked.
     pub deferred: usize,
 }
 
@@ -143,40 +272,112 @@ pub fn clean_previous_uploads(state_root: &Path) -> io::Result<Cleanup> {
 }
 
 pub(crate) fn clean_generations_before(state_root: &Path, current: &str) -> io::Result<Cleanup> {
+    clean(state_root, current, observe_directory)
+}
+
+/// Every earlier generation is opened, verified and listed before any marker
+/// is acted on, so a ledger that fails the check removes nothing at all.
+fn clean(state_root: &Path, current: &str, observe: Observe) -> io::Result<Cleanup> {
     let mut cleanup = Cleanup::default();
-    let generations = match std::fs::read_dir(state_root.join(LEDGER_DIRECTORY)) {
-        Ok(generations) => generations,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(cleanup),
-        Err(error) => return Err(error),
+    let Some(ledger) = open_ledger(state_root)? else {
+        return Ok(cleanup);
     };
-    for generation in generations {
-        let generation = generation?;
-        if generation.file_name() != current && generation.file_type()?.is_dir() {
-            cleanup.settle_generation(&generation.path())?;
+    for generation in earlier_generations(&ledger, current)? {
+        for marker in &generation.markers {
+            cleanup.settle(&generation.directory, marker, observe);
         }
+        // A generation that still holds a deferred marker stays for the next start.
+        let _ = rustix::fs::unlinkat(&ledger, &generation.name, AtFlags::REMOVEDIR);
     }
     Ok(cleanup)
 }
 
-enum Outcome {
+/// The markers an earlier process left, in its verified directory.
+struct Generation {
+    name: CString,
+    directory: OwnedFd,
+    markers: Vec<CString>,
+}
+
+fn open_ledger(state_root: &Path) -> io::Result<Option<OwnedFd>> {
+    match open_state(state_root).and_then(|state| open_private(&state, LEDGER_DIRECTORY)) {
+        Ok(ledger) => Ok(Some(ledger)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn earlier_generations(ledger: &OwnedFd, current: &str) -> io::Result<Vec<Generation>> {
+    let mut generations = Vec::new();
+    for name in entry_names(ledger)? {
+        if name.as_bytes() == current.as_bytes() {
+            continue;
+        }
+        match open_private(ledger, &name) {
+            Ok(directory) => generations.push(Generation {
+                markers: entry_names(&directory)?,
+                name,
+                directory,
+            }),
+            Err(error) if is_not_a_directory(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(generations)
+}
+
+fn entry_names(directory: &OwnedFd) -> io::Result<Vec<CString>> {
+    let mut names = Vec::new();
+    for entry in rustix::fs::Dir::read_from(directory)? {
+        let name = entry?.file_name().to_owned();
+        if !matches!(name.as_bytes(), b"." | b"..") {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// What became of one staging name. An upload that settles while the bridge
+/// runs and a marker found at startup are judged alike, and only the last
+/// outcome keeps the marker.
+pub(crate) enum Outcome {
+    /// The staged file was at the name and is unlinked.
     Removed,
+    /// What is there is verifiably not the staged file, or not verifiably in
+    /// the place it was staged. It stays, and the marker has no more to say.
     Left,
+    /// Nothing is at the name.
     Gone,
+    /// The name could not be inspected or unlinked. The next start retries.
     Deferred,
 }
 
-impl Cleanup {
-    fn settle_generation(&mut self, generation: &Path) -> io::Result<()> {
-        for marker in std::fs::read_dir(generation)? {
-            self.settle(&marker?.path());
-        }
-        // A generation that still holds a deferred marker stays for the next start.
-        let _ = std::fs::remove_dir(generation);
-        Ok(())
+/// Unlink `name` in `directory` if the entry there `is_staged`.
+pub(crate) fn remove_staged(
+    directory: &File,
+    name: &CString,
+    is_staged: impl FnOnce(&libc::stat) -> bool,
+) -> Outcome {
+    match stat_at(directory, name) {
+        Err(_) => Outcome::Deferred,
+        Ok(None) => Outcome::Gone,
+        Ok(Some(entry)) if !is_staged(&entry) => Outcome::Left,
+        Ok(Some(_)) => match unlink_at(directory, name) {
+            Ok(()) => Outcome::Removed,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Outcome::Gone,
+            Err(_) => Outcome::Deferred,
+        },
     }
+}
 
-    fn settle(&mut self, marker: &Path) {
-        match read_claim(marker).map_or(Outcome::Gone, |(upload, claim)| claim.settle(&upload)) {
+impl Cleanup {
+    fn settle(&mut self, generation: &OwnedFd, marker: &CStr, observe: Observe) {
+        let outcome = match read_record(generation, marker) {
+            Record::Claim(upload, claim) => claim.settle(&upload, observe),
+            Record::Invalid => Outcome::Gone,
+            Record::Unreadable => Outcome::Deferred,
+        };
+        match outcome {
             Outcome::Removed => self.removed += 1,
             Outcome::Left => self.left += 1,
             Outcome::Gone => {}
@@ -185,129 +386,200 @@ impl Cleanup {
                 return;
             }
         }
-        let _ = std::fs::remove_file(marker);
+        let _ = rustix::fs::unlinkat(generation, marker, AtFlags::empty());
     }
 }
 
-/// What a marker says: where the upload staged, and which file it created.
+/// What a whole marker says: where the upload staged, and which file it created.
 #[derive(Debug, PartialEq, Eq)]
 struct Claim {
     directory: PathBuf,
-    /// `None` until the staging file existed and its identity reached disk.
-    inode: Option<libc::ino_t>,
+    /// `None` where the filesystem gave no identity for the directory.
+    /// Nothing is unlinked for such a claim.
+    place: Option<Place>,
+    inode: libc::ino_t,
 }
 
 impl Claim {
-    fn settle(&self, upload: &str) -> Outcome {
+    fn settle(&self, upload: &str, observe: Observe) -> Outcome {
+        let Some(place) = self.place else {
+            return Outcome::Left;
+        };
         let directory = match open_directory(&self.directory) {
             Ok(directory) => directory,
-            Err(error) => return unreachable_directory(&error),
+            Err(error) => return unopened(&error),
         };
-        let name = staging_name(upload);
-        let entry = match stat_at(&directory, &name) {
-            Ok(Some(entry)) => entry,
-            Ok(None) => return Outcome::Gone,
+        match observe(&directory) {
+            Ok(found) if found == place => {}
+            Ok(_) => return Outcome::Left,
             Err(_) => return Outcome::Deferred,
-        };
-        if !self.owns(&entry, effective_user()) {
-            return Outcome::Left;
         }
-        match unlink_at(&directory, &name) {
-            Ok(()) => Outcome::Removed,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Outcome::Gone,
-            Err(_) => Outcome::Deferred,
-        }
+        let user = effective_user();
+        remove_staged(&directory, &staging_name(upload), |entry| {
+            self.owns(entry, user)
+        })
     }
 
     /// Whether the entry now at the staging name is the file this claim
-    /// staged. Device numbers are not compared: they can change across a
-    /// reboot, and the name already fixes the directory.
+    /// staged: a regular file of this user with the recorded inode.
     fn owns(&self, entry: &libc::stat, user: libc::uid_t) -> bool {
         entry.st_mode & libc::S_IFMT == libc::S_IFREG
             && entry.st_uid == user
-            && match self.inode {
-                Some(inode) => entry.st_ino == inode,
-                // Nothing was written before the identity was recorded.
-                None => entry.st_size == 0,
-            }
+            && entry.st_ino == self.inode
     }
 }
 
-/// A directory that is gone, or is now a symlink (refused as `ENOTDIR` or
-/// `ELOOP` by platform), retires its marker; any other failure may pass.
-fn unreachable_directory(error: &io::Error) -> Outcome {
+/// What becomes of a claim whose recorded directory did not open.
+fn unopened(error: &io::Error) -> Outcome {
     match error.raw_os_error() {
         Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP) => Outcome::Gone,
+        // A path too long to open is too long at every start: the file stays.
+        Some(libc::ENAMETOOLONG) => Outcome::Left,
         _ => Outcome::Deferred,
     }
 }
 
+/// A name that is now a symlink or another kind of entry is refused as
+/// `ENOTDIR` or `ELOOP`, by platform.
+fn is_not_a_directory(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP))
+}
+
 fn open_directory(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(path)
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(File::from(rustix::fs::open(
+        path,
+        directory,
+        Mode::empty(),
+    )?))
 }
 
-fn effective_user() -> libc::uid_t {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    unsafe { libc::geteuid() }
+enum Record {
+    Claim(String, Claim),
+    /// Not a marker this bridge wrote whole: retired, and no file is looked up.
+    Invalid,
+    /// Could not be read this time: kept.
+    Unreadable,
 }
 
-fn read_claim(marker: &Path) -> Option<(String, Claim)> {
-    let upload = canonical_upload_id(marker.file_name()?.to_str()?)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(marker)
-        .ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
+fn read_record(generation: &OwnedFd, name: &CStr) -> Record {
+    let Some(upload) = name.to_str().ok().and_then(canonical_upload_id) else {
+        return Record::Invalid;
+    };
+    match read_marker(generation, name) {
+        Ok(Some(bytes)) => {
+            parse_claim(&bytes).map_or(Record::Invalid, |claim| Record::Claim(upload, claim))
+        }
+        Ok(None) => Record::Invalid,
+        Err(_) => Record::Unreadable,
+    }
+}
+
+/// The bytes of a marker, or `None` for an entry that is not one: a link, a
+/// pipe or other special file, a file that is not private to this user, or
+/// more bytes than a marker holds. The open neither follows a link nor waits
+/// on a pipe, and nothing is read before the entry is seen to be a marker.
+fn read_marker(generation: &OwnedFd, name: &CStr) -> io::Result<Option<Vec<u8>>> {
+    let unread = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = match rustix::fs::openat(generation, name, unread, Mode::empty()) {
+        Ok(file) => File::from(file),
+        Err(Errno::LOOP | Errno::NXIO | Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !is_private_marker(&rustix::fs::fstat(&file)?, effective_user()) {
+        return Ok(None);
     }
     let mut bytes = Vec::new();
-    file.take(MARKER_LIMIT).read_to_end(&mut bytes).ok()?;
-    Some((upload, parse_claim(&bytes)?))
+    file.take(MARKER_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() <= MARKER_LIMIT).then_some(bytes))
 }
 
-fn encode_directory(directory: &Path) -> Vec<u8> {
+fn encode_claim(directory: &Path, place: Option<Place>) -> Vec<u8> {
     let path = directory.as_os_str().as_bytes();
     let mut marker = HEADER.to_vec();
     marker.extend_from_slice(format!("directory {}\n", path.len()).as_bytes());
     marker.extend_from_slice(path);
     marker.push(b'\n');
+    if let Some(Place {
+        filesystem,
+        volume,
+        directory,
+    }) = place
+    {
+        marker.extend_from_slice(format!("place {filesystem} {volume} {directory}\n").as_bytes());
+    }
     marker
 }
 
 /// The directory is length-prefixed raw bytes, so any path round-trips. A
-/// marker whose directory is cut short was never finished, and its upload
-/// never created a file.
+/// record is a claim only when all of it is there, exactly as the writer
+/// writes it: a marker cut short, padded or edited names no file.
 fn parse_claim(marker: &[u8]) -> Option<Claim> {
     let body = marker.strip_prefix(HEADER)?;
     let line_end = body.iter().position(|byte| *byte == b'\n')?;
     let length: usize = std::str::from_utf8(&body[..line_end])
         .ok()?
-        .strip_prefix("directory ")?
-        .parse()
-        .ok()?;
+        .strip_prefix("directory ")
+        .and_then(canonical)?;
     let path = body.get(line_end + 1..)?;
     if path.get(length) != Some(&b'\n') {
         return None;
     }
     let directory = PathBuf::from(OsString::from_vec(path[..length].to_vec()));
-    directory.is_absolute().then(|| Claim {
+    let (place, inode) = parse_identity(std::str::from_utf8(&path[length + 1..]).ok()?)?;
+    is_recordable(&directory).then_some(Claim {
         directory,
-        inode: parse_inode(&path[length + 1..]),
+        place,
+        inode,
     })
 }
 
-fn parse_inode(trailer: &[u8]) -> Option<libc::ino_t> {
-    std::str::from_utf8(trailer)
-        .ok()?
-        .strip_prefix("inode ")?
-        .strip_suffix('\n')?
-        .parse()
-        .ok()
+/// The lines after the directory: the place, where one was recorded, then
+/// the staging file's inode, each ended by a newline and nothing after.
+fn parse_identity(trailer: &str) -> Option<(Option<Place>, libc::ino_t)> {
+    let lines = trailer.strip_suffix('\n')?;
+    let (place, inode) = match lines.split_once('\n') {
+        Some((place, inode)) => (Some(parse_place(place)?), inode),
+        None => (None, lines),
+    };
+    Some((place, inode.strip_prefix("inode ").and_then(canonical)?))
+}
+
+/// A place the writer could have recorded: it never records an unverified one.
+fn parse_place(line: &str) -> Option<Place> {
+    let mut fields = line.strip_prefix("place ")?.split(' ');
+    let mut field = || fields.next().and_then(canonical::<u64>);
+    let place = Place {
+        filesystem: field()?,
+        volume: field()?,
+        directory: field()?,
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    place.verified()
+}
+
+/// A number spelled as the writer formats it: no sign, padding or space.
+fn canonical<Number: std::str::FromStr + ToString>(digits: &str) -> Option<Number> {
+    let number: Number = digits.parse().ok()?;
+    (number.to_string() == digits).then_some(number)
+}
+
+/// Whether `directory` is spelled as the writer spells one: absolute, plain
+/// names only. An upload stages under a canonical root through plain
+/// components, so `..`, `.`, a doubled or a trailing separator was never
+/// written here.
+fn is_recordable(directory: &Path) -> bool {
+    let plain = directory
+        .components()
+        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
+    let bytes = directory.as_os_str().as_bytes();
+    let respelled = directory.components().collect::<PathBuf>();
+    plain
+        && directory.is_absolute()
+        && !bytes.contains(&0)
+        && respelled.as_os_str().as_bytes() == bytes
 }
 
 fn canonical_upload_id(id: &str) -> Option<String> {
@@ -323,7 +595,10 @@ fn invalid(message: &str) -> io::Error {
 mod tests {
     use super::*;
     use crate::scoped_upload::{Destination, StagedFile};
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::ffi::OsStr;
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    use std::time::Duration;
 
     const EARLIER: &str = "earlier-process";
     const RESTARTED: &str = "restarted-process";
@@ -352,6 +627,14 @@ mod tests {
             StagingLedger::for_generation(&self.state, EARLIER)
         }
 
+        /// The earlier process's ledger on a filesystem that answers as `observe` does.
+        fn ledger_observing(&self, observe: Observe) -> StagingLedger {
+            StagingLedger {
+                observe,
+                ..self.ledger()
+            }
+        }
+
         fn stage(&self, id: &str) -> StagedFile {
             Destination::open(&self.source, "", "report.bin")
                 .unwrap()
@@ -361,11 +644,35 @@ mod tests {
 
         /// An upload the earlier process never settled: it died holding it.
         fn unsettled(&self, bytes: &[u8]) -> String {
+            self.unsettled_in(bytes, &self.ledger())
+        }
+
+        fn unsettled_in(&self, bytes: &[u8], ledger: &StagingLedger) -> String {
             let id = upload_id();
-            let mut staged = self.stage(&id);
+            let mut staged = Destination::open(&self.source, "", "report.bin")
+                .unwrap()
+                .stage(&id, false, ledger)
+                .unwrap();
             staged.write_chunk(0, bytes).unwrap();
             std::mem::forget(staged);
             id
+        }
+
+        /// The claim alone, as a process leaves it when it dies before staging.
+        fn claim(&self, id: &str) -> Marker {
+            let directory = File::open(&self.source).unwrap();
+            self.ledger().claim(id, &self.source, &directory).unwrap()
+        }
+
+        /// What the test host's filesystem reports for the staging directory.
+        fn place(&self) -> Place {
+            observe_directory(&File::open(&self.source).unwrap()).unwrap()
+        }
+
+        /// The earlier process's generation directory, as that process made it.
+        fn generation(&self) -> PathBuf {
+            drop(self.stage(&upload_id()));
+            self.ledger_directory().join(EARLIER)
         }
 
         fn staging(&self, id: &str) -> PathBuf {
@@ -379,6 +686,89 @@ mod tests {
         fn restart(&self) -> Cleanup {
             clean_generations_before(&self.state, RESTARTED).unwrap()
         }
+
+        /// A restart on a filesystem that answers as `observe` does.
+        fn restart_observing(&self, observe: Observe) -> Cleanup {
+            clean(&self.state, RESTARTED, observe).unwrap()
+        }
+
+        fn ledger_directory(&self) -> PathBuf {
+            self.state.join(LEDGER_DIRECTORY)
+        }
+
+        /// Give a marker the bytes only a damaged or forged ledger could hold.
+        fn rewrite_marker(&self, id: &str, edit: impl FnOnce(&[u8]) -> Vec<u8>) {
+            let record = edit(&std::fs::read(self.marker(id)).unwrap());
+            std::fs::write(self.marker(id), record).unwrap();
+        }
+    }
+
+    fn mode(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// A file in the ledger as private as a marker, holding `record`.
+    fn plant(path: &Path, record: &[u8]) {
+        std::fs::write(path, record).unwrap();
+        mode(path, 0o600);
+    }
+
+    fn identity(inode: u64) -> Vec<u8> {
+        format!("inode {inode}\n").into_bytes()
+    }
+
+    const FUSE: u64 = 0x6573_5546;
+
+    /// The same directory as a snapshot of its volume would report it.
+    fn on_a_snapshot(directory: &File) -> io::Result<Place> {
+        let place = observe_directory(directory)?;
+        Ok(Place {
+            volume: place.volume ^ 1,
+            ..place
+        })
+    }
+
+    /// The same numbers reported by another filesystem on the list.
+    fn on_another_listed_filesystem(directory: &File) -> io::Result<Place> {
+        let place = observe_directory(directory)?;
+        let filesystem = VERIFIED_FILESYSTEMS
+            .into_iter()
+            .find(|listed| *listed != place.filesystem)
+            .unwrap();
+        Ok(Place {
+            filesystem,
+            ..place
+        })
+    }
+
+    /// A filesystem off the list that still reports a volume.
+    fn on_fuse(directory: &File) -> io::Result<Place> {
+        let place = observe_directory(directory)?;
+        Ok(Place {
+            filesystem: FUSE,
+            ..place
+        })
+    }
+
+    /// A listed filesystem that reports no volume.
+    fn without_a_volume(directory: &File) -> io::Result<Place> {
+        let place = observe_directory(directory)?;
+        Ok(Place { volume: 0, ..place })
+    }
+
+    fn unobservable(_directory: &File) -> io::Result<Place> {
+        Err(io::Error::other("the filesystem did not answer"))
+    }
+
+    /// The record with another spelling of its directory and the same identity.
+    fn readdressed(record: &[u8], from: &Path, to: &Path) -> Vec<u8> {
+        let (from, to) = (from.as_os_str().as_bytes(), to.as_os_str().as_bytes());
+        let identity = HEADER.len() + format!("directory {}\n", from.len()).len() + from.len();
+        let mut readdressed = HEADER.to_vec();
+        readdressed.extend_from_slice(format!("directory {}\n", to.len()).as_bytes());
+        readdressed.extend_from_slice(to);
+        readdressed.extend_from_slice(&record[identity..]);
+        readdressed
     }
 
     fn upload_id() -> String {
@@ -395,6 +785,13 @@ mod tests {
     fn left(count: usize) -> Cleanup {
         Cleanup {
             left: count,
+            ..Cleanup::default()
+        }
+    }
+
+    fn deferred(count: usize) -> Cleanup {
+        Cleanup {
+            deferred: count,
             ..Cleanup::default()
         }
     }
@@ -449,15 +846,13 @@ mod tests {
     fn a_marker_is_written_before_the_staging_file_and_names_it() {
         let fixture = Fixture::new();
         let id = upload_id();
-        let claimed = fixture.ledger().claim(&id, &fixture.source).unwrap();
+        let place = fixture.place().verified();
+        assert!(place.is_some(), "the test host stages where cleanup is off");
+        let claimed = fixture.claim(&id);
         assert!(!fixture.staging(&id).exists());
-        assert_eq!(
-            parse_claim(&std::fs::read(fixture.marker(&id)).unwrap()),
-            Some(Claim {
-                directory: fixture.source.clone(),
-                inode: None,
-            })
-        );
+        let record = std::fs::read(fixture.marker(&id)).unwrap();
+        assert_eq!(record, encode_claim(&fixture.source, place));
+        assert_eq!(parse_claim(&record), None);
         let mode = std::fs::metadata(fixture.marker(&id)).unwrap().mode();
         assert_eq!(mode & 0o777, 0o600);
         let ledger = std::fs::metadata(fixture.marker(&id).parent().unwrap()).unwrap();
@@ -469,7 +864,8 @@ mod tests {
             parse_claim(&std::fs::read(fixture.marker(&id)).unwrap()),
             Some(Claim {
                 directory: fixture.source.clone(),
-                inode: Some(std::fs::metadata(fixture.staging(&id)).unwrap().ino()),
+                place,
+                inode: std::fs::metadata(fixture.staging(&id)).unwrap().ino(),
             })
         );
         drop(staged);
@@ -510,15 +906,51 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_is_refused_when_its_directory_cannot_be_identified() {
+        let fixture = Fixture::new();
+        let id = upload_id();
+
+        let refused = Destination::open(&fixture.source, "", "report.bin")
+            .unwrap()
+            .stage(&id, false, &fixture.ledger_observing(unobservable));
+
+        assert!(refused.is_err());
+        assert!(!fixture.staging(&id).exists());
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
     fn an_upload_id_that_is_not_a_uuid_is_never_a_marker_name() {
         let fixture = Fixture::new();
+        let (ledger, directory) = (fixture.ledger(), File::open(&fixture.source).unwrap());
         for id in ["../escape", "binding-upload", &upload_id().to_uppercase()] {
-            assert!(fixture.ledger().claim(id, &fixture.source).is_err(), "{id}");
+            let claimed = ledger.claim(id, &fixture.source, &directory);
+            assert!(claimed.is_err(), "{id}");
         }
-        assert!(fixture
-            .ledger()
-            .claim(&upload_id(), Path::new("relative"))
-            .is_err());
+    }
+
+    #[test]
+    fn a_directory_is_recorded_only_as_a_plain_absolute_path() {
+        let fixture = Fixture::new();
+        let (ledger, directory) = (fixture.ledger(), File::open(&fixture.source).unwrap());
+        let source = fixture.source.to_str().unwrap();
+        let too_long = format!("/{}", "a".repeat(MARKER_LIMIT));
+        for spelling in [
+            "relative",
+            &format!("{source}/inner/.."),
+            &format!("{source}/."),
+            &format!("{source}/"),
+            &format!("/{source}"),
+            &too_long,
+        ] {
+            let id = upload_id();
+            let claimed = ledger.claim(&id, Path::new(spelling), &directory);
+            assert!(claimed.is_err(), "{spelling}");
+            assert!(!fixture.marker(&id).exists(), "{spelling}");
+        }
+        assert!(is_recordable(Path::new("/")));
+        assert!(is_recordable(&fixture.source));
+        assert!(!is_recordable(Path::new(OsStr::from_bytes(b"/staged\0"))));
     }
 
     #[test]
@@ -558,30 +990,36 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_without_an_identity_removes_only_an_empty_file() {
+    fn a_marker_without_a_complete_identity_removes_no_file() {
         let fixture = Fixture::new();
-        let ledger = fixture.ledger();
-        let (empty, written) = (upload_id(), upload_id());
-        for id in [&empty, &written] {
-            std::mem::forget(ledger.claim(id, &fixture.source).unwrap());
+        let mut staged = Vec::new();
+        for damage in [
+            "",
+            "inode {}",
+            "inode +{}\n",
+            "node {}\n",
+            "inode {}\ninode {}\n",
+        ] {
+            let id = upload_id();
+            std::mem::forget(fixture.claim(&id));
+            // Empty, this user's, at the recorded name: all but provably staged.
+            std::fs::write(fixture.staging(&id), b"").unwrap();
+            let inode = std::fs::metadata(fixture.staging(&id)).unwrap().ino();
+            let trailer = damage.replace("{}", &inode.to_string());
+            let mut marker = OpenOptions::new()
+                .append(true)
+                .open(fixture.marker(&id))
+                .unwrap();
+            marker.write_all(trailer.as_bytes()).unwrap();
+            staged.push(id);
         }
-        std::fs::write(fixture.staging(&empty), b"").unwrap();
-        std::fs::write(fixture.staging(&written), b"not ours to judge").unwrap();
 
-        assert_eq!(
-            fixture.restart(),
-            Cleanup {
-                removed: 1,
-                left: 1,
-                deferred: 0,
-            }
-        );
+        assert_eq!(fixture.restart(), Cleanup::default());
 
-        assert!(!fixture.staging(&empty).exists());
-        assert_eq!(
-            std::fs::read(fixture.staging(&written)).unwrap(),
-            b"not ours to judge"
-        );
+        for id in &staged {
+            assert!(fixture.staging(id).exists());
+            assert!(!fixture.marker(id).exists());
+        }
     }
 
     #[test]
@@ -593,13 +1031,16 @@ mod tests {
             fixture.source.join("report.bin"),
         )
         .unwrap();
-        let ledger = fixture.ledger();
         let lost = upload_id();
-        std::mem::forget(
-            ledger
-                .claim(&lost, &fixture.source.join("deleted"))
-                .unwrap(),
-        );
+        let deleted = fixture.source.join("deleted");
+        std::fs::create_dir(&deleted).unwrap();
+        let mut marker = fixture
+            .ledger()
+            .claim(&lost, &deleted, &File::open(&deleted).unwrap())
+            .unwrap();
+        marker.identify(7).unwrap();
+        std::mem::forget(marker);
+        std::fs::remove_dir(&deleted).unwrap();
 
         assert_eq!(fixture.restart(), Cleanup::default());
 
@@ -668,17 +1109,20 @@ mod tests {
     #[test]
     fn entries_that_are_not_markers_are_retired_without_touching_any_file() {
         let fixture = Fixture::new();
-        let generation = fixture.state.join(LEDGER_DIRECTORY).join(EARLIER);
-        std::fs::create_dir_all(&generation).unwrap();
+        let generation = fixture.generation();
         let bystander = fixture.staging(&upload_id());
         std::fs::write(&bystander, b"").unwrap();
         let named = bystander.file_name().unwrap().to_str().unwrap();
-        let cut_short = upload_id();
-        let whole = encode_directory(&fixture.source);
-        std::fs::write(generation.join(&cut_short), &whole[..whole.len() - 4]).unwrap();
-        std::fs::write(generation.join(named), &whole).unwrap();
-        std::fs::write(generation.join(upload_id()), b"").unwrap();
-        std::fs::write(fixture.state.join(LEDGER_DIRECTORY).join("stray"), b"").unwrap();
+        let inode = std::fs::metadata(&bystander).unwrap().ino();
+        let whole = [
+            encode_claim(&fixture.source, fixture.place().verified()),
+            identity(inode),
+        ]
+        .concat();
+        plant(&generation.join(upload_id()), &whole[..whole.len() - 4]);
+        plant(&generation.join(named), &whole);
+        plant(&generation.join(upload_id()), b"");
+        plant(&fixture.ledger_directory().join("stray"), b"");
 
         assert_eq!(fixture.restart(), Cleanup::default());
 
@@ -713,14 +1157,391 @@ mod tests {
         );
     }
 
-    fn entry(mode: libc::mode_t, user: libc::uid_t, inode: libc::ino_t, size: i64) -> libc::stat {
+    #[test]
+    fn a_record_longer_than_a_marker_is_retired_without_a_lookup() {
+        let fixture = Fixture::new();
+        let generation = fixture.generation();
+        // Cut at the limit this would be a whole record; it is one byte longer.
+        let identity = b"inode 7\n";
+        let length = MARKER_LIMIT - HEADER.len() - "directory 00000\n\n".len() - identity.len();
+        assert_eq!(length.to_string().len(), 5);
+        let mut record = HEADER.to_vec();
+        record.extend_from_slice(format!("directory {length}\n/").as_bytes());
+        record.resize(record.len() + length - 1, b'a');
+        record.push(b'\n');
+        record.extend_from_slice(identity);
+        assert_eq!(record.len(), MARKER_LIMIT);
+        record.push(b'\n');
+        plant(&generation.join(upload_id()), &record);
+
+        assert_eq!(fixture.restart(), Cleanup::default());
+
+        assert!(!generation.exists());
+    }
+
+    #[test]
+    fn a_recorded_directory_the_writer_could_not_emit_is_retired_untouched() {
+        let fixture = Fixture::new();
+        std::fs::create_dir(fixture.source.join("inner")).unwrap();
+        let name = fixture.source.file_name().unwrap().to_str().unwrap();
+        let above = fixture.source.parent().unwrap().to_str().unwrap();
+        let spellings = [
+            format!("{above}/{name}/inner/.."),
+            format!("{above}/./{name}"),
+            format!("{above}//{name}"),
+            format!("{above}/{name}/"),
+        ];
+        let staged: Vec<String> = spellings
+            .iter()
+            .map(|spelling| {
+                let id = fixture.unsettled(b"reached another way");
+                fixture.rewrite_marker(&id, |record| {
+                    readdressed(record, &fixture.source, Path::new(spelling))
+                });
+                id
+            })
+            .collect();
+
+        assert_eq!(fixture.restart(), Cleanup::default());
+
+        for id in &staged {
+            assert!(fixture.staging(id).exists());
+            assert!(!fixture.marker(id).exists());
+        }
+    }
+
+    #[test]
+    fn a_recorded_directory_too_long_to_open_is_left_and_its_marker_retired() {
+        let fixture = Fixture::new();
+        let generation = fixture.generation();
+        // A whole record for a directory deeper than one path lookup reaches.
+        let deep = Path::new("/").join(["deep"; 1200].join("/"));
+        let record = [encode_claim(&deep, Some(fixture.place())), identity(7)].concat();
+        let marker = generation.join(upload_id());
+        plant(&marker, &record);
+
+        assert_eq!(fixture.restart(), left(1));
+
+        assert!(!marker.exists());
+        assert!(!generation.exists());
+    }
+
+    #[test]
+    fn the_staged_file_in_another_directory_at_the_recorded_path_is_left() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"redirected");
+        let original = fixture.source.with_file_name("original");
+        std::fs::rename(&fixture.source, &original).unwrap();
+        std::fs::create_dir(&fixture.source).unwrap();
+        // Same name, owner and inode: only the directory differs.
+        let name = format!(".build-upload-{id}.part");
+        std::fs::hard_link(original.join(&name), fixture.staging(&id)).unwrap();
+
+        assert_eq!(fixture.restart(), left(1));
+
+        assert!(fixture.staging(&id).exists());
+        assert!(original.join(&name).exists());
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
+    fn a_ledger_that_is_a_symlink_is_not_used() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"claimed through a link");
+        let elsewhere = fixture.state.with_file_name("elsewhere");
+        std::fs::rename(fixture.ledger_directory(), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, fixture.ledger_directory()).unwrap();
+
+        assert!(clean_generations_before(&fixture.state, RESTARTED).is_err());
+        let refused = upload_id();
+        let staged = Destination::open(&fixture.source, "", "report.bin")
+            .unwrap()
+            .stage(&refused, false, &fixture.ledger());
+
+        assert!(staged.is_err());
+        assert!(fixture.staging(&id).exists());
+        assert!(!fixture.staging(&refused).exists());
+    }
+
+    #[test]
+    fn a_ledger_others_could_write_makes_cleanup_unavailable_and_removes_nothing() {
+        for exposed in [
+            LEDGER_DIRECTORY.to_string(),
+            format!("{LEDGER_DIRECTORY}/older"),
+        ] {
+            let fixture = Fixture::new();
+            let id = fixture.unsettled(b"claimed in a private generation");
+            let older = StagingLedger::for_generation(&fixture.state, "older");
+            let other = upload_id();
+            let staged = Destination::open(&fixture.source, "", "other.bin")
+                .unwrap()
+                .stage(&other, false, &older)
+                .unwrap();
+            std::mem::forget(staged);
+            mode(&fixture.state.join(&exposed), 0o770);
+
+            assert!(
+                clean_generations_before(&fixture.state, RESTARTED).is_err(),
+                "{exposed}"
+            );
+
+            assert!(fixture.staging(&id).exists(), "{exposed}");
+            assert!(fixture.staging(&other).exists(), "{exposed}");
+            assert!(fixture.marker(&id).exists(), "{exposed}");
+        }
+    }
+
+    #[test]
+    fn an_upload_is_refused_when_the_ledger_is_not_private() {
+        let fixture = Fixture::new();
+        drop(fixture.stage(&upload_id()));
+        mode(&fixture.ledger_directory(), 0o755);
+        let id = upload_id();
+
+        let refused = Destination::open(&fixture.source, "", "report.bin")
+            .unwrap()
+            .stage(&id, false, &fixture.ledger());
+
+        assert!(refused.is_err());
+        assert!(!fixture.staging(&id).exists());
+    }
+
+    #[test]
+    fn an_entry_that_is_not_a_private_regular_marker_is_retired_unread() {
+        let fixture = Fixture::new();
+        let linked = fixture.unsettled(b"its record is behind a link");
+        let elsewhere = fixture.state.join("elsewhere");
+        std::fs::rename(fixture.marker(&linked), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, fixture.marker(&linked)).unwrap();
+        let exposed = fixture.unsettled(b"its record is open to others");
+        mode(&fixture.marker(&exposed), 0o640);
+
+        assert_eq!(fixture.restart(), Cleanup::default());
+
+        assert!(fixture.staging(&linked).exists());
+        assert!(fixture.staging(&exposed).exists());
+        assert!(elsewhere.exists());
+        assert!(!fixture.marker(&linked).parent().unwrap().exists());
+    }
+
+    #[test]
+    fn staging_that_cannot_be_inspected_keeps_its_marker_for_the_next_start() {
+        let fixture = Fixture::new();
+        let id = upload_id();
+        let staged = fixture.stage(&id);
+        mode(&fixture.source, 0o000);
+
+        drop(staged);
+
+        mode(&fixture.source, 0o700);
+        assert!(fixture.staging(&id).exists());
+        assert!(fixture.marker(&id).exists());
+        assert_eq!(fixture.restart(), removed(1));
+        assert!(!fixture.staging(&id).exists());
+    }
+
+    #[test]
+    fn a_replacement_found_when_an_upload_settles_is_left_and_the_marker_removed() {
+        let fixture = Fixture::new();
+        let id = upload_id();
+        let staged = fixture.stage(&id);
+        let replacement = fixture.source.join("replacement");
+        std::fs::write(&replacement, b"someone else's file").unwrap();
+        std::fs::rename(&replacement, fixture.staging(&id)).unwrap();
+
+        drop(staged);
+
+        assert_eq!(
+            std::fs::read(fixture.staging(&id)).unwrap(),
+            b"someone else's file"
+        );
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_is_kept_for_the_next_start() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"its record is unreadable for now");
+        mode(&fixture.marker(&id), 0o000);
+
+        let first = fixture.restart();
+
+        mode(&fixture.marker(&id), 0o600);
+        assert_eq!(first, deferred(1));
+        assert!(fixture.staging(&id).exists());
+        assert_eq!(fixture.restart(), removed(1));
+        assert!(!fixture.staging(&id).exists());
+    }
+
+    #[test]
+    fn staging_that_cannot_be_looked_up_or_unlinked_at_start_keeps_its_marker() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"behind a half-closed door");
+        for closed in [0o400, 0o500] {
+            mode(&fixture.source, closed);
+
+            let attempt = fixture.restart();
+
+            mode(&fixture.source, 0o700);
+            assert_eq!(attempt, deferred(1), "{closed:o}");
+            assert!(fixture.marker(&id).exists(), "{closed:o}");
+            assert!(fixture.staging(&id).exists(), "{closed:o}");
+        }
+        assert_eq!(fixture.restart(), removed(1));
+    }
+
+    #[test]
+    fn a_pipe_named_like_a_marker_is_retired_without_waiting_on_it() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"its record became a pipe");
+        let pipe = fixture.marker(&id);
+        std::fs::remove_file(&pipe).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let state = fixture.state.clone();
+        let (finished, cleanup) = std::sync::mpsc::channel();
+        std::thread::spawn(move || finished.send(clean_generations_before(&state, RESTARTED)));
+
+        let cleanup = cleanup.recv_timeout(Duration::from_secs(30)).map_err(|_| {
+            // Release an open that waits for a writer, so the failure ends the test.
+            let release = OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pipe);
+            drop(release);
+        });
+
+        let cleanup = cleanup.expect("cleanup waited on a pipe").unwrap();
+        assert_eq!(cleanup, Cleanup::default());
+        assert!(fixture.staging(&id).exists());
+        assert!(!pipe.exists());
+    }
+
+    #[test]
+    fn only_this_users_private_regular_file_is_a_marker() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"claimed");
+        let user = effective_user();
+        let marker = rustix::fs::stat(fixture.marker(&id)).unwrap();
+        let generation = rustix::fs::stat(fixture.marker(&id).parent().unwrap()).unwrap();
+
+        assert!(is_private_marker(&marker, user));
+        assert!(!is_private_marker(&marker, user + 1));
+        assert!(!is_private_marker(&generation, user));
+        assert!(is_private(&generation, user));
+        assert!(!is_private(&generation, user + 1));
+    }
+
+    #[test]
+    fn staging_whose_directory_is_on_another_volume_is_left() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"the same names on a snapshot");
+
+        assert_eq!(fixture.restart_observing(on_a_snapshot), left(1));
+
+        assert!(fixture.staging(&id).exists());
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
+    fn staging_on_another_filesystem_type_with_the_same_numbers_is_left() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"the same numbers elsewhere");
+
+        let cleanup = fixture.restart_observing(on_another_listed_filesystem);
+
+        assert_eq!(cleanup, left(1));
+        assert!(fixture.staging(&id).exists());
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
+    fn a_filesystem_without_a_verified_identity_records_no_place_and_is_never_cleaned() {
+        for observe in [on_fuse as Observe, without_a_volume] {
+            let fixture = Fixture::new();
+            let ledger = fixture.ledger_observing(observe);
+            let id = fixture.unsettled_in(b"staged where nothing identifies it", &ledger);
+            let record = std::fs::read(fixture.marker(&id)).unwrap();
+            assert_eq!(parse_claim(&record).unwrap().place, None);
+
+            assert_eq!(fixture.restart_observing(observe), left(1));
+
+            assert!(fixture.staging(&id).exists());
+            assert!(!fixture.marker(&id).exists());
+        }
+    }
+
+    #[test]
+    fn a_recorded_place_the_writer_could_not_emit_is_not_a_claim() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"its marker names a filesystem off the list");
+        let inode = std::fs::metadata(fixture.staging(&id)).unwrap().ino();
+        let place = on_fuse(&File::open(&fixture.source).unwrap()).unwrap();
+        fixture.rewrite_marker(&id, |_| {
+            [encode_claim(&fixture.source, Some(place)), identity(inode)].concat()
+        });
+
+        assert_eq!(fixture.restart_observing(on_fuse), Cleanup::default());
+
+        assert!(fixture.staging(&id).exists());
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_identified_keeps_its_marker_for_the_next_start() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"on a filesystem that did not answer");
+
+        assert_eq!(fixture.restart_observing(unobservable), deferred(1));
+
+        assert!(fixture.marker(&id).exists());
+        assert!(fixture.staging(&id).exists());
+        assert_eq!(fixture.restart(), removed(1));
+        assert!(!fixture.staging(&id).exists());
+    }
+
+    #[test]
+    fn only_a_listed_filesystem_that_reports_a_volume_gives_a_place() {
+        for filesystem in VERIFIED_FILESYSTEMS {
+            let place = Place {
+                filesystem,
+                volume: 5,
+                directory: 9,
+            };
+            assert_eq!(place.verified(), Some(place));
+            assert_eq!(Place { volume: 0, ..place }.verified(), None);
+        }
+        // FUSE, NFS, overlayfs, bcachefs, f2fs, ZFS: reporting a volume is not enough.
+        let unlisted = [
+            FUSE,
+            0x6969,
+            0x794c_7630,
+            0xca45_1a4e,
+            0xF2F5_2010,
+            0x2fc1_2fc1,
+            0,
+        ];
+        for filesystem in unlisted {
+            let place = Place {
+                filesystem,
+                volume: 5,
+                directory: 9,
+            };
+            assert_eq!(place.verified(), None, "{filesystem:#x}");
+        }
+    }
+
+    fn entry(mode: libc::mode_t, user: libc::uid_t, inode: libc::ino_t) -> libc::stat {
         // SAFETY: stat is plain integers, for which all-zero bytes are a valid value.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let mut entry: libc::stat = unsafe { std::mem::zeroed() };
         entry.st_mode = mode;
         entry.st_uid = user;
         entry.st_ino = inode;
-        entry.st_size = size;
         entry
     }
 
@@ -730,36 +1551,64 @@ mod tests {
     fn identified() -> Claim {
         Claim {
             directory: PathBuf::from("/staged"),
-            inode: Some(7),
+            place: None,
+            inode: 7,
         }
     }
 
     #[test]
     fn only_the_recorded_inode_is_owned() {
-        assert!(identified().owns(&entry(FILE, USER, 7, 9), USER));
-        assert!(!identified().owns(&entry(FILE, USER, 8, 9), USER));
+        assert!(identified().owns(&entry(FILE, USER, 7), USER));
+        assert!(!identified().owns(&entry(FILE, USER, 8), USER));
     }
 
     #[test]
     fn only_a_regular_file_is_owned() {
-        assert!(!identified().owns(&entry(libc::S_IFLNK | 0o777, USER, 7, 9), USER));
-        assert!(!identified().owns(&entry(libc::S_IFDIR | 0o700, USER, 7, 9), USER));
+        assert!(!identified().owns(&entry(libc::S_IFLNK | 0o777, USER, 7), USER));
+        assert!(!identified().owns(&entry(libc::S_IFDIR | 0o700, USER, 7), USER));
     }
 
     #[test]
     fn only_this_users_file_is_owned() {
-        assert!(!identified().owns(&entry(FILE, USER + 1, 7, 9), USER));
+        assert!(!identified().owns(&entry(FILE, USER + 1, 7), USER));
     }
 
     #[test]
-    fn a_claim_without_an_identity_owns_only_an_empty_file() {
-        let pending = Claim {
-            directory: PathBuf::from("/staged"),
-            inode: None,
+    fn only_a_complete_identity_makes_a_marker_a_claim() {
+        let directory = encode_claim(Path::new("/staged"), None);
+        let marker = |trailer: &str| [directory.as_slice(), trailer.as_bytes()].concat();
+        assert_eq!(parse_claim(&marker("inode 7\n")), Some(identified()));
+        let placed = Claim {
+            place: Some(Place {
+                filesystem: 0xEF53,
+                volume: 5,
+                directory: 9,
+            }),
+            ..identified()
         };
-        assert!(pending.owns(&entry(FILE, USER, 3, 0), USER));
-        assert!(!pending.owns(&entry(FILE, USER, 3, 1), USER));
-        assert!(!pending.owns(&entry(FILE, USER + 1, 3, 0), USER));
-        assert!(!pending.owns(&entry(libc::S_IFDIR | 0o700, USER, 3, 0), USER));
+        let whole = marker("place 61267 5 9\ninode 7\n");
+        assert_eq!(parse_claim(&whole), Some(placed));
+        for damaged in [
+            "",
+            "inode 7",
+            "inode \n",
+            "inode +7\n",
+            "inode 07\n",
+            "inode seven\n",
+            "node 7\n",
+            "inode 7\ninode 7\n",
+            "place 61267 5 9\n",
+            "place 61267 5 9\ninode 7",
+            "place 61267 5\ninode 7\n",
+            "place 61267 5 9 1\ninode 7\n",
+            "place 61267 05 9\ninode 7\n",
+            "place 61267 5  9\ninode 7\n",
+            "place 61267 0 9\ninode 7\n",
+            "place 26985 5 9\ninode 7\n",
+            "inode 7\nplace 61267 5 9\n",
+            "place 61267 5 9\nplace 61267 5 9\ninode 7\n",
+        ] {
+            assert_eq!(parse_claim(&marker(damaged)), None, "{damaged:?}");
+        }
     }
 }

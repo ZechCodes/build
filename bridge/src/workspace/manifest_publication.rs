@@ -110,7 +110,14 @@ fn read_manifest_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(error) => Err(error),
     };
     match bytes {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(format!(
             "read workspace manifest {}: {error}",
             path.display()

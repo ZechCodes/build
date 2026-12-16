@@ -247,7 +247,7 @@ impl WorkspaceRegistry {
             for workspace_entry in read_dirs(&project_entry.path())? {
                 if workspace_entry
                     .file_type()
-                    .map(|kind| kind.is_symlink())
+                    .map(|kind| !kind.is_dir())
                     .unwrap_or(true)
                 {
                     continue;

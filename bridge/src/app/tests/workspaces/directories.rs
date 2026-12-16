@@ -226,6 +226,7 @@ fn directory_add_publishes_only_the_workspace_whose_job_settles() {
             .unwrap()
             .to_owned()
     });
+    state.initialize_snapshot_projection();
     let jobs = workspaces.each_ref().map(|id| {
         let source = tmp.path().join(format!("{id}-assets"));
         std::fs::create_dir(&source).unwrap();

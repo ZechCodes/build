@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 mod aliases;
 mod lifecycle;
+mod linked_source_sync;
+mod physical_aliases;
 mod reviews;
 mod source_moves;
 mod source_sync;

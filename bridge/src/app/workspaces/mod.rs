@@ -4,7 +4,9 @@ use crate::app::projects::base_sync::{
 };
 use crate::app::{model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::{remove_directory_with_rift_root, Isolation};
-use crate::workspace::{Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource};
+use crate::workspace::{
+    ManifestPublication, Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource,
+};
 use crate::worktree::{copy_directory_with_rift_root, Worktree, WorktreeManager};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -25,6 +27,7 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+mod removal_aliases;
 pub(in crate::app) mod scoped;
 mod secret_sources;
 mod sizes;
@@ -63,6 +66,7 @@ struct WorkspaceCreateWork {
     /// This includes replay from not_started; every Git error still needs unwind proof.
     no_prior_workspace_effects: bool,
     checkout_unwind: std::sync::Mutex<crate::worktree::CheckoutUnwind>,
+    _manifest_publication: ManifestPublication,
     #[cfg(test)]
     prepared_gate: Option<crate::app::OffLockGate>,
 }
@@ -164,8 +168,11 @@ impl DeferredGitWork for WorkspaceCreateWork {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        if let Err(error) = app.workspaces.reload() {
-            eprintln!("reload workspaces after creation: {error}");
+        if let Err(error) = app
+            .workspaces
+            .reload_workspace(&self.workspace_id, &self.workspace.root)
+        {
+            eprintln!("reload workspace after creation: {error}");
         }
         if !self.unpublished {
             app.workspaces
@@ -978,6 +985,7 @@ impl AppState {
                 observer: None,
                 no_prior_workspace_effects: false,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
                 #[cfg(test)]
                 prepared_gate: self.off_lock_workspace_prepared_gate.take(),
             }),
@@ -1225,6 +1233,7 @@ impl AppState {
                 observer: None,
                 no_prior_workspace_effects: false,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
                 #[cfg(test)]
                 prepared_gate: self.off_lock_workspace_prepared_gate.take(),
             }),

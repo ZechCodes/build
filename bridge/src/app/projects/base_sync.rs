@@ -10,7 +10,9 @@
 //! project list is noted changed.
 
 use crate::app::git::deferred::{acquire_validated, validate_topology};
-use crate::app::workspaces::filesystem_claims::FilesystemLease;
+use crate::app::workspaces::filesystem_claims::{
+    FilesystemLease, GitRegistrations, GitSourceFootprint,
+};
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::source_sync::{
@@ -301,12 +303,15 @@ fn sync_for_the_service(
     state: &Arc<AppMutex>,
     already_claimed: bool,
     git_wait: Duration,
+    registrations: &Arc<GitRegistrations>,
 ) -> Option<Synced> {
-    let (filesystem, moves) = {
+    let (filesystem, moves, common_dir) = {
         let mut app = state.lock().unwrap();
         subject.validate(&app).ok()?;
+        let git = GitSourceFootprint::new(subject.path.clone(), Arc::clone(registrations));
         if (!already_claimed && app.path_filesystem_busy(&subject.path))
-            || app.reclaim_blocks_source_sync(&subject.path)
+            || app.reclaim_blocks_source_sync(&git)
+            || app.source_sync_blocked_by_git_removal(&git)
         {
             app.requeue_blocked_source_sync(subject);
             return None;
@@ -315,12 +320,12 @@ fn sync_for_the_service(
             app.requeue_blocked_source_sync(subject);
             return None;
         };
-        let lease =
-            (!already_claimed).then(|| app.claim_filesystem_paths([subject.path.as_path()]));
-        (lease, moves)
+        let common_dir = git.common_dir().map(std::path::Path::to_owned);
+        let lease = (!already_claimed).then(|| app.claim_source_sync_filesystem(git));
+        (lease, moves, common_dir)
     };
     let report = (|| -> Result<SyncReport, String> {
-        let _held = acquire_validated(
+        let held = acquire_validated(
             &subject.path,
             Instant::now() + git_wait,
             "Another source operation is still running; try again.",
@@ -328,6 +333,12 @@ fn sync_for_the_service(
         )?;
         validate_topology(&moves)?;
         subject.validate_revision()?;
+        if common_dir
+            .as_deref()
+            .is_some_and(|path| path != held.identity())
+        {
+            return Err(super::MOVED_GIT_SOURCE.to_string());
+        }
         Ok(sync_base(
             &subject.path,
             &subject.base_branch,
@@ -709,15 +720,28 @@ impl AppState {
     /// One pass: read the sources under the mutex, sync each with it
     /// released, one after another, and write what was found.
     pub fn sync_sources(state: &Arc<AppMutex>, pass: SyncPass, now_ms: i64) {
-        let subjects = LoggedAppLock::lock(state, "project.source_sync.capture")
-            .source_sync_subjects(pass, now_ms);
+        let (subjects, registrations) = {
+            let mut app = LoggedAppLock::lock(state, "project.source_sync.capture");
+            let subjects = app.source_sync_subjects(pass, now_ms);
+            let registrations = (!subjects.is_empty()).then(|| app.capture_git_registrations());
+            (subjects, registrations)
+        };
+        let Some(registrations) = registrations else {
+            return;
+        };
+        let registrations = registrations.observe();
         let mut claimed = HashSet::new();
         let synced: Vec<Synced> = subjects
             .into_iter()
             .filter_map(|subject| {
                 let already_claimed = claimed.contains(&subject.path);
-                let sync =
-                    sync_for_the_service(subject, state, already_claimed, SERVICE_FETCH_DEADLINE)?;
+                let sync = sync_for_the_service(
+                    subject,
+                    state,
+                    already_claimed,
+                    SERVICE_FETCH_DEADLINE,
+                    &registrations,
+                )?;
                 claimed.insert(sync.subject.path.clone());
                 Some(sync)
             })

@@ -175,6 +175,11 @@ impl AppState {
                     .is_some()
             })
             .filter(|id| self.refuse_archived_entity(id).is_ok())
+            .filter(|id| {
+                self.runs.get(*id).is_some_and(|run| {
+                    !self.project_deletion_blocks_filesystem_paths(&[run.worktree.path.as_path()])
+                })
+            })
             .filter(|id| !self.restored_recovery.in_flight.contains(*id))
             .filter(|id| !self.run_recovery_held(id))
             .cloned()
@@ -185,6 +190,9 @@ impl AppState {
                 continue;
             };
             let active = ActiveRun::reattach(&record, self.runs[&id].plan_path.clone());
+            if self.project_deletion_blocks_filesystem_paths(&[active.worktree.path.as_path()]) {
+                continue;
+            }
             let work = self.capture_run_recovery(&record, &active);
             self.restored_recovery.in_flight.insert(id.clone());
             let filesystem = self.claim_filesystem_paths([active.worktree.path.as_path()]);

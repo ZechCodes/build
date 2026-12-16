@@ -72,6 +72,45 @@ fn workspace_changes_keep_scoped_revisions_and_ignore_failed_or_identical_saves(
 }
 
 #[test]
+fn workspace_reload_preserves_in_flight_manifest_publications() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut registry = WorkspaceRegistry::empty(temp.path().join("workspaces"));
+    let first = managed(&mut registry, "modify");
+    let second = managed(&mut registry, "remove");
+    let first_revision = registry.topology_revision(&first.id).unwrap();
+    let second_revision = registry.topology_revision(&second.id).unwrap();
+    let modifying = registry.hold_manifest_publication(&first.id);
+    let deleting = registry.hold_manifest_publication(&second.id);
+    acknowledge(&registry);
+
+    let mut worker = WorkspaceRegistry::load(registry.root()).unwrap();
+    worker.rename(&first.id, "modified").unwrap();
+    fs::remove_dir_all(&second.root).unwrap();
+    let new = managed(&mut worker, "create");
+    let creating = registry.hold_manifest_publication(&new.id);
+
+    registry.reload().unwrap();
+    assert_eq!(registry.get(&first.id), Some(&first));
+    assert_eq!(registry.get(&second.id), Some(&second));
+    assert!(registry.get(&new.id).is_none());
+    assert!(first_revision.is_current());
+    assert!(second_revision.is_current());
+    assert!(keys(&registry).is_empty());
+
+    registry.reload_workspace(&first.id, &first.root).unwrap();
+    assert_eq!(registry.get(&first.id).unwrap().name, "modified");
+    assert!(!first_revision.is_current());
+    assert!(second_revision.is_current());
+    assert_eq!(keys(&registry), BTreeSet::from([first.id.clone()]));
+
+    drop((modifying, deleting, creating));
+    registry.reload().unwrap();
+    assert!(registry.get(&second.id).is_none());
+    assert_eq!(registry.get(&new.id), Some(&new));
+    assert!(!second_revision.is_current());
+}
+
+#[test]
 fn workspace_topology_revision_detects_root_moved_away_and_back() {
     let temp = tempfile::tempdir().unwrap();
     let mut registry = WorkspaceRegistry::empty(temp.path().join("workspaces"));

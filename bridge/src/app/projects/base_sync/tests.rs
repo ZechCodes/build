@@ -102,12 +102,33 @@ fn git_lock_released_before_app_admission_for_source_sync() {
     let fixture = fixture();
     let subject = fixture.subject(SyncOrigin::Service);
     let path = subject.path.clone();
+    let origin = init_repo_named(fixture._dir.path(), "upstream");
+    git_in(
+        &path,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
     let state = fixture.state.shared();
+    let inputs = state.lock().unwrap().capture_git_registrations();
+    let registrations = inputs.observe();
 
-    let synced = crate::app::git::deferred::assert_git_free_at_app_wait(&state, &path, || {
-        sync_for_the_service(subject, &state, false, SERVICE_FETCH_DEADLINE)
-    });
-    assert!(synced.is_some());
+    let synced = crate::app::git::deferred::assert_git_free_at_app_wait(
+        &state,
+        &path,
+        || {
+            let repo = git2::Repository::open(&path).unwrap();
+            assert!(repo.find_reference("refs/remotes/origin/main").is_err());
+        },
+        || {
+            sync_for_the_service(
+                subject,
+                &state,
+                false,
+                SERVICE_FETCH_DEADLINE,
+                &registrations,
+            )
+        },
+    );
+    assert!(synced.unwrap().report.fetched);
 }
 
 #[test]
@@ -149,10 +170,12 @@ fn manual_sync_after_git_lock_timeout(newer_request: bool) {
             .fetch = Fetch::Skip;
     }
     let state = fixture.state.shared();
+    let inputs = state.lock().unwrap().capture_git_registrations();
+    let registrations = inputs.observe();
     let (held, _) = SyncLock::acquire(&subject.path, Duration::ZERO).unwrap();
     let synced = std::thread::scope(|scope| {
         scope
-            .spawn(|| sync_for_the_service(subject, &state, false, Duration::ZERO))
+            .spawn(|| sync_for_the_service(subject, &state, false, Duration::ZERO, &registrations))
             .join()
             .unwrap()
     });

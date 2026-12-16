@@ -123,7 +123,7 @@ pub(in crate::app) enum DeferredNext {
 /// reply lands: the app mutex is released while the work runs, and by then
 /// the state carries whatever the next frame put on it.
 pub(in crate::app) struct DeferredJob {
-    work: DeferredWork,
+    work: Result<DeferredWork, &'static str>,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
 }
@@ -132,7 +132,10 @@ impl DeferredJob {
     /// The lock-free phase, keeping the check for the write-back.
     pub(in crate::app) fn run(self) -> DeferredDone {
         DeferredDone {
-            outcome: self.work.run(),
+            outcome: self.work.map_or_else(
+                |refusal| DeferredOutcome::Read(Err(refusal.to_owned())),
+                DeferredWork::run,
+            ),
             check: self.check,
             filesystem: self.filesystem,
         }
@@ -166,17 +169,26 @@ impl DeferredDone {
 }
 
 impl DeferredWork {
-    fn claim_filesystem(&self, app: &mut AppState) -> Option<FilesystemLease> {
-        match self {
+    fn claim_filesystem(
+        &self,
+        app: &mut AppState,
+    ) -> Result<Option<FilesystemLease>, &'static str> {
+        Ok(match self {
             Self::Git(git) => app.claim_git_filesystem(git),
-            Self::Read(read) => Some(app.claim_filesystem_paths(read.subject.filesystem_paths())),
+            Self::Read(read) => {
+                let paths = read.subject.filesystem_paths();
+                if app.project_deletion_blocks_filesystem_paths(&paths) {
+                    return Err(crate::reclaim::BUSY);
+                }
+                Some(app.claim_filesystem_paths(paths))
+            }
             Self::Watch(_) | Self::SourceEdit(_) => None,
             Self::Lifecycle(job) => Some(match job.filesystem_paths() {
                 Some(paths) => app.claim_filesystem_paths(paths.iter().map(|path| path.as_path())),
                 None => app.claim_device_filesystem(),
             }),
             Self::External(_) => Some(app.claim_device_filesystem()),
-        }
+        })
     }
     pub(in crate::app) fn changes_device_registry(&self) -> bool {
         match self {
@@ -929,10 +941,15 @@ impl AppState {
         let check = self.deferred_result_check.take();
         let work = self.deferred_work.take()?;
         // Claim before either the relay or MCP drain releases the mutex.
-        let filesystem = work.claim_filesystem(self);
-        if work.changes_device_registry() {
-            self.active_device_registry_jobs += 1;
-        }
+        let (work, filesystem) = match work.claim_filesystem(self) {
+            Ok(filesystem) => {
+                if work.changes_device_registry() {
+                    self.active_device_registry_jobs += 1;
+                }
+                (Ok(work), filesystem)
+            }
+            Err(refusal) => (Err(refusal), None),
+        };
         Some(DeferredJob {
             work,
             check,

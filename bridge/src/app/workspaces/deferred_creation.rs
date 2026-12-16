@@ -47,6 +47,7 @@ impl AppState {
                 observer: None,
                 no_prior_workspace_effects: false,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
             }),
             params: Value::Null,
             invalidates: true,

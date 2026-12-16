@@ -1,0 +1,231 @@
+use super::super::{project_agent, tracker};
+use super::*;
+use crate::app::{DeferredJob, SyncPass};
+use crate::source_sync::{sync_lock_identity, SyncLock};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const SYNC_TIME: i64 = 2_002_000;
+const REMOVALS: [&str; 3] = [
+    "workspace.delete",
+    "workspace.reclaim",
+    "workspace.remove_directory",
+];
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    state: Arc<AppMutex>,
+    sync_project: String,
+    sync_path: PathBuf,
+    removal: Value,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut app, sync_project) = tracker::tracked_with_origin(temp.path());
+        let source = &app.projects.get(&sync_project).unwrap().sources[0];
+        let sync_path = source.path.clone();
+        let linked = temp.path().join("linked-source");
+        git_in(
+            &sync_path,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "linked-base",
+                linked.to_str().unwrap(),
+            ],
+        );
+        assert_ne!(sync_path, linked);
+        assert_eq!(sync_lock_identity(&sync_path), sync_lock_identity(&linked));
+
+        let linked_project = app.add_project(linked.clone(), "linked-base".into());
+        let workspace = project_agent::workspace(&mut app, &linked_project, "linked-workspace");
+        let directory = &app.workspaces.get(&workspace).unwrap().directories[0];
+        assert_eq!(directory.source_path, linked.canonicalize().unwrap());
+        let removal = json!({ "workspace_id": workspace, "directory_id": directory.id });
+        // A cut's request for its own source must not get ahead of the manual
+        // request exercised here.
+        app.source_sync_requested.clear();
+        Self {
+            temp,
+            state: app.shared(),
+            sync_project,
+            sync_path,
+            removal,
+        }
+    }
+
+    fn request_sync(&self, project: &str) -> String {
+        let source = self
+            .state
+            .lock()
+            .unwrap()
+            .projects
+            .get(project)
+            .unwrap()
+            .sources[0]
+            .id
+            .clone();
+        let answer = call(
+            &self.state,
+            "project.sync_source",
+            json!({ "project_id": project, "source_id": source }),
+        );
+        assert_eq!(answer["ok"], true, "{answer:?}");
+        source
+    }
+
+    fn last_sync(&self, project: &str) -> Option<i64> {
+        self.state
+            .lock()
+            .unwrap()
+            .projects
+            .get(project)
+            .unwrap()
+            .sources[0]
+            .sync_status
+            .as_ref()
+            .map(|status| status.last_attempt_ms)
+    }
+
+    fn removal_params(&self, method: &str) -> Value {
+        if method == "workspace.remove_directory" {
+            self.removal.clone()
+        } else {
+            json!({ "workspace_id": self.removal["workspace_id"] })
+        }
+    }
+
+    fn dispatch_removal(
+        &self,
+        method: &str,
+    ) -> (Result<Value, crate::api::ApiError>, Option<DeferredJob>) {
+        self.state
+            .lock()
+            .unwrap()
+            .dispatch_deferring(method, &self.removal_params(method))
+    }
+
+    fn finish_removal(&self, method: &str, mut work: DeferredJob) {
+        let params = self.removal_params(method);
+        loop {
+            let done = work.run();
+            let next = self
+                .state
+                .lock()
+                .unwrap()
+                .apply_deferred_stage(method, &params, done);
+            match next {
+                DeferredNext::Again(next) => work = next,
+                DeferredNext::Answered(answer) => {
+                    assert!(answer.is_ok(), "{method}: {answer:?}");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn removal_refuses_sync_of_a_distinct_linked_git_source() {
+    let f = Fixture::new();
+    let before = f.last_sync(&f.sync_project);
+    f.request_sync(&f.sync_project);
+    std::thread::scope(|scope| {
+        let (ready, locked) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let path = &f.sync_path;
+        let holding = scope.spawn(move || {
+            let (_held, _) = SyncLock::acquire(path, Duration::ZERO).unwrap();
+            ready.send(()).unwrap();
+            let _ = released.recv();
+        });
+        locked.recv_timeout(Duration::from_secs(15)).unwrap();
+        let sync = scope.spawn(|| AppState::sync_sources(&f.state, SyncPass::Requested, SYNC_TIME));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !f.state.lock().unwrap().path_filesystem_busy(&f.sync_path) {
+            assert!(
+                Instant::now() < deadline && !sync.is_finished(),
+                "sync did not claim its source"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            f.last_sync(&f.sync_project),
+            before,
+            "sync still waits on the Git lock"
+        );
+
+        let refusals = REMOVALS.map(|method| (method, f.dispatch_removal(method)));
+        release.send(()).unwrap();
+        holding.join().unwrap();
+        sync.join().unwrap();
+        for (method, (refused, work)) in refusals {
+            assert!(work.is_none(), "{method} raced shared Git registration");
+            assert_eq!(refused.unwrap_err().code(), "busy", "{method}");
+        }
+    });
+    assert_eq!(f.last_sync(&f.sync_project), Some(SYNC_TIME));
+}
+
+#[test]
+fn sync_waits_for_removal_from_a_distinct_linked_git_source() {
+    for method in REMOVALS {
+        let f = Fixture::new();
+        let (independent, independent_checkout) = independent_source(&f);
+        let before = f.last_sync(&f.sync_project);
+        let (answer, pending) = f.dispatch_removal(method);
+        assert!(answer.is_ok(), "{method}: {answer:?}");
+
+        let sync_source = f.request_sync(&f.sync_project);
+        f.request_sync(&independent);
+        AppState::sync_sources(&f.state, SyncPass::Requested, SYNC_TIME);
+        assert_eq!(
+            f.last_sync(&f.sync_project),
+            before,
+            "sync raced shared Git registration during {method}"
+        );
+        assert!(f
+            .state
+            .lock()
+            .unwrap()
+            .source_sync_requested
+            .contains_key(&(f.sync_project.clone(), sync_source)));
+        assert_eq!(f.last_sync(&independent), Some(SYNC_TIME));
+        assert!(independent_checkout.join("published.txt").is_file());
+
+        f.finish_removal(method, pending.unwrap());
+        AppState::sync_sources(&f.state, SyncPass::Requested, SYNC_TIME + 1);
+        assert_eq!(
+            f.last_sync(&f.sync_project),
+            Some(SYNC_TIME + 1),
+            "sync remained blocked after {method}"
+        );
+        assert_eq!(f.last_sync(&independent), Some(SYNC_TIME));
+    }
+}
+
+fn independent_source(f: &Fixture) -> (String, PathBuf) {
+    let root = f.temp.path();
+    let origin = crate::git_fixture::init_repo_named(root, "independent-origin");
+    let source = root.join("independent-source");
+    git_in(
+        root,
+        &["clone", origin.to_str().unwrap(), source.to_str().unwrap()],
+    );
+    std::fs::write(origin.join("published.txt"), "remote update\n").unwrap();
+    git_in(&origin, &["add", "published.txt"]);
+    git_in(&origin, &["commit", "-m", "Update the independent source"]);
+    assert_ne!(
+        sync_lock_identity(&source),
+        sync_lock_identity(&f.sync_path)
+    );
+    let project = f
+        .state
+        .lock()
+        .unwrap()
+        .add_project(source.clone(), "main".into());
+    (project, source)
+}

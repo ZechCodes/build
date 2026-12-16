@@ -83,8 +83,18 @@ impl WorkspaceRegistry {
         let refresh_legacy = loaded.is_some();
         let legacy = self.root.join(".legacy");
         let mut previous = std::mem::take(&mut self.workspaces);
-        let mut rows = WorkspaceRows::new();
-        for (id, mut workspace) in loaded.unwrap_or_default() {
+        // reload() captured the active IDs before reading disk. Preserve
+        // their prior rows even when a worker dropped its lease meanwhile.
+        let mut rows: WorkspaceRows = self
+            .manifest_publications
+            .keys()
+            .filter_map(|id| previous.remove(id).map(|row| (id.clone(), row)))
+            .collect();
+        let loaded = loaded
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(id, _)| !self.manifest_publications.contains_key(id));
+        for (id, mut workspace) in loaded {
             if !workspace.managed {
                 refresh_adopted_record(&mut workspace, &legacy);
             }

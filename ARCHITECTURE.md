@@ -3510,16 +3510,25 @@ the lock before rechecking app state and retries within the original deadline.
 Captured topology revisions reject repoints and replacement registrations, even
 when the final path is unchanged. Git releases its lock before the worker
 recaptures observations or settles the result. Source sync holds a filesystem
-lease for the source checkout through settlement and keeps requested syncs
-queued when removal owns that source.
+lease through settlement. It resolves the Git common directory off-lock
+before admission, so worktrees with separate paths still share registration
+exclusion. A blocked manual request stays queued if its source registration
+is still current.
 
 Deferred filesystem work carries its checkout paths from admission to
 settlement. Workspace lifecycle checks match overlapping roots, including
-aliases across projects. Work with unresolved ownership keeps its device-wide
+aliases across projects. Destructive workspace work verifies physical alias
+membership off-lock before changing files. Work with unresolved ownership keeps its device-wide
 lease. Source edit admission checks worker and queue state, and settlement
 can reconcile the device registry. Both sections take exclusive Device while
 the Git and configuration probes run outside the reservation. An inherited
 edit keeps the source-move fences for every member through the off-lock work.
+
+Deferred workspace writers publish their own manifests at settlement. While a
+writer is in flight, a registry reload preserves the previously published row
+or its absence and keeps its topology revision current. Workspace deletion
+captures the owning project at admission and retains the removed conversation's
+message timestamps for that project's inbox at settlement.
 
 Diff refresh publishes changed run stats from a snapshot assembled outside
 the app guard. A newer snapshot can invalidate the assembled update. Two

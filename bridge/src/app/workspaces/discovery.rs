@@ -264,8 +264,13 @@ impl Aliases {
         if !self.source.before.ptr_eq(&app.workspaces.snapshot_rows())
             || self.source.owners != Owners::capture(app)
             || !self.git_inputs_are_current(&app.workspaces)
-            || self.removed.iter().any(|id| app.workspace_reserved(id))
-            || self.added.iter().any(|row| app.workspace_reserved(&row.id))
+            || self
+                .removed
+                .iter()
+                .chain(self.added.iter().map(|row| &row.id))
+                .any(|id| {
+                    app.workspace_reserved(id) || app.workspaces.manifest_publication_held(id)
+                })
         {
             return Ok(());
         }

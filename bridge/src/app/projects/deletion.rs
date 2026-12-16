@@ -2,8 +2,9 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
+use crate::workspace::ManifestPublication;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 struct DeleteProjectFiles {
     project_id: String,
@@ -12,17 +13,14 @@ struct DeleteProjectFiles {
     retirements: Vec<crate::reaper::Retirement>,
     checkouts: Vec<(PathBuf, PathBuf)>,
     _project_lease: FilesystemLease,
+    workspace_manifests: Vec<(String, PathBuf)>,
+    _manifest_publications: Vec<ManifestPublication>,
 }
 
 impl DeferredGitWork for DeleteProjectFiles {
-    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
-        Some(
-            self.roots
-                .iter()
-                .map(PathBuf::as_path)
-                .chain(self.checkouts.iter().map(|(_, path)| path.as_path()))
-                .collect(),
-        )
+    fn blocks_unrelated_filesystem(&self) -> bool {
+        // Admission already holds the deletion footprint through settlement.
+        false
     }
 
     fn run(&self, _: &Value) -> Result<Value, String> {
@@ -65,8 +63,12 @@ impl DeferredGitWork for DeleteProjectFiles {
 
     fn invalidate(&self, app: &mut AppState) {
         app.project_deletion_in_progress = false;
-        if let Err(error) = app.workspaces.reload() {
-            eprintln!("reload deleted workspaces: {error}");
+        for (id, root) in &self.workspace_manifests {
+            if app.workspaces.get(id).is_some() {
+                if let Err(error) = app.workspaces.reload_workspace(id, root) {
+                    eprintln!("reload deleted workspace {id}: {error}");
+                }
+            }
         }
         app.publish_read_metadata();
     }
@@ -189,6 +191,15 @@ impl AppState {
         if params["tasks"] == "delete" {
             return Err("project deletion needs a durable store".into());
         }
+        let workspace_manifests: Vec<_> = workspaces
+            .into_iter()
+            .filter(|workspace| workspace.managed)
+            .map(|workspace| (workspace.id.clone(), workspace.root.clone()))
+            .collect();
+        let checkout_sources: Vec<_> = checkouts.iter().map(|(source, _)| source.clone()).collect();
+        let project_lease = self
+            .claim_project_removal_filesystem(&project_id, &roots, &checkout_sources)
+            .ok_or(crate::reclaim::BUSY)?;
         // Store-free legacy projects retain their file-backed config lifecycle.
         // Fail before touching files if the configuration is not writable.
         self.preserve_project_task_identities(&project_id)?;
@@ -198,7 +209,10 @@ impl AppState {
         let retirements = self.retire_project_roots(&session_roots);
         self.revoke_project_agents(&run_ids);
         self.project_deletion_in_progress = true;
-        let project_lease = self.claim_project_filesystem(&project_id);
+        let manifest_publications = workspace_manifests
+            .iter()
+            .map(|(id, _)| self.workspaces.hold_manifest_publication(id))
+            .collect();
         self.publish_read_metadata();
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(DeleteProjectFiles {
@@ -208,6 +222,8 @@ impl AppState {
                 retirements,
                 checkouts,
                 _project_lease: project_lease,
+                workspace_manifests,
+                _manifest_publications: manifest_publications,
             }),
             params: params.clone(),
             invalidates: true,

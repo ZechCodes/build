@@ -6,6 +6,104 @@ use super::workflow::lifecycle_offlock::frame_on_a_thread;
 use super::*;
 use crate::app::AppMutex;
 
+mod run_roots;
+
+#[test]
+fn disjoint_workspace_deletes_publish_only_after_their_own_settle() {
+    let sent_a = "2026-12-14T12:00:00Z";
+    let sent_b = "2026-12-14T12:01:00Z";
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, first_project) = tracked(root.path());
+    let second_repo = crate::git_fixture::init_repo_named(root.path(), "second");
+    let second_project = app.add_project(second_repo, "main".into());
+    let first = workspace(&mut app, &first_project, "Delete first");
+    let second = workspace(&mut app, &second_project, "Delete second");
+    let second_root = app.workspaces.get(&second).unwrap().root.clone();
+    let run_a = save_workspace_message(&mut app, &first, sent_a);
+    let run_b = save_workspace_message(&mut app, &second, sent_b);
+    app.initialize_snapshot_projection();
+    assert!(app.read_view.load().get("workspace.get", &second).is_some());
+
+    let a = json!({ "workspace_id": first });
+    let b = json!({ "workspace_id": second });
+    let (admit_a, job_a) = app.dispatch_deferring("workspace.delete", &a);
+    let (admit_b, job_b) = app.dispatch_deferring("workspace.delete", &b);
+    assert!(admit_a.is_ok(), "{admit_a:?}");
+    assert!(admit_b.is_ok(), "{admit_b:?}");
+    let done_a = job_a.expect("first work runs off lock").run();
+    let done_b = job_b.expect("second work runs off lock").run();
+    assert!(
+        !second_root.exists(),
+        "both filesystem jobs ran before either settle"
+    );
+
+    let deleted_a = app.apply_deferred("workspace.delete", &a, done_a).unwrap();
+    let during = app.read_view.load();
+    let second_visible = during.get("workspace.get", &second).is_some();
+    let second_registered = app.workspaces.get(&second).is_some();
+    assert!(during.get("workspace.get", &first).is_none());
+    assert!(app.workspaces.get(&first).is_none());
+    assert!(
+        app.runs.contains_key(&run_b),
+        "second conversation settles with its own job"
+    );
+    assert!(!app.runs.contains_key(&run_a));
+    let deleted_b = app.apply_deferred("workspace.delete", &b, done_b).unwrap();
+    assert_eq!(deleted_a["deleted"], true, "{deleted_a:?}");
+    assert_eq!(deleted_b["deleted"], true, "{deleted_b:?}");
+    assert!(app.read_view.load().get("workspace.get", &second).is_none());
+    assert!(app.workspaces.get(&second).is_none());
+    assert!(!app.runs.contains_key(&run_b));
+
+    let retained: Vec<_> = app
+        .store
+        .as_ref()
+        .unwrap()
+        .session_message_times()
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, project, _, _, time)| project.map(|project| (project, time)))
+        .collect();
+    assert_eq!(
+        (second_visible, second_registered, retained),
+        (
+            true,
+            true,
+            vec![
+                (
+                    first_project,
+                    crate::session_summary::message_millis(sent_a).unwrap()
+                ),
+                (
+                    second_project,
+                    crate::session_summary::message_millis(sent_b).unwrap()
+                ),
+            ]
+        )
+    );
+}
+
+fn save_workspace_message(app: &mut AppState, workspace: &str, when: &str) -> String {
+    let result = app
+        .dispatch(
+            "workspace.ensure_conversation",
+            &json!({ "workspace_id": workspace }),
+        )
+        .unwrap();
+    let run = result["run_id"].as_str().unwrap().to_owned();
+    app.dispatch("agent.add", &json!({ "entity_id": run }))
+        .unwrap();
+    let mut active = app.take_run(&run).unwrap();
+    active
+        .agents
+        .primary_mut()
+        .unwrap()
+        .thread
+        .post_user("Keep this time", None, when);
+    app.finish_run_mutation(run.clone(), active).unwrap();
+    run
+}
+
 #[test]
 fn project_deletion_cleanup_allows_sibling_rename_and_workspace_delete() {
     let root = tempfile::tempdir().unwrap();

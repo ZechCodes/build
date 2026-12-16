@@ -130,6 +130,7 @@ impl AppState {
                 observer,
                 no_prior_workspace_effects,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&reserved.id),
                 #[cfg(test)]
                 prepared_gate: None,
             }),

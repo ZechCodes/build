@@ -13,6 +13,7 @@
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::workspaces::branch_delete::BranchDeletion;
 use crate::app::workspaces::deletion::{Reclaiming, Removal};
+use crate::app::workspaces::removal_aliases::RemovalAliases;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::reclaim::{Budget, LinkedTask, ReclaimPolicy};
@@ -43,6 +44,7 @@ enum ProbePhase {
 struct MeasureBeforeReclaim {
     claim: Arc<ReclaimClaim>,
     phase: ProbePhase,
+    aliases: RemovalAliases,
     measured: Mutex<Vec<&'static str>>,
 }
 
@@ -58,7 +60,10 @@ impl DeferredGitWork for MeasureBeforeReclaim {
             ProbePhase::Initial => claim.policy.budget(stop),
             ProbePhase::Final => claim.policy.final_check_budget(stop),
         };
-        let blockers = git_holds(&claim.workspace, &claim.boundary, &claim.policy, &budget);
+        let mut blockers = git_holds(&claim.workspace, &claim.boundary, &claim.policy, &budget);
+        if !self.aliases.physically_current() {
+            blockers.push(crate::reclaim::HOLD_UNMEASURED);
+        }
         *self
             .measured
             .lock()
@@ -70,11 +75,14 @@ impl DeferredGitWork for MeasureBeforeReclaim {
     fn invalidate(&self, _: &mut AppState) {}
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
-        let measured = self
+        let mut measured = self
             .measured
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
+        if !self.aliases.registry_current(app) {
+            measured.push(crate::reclaim::HOLD_UNMEASURED);
+        }
         let result = self.claim.checked_workspace(app, &measured);
         if result.is_err() || self.phase == ProbePhase::Final {
             self.claim.release(app);
@@ -95,6 +103,11 @@ impl ReclaimClaim {
             call: Box::new(MeasureBeforeReclaim {
                 claim: Arc::clone(self),
                 phase,
+                aliases: RemovalAliases::capture(
+                    app,
+                    &self.workspace.id,
+                    self.boundary.expected_root(),
+                ),
                 measured: Mutex::new(Vec::new()),
             }),
             params: self.params.clone(),

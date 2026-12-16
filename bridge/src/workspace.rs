@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 #[cfg(test)]
 pub(crate) mod read_work_counts;
 #[cfg(test)]
@@ -26,8 +26,10 @@ pub(crate) fn take_workspace_listing_visits() -> usize {
 }
 mod changes;
 mod file_reopen;
+mod manifest_publication;
 mod observations;
 pub(crate) use file_reopen::FileReopen;
+pub(crate) use manifest_publication::ManifestPublication;
 #[cfg(test)]
 mod changes_tests;
 mod naming;
@@ -168,12 +170,13 @@ pub struct WorkspaceRegistry {
     storage_anchor: crate::reclaim::containment::StorageAnchor,
     workspaces: WorkspaceRows,
     topology: HashMap<String, TopologyRegistration>,
+    manifest_publications: HashMap<String, Weak<()>>,
     latest_probe: u64,
     git_mutations: HashMap<PathBuf, u64>,
     /// Once per process across the workspace's agents; restart asks again if
     /// the creator's missing name has still not been supplied.
     name_requests: HashSet<String>,
-    observation_changes: crate::observation_changes::ChangeKeys,
+    observation_changes: Arc<crate::observation_changes::ChangeKeys>,
 }
 
 impl WorkspaceRegistry {
@@ -184,6 +187,7 @@ impl WorkspaceRegistry {
             root,
             workspaces: WorkspaceRows::new(),
             topology: HashMap::new(),
+            manifest_publications: HashMap::new(),
             latest_probe: 0,
             git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
@@ -208,6 +212,7 @@ impl WorkspaceRegistry {
             root,
             workspaces: WorkspaceRows::new(),
             topology: HashMap::new(),
+            manifest_publications: HashMap::new(),
             latest_probe: 0,
             git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
@@ -218,6 +223,7 @@ impl WorkspaceRegistry {
     pub fn reload(&mut self) -> Result<(), String> {
         // Stage the fallible disk walk before moving any installed rows. This
         // preserves rollback without cloning the complete in-memory registry.
+        self.clear_released_manifest_publications();
         let loaded = self.load_workspace_records()?;
         self.install_reloaded_workspaces(loaded);
         Ok(())
@@ -228,12 +234,7 @@ impl WorkspaceRegistry {
             return Ok(None);
         }
         let mut loaded = HashMap::new();
-        let registry_root = fs::canonicalize(&self.root).map_err(|error| {
-            format!(
-                "resolve workspace registry {}: {error}",
-                self.root.display()
-            )
-        })?;
+        let registry_root = self.resolve_registry_root()?;
         for project_entry in read_dirs(&self.root)? {
             if project_entry
                 .file_type()
@@ -251,31 +252,13 @@ impl WorkspaceRegistry {
                 {
                     continue;
                 }
-                let manifest = workspace_entry.path().join(MANIFEST_FILE);
-                if !manifest.is_file() {
-                    continue;
-                }
-                let bytes = fs::read(&manifest).map_err(|error| {
-                    format!("read workspace manifest {}: {error}", manifest.display())
-                })?;
-                let workspace: Workspace = serde_json::from_slice(&bytes).map_err(|error| {
-                    format!("parse workspace manifest {}: {error}", manifest.display())
-                })?;
-                validate_loaded_workspace(
-                    &workspace,
+                if let Some(workspace) = self.read_workspace_manifest(
                     &workspace_entry.path(),
                     &project_entry.path(),
                     &registry_root,
-                )?;
-                self.storage_anchor
-                    .capture_workspace(&workspace.root)
-                    .map_err(|error| {
-                        format!(
-                            "remember workspace root {}: {error}",
-                            workspace.root.display()
-                        )
-                    })?;
-                loaded.insert(workspace.id.clone(), workspace);
+                )? {
+                    loaded.insert(workspace.id.clone(), workspace);
+                }
             }
         }
         Ok(Some(loaded))
@@ -573,6 +556,10 @@ impl WorkspaceRegistry {
 
     pub(crate) fn snapshot_rows(&self) -> WorkspaceRows {
         self.workspaces.clone()
+    }
+
+    pub(crate) fn workspace_row_revisions(&self) -> Arc<crate::observation_changes::ChangeKeys> {
+        Arc::clone(&self.observation_changes)
     }
 
     /// A checkout can change HEAD without replacing its Ready workspace row.

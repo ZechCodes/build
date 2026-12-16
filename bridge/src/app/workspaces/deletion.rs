@@ -15,12 +15,13 @@
 //! unregistering worktrees and walking a tree away are both unbounded.
 
 use super::branch_delete::{self, BranchDeleteFailure, BranchDeletion};
+use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::tracker::{Actor, TaskEventKind};
-use crate::workspace::{TopologyRevision, Workspace, WorkspaceStatus};
+use crate::workspace::{ManifestPublication, TopologyRevision, Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -41,9 +42,11 @@ pub(super) struct DeleteWorkspaceFiles {
     run_ids: Vec<String>,
     /// Aliases whose root and every checkout belong to the removed tree.
     aliases: Vec<(String, TopologyRevision)>,
+    physical_aliases: RemovalAliases,
     /// The workspace as it stood when the removal was decided.
     workspace: Workspace,
     removal: Removal,
+    _manifest_publications: Vec<ManifestPublication>,
 }
 
 /// What a removal does beyond taking the files.
@@ -92,7 +95,17 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         )
     }
 
+    fn git_removal_sources(&self) -> Vec<&Path> {
+        self.workspace
+            .directories
+            .iter()
+            .filter(|directory| directory.is_git)
+            .map(|directory| directory.source_path.as_path())
+            .collect()
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
+        self.validate_physical_aliases()?;
         self.boundary.validate_removal().map_err(|error| {
             format!(
                 "Workspace cleanup refused at {}: {error}. Retry the deletion",
@@ -115,6 +128,9 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
                 return Err("Workspace cleanup stopped because a process did not exit; workspace files were preserved. Retry the deletion".into());
             }
+        }
+        if !self.retirements.is_empty() {
+            self.validate_physical_aliases()?;
         }
         self.boundary.validate_removal().map_err(|error| {
             format!(
@@ -192,8 +208,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        if let Err(error) = app.workspaces.reload() {
-            eprintln!("reload workspaces after delete: {error}");
+        if app.workspaces.get(&self.workspace_id).is_some() {
+            if let Err(error) = app
+                .workspaces
+                .reload_workspace(&self.workspace_id, &self.root)
+            {
+                eprintln!("reload workspace after delete: {error}");
+            }
         }
         app.refresh_workspace_snapshot_observation(&self.workspace_id);
         app.publish_read_metadata();
@@ -204,7 +225,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             app.reap_terminal_candidate(candidate);
         }
         let _cleanup =
-            app.complete_workspace_delete(&self.workspace_id, &self.run_ids, &self.aliases)?;
+            app.complete_workspace_delete(&self.workspace, &self.run_ids, &self.aliases)?;
         match &self.removal {
             Removal::Finish(finishing) if result["branch_deleted"] == true => {
                 for branch in finishing.branches.iter().map(BranchDeletion::branch) {
@@ -227,6 +248,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 }
 
 impl DeleteWorkspaceFiles {
+    fn validate_physical_aliases(&self) -> Result<(), String> {
+        if !self.physical_aliases.physically_current() {
+            return Err("busy: workspace checkout paths changed before removal".to_string());
+        }
+        Ok(())
+    }
+
     /// Open sources before removing any files. Managed mounts include the
     /// workspace name in their registered key, so read it with the manifest
     /// still present.
@@ -405,13 +433,17 @@ impl AppState {
             .expected_root()
             .to_path_buf();
         let run_ids = self.runs_under(&root);
-        let aliases = self
+        let aliases: Vec<_> = self
             .workspace_aliases_within(&workspace.id, &root)
             .filter_map(|alias| {
                 self.workspaces
                     .topology_revision(&alias.id)
                     .map(|revision| (alias.id.clone(), revision))
             })
+            .collect();
+        let manifest_publications = std::iter::once(workspace.id.as_str())
+            .chain(aliases.iter().map(|(id, _)| id.as_str()))
+            .map(|id| self.workspaces.hold_manifest_publication(id))
             .collect();
         let terminal_cleanup = self
             .session_registry
@@ -431,8 +463,10 @@ impl AppState {
                 checkouts: checkouts_of(workspace),
                 run_ids,
                 aliases,
+                physical_aliases: RemovalAliases::capture(self, &workspace.id, &root),
                 workspace: workspace.clone(),
                 removal,
+                _manifest_publications: manifest_publications,
             }),
             params: params.clone(),
             invalidates: true,
@@ -609,30 +643,23 @@ impl AppState {
     /// that listed them, so `workspace.list` stops naming it.
     fn complete_workspace_delete(
         &mut self,
-        workspace_id: &str,
+        workspace: &Workspace,
         run_ids: &[String],
         aliases: &[(String, TopologyRevision)],
     ) -> Result<crate::compaction::CompactionCleanup, String> {
-        let project_id = self
-            .workspaces
-            .get(workspace_id)
-            .map(|workspace| workspace.project_id.clone());
         for run_id in run_ids {
             if let Some(store) = &self.store {
-                let result = if let Some(project_id) = project_id.as_deref() {
-                    store.delete_run_retaining_inbox_messages(run_id, project_id)
-                } else {
-                    store.delete_run(run_id)
-                };
-                result.map_err(|error| {
-                    format!("delete workspace conversation: {error}; retry the deletion")
-                })?;
+                store
+                    .delete_run_retaining_inbox_messages(run_id, &workspace.project_id)
+                    .map_err(|error| {
+                        format!("delete workspace conversation: {error}; retry the deletion")
+                    })?;
             }
             self.runs.remove(run_id);
             self.forget_session_owner(run_id);
             self.forget_run(run_id);
         }
-        let mut removed_workspaces = vec![workspace_id.to_owned()];
+        let mut removed_workspaces = vec![workspace.id.clone()];
         removed_workspaces.extend(
             aliases
                 .iter()

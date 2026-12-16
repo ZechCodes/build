@@ -216,6 +216,11 @@ pub(in crate::app) trait DeferredGitWork: Send {
         None
     }
 
+    /// Git registrations this job will remove or whose refs it will prune.
+    fn git_removal_sources(&self) -> Vec<&std::path::Path> {
+        Vec::new()
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String>;
     fn invalidate(&self, app: &mut AppState);
 
@@ -268,41 +273,54 @@ pub(in crate::app) struct ScopedGitCall<S: GitCallScope> {
     pub(in crate::app) topology: Vec<TopologyRevision>,
 }
 
-/// Hold Device and inspect the repository lock at the moment the Git worker
-/// encounters app admission. Release Device before joining even on failure.
+/// First force the worker to wait for Git. Then hold Device during its
+/// revalidation and inspect the checkout before letting the guard enter.
 #[cfg(test)]
 pub(in crate::app) fn assert_git_free_at_app_wait<T: Send>(
     state: &AppMutex,
     path: &std::path::Path,
+    inspect: impl FnOnce(),
     run: impl FnOnce() -> T + Send,
 ) -> T {
     use crate::app::scopes::ScopeSet;
-    use crate::source_sync::SyncLock;
+    use crate::source_sync::install_test_sync_lock_wait_witness;
     use std::sync::mpsc;
     use std::time::Duration;
 
-    let held = state
-        .scopes()
-        .reserve(
-            "test.git_app_wait",
-            ScopeSet::legacy_exclusive(),
-            Some(Instant::now() + Duration::from_secs(10)),
-        )
-        .expect("Device must be available before the Git job starts");
-    let (signal, contended) = mpsc::channel();
-    let (wait, git_was_free, result) = std::thread::scope(|scope| {
+    let (initial_git, _) = SyncLock::acquire(path, Duration::ZERO).unwrap();
+    let (waiting_for_git, git_wait) = mpsc::channel();
+    let (waiting_for_app, app_wait) = mpsc::channel();
+    std::thread::scope(|scope| {
         let worker = scope.spawn(move || {
-            crate::timing::install_test_lock_witness(signal);
+            install_test_sync_lock_wait_witness(move || {
+                crate::timing::install_test_lock_witness(waiting_for_app);
+                let _ = waiting_for_git.send(());
+            });
             run()
         });
-        let wait = contended.recv_timeout(Duration::from_secs(10));
-        let git_was_free = SyncLock::acquire(path, Duration::ZERO).is_some();
+        git_wait
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the worker must first wait for Git");
+        let held = state
+            .scopes()
+            .reserve(
+                "test.git_app_wait",
+                ScopeSet::legacy_exclusive(),
+                Some(Instant::now() + Duration::from_secs(10)),
+            )
+            .expect("Device must be available while the worker waits for Git");
+        drop(initial_git);
+        app_wait
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the worker must return to app admission");
+        assert!(
+            SyncLock::acquire(path, Duration::ZERO).is_some(),
+            "Git must be released at app revalidation"
+        );
+        inspect();
         drop(held);
-        (wait, git_was_free, worker.join())
-    });
-    wait.expect("the Git job must reach app admission");
-    assert!(git_was_free, "Git must be released at app admission");
-    result.unwrap()
+        worker.join().unwrap()
+    })
 }
 
 #[cfg(test)]
@@ -332,7 +350,16 @@ fn git_lock_released_before_app_admission_for_stage() {
         git
     };
 
-    assert_git_free_at_app_wait(&state, &repo, move || git.run()).unwrap();
+    assert_git_free_at_app_wait(
+        &state,
+        &repo,
+        || {
+            let index = git2::Repository::open(&repo).unwrap().index().unwrap();
+            assert!(index.get_path(Path::new("added.txt"), 0).is_none());
+        },
+        move || git.run(),
+    )
+    .unwrap();
 }
 
 #[cfg(test)]

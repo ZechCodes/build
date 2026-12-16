@@ -124,6 +124,20 @@ fn paths_overlap(paths: &[PathBuf], other: &[PathBuf]) -> bool {
     })
 }
 
+fn revalidate_prune_snapshot(
+    snapshot: Option<Vec<IndexSnapshot>>,
+    record: &mut LifecycleRecord,
+    current: impl FnOnce() -> bool,
+) -> Option<Vec<IndexSnapshot>> {
+    snapshot.filter(|_| {
+        let verified = current();
+        if !verified {
+            record.unmeasured();
+        }
+        verified
+    })
+}
+
 /// Where a prune stands, for a test racing it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum PrunePhase {
@@ -356,17 +370,22 @@ impl AppState {
         policy: &ReclaimPolicy,
         racer: &dyn Fn(PrunePhase),
     ) -> LifecycleRecord {
-        if subject.canonical_root().is_none() {
+        let Some(root) = subject.canonical_root() else {
             let mut record = record;
             record.unmeasured();
             return record;
         };
-        let (stop, tasks) = {
+        let (stop, tasks, aliases) = {
             let mut app = LoggedAppLock::lock(state, "workspace.reclaim.reserve");
             match app.prune_holds(&subject.workspace_id, false) {
                 Some((holds, tasks)) if holds.is_empty() => {
                     app.reserve_workspace(&subject.workspace_id);
-                    (Arc::clone(&app.reclaim_stop), tasks)
+                    let aliases = super::removal_aliases::RemovalAliases::capture(
+                        &app,
+                        &subject.workspace_id,
+                        &root,
+                    );
+                    (Arc::clone(&app.reclaim_stop), tasks, aliases)
                 }
                 _ => return record,
             }
@@ -408,8 +427,12 @@ impl AppState {
         if snapshots.is_some() {
             racer(PrunePhase::Validated);
         }
+        let snapshots =
+            revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.physically_current());
         let moved = {
             let mut app = LoggedAppLock::lock(state, "workspace.reclaim.move");
+            let snapshots =
+                revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.registry_current(&app));
             let moved = if app.spoken_to_since(&subject, &mut fresh) {
                 Vec::new()
             } else if let Some(snapshots) = &snapshots {
@@ -576,14 +599,17 @@ impl AppState {
 
     /// Keep the refs checked by an in-flight reclaim or prune stable while a
     /// source service pass is deciding whether to fetch.
-    pub(in crate::app) fn reclaim_blocks_source_sync(&self, path: &Path) -> bool {
+    pub(in crate::app) fn reclaim_blocks_source_sync(
+        &self,
+        sync: &super::filesystem_claims::GitSourceFootprint,
+    ) -> bool {
         if self.reclaim_reserved.is_empty() {
             return false;
         }
-        let paths = self.filesystem_paths([path]);
+        let paths = self.filesystem_paths([sync.path()]);
         self.reclaim_reserved.values().any(|reservation| {
             reservation.live()
-                && (paths_overlap(&paths, &reservation.sources)
+                && (sync.overlaps_registrations(reservation.sources.iter().map(PathBuf::as_path))
                     || paths_overlap(&paths, &reservation.paths))
         })
     }
@@ -593,7 +619,7 @@ impl AppState {
             return true;
         }
         self.workspaces.get(workspace_id).is_some_and(|workspace| {
-            git_source_paths(workspace).any(|source| self.path_filesystem_busy(source))
+            git_source_paths(workspace).any(|source| self.git_registration_filesystem_busy(source))
                 || self.project_deletion_overlaps_workspace(workspace)
         })
     }

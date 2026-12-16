@@ -5,6 +5,8 @@ use super::tracker::tracked;
 use super::workflow::lifecycle_offlock::frame_on_a_thread;
 use super::*;
 use crate::app::runtime::deferred::ReadSubject;
+use crate::source_sync::{install_test_sync_lock_wait_witness, SyncLock};
+use std::time::Duration;
 
 #[test]
 fn deferred_diff_read_blocks_its_workspace_but_allows_sibling_delete() {
@@ -40,7 +42,10 @@ fn sibling_record_admission_stays_uncontended_during_removal_and_sync() {
     let removing = workspace(&mut app, &project, "Remove this workspace");
     let syncing = workspace(&mut app, &project, "Keep the syncing workspace");
     let active = workspace(&mut app, &project, "Keep the active workspace");
-    let source = app.projects.get(&project).unwrap().sources[0].id.clone();
+    let registered = &app.projects.get(&project).unwrap().sources[0];
+    let source = registered.id.clone();
+    let source_path = registered.path.clone();
+    let original_status = registered.sync_status.clone();
     let state = app.shared();
     let params = json!({"workspace_id": removing});
     let (answer, deletion) = state
@@ -55,10 +60,20 @@ fn sibling_record_admission_stays_uncontended_during_removal_and_sync() {
         "project.sync_source",
         json!({"project_id": project, "source_id": source}),
     )
-    .recv_timeout(std::time::Duration::from_secs(20))
+    .recv_timeout(Duration::from_secs(20))
     .unwrap();
     assert_eq!(sync["ok"], true, "{sync}");
     AppState::sync_sources(&state, crate::app::SyncPass::Requested, 789_000);
+    {
+        let app = state.lock().unwrap();
+        assert!(app
+            .source_sync_requested
+            .contains_key(&(project.clone(), source)));
+        assert_eq!(
+            app.projects.get(&project).unwrap().sources[0].sync_status,
+            original_status
+        );
+    }
     assert_uncontended_record_access(state.clone(), &project, &active);
 
     let done = deletion.unwrap().run();
@@ -67,7 +82,35 @@ fn sibling_record_admission_stays_uncontended_during_removal_and_sync() {
         .unwrap()
         .apply_deferred("workspace.delete", &params, done)
         .unwrap();
-    AppState::sync_sources(&state, crate::app::SyncPass::Requested, 789_000);
+    let (held, _) = SyncLock::acquire(&source_path, Duration::ZERO).unwrap();
+    let (waiting, git_wait) = std::sync::mpsc::channel();
+    std::thread::scope(|workers| {
+        let syncing_state = state.clone();
+        let worker = workers.spawn(move || {
+            install_test_sync_lock_wait_witness(move || {
+                let _ = waiting.send(());
+            });
+            AppState::sync_sources(&syncing_state, crate::app::SyncPass::Requested, 790_000);
+        });
+        git_wait
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the service must reach the Git wait");
+        {
+            let app = state.lock().unwrap();
+            assert!(
+                app.path_filesystem_busy(&source_path),
+                "the sync owns its source lease"
+            );
+            assert!(app.source_sync_requested.is_empty());
+            assert_eq!(
+                app.projects.get(&project).unwrap().sources[0].sync_status,
+                original_status
+            );
+        }
+        assert_uncontended_record_access(state.clone(), &project, &active);
+        drop(held);
+        worker.join().unwrap();
+    });
     let app = state.lock().unwrap();
     assert!(app.workspaces.get(&removing).is_none());
     assert!(app.workspaces.get(&syncing).is_some());
@@ -76,7 +119,7 @@ fn sibling_record_admission_stays_uncontended_during_removal_and_sync() {
         .sync_status
         .as_ref()
         .unwrap();
-    assert_eq!(status.last_attempt_ms, 789_000);
+    assert_eq!(status.last_attempt_ms, 790_000);
 }
 
 fn assert_uncontended_record_access(

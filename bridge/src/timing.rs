@@ -30,6 +30,9 @@ use crate::logline::Throttle;
 #[cfg(test)]
 pub(crate) mod phase_samples;
 
+mod elapsed;
+pub(crate) use elapsed::{ClockSample, Elapsed};
+
 mod app_lock;
 mod scoped_mutex;
 use crate::app::scopes::Reservation;
@@ -603,12 +606,12 @@ impl FrameTimer {
         }
         let asked_at = app_lock_now();
         let guard = state.lock_reserved(grant).unwrap();
-        let acquired_at = app_lock_now();
-        let waited = acquired_at.duration_since(asked_at);
+        let acquired_at = ClockSample::now();
+        let waited = acquired_at.wall.duration_since(asked_at);
         self.lock_wait_micros
             .fetch_add(micros(waited), Ordering::Relaxed);
         self.method.lock_acquisition_wait.record(waited);
-        self.clock.hold_began(&self.method, acquired_at);
+        self.clock.hold_began(&self.method, acquired_at.wall);
         #[cfg(test)]
         self.mark_request("app_wait_end");
         #[cfg(test)]
@@ -680,7 +683,7 @@ pub struct LockedFor<'a, T> {
     state: &'a ScopedMutex<T>,
     guard: Option<ReservedGuard<'a, T>>,
     timer: &'a FrameTimer,
-    acquired_at: Instant,
+    acquired_at: ClockSample,
     #[cfg(test)]
     phase_sample: Option<phase_samples::LockSample>,
 }
@@ -728,11 +731,11 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take().expect("held until drop");
         self.timer.clock.hold_ended();
-        let held = app_lock_now().duration_since(self.acquired_at);
-        if held > LONG_APP_HOLD {
+        let held = ClockSample::now().since(self.acquired_at);
+        if held.wall > LONG_APP_HOLD {
             log.record(stamp_release(), held);
         }
-        self.record_hold(held);
+        self.record_hold(held.wall);
         // Sample after closing the old hold, including any release timestamp.
         let wait_start = app_lock_now();
         let (wake, result) = condvar
@@ -752,10 +755,10 @@ impl<'a, T> LockedFor<'a, T> {
         self.timer
             .record_scope_wait(grant.take_frame_wait().expect("fresh wake admission"));
         let guard = self.state.lock_reserved(grant).unwrap();
-        self.acquired_at = app_lock_now();
+        self.acquired_at = ClockSample::now();
         self.timer
             .clock
-            .hold_began(&self.timer.method, self.acquired_at);
+            .hold_began(&self.timer.method, self.acquired_at.wall);
         self.guard = Some(guard);
         #[cfg(test)]
         {
@@ -792,14 +795,15 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take()?;
         self.timer.clock.hold_ended();
-        let held = app_lock_now().duration_since(self.acquired_at);
+        let held = ClockSample::now().since(self.acquired_at);
         let result = unlock(guard);
         #[cfg(test)]
         self.timer.mark_request("app_hold_end");
-        self.record_hold(held);
+        self.record_hold(held.wall);
         report_app_lock_hold(
             &self.timer.method.method,
             held,
+            None,
             self.timer.clock.sink.as_ref(),
         );
         Some(result)
@@ -826,7 +830,7 @@ impl<T> Drop for LockedFor<'_, T> {
 /// the buffer on its slow-path stack and drops it after unlocking AppState.
 pub(crate) struct SpawnWaitLog<'a> {
     timer: &'a FrameTimer,
-    releases: &'a mut [MaybeUninit<(OffsetDateTime, Duration)>],
+    releases: &'a mut [MaybeUninit<(OffsetDateTime, Elapsed)>],
     count: usize,
 }
 
@@ -838,7 +842,7 @@ impl<'a> SpawnWaitLog<'a> {
 
     pub(crate) fn new<const N: usize>(
         timer: &'a FrameTimer,
-        scratch: &'a mut MaybeUninit<[(OffsetDateTime, Duration); N]>,
+        scratch: &'a mut MaybeUninit<[(OffsetDateTime, Elapsed); N]>,
     ) -> Self {
         // SAFETY: The array and the N MaybeUninit slots have the same layout.
         // The exclusive borrow keeps the scratch storage alive and unaliased.
@@ -850,7 +854,7 @@ impl<'a> SpawnWaitLog<'a> {
         }
     }
 
-    fn record(&mut self, released_at: OffsetDateTime, held: Duration) {
+    fn record(&mut self, released_at: OffsetDateTime, held: Elapsed) {
         if let Some(slot) = self.releases.get_mut(self.count) {
             slot.write((released_at, held));
             self.count += 1;
@@ -864,12 +868,12 @@ impl Drop for SpawnWaitLog<'_> {
         for slot in &self.releases[..self.count] {
             // SAFETY: record advances count only after writing the slot.
             let (released_at, held) = unsafe { *slot.assume_init_ref() };
-            report_app_lock_hold(&self.timer.method.method, held, |line| {
-                sink(&format!(
-                    "{line} released_at={}",
-                    crate::logline::stamp_at(released_at)
-                ));
-            });
+            report_app_lock_hold(
+                &self.timer.method.method,
+                held,
+                Some(released_at),
+                sink.as_ref(),
+            );
         }
     }
 }
@@ -1273,7 +1277,7 @@ mod tests {
         let held = timer.lock(&state);
         let observed = observed.lock().unwrap().expect("the acquired observer ran");
         assert!(
-            held.acquired_at <= observed,
+            held.acquired_at.wall <= observed,
             "the hold starts at native acquisition, before any acquired observer"
         );
     }
@@ -1294,7 +1298,7 @@ mod tests {
         let state = Arc::new(ScopedMutex::new(()));
         let timer = observed_lock_timer(&clock);
         let held = timer.lock(&state);
-        let acquired_at = held.acquired_at;
+        let acquired_at = held.acquired_at.wall;
         drop(held);
         let observer_at = released_at
             .lock()

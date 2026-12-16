@@ -1,3 +1,4 @@
+use super::{ClockSample, Elapsed};
 use super::scoped_mutex::{ReservedGuard, ScopedMutex};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,7 @@ pub(super) const LONG_APP_HOLD: Duration = Duration::from_millis(100);
 pub struct LoggedAppLock<'a, T, S: Fn(&str)> {
     guard: Option<ReservedGuard<'a, T>>,
     callsite: &'static str,
-    acquired_at: Instant,
+    acquired_at: ClockSample,
     sink: S,
 }
 
@@ -46,7 +47,7 @@ impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
         Self {
             guard: Some(guard),
             callsite,
-            acquired_at: app_lock_now(),
+            acquired_at: ClockSample::now(),
             sink,
         }
     }
@@ -66,20 +67,42 @@ impl<T, S: Fn(&str)> std::ops::DerefMut for LoggedAppLock<'_, T, S> {
     }
 }
 
-impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
-    fn drop(&mut self) {
-        let held = app_lock_now().duration_since(self.acquired_at);
+impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
+    /// End this acquisition and retain its timing even below the log threshold.
+    pub(crate) fn release(mut self) -> Elapsed {
+        self.unlock()
+    }
+
+    fn unlock(&mut self) -> Elapsed {
+        let held = ClockSample::now().since(self.acquired_at);
         drop(self.guard.take());
-        report_app_lock_hold(self.callsite, held, &self.sink);
+        report_app_lock_hold(self.callsite, held, None, &self.sink);
+        held
     }
 }
 
-pub(super) fn report_app_lock_hold(callsite: &str, held: Duration, sink: impl FnOnce(&str)) {
-    if held > LONG_APP_HOLD {
-        sink(&format!(
-            "app_lock_hold={callsite}/{:.1}",
-            held.as_secs_f64() * 1000.0
-        ));
+impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            self.unlock();
+        }
+    }
+}
+
+pub(super) fn report_app_lock_hold(
+    callsite: &str,
+    held: Elapsed,
+    released_at: Option<time::OffsetDateTime>,
+    sink: impl FnOnce(&str),
+) {
+    if held.wall > LONG_APP_HOLD {
+        use std::fmt::Write;
+        let mut line = format!("app_lock_hold={callsite}/{:.1}", held.wall_ms());
+        if let Some(at) = released_at {
+            write!(line, " released_at={}", crate::logline::stamp_at(at)).unwrap();
+        }
+        write!(line, " cpu_ms={}", held.cpu_ms()).unwrap();
+        sink(&line);
     }
 }
 

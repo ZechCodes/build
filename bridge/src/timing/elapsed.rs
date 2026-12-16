@@ -1,0 +1,75 @@
+//! Paired samples for synchronous work on a single thread. No process CPU,
+//! lock wait or time on another worker belongs to a hold.
+use super::app_lock::app_lock_now;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy)]
+pub(crate) struct ClockSample {
+    pub(super) wall: Instant,
+    cpu: Option<Duration>,
+}
+
+impl ClockSample {
+    pub(crate) fn now() -> Self {
+        Self {
+            wall: app_lock_now(),
+            cpu: thread_cpu(),
+        }
+    }
+
+    pub(crate) fn since(self, start: Self) -> Elapsed {
+        Elapsed {
+            wall: self.wall.duration_since(start.wall),
+            cpu: self
+                .cpu
+                .zip(start.cpu)
+                .and_then(|(end, start)| end.checked_sub(start)),
+        }
+    }
+}
+
+fn thread_cpu() -> Option<Duration> {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: ts is a writable timespec. The clock measures this calling thread.
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    (result == 0).then(|| Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Elapsed {
+    pub(crate) wall: Duration,
+    cpu: Option<Duration>,
+}
+
+impl Default for Elapsed {
+    fn default() -> Self {
+        Self {
+            wall: Duration::ZERO,
+            cpu: Some(Duration::ZERO),
+        }
+    }
+}
+
+impl std::ops::AddAssign for Elapsed {
+    fn add_assign(&mut self, other: Self) {
+        self.wall += other.wall;
+        self.cpu = self.cpu.zip(other.cpu).map(|(a, b)| a + b);
+    }
+}
+
+impl Elapsed {
+    pub(crate) fn wall_ms(self) -> f64 {
+        self.wall.as_secs_f64() * 1000.
+    }
+
+    // A failed CPU sample must never be mistaken for time spent blocked.
+    pub(crate) fn cpu_ms(self) -> String {
+        self.cpu.map_or_else(
+            || "unavailable".into(),
+            |d| format!("{:.3}", d.as_secs_f64() * 1000.),
+        )
+    }
+}

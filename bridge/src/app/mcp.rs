@@ -1314,6 +1314,14 @@ mod scope_tests {
             1
         );
         drop(writer);
+        assert_mixed_tools_keep_device(&state, &timer, &caller);
+    }
+
+    fn assert_mixed_tools_keep_device(
+        state: &AppMutex,
+        timer: &FrameTimer,
+        caller: &McpConversationGeneration,
+    ) {
         for (verb, params) in [
             ("done", json!({"status": "completed", "summary":"done"})),
             (
@@ -1332,7 +1340,7 @@ mod scope_tests {
         ] {
             let grant = Reservation::from(
                 state
-                    .dispatch_lock(&timer, verb, &params, Some(&caller))
+                    .dispatch_lock(timer, verb, &params, Some(caller))
                     .unwrap(),
             );
             assert!(

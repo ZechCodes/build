@@ -194,72 +194,75 @@ fn capture_spawns(app: &mut AppState, repo: PathBuf) -> Arc<Mutex<Vec<SpawnOptio
 
 #[test]
 fn done_consumes_authority_or_reset_clears_it_without_late_revival() {
-    for done_first in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let (_home, mut app, project) = tracked(dir.path());
-        let task = filed(&mut app, &project, "completion facing reset");
-        let assigned = app.handle(req(
-            "tasks.assign",
-            json!({
-                "task_id": task["id"], "assignee": {"kind": "project_agent"},
-            }),
-        ));
-        assert_eq!(assigned["ok"], true, "{assigned}");
-        let dispatch = &assigned["result"]["dispatch"];
-        let owner = dispatch["entity_id"].as_str().unwrap();
-        let agent = dispatch["agent_id"].as_str().unwrap();
-        let operation = dispatch["operation_id"].as_str().unwrap();
-        consume_assignment_turns(&mut app);
-        assert_eq!(app.task_failure_operation(agent), Some(operation));
-        let generation = app.mcp_conversation_generation(owner, agent).unwrap();
-        let params = reset_params(&app, owner, agent);
-        app.initialize_snapshot_projection();
-        app.initialize_read_context();
-        let chain = app.resolve_scope_owner(None, Some(agent)).unwrap();
-        let state = AppMutex::new(app);
-        // #9's stand-in takes only the Agent key for the authority maps.
-        let writer = || {
-            state
-                .try_scoped(
-                    "tracker.done",
-                    ScopeSet::builder()
-                        .exclusive(&chain, ScopeLevel::Agent)
-                        .build(),
-                )
-                .unwrap()
-        };
-        let done = || -> Result<Option<String>, String> {
-            let mut app = writer();
-            generation.guard(&app)?;
-            Ok(app
-                .take_task_completion_authority(owner, agent)
-                .map(|task| task.id))
-        };
-        if done_first {
-            assert_eq!(done().unwrap().unwrap(), task["id"]);
-            let mut app = writer();
-            app.consume_task_completion_operation(owner, agent, operation);
-            assert!(!app.task_completion_authority.contains_key(agent));
-            assert!(app.spent_task_completion_operations[agent].contains(operation));
-        }
-        let work = begin_reset(&state, &params).unwrap();
-        assert_eq!(
-            done().unwrap_err(),
-            "conversation.reset: conversation is being cleared; try again shortly"
-        );
-        assert_eq!(
-            writer().task_completion_authority.contains_key(agent),
-            !done_first
-        );
-        finish_reset(&state, &params, work);
-        assert!(done().unwrap_err().starts_with("stale thread_id"));
+    check_completion_reset_order(true);
+    check_completion_reset_order(false);
+}
+
+fn check_completion_reset_order(done_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_home, mut app, project) = tracked(dir.path());
+    let task = filed(&mut app, &project, "completion facing reset");
+    let assigned = app.handle(req(
+        "tasks.assign",
+        json!({
+            "task_id": task["id"], "assignee": {"kind": "project_agent"},
+        }),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+    let dispatch = &assigned["result"]["dispatch"];
+    let owner = dispatch["entity_id"].as_str().unwrap();
+    let agent = dispatch["agent_id"].as_str().unwrap();
+    let operation = dispatch["operation_id"].as_str().unwrap();
+    consume_assignment_turns(&mut app);
+    assert_eq!(app.task_failure_operation(agent), Some(operation));
+    let generation = app.mcp_conversation_generation(owner, agent).unwrap();
+    let params = reset_params(&app, owner, agent);
+    app.initialize_snapshot_projection();
+    app.initialize_read_context();
+    let chain = app.resolve_scope_owner(None, Some(agent)).unwrap();
+    let state = AppMutex::new(app);
+    // #9's stand-in takes only the Agent key for the authority maps.
+    let writer = || {
+        state
+            .try_scoped(
+                "tracker.done",
+                ScopeSet::builder()
+                    .exclusive(&chain, ScopeLevel::Agent)
+                    .build(),
+            )
+            .unwrap()
+    };
+    let done = || -> Result<Option<String>, String> {
         let mut app = writer();
-        assert!(!app.task_completion_authority.contains_key(agent));
-        assert!(!app.spent_task_completion_operations.contains_key(agent));
+        generation.guard(&app)?;
+        Ok(app
+            .take_task_completion_authority(owner, agent)
+            .map(|task| task.id))
+    };
+    if done_first {
+        assert_eq!(done().unwrap().unwrap(), task["id"]);
+        let mut app = writer();
         app.consume_task_completion_operation(owner, agent, operation);
-        app.begin_task_completion_turn(agent);
         assert!(!app.task_completion_authority.contains_key(agent));
-        assert!(!app.pending_task_completion_authority.contains_key(agent));
-        assert!(!app.dispatched_task.contains_key(agent));
+        assert!(app.spent_task_completion_operations[agent].contains(operation));
     }
+    let work = begin_reset(&state, &params).unwrap();
+    assert_eq!(
+        done().unwrap_err(),
+        "conversation.reset: conversation is being cleared; try again shortly"
+    );
+    assert_eq!(
+        writer().task_completion_authority.contains_key(agent),
+        !done_first
+    );
+    finish_reset(&state, &params, work);
+    assert!(done().unwrap_err().starts_with("stale thread_id"));
+    let mut app = writer();
+    assert!(!app.task_completion_authority.contains_key(agent));
+    assert!(!app.spent_task_completion_operations.contains_key(agent));
+    app.consume_task_completion_operation(owner, agent, operation);
+    app.begin_task_completion_turn(agent);
+    assert!(!app.task_completion_authority.contains_key(agent));
+    assert!(!app.pending_task_completion_authority.contains_key(agent));
+    assert!(!app.dispatched_task.contains_key(agent));
 }

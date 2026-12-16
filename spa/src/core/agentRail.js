@@ -1386,9 +1386,9 @@ function mountRailOnContext(host, context, swap) {
   const conversationReadAdmissions = new Map();
   // Until the rail has read its row it does not know who holds the
   // conversation: the roster names the controller, and the controller the
-  // record. What the cache already holds is painted at once, but asking the
-  // bridge waits for the roster, or the same conversation is asked for twice,
-  // once by each name.
+  // record. Asking the bridge waits for the roster, or the same conversation
+  // is asked for twice, once by each name; so does drawing it
+  // (`readerPlaceUnknown`).
   let rosterRead = false;
   let readWithheld = false;
   const readWaitsForRoster = () => {
@@ -1993,11 +1993,12 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /// The record holds no row for this rail: nobody else will name the
-  /// conversation, so what the rail was waiting to ask is asked now.
+  /// conversation or say where its reader left off, so what the rail was
+  /// waiting to ask and to draw is asked and drawn now.
   const answerWithoutRow = () => {
-    const waited = readWithheld;
+    if (rosterRead) return;
     rosterWasRead();
-    if (waited) paintChat();
+    paintChat();
   };
 
   /// The rail's own work item, read again. Called on mount, whenever the record
@@ -3464,8 +3465,16 @@ function mountRailOnContext(host, context, swap) {
       syncSurfaces();
       return;
     }
-    const prepended = olderItemsPrepended || olderItemsAwaitingPaint;
-    paintTimeline(body, threadFor(), prepended);
+    paintConversation(body, olderItemsPrepended || olderItemsAwaitingPaint);
+  };
+
+  /// The open conversation: its timeline, and everything around it that is
+  /// about the agent rather than about what it said.
+  const paintConversation = (body, prepended) => {
+    // Asked for either way: this is what starts the watch on the record.
+    const thread = threadFor();
+    if (readerPlaceUnknown()) return;
+    paintTimeline(body, thread, prepended);
     olderItemsAwaitingPaint = false;
     // Assignment rather than a listener: the scroller outlives every repaint,
     // and adding one per paint would ask for the same page once per tick.
@@ -3483,6 +3492,13 @@ function mountRailOnContext(host, context, swap) {
     reportAfterLanding(body);
     loadOpeningHistory();
   };
+
+  /// Where the reader left off is the row's to say. A timeline drawn before
+  /// the row is read lands at the end, and has settled there by the time the
+  /// row rules the New line. So nothing is drawn for a conversation whose agent
+  /// the rail has not read yet: its first frame is the one that lands (#1667, a
+  /// hosted panel is there from the frame it is mounted in).
+  const readerPlaceUnknown = () => !rosterRead && !agentInFocus();
 
   const reportAfterLanding = (body) => {
     if (!chatLanding.waiting()) reportRead(body);
@@ -4084,9 +4100,11 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /** A press on a Build agent in the Agents panel opens its chat: here, when
-   *  it is on this rail's own work item, else on the page it lives on — its
-   *  workspace's, or the project's. A row with none of the three is not
-   *  pressable (#223: a branch's agent is pressable on that branch's rail). */
+   *  it is on this rail's own work item, else the conversation it lives in —
+   *  its workspace's, or the project's. The host takes that conversation and
+   *  the page stays where it is (#1667); a rail with no host goes to its page.
+   *  A row with none of the three is not pressable (#223: a branch's agent is
+   *  pressable on that branch's rail). */
   const openBuildAgent = (where) => {
     if (where.entityId && where.entityId === entity.entityId) {
       openAgent(where.agentId);
@@ -4094,7 +4112,7 @@ function mountRailOnContext(host, context, swap) {
       return;
     }
     const route = buildAgentChatRoute(where, { deviceId: context.deviceId, projectId: lineageProjectId });
-    if (route) go(route);
+    if (route) openElsewhere(route);
   };
 
   const syncSurfaces = () => {

@@ -476,7 +476,7 @@ impl AppState {
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
-            gate: None,
+            gate: self.off_lock_gate.clone(),
         })));
         Ok(())
     }

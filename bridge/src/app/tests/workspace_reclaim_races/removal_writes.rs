@@ -92,3 +92,218 @@ fn write_readme(state: &Arc<AppMutex>, workspace_id: &str) -> Value {
     write["content_b64"] = json!("bmV3IGNvbnRlbnQK");
     routed(state, "fs.write", write)
 }
+
+#[test]
+fn reclaim_holds_late_agent_turns_and_wakes_them_after_failed_removal() {
+    let (tmp, state, project, workspace, task) = linked_workspace();
+    finish(&state, &task);
+    let agent = agent_in(&state, &workspace);
+    let sibling = routed(
+        &state,
+        "workspace.create",
+        json!({"project_id": project, "name": "sibling", "isolation": "worktree"}),
+    );
+    assert_eq!(sibling["ok"], true, "{sibling:?}");
+    let sibling = sibling["result"]["workspace_id"].as_str().unwrap();
+    let sibling_agent = agent_in(&state, sibling);
+    let (root, checkout) = root_and_checkout(&state, &workspace);
+    let (sibling_root, _) = root_and_checkout(&state, sibling);
+    let (signal, opened) = std::sync::mpsc::channel();
+    let (gate, paused) = crate::app::OffLockGate::new();
+    {
+        let mut app = state.lock().unwrap();
+        app.off_lock_gate = Some(gate);
+        app.session_locator_factory = Arc::new(move |cwd, _| {
+            signal.send(cwd.to_path_buf()).ok();
+            None
+        });
+    }
+    let removing = frame_on_a_thread(
+        &state,
+        "removing",
+        "workspace.reclaim",
+        json!({"workspace_id": workspace}),
+    );
+    paused.wait_for_arrival();
+    let start = start_agent(&state, &agent);
+    let post = routed(
+        &state,
+        "thread.post",
+        json!({"entity_id": agent.0, "agent_id": agent.1, "body": "Hold this turn", "operation_id": "late-removal-post"}),
+    );
+    assert_eq!(start["ok"], true, "{start:?}");
+    assert_eq!(post["ok"], true, "{post:?}");
+    assert!(
+        opened.try_recv().is_err(),
+        "the removing checkout opened an agent"
+    );
+    let sibling_start = start_agent(&state, &sibling_agent);
+    assert_eq!(sibling_start["ok"], true, "{sibling_start:?}");
+    assert!(opened
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .starts_with(&sibling_root));
+
+    // Discovery of an overlapping alias aborts the worker before it touches
+    // the checkout. The failed RPC itself must wake the held work.
+    let alias_path = tmp.path().join("new-physical-alias");
+    std::os::unix::fs::symlink(&checkout, &alias_path).unwrap();
+    {
+        let mut app = state.lock().unwrap();
+        let mut alias = crate::workspace::WorkspaceRegistry::prepare_root_adoption(
+            app.workspaces.root(),
+            &project,
+            "late-alias".into(),
+            "Late alias".into(),
+            alias_path,
+            "source-1".into(),
+            true,
+        );
+        alias.locked = true;
+        app.workspaces.install_prepared_root_adoption(alias);
+    }
+    paused.release();
+    let failure = removing.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(failure["error_code"], "busy", "{failure:?}");
+    assert!(opened
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .starts_with(&root));
+    assert!(checkout.join("README.md").is_file());
+}
+
+#[test]
+fn silent_start_holds_reclaim_and_delete_before_the_agent_tab_exists() {
+    use super::super::runtime::frame_locks::spawns_parked_at;
+
+    let (_tmp, state, _, workspace, task) = linked_workspace();
+    finish(&state, &task);
+    let agent = agent_in(&state, &workspace);
+    let parked = spawns_parked_at(&state);
+    let starting = frame_on_a_thread(
+        &state,
+        "parked-start",
+        "agent.start",
+        json!({"id": agent.0, "agent_id": agent.1}),
+    );
+    parked.wait_for_arrival();
+    let (root, checkout) = root_and_checkout(&state, &workspace);
+    {
+        let app = state.lock().unwrap();
+        let key = TabKey::agent(&app.entity_agent_root(&agent.0).unwrap(), &agent.1);
+        assert!(app.delivery_queue.agent_in_flight(&key));
+        assert!(app.session_registry.claim_is_held(&key));
+        assert!(!app.session_registry.contains(&key));
+        assert!(!app.delivery_queue.has_in_flight_within(&root));
+    }
+    for method in ["workspace.reclaim", "workspace.delete"] {
+        let refusal = routed(&state, method, json!({"workspace_id": workspace}));
+        assert_eq!(refusal["ok"], false, "{method}: {refusal:?}");
+        assert!(checkout.join("README.md").is_file());
+    }
+    parked.release();
+    let started = starting.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(started["ok"], true, "{started:?}");
+    let deleted = routed(
+        &state,
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    assert_eq!(deleted["ok"], true, "{deleted:?}");
+}
+
+fn start_agent(state: &Arc<AppMutex>, agent: &(String, String)) -> Value {
+    routed(
+        state,
+        "agent.start",
+        json!({"id": agent.0, "agent_id": agent.1}),
+    )
+}
+
+#[test]
+fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
+    let (_tmp, state, project, workspace, _) = linked_workspace();
+    let first_run = agent_in(&state, &workspace).0;
+    let (root, _) = root_and_checkout(&state, &workspace);
+    let (store, deleted_run) = {
+        let mut app = state.lock().unwrap();
+        let mut copy = app.committed_run_snapshot(&first_run).unwrap();
+        copy.id = "other-run-in-workspace".into();
+        copy.agents.clear();
+        let other = crate::orchestrator::ActiveRun::reattach(&copy, ".build/plan.md".into());
+        app.projects.bind_entity(copy.id.clone(), project.clone());
+        app.finish_run_mutation(copy.id.clone(), other).unwrap();
+        app.dispatch("agent.add", &json!({"entity_id": copy.id}))
+            .unwrap();
+        app.delivery_queue.clear_queued();
+        let ids: Vec<_> = app.runs.keys().cloned().collect();
+        assert_eq!(ids.len(), 2);
+        let deleted_run = ids[0].clone();
+        for owner in ids {
+            let agent = app.entity_agents(&owner).unwrap().primary().unwrap();
+            let location = app.entity_agent_root(&owner).unwrap();
+            let conversation = agent.conversation_id().to_owned();
+            let address = (owner, agent.id.clone());
+            let mut pending = turn_at(&location, &address);
+            pending.conversation_id = conversation.clone();
+            let mut settling = turn_at(&location, &address);
+            settling.conversation_id = conversation;
+            app.delivery_queue.enqueue(pending);
+            app.delivery_queue.enqueue_after_settle_window(settling);
+        }
+        let plan = app.orch_for(&project).unwrap().create_plan(
+            crate::plan::PlanId::new(deleted_run.clone()),
+            "Keep this same-ID plan",
+            "main",
+            Default::default(),
+        );
+        app.finish_plan_mutation(deleted_run.clone(), plan).unwrap();
+        (app.require_store().unwrap().clone(), deleted_run)
+    };
+    store.writer_for_test().execute_batch(
+        "CREATE TEMP TRIGGER fail_second_workspace_run_delete BEFORE DELETE ON implementations \
+         WHEN (SELECT COUNT(*) FROM implementations) = 1 \
+         BEGIN SELECT RAISE(ABORT,'second workspace run delete failed'); END;",
+    ).unwrap();
+
+    let failure = routed(
+        &state,
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    assert!(
+        failure["error"]
+            .as_str()
+            .unwrap()
+            .contains("second workspace run delete failed"),
+        "{failure:?}"
+    );
+    assert!(!root.exists());
+    let persisted = store.load_all_runs().unwrap();
+    assert_eq!(persisted.len(), 1);
+    let survivor = &persisted[0].id;
+    assert_ne!(survivor, &deleted_run);
+    assert!(store
+        .load_all_plans()
+        .unwrap()
+        .iter()
+        .any(|plan| plan.id == deleted_run));
+
+    let mut app = state.lock().unwrap();
+    assert!(app.plans.contains_key(&deleted_run));
+    assert!(!app.runs.contains_key(&deleted_run));
+    assert!(app.runs.contains_key(survivor));
+    assert!(app
+        .delivery_queue
+        .queued()
+        .any(|turn| turn.owner == *survivor));
+    app.delivery_queue.lapse_settle_windows();
+    let retained = app
+        .delivery_queue
+        .take_ready(|turn| turn.owner != *survivor);
+    assert_eq!(
+        retained.len(),
+        2,
+        "both pending and settling work survived the failed delete"
+    );
+}

@@ -293,7 +293,7 @@ class StoredKey:
     ``used`` rides along without being part of it: whether the queue held a call when
     these rows were read."""
 
-    key_id: UUID | None
+    key_id: UUID | None = field(repr=False)
     wraps: tuple[StoredWrap, ...]
     used: bool = field(default=False, compare=False)
 

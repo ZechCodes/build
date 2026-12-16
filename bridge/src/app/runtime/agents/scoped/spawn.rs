@@ -8,24 +8,6 @@ use crate::app::{AppMutex, AppState, TabKey};
 use crate::timing::{FrameTimer, LockedFor};
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
-pub(in crate::app) mod after_capture {
-    use std::cell::RefCell;
-    thread_local! {
-        static NEXT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
-    }
-
-    pub(in crate::app) fn on_next(hook: impl FnOnce() + 'static) {
-        NEXT.with(|next| assert!(next.replace(Some(Box::new(hook))).is_none()));
-    }
-
-    pub(super) fn before_grant() {
-        if let Some(hook) = NEXT.with(RefCell::take) {
-            hook();
-        }
-    }
-}
-
 pub(in crate::app) fn assert_agent(agent: &str) {
     // A registry can also be private to an unshared app during startup.
     if scopes::is_entered() {
@@ -198,4 +180,22 @@ fn checkout_covered(app: &LockedFor<'_, AppState>, owner: &str, key: &TabKey) ->
                     .covers(&ScopeKey::Workspace(row.id.clone()), ScopeMode::Shared)
         })
     })
+}
+
+#[cfg(test)]
+pub(in crate::app) mod after_capture {
+    use std::cell::RefCell;
+    thread_local! {
+        static NEXT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::app) fn on_next(hook: impl FnOnce() + 'static) {
+        NEXT.with(|next| assert!(next.replace(Some(Box::new(hook))).is_none()));
+    }
+
+    pub(super) fn before_grant() {
+        if let Some(hook) = NEXT.with(RefCell::take) {
+            hook();
+        }
+    }
 }

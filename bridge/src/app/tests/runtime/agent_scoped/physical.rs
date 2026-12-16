@@ -466,22 +466,27 @@ fn check_handoff_during_save(legacy: bool) {
             assert!(sent[0].contains(if legacy { "legacy input" } else { "warm" }));
             assert!(matches!(result, DeliveryOutcome::Delivered(Some(_))));
         }
-        let app = state.lock().unwrap();
-        assert_eq!(
-            app.runs[A].agents.by_id(agent).unwrap().name_asked,
-            !retarget
-        );
-        if legacy {
-            let stored = app.require_store().unwrap().thread_items(agent).unwrap();
-            let thread = app.agent_conversation(A, Some(agent)).unwrap();
-            let expected = if retarget {
-                MessageDeliveryStatus::Queued
-            } else {
-                MessageDeliveryStatus::Sent
-            };
-            assert_eq!(legacy_status(&stored), expected);
-            assert_eq!(legacy_status(&thread.items), expected);
-        }
+        assert_saved_handoff(&fixture, legacy, retarget);
+    }
+}
+
+fn assert_saved_handoff(fixture: &Alias, legacy: bool, retarget: bool) {
+    let agent = &fixture.turn.agent_id;
+    let app = fixture.state.lock().unwrap();
+    assert_eq!(
+        app.runs[A].agents.by_id(agent).unwrap().name_asked,
+        !retarget
+    );
+    if legacy {
+        let stored = app.require_store().unwrap().thread_items(agent).unwrap();
+        let thread = app.agent_conversation(A, Some(agent)).unwrap();
+        let expected = if retarget {
+            MessageDeliveryStatus::Queued
+        } else {
+            MessageDeliveryStatus::Sent
+        };
+        assert_eq!(legacy_status(&stored), expected);
+        assert_eq!(legacy_status(&thread.items), expected);
     }
 }
 

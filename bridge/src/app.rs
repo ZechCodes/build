@@ -718,6 +718,7 @@ struct BoardWarmupTimings {
 struct BoardWarmupJobTiming {
     jobs: usize,
     compute: Duration,
+    wall: Duration,
 }
 
 impl StartupTimings {
@@ -743,7 +744,8 @@ impl StartupTimings {
         crate::logline::say(format_args!(
             "app.shared.startup phase={name} elapsed_ms={:.3} capture_ms={:.3} install_ms={:.3} \
              run_stat_jobs={} run_stat_compute_ms={:.3} external_scan_jobs={} \
-             external_scan_compute_ms={:.3} workspace_summary_jobs={} workspace_summary_compute_ms={:.3}",
+             external_scan_compute_ms={:.3} workspace_summary_jobs={} workspace_summary_compute_ms={:.3} \
+             run_stat_wall_ms={:.3} external_scan_wall_ms={:.3} workspace_summary_wall_ms={:.3}",
             ms(self.phase_started.elapsed()),
             ms(warmup.capture),
             ms(warmup.install),
@@ -753,6 +755,9 @@ impl StartupTimings {
             ms(warmup.external_scan.compute),
             warmup.workspace_summary.jobs,
             ms(warmup.workspace_summary.compute),
+            ms(warmup.run_stat.wall),
+            ms(warmup.external_scan.wall),
+            ms(warmup.workspace_summary.wall),
         ));
         self.phase_started = Instant::now();
     }
@@ -1380,6 +1385,9 @@ fn assert_board_warmup_timing_fields<'a>(
         "run_stat_compute_ms",
         "external_scan_compute_ms",
         "workspace_summary_compute_ms",
+        "run_stat_wall_ms",
+        "external_scan_wall_ms",
+        "workspace_summary_wall_ms",
     ] {
         let value = fields
             .get(name)
@@ -1397,7 +1405,7 @@ fn assert_board_warmup_timing_fields<'a>(
     {
         assert_eq!(fields[name].parse::<usize>().unwrap(), count, "{timing}");
     }
-    assert_eq!(fields.len(), 8, "{timing}");
+    assert_eq!(fields.len(), 11, "{timing}");
 }
 
 #[cfg(test)]

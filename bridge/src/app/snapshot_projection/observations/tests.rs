@@ -114,9 +114,8 @@ fn startup_board_warmup_settles_the_registry_before_notifying() {
     let jobs = app.capture_snapshot_board_warmup();
     assert_eq!(jobs.len(), 2);
     let board_revision = app.changes.board_revision();
-    let mut timings = BoardWarmupTimings::default();
     for (job, dirty) in jobs.into_iter().zip([true, false]) {
-        assert!(app.install_measured_board_warmup_job(job, &mut timings));
+        assert!(app.install_startup_board_entry(job.compute(None).unwrap()));
         assert_eq!(
             store
                 .writer()

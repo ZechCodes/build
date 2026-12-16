@@ -669,3 +669,80 @@ fn completion_rechecks_assignment_generation_inside_the_status_write() {
             > generation
     );
 }
+
+#[test]
+fn posted_assignment_cannot_replay_after_reset_and_prerequisite_change() {
+    use crate::store::{ConditionalEdge, DependencyCondition, WaitingOnEdge};
+    use crate::thread::ThreadItem;
+
+    let mut task = DispatchedTask::new();
+    task.app
+        .stop_task_delivery_after_for_test(crate::app::tracker::DeferredDeliveryBoundary::Posted);
+    task.call(
+        "tasks.assign",
+        json!({"assignee":{"kind":"agent","agent_id":task.agent_id}}),
+    );
+    let store = task.app.tracker_store().unwrap().clone();
+    let intent = store
+        .current_delivery_intent(&task.task_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.state, "provisioning");
+    let operation = &intent.operation_id;
+    let receipt = store.operation(operation).unwrap().expect("accepted post");
+    let frozen = intent.admitted.as_ref().expect("frozen post");
+    assert_eq!(frozen["assessed_prerequisite_ids"], json!([]));
+
+    let replacement = task.reset_target();
+    assert_ne!(frozen["params"]["thread_id"], replacement);
+    assert!(store.operation(operation).unwrap().is_none());
+
+    let row = store.load_tracker_task(&task.task_id).unwrap().unwrap();
+    let now = crate::store::now_rfc3339();
+    let mut draft = crate::tracker::Task::drafted(
+        &row.project_path,
+        "Closed without review approval",
+        Actor::User,
+        &now,
+    );
+    draft.state = crate::tracker::TaskState::Closed;
+    let prerequisite = store.create_tracker_task(draft, &[]).unwrap();
+    let edge = WaitingOnEdge::Conditional(ConditionalEdge {
+        task_id: prerequisite.id,
+        condition: DependencyCondition::ReviewApproved,
+    });
+    let observed = store
+        .edit_waiting_on_observed(&row, &[edge], &[], &Actor::User, &now)
+        .unwrap();
+    assert!(!observed.current.dependencies.blocked);
+    for _ in 0..10 {
+        if !task.app.pump_task_deliveries_for_test().unwrap() {
+            break;
+        }
+    }
+
+    let recovered = store.load_delivery_intent(&intent.id).unwrap().unwrap();
+    assert!(
+        store.operation(operation).unwrap().is_none(),
+        "retired assignment posted again with intent state {}",
+        recovered.state,
+    );
+    assert_ne!(recovered.state, "delivered");
+    assert!(!store
+        .thread_items(&receipt.conversation_id)
+        .unwrap()
+        .iter()
+        .any(|item| matches!(
+            item,
+            ThreadItem::Message(message)
+                if message.operation_id.as_deref() == Some(operation.as_str())
+        )));
+
+    task.call(
+        "tasks.assign",
+        json!({"assignee":{"kind":"agent","agent_id":task.agent_id}}),
+    );
+    let fresh_operation = task.operation_id();
+    assert_ne!(&fresh_operation, operation);
+    assert!(store.operation(&fresh_operation).unwrap().is_some());
+}

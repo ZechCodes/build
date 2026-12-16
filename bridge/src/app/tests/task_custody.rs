@@ -1924,6 +1924,59 @@ fn cold_custody_reuses_a_coordinator_created_while_device_admission_waits() {
 }
 
 #[test]
+fn cold_custody_does_not_provision_when_stopped_during_device_admission() {
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let work = task(&app, &project, "Cold custody");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let _handler = AppState::handler(state.clone());
+    let stop = AtomicBool::new(false);
+
+    std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let (signal, waited) = mpsc::channel();
+        let sweep = workers.spawn({
+            let (state, store, stop) = (&state, &store, &stop);
+            move || {
+                AppMutex::before_cold_custody_for_test(move || {
+                    gate.arrive();
+                    install_test_lock_witness(signal);
+                });
+                state.sweep_custody_for_test(store, &clock, now, stop);
+            }
+        });
+        parked.wait_for_arrival();
+        let device = state.lock().unwrap();
+        assert!(device.project_snapshot_conversation_run(&project).is_none());
+        assert!(store.load_all_runs().unwrap().is_empty());
+        parked.release();
+        waited.recv_timeout(Duration::from_secs(10)).unwrap();
+        stop.store(true, Ordering::Release);
+        drop(device);
+        sweep.join().unwrap();
+    });
+
+    assert!(state
+        .lock()
+        .unwrap()
+        .project_snapshot_conversation_run(&project)
+        .is_none());
+    assert!(store.load_all_runs().unwrap().is_empty());
+}
+
+#[test]
 fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(temp.path());

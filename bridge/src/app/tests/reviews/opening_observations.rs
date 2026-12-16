@@ -400,6 +400,15 @@ fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
 
 #[test]
 fn opening_revalidates_a_source_repointed_before_native_git_admission() {
+    assert_opening_rejects_source_repoint_without_remote(1);
+}
+
+#[test]
+fn opening_cleans_up_configured_remote_when_source_is_repointed_before_publication() {
+    assert_opening_rejects_source_repoint_without_remote(2);
+}
+
+fn assert_opening_rejects_source_repoint_without_remote(skip_locks: usize) {
     use crate::reviews::model::ReviewPreparationState;
     use crate::reviews::opening::before_source_lock_for_test;
     use crate::test_support::off_lock::OffLockGate;
@@ -438,8 +447,7 @@ fn opening_revalidates_a_source_repointed_before_native_git_admission() {
     let job = deferred_open(&shared, &workspace);
     let (gate, pause) = OffLockGate::new();
     let worker = std::thread::spawn(move || {
-        // Pause the lock acquisition for remote configuration.
-        before_source_lock_for_test(1, move || gate.arrive());
+        before_source_lock_for_test(skip_locks, move || gate.arrive());
         job.run()
     });
     pause.wait_for_arrival();
@@ -470,10 +478,10 @@ fn opening_revalidates_a_source_repointed_before_native_git_admission() {
         .unwrap();
     assert_eq!(opening.bindings.len(), 1);
     let binding = &opening.bindings[0];
-    assert_eq!(binding.preparation, ReviewPreparationState::BranchCreated);
     let working = git2::Repository::open(&binding.working_repository).unwrap();
     assert!(matches!(
         working.find_remote(&binding.remote_name),
         Err(error) if error.code() == git2::ErrorCode::NotFound
     ));
+    assert_eq!(binding.preparation, ReviewPreparationState::BranchCreated);
 }

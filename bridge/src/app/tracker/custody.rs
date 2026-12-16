@@ -391,6 +391,16 @@ impl AppMutex {
     ) -> Result<bool, String> {
         settle_candidate(self, store, timer, facts, &AtomicBool::new(false), now)
     }
+
+    pub(in crate::app) fn sweep_custody_for_test(
+        self: &Arc<Self>,
+        store: &Store,
+        clock: &Arc<FrameClock>,
+        now: i64,
+        stop: &AtomicBool,
+    ) {
+        sweep(self, store, clock, now, stop);
+    }
 }
 
 #[cfg(test)]

@@ -258,3 +258,83 @@ impl Store {
         Ok(observations)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tracker::{Actor, TaskEventKind};
+    use serde_json::json;
+
+    const EARLIER: &str = "2026-12-16T21:31:12.1Z";
+    const LATER: &str = "2026-12-16T21:31:12.12Z";
+    const AGENT: &str = "parent-and-tracker";
+
+    fn move_task(store: &Store, mut task: Task, to: &str, at: &str) -> TaskEvent {
+        let event = TaskEvent::new(
+            &task.id,
+            Actor::User,
+            TaskEventKind::Moved,
+            json!({"from": task.status, "to": to}),
+            at,
+        );
+        task.status = to.into();
+        task.updated_at = at.into();
+        store
+            .save_tracker_task_activity(&task, &[], std::slice::from_ref(&event))
+            .unwrap();
+        event
+    }
+
+    #[test]
+    fn parent_notice_uses_committed_move_order_with_mixed_fractional_precision() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut parent = Task::drafted("/repo", "Parent", Actor::User, EARLIER);
+        parent.assignee = Some(Assignee::Agent {
+            agent_id: AGENT.into(),
+        });
+        let parent = store.create_tracker_task(parent, &[]).unwrap();
+        let mut child = Task::drafted("/repo", "Required child", Actor::User, EARLIER);
+        child.links.parent_task_id = Some(parent.id.clone());
+        let child = store.create_tracker_task(child, &[]).unwrap();
+
+        move_task(&store, child.clone(), "ready", EARLIER);
+        let ready = store.load_tracker_task(&child.id).unwrap().unwrap();
+        let done = move_task(&store, ready, DONE_STATUS, LATER);
+
+        assert!(store
+            .parent_notice_is_current(&child, &parent.id, AGENT, &done.id)
+            .unwrap());
+    }
+
+    #[test]
+    fn tracker_notice_uses_committed_untrack_order_with_mixed_fractional_precision() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut task = Task::drafted("/repo", "Tracked task", Actor::User, EARLIER);
+        task.track(AGENT).unwrap();
+        let task = store.create_tracker_task(task, &[]).unwrap();
+        let untrack = |at| {
+            TaskEvent::new(
+                &task.id,
+                Actor::User,
+                TaskEventKind::Untracked,
+                json!({"agent_id": AGENT}),
+                at,
+            )
+        };
+        // The current row contains the tracker again after each untrack.
+        store.append_tracker_task_event(&untrack(EARLIER)).unwrap();
+        let moved = move_task(&store, task.clone(), "ready", LATER);
+        assert!(store
+            .tracker_notice_is_current(&task, &moved, AGENT, false)
+            .unwrap());
+
+        store
+            .append_tracker_task_event(&untrack("2026-12-16T21:31:12.125Z"))
+            .unwrap();
+        assert!(!store
+            .tracker_notice_is_current(&task, &moved, AGENT, false)
+            .unwrap());
+    }
+}

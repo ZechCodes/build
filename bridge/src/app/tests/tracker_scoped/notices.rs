@@ -257,3 +257,138 @@ fn finishing_the_last_required_child_rechecks_the_parent_holder() {
         assert_eq!(count, usize::from(!reassign));
     }
 }
+
+fn moved_to(store: &Store, agent: &str, task: &str) -> Vec<String> {
+    store
+        .thread_items(agent)
+        .unwrap()
+        .into_iter()
+        .filter_map(|item| {
+            let ThreadItem::Message(message) = item else {
+                return None;
+            };
+            if message.from_task.as_ref()?.task_id != task {
+                return None;
+            }
+            let notice = message.task_notice?;
+            (notice.action == "moved").then_some(notice.to).flatten()
+        })
+        .collect()
+}
+
+#[test]
+fn tracker_notices_keep_move_order_when_the_next_board_move_commits() {
+    assert_tracker_notices_keep_move_order("in_progress");
+}
+
+#[test]
+fn tracker_notices_keep_the_earlier_move_when_the_next_move_finishes_tracking() {
+    assert_tracker_notices_keep_move_order("done");
+}
+
+fn assert_tracker_notices_keep_move_order(next: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let (task, [(_, first_tracker), (_, second_tracker)]) = tracked_task(&mut app, &project);
+    let store = app.require_store().unwrap().clone();
+    let handler = AppState::handler(app.shared());
+    let (gate, parked) = OffLockGate::new();
+    let first = std::thread::spawn({
+        let (task, handler) = (task.clone(), handler.clone());
+        move || {
+            crate::app::tracker::scoped::pause_before_board_notices(gate);
+            handler.call(
+                SessionSender::detached("move to Ready"),
+                req("tasks.update", json!({"task_id": task, "status": "ready"})),
+            )
+        }
+    });
+    parked.wait_for_arrival();
+
+    let (send, answer) = mpsc::channel();
+    let second = std::thread::spawn({
+        let task = task.clone();
+        move || {
+            let result = handler.call(
+                SessionSender::detached("move from Ready"),
+                req("tasks.update", json!({"task_id": task, "status": next})),
+            );
+            send.send(result).unwrap();
+        }
+    });
+    let result = answer.recv_timeout(Duration::from_secs(5));
+    let status = store.load_tracker_task(&task).unwrap().unwrap().status;
+    parked.release();
+    let ready = first.join().unwrap();
+    second.join().unwrap();
+
+    assert_eq!(ready["ok"], true, "{ready}");
+    let result = result.expect("the later row move waited for notice delivery");
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(status, next);
+    for agent in [first_tracker, second_tracker] {
+        assert_eq!(moved_to(&store, &agent, &task), ["ready", next]);
+    }
+}
+
+#[test]
+fn board_move_does_not_notify_a_tracker_who_became_the_pending_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let (task, [(_, agent), (_, peer)]) = tracked_task(&mut app, &project);
+    let store = app.require_store().unwrap().clone();
+    let key = app.tracker_project_path(&project).unwrap();
+    let blocker = filed(&mut app, &project, "blocker")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    store
+        .edit_waiting_on(
+            &key,
+            &task,
+            &[blocker],
+            &[],
+            &crate::tracker::Actor::User,
+            &crate::store::now_rfc3339(),
+        )
+        .unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    app.delivery_queue.clear_queued();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let (gate, parked) = OffLockGate::new();
+    let mover = std::thread::spawn({
+        let (task, handler) = (task.clone(), handler.clone());
+        move || {
+            crate::app::tracker::scoped::pause_before_board_notices(gate);
+            handler.call(
+                SessionSender::detached("first"),
+                req("tasks.update", json!({"task_id": task, "status": "ready"})),
+            )
+        }
+    });
+    parked.wait_for_arrival();
+    let reply = handler.call(
+        SessionSender::detached("assign"),
+        req(
+            "tasks.assign",
+            json!({"task_id":task,"assignee":{"kind":"agent","agent_id":agent}}),
+        ),
+    );
+    parked.release();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(mover.join().unwrap()["ok"], true);
+    assert_eq!(
+        store.current_delivery_intent(&task).unwrap().unwrap().state,
+        "waiting"
+    );
+    assert_eq!(notice_count(&store, &peer, &task), 1);
+    assert_eq!(notice_count(&store, &agent, &task), 0);
+    let app = state.lock().unwrap();
+    let woken: Vec<_> = app
+        .delivery_queue
+        .queued()
+        .map(|turn| turn.agent_id.as_str())
+        .collect();
+    assert_eq!(woken, [peer.as_str()]);
+}

@@ -17,6 +17,15 @@ impl ClockSample {
         }
     }
 
+    /// Keep both CPU reads inside the measured wall interval. Take the
+    /// release wall timestamp last so a delayed CPU read counts as held.
+    pub(super) fn at_release() -> Self {
+        Self {
+            cpu: thread_cpu(),
+            wall: app_lock_now(),
+        }
+    }
+
     pub(crate) fn since(self, start: Self) -> Elapsed {
         Elapsed {
             wall: self.wall.duration_since(start.wall),

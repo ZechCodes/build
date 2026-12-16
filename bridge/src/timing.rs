@@ -36,10 +36,10 @@ pub(crate) use elapsed::{ClockSample, Elapsed};
 mod app_lock;
 mod scoped_mutex;
 use crate::app::scopes::Reservation;
-#[cfg(test)]
-pub(crate) use app_lock::{capture_raw_holds_for_test, TestLockClock};
 pub(crate) use app_lock::LoggedAppLock;
 use app_lock::{app_lock_now, report_app_lock_hold, HoldDetail, LONG_APP_HOLD};
+#[cfg(test)]
+pub(crate) use app_lock::{capture_raw_holds_for_test, TestLockClock};
 use scoped_mutex::ReservedGuard;
 pub use scoped_mutex::{AppGuard, ScopedMutex};
 
@@ -731,7 +731,9 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take().expect("held until drop");
         self.timer.clock.hold_ended();
-        let held = ClockSample::now().since(self.acquired_at);
+        // The predicate remains protected until the condvar handoff. Close
+        // and timestamp this hold before starting the separate spawn wait.
+        let held = ClockSample::at_release().since(self.acquired_at);
         if held.wall > LONG_APP_HOLD {
             log.record(stamp_release(), held);
         }
@@ -795,8 +797,9 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take()?;
         self.timer.clock.hold_ended();
-        let held = ClockSample::now().since(self.acquired_at);
+        let end = ClockSample::at_release();
         let result = unlock(guard);
+        let held = end.since(self.acquired_at);
         #[cfg(test)]
         self.timer.mark_request("app_hold_end");
         self.record_hold(held.wall);
@@ -1343,7 +1346,12 @@ mod tests {
         let guard = timer.lock(&state);
         time.advance_ms(100);
         elapsed::DELAY_CPU_READ.set(Some(Arc::clone(&time)));
-        let (guard, _) = guard.wait_once(&Condvar::new(), Duration::ZERO, &mut log, OffsetDateTime::now_utc);
+        let (guard, _) = guard.wait_once(
+            &Condvar::new(),
+            Duration::ZERO,
+            &mut log,
+            OffsetDateTime::now_utc,
+        );
         drop(guard);
         drop(log);
         assert_eq!(timer.spent().held, Duration::from_millis(375));

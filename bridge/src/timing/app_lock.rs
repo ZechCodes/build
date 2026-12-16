@@ -1,5 +1,5 @@
-use super::{ClockSample, Elapsed};
 use super::scoped_mutex::{ReservedGuard, ScopedMutex};
+use super::{ClockSample, Elapsed};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -25,6 +25,16 @@ impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
     pub(crate) fn lock(state: &'a ScopedMutex<T>, callsite: &'static str) -> Self {
         Self::with_sink(state, callsite, say_raw_hold)
     }
+
+    pub(crate) fn lock_job(
+        state: &'a ScopedMutex<T>,
+        callsite: &'static str,
+        kind: &'static str,
+        settlement: &'static str,
+    ) -> Self {
+        let detail = HoldDetail::Job { kind, settlement };
+        Self::lock_with_detail(state, callsite, detail, say_raw_hold)
+    }
 }
 
 pub(super) fn say_raw_hold(line: &str) {
@@ -38,18 +48,36 @@ pub(super) fn say_raw_hold(line: &str) {
 
 impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
     pub(super) fn with_sink(state: &'a ScopedMutex<T>, callsite: &'static str, sink: S) -> Self {
+        Self::lock_with_detail(state, callsite, HoldDetail::Plain, sink)
+    }
+
+    fn lock_with_detail(
+        state: &'a ScopedMutex<T>,
+        callsite: &'static str,
+        detail: HoldDetail,
+        sink: S,
+    ) -> Self {
         let guard = state
             .lock_reserved(state.scopes().legacy(callsite))
             .unwrap();
-        Self::acquired(guard, callsite, sink)
+        Self::from_guard(guard, callsite, detail, sink)
     }
 
     pub(super) fn acquired(guard: ReservedGuard<'a, T>, callsite: &'static str, sink: S) -> Self {
+        Self::from_guard(guard, callsite, HoldDetail::Plain, sink)
+    }
+
+    fn from_guard(
+        guard: ReservedGuard<'a, T>,
+        callsite: &'static str,
+        detail: HoldDetail,
+        sink: S,
+    ) -> Self {
         Self {
             guard: Some(guard),
             callsite,
             acquired_at: ClockSample::now(),
-            detail: HoldDetail::Plain,
+            detail,
             sink,
         }
     }
@@ -70,19 +98,15 @@ impl<T, S: Fn(&str)> std::ops::DerefMut for LoggedAppLock<'_, T, S> {
 }
 
 impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
-    pub(crate) fn for_job(mut self, kind: &'static str, settlement: &'static str) -> Self {
-        self.detail = HoldDetail::Job { kind, settlement };
-        self
-    }
-
     /// End this acquisition and retain its timing even below the log threshold.
     pub(crate) fn release(mut self) -> Elapsed {
         self.unlock()
     }
 
     fn unlock(&mut self) -> Elapsed {
-        let held = ClockSample::now().since(self.acquired_at);
+        let end = ClockSample::at_release();
         drop(self.guard.take());
+        let held = end.since(self.acquired_at);
         report_app_lock_hold(self.callsite, held, self.detail, &self.sink);
         held
     }

@@ -438,14 +438,24 @@ A large call is a resource call whose request body may pass 1 MiB
 reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. An
 attachment reserves 15,444,652 bytes and an upload chunk 14,046,552, so one of
 either leaves no room for another large call anywhere on the bridge. Only two
-file writes, at 9,852,248 bytes each, run together. A large call that finds
-its turn taken waits for it at admission, before its handler reads the body,
-so it holds a socket and no bytes of any pool. Turns come in arrival order:
-the call at the head of the line gets the next turn even when a smaller call
-behind it would fit sooner. A call waits at most five seconds
-(`LARGE_CALL_WAIT`). At most four calls wait on one opening and sixteen on the
-bridge, and a call past either cap is refused at once. The total, family and
+file writes, at 9,852,248 bytes each, run together. The total, family and
 opening byte pools refuse at once, as they do for every call.
+
+A large call that finds its turn taken waits for it at admission, before its
+handler reads the body. The waiting calls of every opening stand in one line,
+oldest first. A turn is an opening's one, one of the bridge's two and the
+call's bytes of the bulk pool, taken together or not at all, so a waiting call
+holds its place in the line and a socket: no part of a turn, and no bytes of
+any pool. The next turn goes to the oldest waiting call whose own opening has
+no large call running. A call waiting behind its own opening's running call
+cannot take a turn, so it holds up no other opening, and it keeps its place:
+when that call ends, it goes before every call that arrived after it. A call
+that could take a turn but for the bridge's two or for bulk room holds up
+every later call, even a smaller one that would fit sooner, and a call that
+arrives is behind every call in the line. A call waits at most five seconds
+(`LARGE_CALL_WAIT`), and takes no turn after them: one that frees as the wait
+runs out goes to the next call. At most four calls wait on one opening and
+sixteen on the bridge, and a call past either cap is refused at once.
 
 A call that is waiting when its client is seen to disconnect leaves the line
 without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)
@@ -1240,9 +1250,13 @@ A resource call refused with 429 `overloaded`, by its buffer admission or by
 the verifier's, writes one bridge log line
 (`http/runtime/admission.rs`):
 `http_admission_refused method=<method> limit=<limit> waited_ms=<n>`. The
-method is the RPC method, such as `thread.attach`. The limit is
-`session_large_call`, `bridge_large_calls` or `bulk_bytes` for a large call
-whose wait ran out, `session_waiters` or `bridge_waiters` for one refused
+method is the RPC method, such as `thread.attach`. For a large call whose wait
+ran out, the limit is what was in its way when it gave up:
+`session_large_call` when its own opening had a large call running or waiting
+ahead of it, `bridge_large_calls` when two were running on the bridge or an
+earlier call of another opening was still waiting for its turn, and
+`bulk_bytes` when it was next and the running call left too little of the bulk
+pool. The limit is `session_waiters` or `bridge_waiters` for a call refused
 because too many were waiting, and `session_bytes`, `family_bytes` or
 `total_bytes` for a byte pool. A verifier refusal has `method=-` and
 `limit=authorization`. The first refusal of a method at a limit is written at
@@ -7413,11 +7427,13 @@ for its turn has not started its timeout. A cancelled call fails at once and
 keeps the order of those behind it. Closing the opening ends every waiting
 call. Another opening or another device can still hold the bridge's bulk
 pool, so a large call refused with a retryable `overloaded` is sent again:
-after 500 ms, doubling to a 4 s ceiling, ±20% jitter, until 30 s have passed
-since its first refusal. It keeps its turn while it retries. The bridge refuses
-at admission, before it reads the body, so the resend cannot repeat an
-executed call. A timeout, a network failure or any other refusal is not sent
-again, and no small call is.
+after 500 ms, doubling to a 4 s ceiling, ±20% jitter. No resend starts more
+than 30 s after the call's first refusal. The clock is read before each pause
+and again when it wakes, because a throttled or busy tab wakes a timer late. A
+resend that starts inside the 30 s has the call's whole timeout. The call
+keeps its turn while it retries. The bridge refuses at admission, before it
+reads the body, so the resend cannot repeat an executed call. A timeout, a
+network failure or any other refusal is not sent again, and no small call is.
 
 `sessionRpc.js` shares eight SQL sender credits across the opening's carriers
 and priorities. Extra reads stay unsent and have no wire deadline yet.

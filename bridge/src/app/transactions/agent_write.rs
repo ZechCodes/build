@@ -155,10 +155,16 @@ impl<'a> AgentWrite<'a> {
     /// or enqueue a turn while its state guard is absent.
     pub(in crate::app) fn with_store<T>(&mut self, query: impl FnOnce(&Store) -> T) -> Option<T> {
         let store = self.store.clone()?;
-        Some(self.during_sql(|| query(&store)))
+        Some(self.during_io(|| query(&store)))
     }
 
-    fn during_sql<T>(&mut self, work: impl FnOnce() -> T) -> T {
+    /// Resolve the post's destination before saving the receipt. Keep the
+    /// owner's grant across this single path lookup, as for the save itself.
+    pub(in crate::app) fn delivery_root(&mut self, raw: &std::path::Path) -> std::path::PathBuf {
+        self.during_io(|| AppState::canonical_root(raw))
+    }
+
+    fn during_io<T>(&mut self, work: impl FnOnce() -> T) -> T {
         let Self::Reserved {
             state,
             timer,
@@ -168,7 +174,7 @@ impl<'a> AgentWrite<'a> {
         else {
             return work();
         };
-        let held = guard.take().expect("locked before persistence");
+        let held = guard.take().expect("locked before I/O");
         if held
             .reservation()
             .covers(&ScopeKey::Device, ScopeMode::Exclusive)

@@ -211,7 +211,9 @@ pub(in crate::app) fn ensure_agent_tab(
     request: AgentSpawnRequest<'_>,
     timer: &FrameTimer,
 ) -> Result<Option<(String, Spawned)>, StartFailure> {
-    let key = TabKey::agent(&AppState::canonical_root(root), request.agent_id);
+    // The turn already captured a physical destination. Resolving it
+    // again could follow a replacement symlink to a different checkout.
+    let key = TabKey::agent(root, request.agent_id);
     let reserved = match claim_agent_spawn(state, &key, &request, timer)? {
         SpawnDecision::Live(wire_id) => return Ok(Some((wire_id, Spawned::Warm))),
         SpawnDecision::NoSession => return Ok(None),

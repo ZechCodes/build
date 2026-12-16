@@ -152,19 +152,13 @@ fn lock_handoff<'a>(
     timer: &'a FrameTimer,
     turn: &PendingAgentTurn,
 ) -> LockedFor<'a, AppState> {
-    let app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
-    if device(&app) {
-        return app;
-    }
-    let naming = app.workspaces.iter().any(|row| {
-        row.waiting_for_name
-            && (row.id == turn.owner || app.cached_snapshot_root(&row.root) == turn.root)
-    });
-    if !naming && !turn.is_stall_maintenance() {
-        return app;
-    }
-    drop(app);
-    timer.lock(state)
+    state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |app| {
+        !turn.is_stall_maintenance()
+            && !app.workspaces.iter().any(|row| {
+                row.waiting_for_name
+                    && (row.id == turn.owner || app.cached_snapshot_root(&row.root) == turn.root)
+            })
+    })
 }
 
 /// A pending assignment can be promoted by the working clock. A Sent
@@ -224,9 +218,9 @@ fn framed_turn(
     crate::agent_message::turn_text(crate::harness::harness_for(provider), text, kind, asks)
 }
 
-/// A narrow grant has a validated checkout observation. The spawn claim
-/// independently checks the physical destination before opening the process.
-fn current_target(app: &LockedFor<'_, AppState>, turn: &PendingAgentTurn) -> bool {
+/// Passive preflight can use the observation. Before any provider effect
+/// the caller must also validate the physical root via lock_spawn or Device.
+pub(super) fn current_target(app: &LockedFor<'_, AppState>, turn: &PendingAgentTurn) -> bool {
     if device(app) {
         return app.queued_agent_target_exists(turn);
     }
@@ -345,6 +339,27 @@ impl SessionChoice {
     }
 }
 
+/// A fresh post can already name a new checkout while the snapshot still
+/// names the old one. Resolve disagreements on Device before declining it.
+fn lock_preflight<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    turn: &PendingAgentTurn,
+    may_interrupt: bool,
+) -> LockedFor<'a, AppState> {
+    if may_interrupt {
+        return state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |_| {
+            true
+        });
+    }
+    let app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
+    if device(&app) || app.entity_agent_snapshot_root(&turn.owner).as_ref() == Some(&turn.root) {
+        return app;
+    }
+    drop(app);
+    timer.lock(state)
+}
+
 /// Decide how one frozen turn reaches its exact captured destination.
 pub(in crate::app) fn preflight_delivery(
     state: &Arc<AppMutex>,
@@ -358,7 +373,7 @@ pub(in crate::app) fn preflight_delivery(
         let app = if project_resume {
             timer.lock(state)
         } else {
-            state.lock_agent(timer, &turn.owner, &turn.agent_id)
+            lock_preflight(state, timer, turn, turn.interrupt && observed.is_some())
         };
         if app.delivery_owner_held(&turn.owner) {
             return DeliveryPreflight::Deferred;

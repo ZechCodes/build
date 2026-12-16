@@ -24,10 +24,9 @@ pub(in crate::app) struct PendingAgentTurn {
     /// Durable reviewer operation this turn delivers. Lifecycle turns predate
     /// operation receipts and carry none.
     pub(in crate::app) operation_id: Option<String>,
-    /// The worktree the agent that hears this turn works in. Canonical at
-    /// construction — every site that builds a turn passes it through
-    /// `AppState::canonical_root` — so [`Self::tab_key`] is a field read and
-    /// makes no filesystem call under the app mutex.
+    /// Physical checkout captured when accepting the turn. Retry and
+    /// recovery copy this identity even if a symlink now occupies its path.
+    /// Only the owner's live path is resolved again before provider effects.
     pub(in crate::app) root: std::path::PathBuf,
     /// The plan/run whose lifecycle this turn moves.
     pub(in crate::app) owner: String,
@@ -72,7 +71,8 @@ impl PendingAgentTurn {
         let payload = delivery.payload.as_ref()?;
         Some(Self {
             operation_id: Some(receipt.operation_id.clone()),
-            root: AppState::canonical_root(&delivery.root),
+            // Recovery must not follow a symlink installed after acceptance.
+            root: delivery.root.clone(),
             owner: delivery.owner_id.clone(),
             agent_id: delivery.agent_id.clone(),
             conversation_id: receipt.conversation_id.clone(),

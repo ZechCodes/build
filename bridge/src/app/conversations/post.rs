@@ -380,6 +380,7 @@ impl AppState {
             operation_id.as_deref(),
         );
         if let Some(delivery) = delivery.as_mut() {
+            delivery.root = Self::canonical_root(&delivery.root);
             delivery.payload = payload;
         }
         if resume {
@@ -526,11 +527,13 @@ impl AgentWrite<'_> {
             .agents
             .resolve(Some(&address.agent_id))?
             .choice_revision;
+        let raw = active.worktree.path.clone();
+        let model_choice = active.agents.turn_choice(&address.agent_id)?;
         let delivery = DeliveryIntent {
-            root: active.worktree.path.clone(),
+            root: self.delivery_root(&raw),
             owner_id: entity_id.clone(),
             agent_id: address.agent_id.clone(),
-            model_choice: active.agents.turn_choice(&address.agent_id)?,
+            model_choice,
             choice_revision,
             interrupt,
             payload: None,
@@ -809,7 +812,6 @@ impl AppState {
         receipt: Option<&OperationReceipt>,
     ) {
         let operation_id = receipt.map(|receipt| receipt.operation_id.clone());
-        let root = self.snapshot_root(&delivery.root);
         // A queued legacy turn snapshots pending messages just before sending.
         // An in-flight turn already froze its input, so a later post needs its
         // own follow-up even while the same session is still opening/writing.
@@ -846,7 +848,7 @@ impl AppState {
         });
         self.delivery_queue.enqueue(PendingAgentTurn {
             operation_id,
-            root,
+            root: delivery.root.clone(),
             owner: delivery.owner_id.clone(),
             agent_id: delivery.agent_id.clone(),
             conversation_id,

@@ -140,8 +140,17 @@ fn check_recovery(replace: bool) {
     DeliveryRunner::drain(state, &a_frame(state));
     assert!(fixture.log.turns().is_empty());
     assert!(launches.lock().unwrap().is_empty());
-    assert_eq!(state.lock().unwrap().session_registry.test_counts().tabs, 1);
-    assert!(state.lock().unwrap().delivery_queue.is_idle());
+    let app = state.lock().unwrap();
+    assert_eq!(app.session_registry.test_counts().tabs, 1);
+    assert!(app.delivery_queue.is_idle());
+    let settled = app
+        .operation_receipt("retarget-on-restart")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settled.execution_error.as_deref(),
+        Some(AGENT_START_DECLINED_SESSION_OVER)
+    );
 }
 
 /// Change the link in the unlocked poll, after preflight has read the

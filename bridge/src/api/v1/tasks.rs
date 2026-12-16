@@ -1644,7 +1644,9 @@ pub(crate) fn refine(error: ApiError) -> ApiError {
         );
     }
     let message = error.message().to_string();
-    if message == "conflict: operation_id already used with different assignment" {
+    if is_task_row_conflict(&message)
+        || message == "conflict: operation_id already used with different assignment"
+    {
         return ApiError::conflict(message, None);
     }
     if message.contains("only the current failed delivery")
@@ -1668,6 +1670,13 @@ pub(crate) fn refine(error: ApiError) -> ApiError {
         return ApiError::invalid_params(message);
     }
     error
+}
+
+fn is_task_row_conflict(message: &str) -> bool {
+    message
+        .strip_prefix("conflict: task ")
+        .and_then(|body| body.strip_suffix(" changed; reload it and retry"))
+        .is_some_and(|task_id| !task_id.is_empty())
 }
 
 fn tasks_waiting_on_add(
@@ -1996,8 +2005,8 @@ mod tests {
         assert_eq!(reply["error"], message);
 
         let unrelated = "conflict: task task-fixture could not refresh its projection";
-        let reply = refine(ApiError::classify(unrelated.into()))
-            .into_reply(serde_json::json!("r-other"));
+        let reply =
+            refine(ApiError::classify(unrelated.into())).into_reply(serde_json::json!("r-other"));
         assert_eq!(reply["error_code"], "internal");
         assert_eq!(reply["error"], unrelated);
     }

@@ -920,15 +920,16 @@ fn stall_activity_ignores_only_automatic_compaction_before_restart_notices() {
             }
         }
         let timer = a_frame(&fixture.state);
-        assert!(
+        assert!(matches!(
             crate::app::runtime::delivery::compaction::compact_before_turn(
                 &fixture.state,
                 &turn,
                 Spawned::Warm,
-                "read your conversation",
+                Some("read your conversation"),
                 &timer,
-            )
-        );
+            ),
+            Some(DeliveryOutcome::Deferred)
+        ));
         assert!(fixture.log.turns()[0].starts_with("/compact"));
 
         let mut app = fixture.state.lock().unwrap();

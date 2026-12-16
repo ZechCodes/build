@@ -1,4 +1,4 @@
-use super::compaction::{compact_before_turn, refuse_blocked_compaction};
+use super::compaction::compact_before_turn;
 use crate::agent_message::MessageKind;
 use crate::app::conversations::FrozenLegacyDelivery;
 use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
@@ -507,11 +507,8 @@ pub(in crate::app) fn deliver(
         Spawned::Fresh => say.cold.as_str(),
         Spawned::Warm => say.warm.as_str(),
     });
-    if let Some(reason) = refuse_blocked_compaction(state, turn, timer) {
-        return Ok(DeliveryOutcome::Refused(reason));
-    }
-    if prompt.is_some_and(|prompt| compact_before_turn(state, turn, spawned, prompt, timer)) {
-        return Ok(DeliveryOutcome::Deferred);
+    if let Some(outcome) = compact_before_turn(state, turn, spawned, prompt, timer) {
+        return Ok(outcome);
     }
     let key = turn.tab_key();
     // The handle comes out of the registry so the turn travels with the

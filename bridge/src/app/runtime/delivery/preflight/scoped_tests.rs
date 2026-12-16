@@ -196,12 +196,9 @@ fn preflight_compaction_settles_during_a_sibling_save() {
             .request(&turn.owner, &turn.agent_id, "keep notes", false);
     }
     assert!(!waits_during_save(&state, "sibling", |timer| {
-        assert!(compact_before_turn(
-            &state,
-            &turn,
-            Spawned::Warm,
-            "hello",
-            timer
+        assert!(matches!(
+            compact_before_turn(&state, &turn, Spawned::Warm, Some("hello"), timer),
+            Some(DeliveryOutcome::Deferred)
         ));
     }));
     let mut app = state.lock().unwrap();

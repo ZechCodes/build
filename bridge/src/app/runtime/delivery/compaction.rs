@@ -8,12 +8,13 @@
 //! off, so it lands on the compacted context.
 
 use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
+use crate::app::scopes::{self, ScopeKey};
 use crate::app::transactions::AgentWrite;
-use crate::app::{AppMutex, AppState, PendingAgentTurn, Spawned};
+use crate::app::{AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, Spawned};
 use crate::harness::{harness_for, AgentSession, Turn};
 use crate::models::ModelChoice;
 use crate::thread::CompactionDetail;
-use crate::timing::FrameTimer;
+use crate::timing::{FrameTimer, LockedFor};
 use std::sync::Arc;
 
 mod ledger;
@@ -45,26 +46,35 @@ pub(in crate::app) struct CompactionSend {
 const BLOCKED_COMPACTION: &str = "Automatic compaction unavailable: ";
 
 /// A blocked compaction can fail a task and wake a different conversation.
-/// Recheck the policy under Device before reporting such a failure.
-pub(super) fn refuse_blocked_compaction(
-    state: &AppMutex,
+/// Check for that possibility on every admission. After switching to Device
+/// the caller reads the policy, context and request again under the same lock.
+fn lock_compaction<'a>(
+    state: &'a AppMutex,
     turn: &PendingAgentTurn,
-    timer: &FrameTimer,
-) -> Option<String> {
-    let mut app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
-    if !device(&app) {
-        let session = app.session_for_turn(turn)?;
-        if !session
-            .admitted_compaction_policy()?
-            .capabilities
-            .between_turn_compact
-            || app.has_managed_compaction_failure(&turn.owner, &turn.agent_id)
-        {
-            drop(app);
-            app = timer.lock(state);
-        }
+    timer: &'a FrameTimer,
+    due: bool,
+) -> LockedFor<'a, AppState> {
+    let app = if due {
+        state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |_| {
+            !turn.is_stall_maintenance()
+        })
+    } else {
+        state.lock_agent(timer, &turn.owner, &turn.agent_id)
+    };
+    if device(&app) {
+        return app;
     }
-    app.refuse_blocked_compaction(turn)
+    let needs_device = app.session_for_turn(turn).is_some_and(|session| {
+        session.admitted_compaction_policy().is_some_and(|policy| {
+            !policy.capabilities.between_turn_compact
+                || app.has_managed_compaction_failure(&turn.owner, &turn.agent_id)
+        })
+    });
+    if needs_device {
+        drop(app);
+        return timer.lock(state);
+    }
+    app
 }
 
 /// Polling a terminal can wait for its process. Keep the session and the
@@ -123,6 +133,7 @@ impl AppState {
             .ok()?
             .managed_compaction_failure_reported;
         if !reported {
+            scopes::assert_exclusive(&ScopeKey::Device);
             self.record_agent_compaction_failure(
                 &turn.owner,
                 &turn.agent_id,
@@ -334,56 +345,47 @@ fn managed_resume_compaction_due(session: &dyn AgentSession, context: Option<u64
     })
 }
 
-/// Ask the eligible session behind `turn` to compact when
-/// [`AppState::compaction_due_before`] says it is due, and say whether it was
-/// asked. When it was, the caller defers `turn` rather than sending it.
+/// Refuse a managed block or defer the turn behind a successful compaction.
+/// Otherwise the caller may proceed with delivery. A textless start still
+/// checks for a managed block but never schedules a command.
 ///
-/// Safe for the turn it goes ahead of: the compaction carries no operation
-/// id, so no receipt it earns can mark that turn delivered, and the deferred
-/// turn is sent only by a later drain — the status pump's, once the session
-/// is no longer working. See [`send_compaction`] for what sending does.
+/// A compaction carries no operation id, so no receipt it earns can mark
+/// this turn delivered. The status pump drains the deferred turn once the
+/// session is no longer working.
 pub(in crate::app) fn compact_before_turn(
     state: &Arc<AppMutex>,
     turn: &PendingAgentTurn,
     spawned: Spawned,
-    prompt: &str,
+    prompt: Option<&str>,
     timer: &FrameTimer,
-) -> bool {
-    let Some(mut observed) = state
-        .lock_agent(timer, &turn.owner, &turn.agent_id)
-        .compaction_before(turn, spawned, prompt)
-    else {
-        return false;
-    };
-    // A new reading or explicit request can arrive while polling the session.
-    // Recheck both answers. A stale poll doesn't trigger another drain, so
-    // retry it here before deciding whether to defer the waiting prompt.
+) -> Option<DeliveryOutcome> {
+    let mut observed: Option<CompactionCandidate> = None;
+    let mut due = false;
     let send = loop {
-        let due = observed.due(spawned);
-        let mut app = if due {
-            state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |_| {
-                !turn.is_stall_maintenance()
-            })
-        } else {
-            state.lock_agent(timer, &turn.owner, &turn.agent_id)
-        };
-        if due && !super::preflight::current_target(&app, turn) {
-            return false;
+        let mut app = lock_compaction(state, turn, timer, due);
+        if (due || device(&app)) && !super::preflight::current_target(&app, turn) {
+            return None;
         }
-        let Some(current) = app.compaction_before(turn, spawned, prompt) else {
-            return false;
-        };
-        if !observed.still_matches(&current) {
-            drop(app);
-            observed = current;
-            continue;
+        // A reading that changed during the poll can make input forbidden,
+        // even when the session would now report compaction due.
+        if let Some(reason) = app.refuse_blocked_compaction(turn) {
+            return Some(DeliveryOutcome::Refused(reason));
         }
-        if !due {
-            return false;
+        let current = app.compaction_before(turn, spawned, prompt?)?;
+        if observed
+            .as_ref()
+            .is_some_and(|prior| prior.still_matches(&current))
+        {
+            if !due {
+                return None;
+            }
+            break app.take_compaction_before(turn, current)?;
         }
-        break app.take_compaction_before(turn, current);
+        drop(app);
+        due = current.due(spawned);
+        observed = Some(current);
     };
-    send.is_some_and(|send| send_compaction(state, timer, &send))
+    send_compaction(state, timer, &send).then_some(DeliveryOutcome::Deferred)
 }
 
 /// Say one compaction to its session, with the app lock released, and say

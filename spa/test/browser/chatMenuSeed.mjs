@@ -81,34 +81,40 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     const row = (await readCached(address)).value;
     await writeCached(address, { ...row, agents: row.agents.map((held) => held.id === agent.id ? { ...held, ...patch } : held) });
   };
-  window.__menuRail = mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "workspace", deviceId, projectId, workspaceId: "menu-workspace", entityId: "menu-run",
-    openAgentId: agent.id, hosted: true,
-    call: async (method, params) => {
-      if (method === "conversation.settings") {
-        window.__menuSettingsAsked.push(params);
-        if (holdSettings) await new Promise((resolve, reject) => {
-          window.__releaseMenuSettings = resolve;
-          window.__refuseMenuSettings = () => reject(new Error("settings refused"));
-        });
-        if (settingsDelayMs) await new Promise((resolve) => setTimeout(resolve, settingsDelayMs));
-        window.__menuSettingsAnswered.push(params);
-        return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000, ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
-      }
-      if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] };
-      if (method === "conversation.reset" && resetCapable) {
-        window.__conversationResetCalls.push(params);
-        const threadId = "thread:conversation-menu-agent:browser-reset";
-        return { entity_id: params.entity_id, agent_id: agent.id, conversation_id: agent.conversation_id,
-          previous_thread_id: agent.thread_id, thread_id: threadId, thread_generation_revision: 1,
-          agent: { ...agent, ...params, thread_id: threadId, thread_generation_revision: 1, working: false, state: "idle", topic: null, title: null,
-            unread_count: 0, read_through_sequence: 0, start_error: null, last_context_tokens: null, last_context_at: null,
-            session_cache_read_tokens: null, surfaces: null, choice_revision: 1 },
-          thread: { thread_id: threadId, thread_generation_revision: 1, items: [], thread_total: 0, sessions: [] } };
-      }
-      return { items: [] };
-    },
-  });
+  // The shell stands the hosted rail anew for each place a link names: an
+  // agent's conversation, or the form a new one is made in (`?newAgent=1`).
+  window.__standMenuRail = (place = { openAgentId: agent.id }) => {
+    window.__menuRail?.dispose();
+    window.__menuRail = mountAgentRail(document.querySelector("#agent-rail"), {
+      kind: "workspace", deviceId, projectId, workspaceId: "menu-workspace", entityId: "menu-run",
+      ...place, hosted: true, call,
+    });
+  };
+  const call = async (method, params) => {
+    if (method === "conversation.settings") {
+      window.__menuSettingsAsked.push(params);
+      if (holdSettings) await new Promise((resolve, reject) => {
+        window.__releaseMenuSettings = resolve;
+        window.__refuseMenuSettings = () => reject(new Error("settings refused"));
+      });
+      if (settingsDelayMs) await new Promise((resolve) => setTimeout(resolve, settingsDelayMs));
+      window.__menuSettingsAnswered.push(params);
+      return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000, ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
+    }
+    if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] };
+    if (method === "conversation.reset" && resetCapable) {
+      window.__conversationResetCalls.push(params);
+      const threadId = "thread:conversation-menu-agent:browser-reset";
+      return { entity_id: params.entity_id, agent_id: agent.id, conversation_id: agent.conversation_id,
+        previous_thread_id: agent.thread_id, thread_id: threadId, thread_generation_revision: 1,
+        agent: { ...agent, ...params, thread_id: threadId, thread_generation_revision: 1, working: false, state: "idle", topic: null, title: null,
+          unread_count: 0, read_through_sequence: 0, start_error: null, last_context_tokens: null, last_context_at: null,
+          session_cache_read_tokens: null, surfaces: null, choice_revision: 1 },
+        thread: { thread_id: threadId, thread_generation_revision: 1, items: [], thread_total: 0, sessions: [] } };
+    }
+    return { items: [] };
+  };
+  window.__standMenuRail();
 }
 
 /** Every animation on the page has ended, but for the ones that never do. */

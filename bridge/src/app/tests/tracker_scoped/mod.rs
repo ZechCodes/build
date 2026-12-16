@@ -312,6 +312,13 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
         "done"
     );
     assert_eq!(dismissal["ok"], true, "{dismissal}");
+    assert!(
+        !store
+            .waiting_on_summary(&row.project_path, dependent_id)
+            .unwrap()
+            .blocked
+    );
+    assert!(!ask_pending(&store, &ask));
 }
 
 #[test]

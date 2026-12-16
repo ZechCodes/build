@@ -469,8 +469,11 @@ fn opening_revalidates_a_source_repointed_before_native_git_admission() {
         .unwrap()
         .unwrap();
     assert_eq!(opening.bindings.len(), 1);
-    assert_eq!(
-        opening.bindings[0].preparation,
-        ReviewPreparationState::BranchCreated
-    );
+    let binding = &opening.bindings[0];
+    assert_eq!(binding.preparation, ReviewPreparationState::BranchCreated);
+    let working = git2::Repository::open(&binding.working_repository).unwrap();
+    assert!(matches!(
+        working.find_remote(&binding.remote_name),
+        Err(error) if error.code() == git2::ErrorCode::NotFound
+    ));
 }

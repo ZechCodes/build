@@ -15,6 +15,8 @@ const OTHER_PROJECT: &str = "/other-repo";
 mod stalls;
 #[path = "tracker_timeline.rs"]
 mod timeline;
+#[path = "tracker_versions.rs"]
+mod versions;
 
 fn drafted(title: &str) -> Task {
     Task::drafted(PROJECT, title, Actor::User, NOW)

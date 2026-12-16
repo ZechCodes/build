@@ -271,6 +271,7 @@ impl Store {
                 &task.updated_at,
             )?;
             intent.state = "delivered".into();
+            intent.error = None;
             write(tx, &intent)?;
             let observation =
                 crate::store::ReadTransaction::new(tx).tracker_task_publication(saved, &[])?;

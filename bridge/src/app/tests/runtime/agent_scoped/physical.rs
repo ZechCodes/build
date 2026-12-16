@@ -354,6 +354,164 @@ fn changed_checkout_after_spawn_prevents_prompt_handoff() {
 }
 
 #[test]
+fn tracker_wake_keeps_its_checkout_during_final_admission() {
+    for retarget in [false, true] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let state = &fixture.state;
+        let agent_id = &fixture.turn.agent_id;
+        let launches = {
+            let mut app = state.lock().unwrap();
+            app.set_agent_name(A, agent_id, "Tracker").unwrap();
+            let project = app.project_at(0).id.clone();
+            let row = crate::app::tests::tracker::filed(&mut app, &project, "Tracked work");
+            let task = row["id"].as_str().unwrap();
+            app.on_agent_mcp_action(
+                A,
+                agent_id,
+                crate::mcp::BridgeAction::TrackerTrackTask {
+                    task_id: task.to_owned(),
+                },
+            )
+            .unwrap();
+            app.delivery_queue
+                .set_notice_settle_window_for_test(Duration::ZERO);
+            let moved = app.handle(req(
+                "tasks.update",
+                json!({"task_id":task,"status":"in_progress"}),
+            ));
+            assert_eq!(moved["ok"], true, "{moved}");
+            assert!(app.agent_conversation(A, Some(agent_id)).unwrap().items.iter().any(|item| {
+                 matches!(item, ThreadItem::Message(message)
+                     if message.from_task.as_ref().is_some_and(|from| from.task_id == task)
+                         && message.task_notice.as_ref().is_some_and(|notice| notice.action == "moved"))
+             }));
+            let wake = app
+                .delivery_queue
+                .drain_candidates()
+                .find(|turn| turn.phase == "task_notice")
+                .unwrap();
+            assert_eq!(wake.root, fixture.turn.root);
+            assert_eq!(&wake.agent_id, agent_id);
+            assert!(wake.operation_id.is_none());
+            super::reset::capture_spawns(&mut app, fixture.other.clone())
+        };
+        let session = fixture.observe(false, false);
+        behind_writer(&fixture, retarget, |gate| {
+            *session.next_admission.lock().unwrap() = Some(gate);
+            DeliveryRunner::drain(state, &a_frame(state));
+        });
+
+        assert!(launches.lock().unwrap().is_empty());
+        assert_eq!(fixture.log.turns().len(), usize::from(!retarget));
+        let app = state.lock().unwrap();
+        assert!(app.delivery_queue.fixture_is_drained());
+        let agent = app.entity_agents(A).unwrap().by_id(agent_id).unwrap();
+        let expected = retarget.then_some(AGENT_START_DECLINED_SESSION_OVER);
+        assert_eq!(agent.start_error.as_deref(), expected);
+        let store = app.require_store().unwrap();
+        let runs = store.load_all_runs().unwrap();
+        let saved = runs.iter().find(|run| run.id == A).unwrap();
+        let saved_agent = saved
+            .agents
+            .iter()
+            .find(|agent| &agent.id == agent_id)
+            .unwrap();
+        assert_eq!(saved_agent.start_error.as_deref(), expected);
+    }
+}
+
+#[test]
+fn restored_task_assignment_keeps_its_accepted_checkout() {
+    for replace in [false, true] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let (store, operation, launches) = post_assignment_before_settlement(&fixture);
+        if replace {
+            let moved = fixture.dir.path().join("moved-assignment-checkout");
+            fs::rename(&fixture.turn.root, moved).unwrap();
+            symlink(&fixture.other, &fixture.turn.root).unwrap();
+        } else {
+            fixture.redirect();
+        }
+        let state = &fixture.state;
+        {
+            let mut app = state.lock().unwrap();
+            app.delivery_queue.clear_queued();
+            let saved = store.operation(&operation).unwrap().unwrap();
+            app.restore_operations(vec![saved]);
+            let restored = app
+                .delivery_queue
+                .queued()
+                .find(|turn| turn.operation_id.as_deref() == Some(operation.as_str()))
+                .expect("restore the queued assignment");
+            assert_eq!(restored.root, fixture.turn.root);
+        }
+        DeliveryRunner::drain(state, &a_frame(state));
+        assert!(fixture.log.turns().is_empty());
+        assert!(launches.lock().unwrap().is_empty());
+        let settled = store.operation(&operation).unwrap().unwrap();
+        assert_eq!(settled.status, crate::operation::OperationStatus::Delivered);
+        assert_eq!(
+            settled.execution_error.as_deref(),
+            Some(AGENT_START_DECLINED_SESSION_OVER)
+        );
+    }
+}
+
+fn post_assignment_before_settlement(
+    fixture: &Alias,
+) -> (
+    crate::store::Store,
+    String,
+    Arc<Mutex<Vec<crate::orchestrator::SpawnOptions>>>,
+) {
+    use crate::app::tracker::DeferredDeliveryBoundary;
+    use crate::operation::OperationStatus;
+    use crate::tracker::{TaskEventKind, TimelineEntry};
+
+    let mut app = fixture.state.lock().unwrap();
+    let project = app.project_at(0).id.clone();
+    let blocker = crate::app::tests::tracker::filed(&mut app, &project, "Assignment prerequisite");
+    let blocker_id = blocker["id"].as_str().unwrap();
+    let created = app.handle(req(
+        "tasks.create",
+        json!({
+            "project_id":project, "title":"Deferred assignment", "waiting_on":[blocker_id]
+        }),
+    ));
+    assert_eq!(created["ok"], true, "{created}");
+    let task = created["result"]["task"]["id"].as_str().unwrap();
+    let assigned = app.handle(req(
+        "tasks.assign",
+        json!({
+            "task_id":task, "assignee":{"kind":"agent","agent_id":fixture.turn.agent_id}
+        }),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+    let store = app.require_store().unwrap().clone();
+    let intent = store.current_delivery_intent(task).unwrap().unwrap();
+    let finished = app.handle(req(
+        "tasks.update",
+        json!({"task_id":blocker_id,"status":"done"}),
+    ));
+    assert_eq!(finished["ok"], true, "{finished}");
+    app.stop_task_delivery_after_for_test(DeferredDeliveryBoundary::Posted);
+    assert!(app.pump_task_deliveries_for_test().unwrap());
+
+    let receipt = store.operation(&intent.operation_id).unwrap().unwrap();
+    assert_eq!(receipt.status, OperationStatus::Queued);
+    assert_eq!(receipt.delivery.as_ref().unwrap().root, fixture.turn.root);
+    assert!(!store
+        .load_tracker_timeline(task)
+        .unwrap()
+        .iter()
+        .any(|entry| {
+            matches!(entry, TimelineEntry::Event(event) if event.kind == TaskEventKind::Dispatched)
+        }));
+    let launches = super::reset::capture_spawns(&mut app, fixture.other.clone());
+    (store, intent.operation_id, launches)
+}
+
+#[test]
 fn changed_checkout_after_spawn_prevents_automatic_compaction() {
     check_handoff(true);
 }

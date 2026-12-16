@@ -220,6 +220,56 @@ fn sent_poll_preserves_a_final_reply_before_the_work_clock_started() {
 }
 
 #[test]
+fn sent_poll_preserves_a_done_report_before_the_work_clock_started() {
+    use crate::app::mcp::{handle_coding_mcp_frame, ControlPlane, Turn as ControlTurn};
+    use crate::mcp::{DoneReport, DoneStatus};
+    use crate::thread::MessageOutcome;
+
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    check_waiting_after_send(state, &fixture.keys[0], false, |agent| {
+        let (clock, generation, plane) = {
+            let app = state.lock().unwrap();
+            (
+                app.frame_clock.clone(),
+                app.mcp_conversation_generation(A, agent).unwrap(),
+                ControlPlane::new(&app),
+            )
+        };
+        let timer = clock.frame("mcp.done");
+        let frame = json!({"report": DoneReport::new(DoneStatus::Completed, REPLY)});
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reply = runtime.block_on(async {
+            let mut turn = ControlTurn::take(&plane, &timer).await;
+            handle_coding_mcp_frame(state, &frame, &generation, &timer, &mut turn).await
+        });
+        assert!(reply.is_none(), "{reply:?}");
+
+        let app = state.lock().unwrap();
+        assert!(!app.entity_agents_working(A));
+        let report = app
+            .agent_conversation(A, Some(agent))
+            .unwrap()
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ThreadItem::Message(message)
+                    if message.body == REPLY
+                        && message.outcome == Some(MessageOutcome::Completed) =>
+                {
+                    Some(message.id.clone())
+                }
+                _ => None,
+            })
+            .expect("the done report must be committed before the poll resumes");
+        Some(report)
+    });
+}
+
+#[test]
 fn sent_poll_preserves_a_final_reply_that_stopped_an_existing_clock() {
     let fixture = Fixture::new();
     check_waiting_after_send(&fixture.state, &fixture.keys[0], true, |agent| {

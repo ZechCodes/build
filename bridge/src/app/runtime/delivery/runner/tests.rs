@@ -153,7 +153,17 @@ fn a_retry_owed_after_queue_discovery_is_released_by_the_same_drain() {
     let worker = Arc::clone(&state);
     let drain = std::thread::spawn(move || {
         let clock = FrameClock::new();
-        DeliveryRunner::drain_admitted(&worker, &clock.frame(AGENT_DELIVERY_METHOD), None);
+        let timer = clock.frame(AGENT_DELIVERY_METHOD);
+        let mut app = drain::claim(&worker, &timer, drain::discover(&worker, &timer)).unwrap();
+        // The stale operation below triggers a follow-up drain. Check the
+        // first take before that second chance can hide missed usage debt.
+        assert!(device(&app), "new debt must widen the first claim");
+        let turns = app.take_pending_turns();
+        assert!(!app
+            .usage_limits
+            .has_pending_retry("target", &derived_agent_id("target")));
+        drop(app);
+        DeliveryRunner::run(&worker, turns);
     });
     state.scopes().wait_for_queue_len(1);
     {

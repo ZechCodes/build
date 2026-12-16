@@ -422,6 +422,94 @@ fn below_the_threshold_the_turn_goes_straight_through() {
     assert_eq!(agent.agent().last_context_tokens, Some(199_999));
 }
 
+struct PausedCompactionCheck {
+    inner: Arc<dyn AgentSession>,
+    first_check: std::sync::Mutex<Option<OffLockGate>>,
+}
+
+impl AgentSession for PausedCompactionCheck {
+    fn automatic_compaction_due(&self, context: Option<u64>) -> bool {
+        assert!(!crate::app::scopes::is_entered());
+        let due = self.inner.automatic_compaction_due(context);
+        if let Some(pause) = self.first_check.lock().unwrap().take() {
+            pause.arrive();
+        }
+        due
+    }
+    fn compaction_policy(&self) -> Option<&AppliedCompactionPolicy> {
+        self.inner.compaction_policy()
+    }
+    fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        self.inner.send_turn(turn)
+    }
+    fn status(&self) -> AgentStatus {
+        self.inner.status()
+    }
+    fn status_changed(&self) -> Option<tokio::sync::watch::Receiver<SessionStatusSnapshot>> {
+        self.inner.status_changed()
+    }
+    fn quiet_for(&self) -> Duration {
+        self.inner.quiet_for()
+    }
+    fn exited_within(&self, timeout: Duration) -> bool {
+        self.inner.exited_within(timeout)
+    }
+    fn end(&self) {
+        self.inner.end()
+    }
+    fn backdate_last_output(&self, ago: Duration) {
+        self.inner.backdate_last_output(ago)
+    }
+}
+
+fn change_during_compaction_check(context: u64, change: impl FnOnce(&mut AppState, &str)) {
+    let agent = CompactingAgent::new().with_context(context);
+    let turn = agent.turn(false);
+    let (pause, handle) = OffLockGate::new();
+    {
+        let mut app = agent.state.lock().unwrap();
+        let tab = app.session_registry.test_tab_mut(&turn.tab_key()).unwrap();
+        tab.session = Arc::new(PausedCompactionCheck {
+            inner: Arc::clone(&tab.session),
+            first_check: std::sync::Mutex::new(Some(pause)),
+        });
+        app.delivery_queue.enqueue(turn);
+    }
+    let state = Arc::clone(&agent.state);
+    let delivery = std::thread::spawn(move || deliver_pending_agent_turns(&state));
+    handle.wait_for_arrival();
+    change(&mut agent.state.try_lock().unwrap(), &agent.agent_id);
+    handle.release();
+    delivery.join().unwrap();
+    assert_eq!(agent.log.turns(), ["/compact"]);
+    assert_eq!(agent.still_queued(), 1);
+    deliver_pending_agent_turns(&agent.state);
+    assert_eq!(agent.log.turns(), ["/compact", "warm"]);
+    assert_eq!(agent.still_queued(), 0);
+}
+
+#[test]
+fn compaction_rechecks_a_new_reading_above_the_threshold() {
+    change_during_compaction_check(210_000, |app, id| {
+        app.record_agent_turn_context(
+            RUN,
+            id,
+            TurnContext {
+                context_tokens: 220_000,
+                cache_read_tokens: 7,
+            },
+        );
+    });
+}
+
+#[test]
+fn compaction_rechecks_a_new_request_after_a_negative_decision() {
+    change_during_compaction_check(100_000, |app, id| {
+        app.compactions
+            .request(RUN, id, "keep the rail notes", false);
+    });
+}
+
 #[test]
 fn the_conversations_own_limit_beats_the_devices() {
     let agent = CompactingAgent::with_threshold(Some(50_000)).with_context(60_000);

@@ -744,16 +744,16 @@ fn inherited_edit_fences_worker_starts_in_every_member() {
         for (owner, worker) in &workers {
             let scratch =
                 AppState::canonical_root(&state.lock().unwrap().runs[owner].worktree.path);
-            let error = ensure_agent_tab(
+            let Err(error) = ensure_agent_tab(
                 &state,
                 &scratch,
                 owner,
                 worker,
                 &ModelChoice::default(),
                 "blocked source edit",
-            )
-            .err()
-            .expect("each member's worker start must be refused");
+            ) else {
+                panic!("each member's worker start must be refused");
+            };
             assert!(error.contains("folders is moving"), "{error}");
         }
         paused.release();

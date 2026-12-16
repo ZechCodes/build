@@ -5,10 +5,7 @@ mod retarget;
 use super::super::super::*;
 use crate::app::runtime::agents::scoped::drain;
 use crate::app::scopes::{ScopeKey, ScopeMode};
-use crate::app::tests::{
-    tracker::{filed, tracked},
-    tracker_activity::consume_assignment_turns,
-};
+use crate::app::tests::tracker::{filed, tracked};
 use crate::app::AppMutex;
 use crate::operation::OperationStatus;
 
@@ -216,12 +213,16 @@ fn check_completion_reset_order(done_first: bool) {
     let owner = dispatch["entity_id"].as_str().unwrap();
     let agent = dispatch["agent_id"].as_str().unwrap();
     let operation = dispatch["operation_id"].as_str().unwrap();
-    consume_assignment_turns(&mut app);
-    assert_eq!(app.task_failure_operation(agent), Some(operation));
+    let root = app.entity_agent_root(owner).unwrap();
+    let delivered = SessionLog::default();
+    insert_agent_tab(
+        &mut app,
+        &root,
+        owner,
+        agent,
+        DictatedSession::reporting(AgentStatus::Waiting).recording_into(&delivered),
+    );
     let store = app.tracker_store().unwrap().clone();
-    let original = store.load_tracker_task(task_id).unwrap().unwrap();
-    let receipt = store.operation(operation).unwrap().unwrap();
-    assert_eq!(receipt.delivery_target(), (owner, agent));
     let assignment = store
         .delivery_intent_for_operation(operation)
         .unwrap()
@@ -235,6 +236,17 @@ fn check_completion_reset_order(done_first: bool) {
     app.initialize_snapshot_projection();
     app.initialize_read_context();
     let state = Arc::new(AppMutex::new(app));
+    DeliveryRunner::drain(&state, &FrameClock::new().frame("agent.deliver"));
+    assert_eq!(delivered.turns().len(), 1);
+    let receipt = store.operation(operation).unwrap().unwrap();
+    assert_eq!(receipt.status, OperationStatus::Delivered);
+    assert_eq!(receipt.execution_error, None);
+    assert_eq!(receipt.delivery_target(), (owner, agent));
+    let original = store.load_tracker_task(task_id).unwrap().unwrap();
+    assert_eq!(
+        state.lock().unwrap().task_failure_operation(agent),
+        Some(operation)
+    );
     let done = || super::report_done(&state, &generation, "Completed the assigned task");
     if done_first {
         let reply = done();

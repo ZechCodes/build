@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::AppMutex;
 use crate::git_fixture::{git_command, git_in, init_repo_named};
+use crate::source_sync::SyncLock;
 
 const MINUTE_MS: i64 = 60_000;
 const START_MS: i64 = 1_000_000_000;
@@ -65,6 +66,7 @@ impl Fixture {
 
     fn subject(&self, origin: SyncOrigin) -> SyncSubject {
         subject(
+            &self.state,
             &self.project_id,
             self.source(),
             Fetch::Within(SERVICE_FETCH_DEADLINE),
@@ -80,6 +82,8 @@ impl Fixture {
                 report,
                 start: None,
                 environments: None,
+                moves: Vec::new(),
+                _filesystem: None,
             }],
             now_ms,
         );
@@ -91,6 +95,19 @@ impl Fixture {
             .iter()
             .any(|subject| subject.project_id == self.project_id)
     }
+}
+
+#[test]
+fn git_lock_released_before_app_admission_for_source_sync() {
+    let fixture = fixture();
+    let subject = fixture.subject(SyncOrigin::Service);
+    let path = subject.path.clone();
+    let state = fixture.state.shared();
+
+    let synced = crate::app::git::deferred::assert_git_free_at_app_wait(&state, &path, || {
+        sync_for_the_service(subject, &state, false)
+    });
+    assert!(synced.is_some());
 }
 
 #[test]
@@ -118,7 +135,7 @@ fn a_cut_fetch_uses_only_the_budget_left_after_waiting() {
         let (_held, waited) = SyncLock::acquire(&path, Duration::from_millis(300)).unwrap();
         assert!(waited);
         let started = Instant::now();
-        let synced = sync_for_a_cut(subject, deadline, None).unwrap();
+        let synced = sync_for_a_cut(subject, deadline).unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(matches!(
             synced.report.outcome,
@@ -390,6 +407,8 @@ fn cut_settlement_does_not_request_sync_for_a_moved_source() {
             },
             start: None,
             environments: None,
+            moves: Vec::new(),
+            _filesystem: None,
         }],
         START_MS,
     );

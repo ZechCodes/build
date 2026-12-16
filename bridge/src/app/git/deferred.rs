@@ -1,7 +1,11 @@
 use crate::app::AppMutex;
 #[cfg(test)]
 use crate::app::OffLockGate;
+use crate::source_sync::{SyncLock, SERVICE_FETCH_DEADLINE};
+use crate::workspace::TopologyRevision;
 use serde_json::Value;
+use std::path::Path;
+use std::time::Instant;
 
 use super::super::AppState;
 use super::GitScope;
@@ -51,6 +55,46 @@ impl GitCallScope for GitScope {
         Ok(())
     }
 
+    fn capture_topology(
+        &self,
+        app: &mut AppState,
+        params: &Value,
+    ) -> Result<Vec<TopologyRevision>, String> {
+        let project = self.project_id.as_deref().or(self
+            .worktree
+            .as_ref()
+            .map(|worktree| worktree.project_id.as_str()));
+        let source_revision = self.source.as_ref().and_then(|source| {
+            app.projects
+                .source_topology_revision(&source.project_id, &source.source_id)
+        });
+        let project_revision = project.and_then(|id| app.projects.project_topology_revision(id));
+        let source_move = project
+            .map(|id| {
+                app.source_moves
+                    .idle_revision(id)
+                    .ok_or_else(|| crate::app::projects::MOVED_GIT_SOURCE.to_string())
+            })
+            .transpose()?;
+        let workspace_id = params.get("workspace_id").and_then(Value::as_str);
+        Ok(app
+            .workspaces
+            .iter()
+            .filter(|workspace| {
+                Some(workspace.id.as_str()) == workspace_id
+                    || workspace.root == self.repo_path
+                    || workspace
+                        .directories
+                        .iter()
+                        .any(|dir| dir.path == self.repo_path)
+            })
+            .filter_map(|workspace| app.workspaces.topology_revision(&workspace.id))
+            .chain(source_revision)
+            .chain(project_revision)
+            .chain(source_move)
+            .collect())
+    }
+
     fn invalidate(&self, app: &mut AppState) {
         // The completed write belongs to this checkout even if its original
         // owner moved, or a workspace selected it without a legacy owner.
@@ -61,30 +105,37 @@ impl GitCallScope for GitScope {
 }
 
 impl<S: GitCallScope> DeferredGitWork for ScopedGitCall<S> {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        self.scope.mutation_path().map(|path| vec![path])
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String> {
-        let _held = if self.serialized {
-            self.scope
-                .mutation_path()
-                .map(|path| {
-                    crate::source_sync::SyncLock::acquire(
-                        path,
-                        crate::source_sync::SERVICE_FETCH_DEADLINE,
-                    )
-                    .map(|(held, _)| held)
-                    .ok_or_else(|| {
-                        "Another source operation is still running; try again.".to_string()
-                    })
-                })
-                .transpose()?
-        } else {
-            None
+        let state = self.state.as_ref().and_then(std::sync::Weak::upgrade);
+        let validate = || {
+            if let Some(state) = &state {
+                self.scope.validate(&state.lock().unwrap())?;
+            }
+            validate_topology(&self.topology)
         };
-        if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
-            self.scope.validate(&state.lock().unwrap())?;
-        }
-        let result = (self.work)(&self.scope, params);
+        let path = self.scope.mutation_path().filter(|_| self.serialized);
+        let result = match path {
+            Some(path) => {
+                let _held = acquire_validated(
+                    path,
+                    Instant::now() + SERVICE_FETCH_DEADLINE,
+                    "Another source operation is still running; try again.",
+                    validate,
+                )?;
+                validate_topology(&self.topology)?;
+                (self.work)(&self.scope, params)
+            }
+            None => {
+                validate()?;
+                (self.work)(&self.scope, params)
+            }
+        };
         if let (Some(refresh), Some(path)) = (&self.environments, self.scope.mutation_path()) {
-            if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
+            if let Some(state) = state {
                 refresh.recapture(&state.lock().unwrap());
             }
             refresh.observe(&[path.to_path_buf()]);
@@ -92,17 +143,56 @@ impl<S: GitCallScope> DeferredGitWork for ScopedGitCall<S> {
         result
     }
 
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+        if self.serialized {
+            validate_topology(&self.topology)?;
+            self.scope.validate(app)?;
+        }
+        Ok(result)
+    }
+
     fn invalidate(&self, app: &mut AppState) {
         if let Some(refresh) = &self.environments {
             refresh.install(app);
         }
-        self.scope.invalidate(app);
+        if validate_topology(&self.topology).is_ok() {
+            self.scope.invalidate(app);
+        }
     }
 
     fn invalidates_on_error(&self) -> bool {
         // A mutating Git command may have landed part of its work before
         // failing, or its status read may fail after the mutation succeeded.
         self.serialized
+    }
+}
+
+pub(in crate::app) fn validate_topology(revisions: &[TopologyRevision]) -> Result<(), String> {
+    if revisions.iter().all(TopologyRevision::is_current) {
+        Ok(())
+    } else {
+        Err(crate::app::projects::MOVED_GIT_SOURCE.to_string())
+    }
+}
+
+/// A wait may have let a source move finish. Recheck its guarded identity
+/// before trying again, and let the caller check the lock-free revision after
+/// acquiring without a wait. A single deadline covers every Git wait.
+pub(in crate::app) fn acquire_validated(
+    path: &Path,
+    deadline: Instant,
+    busy: &str,
+    mut validate: impl FnMut() -> Result<(), String>,
+) -> Result<SyncLock, String> {
+    loop {
+        validate()?;
+        let (held, waited) =
+            SyncLock::acquire(path, deadline.saturating_duration_since(Instant::now()))
+                .ok_or_else(|| busy.to_string())?;
+        if !waited {
+            return Ok(held);
+        }
+        drop(held);
     }
 }
 
@@ -116,9 +206,14 @@ impl DeferredGit {
 /// released, and which cached summaries to drop once it has changed the tree
 /// underneath them.
 pub(in crate::app) trait DeferredGitWork: Send {
-    /// Narrowly fenced jobs need no device-wide filesystem exclusion.
+    /// Jobs with their own filesystem fences can skip the drain's lease.
     fn blocks_unrelated_filesystem(&self) -> bool {
         true
+    }
+
+    /// A missing footprint keeps the device-wide lease for compatibility.
+    fn filesystem_paths(&self) -> Option<Vec<&std::path::Path>> {
+        None
     }
 
     fn run(&self, params: &Value) -> Result<Value, String>;
@@ -149,19 +244,167 @@ pub(in crate::app) trait GitCallScope: Send {
     fn validate(&self, _app: &AppState) -> Result<(), String> {
         Ok(())
     }
+    fn capture_topology(
+        &self,
+        _app: &mut AppState,
+        _params: &Value,
+    ) -> Result<Vec<TopologyRevision>, String> {
+        Ok(Vec::new())
+    }
 }
 
 /// One resolved scope and the call to make against it.
 ///
 /// The scope and the function are one value because they are one decision —
-/// the verb that defers the work picks both at once, and no other pairing can
-/// be spelled. The call itself is a plain function of the scope and the
-/// request, so it holds no state. Only the scope preflight briefly rechecks app records
-/// after its source lock acquisition.
+/// the verb that defers the work picks both at once. The preflight captures
+/// live app identity before acquiring Git. The revision is checked again
+/// after acquisition and when settlement reenters app state.
 pub(in crate::app) struct ScopedGitCall<S: GitCallScope> {
     pub(in crate::app) scope: S,
     pub(in crate::app) work: fn(&S, &Value) -> Result<Value, String>,
     pub(in crate::app) serialized: bool,
     pub(in crate::app) environments: Option<crate::app::snapshot_projection::RepositoryRefresh>,
     pub(in crate::app) state: Option<std::sync::Weak<AppMutex>>,
+    pub(in crate::app) topology: Vec<TopologyRevision>,
+}
+
+/// Hold Device and inspect the repository lock at the moment the Git worker
+/// encounters app admission. Release Device before joining even on failure.
+#[cfg(test)]
+pub(in crate::app) fn assert_git_free_at_app_wait<T: Send>(
+    state: &AppMutex,
+    path: &std::path::Path,
+    run: impl FnOnce() -> T + Send,
+) -> T {
+    use crate::app::scopes::ScopeSet;
+    use crate::source_sync::SyncLock;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let held = state
+        .scopes()
+        .reserve(
+            "test.git_app_wait",
+            ScopeSet::legacy_exclusive(),
+            Some(Instant::now() + Duration::from_secs(10)),
+        )
+        .expect("Device must be available before the Git job starts");
+    let (signal, contended) = mpsc::channel();
+    let (wait, git_was_free, result) = std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            crate::timing::install_test_lock_witness(signal);
+            run()
+        });
+        let wait = contended.recv_timeout(Duration::from_secs(10));
+        let git_was_free = SyncLock::acquire(path, Duration::ZERO).is_some();
+        drop(held);
+        (wait, git_was_free, worker.join())
+    });
+    wait.expect("the Git job must reach app admission");
+    assert!(git_was_free, "Git must be released at app admission");
+    result.unwrap()
+}
+
+#[cfg(test)]
+#[test]
+fn git_lock_released_before_app_admission_for_stage() {
+    use crate::app::DeferredWork;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = crate::git_fixture::init_repo_named(temp.path(), "repo");
+    let mut app = AppState::new_unrooted(
+        temp.path().join("worktrees"),
+        "main",
+        true,
+        "/tmp/test-mcp.sock",
+    );
+    let project = app.add_project(repo.clone(), "main".into());
+    let state = app.shared();
+    std::fs::write(repo.join("added.txt"), "added\n").unwrap();
+    let git = {
+        let mut app = state.lock().unwrap();
+        app.git_stage(&json!({"project_id": project, "paths": ["added.txt"]}))
+            .unwrap();
+        let Some(DeferredWork::Git(git)) = app.deferred_work.take() else {
+            panic!("stage must defer");
+        };
+        git
+    };
+
+    assert_git_free_at_app_wait(&state, &repo, move || git.run()).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn git_stage_settle_refuses_source_repointed_away_and_back() {
+    use crate::app::projects::{SourceRecord, MOVED_GIT_SOURCE};
+    use serde_json::json;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = crate::git_fixture::init_repo_named(temp.path(), "home");
+    let repo = crate::git_fixture::init_repo_named(temp.path(), "repo");
+    let other = crate::git_fixture::init_repo_named(temp.path(), "other");
+    let mut app = AppState::new_unrooted(
+        temp.path().join("worktrees"),
+        "main",
+        true,
+        "/tmp/test-mcp.sock",
+    );
+    let project = app.add_project(home, "main".into());
+    let mut sources = app.sources_for(&project).unwrap();
+    sources.push(crate::app::projects::ProjectSource::added(
+        "source-2".into(),
+        "repo".into(),
+        "repo".into(),
+        repo.clone(),
+        true,
+        "main".into(),
+    ));
+    assert!(app.projects.set_sources(&project, sources));
+    let (gate, control) = OffLockGate::new();
+    app.off_lock_repository_publication_gate = Some(gate);
+    let state = app.shared();
+    std::fs::write(repo.join("added.txt"), "added\n").unwrap();
+    let params = json!({"project_id": project, "source_id": "source-2", "source_path": repo, "paths": ["added.txt"]});
+    let (result, job) = state
+        .lock()
+        .unwrap()
+        .dispatch_deferring("git.stage", &params);
+    assert!(result.is_ok(), "{result:?}");
+    let work = std::thread::spawn(move || job.unwrap().run());
+
+    control.wait_for_arrival();
+    let git_was_free = SyncLock::acquire(&repo, Duration::ZERO).is_some();
+    {
+        let mut app = state.lock().unwrap();
+        for (from, path) in [(&repo, other.clone()), (&other, repo.clone())] {
+            app.projects
+                .update_source(
+                    &project,
+                    "source-2",
+                    from,
+                    SourceRecord {
+                        name: None,
+                        path,
+                        is_git: true,
+                        base_branch: "main".into(),
+                        sync_base: None,
+                    },
+                )
+                .unwrap();
+        }
+    }
+    control.release();
+    let done = work.join().unwrap();
+    let result = state
+        .lock()
+        .unwrap()
+        .apply_deferred("git.stage", &params, done);
+    assert!(
+        git_was_free,
+        "repository observation must start after Git is released"
+    );
+    assert_eq!(result.unwrap_err(), MOVED_GIT_SOURCE);
 }

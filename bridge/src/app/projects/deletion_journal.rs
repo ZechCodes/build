@@ -94,6 +94,9 @@ impl AppState {
         Ok(operation)
     }
     fn claim_deletion(&mut self, plan: &ProjectDeletionPlan) -> Result<DeletionOperation, String> {
+        if self.workspace_reclaim_overlaps(&plan.roots) {
+            return Err(crate::reclaim::RESERVED.into());
+        }
         let operation = self.claim_deletion_operation(&plan.project_id)?;
         self.project_deletion_provisional
             .insert(plan.project_id.clone(), plan.clone());

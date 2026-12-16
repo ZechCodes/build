@@ -149,6 +149,7 @@ impl ProjectSnapshotRefresh {
         mut self,
         project: &str,
         source: &str,
+        project_only: bool,
         updated: &crate::lifecycle::SourceUpdated,
         version: u64,
     ) -> RenderedProjectSnapshotRefresh {
@@ -158,8 +159,13 @@ impl ProjectSnapshotRefresh {
             .find(|row| row.project_id == project)
             .map(|row| row.environment_id.clone())
             .expect("captured project");
-        self.rows.retain(|row| row.environment_id == environment);
-        self.environments.retain(|row| row.id == environment);
+        if project_only {
+            self.rows.retain(|row| row.project_id == project);
+            self.environments.clear();
+        } else {
+            self.rows.retain(|row| row.environment_id == environment);
+            self.environments.retain(|row| row.id == environment);
+        }
         for sources in self
             .rows
             .iter_mut()

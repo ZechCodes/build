@@ -8,12 +8,16 @@
 //! user asked for: a workspace checkout with a repository of its own follows
 //! a remote change when it still named the source's old `origin`.
 
+use super::scoped_source_edit::SourceEditOperation;
 use super::{canonical_source_path, ProjectSource, ResolvedProjectSource};
 use crate::app::{expand_tilde, require_str, AppMutex, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::remote_url::usable_remote_url;
+use crate::workspace::TopologyRevision;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Longer than any label a person types; a cap so nothing unbounded is stored.
 const MAX_LABEL_LEN: usize = 200;
@@ -47,12 +51,26 @@ struct SourceAddress {
     project_id: String,
     source_id: String,
     path: PathBuf,
+    revision: Option<TopologyRevision>,
+    project_only: bool,
     name: Option<String>,
     sync_base: Option<bool>,
 }
 
 impl AppState {
     pub(crate) fn project_update_source(&mut self, params: &Value) -> Result<Value, String> {
+        if let Some(reply) =
+            self.defer_scoped_source_edit(SourceEditOperation::ProjectUpdate, params)
+        {
+            return Ok(reply);
+        }
+        self.project_update_source_claimed(params)
+    }
+
+    pub(in crate::app) fn project_update_source_claimed(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, String> {
         self.mark_device_lifecycle_dirty()?;
         let project_id = require_str(params, "project_id")?;
         let source_id = require_str(params, "source_id")?;
@@ -80,7 +98,16 @@ impl AppState {
         let moves = edit.path.as_ref().is_some_and(|path| *path != source.path);
         if moves {
             self.refuse_moving_sources_under_workers(&project_id)?;
+            self.refuse_source_move_during_reclaim(
+                std::slice::from_ref(&project_id),
+                &source.path,
+            )?;
         }
+        let workspace_checkouts = if edit.remote.is_some() {
+            self.checkouts_cut_from(&project_id, &source)
+        } else {
+            Vec::new()
+        };
         let mutation = UpdateSource {
             path: source.path.clone(),
             is_git: source.is_git,
@@ -88,9 +115,13 @@ impl AppState {
             new_path: edit.path,
             new_base_branch: edit.base_branch,
             new_remote: edit.remote,
-            workspace_checkouts: self.checkouts_cut_from(&project_id, &source),
+            workspace_checkouts,
         };
         let address = SourceAddress {
+            revision: self
+                .projects
+                .source_topology_revision(&project_id, &source_id),
+            project_only: self.projects.owns_added_source(&project_id, &source_id),
             project_id,
             source_id,
             path: source.path.clone(),
@@ -103,8 +134,10 @@ impl AppState {
             None,
             super::MOVED_GIT_SOURCE,
         )?;
-        let prospective =
-            self.capture_prospective_project_refresh(&address.project_id, |projects| {
+        let prospective = self.capture_prospective_project_refresh(
+            &address.project_id,
+            address.project_only,
+            |projects| {
                 projects.update_source(
                     &address.project_id,
                     &address.source_id,
@@ -123,14 +156,28 @@ impl AppState {
                         sync_base: address.sync_base,
                     },
                 )
-            })?;
-        let environments = self.capture_repository_refresh();
+            },
+        )?;
+        let environments = mutation
+            .new_remote
+            .is_some()
+            .then(|| self.capture_repository_refresh());
+        let origin_clock = mutation
+            .new_remote
+            .is_some()
+            .then(|| self.projects.source_origin_clock());
+        let filesystem_paths = source_update_paths(&mutation);
         let mutation = SerializedSourceUpdate {
             mutation,
-            captured: SourceUpdateScope::Project(captured),
+            captured: SourceUpdateScope::Project {
+                source: captured,
+                project_only: address.project_only,
+            },
+            revision: address.revision.clone(),
             state: self.source_validation_handle(),
-            environments: Some(environments.clone()),
+            environments: environments.clone(),
             configuration_probe: Some((prospective, self.read_view.clone())),
+            origin_clock,
         };
         let project_id = address.project_id.clone();
         let deferred = self.defer_project(
@@ -138,19 +185,21 @@ impl AppState {
             title,
             PendingState::Updating,
             mutation,
-            move |state: &mut AppState, result: Result<LockedSourceUpdate, String>| {
-                environments.install(state);
+            move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
+                if let Some(environments) = environments {
+                    environments.install(state);
+                }
                 if moves {
                     state.source_moves.end(&address.project_id);
                 }
-                let LockedSourceUpdate {
+                let ObservedSourceUpdate {
                     updated,
-                    _held,
                     configuration_observed,
                 } = result?;
                 state.settle_source_update(address, updated, configuration_observed)
             },
         )?;
+        self.set_source_edit_filesystem_paths(filesystem_paths);
         // Admission and this hold are acquired under the same app mutex.
         // A rejected request owns no hold; only this move's settlement ends it.
         if moves {
@@ -231,6 +280,7 @@ impl AppState {
         updated: SourceUpdated,
         observed: Option<crate::app::snapshot_projection::RenderedProjectSnapshotRefresh>,
     ) -> Result<Value, String> {
+        super::assert_source_project_scope(&address.project_id);
         self.validate_settled_source_update(&address, &updated)?;
         let checkouts_updated = updated.checkouts_updated;
         let checkouts_failed: Vec<Value> = updated
@@ -244,8 +294,9 @@ impl AppState {
                 })
             })
             .collect();
-        let mut row = self.commit_project_configuration_with_observation(
+        let mut row = self.commit_project_source_configuration(
             &address.project_id,
+            &address.source_id,
             |projects| {
                 projects.update_source(
                     &address.project_id,
@@ -279,6 +330,17 @@ impl AppState {
         address: &SourceAddress,
         updated: &SourceUpdated,
     ) -> Result<(), String> {
+        if self
+            .projects
+            .source_topology_revision(&address.project_id, &address.source_id)
+            != address.revision
+            || self
+                .projects
+                .owns_added_source(&address.project_id, &address.source_id)
+                != address.project_only
+        {
+            return Err(super::MOVED_GIT_SOURCE.into());
+        }
         let candidate = canonical_source_path(&updated.path)?;
         if candidate != updated.path {
             return Err("source directory changed while its edit was being prepared".into());
@@ -300,13 +362,18 @@ impl AppState {
         source_id: &str,
         sync_base: Option<bool>,
     ) -> Result<Value, String> {
-        let mut row = self.commit_project_configuration_with_observation(
+        super::assert_source_project_scope(project_id);
+        let mut row = self.commit_project_source_configuration(
             project_id,
+            source_id,
             |projects| {
                 let source = projects.source_mut(project_id, source_id).ok_or_else(|| {
                     format!("unknown source_id {source_id} in project {project_id}")
                 })?;
                 source.sync_base = sync_base;
+                if projects.owns_added_source(project_id, source_id) {
+                    projects.reconcile_edited_source(project_id, source_id);
+                }
                 Ok(())
             },
             None,
@@ -331,6 +398,10 @@ pub(in crate::app) fn remote_mutation_paths(mutation: &UpdateSource) -> Vec<Path
     if mutation.new_remote.is_none() {
         return Vec::new();
     }
+    source_update_paths(mutation)
+}
+
+pub(in crate::app) fn source_update_paths(mutation: &UpdateSource) -> Vec<PathBuf> {
     std::iter::once(mutation.path.clone())
         .chain(mutation.new_path.iter().cloned())
         .chain(
@@ -361,51 +432,76 @@ fn usable_remote_or_clear(remote: &str) -> Result<String, String> {
     }
 }
 
-/// Source settings and their Git writes take one turn together. Keep the old,
-/// new and independent workspace repository locks through config settlement.
+/// The old, new and independent workspace repositories serialize the Git
+/// work. A captured source revision also rejects edits to a repointed source.
 pub(in crate::app) struct SerializedSourceUpdate {
     pub(in crate::app) mutation: UpdateSource,
     pub(in crate::app) captured: SourceUpdateScope,
+    pub(in crate::app) revision: Option<TopologyRevision>,
     pub(in crate::app) state: Option<std::sync::Weak<AppMutex>>,
     pub(in crate::app) environments: Option<crate::app::snapshot_projection::RepositoryRefresh>,
     pub(in crate::app) configuration_probe: Option<(
         crate::app::snapshot_projection::ProjectSnapshotRefresh,
         crate::app::read_view::ReadViewSlot,
     )>,
+    pub(in crate::app) origin_clock: Option<Arc<AtomicU64>>,
 }
 
-pub(in crate::app) struct LockedSourceUpdate {
+pub(in crate::app) struct ObservedSourceUpdate {
     pub(in crate::app) updated: SourceUpdated,
-    _held: Vec<crate::source_sync::SyncLock>,
     configuration_observed: Option<crate::app::snapshot_projection::RenderedProjectSnapshotRefresh>,
 }
 
 impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
-    type Output = LockedSourceUpdate;
+    type Output = ObservedSourceUpdate;
 
     fn perform(self) -> Result<crate::lifecycle::Performed<Self::Output>, String> {
         use crate::source_sync::{SyncLock, SERVICE_FETCH_DEADLINE};
-        let mut paths = vec![self.mutation.path.clone()];
-        paths.extend(self.mutation.new_path.iter().cloned());
-        paths.extend(
-            self.mutation
-                .workspace_checkouts
-                .iter()
-                .map(|checkout| checkout.path.clone()),
-        );
-        let held = SyncLock::acquire_many(&paths, SERVICE_FETCH_DEADLINE)?;
         if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
             let app = state.lock().unwrap();
             self.captured
                 .validate(&app, self.mutation.new_path.as_deref())?;
         }
+        let paths = source_update_paths(&self.mutation);
+        let held = SyncLock::acquire_many(&paths, SERVICE_FETCH_DEADLINE)?;
+        if self
+            .revision
+            .as_ref()
+            .is_some_and(|revision| !revision.is_current())
+        {
+            return Err(super::MOVED_GIT_SOURCE.into());
+        }
         let project_source = match &self.captured {
-            SourceUpdateScope::Project(source) => {
-                Some((source.project_id.clone(), source.source_id.clone()))
-            }
+            SourceUpdateScope::Project {
+                source,
+                project_only,
+            } => Some((
+                source.project_id.clone(),
+                source.source_id.clone(),
+                *project_only,
+            )),
             SourceUpdateScope::Environment { .. } => None,
         };
+        if let Some(clock) = self.origin_clock {
+            // Clone claims must observe the Git write before it starts, even
+            // while app settlement is still pending.
+            clock.fetch_add(1, Ordering::Release);
+        }
         let performed = self.mutation.perform();
+        let configuration_observed = self.configuration_probe.zip(project_source).and_then(
+            |((refresh, clock), (project, source, project_only))| {
+                performed.as_ref().ok().map(|performed| {
+                    refresh.render_updated_source(
+                        &project,
+                        &source,
+                        project_only,
+                        &performed.output,
+                        clock.next_version(),
+                    )
+                })
+            },
+        );
+        drop(held);
         if let Some(refresh) = &self.environments {
             if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
                 refresh.recapture(&state.lock().unwrap());
@@ -413,21 +509,10 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
             refresh.observe(&paths);
         }
         let performed = performed?;
-        let configuration_observed = self.configuration_probe.zip(project_source).map(
-            |((refresh, clock), (project, source))| {
-                refresh.render_updated_source(
-                    &project,
-                    &source,
-                    &performed.output,
-                    clock.next_version(),
-                )
-            },
-        );
         Ok(crate::lifecycle::Performed {
             change: performed.change,
-            output: LockedSourceUpdate {
+            output: ObservedSourceUpdate {
                 updated: performed.output,
-                _held: held,
                 configuration_observed,
             },
         })
@@ -466,14 +551,30 @@ pub(in crate::app) fn checked_source_edit(
 
 /// Revalidation names the actual reference owner; an environment needs no project proxy.
 pub(in crate::app) enum SourceUpdateScope {
-    Project(ResolvedProjectSource),
-    Environment { id: String, source: ProjectSource },
+    Project {
+        source: ResolvedProjectSource,
+        project_only: bool,
+    },
+    Environment {
+        id: String,
+        source: ProjectSource,
+    },
 }
 impl SourceUpdateScope {
     fn validate(&self, app: &AppState, candidate: Option<&std::path::Path>) -> Result<(), String> {
         match self {
-            Self::Project(captured) => {
+            Self::Project {
+                source: captured,
+                project_only,
+            } => {
                 app.validate_source_location(captured)?;
+                if app
+                    .projects
+                    .owns_added_source(&captured.project_id, &captured.source_id)
+                    != *project_only
+                {
+                    return Err(super::MOVED_GIT_SOURCE.into());
+                }
                 if let Some(candidate) = candidate {
                     app.refuse_source_directory_claim(candidate)?;
                     app.refuse_source_duplicate(
@@ -498,11 +599,5 @@ impl SourceUpdateScope {
             }
         }
         Ok(())
-    }
-}
-
-impl LockedSourceUpdate {
-    pub(in crate::app) fn into_parts(self) -> (SourceUpdated, Vec<crate::source_sync::SyncLock>) {
-        (self.updated, self._held)
     }
 }

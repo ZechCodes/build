@@ -81,24 +81,21 @@ pub(in crate::app) fn execute(
 }
 /// Keep deletion and reclaim fenced through publication and terminal recording.
 struct CreationActivity {
-    state: std::sync::Weak<AppMutex>,
+    _filesystem: FilesystemLease,
 }
 impl CreationActivity {
     fn new(state: &Arc<AppMutex>, record: &MutationRecord) -> Result<Self, String> {
         let mut app = state.lock().unwrap();
         guard_archived_creation_record(&app, record)
             .map_err(crate::app::projects::archive_error_string)?;
-        app.active_deferred_filesystem_jobs += 1;
-        Ok(Self {
-            state: Arc::downgrade(state),
-        })
-    }
-}
-impl Drop for CreationActivity {
-    fn drop(&mut self) {
-        if let Some(state) = self.state.upgrade() {
-            state.lock().unwrap().active_deferred_filesystem_jobs -= 1;
-        }
+        let project = record.execution["project_key"]
+            .as_str()
+            .and_then(|key| app.project_id_for_archive_key(key));
+        let lease = match project {
+            Some(project) => app.claim_project_filesystem(&project),
+            None => app.claim_device_filesystem(),
+        };
+        Ok(Self { _filesystem: lease })
     }
 }
 fn provision(
@@ -394,20 +391,24 @@ fn run_workspace(
     observer: Option<WorkspaceCreationObserver>,
     no_prior_workspace_effects: bool,
 ) -> Result<Value, String> {
-    let work = {
+    let (work, filesystem) = {
         let mut app = LoggedAppLock::lock(state, "workspace.creation.prepare");
         let work =
             app.prepare_creation_workspace(reserved, observer, no_prior_workspace_effects)?;
-        app.active_deferred_filesystem_jobs += 1;
+        let filesystem = app.claim_git_filesystem(&work);
         app.active_device_registry_jobs += 1;
-        work
+        (work, filesystem)
     };
-    run_work(state, work)
+    run_work(state, work, filesystem)
 }
-fn run_work(state: &Arc<AppMutex>, work: crate::app::DeferredGit) -> Result<Value, String> {
+fn run_work(
+    state: &Arc<AppMutex>,
+    work: crate::app::DeferredGit,
+    filesystem: Option<FilesystemLease>,
+) -> Result<Value, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work.run()));
     let mut app = LoggedAppLock::lock(state, "workspace.creation.settle");
-    app.active_deferred_filesystem_jobs -= 1;
+    drop(filesystem);
     app.active_device_registry_jobs -= 1;
     #[cfg(test)]
     let result = match result {
@@ -668,14 +669,14 @@ fn cleanup(
         "running",
         Some("Cleaning up…"),
     );
-    let work = {
+    let (work, filesystem) = {
         let mut app = LoggedAppLock::lock(state, "workspace.creation.prepare_cleanup");
         let work = app.prepare_creation_cleanup(&reserved)?;
-        app.active_deferred_filesystem_jobs += 1;
+        let filesystem = app.claim_git_filesystem(&work);
         app.active_device_registry_jobs += 1;
-        work
+        (work, filesystem)
     };
-    if let Err(error) = run_work(state, work) {
+    if let Err(error) = run_work(state, work, filesystem) {
         progress(
             state,
             &record.operation_id,

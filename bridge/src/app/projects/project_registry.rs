@@ -8,6 +8,7 @@ mod test_support;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::isolation::Isolation;
 use crate::reclaim::TaskStallThresholds;
@@ -79,12 +80,22 @@ pub(in crate::app) struct ProjectConfiguration {
 }
 
 impl ProjectConfiguration {
-    pub(super) fn capture(projects: &ProjectRegistry, project_id: &str) -> Self {
-        let environment_id = &projects
-            .get(project_id)
-            .expect("resolved project")
-            .environment_id;
-        Self::capture_environment(projects, environment_id)
+    pub(super) fn capture(
+        projects: &ProjectRegistry,
+        project_id: &str,
+        project_only: bool,
+    ) -> Self {
+        let project = projects.get(project_id).expect("resolved project");
+        if project_only {
+            return Self {
+                records: vec![(
+                    project.id.clone(),
+                    ProjectConfigurationRecord::capture(project),
+                )],
+                environments: Vec::new(),
+            };
+        }
+        Self::capture_environment(projects, &project.environment_id)
     }
 
     pub(in crate::app) fn capture_environment(
@@ -225,6 +236,7 @@ pub(in crate::app) struct ProjectRegistry {
     observation_projects: crate::observation_changes::ChangeKeys,
     observation_bindings: crate::observation_changes::ChangeKeys,
     source_topology: topology::SourceTopology,
+    source_origin_clock: Arc<AtomicU64>,
     entity_project: HashMap<String, String>,
     entity_project_path: HashMap<String, String>,
     next_project: u64,
@@ -414,11 +426,20 @@ impl ProjectRegistry {
             observation_projects: Default::default(),
             observation_bindings: Default::default(),
             source_topology: Default::default(),
+            source_origin_clock: Default::default(),
             entity_project: HashMap::new(),
             entity_project_path: HashMap::new(),
             next_project: 1,
             parked: Vec::new(),
         }
+    }
+
+    pub(in crate::app) fn source_origin_clock(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.source_origin_clock)
+    }
+
+    pub(in crate::app) fn source_origin_revision(&self) -> u64 {
+        self.source_origin_clock.load(Ordering::Acquire)
     }
 
     /// Keep one project's configuration while its folder is away.
@@ -662,8 +683,51 @@ impl ProjectRegistry {
         if project.repo_path == source.path {
             project.base_branch = source.base_branch.clone();
         }
-        self.reconcile_project_sources(project_id);
+        self.reconcile_edited_source(project_id, source_id);
         Ok(())
+    }
+
+    pub(super) fn owns_added_source(&self, project_id: &str, source_id: &str) -> bool {
+        self.get(project_id).is_some_and(|project| {
+            project
+                .added_sources
+                .iter()
+                .any(|source| source.id == source_id)
+                && !self
+                    .environment(&project.environment_id)
+                    .is_some_and(|environment| {
+                        environment
+                            .sources
+                            .iter()
+                            .any(|source| source.id == source_id)
+                    })
+        })
+    }
+
+    /// An edit to a stored addition updates that reference and its effective
+    /// row. It cannot change source allocation or a sibling's configuration.
+    pub(super) fn reconcile_edited_source(&mut self, project_id: &str, source_id: &str) {
+        if !self.owns_added_source(project_id, source_id) {
+            self.reconcile_project_sources(project_id);
+            return;
+        }
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id == project_id)
+            .expect("resolved source owner");
+        let effective = project
+            .sources
+            .iter()
+            .find(|source| source.id == source_id)
+            .expect("edited source is live");
+        let stored = project
+            .added_sources
+            .iter_mut()
+            .find(|source| source.id == source_id)
+            .expect("edited source is project-owned");
+        *stored = effective.clone();
+        self.publish_project_source_topology(project_id);
     }
 
     pub(in crate::app) fn set_sources(

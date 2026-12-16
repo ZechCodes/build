@@ -3504,6 +3504,28 @@ dependent project projections; other references to the directory keep their
 settings. Git mutations invalidate views for every referencing project and
 affected checkout, while sync status remains keyed by project and source.
 The shared common-Git-directory lock continues to serialize repository work.
+Git mutations, source sync and directory cuts capture their source and workspace
+identities before acquiring that lock. A worker that waited for Git releases
+the lock before rechecking app state and retries within the original deadline.
+Captured topology revisions reject repoints and replacement registrations, even
+when the final path is unchanged. Git releases its lock before the worker
+recaptures observations or settles the result. Source sync holds a filesystem
+lease for the source checkout through settlement and keeps requested syncs
+queued when removal owns that source.
+
+Deferred filesystem work carries its checkout paths from admission to
+settlement. Workspace lifecycle checks match overlapping roots, including
+aliases across projects. Work with unresolved ownership keeps its device-wide
+lease. Source edits discover and recheck their member projects at admission
+and settlement. An inherited move keeps the source-move fences for every
+member between those sections.
+
+Diff refresh publishes changed run stats from a snapshot assembled outside
+the app guard. A newer snapshot can invalidate the assembled update. Two
+rejected attempts lead to one synchronous publication from current state so
+Git subscribers still receive the committed refresh. That fallback logs
+`fallback=sync` with its attempt count under the diff refresh label.
+
 The M3.2 `project.rename` and `environment.rename` change display names
 only: a nonempty trimmed line of at most 200 UTF-8 bytes, with control characters
 and Unicode line/paragraph separators refused. IDs, source mounts and paths stay
@@ -3892,20 +3914,27 @@ workspace's checkouts, reached without a symlink and holding no repository of
 its own (`bridge/src/reclaim/artifacts.rs`). The trash is emptied with the
 lock released.
 
+Reclaim reservations cover physical checkout aliases, including aliases in
+other projects. Reclaim and prune give any sync already running on one of the
+workspace's Git sources time to finish. The sync service retains a request
+when a live reclaim or prune already holds that source.
+
 The bridge never removes a workspace on its own. `workspace.reclaim` (the
 project agent's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
 refuses at once on the holds the app state knows, then reserves the workspace
-and measures Git off the lock. A deferred write-back can hand the drain
-another stage (`AppState::apply_deferred_stage`). The measurement is the
-sweep's, on the same budget and the same killable reading, so it has ended
-before the reservation's 15-minute backstop could. Once measured, reclaim reads
-every hold again under the lock, reads Git once more on a short budget (five
-seconds, `unmeasured` past it) so a commit that landed meanwhile still holds
-the workspace, logs `workspace_reclaimed` on each linked
-task without waking its trackers, and removes the workspace through the same
-path as `workspace.delete`. That path stops every agent and terminal anywhere
-under the workspace root first. Once the checkouts are gone, the drain deletes
-the local branch each one carried (#167), through Done's `BranchDeletion`
+and measures Git off the app lock using the sweep's bounded, killable reader.
+The first settlement rechecks the workspace revision, storage boundary and
+live holds, then defers a five-second final Git probe with the reservation
+still in force. This probe catches a commit made after the first reading.
+Final settlement rechecks topology and current holds, including task links,
+before releasing the reservation and handing removal to the drain.
+Both probes must end before the reservation's 15-minute backstop, and an
+over-budget probe holds the workspace as `unmeasured`. Reclaim logs
+`workspace_reclaimed` on each linked task without waking its trackers and
+removes the workspace through the same path as `workspace.delete`. That path
+stops every agent and terminal anywhere under the workspace root first. Once
+the checkouts are gone, the drain deletes the local branch each one carried
+(#167), through Done's `BranchDeletion`
 (`app/workspaces/branch_delete/`): measured off the lock, deleted only at the
 commit the checks passed, never a default branch, never a branch checked out
 anywhere, never one with commits no remote has or whose remote cannot say which

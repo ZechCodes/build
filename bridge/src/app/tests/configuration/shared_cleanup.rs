@@ -168,7 +168,7 @@ async fn clone_cleanup_claim_blocks_admission_and_prepared_settlement_during_del
         );
         // Settle the old job first so the generic filesystem-job guard does
         // not hide whether workspace admission observes the deletion claim.
-        assert_eq!(app.active_deferred_filesystem_jobs, 0);
+        assert_eq!(app.filesystem_job_count(), 0);
         let directory = app.handle(req(
             "workspace.add_directory",
             json!({"workspace_id":workspace_id,"path":child}),

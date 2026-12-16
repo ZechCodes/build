@@ -1,20 +1,14 @@
 //! `workspace.reclaim`: remove a workspace whose work is somewhere else and
 //! whose tasks are finished, logged on each of those tasks.
 //!
-//! Three steps, because measuring Git can take minutes and the app mutex must
-//! not wait on it. Under the mutex, the holds only the app state knows are
-//! read and the workspace is reserved, so nothing starts in it. With the mutex
-//! released, the Git state Done reads is measured, on the service's budget:
-//! each repository is read in a process of its own that is killed when the
-//! budget runs out or the daemon stops, so the measurement has ended, one way
-//! or the other, before the reservation does. Under the mutex again, the
-//! reservation ends, every hold is read once more, Git is given a last look,
-//! and the removal is handed
-//! to the drain the way `workspace.delete` hands it: every agent and terminal
-//! anywhere in the workspace stops first, and the files go only once they
-//! have. Once the checkouts are gone, the drain takes the branch each of them
-//! carried, under Done's branch rules (`branch_delete`), and each linked
-//! task records what became of it (#167).
+//! The app checks the live holds and reserves the workspace before either Git
+//! probe runs. Both the initial probe and the short final probe run in the
+//! drain with the app mutex released. Their settlements recheck the holds and
+//! workspace identity. After the final check, the same guarded section ends
+//! the reservation and hands removal to the drain, where agents and terminals
+//! stop before files are removed. Once the checkouts are gone, the drain takes
+//! their branches under Done's branch rules (`branch_delete`) and records the
+//! outcome on each linked task (#167).
 
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::workspaces::branch_delete::BranchDeletion;
@@ -23,28 +17,48 @@ use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::reclaim::{Budget, LinkedTask, ReclaimPolicy};
 use crate::tracker::{Actor, TaskEventKind};
-use crate::workspace::Workspace;
+use crate::workspace::{TopologyRevision, Workspace};
 use serde_json::{json, Value};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-/// The Git measurement, run with the mutex released, and the decision it
-/// feeds, made under it.
-struct MeasureBeforeReclaim {
+struct ReclaimClaim {
     workspace: Workspace,
     boundary: WorkspaceBoundary,
+    revision: TopologyRevision,
+    reserved_since: Instant,
     actor: Actor,
     params: Value,
     policy: ReclaimPolicy,
     stop: Arc<AtomicBool>,
-    /// What the measurement found, for the decision to read.
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbePhase {
+    Initial,
+    Final,
+}
+
+struct MeasureBeforeReclaim {
+    claim: Arc<ReclaimClaim>,
+    phase: ProbePhase,
     measured: Mutex<Vec<&'static str>>,
 }
 
 impl DeferredGitWork for MeasureBeforeReclaim {
+    fn blocks_unrelated_filesystem(&self) -> bool {
+        false
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
-        let budget = self.policy.budget(Arc::clone(&self.stop));
-        let blockers = git_holds(&self.workspace, &self.boundary, &self.policy, &budget);
+        let claim = &self.claim;
+        let stop = Arc::clone(&claim.stop);
+        let budget = match self.phase {
+            ProbePhase::Initial => claim.policy.budget(stop),
+            ProbePhase::Final => claim.policy.final_check_budget(stop),
+        };
+        let blockers = git_holds(&claim.workspace, &claim.boundary, &claim.policy, &budget);
         *self
             .measured
             .lock()
@@ -61,13 +75,88 @@ impl DeferredGitWork for MeasureBeforeReclaim {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        app.decide_reclaim(
-            &self.workspace,
-            &self.boundary,
-            &self.actor,
-            &self.params,
-            &measured,
-        )
+        let result = self.claim.checked_workspace(app, &measured);
+        if result.is_err() || self.phase == ProbePhase::Final {
+            self.claim.release(app);
+        }
+        let (workspace, tasks) = result?;
+        if self.phase == ProbePhase::Final {
+            app.remove_reclaimed_workspace(&workspace, &tasks, &self.claim)?;
+        } else {
+            self.claim.defer_probe(app, ProbePhase::Final);
+        }
+        Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
+    }
+}
+
+impl ReclaimClaim {
+    fn defer_probe(self: &Arc<Self>, app: &mut AppState, phase: ProbePhase) {
+        app.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+            call: Box::new(MeasureBeforeReclaim {
+                claim: Arc::clone(self),
+                phase,
+                measured: Mutex::new(Vec::new()),
+            }),
+            params: self.params.clone(),
+            invalidates: false,
+            registry_change: true,
+            #[cfg(test)]
+            gate: None,
+        })));
+    }
+
+    fn reservation<'a>(&self, app: &'a AppState) -> Option<&'a super::ReclaimReservation> {
+        app.reclaim_reserved
+            .get(&self.workspace.id)
+            .filter(|reservation| reservation.since == self.reserved_since)
+    }
+
+    fn release(&self, app: &mut AppState) {
+        if self.reservation(app).is_some() {
+            app.release_reservation(&self.workspace.id);
+        }
+    }
+
+    fn checked_workspace(
+        &self,
+        app: &AppState,
+        measured: &[&'static str],
+    ) -> Result<(Workspace, Vec<LinkedTask>), String> {
+        let workspace = app
+            .workspaces
+            .get(&self.workspace.id)
+            .ok_or_else(|| format!("unknown workspace_id: {}", self.workspace.id))?;
+        if !self
+            .reservation(app)
+            .is_some_and(super::ReclaimReservation::live)
+            || app.deferred_work.is_some()
+            || app.workspace_removal_busy(&workspace.id)
+            || app.workspace_has_moving_source(workspace)
+            || app.workspace_contains_pending_shell(&workspace.id)
+        {
+            return Err(crate::reclaim::BUSY.to_string());
+        }
+        app.refuse_removing_what_is_not_builds(workspace)?;
+        if self.stop.load(Ordering::Relaxed)
+            || !self.revision.is_current()
+            || self.boundary.validate().is_err()
+        {
+            return Err(reclaim_refusal(
+                &workspace.name,
+                &[crate::reclaim::HOLD_UNMEASURED],
+            ));
+        }
+        let tasks = app.tasks_of_workspace(&workspace.id);
+        let mut holds = app.live_holds(workspace, &tasks);
+        for blocker in measured {
+            if !holds.contains(blocker) {
+                holds.push(blocker);
+            }
+        }
+        if !holds.is_empty() {
+            return Err(reclaim_refusal(&workspace.name, &holds));
+        }
+        Ok((workspace.clone(), tasks.unwrap_or_default()))
     }
 }
 
@@ -82,105 +171,60 @@ impl AppState {
     ) -> Result<Value, String> {
         self.mark_device_lifecycle_dirty()?;
         let workspace = self.workspace_to_remove(params)?;
+        if self.workspace_has_moving_source(&workspace) {
+            return Err(crate::reclaim::BUSY.into());
+        }
         let boundary = self.refuse_removing_what_is_not_builds(&workspace)?;
         let tasks = self.tasks_of_workspace(&workspace.id);
         let holds = self.live_holds(&workspace, &tasks);
         if !holds.is_empty() {
             return Err(reclaim_refusal(&workspace.name, &holds));
         }
+        let revision = self
+            .workspaces
+            .topology_revision(&workspace.id)
+            .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
         self.reserve_workspace(&workspace.id);
         let answer = json!({ "workspace_id": workspace.id, "deleted": true });
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(MeasureBeforeReclaim {
-                workspace,
-                boundary,
-                actor: actor.clone(),
-                params: params.clone(),
-                policy: self.reclaim_policy.clone(),
-                stop: Arc::clone(&self.reclaim_stop),
-                measured: Mutex::new(Vec::new()),
-            }),
+        let claim = Arc::new(ReclaimClaim {
+            reserved_since: self.reclaim_reserved[&workspace.id].since,
+            workspace,
+            boundary,
+            revision,
+            actor: actor.clone(),
             params: params.clone(),
-            invalidates: false,
-            registry_change: true,
-            #[cfg(test)]
-            gate: None,
-        })));
+            policy: self.reclaim_policy.clone(),
+            stop: Arc::clone(&self.reclaim_stop),
+        });
+        claim.defer_probe(self, ProbePhase::Initial);
         Ok(answer)
     }
 
-    /// The measurement is back: end the reservation, read every hold again,
-    /// and either refuse or hand the removal to the drain.
-    fn decide_reclaim(
+    fn remove_reclaimed_workspace(
         &mut self,
-        measured_workspace: &Workspace,
-        boundary: &WorkspaceBoundary,
-        actor: &Actor,
-        params: &Value,
-        measured: &[&'static str],
-    ) -> Result<Value, String> {
-        self.release_reservation(&measured_workspace.id);
-        let workspace = self
-            .workspaces
-            .get(&measured_workspace.id)
-            .cloned()
-            .ok_or_else(|| format!("unknown workspace_id: {}", measured_workspace.id))?;
-        if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
-            || self.workspace_contains_pending_shell(&workspace.id)
-        {
-            return Err(crate::reclaim::BUSY.to_string());
-        }
-        self.refuse_removing_what_is_not_builds(&workspace)?;
-        if boundary.validate().is_err() {
-            return Err(reclaim_refusal(
-                &workspace.name,
-                &[crate::reclaim::HOLD_UNMEASURED],
-            ));
-        }
-        let tasks = self.tasks_of_workspace(&workspace.id);
-        let mut holds = self.live_holds(&workspace, &tasks);
-        for blocker in measured {
-            if !holds.contains(blocker) {
-                holds.push(blocker);
-            }
-        }
-        if holds.is_empty() {
-            holds = self.last_look(&workspace, boundary);
-        }
-        if !holds.is_empty() {
-            return Err(reclaim_refusal(&workspace.name, &holds));
-        }
-        self.log_reclaim(&workspace, &tasks.unwrap_or_default(), actor);
+        workspace: &Workspace,
+        tasks: &[LinkedTask],
+        claim: &ReclaimClaim,
+    ) -> Result<(), String> {
+        self.log_reclaim(workspace, tasks, &claim.actor);
         // The branches are measured and deleted in the drain, once the
         // checkouts are gone; nothing about them is read under the mutex.
         let reclaiming = Reclaiming {
-            actor: actor.clone(),
+            actor: claim.actor.clone(),
             branches: BranchDeletion::every_branch_of(
-                &workspace,
+                workspace,
                 &self.default_branches(&workspace.project_id),
             ),
         };
         self.remove_workspace(
-            &workspace,
-            params,
+            workspace,
+            &claim.params,
             Removal::Reclaim(reclaiming),
-            boundary.clone(),
+            claim.boundary.clone(),
         )?;
         self.workspace_lifecycle.remove(&workspace.id);
         self.persist_workspace_lifecycle();
-        Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
-    }
-
-    /// Git read once more, under the mutex, just before the removal: a commit
-    /// or an edit that landed after the measurement, by anything Build did
-    /// not start, still holds the workspace. Bounded, because the mutex is
-    /// held: a workspace too slow to read in time is held as unmeasured.
-    fn last_look(&self, workspace: &Workspace, boundary: &WorkspaceBoundary) -> Vec<&'static str> {
-        let budget = self
-            .reclaim_policy
-            .final_check_budget(Arc::clone(&self.reclaim_stop));
-        git_holds(workspace, boundary, &self.reclaim_policy, &budget)
+        Ok(())
     }
 
     /// The tasks linking one workspace, or why they could not be read.

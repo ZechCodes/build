@@ -165,10 +165,24 @@ impl ProjectRegistry {
             self.source_topology.publish_project(project);
         }
     }
+
+    pub(super) fn publish_project_source_topology(&mut self, id: &str) {
+        if self.source_topology.staged {
+            return;
+        }
+        if let Some(project) = self.projects.iter().find(|p| p.id == id) {
+            self.source_topology.publish_project(project);
+        }
+    }
 }
 
 impl ProjectConfiguration {
     pub(in crate::app) fn publish_source_topology_changes(&self, projects: &mut ProjectRegistry) {
+        if self.environments.is_empty() {
+            for (project, _) in &self.records {
+                projects.publish_project_source_topology(project);
+            }
+        }
         for environment in &self.environments {
             projects.publish_environment_topology(&environment.id);
         }

@@ -71,6 +71,148 @@ fn published_source(app: &AppState, project: &str, source: &Value) -> Value {
 }
 
 #[test]
+fn inherited_source_move_excludes_member_subscription_misses() {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_for_test, SourceEditOperation,
+    };
+    use crate::app::session_control::SessionControl;
+    use crate::execution::{session::Opening, CallContext};
+    use crate::timing::WaitTimer;
+    use crate::transport::Frame;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let nonmember_home = root.path().join("nonmember");
+    std::fs::create_dir(&nonmember_home).unwrap();
+    let nonmember = app.add_project(nonmember_home, "main".into());
+    let state = app.shared();
+    let services = state.lock().unwrap().session_control_services(&state);
+    let lane = SessionControl::start(services);
+    let (replies, received) = std::sync::mpsc::channel();
+    let sender = CallContext::legacy(
+        "client",
+        Opening::new(),
+        Arc::new(move |reply| replies.send(reply).is_ok()),
+    )
+    .bound(1, Arc::new(|| true), Arc::new(Mutex::new(())));
+    let subscribe = |project: &str, source: &str| {
+        let frame = Frame {
+            session_id: "client".into(),
+            message_id: "subscribe".into(),
+            frame_type: "data".into(),
+            sender: "client".into(),
+            created_at: String::new(),
+            payload: json!({"id":"sub","method":"changes.subscribe","params":{
+                "subscription_id":"test",
+                "scope":{"kind":"project_source","project_id":project,
+                    "source_id":source,"source_path":root.path().join("shared")},
+                "kinds":["terminals"],"mode":"realtime"
+            }}),
+        };
+        assert!(lane.offer(&sender, &frame, WaitTimer::start()).is_ok());
+        received.recv_timeout(Duration::from_secs(5)).unwrap()
+    };
+    for project in ["proj-1", "proj-2"] {
+        assert_ne!(subscribe(project, "missing")["error_code"], "busy");
+    }
+    let params = json!({"environment_id":"env-1","source_id":"source-2",
+        "path":root.path().join("target")});
+    let lease =
+        reserve_source_edit_for_test(&state, SourceEditOperation::EnvironmentUpdate, &params);
+    for project in ["proj-1", "proj-2"] {
+        let miss = subscribe(project, "missing");
+        assert_eq!(miss["error_code"], "busy", "member {project}: {miss}");
+        let hit = subscribe(project, "source-2");
+        assert_eq!(hit["ok"], true, "listed source {project}: {hit}");
+    }
+    let unrelated = subscribe(&nonmember, "missing");
+    assert_ne!(unrelated["error_code"], "busy", "nonmember: {unrelated}");
+    drop(lease);
+    for project in ["proj-1", "proj-2"] {
+        assert_ne!(subscribe(project, "missing")["error_code"], "busy");
+    }
+}
+
+#[test]
+fn project_owned_source_edit_preserves_sibling_configuration_and_scope() {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_for_test, SourceEditOperation,
+    };
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let root = tempfile::tempdir().unwrap();
+    let app = fixture(root.path());
+    let sibling = app
+        .projects
+        .source_topology_revision("proj-1", "source-2")
+        .unwrap();
+    let state = Arc::new(AppMutex::new(app));
+    let params =
+        json!({"project_id":"proj-2","source_id":"source-3","path":root.path().join("target")});
+    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::ProjectUpdate, &params);
+    assert!(lease.covers(&ScopeKey::Project("proj-2".into()), ScopeMode::Exclusive));
+    assert!(!lease.covers(&ScopeKey::Project("proj-1".into()), ScopeMode::Shared));
+    drop(lease);
+    let mut remote_params = params.clone();
+    remote_params["remote"] = json!("https://example.invalid/new.git");
+    let lease =
+        reserve_source_edit_for_test(&state, SourceEditOperation::ProjectUpdate, &remote_params);
+    assert!(lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    drop(lease);
+
+    let mut app = Arc::try_unwrap(state).ok().unwrap().into_state();
+    let before = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+    let updated = ok(&mut app, "project.update_source", params);
+    assert!(updated["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["path"] == json!(root.path().join("target"))));
+    let config: Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(config["environments"], before["environments"]);
+    assert_eq!(config["projects"][0], before["projects"][0]);
+    assert!(sibling.is_current());
+}
+
+#[test]
+fn inherited_source_move_releases_git_before_settlement() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let source = root.path().join("shared");
+    let params = json!({"environment_id":"env-1","source_id":"source-2",
+        "path":root.path().join("target")});
+    let (answer, job) = app.dispatch_deferring("environment.update_source", &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let done = job.unwrap().run();
+    let lease = crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO);
+    assert!(
+        lease.is_some(),
+        "Git was still reserved during source settlement"
+    );
+    drop(lease);
+    let result = app.apply_deferred_stage("environment.update_source", &params, done);
+    let DeferredNext::Again(next) = result else {
+        panic!("a source move must defer the configuration observation");
+    };
+    let done = next.run();
+    let lease = crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO);
+    assert!(
+        lease.is_some(),
+        "configuration settlement still owns the Git lock"
+    );
+    drop(lease);
+    let DeferredNext::Answered(result) =
+        app.apply_deferred_stage("environment.update_source", &params, done)
+    else {
+        panic!("the source move takes exactly two probes");
+    };
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
 fn environment_source_edits_publish_fresh_dependent_remotes_immediately() {
     let root = tempfile::tempdir().unwrap();
     let mut app = fixture(root.path());

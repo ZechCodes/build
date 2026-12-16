@@ -13,12 +13,17 @@ type Work<T> = Box<dyn FnOnce() -> T + Send>;
 type Apply<T> = Box<dyn FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send>;
 
 struct FileJob<T> {
+    paths: Vec<PathBuf>,
     work: Mutex<Option<Work<T>>>,
     result: Mutex<Option<T>>,
     apply: Mutex<Option<Apply<T>>>,
 }
 
 impl<T: Send + 'static> DeferredGitWork for FileJob<T> {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(self.paths.iter().map(PathBuf::as_path).collect())
+    }
+
     fn run(&self, _params: &Value) -> Result<Value, String> {
         let work = self.work.lock().unwrap().take().expect("one file service");
         *self.result.lock().unwrap() = Some(work());
@@ -46,11 +51,13 @@ pub(super) fn encode_error(error: ApiError) -> String {
 impl AppState {
     pub(super) fn defer_file<T: Send + 'static>(
         &mut self,
+        paths: Vec<PathBuf>,
         work: impl FnOnce() -> T + Send + 'static,
         apply: impl FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send + 'static,
     ) -> Value {
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(FileJob {
+                paths,
                 work: Mutex::new(Some(Box::new(work))),
                 result: Mutex::new(None),
                 apply: Mutex::new(Some(Box::new(apply))),
@@ -179,6 +186,7 @@ impl AppState {
     ) -> Value {
         let captured = target.clone();
         self.defer_file(
+            vec![target.recorded_root.clone()],
             move || captured.prepare(),
             move |app, prepared| apply(app, target, prepared),
         )
@@ -346,6 +354,7 @@ impl AppState {
             let reopened = app.file_reopen(&target)?;
             let root = prepared.root.clone();
             Ok(app.defer_file(
+                vec![root.clone()],
                 move || {
                     #[cfg(test)]
                     super::service_test::service();

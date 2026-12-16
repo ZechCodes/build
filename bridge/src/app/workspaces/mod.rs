@@ -16,6 +16,7 @@ mod deferred_creation;
 mod deletion;
 mod directories;
 mod discovery;
+pub(in crate::app) mod filesystem_claims;
 pub(in crate::app) mod git_initialization;
 pub(in crate::app) mod journal_creation;
 mod lock;
@@ -67,6 +68,14 @@ struct WorkspaceCreateWork {
 }
 
 impl DeferredGitWork for WorkspaceCreateWork {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(
+            std::iter::once(self.workspace.root.as_path())
+                .chain(self.sources.iter().map(|source| source.path.as_path()))
+                .collect(),
+        )
+    }
+
     fn invalidates_on_error(&self) -> bool {
         true
     }

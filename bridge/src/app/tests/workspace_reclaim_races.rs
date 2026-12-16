@@ -8,8 +8,8 @@
 
 use super::tracker_tools::coding_agent;
 use super::workspace_reclaim::{
-    build_output_in, call, finish, impatient, lifecycle, linked_workspace, now_ms, pruning,
-    root_and_checkout, timeline_kinds,
+    build_output_in, call, finish, impatient, lifecycle, linked_workspace, next_reclaim_work,
+    now_ms, pruning, root_and_checkout, timeline_kinds,
 };
 use super::*;
 use crate::app::workspaces::PrunePhase;
@@ -21,7 +21,12 @@ use crate::reclaim::{GitProbe, ReclaimPolicy};
 use std::path::Path;
 use std::sync::Arc;
 
+mod aliases;
+mod lifecycle;
 mod reviews;
+mod source_moves;
+mod source_sync;
+mod topology;
 
 /// An agent on the workspace's own conversation, as `(owner, agent_id)`, with
 /// nothing queued for it.
@@ -613,6 +618,109 @@ fn a_reclaim_whose_git_reading_runs_out_is_refused() {
     assert!(gone(&pid), "the reading was killed");
 }
 
+#[test]
+fn explicit_reclaim_final_git_probe_releases_app_lock_but_keeps_workspace_reserved() {
+    use std::time::{Duration, Instant};
+
+    let (tmp, state, _project, ws, task) = linked_workspace();
+    finish(&state, &task);
+    let (root, _checkout) = root_and_checkout(&state, &ws);
+    let (hang, pid) = (
+        tmp.path().join("hang"),
+        tmp.path().join("final-reading.pid"),
+    );
+    let params = json!({ "workspace_id": ws });
+    let (answer, measuring) = {
+        let mut app = state.lock().unwrap();
+        app.reclaim_policy = ReclaimPolicy {
+            git: probe_hanging_once(&hang, &pid),
+            final_check_time: Duration::from_secs(3),
+            ..ReclaimPolicy::default()
+        };
+        app.dispatch_deferring("workspace.reclaim", &params)
+    };
+    assert!(answer.is_ok(), "{answer:?}");
+    let mut measured = measuring.unwrap().run();
+    std::fs::write(&hang, "").unwrap();
+
+    let settling = Arc::clone(&state);
+    let reclaim = std::thread::spawn(move || loop {
+        let next =
+            settling
+                .lock()
+                .unwrap()
+                .apply_deferred_stage("workspace.reclaim", &params, measured);
+        match next {
+            DeferredNext::Answered(answer) => break answer,
+            DeferredNext::Again(work) => measured = work.run(),
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !pid.exists() && !reclaim.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lock_and_fence = state.try_lock().map(|app| app.workspace_reserved(&ws));
+    let answer = reclaim.join().unwrap();
+
+    assert!(pid.exists(), "the last-look probe must run");
+    assert!(
+        matches!(lock_and_fence, Ok(true)),
+        "the final Git probe must leave the app lock available and keep the workspace reserved"
+    );
+    assert_eq!(
+        answer.unwrap_err(),
+        "Build cannot reclaim quiet yet: Build could not finish measuring it."
+    );
+    assert!(gone(&pid), "the final probe was killed");
+    assert!(root.exists());
+    assert!(!state.lock().unwrap().workspace_reserved(&ws));
+}
+
+#[test]
+fn an_open_task_linked_after_explicit_reclaims_final_probe_keeps_the_workspace() {
+    let (_tmp, state, project, ws, task) = linked_workspace();
+    finish(&state, &task);
+    let other_task = super::tracker::filed(&mut state.lock().unwrap(), &project, "New work");
+    let other_task = other_task["id"].as_str().unwrap();
+    let (root, _checkout) = root_and_checkout(&state, &ws);
+    let params = json!({ "workspace_id": ws });
+    let (answer, measuring) = state
+        .lock()
+        .unwrap()
+        .dispatch_deferring("workspace.reclaim", &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let initial = measuring.unwrap().run();
+    let next = state
+        .lock()
+        .unwrap()
+        .apply_deferred_stage("workspace.reclaim", &params, initial);
+    let DeferredNext::Again(final_probe) = next else {
+        panic!("reclaim must defer its final Git probe");
+    };
+    assert!(state.lock().unwrap().workspace_reserved(&ws));
+    let final_reading = final_probe.run();
+
+    let linked = link_task(
+        &mut state.lock().unwrap(),
+        json!({ "task_id": other_task, "workspace_id": ws }),
+    );
+    assert_eq!(linked["ok"], true, "{linked:?}");
+    let next =
+        state
+            .lock()
+            .unwrap()
+            .apply_deferred_stage("workspace.reclaim", &params, final_reading);
+    let DeferredNext::Answered(refused) = next else {
+        panic!("an open task linked during reclaim must prevent removal");
+    };
+    assert_eq!(
+        refused.unwrap_err(),
+        "Build cannot reclaim quiet yet: a task linked to it is not Done."
+    );
+    assert!(root.exists());
+    assert!(!state.lock().unwrap().workspace_reserved(&ws));
+}
+
 /// A stopped service measures nothing more: the last verdict stands.
 #[test]
 fn a_stopped_service_keeps_the_last_verdict() {
@@ -752,16 +860,13 @@ fn reclaim_measures_off_the_lock_and_holds_the_workspace_meanwhile() {
     );
     assert!(deliverable(&state).is_empty(), "held while measuring");
 
-    let measured = measuring.run();
-    let removing =
-        match state
-            .lock()
-            .unwrap()
-            .apply_deferred_stage("workspace.reclaim", &params, measured)
-        {
-            DeferredNext::Again(removing) => removing,
-            DeferredNext::Answered(answer) => panic!("the removal was not handed on: {answer:?}"),
-        };
+    let final_probe = next_reclaim_work(&state, &params, measuring);
+    assert!(state.lock().unwrap().workspace_reserved(&ws));
+    assert!(
+        deliverable(&state).is_empty(),
+        "held until the final probe settles"
+    );
+    let removing = next_reclaim_work(&state, &params, final_probe);
     assert!(!state.lock().unwrap().workspace_reserved(&ws));
     let removed = removing.run();
     let answered =
@@ -771,7 +876,7 @@ fn reclaim_measures_off_the_lock_and_holds_the_workspace_meanwhile() {
             .apply_deferred_stage("workspace.reclaim", &params, removed)
         {
             DeferredNext::Answered(answer) => answer,
-            DeferredNext::Again(_) => panic!("a third stage"),
+            DeferredNext::Again(_) => panic!("reclaim deferred more work after removal"),
         };
     let answered = answered.unwrap();
     assert_eq!(answered["workspace_id"], ws.as_str());
@@ -790,16 +895,8 @@ fn a_root_redirected_after_explicit_reclaim_decides_is_not_deleted() {
         .unwrap()
         .dispatch_deferring("workspace.reclaim", &params);
     assert!(answered.is_ok(), "{answered:?}");
-    let measured = deferred.unwrap().run();
-    let removing =
-        match state
-            .lock()
-            .unwrap()
-            .apply_deferred_stage("workspace.reclaim", &params, measured)
-        {
-            DeferredNext::Again(removing) => removing,
-            DeferredNext::Answered(answer) => panic!("reclaim did not reach deletion: {answer:?}"),
-        };
+    let final_probe = next_reclaim_work(&state, &params, deferred.unwrap());
+    let removing = next_reclaim_work(&state, &params, final_probe);
     let outside = tmp.path().join("unrelated-clone");
     std::fs::rename(&root, &outside).unwrap();
     std::os::unix::fs::symlink(&outside, &root).unwrap();
@@ -810,7 +907,7 @@ fn a_root_redirected_after_explicit_reclaim_decides_is_not_deleted() {
         .unwrap()
         .apply_deferred_stage("workspace.reclaim", &params, result);
     let DeferredNext::Answered(answer) = settled else {
-        panic!("a third stage");
+        panic!("reclaim deferred more work after removal");
     };
     assert!(answer.is_err(), "substituted root was removed");
     assert!(outside.join(checkout.strip_prefix(&root).unwrap()).exists());
@@ -916,12 +1013,19 @@ fn a_commit_after_the_reclaim_measured_keeps_the_workspace() {
     git_in(&checkout, &["add", "late.txt"]);
     git_in(&checkout, &["commit", "-m", "late work"]);
 
-    let decided =
-        state
-            .lock()
-            .unwrap()
-            .apply_deferred_stage("workspace.reclaim", &params, measured);
-    let DeferredNext::Answered(refused) = decided else {
+    let next = state
+        .lock()
+        .unwrap()
+        .apply_deferred_stage("workspace.reclaim", &params, measured);
+    let DeferredNext::Again(final_probe) = next else {
+        panic!("reclaim must defer the final Git probe");
+    };
+    let measured = final_probe.run();
+    let next = state
+        .lock()
+        .unwrap()
+        .apply_deferred_stage("workspace.reclaim", &params, measured);
+    let DeferredNext::Answered(refused) = next else {
         panic!("the removal was handed on after a late commit");
     };
     assert_eq!(

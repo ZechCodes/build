@@ -11,7 +11,7 @@ impl AppState {
         id: &str,
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
     ) -> Result<Value, String> {
-        self.commit_project_configuration_using(id, change, None, |app, id| {
+        self.commit_project_configuration_using(id, false, change, None, |app, id| {
             Ok(app.project_json(app.projects.get(id).expect("staged project")))
         })
     }
@@ -19,9 +19,10 @@ impl AppState {
     pub(in crate::app) fn capture_prospective_project_refresh(
         &mut self,
         id: &str,
+        project_only: bool,
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
     ) -> Result<ProjectSnapshotRefresh, String> {
-        let mut configuration = ProjectConfiguration::capture(&self.projects, id);
+        let mut configuration = ProjectConfiguration::capture(&self.projects, id, project_only);
         let result = self
             .projects
             .without_source_topology_publication(change)
@@ -38,6 +39,24 @@ impl AppState {
     ) -> Result<Value, String> {
         self.commit_project_configuration_using(
             id,
+            false,
+            change,
+            observed,
+            AppState::project_json_observed,
+        )
+    }
+
+    pub(super) fn commit_project_source_configuration(
+        &mut self,
+        id: &str,
+        source_id: &str,
+        change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
+        observed: Option<RenderedProjectSnapshotRefresh>,
+    ) -> Result<Value, String> {
+        let project_only = self.projects.owns_added_source(id, source_id);
+        self.commit_project_configuration_using(
+            id,
+            project_only,
             change,
             observed,
             AppState::project_json_observed,
@@ -47,6 +66,7 @@ impl AppState {
     fn commit_project_configuration_using(
         &mut self,
         id: &str,
+        project_only: bool,
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
         observed: Option<RenderedProjectSnapshotRefresh>,
         render: fn(&AppState, &str) -> Result<Value, String>,
@@ -55,7 +75,7 @@ impl AppState {
         self.projects
             .get(id)
             .ok_or_else(|| format!("unknown project: {id}"))?;
-        let mut configuration = ProjectConfiguration::capture(&self.projects, id);
+        let mut configuration = ProjectConfiguration::capture(&self.projects, id, project_only);
         let previous = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         let mut observation = self.capture_configuration_observations();
         let changed = self
@@ -69,8 +89,12 @@ impl AppState {
             self.swap_configuration_observations(&mut observation);
             return Err(error);
         }
-        self.projects
-            .without_source_topology_publication(|projects| projects.reconcile_project_sources(id));
+        if !project_only {
+            self.projects
+                .without_source_topology_publication(|projects| {
+                    projects.reconcile_project_sources(id);
+                });
+        }
         if let Some(observed) = &observed {
             self.install_project_snapshot_refresh(observed.clone());
         }

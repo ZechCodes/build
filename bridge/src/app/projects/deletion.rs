@@ -1,8 +1,9 @@
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::scopes::ScopeKey;
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 struct DeleteProjectFiles {
     project_id: String,
@@ -10,9 +11,20 @@ struct DeleteProjectFiles {
     rift_root: PathBuf,
     retirements: Vec<crate::reaper::Retirement>,
     checkouts: Vec<(PathBuf, PathBuf)>,
+    _project_lease: FilesystemLease,
 }
 
 impl DeferredGitWork for DeleteProjectFiles {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(
+            self.roots
+                .iter()
+                .map(PathBuf::as_path)
+                .chain(self.checkouts.iter().map(|(_, path)| path.as_path()))
+                .collect(),
+        )
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         for retirement in &self.retirements {
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
@@ -90,8 +102,9 @@ impl AppState {
         if params.get("confirm").and_then(Value::as_bool) != Some(true) {
             return Err("project.delete requires confirm: true".into());
         }
-        if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+        if self.project_deletion_in_progress
+            || self.deferred_work.is_some()
+            || self.project_filesystem_busy(&project_id)
             || self.session_registry.pending_shell_for_project(&project_id)
         {
             return Err("another filesystem operation is still running".into());
@@ -185,6 +198,7 @@ impl AppState {
         let retirements = self.retire_project_roots(&session_roots);
         self.revoke_project_agents(&run_ids);
         self.project_deletion_in_progress = true;
+        let project_lease = self.claim_project_filesystem(&project_id);
         self.publish_read_metadata();
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(DeleteProjectFiles {
@@ -193,6 +207,7 @@ impl AppState {
                 rift_root: self.project_worktrees_root(&project_id),
                 retirements,
                 checkouts,
+                _project_lease: project_lease,
             }),
             params: params.clone(),
             invalidates: true,
@@ -405,6 +420,9 @@ fn validate_deletion_paths(
         .collect();
     for root in roots {
         let root = AppState::canonical_root(root);
+        if app.workspace_reclaim_overlaps(std::slice::from_ref(&root)) {
+            return Err(crate::reclaim::RESERVED.into());
+        }
         if protected_sources
             .iter()
             .any(|source| source.starts_with(&root))

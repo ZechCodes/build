@@ -4,7 +4,7 @@ use super::*;
 impl AppState {
     pub(in crate::app) fn workspace_metadata_busy(&self, id: &str) -> bool {
         self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspace_filesystem_busy(id)
             || self.workspace_reserved(id)
             || self.workspace_has_pending_shell(id)
     }

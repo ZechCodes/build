@@ -13,7 +13,7 @@ impl AppState {
         // Off-lock jobs write workspace snapshots back. Wait for them, and
         // never accept a lock after a removal has already been admitted.
         if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspace_filesystem_busy(&workspace_id)
             || self.workspace_reserved(&workspace_id)
             || self.workspace_has_pending_shell(&workspace_id)
         {

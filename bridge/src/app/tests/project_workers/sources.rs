@@ -159,6 +159,37 @@ impl TwoSources {
         let moved = init_repo_named(&self.root, "assets-moved");
         json!({ "project_id": self.project_id, "source_id": "source-3", "path": moved })
     }
+
+    fn inherit_docs(&mut self) -> (String, Value) {
+        assert_eq!(self.remove_docs()["ok"], true);
+        let environment = self
+            .state
+            .project_for(&self.project_id)
+            .unwrap()
+            .environment_id
+            .clone();
+        let added = self.state.handle(req(
+            "environment.add_source",
+            json!({"environment_id":environment,"path":self.root.join("docs")}),
+        ));
+        assert_eq!(added["ok"], true, "{added}");
+        let source = added["result"]["sources"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["id"]
+            .clone();
+        (environment, source)
+    }
+
+    fn add_sibling_worker(&mut self) -> (String, String) {
+        let sibling = self
+            .state
+            .add_environment_sibling_for_test(&self.project_id);
+        let owner = ensure(&mut self.state, &sibling);
+        let worker = add_worker(&mut self.state, &owner, json!({"name":"Sibling editor"}));
+        (owner, worker)
+    }
 }
 
 /// A turn queued for a worker — the delivery that will start it — holds
@@ -449,10 +480,10 @@ fn overlapping_source_moves_hold_workers_until_both_settle() {
     }
 }
 
-/// Counted worker-start holds span the off-mutex Git-lock wait, and the old
-/// and new repository locks span settlement, including a stale-record refusal.
+/// Counted worker-start holds span the Git wait and the later settlement,
+/// including a stale-record refusal. Git locks end when their work completes.
 #[test]
-fn source_move_keeps_sync_locks_and_worker_hold_through_settlement() {
+fn source_move_keeps_worker_hold_and_releases_git_before_settlement() {
     for stale_record in [false, true] {
         let f = TwoSources::new();
         let params = f.move_params();
@@ -463,7 +494,7 @@ fn source_move_keeps_sync_locks_and_worker_hold_through_settlement() {
         let (held, _) = SyncLock::acquire(&old, Duration::ZERO).unwrap();
         let pending = {
             let mut app = shared.lock().unwrap();
-            app.project_update_source(&params).unwrap();
+            app.project_update_source_claimed(&params).unwrap();
             app.take_deferred().unwrap()
         };
         let (answered, answers) = std::sync::mpsc::channel();
@@ -487,8 +518,8 @@ fn source_move_keeps_sync_locks_and_worker_hold_through_settlement() {
         drop(held);
 
         let done = answers.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert!(SyncLock::acquire(&old, Duration::ZERO).is_none());
-        assert!(SyncLock::acquire(&new, Duration::ZERO).is_none());
+        assert!(SyncLock::acquire(&old, Duration::ZERO).is_some());
+        assert!(SyncLock::acquire(&new, Duration::ZERO).is_some());
         {
             let mut app = shared.lock().unwrap();
             assert!(app
@@ -694,31 +725,97 @@ fn terminal_ok(handler: &crate::carrier::FrameHandler, method: &str, params: Val
 }
 
 #[test]
+fn inherited_edit_fences_worker_starts_in_every_member() {
+    for repoint in [false, true] {
+        let mut f = TwoSources::new();
+        let (environment, source) = f.inherit_docs();
+        let sibling = f.add_sibling_worker();
+        let workers = [(f.owner, f.worker), sibling];
+        let mut params = json!({"environment_id":environment,"source_id":source,"name":"Edited"});
+        if repoint {
+            params["path"] = json!(init_repo_named(&f.root, "moved-environment-source"));
+        }
+        let (gate, paused) = crate::app::OffLockGate::new();
+        f.state.off_lock_gate = Some(gate);
+        let state = f.state.shared();
+        let reply = frame_on_a_thread(&state, "source-edit", "environment.update_source", params);
+        paused.wait_for_arrival();
+        state.lock().unwrap().off_lock_gate = None;
+        for (owner, worker) in &workers {
+            let scratch =
+                AppState::canonical_root(&state.lock().unwrap().runs[owner].worktree.path);
+            let error = ensure_agent_tab(
+                &state,
+                &scratch,
+                owner,
+                worker,
+                &ModelChoice::default(),
+                "blocked source edit",
+            )
+            .err()
+            .expect("each member's worker start must be refused");
+            assert!(error.contains("folders is moving"), "{error}");
+        }
+        paused.release();
+        let reply = reply.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        for (owner, worker) in &workers {
+            state
+                .lock()
+                .unwrap()
+                .refuse_worker_during_source_move(owner, worker)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_queued_start_in_each_member_prevents_an_inherited_move() {
+    for queue_sibling in [false, true] {
+        let mut f = TwoSources::new();
+        let (environment, source) = f.inherit_docs();
+        let sibling = f.add_sibling_worker();
+        let (owner, worker) = if queue_sibling {
+            sibling
+        } else {
+            (f.owner, f.worker)
+        };
+        let queued = f.state.handle(req(
+            "thread.post",
+            json!({
+                "entity_id":owner,"agent_id":worker,"body":"edit the docs"
+            }),
+        ));
+        assert_eq!(queued["ok"], true, "{queued}");
+        let target = init_repo_named(&f.root, "moved-environment-source");
+        let refused = f.state.handle(req(
+            "environment.update_source",
+            json!({
+                "environment_id":environment,"source_id":source,"path":target
+            }),
+        ));
+        let name = if queue_sibling {
+            "Sibling editor"
+        } else {
+            "Editor"
+        };
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("Stop {name} first")),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn environment_move_releases_worker_hold_after_concurrent_rename_or_removal() {
     use crate::app::runtime::deferred::DeferredNext;
     for remove in [false, true] {
         let mut f = TwoSources::new();
-        assert_eq!(f.remove_docs()["ok"], true);
-        let environment = f
-            .state
-            .projects
-            .get(&f.project_id)
-            .unwrap()
-            .environment_id
-            .clone();
-        let added = f.state.handle(req(
-            "environment.add_source",
-            json!({
-                "environment_id":environment,"path":f.root.join("docs")
-            }),
-        ));
-        assert_eq!(added["ok"], true, "{added}");
-        let source = added["result"]["sources"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["id"]
-            .clone();
+        let (environment, source) = f.inherit_docs();
         let target = init_repo_named(&f.root, "environment-moved");
         let params = json!({"environment_id":environment,"source_id":source,"path":target});
         f.state.environment_update_source(&params).unwrap();
@@ -732,7 +829,7 @@ fn environment_move_releases_worker_hold_after_concurrent_rename_or_removal() {
                 _ => panic!("source move must retain its holds through the observation stage"),
             };
         f.assert_worker_starts_blocked();
-        assert!(SyncLock::acquire(&target, Duration::ZERO).is_none());
+        assert!(SyncLock::acquire(&target, Duration::ZERO).is_some());
         // Admission normally fences both edits. Inject the concurrent registry
         // change to exercise settlement's independent stale-input defense, as
         // the configuration revalidation tests do. Refused retries own no hold.

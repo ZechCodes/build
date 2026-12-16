@@ -594,7 +594,7 @@ fn archive_admission_hold_releases_poisoned_mutex() {
     .unwrap();
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let app = f.state.lock().unwrap();
-        assert_eq!(app.active_deferred_filesystem_jobs, 1);
+        assert_eq!(app.filesystem_job_count(), 1);
         panic!("panic while reserving a workspace under the app mutex");
     }));
     assert!(panic.is_err());
@@ -606,7 +606,7 @@ fn archive_admission_hold_releases_poisoned_mutex() {
         f.state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .active_deferred_filesystem_jobs,
+            .filesystem_job_count(),
         0
     );
 }

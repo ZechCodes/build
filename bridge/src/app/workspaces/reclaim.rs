@@ -31,6 +31,8 @@
 
 mod digest;
 mod explicit;
+#[cfg(test)]
+mod legacy_deletion_tests;
 mod notice;
 
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
@@ -73,6 +75,10 @@ type LinkedTasks = Result<HashMap<String, Vec<LinkedTask>>, String>;
 pub(in crate::app) struct ReclaimReservation {
     /// Canonical, like every turn's and terminal's root.
     root: PathBuf,
+    /// The workspace root and checkout paths used by overlapping aliases.
+    paths: Vec<PathBuf>,
+    /// Source refs shared with the workspace's Git checkouts.
+    sources: Vec<PathBuf>,
     since: Instant,
 }
 
@@ -88,9 +94,34 @@ pub(in crate::app) fn reserved_holds(
     reserved: &HashMap<String, ReclaimReservation>,
     root: &Path,
 ) -> bool {
-    reserved
-        .values()
-        .any(|reservation| reservation.live() && root.starts_with(&reservation.root))
+    reserved.values().any(|reservation| {
+        reservation.live() && reservation.paths.iter().any(|path| root.starts_with(path))
+    })
+}
+
+fn workspace_paths(workspace: &Workspace) -> impl Iterator<Item = &Path> {
+    std::iter::once(workspace.root.as_path()).chain(
+        workspace
+            .directories
+            .iter()
+            .map(|directory| directory.path.as_path()),
+    )
+}
+
+fn git_source_paths(workspace: &Workspace) -> impl Iterator<Item = &Path> {
+    workspace
+        .directories
+        .iter()
+        .filter(|directory| directory.is_git)
+        .map(|directory| directory.source_path.as_path())
+}
+
+fn paths_overlap(paths: &[PathBuf], other: &[PathBuf]) -> bool {
+    paths.iter().any(|path| {
+        other
+            .iter()
+            .any(|candidate| path.starts_with(candidate) || candidate.starts_with(path))
+    })
 }
 
 /// Where a prune stands, for a test racing it.
@@ -529,6 +560,58 @@ impl AppState {
         self.reclaim_reserved
             .get(workspace_id)
             .is_some_and(ReclaimReservation::live)
+            || self
+                .workspaces
+                .get(workspace_id)
+                .is_some_and(|workspace| self.reclaim_overlaps_workspace(workspace))
+    }
+
+    fn reclaim_overlaps_workspace(&self, workspace: &Workspace) -> bool {
+        if self.reclaim_reserved.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths(workspace_paths(workspace));
+        self.workspace_reclaim_overlaps(&paths)
+    }
+
+    /// Keep the refs checked by an in-flight reclaim or prune stable while a
+    /// source service pass is deciding whether to fetch.
+    pub(in crate::app) fn reclaim_blocks_source_sync(&self, path: &Path) -> bool {
+        if self.reclaim_reserved.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths([path]);
+        self.reclaim_reserved.values().any(|reservation| {
+            reservation.live()
+                && (paths_overlap(&paths, &reservation.sources)
+                    || paths_overlap(&paths, &reservation.paths))
+        })
+    }
+
+    pub(super) fn workspace_removal_busy(&self, workspace_id: &str) -> bool {
+        if self.workspace_filesystem_busy(workspace_id) {
+            return true;
+        }
+        self.workspaces.get(workspace_id).is_some_and(|workspace| {
+            git_source_paths(workspace).any(|source| self.path_filesystem_busy(source))
+                || self.project_deletion_overlaps_workspace(workspace)
+        })
+    }
+
+    fn project_deletion_overlaps_workspace(&self, workspace: &Workspace) -> bool {
+        if self.project_deletion_fences.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths(workspace_paths(workspace));
+        self.project_deletion_fences
+            .iter()
+            .any(|deletion| paths_overlap(&paths, &deletion.roots))
+    }
+
+    pub(in crate::app) fn workspace_reclaim_overlaps(&self, paths: &[PathBuf]) -> bool {
+        self.reclaim_reserved
+            .values()
+            .any(|reservation| reservation.live() && paths_overlap(paths, &reservation.paths))
     }
 
     /// Refuse to start something that writes inside a reserved workspace: a
@@ -549,10 +632,17 @@ impl AppState {
             return;
         };
         let root = Self::canonical_root(&workspace.root);
+        let mut paths = self.filesystem_paths(workspace_paths(workspace));
+        if !paths.contains(&root) {
+            paths.push(root.clone());
+        }
+        let sources = self.filesystem_paths(git_source_paths(workspace));
         self.reclaim_reserved.insert(
             workspace_id.to_string(),
             ReclaimReservation {
                 root,
+                paths,
+                sources,
                 since: Instant::now(),
             },
         );
@@ -589,9 +679,9 @@ impl AppState {
     ) -> Option<(Vec<&'static str>, Vec<LinkedTask>)> {
         let workspace = self.workspaces.get(workspace_id)?;
         let busy = self.refuse_archived_project(&workspace.project_id).is_err()
-            || self.project_deletion_in_progress
             || self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspace_removal_busy(workspace_id)
+            || self.workspace_has_moving_source(workspace)
             || self.workspace_contains_pending_shell(workspace_id)
             || self.upload_open_within(&Self::canonical_root(&workspace.root))
             || (!reserved && self.workspace_reserved(workspace_id));

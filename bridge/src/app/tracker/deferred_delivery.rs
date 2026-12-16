@@ -99,9 +99,7 @@ impl AppState {
             Ok(git) => {
                 // Claim before the service releases the app mutex. Provisioning
                 // persists a workspace snapshot just like an ordinary RPC job.
-                if git.is_some() {
-                    self.active_deferred_filesystem_jobs += 1;
-                }
+                self.claim_delivery_filesystem(&intent.id, git.as_ref());
                 if git.as_ref().is_some_and(|git| git.registry_change) {
                     self.active_device_registry_jobs += 1;
                 }
@@ -192,9 +190,7 @@ impl AppState {
         result: Option<Result<Value, String>>,
     ) -> Result<(), String> {
         // Settlement still holds the app mutex, including every error path.
-        if work.git.is_some() {
-            self.active_deferred_filesystem_jobs -= 1;
-        }
+        self.release_delivery_filesystem(&work.intent.id);
         if work.git.as_ref().is_some_and(|git| git.registry_change) {
             self.active_device_registry_jobs -= 1;
         }

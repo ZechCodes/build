@@ -1,5 +1,6 @@
 use crate::api::ApiError;
 use crate::app::runtime::lifecycle::{LifecycleOutcome, WorktreeLifecycleJob};
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
     worktree_diff_json, AppMutex, AppState, DeferredGit,
@@ -9,6 +10,7 @@ use crate::lifecycle::{PendingRow, WorktreeChange};
 use crate::timing::LoggedAppLock;
 use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
+use std::path::Path;
 use std::sync::Arc;
 
 /// Bounded log labels, captured before the worker consumes the job.
@@ -98,6 +100,8 @@ pub(in crate::app) enum DeferredWork {
     /// A read of something outside the state entirely — another program's
     /// answer, such as `gh`'s — whose answer is the whole result.
     External(Box<dyn FnOnce() -> Result<Value, String> + Send>),
+    /// A source edit that makes its own guarded claims and returns a settled reply.
+    SourceEdit(Box<dyn FnOnce() -> Result<Value, String> + Send>),
 }
 
 /// How the drain holds a deferred reply to the result type `api/v1` declares
@@ -121,6 +125,7 @@ pub(in crate::app) enum DeferredNext {
 pub(in crate::app) struct DeferredJob {
     work: DeferredWork,
     check: Option<DeferredResultCheck>,
+    filesystem: Option<FilesystemLease>,
 }
 
 impl DeferredJob {
@@ -129,6 +134,7 @@ impl DeferredJob {
         DeferredDone {
             outcome: self.work.run(),
             check: self.check,
+            filesystem: self.filesystem,
         }
     }
 }
@@ -138,6 +144,7 @@ impl DeferredJob {
 pub(in crate::app) struct DeferredDone {
     outcome: DeferredOutcome,
     check: Option<DeferredResultCheck>,
+    filesystem: Option<FilesystemLease>,
 }
 
 #[cfg(test)]
@@ -159,17 +166,23 @@ impl DeferredDone {
 }
 
 impl DeferredWork {
-    fn blocks_unrelated_filesystem(&self) -> bool {
+    fn claim_filesystem(&self, app: &mut AppState) -> Option<FilesystemLease> {
         match self {
-            Self::Git(git) => git.call.blocks_unrelated_filesystem(),
-            _ => true,
+            Self::Git(git) => app.claim_git_filesystem(git),
+            Self::Read(read) => Some(app.claim_filesystem_paths(read.subject.filesystem_paths())),
+            Self::Watch(_) | Self::SourceEdit(_) => None,
+            Self::Lifecycle(job) => Some(match job.filesystem_paths() {
+                Some(paths) => app.claim_filesystem_paths(paths.iter().map(|path| path.as_path())),
+                None => app.claim_device_filesystem(),
+            }),
+            Self::External(_) => Some(app.claim_device_filesystem()),
         }
     }
     pub(in crate::app) fn changes_device_registry(&self) -> bool {
         match self {
             Self::Lifecycle(_) => true,
             Self::Git(git) => git.registry_change,
-            Self::Read(_) | Self::Watch(_) | Self::External(_) => false,
+            Self::Read(_) | Self::Watch(_) | Self::External(_) | Self::SourceEdit(_) => false,
         }
     }
     /// The lock-free phase. Consumes the work so nothing can run it twice.
@@ -192,7 +205,7 @@ impl DeferredWork {
                 DeferredOutcome::Read(read.run())
             }
             Self::Watch(watch) => DeferredOutcome::Watch(watch.run()),
-            Self::External(read) => DeferredOutcome::Read(read()),
+            Self::External(read) | Self::SourceEdit(read) => DeferredOutcome::Read(read()),
         }
     }
 }
@@ -239,15 +252,6 @@ pub(in crate::app) enum DeferredOutcome {
     Read(Result<Value, String>),
     /// The subscribe/unsubscribe reply, watchers reconciled.
     Watch(Value),
-}
-
-impl DeferredOutcome {
-    fn blocks_unrelated_filesystem(&self) -> bool {
-        match self {
-            Self::Git { git, .. } => git.call.blocks_unrelated_filesystem(),
-            _ => true,
-        }
-    }
 }
 
 /// A read whose git work needs nothing the app mutex holds: the lock resolves
@@ -387,6 +391,24 @@ pub(in crate::app) enum ReadSubject {
 }
 
 impl ReadSubject {
+    fn filesystem_paths(&self) -> Vec<&Path> {
+        match self {
+            Self::ProjectList { projects } => projects
+                .iter()
+                .flat_map(|project| {
+                    std::iter::once(project.repo_path.as_path())
+                        .chain(project.sources.iter().map(|source| source.path.as_path()))
+                })
+                .collect(),
+            Self::Project { repo_path, .. } | Self::Unpublished { repo_path } => vec![repo_path],
+            Self::Worktree { external, .. } => vec![&external.path],
+            Self::Run { worktree_path, .. } => vec![worktree_path],
+            Self::Stage {
+                object_database, ..
+            } => vec![object_database],
+        }
+    }
+
     pub(in crate::app) fn conditional_key(&self) -> Result<Option<String>, String> {
         let material = match self {
             Self::Worktree {
@@ -791,8 +813,7 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> Result<Value, String> {
-        self.active_deferred_filesystem_jobs -=
-            usize::from(done.outcome.blocks_unrelated_filesystem());
+        drop(done.filesystem);
         if match &done.outcome {
             DeferredOutcome::Lifecycle(_) => true,
             DeferredOutcome::Git { git, .. } => git.registry_change,
@@ -804,6 +825,7 @@ impl AppState {
         let DeferredDone {
             outcome: done,
             check,
+            ..
         } = done;
         // Whether the git that just ran off-lock CHANGED anything. A read
         // deferred its work to keep the mutex free and writes nothing back, so
@@ -907,13 +929,15 @@ impl AppState {
         let check = self.deferred_result_check.take();
         let work = self.deferred_work.take()?;
         // Claim before either the relay or MCP drain releases the mutex.
-        // Unscoped jobs retain the device-wide exclusion. Project deletion
-        // protects its exact identities and paths with its own fence.
-        self.active_deferred_filesystem_jobs += usize::from(work.blocks_unrelated_filesystem());
+        let filesystem = work.claim_filesystem(self);
         if work.changes_device_registry() {
             self.active_device_registry_jobs += 1;
         }
-        Some(DeferredJob { work, check })
+        Some(DeferredJob {
+            work,
+            check,
+            filesystem,
+        })
     }
 
     /// Name the result type the verb just dispatched declares, for the work

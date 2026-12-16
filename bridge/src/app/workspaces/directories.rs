@@ -15,16 +15,18 @@
 //! that is not there.
 
 use super::{materialize_source, workspace_json};
-use crate::app::git::deferred::DeferredGitWork;
+use crate::app::git::deferred::{acquire_validated, validate_topology, DeferredGitWork};
 use crate::app::{expand_tilde, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
 use crate::workspace::{
-    MaterializedDirectory, Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource,
+    MaterializedDirectory, TopologyRevision, Workspace, WorkspaceDirectory, WorkspaceRegistry,
+    WorkspaceSource,
 };
 use crate::worktree::WorktreeManager;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// What one added directory is made from.
 ///
@@ -48,6 +50,7 @@ struct AddWorkspaceDirectory {
     registry_root: PathBuf,
     rift_root: PathBuf,
     workspace_id: String,
+    workspace_root: PathBuf,
     /// The name the checkout's branch is cut under — the workspace's own
     /// directory name, exactly as creation names it.
     workspace_name: String,
@@ -56,10 +59,19 @@ struct AddWorkspaceDirectory {
     isolation: Isolation,
     captured_source: Option<crate::app::projects::ResolvedProjectSource>,
     source_state: Option<std::sync::Weak<AppMutex>>,
+    topology: Vec<TopologyRevision>,
     secret_sources: super::secret_sources::SecretSourcePolicy,
 }
 
 impl DeferredGitWork for AddWorkspaceDirectory {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        let mut paths = vec![self.workspace_root.as_path()];
+        if let DirectorySeed::Local(source) = &self.seed {
+            paths.push(&source.path);
+        }
+        Some(paths)
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         let mut registry = WorkspaceRegistry::load(&self.registry_root)?;
         let workspace = registry.materialize_directory(
@@ -81,25 +93,17 @@ impl DeferredGitWork for AddWorkspaceDirectory {
     }
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+        validate_topology(&self.topology)?;
+        if let Some(source) = &self.captured_source {
+            app.validate_source_location(source)?;
+        }
         reload(app, &self.workspace_id);
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
     }
 }
 
 impl AddWorkspaceDirectory {
-    /// An added local directory is another cut. Resolve its base OID once,
-    /// while source Git and settings updates cannot change the captured root.
-    fn pin_local_base(&self, source: &WorkspaceSource) -> Result<Option<String>, String> {
-        if !source.is_git {
-            return Ok(None);
-        }
-        let (_held, _) = crate::source_sync::SyncLock::acquire(
-            &source.path,
-            crate::source_sync::CUT_FETCH_DEADLINE,
-        )
-        .ok_or_else(|| {
-            "Another source operation is still running; try adding the directory again.".to_string()
-        })?;
+    fn validate_source(&self) -> Result<(), String> {
         if let (Some(captured), Some(state)) = (
             &self.captured_source,
             self.source_state
@@ -108,6 +112,23 @@ impl AddWorkspaceDirectory {
         ) {
             state.lock().unwrap().validate_source_location(captured)?;
         }
+        validate_topology(&self.topology)
+    }
+
+    /// An added local directory is another cut. Resolve its base OID once,
+    /// while source Git and settings updates cannot change the captured root.
+    fn pin_local_base(&self, source: &WorkspaceSource) -> Result<Option<String>, String> {
+        if !source.is_git {
+            self.validate_source()?;
+            return Ok(None);
+        }
+        let _held = acquire_validated(
+            &source.path,
+            Instant::now() + crate::source_sync::CUT_FETCH_DEADLINE,
+            "Another source operation is still running; try adding the directory again.",
+            || self.validate_source(),
+        )?;
+        validate_topology(&self.topology)?;
         git2::Repository::open(&source.path)
             .and_then(|repo| {
                 repo.revparse_single(&source.base_branch)?
@@ -118,12 +139,14 @@ impl AddWorkspaceDirectory {
     }
 
     fn make(&self, directory: &WorkspaceDirectory) -> Result<MaterializedDirectory, String> {
+        validate_topology(&self.topology)?;
         self.secret_sources.path(&directory.path)?;
         match &self.seed {
             DirectorySeed::Local(source) => {
                 self.secret_sources.copying(source, &directory.path)?;
                 let start = self.pin_local_base(source)?;
                 self.secret_sources.copying(source, &directory.path)?;
+                validate_topology(&self.topology)?;
                 let (branch, isolation) = materialize_source(
                     source,
                     &directory.path,
@@ -182,11 +205,16 @@ struct RemoveWorkspaceDirectory {
     registry_root: PathBuf,
     rift_root: PathBuf,
     workspace_id: String,
+    workspace_root: PathBuf,
     directory: WorkspaceDirectory,
     retirements: Vec<crate::reaper::Retirement>,
 }
 
 impl DeferredGitWork for RemoveWorkspaceDirectory {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(vec![&self.workspace_root, &self.directory.source_path])
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         for retirement in &self.retirements {
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
@@ -257,6 +285,25 @@ fn reload(app: &mut AppState, workspace_id: &str) {
 }
 
 impl AppState {
+    fn capture_directory_source_topology(
+        &mut self,
+        source: Option<&crate::app::projects::ResolvedProjectSource>,
+    ) -> Result<Vec<TopologyRevision>, String> {
+        let Some(source) = source else {
+            return Ok(Vec::new());
+        };
+        let idle = self
+            .source_moves
+            .idle_revision(&source.project_id)
+            .ok_or_else(|| crate::app::projects::MOVED_GIT_SOURCE.to_string())?;
+        Ok(self
+            .projects
+            .source_topology_revision(&source.project_id, &source.source_id)
+            .into_iter()
+            .chain(std::iter::once(idle))
+            .collect())
+    }
+
     /// `workspace.add_directory` — one more directory in a workspace that is
     /// already standing.
     ///
@@ -294,14 +341,22 @@ impl AppState {
             }
             _ => None,
         };
+        let source_topology = self.capture_directory_source_topology(captured_source.as_ref())?;
         let directory = self
             .workspaces
             .begin_directory(&workspace.id, seed.source())?;
+        let topology = self
+            .workspaces
+            .topology_revision(&workspace.id)
+            .into_iter()
+            .chain(source_topology)
+            .collect();
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(AddWorkspaceDirectory {
                 registry_root: self.workspaces.root().to_path_buf(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 workspace_id: workspace.id.clone(),
+                workspace_root: workspace.root.clone(),
                 workspace_name: workspace
                     .root
                     .file_name()
@@ -313,6 +368,7 @@ impl AppState {
                 seed,
                 captured_source,
                 source_state: self.source_validation_handle(),
+                topology,
                 secret_sources,
             }),
             params: params.clone(),
@@ -354,6 +410,7 @@ impl AppState {
                 registry_root: self.workspaces.root().to_path_buf(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 workspace_id: workspace.id.clone(),
+                workspace_root: workspace.root.clone(),
                 directory,
                 retirements,
             }),
@@ -420,7 +477,7 @@ impl AppState {
     fn workspace_to_change(&mut self, params: &Value) -> Result<Workspace, String> {
         let workspace_id = require_str(params, "workspace_id")?;
         if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspace_filesystem_busy(&workspace_id)
             || self.workspace_reserved(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
         {

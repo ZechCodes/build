@@ -34,6 +34,11 @@ impl TopologyRegistration {
     pub(crate) fn revision(&self) -> TopologyRevision {
         self.0.clone()
     }
+
+    pub(crate) fn has_observers(&self) -> bool {
+        let TopologyRevision(current) = &self.0;
+        Arc::strong_count(current) > 1
+    }
 }
 
 impl Drop for TopologyRegistration {

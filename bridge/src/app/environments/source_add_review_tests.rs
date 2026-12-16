@@ -301,3 +301,45 @@ fn environment_clone_refuses_duplicate_observed_after_repository_lock_wait() {
 fn environment_clone_accepts_nonduplicate_observed_after_repository_lock_wait() {
     clone_claim_after_repository_wait(false);
 }
+
+#[test]
+fn environment_clone_rejects_remote_write_before_its_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let existing = crate::git_fixture::init_repo_named(root.path(), "existing");
+    git2::Repository::open(&existing)
+        .unwrap()
+        .remote("origin", "https://example.invalid/other.git")
+        .unwrap();
+    let project = app.add_project(existing.clone(), "main".into());
+    let origin = crate::git_fixture::init_repo_named(root.path(), "new-origin");
+    let clone_params = json!({"environment_id":"env-1","remote":origin});
+    let (admitted, clone) = app.dispatch_deferring("environment.add_source", &clone_params);
+    assert!(admitted.is_ok(), "{admitted:?}");
+    let mut clone = clone.unwrap();
+    for _ in 0..2 {
+        let result = app.apply_deferred_stage("environment.add_source", &clone_params, clone.run());
+        let DeferredNext::Again(next) = result else {
+            panic!("expected clone origin discovery before settlement");
+        };
+        clone = next;
+    }
+    let observed = clone.run();
+    assert!(crate::source_sync::SyncLock::acquire(&existing, Duration::ZERO).is_some());
+
+    let remote_params = json!({"project_id":project,"url":origin});
+    let (admitted, remote) = app.dispatch_deferring("project.set_remote", &remote_params);
+    assert!(admitted.is_ok(), "{admitted:?}");
+    let unpublished = remote.unwrap().run();
+    assert_eq!(
+        crate::worktree::git_origin_url(&existing).as_deref(),
+        origin.to_str()
+    );
+    let error = app
+        .apply_deferred("environment.add_source", &clone_params, observed)
+        .unwrap_err();
+    assert!(error.contains("repository remotes changed"), "{error}");
+    assert_eq!(app.projects.environment("env-1").unwrap().sources.len(), 2);
+    app.apply_deferred("project.set_remote", &remote_params, unpublished)
+        .unwrap();
+}

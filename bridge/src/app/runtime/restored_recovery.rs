@@ -1,6 +1,7 @@
 //! Obligations skipped by archived boot, resumed independently after restore.
 use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
 use crate::app::runtime::deferred::JobKind;
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{off_the_workers, AppMutex, AppState, OffLockJob, TabKey};
 use crate::orchestrator::ActiveRun;
 use crate::store::PersistedRun;
@@ -23,19 +24,23 @@ pub(in crate::app) struct RestoredRecovery {
 struct RestoreRun {
     expected: PersistedRun,
     work: RunRecoveryWork,
+    filesystem: Option<FilesystemLease>,
     #[cfg(test)]
     gate: Option<crate::app::OffLockGate>,
 }
 impl OffLockJob for RestoreRun {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.restore_run";
-    type Claim = String;
+    type Claim = (String, FilesystemLease);
     type Decided = (PersistedRun, RunRecoveryEvidence);
     fn kind(&self) -> JobKind {
         JobKind::RestoreRun
     }
 
-    fn claim(&mut self) -> String {
-        self.expected.id.clone()
+    fn claim(&mut self) -> Self::Claim {
+        (
+            self.expected.id.clone(),
+            self.filesystem.take().expect("restore lease taken once"),
+        )
     }
     fn decide(self) -> Self::Decided {
         #[cfg(test)]
@@ -44,8 +49,13 @@ impl OffLockJob for RestoreRun {
         }
         (self.expected, self.work.decide())
     }
-    fn apply(app: &mut AppState, id: String, (expected, evidence): Self::Decided) {
-        Self::abandon(app, id.clone());
+    fn apply(
+        app: &mut AppState,
+        (id, filesystem): Self::Claim,
+        (expected, evidence): Self::Decided,
+    ) {
+        app.restored_recovery.in_flight.remove(&id);
+        drop(filesystem);
         if app.refuse_archived_entity(&id).is_err() || app.run_recovery_held(&id) {
             return;
         }
@@ -76,11 +86,8 @@ impl OffLockJob for RestoreRun {
             Err(error) => eprintln!("restored run recovery {id}: {error}"),
         }
     }
-    fn abandon(app: &mut AppState, id: String) {
-        if app.restored_recovery.in_flight.remove(&id) {
-            app.active_deferred_filesystem_jobs =
-                app.active_deferred_filesystem_jobs.saturating_sub(1);
-        }
+    fn abandon(app: &mut AppState, (id, _filesystem): Self::Claim) {
+        app.restored_recovery.in_flight.remove(&id);
     }
 }
 
@@ -180,10 +187,11 @@ impl AppState {
             let active = ActiveRun::reattach(&record, self.runs[&id].plan_path.clone());
             let work = self.capture_run_recovery(&record, &active);
             self.restored_recovery.in_flight.insert(id.clone());
-            self.active_deferred_filesystem_jobs += 1;
+            let filesystem = self.claim_filesystem_paths([active.worktree.path.as_path()]);
             self.run_off_lock(RestoreRun {
                 expected: record,
                 work,
+                filesystem: Some(filesystem),
                 #[cfg(test)]
                 gate: self.off_lock_gate.clone(),
             });

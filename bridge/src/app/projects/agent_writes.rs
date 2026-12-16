@@ -223,7 +223,7 @@ impl AppState {
     ) -> Result<Value, String> {
         let project_id = self.project_agent_project(owner_id)?;
         let environment_id = &self.project_for(&project_id)?.environment_id;
-        self.environment_remove_source(&json!({
+        self.environment_remove_source_claimed(&json!({
             "environment_id": environment_id,
             "source_id": source_id,
         }))

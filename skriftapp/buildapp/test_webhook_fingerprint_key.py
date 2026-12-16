@@ -366,6 +366,89 @@ async def test_removing_a_differing_mount_keeps_the_stored_key_in_a_running_repl
     assert await store.key() == key
 
 
+# A replica that has refused a mount knows which key is stored
+
+
+async def refusing_the_mount(sessions, monkeypatch, tmp_path) -> FingerprintKeyStore:
+    """A replica that started beside a mounted key unlike the stored one and refused:
+    it has handed out no key, and the file it refused is in its memory."""
+    mount_key_file(monkeypatch, tmp_path)
+    store = replica(sessions)
+    with pytest.raises(KeyUnavailable, match="differ"):
+        await store.existing_key()
+    return store
+
+
+QUEUES = {"over a queue that holds a call": True, "over a queue that holds none": False}
+
+
+@pytest.mark.parametrize("used", QUEUES.values(), ids=QUEUES)
+async def test_a_mount_refused_as_different_is_never_adopted_when_the_key_rows_are_lost(
+    sessions, monkeypatch, tmp_path, used,
+):
+    key = await replica(sessions).key()
+    if used:
+        await a_retained_receipt(sessions, key)
+    store = await refusing_the_mount(sessions, monkeypatch, tmp_path)
+    original = await lose_the_key(sessions)
+    for mounted_again in (False, True, False):
+        monkeypatch.delenv(KEY_FILE_ENV, raising=False)
+        if mounted_again:
+            mount_key_file(monkeypatch, tmp_path)
+        for ask in (store.key, store.existing_key):
+            with pytest.raises(KeyUnavailable, match="rows are gone") as refusal:
+                await ask()
+            assert await rows(sessions) == ([], [])
+    assert not quotes(str(refusal.value), key, FINGERPRINT_KEY)
+    await restore(sessions, original)
+    assert await store.key() == key
+
+
+async def test_a_replica_that_refused_a_mount_gets_its_lost_rows_back_from_a_mount_of_the_stored_key(
+    sessions, monkeypatch, tmp_path,
+):
+    key = await replica(sessions).key()
+    store = await refusing_the_mount(sessions, monkeypatch, tmp_path)
+    await lose_the_key(sessions)
+    mount_key_file(monkeypatch, tmp_path, as_deployed(key))
+    assert await store.key() == key
+    [marker] = await markers(sessions)
+    assert marker.source == "adopted"
+
+
+async def test_a_replica_that_refused_a_mount_refuses_a_key_put_in_place_of_the_stored_one(
+    sessions, monkeypatch, tmp_path,
+):
+    key = await replica(sessions).key()
+    store = await refusing_the_mount(sessions, monkeypatch, tmp_path)
+    monkeypatch.delenv(KEY_FILE_ENV)
+    original = await lose_the_key(sessions)
+    other = await replica(sessions).key()  # a cold start over the emptied, unused queue
+    replaced = await rows(sessions)
+    with pytest.raises(KeyUnavailable, match="replaced while the replica ran") as refusal:
+        await store.key()
+    assert await rows(sessions) == replaced and not quotes(str(refusal.value), key, other)
+    await restore(sessions, original)
+    assert await store.key() == key
+
+
+async def test_a_file_seen_before_the_database_could_be_reached_is_not_adopted_over_a_different_stored_key(
+    sessions, monkeypatch, tmp_path,
+):
+    # The retry kept for a file read before a connection failure stops at the stored key.
+    key = await replica(sessions).key()
+    mount_key_file(monkeypatch, tmp_path)
+    store = replica(unreachable_once(sessions))
+    with pytest.raises(ConnectionError):
+        await store.existing_key()
+    monkeypatch.delenv(KEY_FILE_ENV)
+    assert await store.key() == key  # the stored key, compared with nothing: the file is gone
+    await lose_the_key(sessions)
+    with pytest.raises(KeyUnavailable, match="rows are gone"):
+        await store.key()
+    assert await rows(sessions) == ([], [])
+
+
 # Replicas that do not all see the mount
 
 
@@ -802,6 +885,19 @@ async def test_ready_is_not_logged_by_a_replica_whose_rotation_is_refused(sessio
         with pytest.raises(KeyUnavailable, match="another app secret was rotated in"):
             await replica(sessions, NEXT, OLD).key()
     assert "ready" not in caplog.text
+
+
+async def test_a_replica_whose_rotation_is_refused_makes_no_key_when_the_stored_rows_are_lost(sessions, rotated):
+    store = replica(sessions, NEXT, OLD)
+    with pytest.raises(KeyUnavailable, match="another app secret was rotated in"):
+        await store.key()  # it opened the key, and so knows which key the queue has
+    original = await lose_the_key(sessions)
+    for ask in (store.key, store.existing_key):
+        with pytest.raises(KeyUnavailable, match="rows are gone"):
+            await ask()
+        assert await rows(sessions) == ([], [])
+    await restore(sessions, original)
+    assert await replica(sessions, NEW).key() == rotated
 
 
 async def test_an_adopted_key_is_logged_as_adopted_without_its_path_or_contents(sessions, monkeypatch, tmp_path, caplog):

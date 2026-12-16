@@ -304,7 +304,13 @@ fn discover_custody<'a>(state: &'a AppMutex, timer: &'a FrameTimer) -> LockedFor
     timer.lock_reserved(state, grant)
 }
 
-fn sweep(state: &Arc<AppMutex>, store: &Store, clock: &FrameClock, now: i64, stop: &AtomicBool) {
+fn sweep(
+    state: &Arc<AppMutex>,
+    store: &Store,
+    clock: &Arc<FrameClock>,
+    now: i64,
+    stop: &AtomicBool,
+) {
     let projects = {
         let timer = clock.frame("tasks.custody.scan");
         let app = discover_custody(state, &timer);

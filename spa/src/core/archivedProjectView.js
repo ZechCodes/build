@@ -22,11 +22,16 @@ function mutationControl(node) {
   return node.matches(mutationSelectors) || node.closest("[data-archived-mutation]");
 }
 
+/** A page stood without the shell has no conversation surface. The rail mounts
+ *  nothing there, and there is as little for the lock to hold. */
+const NOTHING_LOCKED = Object.freeze({ dispose() {} });
+
 /** The lock without the notice, for a surface that stands apart from the
  *  project's page (#1661's conversation host): its mutation controls refuse
  *  while its own project is archived, whatever page is open beside it. */
-export const mountArchivedProjectLock = (host, { deviceId, projectId }) =>
-  mountArchivedProjectView(host, { deviceId, projectId, callRpc: null, notice: false });
+export const mountArchivedProjectLock = (host, { deviceId, projectId }) => (host
+  ? mountArchivedProjectView(host, { deviceId, projectId, callRpc: null, notice: false })
+  : NOTHING_LOCKED);
 
 export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, archiveMutationHosts = [], onArchiveChanged = () => {}, notice = true }) {
   host.setAttribute("data-project-archive-state", "unknown");

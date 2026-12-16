@@ -41,7 +41,7 @@ vi.mock("../src/core/shell.js", async original => ({ ...await original(), shellS
 
 import { App } from "../src/app.js";
 import { mountChanges } from "../src/views/workspaceChanges.js";
-import { mountArchivedProjectView } from "../src/core/archivedProjectView.js";
+import { mountArchivedProjectLock, mountArchivedProjectView } from "../src/core/archivedProjectView.js";
 import { hideCommentPop } from "../src/commentPop.js";
 import { renderProject } from "../src/views/projectView.js";
 import { rememberFileUploadSupport } from "../src/core/fileUploadSupport.js";
@@ -173,6 +173,14 @@ it.each([
   send.click();
   expect(pressed).toHaveBeenCalledTimes(1);
 });
+it("locks nothing on a page that has no surface to lock, as the rail mounts nothing there", () => {
+  // The shell asks for the conversation's lock with whatever `#agent-rail` it
+  // finds. A page stood without the shell (a gate, a bare test page) has none,
+  // and the rail's own answer there is a mount that does nothing.
+  const lock = mountArchivedProjectLock(null, { deviceId: "dev-a", projectId: "p1" });
+  expect(() => lock.dispose()).not.toThrow();
+});
+
 it("project_archived refusal is shown verbatim", async () => {
   await mountProject(); // Direct archived links paint before any bridge read.
   await cacheProject({ ...project, archived_at: null });

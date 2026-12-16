@@ -110,6 +110,8 @@ fn project_deletion_cleanup_allows_sibling_rename_and_workspace_delete() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());
     let sibling = app.add_environment_sibling_for_test(&project);
+    let independent_repo = crate::git_fixture::init_repo_named(root.path(), "independent");
+    let independent = app.add_project(independent_repo, "main".into());
     let own = workspace(&mut app, &project, "Delete this");
     let other = workspace(&mut app, &sibling, "Keep independent");
     let own_root = app.workspaces.get(&own).unwrap().root.clone();
@@ -171,11 +173,19 @@ fn project_deletion_cleanup_allows_sibling_rename_and_workspace_delete() {
     )
     .recv_timeout(Duration::from_secs(10))
     .expect("unrelated workspace delete completes during paused cleanup");
+    let linked_cut = frame_on_a_thread(
+        &shared,
+        "linked-cut",
+        "workspace.create",
+        json!({"project_id":sibling,"name":"Shared source cut","isolation":"worktree"}),
+    )
+    .recv_timeout(Duration::from_secs(10))
+    .expect("a cut from the shared source is refused during cleanup");
     let created = frame_on_a_thread(
         &shared,
         "create",
         "workspace.create",
-        json!({"project_id":sibling,"name":"Created during cleanup","isolation":"worktree"}),
+        json!({"project_id":independent,"name":"Created during cleanup","isolation":"worktree"}),
     )
     .recv_timeout(Duration::from_secs(10))
     .expect("unrelated creation completes during cleanup");
@@ -183,6 +193,7 @@ fn project_deletion_cleanup_allows_sibling_rename_and_workspace_delete() {
     let result = deleting.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(renamed["ok"], true, "{renamed}");
     assert_eq!(removed["ok"], true, "{removed}");
+    assert_eq!(linked_cut["error_code"], "busy", "{linked_cut}");
     assert_eq!(created["ok"], true, "{created}");
     assert!(Path::new(created["result"]["root"].as_str().unwrap()).exists());
     assert_eq!(result["ok"], true, "{result}");

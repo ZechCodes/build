@@ -804,7 +804,7 @@ fn frozen_delivery_cannot_settle_before_the_receipt_is_durable() {
     store
         .claim_delivery_intent(&intent.id, intent.generation)
         .unwrap();
-    freeze_post(&store, &task, &intent, "owner-no-receipt");
+    let (plan, receipt) = freeze_post(&store, &task, &intent, "owner-no-receipt");
     let event = TaskEvent::new(
         &task.id,
         Actor::Build,
@@ -813,20 +813,45 @@ fn frozen_delivery_cannot_settle_before_the_receipt_is_durable() {
         NOW,
     );
 
-    assert!(store
-        .settle_delivery_intent(&intent.id, intent.generation, &task, &[event])
-        .is_err());
+    let dispatched = || {
+        store
+            .load_tracker_timeline(&task.id)
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                matches!(entry, crate::tracker::TimelineEntry::Event(event)
+                    if event.kind == TaskEventKind::Dispatched)
+            })
+            .count()
+    };
+    let early = store.settle_delivery_intent(
+        &intent.id,
+        intent.generation,
+        &task,
+        std::slice::from_ref(&event),
+    );
     let saved = store.load_delivery_intent(&intent.id).unwrap().unwrap();
-    assert_eq!(saved.state, "provisioning");
+    assert_eq!(saved.state, "provisioning", "{early:?}");
+    assert!(saved.admitted.is_some());
+    assert_eq!(dispatched(), 0);
     assert!(store.operation(&intent.operation_id).unwrap().is_none());
+    assert!(early.is_err());
+
+    store
+        .accept_thread_post("owner-no-receipt", &plan.agents, &receipt)
+        .unwrap();
+    assert!(store
+        .settle_delivery_intent(
+            &intent.id,
+            intent.generation,
+            &task,
+            std::slice::from_ref(&event)
+        )
+        .unwrap());
     assert!(!store
-        .load_tracker_timeline(&task.id)
-        .unwrap()
-        .iter()
-        .any(|entry| {
-            matches!(entry, crate::tracker::TimelineEntry::Event(event)
-                if event.kind == TaskEventKind::Dispatched)
-        }));
+        .settle_delivery_intent(&intent.id, intent.generation, &task, &[event])
+        .unwrap());
+    assert_eq!(dispatched(), 1);
 }
 
 #[test]

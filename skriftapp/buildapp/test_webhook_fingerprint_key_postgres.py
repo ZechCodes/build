@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 
 from buildapp.webhook_fingerprint_key import KeyUnavailable
+from buildapp.webhook_queue_provider import open_existing_key
 from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 
 from buildapp.db_test_support import create_skrift_tables, disposable_postgres_database, session_maker_for
@@ -25,10 +26,12 @@ from buildapp.webhook_key_test_support import (
     RECORDED,
     RivalCommitsAfterFirstRead,
     a_retained_receipt,
+    app_on,
     differing_mount_refusal,
     gives_no_verdict,
     markers,
     replica,
+    rotation_checks,
     rows,
     versions,
 )
@@ -142,6 +145,19 @@ async def test_replicas_on_both_sides_of_a_rotation_making_the_key_together_end_
     assert {await store.key() for store in stores} == {key}  # the new replicas have their wrap by now
     assert await versions(sessions) == [1, 2] and len(await markers(sessions)) == 1
     assert await replica(sessions, OLD).key() == key == await replica(sessions, NEW).key()
+
+
+async def test_a_key_an_old_replica_makes_after_a_rotating_replica_started_is_wrapped_with_no_call_on_postgres(
+    sessions,
+):
+    rotating = app_on(sessions, replica(sessions, NEW, OLD))
+    await open_existing_key(rotating)  # it starts before first use: nothing is stored
+    key = await replica(sessions, OLD).key()  # a replica still on the old secret takes the first call
+    await a_retained_receipt(sessions, key)
+    assert await versions(sessions) == [1]
+    await rotation_checks(rotating, 1)  # and no webhook call reaches the rotating replica
+    assert await versions(sessions) == [1, 2] and len(await markers(sessions)) == 1
+    assert await replica(sessions, NEW).key() == key  # the previous setting is removed
 
 
 async def outcome(store) -> bytes | str:

@@ -3,15 +3,20 @@ started, and the stored rows read back."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, FingerprintKeyStore, KeyUnavailable
+from buildapp import webhook_queue_provider as provider
+from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, ROTATION_SECRET_ENV, FingerprintKeyStore, KeyUnavailable
 from buildapp.webhook_key_models import HostedWebhookKeyMarker, HostedWebhookKeyWrap
 from buildapp.webhook_queue import WebhookQueue
 from buildapp.webhook_queue_scope import whole_milliseconds
@@ -263,3 +268,36 @@ def use_app_secret(monkeypatch, directory, secret: bytes = APP_SECRET) -> None:
     monkeypatch.chdir(directory)
     monkeypatch.setenv("SECRET_KEY", secret.decode())
     get_settings.cache_clear()
+
+
+def app_on(sessions, store=None):
+    """An app over ``sessions`` as the provider reads one; ``store`` stands in for the
+    key store its process would build from its environment."""
+    return SimpleNamespace(state=SimpleNamespace(session_maker_class=sessions, webhook_key_store=store))
+
+
+def restart_with(monkeypatch, secret: bytes, rotation: bytes | None = None):
+    """The environment a rollout gives the next process."""
+    from skrift.config import get_settings
+
+    monkeypatch.setenv("SECRET_KEY", secret.decode())
+    if rotation is None:
+        monkeypatch.delenv(ROTATION_SECRET_ENV, raising=False)
+    else:
+        monkeypatch.setenv(ROTATION_SECRET_ENV, rotation.decode())
+    get_settings.cache_clear()
+
+
+async def rotation_checks(app, passes: int) -> list[float]:
+    """Let ``app``'s rotation check run ``passes`` times with no webhook call reaching
+    it, as its schedule would; the waits it asked for between checks."""
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        if len(waits) == passes:
+            raise asyncio.CancelledError
+        waits.append(seconds)
+
+    with pytest.raises(asyncio.CancelledError):
+        await provider.recheck_key_during_rotation(app, sleep=wait)
+    return waits

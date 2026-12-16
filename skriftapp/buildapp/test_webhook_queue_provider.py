@@ -1,7 +1,5 @@
 """Every replica builds the same queue: one key the app made once, never a second."""
 
-from types import SimpleNamespace
-
 import logging
 
 import pytest
@@ -12,20 +10,25 @@ from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
     SYNTHETIC,
+    THIRD_APP_SECRET,
     FailingKeyStore,
     a_retained_receipt,
     an_error_calls_it_unexpected,
+    app_on,
     lose,
     lose_the_key,
     markers,
     mount_key_file,
     quotes,
+    restart_with,
     restore,
+    rotation_checks,
     type_name,
     unexpected_failures,
     versions,
 )
 from buildapp.webhook_queue import WebhookQueue
+from buildapp import webhook_queue_provider as provider
 from buildapp.webhook_queue_provider import open_existing_key, said_of, webhook_queue_for_app
 from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FINGERPRINT_KEY
 
@@ -42,10 +45,6 @@ async def database():
     maker = in_memory_session_maker()
     await create_skrift_tables(engine_for(maker))
     return maker
-
-
-def app_on(maker):
-    return SimpleNamespace(state=SimpleNamespace(session_maker_class=maker))
 
 
 async def test_the_app_builds_one_queue_and_keeps_it():
@@ -129,18 +128,6 @@ async def test_a_used_queue_that_lost_its_key_builds_no_queue_and_no_key():
 
 
 # Rotating the app secret
-
-
-def restart_with(monkeypatch, secret: bytes, rotation: bytes | None = None):
-    """The environment a rollout gives the next process."""
-    from skrift.config import get_settings
-
-    monkeypatch.setenv("SECRET_KEY", secret.decode())
-    if rotation is None:
-        monkeypatch.delenv(ROTATION_SECRET_ENV, raising=False)
-    else:
-        monkeypatch.setenv(ROTATION_SECRET_ENV, rotation.decode())
-    get_settings.cache_clear()
 
 
 async def witness(maker) -> bytes:
@@ -229,6 +216,117 @@ async def test_startup_survives_a_database_it_cannot_read(caplog):
     with caplog.at_level(logging.ERROR):
         await open_existing_key(app_on(in_memory_session_maker()))  # no tables at all
     assert "not checked at startup" in caplog.text
+
+
+# While a rotation secret is configured
+
+KEY_LOG = "buildapp.webhook_fingerprint_key"
+NONE_STORED = "webhook fingerprint key: none stored"
+
+
+def said(caplog, text: str, level: int) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == level and text in r.getMessage()]
+
+
+async def test_a_key_an_old_replica_makes_after_a_rotating_replica_started_is_wrapped_with_no_call(
+    monkeypatch, caplog,
+):
+    maker = await database()
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
+    rotating = app_on(maker)
+    await open_existing_key(rotating)  # it starts before first use: nothing is stored
+    restart_with(monkeypatch, APP_SECRET)  # a replica still on the old secret takes the first call
+    before = await witness(maker)
+    await a_retained_receipt(maker)
+    assert await versions(maker) == [1]
+    with caplog.at_level(logging.INFO, logger=KEY_LOG):
+        await rotation_checks(rotating, 1)  # and no webhook call reaches the rotating replica
+    assert await versions(maker) == [1, 2]
+    assert "wrap versions present: 1, 2; SECRET_KEY opens wrap version 2" in caplog.text
+    restart_with(monkeypatch, OTHER_APP_SECRET)  # the previous setting is removed
+    assert await witness(maker) == before
+    assert await versions(maker) == [1, 2] and len(await markers(maker)) == 1
+
+
+async def test_a_rotation_check_waits_a_minute_and_runs_until_cancelled(monkeypatch):
+    maker = await database()
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
+    assert await rotation_checks(app_on(maker), 3) == [60.0, 60.0, 60.0]
+
+
+async def test_each_check_during_a_rotation_says_that_no_key_is_stored_and_makes_none(monkeypatch, caplog):
+    maker = await database()
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
+    app = app_on(maker)
+    with caplog.at_level(logging.INFO):
+        await open_existing_key(app)
+        await rotation_checks(app, 2)
+    assert said(caplog, NONE_STORED, logging.INFO) == [
+        f"{NONE_STORED} at startup; this rotation has no key to wrap yet",
+        *[f"{NONE_STORED} at a rotation check; this rotation has no key to wrap yet"] * 2,
+    ]
+    assert await markers(maker) == []
+
+
+async def test_a_check_that_finds_the_key_does_not_say_none_is_stored(monkeypatch, caplog):
+    maker = await database()
+    await witness(maker)
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
+    app = app_on(maker)
+    with caplog.at_level(logging.INFO):
+        await open_existing_key(app)
+        await rotation_checks(app, 2)
+    assert said(caplog, NONE_STORED, logging.INFO) == []
+    assert len(said(caplog, "webhook fingerprint key ready", logging.INFO)) == 1  # once per state
+
+
+async def test_with_one_app_secret_an_empty_store_is_not_mentioned(caplog):
+    maker = await database()
+    with caplog.at_level(logging.INFO):
+        await open_existing_key(app_on(maker))
+    assert [record for record in caplog.records if record.name.startswith("buildapp.")] == []
+
+
+async def test_a_rotation_check_that_cannot_open_the_key_says_so_each_time_and_keeps_checking(monkeypatch, caplog):
+    maker = await database()
+    await witness(maker)
+    restart_with(monkeypatch, THIRD_APP_SECRET, rotation=OTHER_APP_SECRET)  # neither opens the stored wrap
+    with caplog.at_level(logging.INFO):
+        await rotation_checks(app_on(maker), 2)
+    refusals = said(caplog, "webhook fingerprint key unavailable at a rotation check: ", logging.ERROR)
+    assert len(refusals) == 2 and all("does not match" in refusal for refusal in refusals)
+    assert not quotes(caplog.text, APP_SECRET, OTHER_APP_SECRET, THIRD_APP_SECRET)
+    assert await versions(maker) == [1]
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+async def test_a_rotation_check_says_no_more_of_an_unexpected_failure_than_its_type(failure, caplog):
+    app = app_on(await database(), FailingKeyStore(failure))
+    with caplog.at_level(logging.DEBUG):
+        await rotation_checks(app, 1)
+    assert an_error_calls_it_unexpected(
+        caplog.records, "webhook fingerprint key not checked at a rotation check", failure
+    )
+    assert not quotes(caplog.text, SYNTHETIC)
+
+
+@pytest.mark.parametrize(
+    ("rotation", "expected"),
+    [(APP_SECRET, True), (None, False), (b"", False), (OTHER_APP_SECRET, False)],
+    ids=["the secret rotated away from", "unset", "empty", "the app secret again"],
+)
+async def test_only_an_app_given_a_second_secret_is_rotating(monkeypatch, rotation, expected):
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=rotation)
+    assert provider.rotating(app_on(await database())) is expected
+
+
+async def test_an_app_without_an_app_secret_is_not_rotating(monkeypatch):
+    from skrift.config import get_settings
+
+    monkeypatch.delenv("SECRET_KEY")
+    monkeypatch.setenv(ROTATION_SECRET_ENV, APP_SECRET.decode())
+    get_settings.cache_clear()
+    assert provider.rotating(app_on(await database())) is False
 
 
 # What may be written about a queue that could not be built

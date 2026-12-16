@@ -919,6 +919,11 @@ async def test_an_adopted_key_is_logged_as_adopted_without_its_path_or_contents(
     assert not quotes(caplog.text, FINGERPRINT_KEY, APP_SECRET)
 
 
+async def test_a_store_given_two_app_secrets_is_rotating(sessions):
+    assert replica(sessions, NEW, OLD).rotating is True
+    assert replica(sessions, OLD).rotating is False
+
+
 async def test_a_replica_asked_only_for_an_existing_key_never_makes_one(sessions):
     assert await replica(sessions, OLD).existing_key() is None
     assert await rows(sessions) == ([], [])

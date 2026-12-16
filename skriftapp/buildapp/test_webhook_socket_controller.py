@@ -14,6 +14,7 @@ from litestar.testing import TestClient
 from sqlalchemy import delete
 
 from buildapp import bridge_http_auth as auth
+from buildapp import webhook_queue_provider as provider
 from buildapp import webhook_socket_controller as controller
 from buildapp.db_test_support import (
     asgi_app,
@@ -27,14 +28,18 @@ from buildapp.test_bridge_http_auth import ISSUER, paired, signed
 from buildapp.webhook_key_models import HostedWebhookKeyWrap
 from buildapp.webhook_key_test_support import (
     APP_SECRET,
+    OTHER_APP_SECRET,
     SYNTHETIC,
     FailingKeyStore,
     an_error_calls_it_unexpected,
+    app_on,
     markers,
     quotes,
     replica,
+    restart_with,
     type_name,
     unexpected_failures,
+    versions,
     wraps,
 )
 from buildapp.webhook_models import HostedWebhookDelivery
@@ -255,6 +260,50 @@ async def test_startup_runs_the_sweep_and_shutdown_stops_it(tmp_path, monkeypatc
         await engine_for(maker).dispose()
     assert all(task.done() for task in tasks)
     assert app.state.webhook_socket_tasks == []
+
+
+def task_names(app) -> list[str]:
+    return [task.get_name() for task in app.state.webhook_socket_tasks]
+
+
+@pytest.mark.asyncio
+async def test_startup_during_a_rotation_keeps_checking_the_key_and_shutdown_stops_it(
+    tmp_path, monkeypatch, app_secret
+):
+    monkeypatch.setattr(provider, "ROTATION_CHECK_EVERY", 0.01, raising=False)
+    maker = file_session_maker(tmp_path / "app.db")
+    await create_skrift_tables(engine_for(maker))
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
+    app = Litestar(route_handlers=[WebhookSocketController])
+    app.state.session_maker_class = maker
+    await controller.start_background(app)  # before first use: its startup check finds no key
+    tasks = list(app.state.webhook_socket_tasks)
+    try:
+        assert task_names(app) == ["webhook-sweep", "webhook-wakes", "webhook-key-rotation"]
+        restart_with(monkeypatch, APP_SECRET)  # a replica still on the old secret makes the key
+        await provider.webhook_queue_for_app(app_on(maker))
+        async with asyncio.timeout(2):  # no webhook call reaches the started app
+            while await versions(maker) != [1, 2]:
+                await asyncio.sleep(0.01)
+    finally:
+        await controller.stop_background(app)
+        await engine_for(maker).dispose()
+    assert all(task.done() for task in tasks)
+
+
+@pytest.mark.asyncio
+async def test_startup_with_one_app_secret_schedules_no_key_check(tmp_path, app_secret):
+    maker = file_session_maker(tmp_path / "app.db")
+    await create_skrift_tables(engine_for(maker))
+    app = Litestar(route_handlers=[WebhookSocketController])
+    app.state.session_maker_class = maker
+    await controller.start_background(app)
+    try:
+        assert task_names(app) == ["webhook-sweep", "webhook-wakes"]
+        assert await markers(maker) == []
+    finally:
+        await controller.stop_background(app)
+        await engine_for(maker).dispose()
 
 
 def socket_app(app_over, maker):

@@ -216,15 +216,23 @@ fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
 
 #[test]
 fn board_move_with_a_dependency_commits_during_an_independent_ask_save() {
+    move_while_ask_is_parked(false);
+}
+
+#[test]
+fn board_move_waits_for_its_dependency_neighbors_ask_save() {
+    move_while_ask_is_parked(true);
+}
+
+fn move_while_ask_is_parked(hold_dependent: bool) {
     use super::{req, tracker, AppState, SessionSender};
     use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
     use std::sync::mpsc;
     use std::time::Duration;
 
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracker::tracked(home.path());
-    let answer = tracker::filed(&mut app, &project, "Independent ask");
-    let ask_task = answer["id"].as_str().unwrap().to_owned();
     let answer = tracker::filed(&mut app, &project, "Board move");
     let moved = answer["id"].as_str().unwrap().to_owned();
     let dependent = app.handle(req(
@@ -236,6 +244,14 @@ fn board_move_with_a_dependency_commits_during_an_independent_ask_save() {
     assert_eq!(dependent["ok"], true, "{dependent}");
     assert_eq!(dependent["result"]["task"]["dependencies"]["blocked"], true);
     let dependent_id = dependent["result"]["task"]["id"].as_str().unwrap();
+    let ask_task = if hold_dependent {
+        dependent_id.to_owned()
+    } else {
+        tracker::filed(&mut app, &project, "Independent ask")["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
     let store = app.tracker_store().unwrap().clone();
     let row = store.load_tracker_task(&ask_task).unwrap().unwrap();
     let ask = add_pending_ask(&store, &row);
@@ -256,18 +272,18 @@ fn board_move_with_a_dependency_commits_during_an_independent_ask_save() {
         }
     });
     parked.wait_for_arrival();
-    let (answer, progress) = mpsc::channel();
+    let (signal, waited) = mpsc::channel();
     let move_worker = std::thread::spawn({
         let moved = moved.clone();
         move || {
-            let reply = handler.call(
+            install_test_lock_witness(signal);
+            handler.call(
                 SessionSender::detached("independent-board-move"),
                 req("tasks.update", json!({"task_id":moved, "status":"done"})),
-            );
-            answer.send(reply).unwrap();
+            )
         }
     });
-    let progress = progress.recv_timeout(Duration::from_secs(5));
+    let wait = waited.recv_timeout(Duration::from_secs(5));
     let saved_status = store.load_tracker_task(&moved).unwrap().unwrap().status;
     let blocked = store
         .waiting_on_summary(&row.project_path, dependent_id)
@@ -275,13 +291,24 @@ fn board_move_with_a_dependency_commits_during_an_independent_ask_save() {
         .blocked;
     let still_pending = ask_pending(&store, &ask);
     parked.release();
-    move_worker.join().unwrap();
+    let moved_reply = move_worker.join().unwrap();
     let dismissal = first.join().unwrap();
 
     assert!(still_pending);
-    assert_eq!(saved_status, "done", "{progress:?}");
-    assert!(!blocked);
-    assert_eq!(progress.unwrap()["ok"], true);
+    if hold_dependent {
+        assert!(wait.is_ok(), "{wait:?}");
+        assert_eq!(saved_status, "backlog");
+        assert!(blocked);
+    } else {
+        assert_eq!(wait, Err(mpsc::RecvTimeoutError::Disconnected));
+        assert_eq!(saved_status, "done");
+        assert!(!blocked);
+    }
+    assert_eq!(moved_reply["ok"], true, "{moved_reply}");
+    assert_eq!(
+        store.load_tracker_task(&moved).unwrap().unwrap().status,
+        "done"
+    );
     assert_eq!(dismissal["ok"], true, "{dismissal}");
 }
 

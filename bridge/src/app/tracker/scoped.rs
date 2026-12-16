@@ -10,6 +10,8 @@ use crate::execution::CallContext;
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
+mod board;
+
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
 
 pub(in crate::app) fn scope(
@@ -18,11 +20,19 @@ pub(in crate::app) fn scope(
     params: &Value,
     caller: Option<&McpConversationGeneration>,
 ) -> Option<ScopeSet> {
-    if caller.is_some() || verb != DISMISS_ASK {
+    if caller.is_some() {
         return None;
     }
-    let request: TasksDismissAskParams = serde_json::from_value(params.clone()).ok()?;
-    let key = ScopeKey::Task(request.task_id);
+    let task_id = match verb {
+        DISMISS_ASK => {
+            serde_json::from_value::<TasksDismissAskParams>(params.clone())
+                .ok()?
+                .task_id
+        }
+        board::UPDATE_TASK => board::request(params)?.task_id,
+        _ => return None,
+    };
+    let key = ScopeKey::Task(task_id);
     let owner = context.resolve_scope_owner(Some(&key), None).ok()?;
     Some(
         ScopeSet::builder()
@@ -32,7 +42,11 @@ pub(in crate::app) fn scope(
 }
 
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
-    (method == DISMISS_ASK).then_some(dismiss_ask)
+    match method {
+        DISMISS_ASK => Some(dismiss_ask),
+        board::UPDATE_TASK => Some(board::dispatch),
+        _ => None,
+    }
 }
 
 fn dismiss_ask<'a>(
@@ -60,7 +74,7 @@ fn dismiss_ask_reserved<'a>(
 ) -> Result<Value, ApiError> {
     let request: TasksDismissAskParams = serde_json::from_value(params.clone())
         .map_err(|error| ApiError::invalid_params(error.to_string()))?;
-    let (project_id, project_key) = dismissal_project(&app, &request.task_id)?;
+    let (project_id, project_key) = task_project(&app, &request.task_id)?;
     let store = app.tracker_store().map_err(ApiError::classify)?.clone();
 
     // Keep the task grant across the transaction and projection. The worker
@@ -82,7 +96,7 @@ fn dismiss_ask_reserved<'a>(
     Ok(reply)
 }
 
-fn dismissal_project(
+fn task_project(
     app: &LockedFor<'_, AppState>,
     task_id: &str,
 ) -> Result<(String, String), ApiError> {

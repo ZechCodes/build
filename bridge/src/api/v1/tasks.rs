@@ -1885,11 +1885,15 @@ fn tasks_update(
     if params.fields.has_secret_fields() {
         let reply = app.tasks_update_with_secrets(context, wire, &crate::store::now_rfc3339());
         return answer(Ok(reply.map_err(|error| {
-            refine_waiting(app, error, Some(&params.fields.task_id), None, &[])
+            refine_task_update_error(app, error, &params.fields.task_id)
         })?));
     }
     answer(app.tasks_update(&wire))
-        .map_err(|error| refine_waiting(app, error, Some(&params.fields.task_id), None, &[]))
+        .map_err(|error| refine_task_update_error(app, error, &params.fields.task_id))
+}
+
+pub(crate) fn refine_task_update_error(app: &AppState, error: ApiError, task: &str) -> ApiError {
+    refine_waiting(app, error, Some(task), None, &[])
 }
 
 fn tasks_comment(

@@ -118,7 +118,9 @@ mod tracker_asks;
 pub mod webhook_hooks;
 pub mod webhook_inbox;
 pub mod webhook_outcome_rejections;
-pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
+pub(crate) use task_observation::{
+    BoardMoveInputs, TrackerTaskObservation, TrackerTaskPublication,
+};
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
     TaskQueryPosition, TaskSummaryCandidate, MAX_SUMMARY_CANDIDATES,

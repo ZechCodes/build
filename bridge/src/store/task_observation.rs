@@ -34,7 +34,29 @@ pub(crate) struct ParentDigest {
     pub title: String,
 }
 
+pub(crate) struct BoardMoveInputs {
+    pub task: Task,
+    pub neighbors: BTreeSet<String>,
+    pub timeline: Vec<TimelineEntry>,
+}
+
 impl ReadTransaction<'_> {
+    pub(crate) fn board_move_neighbors(
+        &self,
+        task: &Task,
+    ) -> Result<Option<BTreeSet<String>>, StoreError> {
+        // Review completion, workspace reclaim and conversation delivery
+        // require additional owners beyond the task and its dependency rows.
+        if task.links.parent_task_id.is_some()
+            || !task.links.workspace_ids.is_empty()
+            || !task.trackers.is_empty()
+            || self.load_review_summary(&task.id)?.is_some()
+        {
+            return Ok(None);
+        }
+        self.tracker_task_neighbors(&task.id).map(Some)
+    }
+
     pub(crate) fn tracker_task_publication(
         &self,
         task: Task,
@@ -120,6 +142,30 @@ impl ReadTransaction<'_> {
 }
 
 impl Store {
+    pub(crate) fn board_move_inputs(
+        &self,
+        project: &str,
+        task_id: &str,
+    ) -> Result<Option<BoardMoveInputs>, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let read = ReadTransaction::new(&transaction);
+        let task = read
+            .load_tracker_task(task_id)?
+            .filter(|task| task.project_path == project)
+            .ok_or_else(|| StoreError::TaskEditRejected(format!("unknown task_id: {task_id}")))?;
+        let Some(neighbors) = read.board_move_neighbors(&task)? else {
+            return Ok(None);
+        };
+        let timeline = read.load_tracker_timeline(task_id)?;
+        transaction.commit()?;
+        Ok(Some(BoardMoveInputs {
+            task,
+            neighbors,
+            timeline,
+        }))
+    }
+
     pub(crate) fn watched_tracker_task_observations(
         &self,
         project: &str,

@@ -9,6 +9,7 @@ use crate::store::{
 };
 use crate::thread::MessageSecret;
 use crate::tracker::TaskState;
+use std::collections::BTreeSet;
 
 impl Store {
     /// Reopening and a fresh published snapshot are one compare-and-swap. The
@@ -100,6 +101,28 @@ impl Store {
             |_, _, _| unreachable!("ordinary task activity has no bindings"),
         )
         .map(TaskSecretMutation::into_ordinary)
+    }
+
+    /// The caller owns the task and these dependency rows until publication.
+    /// Check the affected set alongside the row-version check in the writer.
+    pub(crate) fn save_board_move(
+        &self,
+        task: &Task,
+        events: &[TaskEvent],
+        neighbors: &BTreeSet<String>,
+        now: &str,
+    ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            let read = ReadTransaction::new(tx);
+            if read.board_move_neighbors(task)?.as_ref() != Some(neighbors) {
+                return Err(StoreError::TaskRowChanged {
+                    task_id: task.id.clone(),
+                });
+            }
+            let (saved, additional) =
+                save_activity_in_tx(tx, task, &[], events, &Actor::User, None, now)?;
+            Ok((read.tracker_task_publication(saved, &[])?, additional))
+        })
     }
 
     /// A Complete spends authority for one delivery generation. Recheck the

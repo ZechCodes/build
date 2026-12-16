@@ -366,9 +366,6 @@ impl AppState {
                     .to_string(),
             );
         }
-        if self.agent_working_at_root(&Self::canonical_root(&workspace.root)) {
-            return Err("Stop running agents before deleting the workspace".to_string());
-        }
         self.remove_workspace(&workspace, params, Removal::Delete, boundary)?;
         Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
     }
@@ -415,6 +412,14 @@ impl AppState {
         removal: Removal,
         boundary: WorkspaceBoundary,
     ) -> Result<(), String> {
+        let root = boundary
+            .validate_removal()
+            .map_err(|error| format!("Workspace root is outside managed storage: {error}"))?
+            .expected_root()
+            .to_path_buf();
+        if self.agent_working_within(&root) {
+            return Err("Stop running agents before deleting the workspace".to_string());
+        }
         // Refuse a known config failure before stopping processes or deleting
         // files. Keep the current policy until the removal actually succeeds.
         self.persist_config(&self.config_value(
@@ -424,18 +429,12 @@ impl AppState {
         ))?;
         self.preserve_project_task_identities(&workspace.project_id)?;
         // A merged Done closes linked open tasks only after identity
-        // preservation succeeds. Do this before retiring agents, so
-        // retirement also drops any notices the automatic close queues for
-        // this workspace. Eligibility has been accepted; a later disk failure
+        // preservation succeeds. Keep the close notices queued until the
+        // corresponding owner is durably deleted. A later disk failure
         // does not undo the completed work or reopen its tasks.
         if matches!(&removal, Removal::Finish(finishing) if finishing.merged) {
             self.complete_tasks_of_finished_workspace(&workspace.project_id, &workspace.id);
         }
-        let root = boundary
-            .validate_removal()
-            .map_err(|error| format!("Workspace root is outside managed storage: {error}"))?
-            .expected_root()
-            .to_path_buf();
         let run_ids = self.runs_under(&root);
         let aliases: Vec<_> = self
             .workspace_aliases_within(&workspace.id, &root)
@@ -455,7 +454,7 @@ impl AppState {
             .into_iter()
             .filter(|candidate| candidate.key().root.starts_with(&root))
             .collect();
-        let retirements = self.retire_everything_at(&root);
+        let retirements = self.retire_workspace_subtree_sessions(&root);
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(DeleteWorkspaceFiles {
                 workspace_id: workspace.id.clone(),
@@ -577,12 +576,16 @@ impl AppState {
             .collect()
     }
 
-    /// Close every writer at this root or anywhere below it — agents first
-    /// (which also discards their queued turns), then the terminal tabs — and
-    /// hand back the reaps to wait on off the mutex. Below it too: an agent or
-    /// a shell rooted in one of the workspace's checkouts is writing into the
-    /// files about to go.
+    /// Directory removal retires the whole subtree's sessions and queued work.
     pub(super) fn retire_everything_at(&mut self, root: &Path) -> Vec<crate::reaper::Retirement> {
+        self.delivery_queue
+            .retain_queued(|turn| !turn.root.starts_with(root));
+        self.retire_workspace_subtree_sessions(root)
+    }
+
+    /// Stop agent and shell processes without changing their queued turns.
+    /// The workspace deletion settles each owner's queue after its store delete.
+    fn retire_workspace_subtree_sessions(&mut self, root: &Path) -> Vec<crate::reaper::Retirement> {
         let mut roots: Vec<PathBuf> = self
             .session_registry
             .tab_keys()
@@ -593,11 +596,9 @@ impl AppState {
         roots.sort();
         roots.dedup();
         roots.insert(0, root.to_path_buf());
-        self.delivery_queue
-            .retain_queued(|turn| !turn.tab_key().root.starts_with(root));
         let mut retirements = Vec::new();
         for agents_root in &roots {
-            retirements.extend(self.retire_workspace_agents(agents_root));
+            retirements.extend(self.retire_workspace_agent_sessions(agents_root));
         }
         let keys: Vec<_> = self
             .session_registry

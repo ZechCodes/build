@@ -192,7 +192,7 @@ impl AppState {
         ))
     }
 
-    pub(super) fn checkout_removal_blocks_writers(&self, path: &Path) -> bool {
+    pub(in crate::app) fn checkout_removal_blocks_writers(&self, path: &Path) -> bool {
         self.active_deferred_filesystem_jobs.active().any(|lease| {
             matches!(lease.as_ref(), Footprint::Removal { writer_root: Some(root), .. }
                 if path.starts_with(root))

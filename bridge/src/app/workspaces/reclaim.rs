@@ -860,8 +860,9 @@ impl AppState {
 
     /// An agent working anywhere in the workspace: at its root, or in one of
     /// its checkouts.
-    fn agent_working_within(&self, root: &Path) -> bool {
-        self.delivery_queue.has_in_flight_within(root)
+    pub(super) fn agent_working_within(&self, root: &Path) -> bool {
+        self.delivery_queue.has_execution_within(root)
+            || self.session_registry.pending_agent_within(root)
             || self.session_registry.agent_working_roots().into_iter().any(
                 |(candidate, working)| {
                     working && Self::canonical_root(&candidate).starts_with(root)

@@ -164,7 +164,11 @@ fn reclaim_holds_late_agent_turns_and_wakes_them_after_failed_removal() {
     }
     paused.release();
     let failure = removing.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert_eq!(failure["error_code"], "busy", "{failure:?}");
+    assert_eq!(failure["ok"], false, "{failure:?}");
+    assert_eq!(
+        failure["error"],
+        "busy: workspace checkout paths changed before removal"
+    );
     assert!(opened
         .recv_timeout(Duration::from_secs(10))
         .unwrap()
@@ -187,14 +191,14 @@ fn silent_start_holds_reclaim_and_delete_before_the_agent_tab_exists() {
         json!({"id": agent.0, "agent_id": agent.1}),
     );
     parked.wait_for_arrival();
-    let (root, checkout) = root_and_checkout(&state, &workspace);
+    let (_, checkout) = root_and_checkout(&state, &workspace);
     {
         let app = state.lock().unwrap();
         let key = TabKey::agent(&app.entity_agent_root(&agent.0).unwrap(), &agent.1);
         assert!(app.delivery_queue.agent_in_flight(&key));
         assert!(app.session_registry.claim_is_held(&key));
         assert!(!app.session_registry.contains(&key));
-        assert!(!app.delivery_queue.has_in_flight_within(&root));
+        assert!(!app.delivery_queue.has_in_flight_at_root(&key.root));
     }
     for method in ["workspace.reclaim", "workspace.delete"] {
         let refusal = routed(&state, method, json!({"workspace_id": workspace}));
@@ -204,12 +208,10 @@ fn silent_start_holds_reclaim_and_delete_before_the_agent_tab_exists() {
     parked.release();
     let started = starting.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(started["ok"], true, "{started:?}");
-    let deleted = routed(
-        &state,
-        "workspace.delete",
-        json!({"workspace_id": workspace}),
-    );
-    assert_eq!(deleted["ok"], true, "{deleted:?}");
+    let app = state.lock().unwrap();
+    let key = TabKey::agent(&app.entity_agent_root(&agent.0).unwrap(), &agent.1);
+    assert!(!app.delivery_queue.agent_in_flight(&key));
+    assert!(!app.session_registry.claim_is_held(&key));
 }
 
 fn start_agent(state: &Arc<AppMutex>, agent: &(String, String)) -> Value {
@@ -218,6 +220,39 @@ fn start_agent(state: &Arc<AppMutex>, agent: &(String, String)) -> Value {
         "agent.start",
         json!({"id": agent.0, "agent_id": agent.1}),
     )
+}
+
+#[test]
+fn checkout_spawn_claim_and_silent_ticket_each_hold_removal() {
+    let (_tmp, state, _, workspace, task) = linked_workspace();
+    finish(&state, &task);
+    let agent = agent_in(&state, &workspace);
+    let (_, checkout) = root_and_checkout(&state, &workspace);
+    let mut turn = turn_at(&checkout, &agent);
+    turn.say = None;
+    let key = turn.tab_key();
+    let claim = state.lock().unwrap().session_registry.take_spawn_claim(key);
+    assert_checkout_removal_refused(&state, &workspace);
+    let ticket = {
+        let mut app = state.lock().unwrap();
+        app.session_registry.settle_spawn_claim(claim);
+        app.delivery_queue.start(&turn)
+    };
+    assert_checkout_removal_refused(&state, &workspace);
+    state.lock().unwrap().delivery_queue.settle(ticket);
+    let deleted = routed(
+        &state,
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    assert_eq!(deleted["ok"], true, "{deleted:?}");
+}
+
+fn assert_checkout_removal_refused(state: &Arc<AppMutex>, workspace: &str) {
+    for method in ["workspace.reclaim", "workspace.delete"] {
+        let refusal = routed(state, method, json!({"workspace_id": workspace}));
+        assert_eq!(refusal["ok"], false, "{method}: {refusal:?}");
+    }
 }
 
 #[test]
@@ -289,21 +324,41 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
         .iter()
         .any(|plan| plan.id == deleted_run));
 
-    let mut app = state.lock().unwrap();
-    assert!(app.plans.contains_key(&deleted_run));
-    assert!(!app.runs.contains_key(&deleted_run));
-    assert!(app.runs.contains_key(survivor));
-    assert!(app
-        .delivery_queue
-        .queued()
-        .any(|turn| turn.owner == *survivor));
-    app.delivery_queue.lapse_settle_windows();
-    let retained = app
-        .delivery_queue
-        .take_ready(|turn| turn.owner != *survivor);
-    assert_eq!(
-        retained.len(),
-        2,
-        "both pending and settling work survived the failed delete"
+    let (signal, opened) = std::sync::mpsc::channel();
+    {
+        let mut app = state.lock().unwrap();
+        assert!(app.plans.contains_key(&deleted_run));
+        assert!(!app.runs.contains_key(&deleted_run));
+        assert!(app.runs.contains_key(survivor));
+        assert_eq!(
+            app.delivery_queue
+                .queued()
+                .filter(|turn| turn.owner == *survivor)
+                .count(),
+            1,
+        );
+        app.delivery_queue.lapse_settle_windows();
+        assert_eq!(retained_turns(&app, survivor), 2);
+        app.session_locator_factory = Arc::new(move |cwd, _| {
+            signal.send(cwd.to_path_buf()).ok();
+            None
+        });
+    }
+    crate::app::DeliveryRunner::drain(
+        &state,
+        &crate::timing::FrameClock::new().frame("test.drain"),
     );
+    assert!(
+        opened.try_recv().is_err(),
+        "the wake entered a removed checkout"
+    );
+    assert!(!root.exists());
+    assert_eq!(retained_turns(&state.lock().unwrap(), survivor), 2);
+}
+
+fn retained_turns(app: &AppState, owner: &str) -> usize {
+    app.delivery_queue
+        .drain_candidates()
+        .filter(|turn| turn.owner == owner)
+        .count()
 }

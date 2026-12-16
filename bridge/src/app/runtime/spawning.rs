@@ -270,6 +270,9 @@ fn claim_available_spawn<'a>(
 ) -> Result<SpawnAdmission<'a>, StartFailure> {
     let mut checked = None;
     loop {
+        if app.checkout_removal_blocks_writers(&key.root) {
+            return Err(StartFailure::Deferred(crate::reclaim::BUSY.into()));
+        }
         app.refuse_archived_entity(request.owner)
             .map_err(StartFailure::Deferred)?;
         app.refuse_run_recovery(request.owner)
@@ -666,6 +669,12 @@ pub(in crate::app) fn open_agent_session(
         Ok(context) => context,
         Err(error) => return Err(holding.abandon(state, StartFailure::Failed(error), timer)),
     };
+    if !crate::router::is_router_agent(agent_id) && !plan.root.is_dir() {
+        // Filesystem removal can finish even when the owner's durable delete
+        // fails. Keep its turn available for recovery without recreating files.
+        let deferred = StartFailure::Deferred("Agent checkout is unavailable".into());
+        return Err(holding.abandon(state, deferred, timer));
+    }
     let cwd = plan.cwd.clone();
     let stands_in = cwd.clone();
     let opened = plan.probe_and_scaffold().and_then(|ready| {

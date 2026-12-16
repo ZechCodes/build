@@ -150,6 +150,15 @@ pub(in crate::app) struct DeferredDone {
     filesystem: Option<FilesystemLease>,
 }
 
+impl DeferredDone {
+    /// A worker can fail while a checkout is still usable. If it removed the
+    /// files and the later store settlement fails, keep the queued turns.
+    pub(in crate::app) fn failed_checkout_removal(&self) -> bool {
+        matches!(&self.outcome, DeferredOutcome::Git { git, result }
+            if result.is_err() && git.call.checkout_removal_root().is_some())
+    }
+}
+
 #[cfg(test)]
 impl DeferredDone {
     /// Answer something else than the implementation did — how a test stands

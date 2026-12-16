@@ -426,9 +426,9 @@ impl DeliveryQueue {
         self.agents_in_flight.keys().map(|key| key.root.as_path())
     }
 
-    /// A turn in flight for an agent at `root` or anywhere below it.
-    pub(in crate::app) fn has_in_flight_within(&self, root: &std::path::Path) -> bool {
-        self.agents_in_flight
+    /// Every execution can use the checkout, including a start without text.
+    pub(in crate::app) fn has_execution_within(&self, root: &std::path::Path) -> bool {
+        self.executions_in_flight
             .keys()
             .any(|key| key.root.starts_with(root))
     }

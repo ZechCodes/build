@@ -1496,7 +1496,10 @@ fn a_restarted_bridge_removes_its_own_unsettled_upload_and_no_other_staging() {
     let aborted_id = begin("aborted.bin");
     let aborted_staging = nested.join(format!(".build-upload-{aborted_id}.part"));
     assert!(aborted_staging.exists());
-    assert_eq!(upload_markers(&state_root), [aborted_id.clone()]);
+    assert_eq!(
+        upload_markers(&state_root),
+        std::slice::from_ref(&aborted_id)
+    );
     let aborted = handler.call(
         sender.clone(),
         req("fs.uploadAbort", json!({ "upload_id": aborted_id })),
@@ -1553,7 +1556,7 @@ fn a_finished_or_reaped_upload_leaves_no_marker_for_a_restart() {
         begun["result"]["upload_id"].as_str().unwrap().to_string()
     };
     let finished = begin("finished.bin", 0);
-    assert_eq!(upload_markers(&state_root), [finished.clone()]);
+    assert_eq!(upload_markers(&state_root), std::slice::from_ref(&finished));
     let done = handler.call(
         sender.clone(),
         req("fs.uploadFinish", json!({ "upload_id": finished })),
@@ -1562,7 +1565,7 @@ fn a_finished_or_reaped_upload_leaves_no_marker_for_a_restart() {
     assert!(upload_markers(&state_root).is_empty());
 
     let idle = begin("idle.bin", 1);
-    assert_eq!(upload_markers(&state_root), [idle.clone()]);
+    assert_eq!(upload_markers(&state_root), std::slice::from_ref(&idle));
     let late = Instant::now() + Duration::from_secs(601);
     assert_eq!(state.lock().unwrap().reap_idle_uploads_at(late), 1);
     assert!(upload_markers(&state_root).is_empty());

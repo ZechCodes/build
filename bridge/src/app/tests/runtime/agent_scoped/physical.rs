@@ -6,7 +6,7 @@ use std::os::unix::fs::symlink;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Alias {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     state: Arc<AppMutex>,
     turn: PendingAgentTurn,
     alias: PathBuf,
@@ -58,7 +58,7 @@ impl Alias {
         app.initialize_read_context();
         assert_eq!(app.snapshot_root(&alias), root);
         Self {
-            _dir: dir,
+            dir,
             state: Arc::new(AppMutex::new(app)),
             turn,
             alias,
@@ -98,6 +98,15 @@ fn post_freezes_the_current_physical_destination_despite_a_stale_observation() {
 
 #[test]
 fn receipt_recovery_keeps_the_physical_destination_accepted_before_retarget() {
+    check_recovery(false);
+}
+
+#[test]
+fn receipt_recovery_does_not_follow_a_replacement_at_the_frozen_root() {
+    check_recovery(true);
+}
+
+fn check_recovery(replace: bool) {
     let fixture = Alias::new(AgentStatus::Waiting);
     scoped_post(&fixture.state, "retarget-on-restart").unwrap();
     let receipt = fixture
@@ -107,12 +116,21 @@ fn receipt_recovery_keeps_the_physical_destination_accepted_before_retarget() {
         .operation_receipt("retarget-on-restart")
         .unwrap()
         .unwrap();
-    fixture.redirect();
+    let launches =
+        super::reset::capture_spawns(&mut fixture.state.lock().unwrap(), fixture.other.clone());
+    if replace {
+        assert_eq!(receipt.delivery.as_ref().unwrap().root, fixture.turn.root);
+        fs::rename(&fixture.turn.root, fixture.dir.path().join("moved")).unwrap();
+        symlink(&fixture.other, &fixture.turn.root).unwrap();
+    } else {
+        fixture.redirect();
+    }
     let retry = PendingAgentTurn::for_delivery_operation(&receipt).unwrap();
     assert_eq!(retry.root, fixture.turn.root);
     let state = &fixture.state;
     let result = crate::app::deliver(state, &retry, &a_frame(state));
     assert!(fixture.log.turns().is_empty());
+    assert!(launches.lock().unwrap().is_empty());
     assert_eq!(state.lock().unwrap().session_registry.test_counts().tabs, 1);
     assert!(matches!(result, Ok(DeliveryOutcome::Delivered(None))));
 }

@@ -764,5 +764,6 @@ async def test_formatting_what_the_store_reads_and_holds_shows_no_key_and_no_sto
     text = formatted(*held)
     assert "StoredWrap(version=1)" in text and "StoredWrap(version=2)" in text  # still says which wrap
     assert not quotes(text, key, OLD, NEW, NEXT)
+    assert str(stored.key_id) not in text and not quotes(text, stored.key_id.bytes)
     for wrap in stored.wraps:
         assert not quotes(text, wrap.ciphertext, wrap.nonce, wrap.root_id)

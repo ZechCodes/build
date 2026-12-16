@@ -158,19 +158,18 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   grid-template:1fr / 1fr;
   background:none; border:0;
   transition:color 180ms ease; }
-.inbox-open-icon, .inbox-open-count { grid-area:1 / 1; transition:opacity 180ms ease, transform 220ms ease; }
-.inbox-open-icon { display:grid; place-items:center; }
+.inbox-open-icon, .inbox-open-count { grid-area:1 / 1; }
+.inbox-open-icon { display:grid; place-items:center; transition:opacity 180ms ease, transform 220ms ease; }
+/* The count is drawn where it stands and nothing moves it in. Its rule starts
+   to apply on first paint, when the cache brings the count, and each time a
+   restored layout un-hides the opener; none of those is news to the reader. */
 .inbox-open-count { display:flex; align-items:center; justify-content:center; pointer-events:none;
   align-self:stretch; justify-self:stretch; border-radius:50%; opacity:0; transform:scale(.55);
   color:var(--accent-ink); font-size:10px; font-weight:750; letter-spacing:-.03em; }
 #inbox-open.has-attention .inbox-open-count { position:absolute; top:-6px; right:-7px;
   width:auto; height:16px; min-width:16px; padding:0 3px; align-self:auto; justify-self:auto;
   border:1px solid var(--panel); border-radius:999px; background:var(--accent-fill, var(--accent));
-  color:var(--accent-ink); opacity:1; transform:none; animation:inbox-count-in 180ms ease both; }
-@keyframes inbox-count-in {
-  from { opacity:0; transform:scale(.55); }
-  to { opacity:1; transform:scale(1); }
-}
+  color:var(--accent-ink); opacity:1; transform:none; }
 @media (prefers-reduced-motion: reduce) {
   #inbox-open, .inbox-open-icon, .inbox-open-count { transition:none; animation:none !important; }
 }

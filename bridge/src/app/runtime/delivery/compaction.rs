@@ -361,7 +361,7 @@ pub(in crate::app) fn compact_before_turn(
 ) -> Option<DeliveryOutcome> {
     let mut observed: Option<CompactionCandidate> = None;
     let mut due = false;
-    let send = loop {
+    let (send, admission) = loop {
         let mut app = lock_compaction(state, turn, timer, due);
         if (due || device(&app)) && !super::preflight::current_target(&app, turn) {
             // End this attempt even if the checkout returns before handoff.
@@ -381,13 +381,14 @@ pub(in crate::app) fn compact_before_turn(
             if !due {
                 return None;
             }
-            break app.take_compaction_before(turn, current)?;
+            break (app.take_compaction_before(turn, current)?, app);
         }
         drop(app);
         due = current.due(spawned);
         observed = Some(current);
     };
-    send_compaction(state, timer, &send).then_some(DeliveryOutcome::Deferred)
+    // Keep the grant that checked the checkout through the last decision.
+    send_admitted_compaction(state, timer, &send, admission).then_some(DeliveryOutcome::Deferred)
 }
 
 /// Say one compaction to its session, with the app lock released, and say
@@ -405,23 +406,31 @@ pub(in crate::app) fn send_compaction(
     timer: &FrameTimer,
     send: &CompactionSend,
 ) -> bool {
+    let app = if send.maintenance {
+        timer.lock(state)
+    } else {
+        state.lock_agent(timer, &send.owner, &send.agent_id)
+    };
+    send_admitted_compaction(state, timer, send, app)
+}
+
+fn send_admitted_compaction(
+    state: &Arc<AppMutex>,
+    timer: &FrameTimer,
+    send: &CompactionSend,
+    mut app: LockedFor<'_, AppState>,
+) -> bool {
     let command =
         harness_for(send.model_choice.provider).compaction_command(send.instructions.as_deref());
-    let sent = {
-        let mut app = if send.maintenance {
-            timer.lock(state)
-        } else {
-            state.lock_agent(timer, &send.owner, &send.agent_id)
-        };
-        if !app.compaction_generation_is_current(send) {
-            return false;
-        }
-        if send.maintenance {
-            assert_agent(&send.agent_id);
-            app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
-        }
-        app.compaction_about_to_send(send, &command)
-    };
+    if !app.compaction_generation_is_current(send) {
+        return false;
+    }
+    if send.maintenance {
+        assert_agent(&send.agent_id);
+        app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
+    }
+    let sent = app.compaction_about_to_send(send, &command);
+    drop(app);
     let compaction = Turn::with_choice(
         command.as_str(),
         send.model_choice.clone(),

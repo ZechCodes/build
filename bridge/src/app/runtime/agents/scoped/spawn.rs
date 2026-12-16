@@ -2,7 +2,7 @@
 //! reservation, protects the interval spent opening the process.
 use crate::app::runtime::terminals::Selector;
 use crate::app::scopes::{
-    self, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
+    self, ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
 };
 use crate::app::{AppMutex, AppState, TabKey};
 use crate::timing::{FrameTimer, LockedFor};
@@ -127,33 +127,31 @@ impl AppMutex {
         if crate::router::is_router_agent(agent) {
             return timer.lock(self);
         }
+        #[cfg(test)]
+        after_capture::before_grant();
         let app = self.lock_agent(timer, owner, agent);
         if device(&app) {
             return app;
         }
         let captured = checkout(&app, owner);
-        drop(app);
         let Some((root, scratch)) = &captured else {
+            drop(app);
             return timer.lock(self);
         };
-        // The raw path can be a symlink. Probe only outside the reservation.
-        // Project agents also need the live source directory as their cwd,
-        // so leave that mixed check on Device.
-        if AppState::canonical_root(root) != key.root
-            || scratch
+        // Queue before resolving a symlink. Keep this grant across the probe
+        // so another same-record wait cannot stale it before the decision.
+        let active = ActiveReservation::enter(Reservation::from(app));
+        let matches = AppState::canonical_root(root) == key.root
+            && !scratch
                 .as_ref()
-                .is_some_and(|path| crate::app::workspaces::same_path(root, path))
-        {
-            return timer.lock(self);
-        }
-        #[cfg(test)]
-        after_capture::before_grant();
-        let app = self.lock_agent(timer, owner, agent);
-        if device(&app)
-            || (app.projects.parked().is_empty()
-                && checkout(&app, owner) == captured
-                && checkout_covered(&app, owner, key)
-                && local(&app))
+                .is_some_and(|path| crate::app::workspaces::same_path(root, path));
+        let app = timer.lock_reserved(self, active.leave());
+        if matches
+            && app.projects.parked().is_empty()
+            && checkout(&app, owner) == captured
+            && roster_covered(&app, owner, agent)
+            && checkout_covered(&app, owner, key)
+            && local(&app)
         {
             return app;
         }
@@ -161,6 +159,17 @@ impl AppMutex {
         drop(app);
         timer.lock(self)
     }
+}
+
+fn roster_covered(app: &LockedFor<'_, AppState>, owner: &str, agent: &str) -> bool {
+    app.read_context
+        .load()
+        .as_ref()
+        .and_then(|context| context.delivery_owners(owner, Some(agent)))
+        .filter(|chains| app.unlinked_rosters(chains))
+        .and_then(|chains| super::roster_set(&chains))
+        .as_ref()
+        == Some(app.reservation().set())
 }
 
 fn checkout(app: &AppState, owner: &str) -> Option<(PathBuf, Option<PathBuf>)> {

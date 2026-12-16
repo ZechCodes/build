@@ -739,14 +739,21 @@ saves. Publication and live roster replacement run under the app mutex.
 A post captures the physical checkout in its receipt and queued turn.
 A scoped run post releases the app mutex for that lookup while retaining
 the record reservation. Replays keep the accepted path. Before a provider
-interrupt, launch or handoff, narrow admission probes the owner's live path
-outside the reservation, then verifies the raw path, ownership and binding
-on reentry. A conflicting cached observation requires a Device check.
-Changes during the session's compaction check require a fresh decision
-before the ordinary prompt. A failed session history save retires the
-child before pumps start. After saving a sent receipt, the delivery worker
-polls the process again and checks the binding and live session before
-restarting its working clock.
+interrupt, spawn decision, compaction or handoff, narrow admission takes
+the roster grant first. It keeps that grant while probing the owner's live
+path outside the app mutex, then verifies the raw path, ownership and
+binding on reentry. A conflicting cached observation requires a Device
+check. Handoff repeats the probe after pre-send persistence. A stale
+target ends the attempt. Changes to compaction inputs during a session
+poll require a fresh decision before the ordinary prompt.
+
+A failed session history save retires the child before pumps start.
+After saving a sent receipt, the delivery worker polls the process again.
+It checks the binding and live session before updating the working clock.
+An explicit stop invalidates outstanding polls for that agent across
+checkouts, even if there was no clock yet. Reset retires all retained
+registrations for each alias, including ended tabs at earlier checkouts.
+An unmatched live tab, spawn claim or delivery ticket keeps reset busy.
 
 Before exposing state, a narrowed dispatch reloads committed ownership under
 the app mutex and checks the guard's grant for every key and mode in every

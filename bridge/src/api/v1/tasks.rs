@@ -1985,6 +1985,24 @@ mod tests {
     }
 
     #[test]
+    fn stale_task_row_returns_conflict_with_its_original_message() {
+        let message = crate::store::StoreError::TaskRowChanged {
+            task_id: "task-fixture".into(),
+        }
+        .to_string();
+        let reply = refine(ApiError::classify(message.clone()))
+            .into_reply(serde_json::json!("r-stale-row"));
+        assert_eq!(reply["error_code"], "conflict");
+        assert_eq!(reply["error"], message);
+
+        let unrelated = "conflict: task task-fixture could not refresh its projection";
+        let reply = refine(ApiError::classify(unrelated.into()))
+            .into_reply(serde_json::json!("r-other"));
+        assert_eq!(reply["error_code"], "internal");
+        assert_eq!(reply["error"], unrelated);
+    }
+
+    #[test]
     fn query_basis_change_is_a_restartable_conflict() {
         let reply = refine(ApiError::classify(
             "task_query_basis_changed: restart this query".into(),

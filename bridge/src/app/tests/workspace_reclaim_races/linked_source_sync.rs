@@ -1,7 +1,9 @@
+use super::super::workflow::lifecycle_offlock::frame_on_a_thread;
 use super::super::{project_agent, tracker};
 use super::*;
 use crate::app::{DeferredJob, SyncPass};
 use crate::source_sync::{sync_lock_identity, SyncLock};
+use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -220,6 +222,111 @@ fn sync_waits_for_removal_from_a_distinct_linked_git_source() {
         );
         assert_eq!(f.last_sync(&independent), Some(SYNC_TIME));
     }
+}
+
+#[test]
+fn linked_source_cut_blocks_workspace_deletion_while_fetching() {
+    let f = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("git://{}/cut", listener.local_addr().unwrap());
+    git_in(&f.sync_path, &["remote", "set-url", "origin", &url]);
+    let creating = frame_on_a_thread(
+        &f.state,
+        "cut",
+        "workspace.create",
+        json!({"project_id": f.sync_project, "name": "Fetching cut", "isolation": "worktree"}),
+    );
+    let fetch = wait_for_cut_fetch(&listener);
+    let git_is_busy = SyncLock::acquire(&f.sync_path, Duration::ZERO).is_none();
+    let (refused, pending) = f.dispatch_removal("workspace.delete");
+    drop(fetch);
+    let created = creating.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(created["ok"], true, "{created}");
+    assert!(git_is_busy, "the cut must own the common Git directory");
+    assert!(
+        pending.is_none(),
+        "deletion raced the common Git registration"
+    );
+    assert_eq!(refused.unwrap_err().code(), "busy");
+}
+
+fn wait_for_cut_fetch(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the cut must start its Git fetch"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("accept cut fetch: {error}"),
+        }
+    }
+}
+
+#[test]
+fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proceeds() {
+    let f = Fixture::new();
+    let (independent, _) = independent_source(&f);
+    let retry = json!({"workspace_id": failed_cut(&f)});
+    let (admitted, removal) = f.dispatch_removal("workspace.delete");
+    assert!(admitted.is_ok(), "{admitted:?}");
+
+    let refused = call(
+        &f.state,
+        "workspace.create",
+        json!({"project_id": f.sync_project, "name": "Blocked cut", "isolation": "worktree"}),
+    );
+    assert_eq!(
+        refused["error_code"], "busy",
+        "cut raced repository removal: {refused}"
+    );
+    let refused_retry = call(&f.state, "workspace.retry", retry.clone());
+    assert_eq!(
+        refused_retry["error_code"], "busy",
+        "retry raced repository removal: {refused_retry}"
+    );
+
+    let other = call(
+        &f.state,
+        "workspace.create",
+        json!({"project_id": independent, "name": "Independent cut", "isolation": "worktree"}),
+    );
+    assert_eq!(other["ok"], true, "{other}");
+    let checkout = PathBuf::from(other["result"]["directories"][0]["path"].as_str().unwrap());
+    assert!(checkout.join("published.txt").is_file());
+
+    f.finish_removal("workspace.delete", removal.unwrap());
+    let recovered = call(&f.state, "workspace.retry", retry);
+    assert_eq!(recovered["ok"], true, "{recovered}");
+}
+
+fn failed_cut(f: &Fixture) -> String {
+    let mut app = f.state.lock().unwrap();
+    let source = &app.projects.get(&f.sync_project).unwrap().sources[0];
+    let sources = [crate::workspace::WorkspaceSource {
+        id: source.id.clone(),
+        name: source.name.clone(),
+        mount: source.mount.clone(),
+        path: source.path.clone(),
+        is_git: source.is_git,
+        base_branch: source.base_branch.clone(),
+    }];
+    let saved = app
+        .workspaces
+        .begin_with_isolation(
+            &f.sync_project,
+            "Saved cut",
+            &sources,
+            crate::isolation::Isolation::Worktree,
+        )
+        .unwrap();
+    app.workspaces.fail_if_still_provisioning(&saved.id);
+    saved.id
 }
 
 fn independent_source(f: &Fixture) -> (String, PathBuf) {

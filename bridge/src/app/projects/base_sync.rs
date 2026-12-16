@@ -472,6 +472,19 @@ pub(in crate::app) fn sync_before_cut(
     subjects: &[SyncSubject],
     state: Option<&std::sync::Weak<AppMutex>>,
 ) -> Result<Vec<Synced>, String> {
+    if subjects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let state = state.and_then(std::sync::Weak::upgrade);
+    let state = state.as_deref();
+    let registrations = state.map(|state| {
+        let mut inputs = state.lock().unwrap().capture_git_registrations();
+        for subject in subjects {
+            inputs.include_saved_source(&subject.path);
+        }
+        inputs.observe()
+    });
+    let shared = state.zip(registrations.as_ref());
     let mut groups: std::collections::BTreeMap<PathBuf, Vec<SyncSubject>> = Default::default();
     for subject in subjects {
         groups
@@ -479,12 +492,12 @@ pub(in crate::app) fn sync_before_cut(
             .or_default()
             .push(subject.clone());
     }
-    let state = state.and_then(std::sync::Weak::upgrade);
-    let state = state.as_deref();
     std::thread::scope(|scope| {
         let running: Vec<_> = groups
-            .into_values()
-            .map(|group| scope.spawn(move || sync_cut_group(group, state)))
+            .into_iter()
+            .map(|(common_dir, group)| {
+                scope.spawn(move || sync_cut_group(common_dir, group, shared))
+            })
             .collect();
         let batches: Result<Vec<_>, String> = running
             .into_iter()
@@ -498,13 +511,20 @@ pub(in crate::app) fn sync_before_cut(
 }
 
 fn sync_cut_group(
+    common_dir: PathBuf,
     group: Vec<SyncSubject>,
-    state: Option<&AppMutex>,
+    shared: Option<(&AppMutex, &Arc<GitRegistrations>)>,
 ) -> Result<Vec<Synced>, String> {
-    let moves = state
-        .map(|state| state.lock().unwrap().capture_cut_move_revisions(&group))
+    let (moves, filesystem) = shared
+        .map(|(state, registrations)| {
+            state
+                .lock()
+                .unwrap()
+                .claim_cut_sources(&group, &common_dir, registrations)
+        })
         .transpose()?
         .unwrap_or_default();
+    let state = shared.map(|(state, _)| state);
     let deadline = Instant::now() + CUT_FETCH_DEADLINE;
     let held = acquire_validated(
         &group[0].path,
@@ -521,11 +541,22 @@ fn sync_cut_group(
         },
     )?;
     validate_topology(&moves)?;
+    if held.identity() != common_dir.as_path()
+        || group
+            .iter()
+            .skip(1)
+            .any(|source| crate::source_sync::sync_lock_identity(&source.path) != common_dir)
+    {
+        return Err(super::MOVED_GIT_SOURCE.to_string());
+    }
     let synced = group
         .into_iter()
         .map(|subject| sync_for_a_cut(subject, deadline));
     let mut synced = synced.collect::<Result<Vec<_>, _>>()?;
     drop(held);
+    for (sync, lease) in synced.iter_mut().zip(filesystem) {
+        sync._filesystem = Some(lease);
+    }
     if let Some(state) = state {
         let refresh = {
             let app = state.lock().unwrap();
@@ -620,6 +651,40 @@ fn cut_warning(synced: &Synced) -> Option<String> {
 }
 
 impl AppState {
+    fn claim_cut_sources(
+        &mut self,
+        group: &[SyncSubject],
+        common_dir: &std::path::Path,
+        registrations: &Arc<GitRegistrations>,
+    ) -> Result<(Vec<TopologyRevision>, Vec<FilesystemLease>), String> {
+        let mut sources = Vec::with_capacity(group.len());
+        for subject in group {
+            subject.validate(self)?;
+            let git = GitSourceFootprint::new(subject.path.clone(), Arc::clone(registrations));
+            if git
+                .common_dir()
+                .is_some_and(|observed| observed != common_dir)
+            {
+                return Err(super::MOVED_GIT_SOURCE.to_string());
+            }
+            // The creation job has its own physical filesystem claim. Only
+            // destructive admissions can preempt the common Git claim here.
+            if self.reclaim_blocks_source_sync(&git)
+                || self.source_sync_blocked_by_git_removal(&git)
+                || self.project_deletion_blocks_filesystem_paths(&[git.path()])
+            {
+                return Err(crate::reclaim::BUSY.into());
+            }
+            sources.push(git);
+        }
+        let moves = self.capture_cut_move_revisions(group)?;
+        let filesystem = sources
+            .into_iter()
+            .map(|git| self.claim_source_sync_filesystem(git))
+            .collect();
+        Ok((moves, filesystem))
+    }
+
     fn requeue_blocked_source_sync(&mut self, subject: SyncSubject) {
         if subject.requested && subject.is_current(self) {
             let key = (subject.project_id.clone(), subject.source_id.clone());

@@ -15,6 +15,12 @@ struct GitRegistration {
 pub(in crate::app) struct GitRegistrations(HashMap<PathBuf, GitRegistration>);
 
 impl GitRegistrationInputs {
+    /// A retry can use a source retained in the workspace's manifest after it
+    /// leaves the project registry. Include that path in the same observation.
+    pub(in crate::app) fn include_saved_source(&mut self, path: &Path) {
+        self.0.entry(path.to_owned()).or_default();
+    }
+
     pub(in crate::app) fn observe(self) -> Arc<GitRegistrations> {
         let observed = self
             .0

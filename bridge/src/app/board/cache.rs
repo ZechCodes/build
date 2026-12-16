@@ -99,9 +99,30 @@ impl OffLockJob for DiffRefreshJob {
     }
 }
 
-fn capture_run_stat_projection(app: &AppState) -> Option<PeriodicProjection> {
+struct RunStatProjection {
+    inputs: PeriodicProjection,
+    stat_versions: Vec<(String, Option<Instant>)>,
+}
+
+fn capture_run_stat_projection(app: &AppState) -> Option<RunStatProjection> {
     let _ownership = app.begin_snapshot_ownership();
-    app.capture_periodic_projection()
+    let inputs = app.capture_periodic_projection()?;
+    let stat_versions = app
+        .runs
+        .keys()
+        .map(|id| (id.clone(), app.board.diff().run_stat_changed_at(id)))
+        .collect();
+    Some(RunStatProjection {
+        inputs,
+        stat_versions,
+    })
+}
+
+fn stat_versions_current(app: &AppState, versions: &[(String, Option<Instant>)]) -> bool {
+    versions.len() == app.runs.len()
+        && versions.iter().all(|(id, version)| {
+            app.runs.contains_key(id) && app.board.diff().run_stat_changed_at(id) == *version
+        })
 }
 
 fn publish_run_stat_projection(
@@ -109,12 +130,12 @@ fn publish_run_stat_projection(
     label: &'static str,
     run_id: &str,
     changed_at: Instant,
-    mut projection: PeriodicProjection,
+    mut projection: RunStatProjection,
 ) {
     for attempt in 1..=RUN_STAT_PROJECTION_ATTEMPTS {
         #[cfg(test)]
         pause_run_stat_assembly_for_test();
-        let delta = projection.assemble();
+        let delta = projection.inputs.assemble();
         let app = LoggedAppLock::lock_job(state, DiffRefreshJob::APPLY_LABEL, label, "apply");
         if app.board.diff().run_stat_changed_at(run_id) != Some(changed_at) {
             return;
@@ -123,7 +144,11 @@ fn publish_run_stat_projection(
             // The owner's dirty receipt still belongs to the next publisher.
             return;
         }
-        app.publish_prepared_snapshot_projection(delta);
+        // This projection may include dirty stats from sibling installs. A Git
+        // invalidation can clear one of those without advancing the read view.
+        if stat_versions_current(&app, &projection.stat_versions) {
+            app.publish_prepared_snapshot_projection(delta);
+        }
         if note_published_run_stat(&app, run_id) {
             return;
         }

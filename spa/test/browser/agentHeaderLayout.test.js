@@ -44,9 +44,16 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
           order: [rect(".rail-head [data-chat-back]").right <= rect(".rail-head .rail-harness-icon svg").left,
             rect(".rail-head .rail-who").right <= rect(".rail-head [data-layout-menu]").left],
           overflow: document.documentElement.scrollWidth > innerWidth,
+          // Back joined a head that was already full: the name keeps room to
+          // be read, and no control is pushed out past the head's end.
+          name: rect(".rail-head .rail-who-name").width,
+          controlsInHead: [...document.querySelectorAll(".rail-head > :not([hidden])")]
+            .every((control) => within(control.getBoundingClientRect(), rect(".rail-head"))),
         };
       });
       expect(facts).toMatchObject({ layout: "workspace", face: "detail", open: true });
+      expect(facts.name).toBeGreaterThanOrEqual(40);
+      expect(facts.controlsInHead).toBe(true);
       expect(facts.inbox).toBe(21.5 + (directory ? 0 : inset));
       expect(facts.panelLeft).toBeGreaterThanOrEqual(inset);
       expect(facts.panelRight).toBeLessThanOrEqual(390);

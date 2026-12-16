@@ -118,6 +118,17 @@ body[data-layout="workspace"].panel-open #side-panel { opacity:1; visibility:vis
 .chat-back svg { display:block; width:16px; height:16px; }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 #conversation-host[data-header="compact"] .chat-back { display:none; }
+/* On a phone the floating panel is the screen's width, and Back joins a head
+   that a worker's own controls already fill. The chevron alone says Back (its
+   name stays on the button), the controls stand closer, and the name keeps a
+   floor the rest gives way to: it is what says whose conversation this is. A
+   head that forms its own controls (core/chatHeader.js) lays itself out. */
+@media (max-width:520px) {
+  #conversation-host .rail-head:not([data-chat-header]) { gap:4px; }
+  #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-right:4px; }
+  #conversation-host .rail-head:not([data-chat-header]) > .chat-back > span { display:none; }
+  #conversation-host .rail-head:not([data-chat-header]) > .rail-who { min-width:40px; }
+}
 .chat-open-project { flex:none; display:grid; place-items:center; }
 .chat-open-project svg { display:block; width:16px; height:16px; }
 .chat-open-project[hidden], #agents-open[hidden] { display:none; }

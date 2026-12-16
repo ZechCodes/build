@@ -85,7 +85,10 @@ function keptState() {
     sameToggle: run.querySelector("button") === toggle,
     focused: document.activeElement === toggle,
     sameRows: rows.every((row) => run.querySelector(`[data-sequence="${row.dataset.sequence}"]`) === row),
-    animations: run.getAnimations({ subtree: true }).length,
+    // The disclosure chevron rotates on a press. No transcript row should move.
+    animations: run.getAnimations({ subtree: true }).filter((animation) =>
+      !(animation.effect.target === toggle && animation.effect.pseudoElement === "::before"
+        && animation.transitionProperty === "transform")).length,
     scroll: scroller.scrollTop,
     top: head.getBoundingClientRect().top,
   };

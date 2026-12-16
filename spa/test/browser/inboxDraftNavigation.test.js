@@ -60,6 +60,8 @@ it("restores the editable task draft after visiting an agent conversation", asyn
     await page.evaluate(() => window.__layoutModules.inbox.setInboxView("inbox"));
     await page.getByRole("button", { name: /inbox layout/i }).first().click();
     await page.getByText("Two columns", { exact: true }).click();
+    const idle = page.locator("#inbox-list").getByRole("button", { name: /^Idle/i });
+    if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
     const task = page.locator(`#inbox-list [data-key="tracker_task:${ASK_TASK}"] button`);
     const chat = page.locator('#conversation-host[data-conversation="task"] #task-chat');
     const composer = chat.getByPlaceholder(/reply to task/i);

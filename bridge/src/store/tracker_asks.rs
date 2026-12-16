@@ -93,12 +93,29 @@ fn advance_resolution(tx: &Transaction<'_>, task_id: &str) -> Result<(), StoreEr
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_DISMISS_ASK: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn pause_next_dismiss_ask_for_test(
+        gate: crate::test_support::off_lock::OffLockGate,
+    ) {
+        BEFORE_DISMISS_ASK.with(|next| *next.borrow_mut() = Some(gate));
+    }
+
     pub(crate) fn dismiss_task_ask(
         &self,
         task_id: &str,
         comment_id: &str,
     ) -> Result<Option<TrackerTaskPublication>, StoreError> {
+        #[cfg(test)]
+        if let Some(gate) = BEFORE_DISMISS_ASK.with(|next| next.take()) {
+            gate.arrive();
+        }
         self.in_transaction(|tx| {
             let read = ReadTransaction::new(tx);
             let task = read.load_tracker_task(task_id)?.ok_or_else(unknown_ask)?;

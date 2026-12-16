@@ -176,8 +176,8 @@ fn deferred_workspace_pins_saved_git_inputs_while_source_is_held() {
 #[test]
 fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
     use super::project_agent::added_project;
+    use super::tracker_scoped::{add_pending_ask, ask_pending};
     use crate::test_support::off_lock::OffLockGate;
-    use crate::tracker::TaskComment;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -189,25 +189,7 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
     let task = filed["id"].as_str().unwrap().to_string();
     let store = app.tracker_store().unwrap().clone();
     let row = store.load_tracker_task(&task).unwrap().unwrap();
-    let comment: TaskComment = serde_json::from_value(json!({
-        "id": crate::tracker::new_comment_id(),
-        "task_id": task,
-        "author": {"kind": "agent", "agent_id": "synthetic-question-author"},
-        "body": "Please confirm the scope.",
-        "mentions_user": true,
-        "created_at": crate::store::now_rfc3339()
-    }))
-    .unwrap();
-    store
-        .save_tracker_task_activity(&row, std::slice::from_ref(&comment), &[])
-        .unwrap();
-    assert!(
-        store
-            .load_tracker_comment(&comment.id)
-            .unwrap()
-            .unwrap()
-            .ask_pending
-    );
+    let comment = add_pending_ask(&store, &row);
     queue_workspace_assignment(&mut app, &delivery_project);
 
     let state = app.shared();
@@ -227,7 +209,7 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
 
     let (reply, completed) = mpsc::channel();
     let (witness, contended) = mpsc::channel();
-    let params = json!({"task_id": task, "comment_id": comment.id});
+    let params = json!({"task_id": task, "comment_id": comment});
     let edit = std::thread::spawn(move || {
         crate::timing::install_test_lock_witness(witness);
         let result = handler.call(
@@ -239,11 +221,7 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
     let result = completed.recv_timeout(Duration::from_secs(10));
     let wait = contended.recv_timeout(Duration::from_secs(5));
     let committed = result.as_ref().is_ok_and(|response| response["ok"] == true)
-        && !store
-            .load_tracker_comment(&comment.id)
-            .unwrap()
-            .unwrap()
-            .ask_pending;
+        && !ask_pending(&store, &comment);
 
     parked.release();
     let (work, git) = delivery.join().unwrap();

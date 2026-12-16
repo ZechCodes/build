@@ -1,6 +1,34 @@
 //! Interleaving tests for scoped tracker operations.
 
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+use crate::store::Store;
+use crate::tracker::{Task, TaskComment};
+use serde_json::json;
+
+pub(super) fn add_pending_ask(store: &Store, task: &Task) -> String {
+    let comment: TaskComment = serde_json::from_value(json!({
+        "id": crate::tracker::new_comment_id(),
+        "task_id": task.id,
+        "author": {"kind": "agent", "agent_id": "asking-agent"},
+        "body": "Is the task ready?",
+        "mentions_user": true,
+        "created_at": crate::store::now_rfc3339()
+    }))
+    .unwrap();
+    store
+        .save_tracker_task_activity(task, std::slice::from_ref(&comment), &[])
+        .unwrap();
+    assert!(ask_pending(store, &comment.id));
+    comment.id
+}
+
+pub(super) fn ask_pending(store: &Store, comment: &str) -> bool {
+    store
+        .load_tracker_comment(comment)
+        .unwrap()
+        .unwrap()
+        .ask_pending
+}
 
 #[test]
 #[should_panic(expected = "missing exclusive owner scope for Agent")]
@@ -27,7 +55,7 @@ fn task_authority_checks_the_agent_key_even_when_the_marker_is_absent() {
 
 #[test]
 fn dismissing_an_ask_does_not_publish_its_dependency_peer() {
-    use crate::tracker::{Actor, Task, TaskComment};
+    use crate::tracker::Actor;
 
     const AT: &str = "2026-01-01T00:00:00Z";
     let home = tempfile::tempdir().unwrap();
@@ -44,41 +72,111 @@ fn dismissing_an_ask_does_not_publish_its_dependency_peer() {
             std::slice::from_ref(&blocker.id),
         )
         .unwrap();
-    let comment: TaskComment = serde_json::from_value(serde_json::json!({
-        "id": crate::tracker::new_comment_id(),
-        "task_id": task.id,
-        "author": {"kind": "agent", "agent_id": "asking-agent"},
-        "body": "Is the task ready?",
-        "mentions_user": true,
-        "created_at": AT
-    }))
-    .unwrap();
-    store
-        .save_tracker_task_activity(&task, std::slice::from_ref(&comment), &[])
-        .unwrap();
+    let comment = add_pending_ask(store, &task);
 
-    let publication = store
-        .dismiss_task_ask(&task.id, &comment.id)
-        .unwrap()
-        .unwrap();
+    let publication = store.dismiss_task_ask(&task.id, &comment).unwrap().unwrap();
 
     assert_eq!(publication.current.task.id, task.id);
     assert!(publication.current.ask_resolution.is_some());
     assert!(publication.related.is_empty());
-    assert!(
-        !store
-            .load_tracker_comment(&comment.id)
+    assert!(!ask_pending(store, &comment));
+}
+
+#[test]
+fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
+    use super::{req, tracker, AppState, FrameHandler, SessionSender};
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn dismiss(handler: &FrameHandler, task: &str, comment: &str) -> serde_json::Value {
+        handler.call(
+            SessionSender::detached("dismiss-ask"),
+            req(
+                "tasks.dismiss_ask",
+                json!({"task_id": task, "comment_id": comment}),
+            ),
+        )
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let store = app.tracker_store().unwrap().clone();
+    let first = tracker::filed(&mut app, &project, "Two questions");
+    let second = tracker::filed(&mut app, &project, "Independent question");
+    let row = |task: serde_json::Value| {
+        store
+            .load_tracker_task(task["id"].as_str().unwrap())
             .unwrap()
             .unwrap()
-            .ask_pending
-    );
+    };
+    let first = row(first);
+    let second = row(second);
+    let asked_first = add_pending_ask(&store, &first);
+    // Adding the first comment advanced this task's row version.
+    let same_row = store.load_tracker_task(&first.id).unwrap().unwrap();
+    let asked_again = add_pending_ask(&store, &same_row);
+    let asked_elsewhere = add_pending_ask(&store, &second);
+
+    let handler = AppState::handler(app.shared());
+    let (gate, parked) = OffLockGate::new();
+    let initial = std::thread::spawn({
+        let (handler, task, ask) = (handler.clone(), first.id.clone(), asked_first.clone());
+        move || {
+            Store::pause_next_dismiss_ask_for_test(gate);
+            dismiss(&handler, &task, &ask)
+        }
+    });
+    parked.wait_for_arrival();
+
+    let (same_signal, same_wait) = mpsc::channel();
+    let matching = std::thread::spawn({
+        let (handler, ask) = (handler.clone(), asked_again.clone());
+        move || {
+            install_test_lock_witness(same_signal);
+            dismiss(&handler, &first.id, &ask)
+        }
+    });
+    let matching_waited = same_wait.recv_timeout(Duration::from_secs(5)).is_ok();
+
+    let (other_signal, other_wait) = mpsc::channel();
+    let (reply, received) = mpsc::channel();
+    let independent = std::thread::spawn({
+        let ask = asked_elsewhere.clone();
+        move || {
+            install_test_lock_witness(other_signal);
+            reply.send(dismiss(&handler, &second.id, &ask)).unwrap();
+        }
+    });
+    let timeout = Duration::from_secs(5);
+    let progress = received.recv_timeout(timeout);
+    let other_waited = other_wait.recv_timeout(timeout);
+    let matching_pending = ask_pending(&store, &asked_first) && ask_pending(&store, &asked_again);
+    let independent_committed = !ask_pending(&store, &asked_elsewhere);
+
+    parked.release();
+    let first_reply = initial.join().unwrap();
+    let same_reply = matching.join().unwrap();
+    independent.join().unwrap();
+
+    assert!(matching_waited && matching_pending);
+    assert!(independent_committed, "{progress:?}");
+    assert!(matches!(
+        other_waited,
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    assert_eq!(progress.unwrap()["ok"], true);
+    assert_eq!(first_reply["ok"], true, "{first_reply}");
+    assert_eq!(same_reply["ok"], true, "{same_reply}");
+    assert!(!ask_pending(&store, &asked_first));
+    assert!(!ask_pending(&store, &asked_again));
 }
 
 #[test]
 fn task_ownership_snapshots_publish_creation_and_deletion() {
     use crate::app::scopes::ScopeKey;
-    use crate::tracker::{Actor, Task};
-    use serde_json::json;
+    use crate::tracker::Actor;
 
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = super::tracker::tracked(home.path());

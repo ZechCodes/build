@@ -10,7 +10,7 @@ use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
 use crate::worktree::{ExternalWorktree, WorktreeManager};
 
-use super::super::board_index::{CachePublication, ScanResult};
+use super::super::board_index::{CachePublication, ScanResult, ScanTotals};
 pub(in crate::app) use super::super::board_index::{
     DiffCacheEntry, DiffCacheKey, ExternalScanCache,
 };
@@ -53,6 +53,27 @@ fn scan_result_suffix(result: Option<ScanResult>) -> &'static str {
     }
 }
 
+/// Capture totals under the installation guard, then format after unlock.
+#[derive(Clone, Copy, Default)]
+struct ScanSettlement {
+    result: Option<ScanResult>,
+    totals: Option<ScanTotals>,
+}
+
+impl std::fmt::Display for ScanSettlement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(scan_result_suffix(self.result))?;
+        if let Some(totals) = self.totals {
+            write!(
+                f,
+                " scan_unchanged_total={} scan_age_only_total={} scan_material_total={}",
+                totals.unchanged, totals.age_only, totals.material
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl OffLockJob for DiffRefreshJob {
     const APPLY_LABEL: &str = "app.off_lock_job.apply.diff_refresh";
     type Claim = RefreshClaim;
@@ -85,18 +106,23 @@ impl OffLockJob for DiffRefreshJob {
         entry: Option<DiffCacheEntry>,
     ) {
         let (run_id, changed_at, projection) = {
-            let result = std::cell::Cell::new(None);
+            // A discarded scan still logs the current totals, even with no entry.
+            let external_scan = claim.is_external_scan();
+            let suffix = std::cell::Cell::new(ScanSettlement::default());
             let mut app = LoggedAppLock::lock_job_with_suffix(
                 state,
                 Self::APPLY_LABEL,
                 label,
                 "apply",
-                || scan_result_suffix(result.get()),
+                || suffix.get(),
             );
             let run_id = match app.install_diff_refresh(claim, entry) {
                 InstalledRefresh::RunStatChanged(run_id) => run_id,
                 InstalledRefresh::Settled(scan_result) => {
-                    result.set(scan_result);
+                    suffix.set(ScanSettlement {
+                        result: scan_result,
+                        totals: external_scan.then(|| app.board.diff().scan_totals()),
+                    });
                     return;
                 }
             };

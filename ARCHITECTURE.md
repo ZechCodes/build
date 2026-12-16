@@ -1024,8 +1024,14 @@ the line is formatted. Deferred jobs retain the
 `settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
 `run_stat`, `workspace_summary` and `external_scan` by kind. Accepted external
 scans append `scan_result=unchanged`, `scan_result=age-only` or
-`scan_result=material` to the same line. The counts cover only holds over
-100 ms. Superseded or abandoned jobs have no scan result. Hold logging covers
+`scan_result=material` to the same line. Each logged external-scan apply
+also carries `scan_unchanged_total`, `scan_age_only_total` and
+`scan_material_total`. The bridge counts accepted scans across all projects
+since startup, including direct installs and holds of 100 ms or less.
+Subtract two samples from the same bridge process to count scans between
+them. Superseded, missing and abandoned results contribute nothing. The
+app guard protects the counters and their snapshot. Formatting and logging
+follow unlock. Hold logging covers
 named frames and labelled raw guards. A hold ending at a condition variable
 wait carries its recorded `released_at` timestamp when logged after the waiter
 next drops the guard. Each holder sample describes one hold even
@@ -1351,9 +1357,11 @@ time, then canonical path, with undated commits last. The wire carries both
 `head_committed_at` and the sampled `head_age_seconds`. Only the age is ignored
 when comparing rows. An age-only scan refreshes the sample and scan TTL
 without advancing `changed_at` or publishing the board. Clients can retain an
-older age until the next publication. The first scan, failure transitions
-and recovery count as material changes. Repeated failures retain readable
-rows and refresh the retry clock without another board notice.
+older age until the next publication. The first readable scan and the first
+failure in a sequence count as material changes. Repeated failures retain
+readable rows and refresh the retry clock without another board notice.
+Recovery clears the failure timestamp and compares against the retained rows.
+An identical or age-only recovery stays quiet.
 
 Git settlement stamps each affected repository path and its observed aliases.
 Capability, reopen and alias probes check these revisions because changing

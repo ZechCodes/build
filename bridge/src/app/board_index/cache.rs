@@ -68,6 +68,15 @@ pub(in crate::app) enum ScanResult {
     Material,
 }
 
+/// One set for the bridge lifetime, independent of project registration and
+/// the threshold used to log a settlement. The app guard serializes updates.
+#[derive(Clone, Copy, Default)]
+pub(in crate::app) struct ScanTotals {
+    pub unchanged: u64,
+    pub age_only: u64,
+    pub material: u64,
+}
+
 impl ScanResult {
     // Both callers discard the old row. Normalize only its sampled age so
     // derived equality still checks every other field, including future ones.
@@ -112,18 +121,6 @@ impl CachePublication {
         Self::Settled {
             effects,
             scan_result: None,
-        }
-    }
-
-    fn scan(result: ScanResult) -> Self {
-        let effects = if result == ScanResult::Material {
-            vec![CacheEffect::BoardChanged]
-        } else {
-            Vec::new()
-        };
-        Self::Settled {
-            effects,
-            scan_result: Some(result),
         }
     }
 }
@@ -180,6 +177,12 @@ pub(in crate::app) struct RefreshClaim {
     key: DiffCacheKey,
 }
 
+impl RefreshClaim {
+    pub(in crate::app) fn is_external_scan(&self) -> bool {
+        matches!(self.key, DiffCacheKey::ExternalScan(_))
+    }
+}
+
 // A successful recheck extends the TTL even when no wire input changed.
 // Keep these clocks distinct so a warm tick can reuse idle owner rows.
 struct RunStat {
@@ -191,6 +194,7 @@ struct RunStat {
 #[derive(Default)]
 pub(in crate::app) struct DiffCache {
     observation_projects: crate::observation_changes::ChangeKeys,
+    scan_totals: ScanTotals,
     run_stat_cache: HashMap<String, RunStat>,
     run_files_changed_at: HashMap<String, String>,
     project_cache: HashMap<String, ProjectCache>,
@@ -201,6 +205,10 @@ pub(in crate::app) struct DiffCache {
 }
 
 impl DiffCache {
+    pub(in crate::app) fn scan_totals(&self) -> ScanTotals {
+        self.scan_totals
+    }
+
     pub(in crate::app) fn observation_changes(&self) -> &crate::observation_changes::ChangeKeys {
         &self.observation_projects
     }
@@ -473,6 +481,23 @@ impl DiffCache {
         }
     }
 
+    fn finish_scan(&mut self, result: ScanResult) -> CachePublication {
+        match result {
+            ScanResult::Unchanged => self.scan_totals.unchanged += 1,
+            ScanResult::AgeOnly => self.scan_totals.age_only += 1,
+            ScanResult::Material => self.scan_totals.material += 1,
+        }
+        let effects = if result == ScanResult::Material {
+            vec![CacheEffect::BoardChanged]
+        } else {
+            Vec::new()
+        };
+        CachePublication::Settled {
+            effects,
+            scan_result: Some(result),
+        }
+    }
+
     fn store_external_scan(
         &mut self,
         project_id: &str,
@@ -483,11 +508,11 @@ impl DiffCache {
         let Some(project) = self.project_cache.get_mut(project_id) else {
             return CachePublication::settled(Vec::new());
         };
-        let (result, changed_at) = match (
-            &mut project.external_scan,
-            project.external_scan_failed_at.take(),
-        ) {
-            (Some(previous), None) => {
+        // A failed scan retains the last readable rows. Recovery clears the
+        // retry time, but only a change to those rows needs a board notice.
+        project.external_scan_failed_at = None;
+        let (result, changed_at) = match &mut project.external_scan {
+            Some(previous) => {
                 let result = ScanResult::replaced_scan(&mut previous.worktrees, &worktrees);
                 let changed_at = if result == ScanResult::Material {
                     now
@@ -496,15 +521,14 @@ impl DiffCache {
                 };
                 (result, changed_at)
             }
-            // First readable scan or recovery, even if the retained rows match.
-            _ => (ScanResult::Material, now),
+            None => (ScanResult::Material, now),
         };
         project.external_scan = Some(ExternalScanCache {
             scanned_at: now,
             changed_at,
             worktrees,
         });
-        CachePublication::scan(result)
+        self.finish_scan(result)
     }
 
     fn store_scan_failure(&mut self, project_id: &str, now: Instant) -> CachePublication {
@@ -512,11 +536,12 @@ impl DiffCache {
         let Some(project) = self.project_cache.get_mut(project_id) else {
             return CachePublication::settled(Vec::new());
         };
-        CachePublication::scan(if project.external_scan_failed_at.replace(now).is_none() {
+        let result = if project.external_scan_failed_at.replace(now).is_none() {
             ScanResult::Material
         } else {
             ScanResult::Unchanged
-        })
+        };
+        self.finish_scan(result)
     }
 
     pub(in crate::app) fn invalidate_run_stat(&mut self, run_id: &str) {

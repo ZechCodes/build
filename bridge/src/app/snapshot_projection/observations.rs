@@ -70,7 +70,7 @@ impl AppState {
             // One notice sees every entry in this pass. Clients and watcher
             // reconciliation start after shared() publishes the first board.
             let started = Instant::now();
-            self.note_board_changed();
+            self.note_board_lists_while_reconciling(crate::changes::BoardLists::default());
             timings.install += started.elapsed();
         }
         timings
@@ -147,7 +147,11 @@ impl AppState {
         let mut board_changed = false;
         for effect in self.install_diff_entry(entry) {
             match effect {
-                CacheEffect::BoardChanged => board_changed = true,
+                CacheEffect::BoardChanged => {
+                    // A failed reconciliation stays dirty and the next entry can retry it.
+                    self.settle_device_lifecycle();
+                    board_changed = true;
+                }
             }
         }
         timings.install += started.elapsed();

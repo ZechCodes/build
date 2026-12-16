@@ -1,7 +1,9 @@
 //! A large call that finds its turn taken waits for it in the bridge's one
 //! line, for a bounded time, holding no turn and no buffer bytes meanwhile.
+use std::cell::Cell;
 use std::future::{pending, ready, Future};
 use std::pin::Pin;
+use std::rc::Rc;
 use std::task::{Context, Wake, Waker};
 
 use futures_util::future::{join, join3};
@@ -331,6 +333,40 @@ async fn a_turn_found_after_the_wait_ran_out_is_given_back() {
     in_the_next_look(|| std::thread::sleep(Duration::from_millis(200)));
     assert_eq!(refusal(waiting.await).limit, Limit::OpeningLargeCall);
     nothing_is_held(&budget, &[opening]);
+}
+
+/// A wake that is already there when the timer comes due hides the timer.
+/// Here the line changes as the wait runs out, and a turn ends during each
+/// look that follows, which leaves another wake. None of them buys the call
+/// a look: it is refused, and gives up its place, at its first poll.
+#[tokio::test(start_paused = true)]
+async fn a_call_whose_wait_ran_out_does_not_look_again() {
+    let budget = BufferBudget::default();
+    let [a, b, c, d, e] = openings();
+    let a_running = admit(&budget, WRITE, &a).await.unwrap();
+    let b_running = admit(&budget, WRITE, &b).await.unwrap();
+    let mut ahead = admit(&budget, WRITE, &d);
+    let mut expiring = admit(&budget, WRITE, &c);
+    let mut leaving = admit(&budget, WRITE, &e);
+    assert!(waits(&mut ahead) && waits(&mut expiring) && waits(&mut leaving));
+    tokio::time::advance(LARGE_CALL_WAIT + Duration::from_secs(1)).await;
+    drop(leaving);
+    let looks = Rc::new(Cell::new(0));
+    let (first, second) = (looks.clone(), looks.clone());
+    in_the_next_look(move || {
+        first.set(1);
+        drop(a_running);
+        in_the_next_look(move || {
+            second.set(2);
+            drop(b_running);
+        });
+    });
+    assert_eq!(refusal(expiring.await).limit, Limit::BridgeLargeCalls);
+    assert_eq!(looks.get(), 0, "a wake that was there hid the timer");
+    // The act no look ran still holds both running calls.
+    drop(MID_LOOK.with(|next| next.borrow_mut().take()));
+    drop(ahead);
+    nothing_is_held(&budget, &[a, b, c, d, e]);
 }
 
 #[tokio::test(start_paused = true)]

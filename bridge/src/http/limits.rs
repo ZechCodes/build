@@ -442,8 +442,9 @@ impl BufferBudget {
     /// call met when it arrived. The clock is read with the turn in hand, so
     /// a turn is kept only if `deadline` had not come while the call held
     /// it: one that frees as the wait runs out, or is found by a look that
-    /// ends too late, is given back. Dropping this future gives up the
-    /// call's place, which is all it holds.
+    /// ends too late, is given back. A call whose wait ran out takes no
+    /// further look, however often the line changes. Dropping this future
+    /// gives up the call's place, which is all it holds.
     async fn turn_in_line(
         &self,
         deadline: Instant,
@@ -462,7 +463,10 @@ impl BufferBudget {
                 Ok(_too_late) => return Err(in_the_way),
                 Err(limit) => in_the_way = limit,
             }
-            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+            let woken = tokio::time::timeout_at(deadline, changed).await;
+            // A wake that is already there is seen before the timer, so the
+            // clock is read as well.
+            if woken.is_err() || Instant::now() >= deadline {
                 return Err(in_the_way);
             }
         }

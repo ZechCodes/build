@@ -144,3 +144,27 @@ fn upserts_sort_dated_rows_first_by_commit_then_path_across_mixed_samples() {
         .collect();
     assert_eq!(paths, ["a", "b", "old", "unknown"]);
 }
+
+#[test]
+fn recovery_with_only_a_new_age_refreshes_the_sample_and_clears_the_retry_clock() {
+    let (_dir, mut row) = checkout();
+    let mut cache = DiffCache::default();
+    cache.register_project(PROJECT.into());
+    let start = Instant::now();
+    let fail = |cache: &mut DiffCache, tick| {
+        let entry = DiffCacheEntry::ExternalScanUnreadable {
+            project_id: PROJECT.into(),
+        };
+        cache.store_entry_for_adapter(entry, start + Duration::from_secs(tick))
+    };
+    publish(&mut cache, vec![row.clone()], start);
+    assert_eq!(fail(&mut cache, 1), vec![CacheEffect::BoardChanged]);
+    assert!(fail(&mut cache, 2).is_empty());
+    row.head_age_seconds += 3;
+    let recovery = start + Duration::from_secs(3);
+    assert!(publish(&mut cache, vec![row.clone()], recovery).is_empty());
+    let scan = cache.external_scan_cache(PROJECT).unwrap();
+    assert_eq!(scan.worktrees, [row]);
+    assert_eq!((scan.scanned_at, scan.changed_at), (recovery, start));
+    assert_eq!(fail(&mut cache, 4), vec![CacheEffect::BoardChanged]);
+}

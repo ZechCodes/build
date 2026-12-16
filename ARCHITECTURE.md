@@ -736,6 +736,18 @@ checkout branch. A physical change reaches this field after a fresh checkout
 observation and a subsequent save. The shared SQL writer can still serialize
 saves. Publication and live roster replacement run under the app mutex.
 
+A post captures the physical checkout in its receipt and queued turn.
+A scoped run post releases the app mutex for that lookup while retaining
+the record reservation. Replays keep the accepted path. Before a provider
+interrupt, launch or handoff, narrow admission probes the owner's live path
+outside the reservation, then verifies the raw path, ownership and binding
+on reentry. A conflicting cached observation requires a Device check.
+Changes during the session's compaction check require a fresh decision
+before the ordinary prompt. A failed session history save retires the
+child before pumps start. After saving a sent receipt, the delivery worker
+polls the process again and checks the binding and live session before
+restarting its working clock.
+
 Before exposing state, a narrowed dispatch reloads committed ownership under
 the app mutex and checks the guard's grant for every key and mode in every
 build. On a miss it unlocks state, releases the stale grant and retries up to

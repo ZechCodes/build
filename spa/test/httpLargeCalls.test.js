@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openHttpSession } from "../src/core/httpSession.js";
 import { httpFailure } from "../src/core/httpEndpoint.js";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
+import { createLargeCallLane } from "../src/core/httpLargeCalls.js";
 
 // The bridge runs one large call (a request body over 1 MiB: an attachment, a
 // file write, an upload chunk) per session and refuses a second one that
@@ -149,6 +150,19 @@ it("gives up 30 s after the first refusal, with the bridge's refusal and capped 
   expect(gaps.slice(0, 5)).toEqual([500, 1000, 2000, 4000, 4000]);
   expect(at.at(-1) - at[0]).toBeLessThanOrEqual(30_000);
   expect(at.at(-1) - at[0]).toBeGreaterThan(30_000 - 4000);
+});
+
+// A throttled or busy tab can wake a timer long after it was due. The clock is
+// read again after the pause, so the late wake sends nothing.
+it("sends nothing after the 30 s when a pause wakes late", async () => {
+  const refused = { bridgeRefusal: true, retryable: true, error_code: "overloaded" };
+  const starts = [];
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const lane = createLargeCallLane({ waitFor: (turn) => turn, pause: async () => { now = 31_000; } });
+  const send = async () => { starts.push(now); throw refused; };
+  await expect(lane({ requestMaxBytes: 2 * 1024 * 1024 }, undefined, send)).rejects.toBe(refused);
+  expect(starts).toEqual([0]);
 });
 
 it.each([

@@ -7,9 +7,11 @@
 //
 // Another session's large call can still get one refused. The bridge refuses
 // before it reads the body, so nothing ran, and the call is sent again after a
-// growing pause while it keeps its turn. RETRY_BUDGET_MS after the first
-// refusal, the refusal stands. No other failure is sent again: a call that
-// timed out or lost its connection may have run.
+// growing pause while it keeps its turn. No resend starts later than
+// RETRY_BUDGET_MS after the first refusal, however late a pause wakes: from
+// then the refusal stands. A resend that starts inside the budget still has
+// the call's whole timeout. No other failure is sent again: a call that timed
+// out or lost its connection may have run.
 const LARGE_BODY_BYTES = 1024 * 1024;
 const RETRY_FIRST_MS = 500;
 const RETRY_CAP_MS = 4000;
@@ -39,6 +41,8 @@ export function createLargeCallLane({ waitFor, pause }) {
         const delay = retryPause(attempt);
         if (performance.now() + delay > giveUpAt) throw error;
         await pause(delay, signal);
+        // A throttled or busy tab wakes a timer late, so the clock is read again.
+        if (performance.now() > giveUpAt) throw error;
       }
     }
   };

@@ -1,21 +1,22 @@
 use super::*;
 use crate::app::runtime::delivery::preflight::preflight_delivery;
 use crate::orchestrator::AgentTurn;
+use crate::thread::{MessageDeliveryStatus, ThreadItem};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-struct Alias {
+pub(super) struct Alias {
     dir: tempfile::TempDir,
-    state: Arc<AppMutex>,
-    turn: PendingAgentTurn,
-    alias: PathBuf,
+    pub(super) state: Arc<AppMutex>,
+    pub(super) turn: PendingAgentTurn,
+    pub(super) alias: PathBuf,
     other: PathBuf,
     log: SessionLog,
 }
 
 impl Alias {
-    fn new(status: AgentStatus) -> Self {
+    pub(super) fn new(status: AgentStatus) -> Self {
         let (dir, repo) = init_repo();
         let mut app = qa_state_before_admission(&repo, dir.path());
         let root = insert_run(&mut app, &repo, dir.path(), A, RunState::Building);
@@ -67,7 +68,7 @@ impl Alias {
         }
     }
 
-    fn redirect(&self) {
+    pub(super) fn redirect(&self) {
         fs::remove_file(&self.alias).unwrap();
         symlink(&self.other, &self.alias).unwrap();
     }
@@ -268,6 +269,109 @@ fn check_handoff(due: bool) {
             assert_eq!(sent.len(), 1);
             assert!(sent[0].contains(if due { "/compact" } else { "warm" }));
             assert!(result.is_ok());
+        }
+    }
+}
+
+#[test]
+fn changed_checkout_during_name_save_prevents_warm_handoff() {
+    check_handoff_during_save(false);
+}
+
+#[test]
+fn changed_checkout_during_submitted_save_prevents_warm_handoff() {
+    check_handoff_during_save(true);
+}
+
+fn legacy_status(items: &[ThreadItem]) -> MessageDeliveryStatus {
+    items
+        .iter()
+        .find_map(|item| match item {
+            ThreadItem::Message(message) if message.body == "legacy input" => {
+                message.delivery_status
+            }
+            _ => None,
+        })
+        .expect("legacy input has a delivery status")
+}
+
+fn check_handoff_during_save(legacy: bool) {
+    for retarget in [false, true] {
+        let mut fixture = Alias::new(AgentStatus::Working);
+        fixture.turn.interrupt = true;
+        fixture.turn.wants_catch_up = legacy;
+        let state = &fixture.state;
+        let agent = &fixture.turn.agent_id;
+        if legacy {
+            state
+                .lock()
+                .unwrap()
+                .edit_agent_conversation(A, agent, |thread, _| {
+                    thread.post_user("legacy input", None, crate::store::now_rfc3339());
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let alias = fixture.alias.clone();
+        let other = fixture.other.clone();
+        let checked = Arc::new(AtomicBool::new(false));
+        let check = Arc::clone(&checked);
+        let peer = Arc::clone(state);
+        let probe = move || {
+            std::thread::spawn(move || {
+                let app = peer.try_project_read("proj-1").expect("save must unlock");
+                let agent = app.runs[A].agents.primary().unwrap();
+                assert_eq!(agent.name_asked, legacy);
+                if legacy {
+                    assert_eq!(
+                        legacy_status(&agent.thread.items),
+                        MessageDeliveryStatus::Submitted
+                    );
+                }
+                drop(app);
+                if retarget {
+                    fs::remove_file(&alias).unwrap();
+                    symlink(other, alias).unwrap();
+                }
+                check.store(true, Ordering::SeqCst);
+            })
+            .join()
+            .unwrap();
+        };
+        if legacy {
+            // The naming save runs first. Pause the roster save after the
+            // frozen messages have been marked Submitted in the store.
+            save_probe::on_next_save(move || save_probe::on_next_save(probe));
+        } else {
+            save_probe::on_next_save(probe);
+        }
+        let result = crate::app::deliver(state, &fixture.turn, &a_frame(state)).unwrap();
+        assert!(checked.load(Ordering::SeqCst));
+        assert_eq!(fixture.log.interrupted(), !retarget);
+        let sent = fixture.log.turns();
+        if retarget {
+            assert!(sent.is_empty(), "sent to stale checkout: {sent:?}");
+            assert!(matches!(result, DeliveryOutcome::Delivered(None)));
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].contains(if legacy { "legacy input" } else { "warm" }));
+            assert!(matches!(result, DeliveryOutcome::Delivered(Some(_))));
+        }
+        let app = state.lock().unwrap();
+        assert_eq!(
+            app.runs[A].agents.by_id(agent).unwrap().name_asked,
+            !retarget
+        );
+        if legacy {
+            let stored = app.require_store().unwrap().thread_items(agent).unwrap();
+            let thread = app.agent_conversation(A, Some(agent)).unwrap();
+            let expected = if retarget {
+                MessageDeliveryStatus::Queued
+            } else {
+                MessageDeliveryStatus::Sent
+            };
+            assert_eq!(legacy_status(&stored), expected);
+            assert_eq!(legacy_status(&thread.items), expected);
         }
     }
 }

@@ -1,5 +1,7 @@
 //! Reset drops the dispatch reservation during retirement. Drive that gap
 //! explicitly so the competing operation runs with its own grant.
+mod retarget;
+
 use super::super::super::*;
 use crate::app::runtime::agents::scoped::drain;
 use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeMode, ScopeSet};

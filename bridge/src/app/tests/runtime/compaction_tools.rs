@@ -201,6 +201,37 @@ fn queue_a_turn(agent: &CompactingAgent, interrupt: bool) {
     agent.state.lock().unwrap().delivery_queue.enqueue(turn);
 }
 
+#[tokio::test]
+async fn a_competing_drain_leaves_the_request_for_the_ticketed_turn() {
+    let agent = CompactingAgent::without_background_services().with_context(100_000);
+    let turn = agent.turn(false);
+    let handle = super::compaction::pause_compaction_check(&agent, &turn);
+    agent.state.lock().unwrap().delivery_queue.enqueue(turn);
+    let state = Arc::clone(&agent.state);
+    let delivery = std::thread::spawn(move || drain(&state));
+    handle.wait_for_arrival();
+    // Model the drain after compact_agent. Delay any standalone worker
+    // until the ticketed turn has finished its negative policy poll.
+    let standalone = {
+        let mut app = agent.state.try_lock().unwrap();
+        app.compactions
+            .request(RUN, &agent.agent_id, "keep the rail notes", false);
+        app.take_ready_compactions()
+    };
+    handle.release();
+    delivery.join().unwrap();
+    assert_eq!(agent.log.turns(), ["/compact"]);
+    assert!(standalone.is_empty(), "the turn owns the ready request");
+    assert_eq!(agent.still_queued(), 1);
+
+    // Only the pump can wake the deferred turn after settlement.
+    agent.pump();
+    agent.becomes(AgentStatus::Working).await;
+    agent.becomes(AgentStatus::Waiting).await;
+    assert_eq!(agent.heard(2).await, ["/compact", "warm"]);
+    assert_eq!(agent.still_queued(), 0);
+}
+
 /// Any drain may run while the turn that called `compact_self` is still going
 /// — the one after every tool call, the task delivery service's — and none of
 /// them sends the turn queued behind it: that turn waits for the compaction.

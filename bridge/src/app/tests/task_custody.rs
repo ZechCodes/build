@@ -1852,6 +1852,76 @@ fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
 }
 
 #[test]
+fn cold_custody_reuses_a_coordinator_created_while_device_admission_waits() {
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let work = task(&app, &project, "Cold custody");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let _handler = AppState::handler(state.clone());
+
+    let (owner, agent) = std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let (signal, waited) = mpsc::channel();
+        let notice = workers.spawn({
+            let (state, store, facts) = (&state, &store, &facts);
+            move || {
+                AppMutex::before_cold_custody_for_test(move || {
+                    gate.arrive();
+                    install_test_lock_witness(signal);
+                });
+                state.settle_custody_candidate_for_test(
+                    store,
+                    &clock.frame("tasks.custody"),
+                    facts,
+                    now,
+                )
+            }
+        });
+        parked.wait_for_arrival();
+        let mut device = state.lock().unwrap();
+        assert!(device.project_snapshot_conversation_run(&project).is_none());
+        parked.release();
+        waited.recv_timeout(Duration::from_secs(10)).unwrap();
+        let coordinator = project_agent(&mut device, &project);
+        drop(device);
+        assert!(notice.join().unwrap().unwrap());
+        coordinator
+    });
+
+    let app = state.lock().unwrap();
+    assert_eq!(
+        app.project_snapshot_conversation_run(&project).as_deref(),
+        Some(owner.as_str())
+    );
+    assert_eq!(notices(&app, &owner, &agent).len(), 1);
+    let runs = store.load_all_runs().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, owner);
+    let receipt = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap()
+        .receipt
+        .unwrap();
+    assert_eq!(receipt.count, 1);
+}
+
+#[test]
 fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(temp.path());

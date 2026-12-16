@@ -60,6 +60,17 @@ pub(super) struct Watch<'a> {
 }
 
 impl Watch<'_> {
+    pub(super) fn activity_agent<'a>(&'a self, facts: &'a CustodyFacts) -> Option<&'a str> {
+        if !matches!(self.reason, Reason::Idle) {
+            return None;
+        }
+        if self.review_author {
+            facts.task.review.as_ref()?.author.as_deref()
+        } else {
+            self.holder.as_deref()
+        }
+    }
+
     pub(super) fn addressed_to(mut self, agent: &str) -> Self {
         self.episode = json!([self.episode, agent]).to_string();
         self
@@ -271,7 +282,7 @@ impl AppState {
             return Ok(Some(target));
         }
         self.project_ensure_conversation(&json!({"project_id":project}))?;
-        Ok(self.custody_pin(project))
+        Ok(self.existing_custody_recipient(project, work, merge))
     }
 
     pub(super) fn existing_custody_recipient(

@@ -1,5 +1,7 @@
 use super::*;
+use crate::app::runtime::agents::scoped::spawn::after_capture;
 use crate::app::runtime::delivery::preflight::preflight_delivery;
+use crate::app::scopes::Reservation;
 use crate::orchestrator::AgentTurn;
 use crate::thread::{MessageDeliveryStatus, ThreadItem};
 use std::fs;
@@ -162,6 +164,7 @@ struct CheckoutSession {
     during_status: bool,
     due: bool,
     checked: AtomicBool,
+    next_admission: Mutex<Option<OffLockGate>>,
 }
 
 impl Alias {
@@ -177,6 +180,7 @@ impl Alias {
             during_status: self.turn.interrupt,
             due,
             checked: AtomicBool::new(false),
+            next_admission: Mutex::new(None),
         });
         tab.session = probe.clone();
         probe
@@ -199,6 +203,9 @@ impl CheckoutSession {
 impl AgentSession for CheckoutSession {
     fn automatic_compaction_due(&self, _: Option<u64>) -> bool {
         self.check();
+        if let Some(gate) = self.next_admission.lock().unwrap().take() {
+            after_capture::on_next(move || gate.arrive());
+        }
         self.due
     }
     fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
@@ -221,6 +228,103 @@ impl AgentSession for CheckoutSession {
     }
     fn end(&self) {}
     fn backdate_last_output(&self, _: Duration) {}
+}
+
+/// The writer keeps just the roster reservation, as during SQL. Wait for
+/// the provider admission to queue behind it before changing the raw link.
+fn behind_writer<T: Send>(
+    fixture: &Alias,
+    retarget: bool,
+    work: impl FnOnce(OffLockGate) -> T + Send,
+) -> T {
+    std::thread::scope(|threads| {
+        let (gate, pause) = OffLockGate::new();
+        let delivery = threads.spawn(move || work(gate));
+        pause.wait_for_arrival();
+        let state = &fixture.state;
+        let timer = FrameClock::new().frame("agent.activity");
+        let app = state.lock_agent(&timer, A, &fixture.turn.agent_id);
+        assert_eq!(app.snapshot_root(&fixture.alias), fixture.turn.root);
+        let grant = Reservation::from(app);
+        pause.release();
+        state.scopes().wait_for_queue_len(1);
+        if retarget {
+            fixture.redirect();
+        }
+        drop(grant);
+        delivery.join().unwrap()
+    })
+}
+
+#[test]
+fn changed_checkout_during_grant_wait_prevents_model_switch_interrupt() {
+    for retarget in [false, true] {
+        let mut fixture = Alias::new(AgentStatus::Working);
+        fixture.turn.interrupt = true;
+        fixture.turn.model_choice.model = Some("different".into());
+        let state = &fixture.state;
+        let decision = behind_writer(&fixture, retarget, |gate| {
+            after_capture::on_next(move || gate.arrive());
+            preflight_delivery(state, &fixture.turn, &a_frame(state))
+        });
+        assert_eq!(fixture.log.interrupted(), !retarget);
+        if retarget {
+            assert!(matches!(decision, DeliveryPreflight::Declined));
+        } else {
+            assert!(matches!(
+                decision,
+                DeliveryPreflight::Proceed { force_fresh: true }
+            ));
+        }
+    }
+}
+
+#[test]
+fn changed_checkout_during_grant_wait_prevents_named_native_handoff() {
+    check_native_wait(false);
+}
+
+#[test]
+fn changed_checkout_during_grant_wait_prevents_due_compaction() {
+    check_native_wait(true);
+}
+
+fn check_native_wait(due: bool) {
+    for retarget in [false, true] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let state = &fixture.state;
+        state
+            .lock()
+            .unwrap()
+            .set_agent_name(A, &fixture.turn.agent_id, "Named")
+            .unwrap();
+        let id = "native-behind-writer";
+        scoped_post(state, id).unwrap();
+        let receipt = state
+            .lock()
+            .unwrap()
+            .operation_receipt(id)
+            .unwrap()
+            .unwrap();
+        let turn = PendingAgentTurn::for_delivery_operation(&receipt).unwrap();
+        let session = fixture.observe(false, due);
+        let outcome = behind_writer(&fixture, retarget, |gate| {
+            // Arm only after warm spawn, at the last admission before
+            // either the automatic command or the ordinary prompt.
+            *session.next_admission.lock().unwrap() = Some(gate);
+            crate::app::deliver(state, &turn, &a_frame(state)).unwrap()
+        });
+        let sent = fixture.log.turns();
+        assert!(!fixture.log.interrupted());
+        if retarget {
+            assert!(sent.is_empty(), "sent to stale checkout: {sent:?}");
+            assert!(matches!(outcome, DeliveryOutcome::Delivered(None)));
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].contains(if due { "/compact" } else { "parked reply" }));
+            assert!(!sent[0].contains("set_name"));
+        }
+    }
 }
 
 #[test]

@@ -510,15 +510,18 @@ fn change_during_compaction_check(context: u64, change: impl FnOnce(&mut AppStat
     assert_eq!(agent.still_queued(), 0);
 }
 
+fn claude_with_compaction_disabled() -> CompactingAgent {
+    CompactingAgent::with_policy(AgentProvider::Claude, None, true, None, |policy| {
+        policy.capabilities.between_turn_compact = false;
+        policy.reason = Some("managed policy DISABLE_COMPACT".into());
+    })
+}
+
 #[test]
 fn compaction_rechecks_managed_refusal_at_the_threshold() {
     use crate::thread::{MessageOutcome, ThreadItem};
 
-    let agent = CompactingAgent::with_policy(AgentProvider::Claude, None, true, None, |policy| {
-        policy.capabilities.between_turn_compact = false;
-        policy.reason = Some("managed policy DISABLE_COMPACT".into());
-    })
-    .with_context(199_999);
+    let agent = claude_with_compaction_disabled().with_context(199_999);
     let turn = agent.turn(false);
     let handle = pause_compaction_check(&agent, &turn);
     let wake = || crate::app::deliver(&agent.state, &turn, &a_frame(&agent.state)).unwrap();
@@ -554,6 +557,50 @@ fn compaction_rechecks_managed_refusal_at_the_threshold() {
     };
     assert_refused(first);
     assert_refused(wake());
+}
+
+#[test]
+fn stale_checkout_during_managed_compaction_declines_the_attempt() {
+    use crate::app::runtime::delivery::compaction::compact_before_turn;
+    use std::os::unix::fs::symlink;
+
+    let agent = claude_with_compaction_disabled().with_context(199_999);
+    let turn = agent.turn(false);
+    let handle = pause_compaction_check(&agent, &turn);
+    let original = agent._dir.path().join("original");
+    let other = tempfile::tempdir().unwrap();
+    let outcome = std::thread::scope(|threads| {
+        let decision = threads.spawn(|| {
+            compact_before_turn(
+                &agent.state,
+                &turn,
+                Spawned::Warm,
+                Some("warm"),
+                &a_frame(&agent.state),
+            )
+        });
+        handle.wait_for_arrival();
+        agent.edit(|record| record.last_context_tokens = Some(200_000));
+        std::fs::rename(&turn.root, &original).unwrap();
+        symlink(other.path(), &turn.root).unwrap();
+        handle.release();
+        decision.join().unwrap()
+    });
+    // Restore the checkout before handoff. Only a terminal decision keeps
+    // this attempt from bypassing the policy check it could not complete.
+    std::fs::remove_file(&turn.root).unwrap();
+    std::fs::rename(&original, &turn.root).unwrap();
+    assert!(matches!(outcome, Some(DeliveryOutcome::Delivered(None))));
+    assert!(!agent
+        .state
+        .lock()
+        .unwrap()
+        .has_managed_compaction_failure(RUN, &agent.agent_id));
+    assert!(matches!(
+        crate::app::deliver(&agent.state, &turn, &a_frame(&agent.state)).unwrap(),
+        DeliveryOutcome::Refused(reason) if reason.contains("DISABLE_COMPACT")
+    ));
+    assert!(agent.log.turns().is_empty());
 }
 
 #[test]

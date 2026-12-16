@@ -41,9 +41,32 @@ async function mount(page, basePath, mobile) {
     await tracker.writeTasksRecord(deviceId, "Build", tracker.tasksRecord([task], []));
     await rail.initInboxRail();
     await feed.startFeed();
-    if (mobile) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
   }, mobile);
+  // A phone is too narrow to dock the inbox: it floats, closed until its
+  // button is pressed (#1667).
+  if (mobile) await page.locator("#inbox-open").click();
   await page.locator(".conversation-row").nth(2).waitFor({ state: "visible", timeout: 5000 });
+}
+
+const groupsIn = (list, stack) => list.locator(`.${stack} > [data-inbox-group]`)
+  .evaluateAll(nodes => nodes.map(node => node.dataset.inboxGroup));
+
+// The shared pointer feedback paints a light inset shadow over buttons; inbox surfaces paint their own shade instead.
+async function expectOneHoverPaint(page, list) {
+  for (const selector of ["#group-unread .conversation-row button", "[data-inbox-group=unread] .conversation-heading",
+    "[data-inbox-mark-read]"]) {
+    const surface = list.locator(selector).first();
+    await surface.hover();
+    expect(await surface.evaluate(el => getComputedStyle(el).boxShadow), selector).toBe("none");
+    expect(await surface.evaluate(el => getComputedStyle(el).backgroundColor), selector).not.toBe("rgba(0, 0, 0, 0)");
+  }
+  await page.mouse.move(0, 0);
+}
+
+async function chooseProject(page, key) {
+  await page.locator("[data-inbox-filter-open]").click();
+  await page.locator('[data-inbox-filter=project]').selectOption(key);
+  await page.locator("[data-inbox-filter-done]").click();
 }
 
 for (const width of [1280, 390]) {
@@ -56,25 +79,57 @@ for (const width of [1280, 390]) {
       expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Bridge reconnect", "Design review"]);
       expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const background = el => getComputedStyle(el).backgroundColor;
-      expect(await list.locator(".conversation-filters").evaluate(background))
+      expect(await list.locator(".inbox-anchored").evaluate(background))
         .toBe(await page.locator("#inbox-rail").evaluate(background));
-      const icons = list.locator("#group-unread .conversation-icon");
-      expect(await icons.evaluateAll(nodes => nodes.map(node =>
-        node.querySelector("[data-harness-icon]")?.dataset.harnessIcon ?? null)))
-        .toEqual([null, "codex_app_server", "claude_adk"]);
+      const icons = list.locator("#group-unread .conversation-icon svg");
+      expect(await icons.evaluateAll(nodes => nodes.map(node => node.getAttribute("class").match(/lucide-([a-z-]+)/)[1])))
+        .toEqual(["square-check", "message-circle", "message-circle"]);
+      expect(await list.locator("#group-unread .conversation-context").allTextContents())
+        .toEqual(["Build · #12", "Build · Project", "Notes · Project"]);
+      expect(await list.locator("#group-unread time").allTextContents()).toEqual(["2m", "8m", "9m"]);
+      expect(await groupsIn(list, "inbox-anchored")).toEqual(["working", "idle", "done"]);
+      const foot = await list.locator(".inbox-anchored").boundingBox();
+      const frame = await list.boundingBox();
+      expect(Math.abs(foot.y + foot.height - (frame.y + frame.height))).toBeLessThan(1);
+      const markRead = await list.locator("[data-inbox-mark-read]").boundingBox();
+      const unreadHeading = await list.locator("[data-inbox-group=unread] .conversation-heading").boundingBox();
+      expect(markRead.x).toBeGreaterThan(unreadHeading.x + unreadHeading.width - 1);
+      expect(Math.abs(markRead.y + markRead.height / 2 - (unreadHeading.y + unreadHeading.height / 2))).toBeLessThan(1);
+      if (!mobile) await expectOneHoverPaint(page, list);
       const working = list.locator("[data-inbox-group=working] button").first();
       await working.press("Enter");
       expect(await names.count()).toBe(5);
+      expect(await groupsIn(list, "inbox-open")).toEqual(["unread", "working"]);
+      expect(await groupsIn(list, "inbox-anchored")).toEqual(["idle", "done"]);
+      expect(await working.evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await list.locator("#group-working .conversation-working").count()).toBe(2);
       expect(await list.locator(".conversation-icon svg:visible").evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect().width))).toEqual([15, 15, 15, 15, 15]);
-      const duration = await list.locator("#group-working").evaluate(el => getComputedStyle(el).transitionDuration);
+      const duration = await list.locator(".conversation-row button").first().evaluate(el => getComputedStyle(el).transitionDuration);
       // The global reduced-motion rule caps all transitions at .01ms.
       expect(parseFloat(duration) < 0.001).toBe(mobile);
+      const filter = page.locator("[data-inbox-filter-open]");
+      await filter.click();
+      const popover = page.locator(".inbox-filter-menu");
+      expect(await page.locator('[data-inbox-filter=device]').evaluate(el => document.activeElement === el)).toBe(true);
+      const box = await popover.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
       await page.locator('[data-inbox-filter=project]').selectOption("device/Build");
       await page.locator('[data-inbox-filter=kind]').selectOption("task");
+      expect(await filter.locator(".inbox-filter-count").textContent()).toBe("2");
+      expect(await popover.locator("[data-inbox-filter-count]").textContent()).toBe("1 conversation");
+      expect(await page.locator("#inbox-rail").isVisible()).toBe(true);
+      if (process.env.INBOX_SCREENSHOTS) {
+        await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + width + "-filter.png", animations: "disabled" });
+      }
+      await popover.getByText("Done").click();
+      expect(await popover.isVisible()).toBe(false);
+      expect(await filter.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await list.locator(".conversation-banner").textContent()).toContain("3 unread messages are not shown");
       await list.getByText("Clear Filters").click();
       expect(await names.count()).toBe(5);
+      expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(false);
       const add = page.locator("#inbox-add button");
       await add.press("Enter");
       await page.locator("#inbox-add [role=menuitem]").first().waitFor();
@@ -92,7 +147,7 @@ for (const width of [1280, 390]) {
 it("opens both real editors from + with the filtered project on a phone", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, true);
-    await page.locator('[data-inbox-filter=project]').selectOption("device/Build");
+    await chooseProject(page, "device/Build");
     const add = page.locator("#inbox-add button");
     for (const kind of ["agent", "task"]) {
       await add.click();
@@ -120,15 +175,21 @@ it("opens both real editors from + with the filtered project on a phone", async 
   }, { width: 390, height: 800, hasTouch: true });
 });
 
-it("holds a read chat while open and for five seconds after navigation", async () => {
+// The open chat is the one chosen in the conversation host, whatever page
+// stands beside it (#1667): rows are pressed where the route used to be set.
+it("holds a read chat while open and for five seconds after another is chosen", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, false);
+    // Side by side, the list stays on screen beside the open chat.
+    await page.locator("#inbox-rail [data-layout-menu]:visible").first().click();
+    await page.getByRole("menuitemradio", { name: /^Two columns/ }).click();
+    await page.locator('body[data-layout="two"]').waitFor({ state: "attached", timeout: 4000 });
     await page.clock.install();
     const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Bridge reconnect" });
+    await unread.locator("button").first().click();
+    await page.locator('#conversation-host[data-conversation="agent"]').waitFor({ state: "attached", timeout: 4000 });
     await page.evaluate(async () => {
-      const { app, cache, rail } = window.__layoutModules;
-      app.App.route = { name: "project", deviceId: "device", projectId: "Build", agent: "a0" };
-      rail.inboxRouteChanged();
+      const { cache } = window.__layoutModules;
       const key = { kind: "feed", deviceId: "device", entityId: "" };
       const record = await cache.readCached(key);
       record.value.items[0].agents[0].unread_count = 0;
@@ -137,11 +198,8 @@ it("holds a read chat while open and for five seconds after navigation", async (
     await unread.locator(".conversation-count").waitFor({ state: "detached", timeout: 4000 });
     await page.clock.fastForward(30000);
     expect(await unread.count()).toBe(1);
-    await page.evaluate(() => {
-      const { app, rail } = window.__layoutModules;
-      app.App.route = { name: "inbox" };
-      rail.inboxRouteChanged();
-    });
+    await page.locator("#group-unread .conversation-row").filter({ hasText: "Design review" }).locator("button").first().click();
+    expect(await page.evaluate(() => location.hash)).toBe("");
     await page.clock.fastForward(4500);
     expect(await unread.count()).toBe(1);
     await page.clock.fastForward(600);
@@ -149,4 +207,51 @@ it("holds a read chat while open and for five seconds after navigation", async (
     await page.locator("[data-inbox-group=idle] .conversation-heading").click();
     expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Bridge reconnect" }).count()).toBe(1);
   }, { width: 1280, height: 800 });
+});
+
+it("keeps collapsed groups in reach, the reader's place and focus when the expanded groups overflow", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false);
+    const list = page.locator("#inbox-list");
+    const scroll = list.locator(".inbox-scroll");
+    const heading = id => list.locator(`[data-inbox-group=${id}] .conversation-heading`);
+    await heading("working").click();
+    await heading("idle").click();
+    expect(await scroll.evaluate(el => el.scrollHeight > el.clientHeight + 40)).toBe(true);
+    expect(await groupsIn(list, "inbox-open")).toEqual(["unread", "working", "idle"]);
+    const inReach = async () => {
+      const [done, frame] = [await heading("done").boundingBox(), await scroll.boundingBox()];
+      return Math.abs(done.y + done.height - (frame.y + frame.height));
+    };
+    expect(await inReach()).toBeLessThan(1);
+    // Keep the pointer off the rows. Scrolling under it triggers hover
+    // transitions unrelated to the cache update this assertion measures.
+    await page.mouse.move(0, 0);
+    await scroll.evaluate(el => {
+      el.scrollTop = el.querySelector("[data-inbox-group=working]").offsetTop;
+      for (const animation of el.getAnimations({ subtree: true })) animation.finish();
+    });
+    expect(await inReach()).toBeLessThan(1);
+    const before = await heading("working").boundingBox();
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const key = { kind: "feed", deviceId: "device", entityId: "" };
+      const record = await cache.readCached(key);
+      record.value.items[0].agents[2].unread_count = 5;
+      await cache.writeCached(key, record.value);
+    });
+    await list.locator("#group-unread .conversation-row").nth(3).waitFor({ state: "attached", timeout: 4000 });
+    const after = await heading("working").boundingBox();
+    expect(Math.abs(after.y - before.y)).toBeLessThan(1);
+    expect(await scroll.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+    await heading("idle").focus();
+    await page.keyboard.press("ArrowUp");
+    expect(await list.locator("#group-working .conversation-row button").last().evaluate(el => document.activeElement === el)).toBe(true);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    expect(await groupsIn(list, "inbox-anchored")).toEqual(["idle", "done"]);
+    expect(await heading("idle").evaluate(el => document.activeElement === el)).toBe(true);
+    await page.keyboard.press("End");
+    expect(await heading("done").evaluate(el => document.activeElement === el)).toBe(true);
+  }, { width: 1280, height: 420 });
 });

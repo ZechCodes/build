@@ -67,7 +67,8 @@ import {
   startFailuresLearned,
 } from "./agentRailModel.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
-import { railStatusLeadClass, railStatusLeadHtml, railWhoHtml } from "./agentRailRender.js";
+import { railStatusLeadClass, railStatusLeadHtml } from "./agentRailRender.js";
+import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout } from "./chatHeader.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -114,6 +115,8 @@ import { createSecretComposer, secretComposerAvailable } from "./secretComposer.
 import { createSecretMetadataBinding } from "./secretMetadataBinding.js";
 import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGrants.js";
 import { createAgentRailContext } from "./agentRailContext.js";
+import { standHostedHead } from "./hostedChatHead.js";
+import { contextShareOf } from "./contextShare.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
@@ -197,7 +200,7 @@ import {
   createCompactionChoice,
 } from "./conversationCompaction.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
-import { providerInSameFamily } from "./providerCatalog.js";
+import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { mountComposerClearance } from "./composerClearance.js";
 import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
@@ -397,11 +400,67 @@ function stampedViewingContext(store, initialStamp) {
   return wrapped;
 }
 
+/** Whether the conversation is the page's own. A rail no host shows over
+ *  another page always is. */
+const standsOnOwnPage = (context) => context.routeBound?.() ?? true;
+
+/** The workspace a message is stamped with: the one this rail reached the
+ *  project's conversation from, while that is still where the reader stands. */
+const standingStamp = (context, fromWorkspace) => (standsOnOwnPage(context) ? fromWorkspace : null);
+
 const railStandingPlace = (context) => {
-  const fromWorkspace = context.fromWorkspace || null;
   const store = context.viewingContext || App.viewingContext;
-  return { fromWorkspace, composerViewingContext: stampedViewingContext(store, fromWorkspace) };
+  const stamp = standingStamp(context, context.fromWorkspace || null);
+  return { composerViewingContext: stampedViewingContext(store, stamp) };
 };
+
+/** Asks, each time it is called, whether this rail's conversation may hear what
+ *  the page shows (core/contextShare.js). Null where no host can show the
+ *  conversation over another page, and the page's context is always its own. */
+const contextShareFor = (context, conversationProjectId) => (context.standingPlace
+  ? () => contextShareOf(
+    { deviceId: context.deviceId, projectId: conversationProjectId() },
+    context.standingPlace(),
+    { onOwnPage: standsOnOwnPage(context) },
+  )
+  : null);
+
+/** The workspace whose page a hosted project conversation is shown over. The
+ *  reader chose the project's conversation and walked on to one of its
+ *  workspaces: the host keeps the conversation (#1667), no route says where it
+ *  was reached from, and "this workspace" still has to mean something to the
+ *  agent. Null on the conversation's own page, where the route says it, and
+ *  wherever the page is not this conversation's to hear about. */
+const shownOverWorkspaceId = (context, share) => (
+  context.kind === "project" && !standsOnOwnPage(context) && share?.().shared
+    ? context.standingPlace()?.workspaceId || null
+    : null);
+
+/** That workspace as a message wears it. Asked as each message leaves, so the
+ *  id is always the page's; the name is learned from the cache and held only
+ *  for the workspace it was read for. */
+function pageWorkspaceStamps(context, share, readName) {
+  let named = null;
+  const id = () => shownOverWorkspaceId(context, share);
+  const stampOf = (workspaceId, name) => workspaceStamp({ kind: "workspace", workspaceId }, name);
+  return {
+    id,
+    stamp() {
+      const workspaceId = id();
+      if (!workspaceId) return null;
+      return named?.workspace_id === workspaceId ? named : stampOf(workspaceId);
+    },
+    /** Resolves true once a name the stamp did not have is in it. */
+    async learn() {
+      const workspaceId = id();
+      if (!workspaceId || named?.workspace_id === workspaceId) return false;
+      const name = await readName(workspaceId);
+      if (!name || id() !== workspaceId) return false;
+      named = stampOf(workspaceId, name);
+      return true;
+    },
+  };
+}
 
 function withEnvironmentSecretScope(scopes, environmentId) {
   if (!environmentId) return scopes;
@@ -755,6 +814,9 @@ const HEAD_DEFAULTS = Object.freeze({
   /// Null on a rail that is not offering the switch — the project's side of a
   /// swap, and any caller that predates it (#65).
   watch: null,
+  /// Where the conversation is, as `chatHeadPlace` says it (#1664). Null on a
+  /// head that is not told, which then wears the compact form with no scope.
+  place: null,
 });
 
 /** The watch switch, on a head that has one. */
@@ -762,16 +824,24 @@ const railWatchButtonHtml = (watch) => (watch ? watchButtonHtml(watch) : "");
 
 export function panelHeadHtml(who, mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
-  return `<div class="rail-head">
-    ${head.showHarnessIcon ? harnessIconHtml(head.provider) : ""}
-    ${railWhoHtml(who, head.heading)}
+  // The head's own markup is the conversation's (core/chatHeader.js); what the
+  // rail adds to it are its controls, in the order they have always stood.
+  const controlsHtml = `
     ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
     ${railWatchButtonHtml(head.watch)}
     ${railProjectChipHtml(head.projectChip)}
     ${pinButtonHtml({ subject: PANEL_SUBJECT, pinned: head.pinned })}
     ${surfaceMenuRegionHtml(head.menuGroups)}
-  </div>`;
+  `;
+  return chatHeaderHtml({
+    ...head.place,
+    name: who,
+    heading: head.heading,
+    provider: head.provider,
+    identity: head.showHarnessIcon,
+    controlsHtml,
+  });
 }
 
 /** The workspace this rail got to the project's conversation from, as a message
@@ -941,6 +1011,9 @@ export function mountAgentRail(host, context) {
     collapse() {
       live?.collapse();
     },
+    hostChanged() {
+      live?.hostChanged();
+    },
     dispose() {
       live?.dispose();
       live = null;
@@ -1051,8 +1124,8 @@ const openingKind = (context, pageView) =>
  *  conversations changing places in the same panel — is handed the panel it is
  *  taking over instead: the card was already out, and a re-mount is not a
  *  reason to put it away. */
-const panelStartsOut = (context, pinned) => context.agentView !== "closed"
-  && (context.panelOpen ?? (pinned || context.autofocusComposer === true || Boolean(linkedChatSelection(context))));
+const panelStartsOut = (context, pinned) => context.hosted === true || (context.agentView !== "closed"
+  && (context.panelOpen ?? (pinned || context.autofocusComposer === true || Boolean(linkedChatSelection(context)))));
 
 /** The verb that watches a conversation; its opposite unwatches it. */
 const WATCH_VERB = "conversation.watch";
@@ -1070,6 +1143,23 @@ function watchStateFor(agent) {
 
 const openingPanelMode = (agentId, railView) => agentId ? "chat" : railView.panelMode();
 const linkedGrantsAgent = context => context.agentView === "secrets" ? context.openAgentId : null;
+
+/**
+ * Where a rail stands and who shows it. On its own it is the page's: it reads
+ * the page's route, writes the page's URL and shows itself. In the conversation
+ * host (#1667) those are the host's to answer, so a conversation open over
+ * another page leaves that page and its URL alone.
+ */
+const hostSeamOf = (context) => ({
+  hosted: context.hosted === true,
+  // The host's panel is always the docked one: there is no card to pin.
+  startsDocked: context.hosted === true || panelDocksByDefault(),
+  hostShown: () => context.hostShown?.() ?? true,
+  placeRoute: () => context.place?.() ?? App.route,
+  replacePlace: (place) => (context.replacePlace ?? replaceChatSelection)(place),
+  setPlaceView: (agentId, agentView) => (context.setAgentView ?? setChatAgentView)(agentId, agentView),
+  openElsewhere: (route) => context.navigateChat?.(route) || go(route),
+});
 
 /** The rail standing on ONE of its contexts. `swap` is how it moves to the
  *  other, and is null for a rail that has only one. */
@@ -1176,10 +1266,45 @@ function mountRailOnContext(host, context, swap) {
   // Docked beside the work, or a card on the strip. The pin is the reader's
   // remembered layout choice; visibility belongs to this visit and never
   // rewrites that choice.
-  let pinned = panelDocksByDefault();
+  //
+  // In the conversation host (#1667) there is neither: the rail is the host's
+  // open panel, shown and hidden by the layout around it, and its place is the
+  // host's to keep, so a conversation open over another page leaves that
+  // page's URL alone.
+  const { hosted, startsDocked, hostShown, placeRoute, replacePlace, setPlaceView, openElsewhere } = hostSeamOf(context);
+  let pinned = startsDocked;
   let panelVisible = panelStartsOut(context, pinned);
   let pinChoicePending = false;
-  let pinnedKnown = false;
+  let pinnedKnown = hosted;
+  // What the host last said of how the conversation is shown: on screen or
+  // not, and which form its header takes in the layout around it.
+  const hostMark = () => `${hostShown()}|${context.headerLayout?.() ?? ""}`;
+  let hostWas = hostMark();
+  // Whether this conversation may hear what the page shows (#1661), and what
+  // the tray was last told of it: the page can turn under an open conversation.
+  const contextShare = contextShareFor(context, () => entity.projectId || projectOfRail(context, projectId));
+  const pageWorkspace = pageWorkspaceStamps(context, contextShare, async (workspaceId) => {
+    const listed = await readCached(cacheScope.address({ entityId: "", kind: "workspaces" }));
+    return listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === workspaceId)?.name;
+  });
+  /** Where the reader stands, as a message says it: the workspace the route
+   *  reached this conversation from, or the one whose page it is shown over. */
+  const whereStamp = () => standingStamp(context, fromWorkspace) || pageWorkspace.stamp();
+  const restamp = () => composerViewingContext.retarget(whereStamp());
+  const namePageWorkspace = () => pageWorkspace.learn()
+    .then((named) => { if (named && !disposed) restamp(); }, () => {});
+  const shareMark = () => JSON.stringify([contextShare?.() ?? null, standsOnOwnPage(context), pageWorkspace.id()]);
+  let shareWas = shareMark();
+  const syncContextShare = () => {
+    const mark = shareMark();
+    if (mark === shareWas) return;
+    shareWas = mark;
+    restamp();
+    namePageWorkspace();
+  };
+  // A conversation can be mounted already over a workspace's page.
+  restamp();
+  namePageWorkspace();
   // Which chat overview is open (#117): the project's, with every workspace in
   // it, or one workspace's. It opens as the page's own and moves only when the
   // reader moves it; the choice is cached per page so a remount — a swap to the
@@ -1205,7 +1330,7 @@ function mountRailOnContext(host, context, swap) {
   // next (core/shell.js).
   const standing = () => !disposed && chatRepository.active;
   const pinnedRecord = watchUiState(PINNED_ADDRESS, (saved) => {
-    if (typeof saved?.pinned !== "boolean") return;
+    if (hosted || typeof saved?.pinned !== "boolean") return;
     pinned = saved.pinned;
     panelVisible = pinChoicePending ? true : panelStartsOut(context, pinned);
     pinChoicePending = false;
@@ -1310,6 +1435,22 @@ function mountRailOnContext(host, context, swap) {
   let retainedConversationWindow = null;
   let conversationOpening = 0;
   const conversationReadAdmissions = new Map();
+  // Until the rail has read its row it does not know who holds the
+  // conversation: the roster names the controller, and the controller the
+  // record. Asking the bridge waits for the roster, or the same conversation
+  // is asked for twice, once by each name; so does drawing it
+  // (`readerPlaceUnknown`).
+  let rosterRead = false;
+  let readWithheld = false;
+  const readWaitsForRoster = () => {
+    readWithheld = !rosterRead;
+    return readWithheld;
+  };
+  const rosterWasRead = () => {
+    rosterRead = true;
+    if (readWithheld) threadAgentId = null;
+    readWithheld = false;
+  };
   const conversationSeedPromises = new WeakMap();
 
   const createBoundConversationCache = () => {
@@ -1810,6 +1951,19 @@ function mountRailOnContext(host, context, swap) {
   const workspaceNameFor = (workspaceId) =>
     workspaceDisplayName(feedView?.workspaces?.find((workspace) =>
       (workspace.workspace_id || workspace.id) === workspaceId), workspaceId || "Workspace");
+  /// Where the conversation in focus is, for its head: which form the layout
+  /// asks for, its scope, its breadcrumb and the page it opens on (#1664).
+  const headPlace = (agent) => chatHeadPlace({
+    layout: chatHeaderLayout(context),
+    hosted: Boolean(context.headerLayout),
+    kind: entity.kind,
+    deviceId: context.deviceId ?? null,
+    projectId: entity.projectId || context.projectId,
+    workspaceId: context.workspaceId,
+    projectName: knownProjectName(context) || projectName,
+    workspaceName: workspaceNameFor(context.workspaceId),
+    agentId: agent?.id,
+  });
   const overviewSource = (slot, standing, entityId) => ({
     slot, kind: standing.kind, entityId,
     section: standing.kind === "project" ? "project" : standing.kind === "workspace" ? "workspace" : "other",
@@ -1862,6 +2016,7 @@ function mountRailOnContext(host, context, swap) {
   const standOnRow = (pushed) => {
     const row = rowAsRead(pushed);
     const answered = railEntity(row, context.kind);
+    rosterWasRead();
     grantsRosterEmpty = answered.agents.length === 0;
     if (answerLostTheAgents(answered)) {
       // The chat retains its last frame through a transient empty roster.
@@ -1888,6 +2043,15 @@ function mountRailOnContext(host, context, swap) {
     showTaskCompletions(answered.agents);
   };
 
+  /// The record holds no row for this rail: nobody else will name the
+  /// conversation or say where its reader left off, so what the rail was
+  /// waiting to ask and to draw is asked and drawn now.
+  const answerWithoutRow = () => {
+    if (rosterRead) return;
+    rosterWasRead();
+    paintChat();
+  };
+
   /// The rail's own work item, read again. Called on mount, whenever the record
   /// moves, and after a mutation this rail made — a verb answers before the push
   /// that says what it did, and the record is where that lands.
@@ -1903,11 +2067,13 @@ function mountRailOnContext(host, context, swap) {
     if (ownerChanged) {
       resetConversationCache();
       threadAgentId = null;
+      rosterRead = false;
     }
     paintChat();
     const row = await records.read(entityId);
     if (!standing()) return;
     if (row) standOnRow(row);
+    else answerWithoutRow();
     await refreshAlongside();
   };
 
@@ -2005,7 +2171,7 @@ function mountRailOnContext(host, context, swap) {
     if (!standing() || captured !== alongside) return;
     const row = listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === captured.workspaceId);
     fromWorkspace = workspaceStamp(captured, row?.name);
-    composerViewingContext.retarget(fromWorkspace);
+    restamp();
   };
 
   const refreshAlongside = async () => {
@@ -2181,7 +2347,7 @@ function mountRailOnContext(host, context, swap) {
     const source = button.dataset.overviewSource;
     const workspaceId = button.dataset.overviewWorkspace;
     if (source === "workspace" && workspaceId) {
-      go({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", agent: agentId });
+      openElsewhere({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", agent: agentId });
       return;
     }
     if (source === "alongside" && swap) {
@@ -2201,7 +2367,7 @@ function mountRailOnContext(host, context, swap) {
       openAlongsideSelection(null, { adding: true });
       return;
     }
-    go({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", newAgent: true });
+    openElsewhere({ name: "workspace", deviceId: context.deviceId, projectId, workspaceId, tab: "changes", newAgent: true });
   };
 
   const paintOverviewRows = (read) => {
@@ -2253,6 +2419,12 @@ function mountRailOnContext(host, context, swap) {
     host.querySelector(".rail-overview-list")?.focus();
   };
 
+  /** The pin's state on the standing head. A hosted head has no pin. */
+  const syncPanelPin = (panel) => {
+    const pin = panel.querySelector(`.${PIN_CLASS}`);
+    if (pin) syncPinButton(pin, { subject: PANEL_SUBJECT, pinned });
+  };
+
   /** The overview as the one panel's body (#148): a head that says "Agents"
    *  with only the pin, over the rows last read, which its own read then moves.
    *  Built once per visit; the conversation's body is rebuilt on the way back. */
@@ -2271,7 +2443,7 @@ function mountRailOnContext(host, context, swap) {
       syncOverviewHead();
       paintOverviewRows(overviewRead);
     }
-    syncPinButton(panel.querySelector(`.${PIN_CLASS}`), { subject: PANEL_SUBJECT, pinned });
+    syncPanelPin(panel);
   };
 
   /** The overview reads only while it is what the panel is showing. */
@@ -2347,13 +2519,13 @@ function mountRailOnContext(host, context, swap) {
 
   const activeBubble = () => host.querySelector(`${STRIP_BUTTONS}.active`);
 
-  const grantsRouteIsCurrent = () => supportsChatAgentRoute(App.route)
-    && App.route.deviceId === context.deviceId && App.route.projectId === projectOfRail(context, projectId);
+  const grantsRouteIsCurrent = () => supportsChatAgentRoute(placeRoute())
+    && placeRoute().deviceId === context.deviceId && placeRoute().projectId === projectOfRail(context, projectId);
   const grantsAreShown = () => selectedKind === "agent" && grantsAgentId === selectedId
-    && App.route.agentView === "secrets" && App.route.agent === grantsAgentId && grantsRouteIsCurrent();
+    && placeRoute().agentView === "secrets" && placeRoute().agent === grantsAgentId && grantsRouteIsCurrent();
 
   const syncThreadTimeVisibility = () => {
-    threadTimeWatcher?.setVisible(panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat" && !grantsAreShown());
+    threadTimeWatcher?.setVisible(hostShown() && panelVisible && selectedKind !== "overview" && shownPanelMode() === "chat" && !grantsAreShown());
     notifyThreadReaders();
   };
 
@@ -2383,9 +2555,12 @@ function mountRailOnContext(host, context, swap) {
     return pinnedRecord.write({ pinned: on });
   };
 
+  /** A hosted panel is the host's to put away, never its own. */
+  const panelCanClose = () => !hosted && panelVisible;
+
   /** Collapse the live panel without changing its docked/card preference. */
   const closePanel = ({ restoreFocus = false, recordDismissal = false } = {}) => {
-    if (!panelVisible) return;
+    if (!panelCanClose()) return;
     if (recordDismissal && grantsAreShown()) replaceLinkedRailSelection({ agent: selectedId, agentView: "closed" });
     leaveUnreadMarker();
     const trigger = activeBubble();
@@ -2554,7 +2729,10 @@ function mountRailOnContext(host, context, swap) {
     // the kept head; only the work line runs the erase/type animation.
     // The id still distinguishes two unnamed agents on one harness.
     const chip = projectChip();
-    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, removable, hasTerminal, chipMark(chip)]);
+    // The place is part of the head: a layout change or a name learned late
+    // re-forms it, and nothing else does.
+    const place = headPlace(agent);
+    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, removable, hasTerminal, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);
     // The body is rebuilt only when what it is showing changed — which face of
     // the agent, and which agent. Same reason as the panel itself.
@@ -2567,7 +2745,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${rememberedConversationIsLoading() || entity.chatCapable === false ? "" : composerRowHtml()}`
@@ -2603,6 +2781,7 @@ function mountRailOnContext(host, context, swap) {
         pinned,
         removalWho,
         projectChip: chip,
+        place,
       });
       panel.dataset.head = wantedHead;
       panel.dataset.title = wantedTitle;
@@ -2626,8 +2805,7 @@ function mountRailOnContext(host, context, swap) {
     // is not a structural change: it re-reads on the title's beat rather than
     // waiting for a head the rail has no reason to rebuild.
     syncRemoveWording(panel, removalWho);
-    const pin = panel.querySelector(`.${PIN_CLASS}`);
-    if (pin) syncPinButton(pin, { subject: PANEL_SUBJECT, pinned });
+    syncPanelPin(panel);
     // Written onto the standing button rather than fingerprinted into the head:
     // a press moves this and nothing else, and rebuilding the head for it would
     // take the surface menu and the title's motion with it.
@@ -2664,10 +2842,10 @@ function mountRailOnContext(host, context, swap) {
 
   const openGrants = () => {
     const recipient = grantsRecipient();
-    if (standing() && recipient && grantsRouteIsCurrent()) setChatAgentView(recipient.agent_id, "secrets");
+    if (standing() && recipient && grantsRouteIsCurrent()) setPlaceView(recipient.agent_id, "secrets");
   };
 
-  const closeGrants = () => setChatAgentView(grantsAgentId);
+  const closeGrants = () => setPlaceView(grantsAgentId);
 
   const chatSecretGrants = createChatSecretGrants({
     context, active: standing, onOpen: openGrants, onClose: closeGrants, onEdit: context.onSecretEdit,
@@ -2695,7 +2873,15 @@ function mountRailOnContext(host, context, swap) {
     syncThreadTimeVisibility();
   };
 
+  /** The host's controls on the head, where the rail stands in the host. */
+  const syncHostedHead = () => {
+    if (!hosted) return;
+    standHostedHead(host.querySelector("#rail-panel .rail-head"),
+      { href: context.projectHref?.() || "#/inbox", onPage: context.routeBound?.() ?? true });
+  };
+
   const wireHead = (panel) => {
+    syncHostedHead();
     const tuiToggle = panel.querySelector(".rail-tui");
     if (tuiToggle) {
       tuiToggle.onclick = () => {
@@ -2820,6 +3006,7 @@ function mountRailOnContext(host, context, swap) {
     const stamp = conversationOpeningStamp(identity.deviceId);
     const session = contextFor(identity.deviceId)?.session;
     await seedConversation(conversation, identity.deviceId);
+    if (readWaitsForRoster()) return;
     // Admission belongs to the logical opening, not a reader object. A
     // replaced reader can share it only if the address, incarnation, opening
     // and session still pass active() below.
@@ -2835,19 +3022,24 @@ function mountRailOnContext(host, context, swap) {
     if (!admitted && active()) await readConversationWindow(identity, address, active);
   };
 
+  /// Follow the cache record of the conversation the rail now stands on,
+  /// letting go of the one it stood on before.
+  const followConversationRecord = (conversation, address) => {
+    const generationKey = conversationGenerationKey(address);
+    if (watchedThreadKey === generationKey) return;
+    unwatchThread?.();
+    unwatchThread = null;
+    watchedThreadKey = generationKey;
+    if (address) unwatchThread = subscribeCache(address, () => void conversation.reread());
+  };
+
   const watchConversation = async () => {
     const conversation = bindConversationCache();
     const address = conversation.address();
-    const generationKey = conversationGenerationKey(address);
-    if (watchedThreadKey !== generationKey) {
-      unwatchThread?.();
-      unwatchThread = null;
-      watchedThreadKey = generationKey;
-      if (address) unwatchThread = subscribeCache(address, () => void conversation.reread());
-    }
+    followConversationRecord(conversation, address);
     if (lazyViewReadsEnabled(cacheIdentity()?.deviceId)) return watchLazyConversation(conversation, cacheIdentity(), address);
     const seeded = observeConversationSeed(conversation, context.deviceId, conversation.seed());
-    if (await seeded) return;
+    if (await seeded || readWaitsForRoster()) return;
     const identity = cacheIdentity();
     const askedKey = conversationGenerationKey(address);
     if (!identity || !address || !askedKey) return;
@@ -2982,12 +3174,15 @@ function mountRailOnContext(host, context, swap) {
   const paintNewAgent = (body) => {
     const chosen = newAgentChoice().provider;
     const providers = creatable().providers;
-    const offered = JSON.stringify(providers.map(({ id, label }) => [id, label]));
+    const notice = workerCreationNotice();
+    // The notice is part of what was offered: a form opened by its link paints
+    // before the roster says the project already has its coordinator.
+    const offered = JSON.stringify([providers.map(({ id, label }) => [id, label]), Boolean(notice)]);
     if (body.dataset.newAgent === chosen && body.dataset.newAgentProviders === offered) return;
     const choices = harnessChoicesHtml(providers, chosen);
     body.innerHTML = `<div class="rail-newagent">
       <p>Start a new conversation</p>
-      ${workerCreationNotice()}
+      ${notice}
       <div class="rail-harness-picker" role="group" aria-label="Agent harness">${choices}</div>
       <label class="rail-newagent-name">
         <span>Label <em>optional</em></span>
@@ -3218,8 +3413,16 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const newestRowSequence = (items) => items.at(-1)?.data?.sequence;
+  // What the drawn timeline previews. Asked for once per newest row and visit
+  // (core/activityRuns.js): a timeline that comes back into view unchanged is
+  // not drawn again, and a preview that failed in the last visit is still owed.
+  let paintedPreview = null;
+  const loadPaintedPreview = (runs) => {
+    if (paintedPreview) void runs.loadPreview(paintedPreview.digests, `${previewVisit}:${paintedPreview.newest}`);
+  };
   const paintTimeline = (body, thread, olderItemsPrepended) => {
-    const agentLabel = providerLabel((agentOf(selectedId) || {}).provider);
+    const provider = (agentOf(selectedId) || {}).provider;
+    const agentLabel = providerLabel(provider);
     // Whose conversation this is, settled first: a switch drops everything the
     // panel remembers about the last one, including the line about to be ruled.
     const runs = conversationRuns();
@@ -3227,7 +3430,10 @@ function mountRailOnContext(host, context, swap) {
     const landing = prepareChatLanding(body, thread);
     const opening = landing.opening;
     const fingerprint = chatFingerprintOf(thread, agentLabel);
-    if (fingerprint === paintedChat && !opening) return;
+    if (fingerprint === paintedChat && !opening) {
+      loadPaintedPreview(runs);
+      return;
+    }
     const digests = digestsOf(thread);
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
@@ -3247,6 +3453,7 @@ function mountRailOnContext(host, context, swap) {
       threadState: controller.threadState,
       canDismissFailed: controller.canDismissFailed(),
       unreadFrom,
+      speakers: { agent: { name: providerShortName(provider), provider } },
       place: conversationPlace(),
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),
@@ -3282,10 +3489,11 @@ function mountRailOnContext(host, context, swap) {
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
     });
-    void runs.loadPreview(built.previewDigests, `${previewVisit}:${newest}`);
+    paintedPreview = { digests: built.previewDigests, newest };
+    loadPaintedPreview(runs);
   };
 
-  const chatIsVisible = () => standing() && panelVisible && !document.hidden && shownPanelMode() === "chat";
+  const chatIsVisible = () => standing() && hostShown() && panelVisible && !document.hidden && shownPanelMode() === "chat";
   const unregisterSyncThread = registerSyncThread(
     () => ({ ...controllerInFocus().identity, deviceId: context.deviceId }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
@@ -3311,8 +3519,16 @@ function mountRailOnContext(host, context, swap) {
       syncSurfaces();
       return;
     }
-    const prepended = olderItemsPrepended || olderItemsAwaitingPaint;
-    paintTimeline(body, threadFor(), prepended);
+    paintConversation(body, olderItemsPrepended || olderItemsAwaitingPaint);
+  };
+
+  /// The open conversation: its timeline, and everything around it that is
+  /// about the agent rather than about what it said.
+  const paintConversation = (body, prepended) => {
+    // Asked for either way: this is what starts the watch on the record.
+    const thread = threadFor();
+    if (readerPlaceUnknown()) return;
+    paintTimeline(body, thread, prepended);
     olderItemsAwaitingPaint = false;
     // Assignment rather than a listener: the scroller outlives every repaint,
     // and adding one per paint would ask for the same page once per tick.
@@ -3330,6 +3546,13 @@ function mountRailOnContext(host, context, swap) {
     reportAfterLanding(body);
     loadOpeningHistory();
   };
+
+  /// Where the reader left off is the row's to say. A timeline drawn before
+  /// the row is read lands at the end, and has settled there by the time the
+  /// row rules the New line. So nothing is drawn for a conversation whose agent
+  /// the rail has not read yet: its first frame is the one that lands (#1667, a
+  /// hosted panel is there from the frame it is mounted in).
+  const readerPlaceUnknown = () => !rosterRead && !agentInFocus();
 
   const reportAfterLanding = (body) => {
     if (!chatLanding.waiting()) reportRead(body);
@@ -3388,8 +3611,11 @@ function mountRailOnContext(host, context, swap) {
     }
   };
 
+  /// Who the box writes to, by the name its words are headed with above.
   const composerPlaceholder = () =>
-    visibleAgents().length && !addingAgent() ? "Send a message to this agent…" : "Send a message to start an agent here…";
+    visibleAgents().length && !addingAgent()
+      ? `Message ${providerShortName((agentOf(selectedId) || {}).provider)}…`
+      : "Send a message to start an agent here…";
 
   const canAttachSecret = (controller = controllerInFocus()) =>
     secretComposerAvailable(chatRepository.secretAttachments(), controller?.identity?.threadId);
@@ -3666,7 +3892,7 @@ function mountRailOnContext(host, context, swap) {
       readAttachments: binding.readAttachments,
       writeAttachments: binding.writeAttachments,
       submissionOwnsDraft: true,
-      viewingContext: controller.bindDraftContext(composerViewingContext),
+      viewingContext: controller.bindDraftContext(composerViewingContext, { share: contextShare }),
       secretComposer: composerSecrets,
       secretAttachable: canAttachSecret(controller),
       // Attaching lands the bytes before the message names them — which needs a
@@ -3928,9 +4154,11 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /** A press on a Build agent in the Agents panel opens its chat: here, when
-   *  it is on this rail's own work item, else on the page it lives on — its
-   *  workspace's, or the project's. A row with none of the three is not
-   *  pressable (#223: a branch's agent is pressable on that branch's rail). */
+   *  it is on this rail's own work item, else the conversation it lives in —
+   *  its workspace's, or the project's. The host takes that conversation and
+   *  the page stays where it is (#1667); a rail with no host goes to its page.
+   *  A row with none of the three is not pressable (#223: a branch's agent is
+   *  pressable on that branch's rail). */
   const openBuildAgent = (where) => {
     if (where.entityId && where.entityId === entity.entityId) {
       openAgent(where.agentId);
@@ -3938,7 +4166,7 @@ function mountRailOnContext(host, context, swap) {
       return;
     }
     const route = buildAgentChatRoute(where, { deviceId: context.deviceId, projectId: lineageProjectId });
-    if (route) go(route);
+    if (route) openElsewhere(route);
   };
 
   const syncSurfaces = () => {
@@ -4366,8 +4594,14 @@ function mountRailOnContext(host, context, swap) {
    *  (core/chatRepository.js merges the two). Every other rail sends the
    *  message as it is — a workspace's own agents are already in it, and the
    *  project's own page stands in none. */
-  const stamped = (message) =>
-    fromWorkspace ? { ...message, viewing_context: { version: 1, items: [fromWorkspace] } } : message;
+  const stamped = (message) => {
+    const stamp = whereStamp();
+    return stamp ? { ...message, viewing_context: { version: 1, items: [stamp] } } : message;
+  };
+
+  /** Asked as each message leaves, never when it was typed: the page can turn
+   *  to another project under a conversation the host keeps open. */
+  const sharing = () => ({ shareContext: contextShare?.().shared ?? true });
 
   /** A typed message. `interrupt` rides on the post rather than travelling as a
    *  verb of its own: Build never stops a turn without one to put in its place,
@@ -4377,11 +4611,15 @@ function mountRailOnContext(host, context, swap) {
     if (resettingConversation) return undefined;
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
-      const submission = controller.captureProvisionalSubmission(message, { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId });
+      const submission = controller.captureProvisionalSubmission(
+        message,
+        { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
+        sharing(),
+      );
       void postProvisional(controller, submission);
       return undefined;
     }
-    void deliverSubmission(controller, controller.captureSubmission(message)).catch((error) => {
+    void deliverSubmission(controller, controller.captureSubmission(message, sharing())).catch((error) => {
       if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;
@@ -4393,7 +4631,7 @@ function mountRailOnContext(host, context, swap) {
   const choose = ({ messageId, optionIds }) => {
     const controller = controllerInFocus();
     const message = stamped({ option_reply: { message_id: messageId, option_ids: optionIds } });
-    return deliverSubmission(controller, controller.captureSubmission(message));
+    return deliverSubmission(controller, controller.captureSubmission(message, sharing()));
   };
 
   // ---- the strip's presses --------------------------------------------------
@@ -4461,13 +4699,13 @@ function mountRailOnContext(host, context, swap) {
 
   const replaceLinkedRailSelection = place => {
     if (!standing() || !grantsRouteIsCurrent()) return;
-    const route = App.route;
+    const route = placeRoute();
     if (!hasChatPlace(route) && !isProjectSettings(route)) return;
     grantsAgentId = null;
     wantedAgentId = null;
     chatSecretGrants.close();
     context.agentView = place.agentView;
-    replaceChatSelection(place);
+    replacePlace(place);
   };
 
   function chatPlaceForSelection(kind, agentId) {
@@ -4502,7 +4740,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const reopenPanel = () => {
-    if (App.route.agentView === "closed" && App.route.agent === selectedId && grantsRouteIsCurrent()) setChatAgentView(selectedId);
+    if (placeRoute().agentView === "closed" && placeRoute().agent === selectedId && grantsRouteIsCurrent()) setPlaceView(selectedId);
     if (selectedKind === "agent" && lazyViewReadsEnabled(context.deviceId)) conversationOpening += 1;
     showPanel();
   };
@@ -4819,8 +5057,9 @@ function mountRailOnContext(host, context, swap) {
     pageView = chatRepository.railView(context.pageKey || key);
     pageView.chooseKind(selectedKind);
     fromWorkspace = context.fromWorkspace;
-    composerViewingContext.retarget(fromWorkspace);
-    panelVisible = next.agentView !== "closed";
+    restamp();
+    namePageWorkspace();
+    panelVisible = hosted || next.agentView !== "closed";
     unwatchAlongsideRow?.();
     unwatchAlongsideRow = null;
     watchedAlongsideId = undefined;
@@ -4866,6 +5105,21 @@ function mountRailOnContext(host, context, swap) {
      *  way on a phone. The preference itself is left exactly as it was. */
     collapse() {
       closePanel();
+    },
+    /** The host showed or hid the conversation, or the page behind it moved:
+     *  the reader comes and goes with it, and a conversation coming back into
+     *  view is painted with whatever arrived while it was out of it. */
+    hostChanged() {
+      if (!standing()) return;
+      syncHostedHead();
+      syncContextShare();
+      const mark = hostMark();
+      if (mark === hostWas) return;
+      hostWas = mark;
+      // Out of view is the end of a visit for what failed to load in it: the
+      // return asks once more. The reader's place in the conversation stays.
+      if (!hostShown()) previewVisit += 1;
+      paint();
     },
     dispose() {
       disposed = true;

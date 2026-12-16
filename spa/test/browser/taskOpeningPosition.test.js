@@ -229,7 +229,14 @@ async function openInboxTask(page) {
   const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
   while (!(await task.count()) && await folded.count()) await folded.first().click();
   expect(await task.count()).toBe(1);
+  const origin = await page.evaluate(() => location.hash);
   await task.click();
+  // The inbox opens a discussion in place. Only Open in project changes the route.
+  const chat = page.locator("#task-chat");
+  await chat.locator("[data-task-chat-title]").filter({ hasText: "Cached task" }).waitFor();
+  expect(await page.evaluate(() => location.hash)).toBe(origin);
+  expect(await page.locator("#task-pane").count()).toBe(0);
+  await chat.locator("[data-task-chat-open]").click();
 }
 
 it.each([

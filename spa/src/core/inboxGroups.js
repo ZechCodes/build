@@ -1,4 +1,5 @@
-// Watched conversations grouped as Unread / Working / Idle / Done (#1614).
+// Watched conversations grouped as Unread / Working / Idle / Done (#1614),
+// narrowed by device, project and type together (#1666).
 //
 // Pure over its inputs except for one piece of memory: a row that would move
 // out of the expanded group it was shown in, into a collapsed group or out of
@@ -36,8 +37,11 @@ function latestByKey(rows) {
   return [...latest.values()];
 }
 
-const matchesFilters = (row, { projectKey, kind }) =>
-  (projectKey == null || row.projectKey === projectKey) && (kind == null || row.kind === kind);
+const FILTERED_FIELDS = Object.freeze(["deviceId", "projectKey", "kind"]);
+
+/** Device, project and type combine: a row must agree with every one set. */
+const matchesFilters = (row, filters) =>
+  FILTERED_FIELDS.every((field) => filters[field] == null || row[field] === filters[field]);
 
 const unreadSum = (rows) => rows.reduce((sum, row) => sum + (countsAsUnread(row) ? row.unreadCount : 0), 0);
 
@@ -121,6 +125,7 @@ export function createInboxGroups() {
     const totalUnread = unreadSum(all);
     return {
       groups,
+      matchCount: placed.size,
       revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,

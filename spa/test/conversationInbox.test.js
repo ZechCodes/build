@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createConversationInbox } from "../src/core/conversationInbox.js";
+import { liveFeedSnapshot } from "../src/core/feedMerge.js";
+
+const NOW = Date.parse("2026-12-14T12:00:00Z");
+const agent = (id, fields = {}) => ({ id, watched: true, unread_count: 0, last_message_at: "2026-12-14T11:52:00Z", ...fields });
+
+function feedOf(device, agents) {
+  return liveFeedSnapshot({
+    items: [{ kind: "branch", project_id: "project-1", run_id: `${device}-run`, agents }],
+    runs: [{ project_id: "project-1", run_id: `${device}-project-run`, agents: [] }],
+  }, { projects: [{ id: "project-1", name: device === "laptop" ? "Build" : "Surf", entity_id: `${device}-project-run` }] }, {
+    workspaces: [{ id: "workspace-1", name: "main", project_id: "project-1", entity_id: `${device}-run`, status: "ready" }],
+  }, device);
+}
+
+function twoDevices() {
+  const laptop = feedOf("laptop", [agent("worker", { name: "Rail fix", unread_count: 2 }), agent("quiet", { name: "Quiet" })]);
+  const server = feedOf("server", [agent("surfer", { name: "Wave", unread_count: 1 })]);
+  return Object.fromEntries(Object.keys(laptop).map((key) => [key, Array.isArray(laptop[key]) ? [...laptop[key], ...(server[key] || [])] : laptop[key]]));
+}
+
+const devices = [{ id: "laptop", name: "Laptop" }, { id: "server", name: "Server" }];
+let list, calls, readPass, inbox, extra;
+const names = (scope = "#inbox-list") => [...document.querySelectorAll(`${scope} .conversation-name`)].map((e) => e.textContent);
+const update = (more = {}) => inbox.update({ list, visible: true, feed: twoDevices(), devices, route: { name: "home" }, now: NOW, ...extra, ...more });
+const choose = (name, value) => {
+  const select = document.querySelector(`[data-inbox-filter="${name}"]`);
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+function mount(options = {}) {
+  inbox = createConversationInbox({ redraw: () => { calls.redraw(); update(); }, open: calls.open, create: calls.create,
+    renderTask: (_, render) => render(), readPass, ...options });
+}
+
+beforeEach(() => {
+  document.body.innerHTML = '<div id="inbox-rail"><div id="inbox-header"></div><div id="inbox-list"></div></div>';
+  list = document.querySelector("#inbox-list");
+  calls = { redraw: vi.fn(), open: vi.fn(), create: vi.fn() };
+  extra = {};
+  readPass = { prepare: vi.fn(), run: vi.fn(), isRunning: vi.fn(() => false) };
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => vi.useRealTimers());
+
+it("lists every device's conversations under one header and opens the row that was pressed", () => {
+  mount();
+  update();
+  expect(names("#group-unread").sort()).toEqual(["Rail fix", "Wave"]);
+  expect(document.querySelector("#inbox-header .inbox-title").textContent.trim()).toBe("Inbox");
+  expect(document.querySelector("#group-unread .conversation-context").textContent).toMatch(/^(Build|Surf) · main$/);
+  document.querySelector("#group-unread .conversation-row button").click();
+  expect(calls.open).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", route: expect.any(Object), deviceId: expect.any(String) }));
+});
+
+it("combines the device, project and type filters, counts them, and resets them together", () => {
+  mount();
+  update();
+  const badge = document.querySelector(".inbox-filter-count");
+  const count = () => document.querySelector("[data-inbox-filter-count]").textContent;
+  expect(count()).toBe("3 conversations");
+  choose("device", "server");
+  expect(names("#group-unread")).toEqual(["Wave"]);
+  expect(badge.textContent).toBe("1");
+  expect(count()).toBe("1 conversation");
+  expect(document.querySelector(".conversation-banner [role=status]").textContent).toBe("2 unread messages are not shown");
+  choose("kind", "task");
+  expect(names("#group-unread")).toEqual([]);
+  expect(badge.textContent).toBe("2");
+  expect(count()).toBe("0 conversations");
+  document.querySelector("[data-inbox-filter-reset]").click();
+  expect(names("#group-unread").sort()).toEqual(["Rail fix", "Wave"]);
+  expect(badge.hidden).toBe(true);
+});
+
+it("drops a project filter that the chosen device does not offer", () => {
+  mount();
+  update();
+  choose("project", "laptop/project-1");
+  expect(names("#group-unread")).toEqual(["Rail fix"]);
+  choose("device", "server");
+  expect(document.querySelector('[data-inbox-filter="project"]').value).toBe("");
+  expect(names("#group-unread")).toEqual(["Wave"]);
+});
+
+it("lets a shell own the device filter", () => {
+  const onDeviceFilter = vi.fn((id) => { extra = { deviceFilter: id }; });
+  mount({ onDeviceFilter });
+  update({ deviceFilter: "laptop" });
+  expect(names("#group-unread")).toEqual(["Rail fix"]);
+  expect(document.querySelector('[data-inbox-filter="device"]').value).toBe("laptop");
+  choose("device", "server");
+  expect(onDeviceFilter).toHaveBeenCalledWith("server");
+  expect(names("#group-unread")).toEqual(["Wave"]);
+  update({ deviceFilter: null });
+  expect(names("#group-unread").sort()).toEqual(["Rail fix", "Wave"]);
+});
+
+it("marks the shell's selection, and nothing when the shell says nothing is selected", () => {
+  mount();
+  update();
+  const key = document.querySelector("#group-unread .conversation-row").dataset.key;
+  const current = () => document.querySelector("#inbox-list [aria-current]")?.dataset.conversationKey;
+  update({ activeKey: key });
+  expect(current()).toBe(key);
+  update({ activeKey: null, route: { name: "workspace", deviceId: "laptop", projectId: "project-1", workspaceId: "workspace-1", agent: "worker" } });
+  expect(current()).toBeUndefined();
+});
+
+it("marks only the unread conversations the filters show, frozen at the click", async () => {
+  let finish;
+  readPass.run.mockImplementation(() => {
+    readPass.isRunning.mockReturnValue(true);
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  mount();
+  update();
+  choose("device", "server");
+  expect(readPass.prepare).toHaveBeenLastCalledWith([expect.objectContaining({ name: "Wave" })]);
+  const button = document.querySelector("[data-inbox-mark-read]");
+  button.click();
+  expect(readPass.run).toHaveBeenCalledOnce();
+  expect(readPass.run.mock.calls[0][0].map((row) => row.name)).toEqual(["Wave"]);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  readPass.isRunning.mockReturnValue(false);
+  finish({ marked: 1, failed: 0, unproven: 0 });
+  await vi.waitFor(() => expect(document.querySelector(".conversation-notice").textContent).toBe("Marked 1 conversation read"));
+  expect(button.getAttribute("aria-disabled")).toBe("false");
+  update({ now: NOW + 60_000 });
+  expect(document.querySelector(".conversation-notice").hidden).toBe(true);
+});
+
+it("drops a late retry notice when filters change and uses the current rows on the next click", async () => {
+  const pending = Promise.withResolvers();
+  readPass.run.mockReturnValueOnce(pending.promise).mockResolvedValue({ marked: 1, failed: 0, unproven: 0 });
+  mount();
+  update();
+  choose("device", "server");
+  const button = document.querySelector("[data-inbox-mark-read]");
+  button.click();
+  choose("device", "laptop");
+  pending.resolve({ marked: 0, failed: 0, unproven: 1 });
+  await pending.promise;
+  expect(document.querySelector(".conversation-notice").hidden).toBe(true);
+  button.click();
+  expect(readPass.run.mock.calls.map(([rows]) => rows.map(row => row.name))).toEqual([["Wave"], ["Rail fix"]]);
+});
+
+it("keeps saying what stayed unread until the reader acts", async () => {
+  readPass.run.mockResolvedValue({ marked: 0, failed: 0, unproven: 2 });
+  mount();
+  update();
+  document.querySelector("[data-inbox-mark-read]").click();
+  const notice = document.querySelector(".conversation-notice");
+  await vi.waitFor(() => expect(notice.textContent).toBe("2 conversations could not be confirmed and stay unread. Try again."));
+  update({ now: NOW + 3_600_000 });
+  expect(notice.hidden).toBe(false);
+  choose("kind", "chat");
+  expect(notice.hidden).toBe(true);
+});
+
+it("asks to be redrawn when a visible clock next changes", () => {
+  mount();
+  expect(update()).toBe(Date.parse("2026-12-14T11:52:00Z") + 9 * 60_000);
+  expect(update({ visible: false })).toBeNull();
+});
+
+it("passes the project filter to the creation editor", () => {
+  mount();
+  update();
+  choose("project", "laptop/project-1");
+  document.querySelector("#inbox-add button").click();
+  document.querySelector('[data-inbox-create="agent"]').click();
+  expect(calls.create).toHaveBeenCalledWith("agent", "laptop/project-1", document.querySelector("#inbox-add button"));
+});

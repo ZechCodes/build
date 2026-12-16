@@ -16,9 +16,11 @@ export const THEME_CHOICES = ["light", "dark", "system"];
 
 const THEME_LABEL = { light: "Light", dark: "Dark", system: "System" };
 
-// The page background of each theme, mirrored from styles.css's --bg so the
+// The page ground of each theme, mirrored from styles.css's --app so the
 // browser's own chrome (iOS status bar, Android toolbar) matches the page.
-const CHROME_COLOR = { light: "#f3f7f8", dark: "#07151b" };
+// public/theme-boot.js, index.html and the manifest carry the same two values
+// for the frames before this module loads.
+const CHROME_COLOR = { light: "#f4f4f4", dark: "#131313" };
 
 // Identity badge backgrounds and ink. All twelve tokens exist in both themes.
 const BADGE_THEMES = {
@@ -26,7 +28,7 @@ const BADGE_THEMES = {
     "#a62b3e", "#a63e18", "#805b00", "#626b00", "#287139", "#00705d",
     "#006d80", "#265da3", "#554cb0", "#79449d", "#9b367b", "#94504e",
   ] },
-  dark: { ink: "#07151b", hues: [
+  dark: { ink: "#131313", hues: [
     "#f6a3b1", "#f3ae8d", "#e5c166", "#c6cf77", "#8fd4a0", "#7ad5bf",
     "#7fcddd", "#9bbdf5", "#b7aff3", "#d2a6eb", "#eba2d1", "#dcb0a6",
   ] },
@@ -109,12 +111,12 @@ export function installTheme({ doc = document, storage = localStorage, media = p
 
 /** The colours a ghostty terminal is built with, read from the page's own
  *  tokens so the pane's chrome and its canvas agree. A terminal is dark in both
- *  themes; the fallbacks are the light theme's values, for a mount that beats
- *  the stylesheet or a test with no CSS at all. */
+ *  themes; the fallbacks are the stylesheet's own values, for a mount that
+ *  beats the stylesheet or a test with no CSS at all. */
 export function terminalTheme(doc = document) {
   const tokens = doc.defaultView ? doc.defaultView.getComputedStyle(doc.documentElement) : null;
   const token = (name, fallback) => (tokens ? tokens.getPropertyValue(name).trim() : "") || fallback;
-  return { background: token("--term-bg", "#15161e"), foreground: token("--term-fg", "#a9b1d6") };
+  return { background: token("--term-bg", "#131313"), foreground: token("--term-fg", "#d6d6d6") };
 }
 
 /** The Account page's three-segment switch. Pure HTML, in the sheet's own

@@ -5895,13 +5895,12 @@ to the replacement namespace. `projectChangesRpc.js` captures the opened source
 and rechecks membership/location and current capabilities at dispatch, including
 after a queued greeting. Stale source writes refuse instead of following a move.
 
-### Project agent rail and rosters
+### Project agents and rosters
 
-The project and its project-hosted tasks show one protected pin above the
-separator and every project worker below it, including unwatched workers.
+The Agents overview lists the project's protected agent and its workers,
+including unwatched workers. The Inbox lists watched conversations.
 The pin's identity comes from `pinned_agent_id`, independently of roster
-ordering. Named workspace pages show their own agents and the project pin;
-project workers stay on project hosts. The assignee picker includes workers
+ordering. The assignee picker includes workers
 from that exact project's complete cached roster, with new-worker assignment
 separately gated by `tasks.assignProjectAgent`.
 
@@ -5913,21 +5912,11 @@ support and roster together; a valid roster must name that exact owner and a
 pin present in its agents. Without cached support it paints only the legacy
 pin. Current greetings additionally gate worker creation and new-worker task
 assignment, including a retained picker caller after a capability downgrade.
-The pin's custom tooltip retains its “Project agent” purpose alongside the
-cached agent identity. Conversation bubbles show the agent's name, current
-work, turn runtime or idle state, harness and model from cached roster data.
-The tooltip opens on hover or visible keyboard focus, closes on click or
-pointer leave, stays inside the viewport and does not add a touch-only
-interaction. It replaces the bubble's native title. An unnamed pinned agent
-uses the same “Project agent” label in its tooltip and conversation header.
-Hover and keyboard focus retain separate owners across kept-button repaints.
-Long work text is ellipsized so the fixed facts fit without scrolling, and
-models without a compact badge retain their cached label or id.
-The conversation header keeps the agent name above the smaller current-work
-line; only the work line erases and types when its topic changes. A missing
-topic retains the existing shimmering “Starting” text, regardless of lifecycle
-state. Clearing a topic erases back into Starting. The work line stays mounted
-and keeps its space throughout, so the name and adjacent controls do not shift.
+An agent conversation uses the topic as its title, with the agent name,
+harness and scope below it. Only the topic changes during title animation.
+In a single panel a separate bar carries Back, the breadcrumb, the layout
+menu and the link to the conversation's page. Two columns keeps the inbox
+beside the conversation and uses a compact heading.
 An explicit cached
 `projectWorkers: false` shows “Update this device to use project agents.”
 on a project host; unknown support and workspace pins keep
@@ -7547,9 +7536,12 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Surface | Files |
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
-| Conversation and agent rail | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
+| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
+| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
+| Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
 | Workspace navigation | linked project ancestry, the local workspace selector and global Jump picker in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`, `pickerGridFocus.js` for picker arrow keys); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
@@ -7646,7 +7638,21 @@ Publishing a new Open revision restores user review attention. Ordinary task ass
 existing behavior. The cached SPA mirror in `trackerAttentionModel.js` applies the same marked-notice
 and assignment rules, including compact summary `unread_service_mentions`.
 
-The Inbox face of the rail (#1610) shows one row per watched agent chat
+The side panel (#1661) keeps the chosen conversation independent of the
+current page. `layoutController.js` stores the preferred layout locally.
+Workspace floats the panel. One column (the default) docks it from 901 px.
+Two columns shows list and detail together from 1280 px. Narrowing falls
+back to the nearest layout that fits without overwriting the preference.
+The outgoing face becomes inert immediately and stops reporting reads.
+Reversing a transition starts at its current position. Reduced motion
+settles both faces immediately.
+
+`conversationHost.js` opens a task or an agent from cached records.
+Back restores focus to the list and keeps the conversation mounted.
+**Open in project** navigates the page. At send time, `contextShare.js`
+limits page context to the conversation's own project and device.
+
+The Inbox face (#1610) shows one row per watched agent chat
 or watched task. `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. `watchedTaskFollower.js` supplies watched
 summaries, including completed tasks. In each group the latest sent message
@@ -7662,10 +7668,19 @@ messages go to Unread before Working or Idle.
 The selected row stays in its expanded group if it would move into a folded
 group or age out. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
-`conversationInbox.js` owns these holds, open groups and project/type filters
+`conversationInbox.js` owns these holds, open groups and device, project and type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts
 unread messages on open rows before filtering and the filter banner counts hidden ones.
 Projects retains its separate activity ordering and per-project Recent folds.
+
+**Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
+rows and their cached thread sequences or task timeline cursors at each click.
+Hidden rows and messages beyond those cursors stay unread. When a task lacks
+a current detail, the click leaves it unread. `inboxTaskDetailDemand.js`
+wakes the open task's sync or requests `tasks.get` without mounting a view.
+Retry takes a new snapshot using the filters and cached details then in
+effect. It can include activity received between clicks. Switching filters
+clears the previous selection's retry notice.
 
 Projects rows, including Recent and the project Workspaces tab, use
 `spa/src/core/inboxStatusDot.js` for one right-edge status dot. Unread activity
@@ -7744,7 +7759,7 @@ Unchanged derived state publishes no redraw. A project's first publication
 waits for its cached task list, agent ownership and actual policy, including a
 false policy. Later reads retain per-dependency eviction and session fences;
 user RPCs and cache writes do not acquire these background read slots.
-An inbox task opens in its assigned available agent's workspace Tasks tab with
+On the Projects face a task link opens its assigned available agent's workspace Tasks tab with
 that agent's conversation, falling back to the project task page when no cached
 live workspace is known.
 On Projects every watched open task outside Done stays visible after reading. Rows
@@ -7794,7 +7809,7 @@ The desktop shell's macOS title bar overlays the app's first 44px row.
 `core/windowControlsOverlay.js`, installed before boot, reflects the standard
 `navigator.windowControlsOverlay` geometry into layout only; it exposes no
 Electron bridge. `styles/window-controls.css` clears the native traffic lights
-in the pinned inbox header or the main toolbar, follows the responsive overlay
+in the docked inbox, conversation header or main toolbar, follows the overlay
 breakpoint, and marks empty headers draggable while excluding interactive
 targets and menus. An absent/inactive overlay (browser, standalone PWA or native
 fullscreen) keeps the ordinary shell layout. Linux/Windows retain native chrome.
@@ -7832,10 +7847,12 @@ for deliberate syntax limits and regression evidence.
 
 ### Theming
 
-Tokens are CSS custom properties in `spa/src/styles.css`: `:root` holds the light
-theme and `:root[data-theme="dark"]` the dark one. `spa/src/core/theme.js` is
-the only code that sets `data-theme`, and `spa/public/theme-boot.js` sets it
-before first paint. Identity badge colors live only in `core/theme.js`:
+Tokens are CSS custom properties in `spa/src/styles.css`. The light theme
+lives on `:root` and the dark theme on `:root[data-theme="dark"]`.
+`spa/public/theme-boot.js` sets `data-theme` before first paint.
+`spa/src/core/theme.js` keeps the page and browser chrome in sync with the
+saved preference. System follows OS changes while the page is open.
+Identity badge colors live only in `core/theme.js`.
 `applyTheme` installs the twelve `--badge-1` … `--badge-12` backgrounds and
 `--badge-ink` for the resolved theme. Cached device-qualified environment keys
 select a stable hue; row names supply the first two Unicode letters, each
@@ -7844,13 +7861,22 @@ letter is kept; `?` without letters). Badges retain the original 16px SVG slots.
 Their letters are CSS-generated inside an aria-hidden SVG foreignObject, so
 badges contribute no DOM text or accessible name to neighboring labels.
 
-- `--accent` is the foreground and affordance colour (text, icons, borders). It
-  is `#006d43` in light and `#51ffb4` in dark.
-- `--accent-fill` is a background: `#51ffb4` in both themes. Controls and
-  badges pair it with `--accent-ink` text. Task progress dashes use it as a
-  fill. Never use it as a foreground.
+- `--app` fills the page and the gaps between panels. `--inbox` and `--chat`
+  fill the two reading surfaces. Menus and popovers use `--raised`, and
+  composers use `--input`. The older names `--bg` and `--panel` refer to
+  `--app` and `--chat` respectively.
+- Text and icons use `--text`, `--secondary` or `--accent`. The accent is
+  `#00684f` in Light and `#5affc2` in Dark. Selected rows use `--selected`,
+  `--selected-border` and `--selected-text`.
+- `--mint` (`--accent-fill`) fills controls and badges with `#5affc2` in both
+  themes. Pair it with `--on-mint` (`--accent-ink`) for legible text.
 - `--progress-blue` fills in-progress prerequisite dashes and has a value in
   each theme.
+
+Controls use `--motion-fast` (120 ms) and moving panels use `--motion-panel`
+(190 ms). Both follow `--motion-ease`. Scripted transitions read these values
+through `spa/src/core/motionTokens.js`. Reduced motion sets both durations to
+zero. Apply the final state immediately when the duration is zero.
 
 ### SPA tests
 

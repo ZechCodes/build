@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { sidePanelAtRest } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 export const LAYOUT_DEVICE = "inbox-layout-device";
@@ -94,9 +95,10 @@ export async function mountInboxLayout(page, basePath, { captures = false, envir
     await rail.initInboxRail();
     inbox.setInboxView("projects");
     await feed.startFeed();
-    if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
+    if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
   }, { deviceId: LAYOUT_DEVICE, captures, environments, theme });
   await page.locator('[data-key="tracker_task:live-layout-task"]').waitFor({ state: "visible" });
+  await page.evaluate(sidePanelAtRest);
 }
 
 /** Open each face's existing Recent disclosures without relying on row counts

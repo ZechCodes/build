@@ -60,12 +60,21 @@ export function navigationFixtureModules(inboxHeader = false) {
     app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
     router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js",
     tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
+    layout: "src/core/layoutController.js", ui: "src/core/localUiStore.js",
     taskRender: "src/core/trackerTaskRender.js", appearance: "src/core/theme.js", reviewSupport: "src/core/taskReviewSupport.js",
     ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
   };
 }
 
-export async function mountNavigationBreadcrumbs(page, basePath, { theme = "light", longNames = false, kind = "workspace", duplicateNames = false, inboxPinned = false, observeHash = true, inboxHeader = false } = {}) {
+/**
+ * `layout` is the saved layout preference ("workspace", "one" or "two"), put in
+ * the store before the real layout controller starts so it is restored as a
+ * reload restores it; none leaves the default, One column, which floats below
+ * 901px. Without `inboxHeader` the conversation pane holds a stand-in chat and
+ * no conversation host runs; with it the real inbox shell mounts and the pane
+ * is the host's.
+ */
+export async function mountNavigationBreadcrumbs(page, basePath, { theme = "light", longNames = false, kind = "workspace", duplicateNames = false, layout = null, observeHash = true, inboxHeader = false } = {}) {
   if (await page.evaluate(() => !!window.__navigationHarness)) {
     await page.evaluate(async () => { await window.__layoutModules.toolbar.stopToolbar(); window.__layoutModules.feed.stopFeed(); });
   }
@@ -74,11 +83,15 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
     if (!document.querySelector('meta[name="viewport"]')) document.head.prepend(Object.assign(document.createElement("meta"), { name: "viewport", content: "width=device-width, initial-scale=1" }));
   });
   await loadBrowserModules(page, navigationFixtureModules(inboxHeader), basePath);
-  await page.evaluate(async ({ theme, longNames, kind, duplicateNames, inboxPinned, observeHash, inboxHeader }) => {
-    const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail, taskRender, reviewSupport, appearance } = window.__layoutModules;
+  await page.evaluate(async ({ theme, longNames, kind, duplicateNames, preferred, observeHash, inboxHeader }) => {
+    const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail, taskRender, reviewSupport, appearance, layout, ui } = window.__layoutModules;
     const deviceId = "nav-device";
     appearance.applyTheme(theme);
-    document.body.classList.toggle("inbox-collapsed", innerWidth < 900 && !inboxPinned);
+    // The real controller on this body: a fixture mounted again on the same
+    // page starts it afresh.
+    layout.disposeLayout();
+    if (preferred) await ui.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: preferred });
+    await layout.initLayout();
     const projectName = longNames ? "Navigation evidence with an unusually long project name for independent ellipsis!" : "Build";
     const workspaceName = longNames ? "An unusually long workspace name with enough text to stress the narrow toolbar row" : "navigation-plan";
     const projects = [{ id: "build", name: projectName, deviceId, projectKey: `${deviceId}/build`, sources: [{ id: "source", path: "/fixture/build" }] }, { id: "docs", name: "Docs", deviceId, projectKey: `${deviceId}/docs` }];
@@ -130,16 +143,20 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
       window.__navigationHarness.navigate(router.routeFromHash(tasks.getAttribute("href")));
     };
     directoryRail.paintDirectoryRail(document.querySelector("#dir-rail"), { active: "files", onSelect() {} });
-    document.querySelector("#agent-rail").innerHTML = '<div class="rail-panel" id="rail-panel"><div class="rail-head" style="padding:16px">Conversation</div><div class="rail-body"><p style="padding:16px;min-height:1400px">Cached discussion</p></div><div class="rail-status"><span class="rail-status-lead">Agent working</span></div></div><div class="rail-strip"></div>';
-    document.body.classList.add("agent-open");
+    // A stand-in chat in the conversation pane, marked as the host marks an
+    // agent's (core/conversationHost.js). The inbox shell brings the real host.
+    if (!inboxHeader) {
+      document.querySelector("#agent-rail").innerHTML = '<div class="rail-panel" id="rail-panel"><div class="rail-head" style="padding:16px">Conversation</div><div class="rail-body"><p style="padding:16px;min-height:1400px">Cached discussion</p></div><div class="rail-status"><span class="rail-status-lead">Agent working</span></div></div>';
+      document.querySelector("#conversation-host").dataset.conversation = "agent";
+    }
     await feed.startFeed(); await toolbar.initToolbar();
-    // Mount the actual dynamic header, including railViewSwitchHtml, pin and
-    // New project markup. No app boot or device connection is needed.
+    // Mount the actual dynamic header, including railViewSwitchHtml, the layout
+    // menu and New project markup. No app boot or device connection is needed.
     if (inboxHeader) await window.__layoutModules.inbox.initInboxRail();
     document.querySelectorAll("[data-select]").forEach((control) => control.addEventListener("click", () => {
       window.__navigationHarness.focusInGesture = document.activeElement?.matches(".tb-filter") === true;
     }));
-  }, { theme, longNames, kind, duplicateNames, inboxPinned, observeHash, inboxHeader });
+  }, { theme, longNames, kind, duplicateNames, preferred: layout, observeHash, inboxHeader });
   await page.locator(".toolbar").waitFor();
   if (kind === "workspace") await page.locator("[data-workspace-lock]").waitFor();
   await page.evaluate(() => document.fonts.ready);

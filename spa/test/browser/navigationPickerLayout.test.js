@@ -7,7 +7,7 @@ const realRouterModules = { realApp: "src/app.js?navigation-real-router" };
 beforeAll(async () => {
   session = await openLayoutSession({
     plugins: [navigationAppShim],
-    moduleGroups: [navigationFixtureModules(), navigationPickerModules, realRouterModules].map(Object.values),
+    moduleGroups: [navigationFixtureModules(), navigationFixtureModules(true), navigationPickerModules, realRouterModules].map(Object.values),
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
@@ -348,12 +348,13 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
   });
 }, 30_000);
 
-it("P4 opening_switcher_dismisses_phone_inbox_overlay", async () => {
+it("P4 opening_switcher_dismisses_phone_floating_panel", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationPicker(page, basePath, { inboxPinned: true });
-    expect(await page.evaluate(() => document.body.classList.contains("inbox-collapsed"))).toBe(false);
+    await mountNavigationPicker(page, basePath, { inboxHeader: true });
+    await page.locator("#inbox-open").click();
+    expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", true]);
     await page.keyboard.press("Control+k");
-    expect(await page.evaluate(() => document.body.classList.contains("inbox-collapsed") && !document.body.classList.contains("inbox-popover-open"))).toBe(true);
+    expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", false]);
     expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
@@ -398,15 +399,23 @@ it("keeps Current on the standing project and reviews the standing workspace aft
 it("reveals long task ancestry on a narrow touch screen and keeps the conversation position", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath, { theme: "light", longNames: true, kind: "workspaceTask" });
-    await page.evaluate(() => {
-      const rail = document.querySelector(".rail-panel");
-      rail.style.cssText = "position:fixed;left:0;right:0;top:48px;bottom:0;z-index:45;display:flex;flex-direction:column";
-      rail.querySelector(".rail-body").style.cssText = "flex:1;overflow:auto;min-height:0";
-      rail.querySelector(".rail-body").scrollTop = 180;
+    // The conversation stands in the floating panel on a phone. This fixture has
+    // a stand-in chat and no inbox shell, so nothing is wired to the opener: the
+    // layout controller opens the panel on the conversation.
+    const showConversation = () => page.evaluate(async () => {
+      const { layout } = window.__layoutModules;
+      layout.revealFace("detail", { still: true });
+      layout.setPanelOpen(true);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const body = document.querySelector("#conversation-host .rail-body");
+      return { open: document.body.classList.contains("panel-open"), shown: getComputedStyle(body).visibility, tall: body.scrollHeight > body.clientHeight };
     });
+    expect(await showConversation()).toEqual({ open: true, shown: "visible", tall: true });
+    await page.evaluate(() => { document.querySelector(".rail-body").scrollTop = 180; });
     const before = await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }));
     expect(before.scroll).toBe(180);
     await page.locator('[data-select="workspace"]').tap();
+    expect(await page.evaluate(() => document.body.classList.contains("panel-open"))).toBe(false);
     const names = await page.locator('.tb-scope strong, .tb-workspace-row[aria-current="page"] .mt').evaluateAll((nodes) =>
       nodes.map((node) => ({ text: node.textContent, width: node.clientWidth, contentWidth: node.scrollWidth })));
     expect(names).toHaveLength(2);
@@ -419,7 +428,6 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
       Object.defineProperty(visualViewport, "height", { configurable: true, value: 300 });
       Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 32 });
       visualViewport.dispatchEvent(new Event("resize"));
-      document.querySelector(".rail-panel").style.bottom = "420px";
     });
     const reachable = async (selector) => {
       const control = page.locator(selector);
@@ -437,6 +445,8 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
     await reachable("[data-manage-workspaces]");
     await captureLayout(page, "1621-phone-light-reduced-viewport.png");
     await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }))).toEqual(before);
+    expect(await showConversation()).toEqual({ open: true, shown: "visible", tall: true });
     expect(await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }))).toEqual(before);
   }, { width: 320, height: 740, hasTouch: true });
 }, 40_000);

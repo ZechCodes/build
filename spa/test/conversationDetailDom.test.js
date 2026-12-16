@@ -600,13 +600,13 @@ describe("live conversation timestamps", () => {
     const scrollWrites = vi.spyOn(body, "scrollTop", "set");
     const observer = new MutationObserver(() => {});
     observer.observe(timeline(), { subtree: true, childList: true, characterData: true, attributes: true });
-    expect(time.textContent).toBe("Just now");
+    expect(time.textContent).toBe("Now");
 
     vi.advanceTimersByTime(2 * 60_000);
 
     const mutations = observer.takeRecords();
     observer.disconnect();
-    expect(time.textContent).toBe("2 minutes ago");
+    expect(time.textContent).toBe("2m");
     expect(timeline().querySelector(".thread-sent time").textContent).toBe("2 minutes ago");
     expect(messageTime()).toBe(time);
     expect(time.firstChild).toBe(text);
@@ -625,11 +625,11 @@ describe("live conversation timestamps", () => {
     document.dispatchEvent(new Event("visibilitychange"));
 
     vi.advanceTimersByTime(20 * 60_000);
-    expect(time.textContent).toBe("Just now");
+    expect(time.textContent).toBe("Now");
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
 
-    expect(time.textContent).toBe("20 minutes ago");
+    expect(time.textContent).toBe("20m");
     expect(messageTime()).toBe(time);
   });
 
@@ -640,7 +640,7 @@ describe("live conversation timestamps", () => {
 
     window.dispatchEvent(new Event("pageshow"));
 
-    expect(time.textContent).toBe("19 minutes ago");
+    expect(time.textContent).toBe("19m");
     expect(messageTime()).toBe(time);
   });
 
@@ -657,11 +657,11 @@ describe("live conversation timestamps", () => {
     panel().querySelector(".rail-tui").click();
     await flush();
     const time = messageTime();
-    expect(time.textContent).toBe("Just now");
+    expect(time.textContent).toBe("Now");
 
     vi.advanceTimersByTime(2 * 60_000);
 
-    expect(time.textContent).toBe("2 minutes ago");
+    expect(time.textContent).toBe("2m");
     expect(messageTime()).toBe(time);
   });
 
@@ -689,14 +689,14 @@ describe("live conversation timestamps", () => {
     await flush();
 
     const time = messageTime();
-    expect(time.textContent).toBe("2 minutes ago");
+    expect(time.textContent).toBe("2m");
     expect(scans).toHaveBeenCalledWith("time[data-thread-time]");
     scans.mockClear();
 
     vi.advanceTimersByTime(60_000);
 
     expect(scans).toHaveBeenCalledWith("time[data-thread-time]");
-    expect(time.textContent).toBe("3 minutes ago");
+    expect(time.textContent).toBe("3m");
     expect(messageTime()).toBe(time);
   });
 
@@ -713,6 +713,6 @@ describe("live conversation timestamps", () => {
     vi.advanceTimersByTime(2 * 60_000);
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("pageshow"));
-    expect(time.textContent).toBe("Just now");
+    expect(time.textContent).toBe("Now");
   });
 });

@@ -4,6 +4,12 @@
 // gone and one that has never had any. Everything is written the
 // way the sync layer writes it, and the rail mounted on it is the production
 // one with nothing stood in.
+//
+// `page.evaluate(seedChatOverview, railContext)` adds to the rail's context:
+// `{ hosted: true, agentView: "overview" }` is the overview as the conversation
+// host shows it since #1667 (core/shell.js `mountRail`, the Agents button). With
+// nothing added the rail is the one with a strip of its own, which only the
+// #117 captures still draw.
 
 import { loadBrowserModules } from "./layoutHarness.mjs";
 
@@ -28,8 +34,8 @@ export async function loadChatOverviewModules(page, basePath, extra = {}) {
   await page.evaluate(() => { window.__layoutModules.app = window.__appModule; });
 }
 
-/** Runs in the page: `page.evaluate(seedChatOverview)`. */
-export async function seedChatOverview() {
+/** Runs in the page: `page.evaluate(seedChatOverview, railContext)`. */
+export async function seedChatOverview(railContext = {}) {
   const { App } = window.__layoutModules.app;
   const { mountAgentRail } = window.__layoutModules.rail;
   const { writeCached } = window.__layoutModules.cache;
@@ -100,5 +106,6 @@ export async function seedChatOverview() {
     call: async (method) => method === "models.list"
       ? { default_provider: "codex", providers: [{ id: "codex", label: "Codex", models: [], efforts: [] }] }
       : { items: [] },
+    ...railContext,
   });
 }

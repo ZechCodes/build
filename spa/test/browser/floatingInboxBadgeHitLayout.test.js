@@ -34,13 +34,14 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true });
-      await page.evaluate(async (directory) => {
+      await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true, layout: "workspace" });
+      await page.evaluate((directory) => {
         if (!directory) document.querySelector("#dir-rail").replaceChildren();
-        await window.__layoutModules.inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: false });
         document.querySelector("#inbox-open").classList.remove("has-attention");
       }, directory);
       await settle(page);
+      expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")]))
+        .toEqual(["workspace", false]);
       const before = await switcherHits(page);
       expect(before.width).toBeGreaterThanOrEqual(44);
       expect(before.height).toBe(44);
@@ -71,9 +72,10 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       for (const point of inboxPoints) {
         expect(point.owned).toBe(true);
         await page.mouse.click(point.x, point.y);
-        expect(await page.locator("body").evaluate((body) => body.classList.contains("inbox-popover-open"))).toBe(true);
+        expect(await page.locator("body").evaluate((body) => body.classList.contains("panel-open"))).toBe(true);
         await page.keyboard.press("Escape");
-        expect(await page.locator("body").evaluate((body) => body.classList.contains("inbox-popover-open"))).toBe(false);
+        expect(await page.locator("body").evaluate((body) => body.classList.contains("panel-open"))).toBe(false);
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe("inbox-open");
       }
     }, { width, height: 800 });
   });

@@ -164,7 +164,7 @@ fn one_pass(owners: usize) -> Report {
             )
         })
         .collect::<Vec<_>>();
-    let (_, counts) = work::measure(|| f.app.warm_snapshot_board_observations());
+    let (_, counts) = work::measure(|| f.app.warm_snapshot_board_observations(false));
     let mut errors = Vec::new();
     let pass = counts.phases.get(&Phase::ComputeStore).unwrap();
     let invocations = counts
@@ -439,12 +439,12 @@ fn warm_roots_resolution_matches_legacy_direct_terminal_project_missing_and_alia
 fn warm_pass_preserves_absent_equal_changed_and_ready_stat_notifications() {
     for ready in [false, true] {
         let mut f = WarmFixture::new(12);
-        f.app.warm_snapshot_board_observations();
+        assert!(f.app.warm_snapshot_board_observations(false).is_none());
         if ready {
             f.app.initialize_snapshot_projection();
         }
         let roots = f.app.watchers.roots_for_warm_work_test();
-        let (_, warm) = work::measure(|| f.app.warm_snapshot_board_observations());
+        let (_, warm) = work::measure(|| f.app.warm_snapshot_board_observations(false));
         assert_eq!(
             warm.phases[&Phase::ComputeStore].jobs,
             0,
@@ -482,6 +482,86 @@ fn warm_pass_preserves_absent_equal_changed_and_ready_stat_notifications() {
             "warm_cache_controls ready={ready} warm={warm:?} equal={equal:?} different={different:?}"
         );
     }
+}
+
+#[test]
+fn shared_batches_board_warmup_with_the_same_first_board_and_roots() {
+    let root = tempfile::tempdir().unwrap();
+    let container = root.path().join("workspace");
+    std::fs::create_dir(&container).unwrap();
+    let repo = crate::git_fixture::init_repo_named(&container, "code-good");
+    let cold_app = |registry: &str| {
+        let mut app = fixture(root.path());
+        let project = app.add_project(repo.clone(), "main".into());
+        app.workspaces = WorkspaceRegistry::empty(root.path().join(registry));
+        install_workspace(&mut app, &project, "bad", "A missing repo", &container);
+        install_workspace(&mut app, &project, "good", "B readable repo", &container);
+        let run = crate::orchestrator::ActiveRun::workspace_conversation(
+            crate::run::RunId::new("restored"),
+            "Restored conversation".into(),
+            container.clone(),
+            crate::models::ModelChoice::default(),
+        );
+        app.projects.bind_entity("restored".into(), project);
+        app.runs.insert("restored".into(), run);
+        app.board
+            .attention_mut()
+            .record_created_if_absent("restored", "2026-01-01T00:00:00Z".into());
+        assert!(app.read_view.load().get_owned("board.list", "").is_none());
+        app
+    };
+
+    let mut reference = cold_app("per-entry-registry");
+    let startup = cold_app("startup-registry");
+    let (_, per_entry) = work::measure(|| reference.initialize_snapshot_projection());
+    let (state, batched) = work::measure(|| startup.shared());
+    let startup = state.lock().unwrap();
+    let first_board = startup
+        .read_view
+        .load()
+        .get_owned("board.list", "")
+        .unwrap();
+    assert_eq!(
+        first_board,
+        reference
+            .read_view
+            .load()
+            .get_owned("board.list", "")
+            .unwrap()
+    );
+    assert_eq!(first_board["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(first_board["runs"][0]["run_id"], "restored");
+    assert!(first_board["runs"][0]["stat"].is_null());
+    let summaries = first_board["workspace_summaries"].as_array().unwrap();
+    let summary = |id: &str| {
+        &summaries
+            .iter()
+            .find(|row| row["workspace_id"] == id)
+            .unwrap()["work_summary"]
+    };
+    assert!(summary("bad").is_null());
+    assert!(summary("good").is_object());
+    assert_eq!(first_board["scanning"], false);
+    assert_eq!(
+        startup.watchers.roots_for_warm_work_test(),
+        reference.watchers.roots_for_warm_work_test()
+    );
+
+    let original = &per_entry.phases[&Phase::ComputeStore];
+    let batch = &batched.phases[&Phase::ComputeStore];
+    assert_eq!(original.passes, 2);
+    assert_eq!(original.notifications, 5, "{per_entry:?}");
+    assert_eq!(batch.jobs, original.jobs);
+    assert_eq!(batch.passes, original.passes);
+    assert_eq!(batch.notifications, batch.passes, "{batched:?}");
+    assert_eq!(
+        batched
+            .invocations
+            .iter()
+            .filter(|call| call.phase == Phase::ComputeStore)
+            .count(),
+        batch.notifications
+    );
 }
 
 mod freshness;

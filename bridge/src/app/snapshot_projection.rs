@@ -8,7 +8,7 @@ use source_publication::publish_source_observation;
 mod repository_refresh;
 use super::read_view::{ReadView, SnapshotDelta};
 use super::workspaces::ProjectionOwnership;
-use super::{AppState, ProjectListRow};
+use super::{AppState, BoardWarmupTimings, ProjectListRow};
 pub(in crate::app) use repository_refresh::affected_repository_roots;
 pub(in crate::app) use repository_refresh::RepositoryRefresh;
 use serde_json::{json, Value};
@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub(in crate::app) use workspace_reviews::{WorkspaceReviewObservation, WorkspaceReviewReader};
+
+type StartupProjectionRecorder<'a> = &'a mut dyn FnMut(&str, Option<BoardWarmupTimings>);
 
 #[derive(Default)]
 pub(in crate::app) struct SnapshotObservations {
@@ -122,34 +124,40 @@ impl AppState {
     /// Warm before the shared app starts accepting clients. A first immutable
     /// board is built from the restored owners, never a placeholder empty board.
     pub(in crate::app) fn initialize_snapshot_projection(&mut self) {
-        // The handler can retry under the app lock. Only shared() logs phases.
-        self.initialize_snapshot_projection_with_phases(|_| {});
+        // The handler can retry under the app lock using per-entry updates.
+        self.initialize_snapshot_projection_with_phases(None);
     }
 
     pub(super) fn initialize_snapshot_projection_with_phases(
         &mut self,
-        mut record_phase: impl FnMut(&str),
+        mut startup: Option<StartupProjectionRecorder<'_>>,
     ) {
         if self.snapshot_observations.ready {
             return;
         }
+        let batch_warmup = startup.is_some();
+        let mut record_phase = |name: &str, warmup| {
+            if let Some(recorder) = startup.as_mut() {
+                recorder(name, warmup);
+            }
+        };
         let lifecycle = self.initialize_device_lifecycle();
-        record_phase("snapshot.device_lifecycle");
+        record_phase("snapshot.device_lifecycle", None);
         if let Err(error) = lifecycle {
             eprintln!("device sync startup: {error}");
             return;
         }
         self.cli_readings.warm();
-        record_phase("snapshot.cli_readings");
+        record_phase("snapshot.cli_readings", None);
         self.revive_parked_projects();
         self.warm_environment_snapshot_observations();
-        record_phase("snapshot.project_and_environment_warmup");
-        self.warm_snapshot_board_observations();
-        record_phase("snapshot.board_warmup_before_workspace_refresh");
+        record_phase("snapshot.project_and_environment_warmup", None);
+        let warmup = self.warm_snapshot_board_observations(batch_warmup);
+        record_phase("snapshot.board_warmup_before_workspace_refresh", warmup);
         self.refresh_workspace_snapshot_observations();
-        record_phase("snapshot.workspace_observations");
-        self.warm_snapshot_board_observations();
-        record_phase("snapshot.board_warmup_after_workspace_refresh");
+        record_phase("snapshot.workspace_observations", None);
+        let warmup = self.warm_snapshot_board_observations(batch_warmup);
+        record_phase("snapshot.board_warmup_after_workspace_refresh", warmup);
         self.board_list();
         let rows = self.capture_project_snapshot_observations();
         let observed = rows
@@ -157,24 +165,24 @@ impl AppState {
             .map(|row| (row.project_id.clone(), row.render()))
             .collect();
         self.install_project_snapshot_observations(observed);
-        record_phase("snapshot.board_and_project_observations");
+        record_phase("snapshot.board_and_project_observations", None);
         let reviews = self.refresh_snapshot_observations().load();
         self.install_workspace_review_refresh(reviews);
-        record_phase("snapshot.review_observations");
+        record_phase("snapshot.review_observations", None);
         self.refresh_snapshot_task_observations().expect(
             "initial watched-task observations must be authoritative before snapshot admission",
         );
-        record_phase("snapshot.task_observations");
+        record_phase("snapshot.task_observations", None);
         self.initialize_native_snapshots();
         self.initialize_stream_snapshots();
-        record_phase("snapshot.native_and_stream_snapshots");
+        record_phase("snapshot.native_and_stream_snapshots", None);
         let histories = self
             .prepare_snapshot_histories(SnapshotDelta::new(self.read_view.next_version()), None);
         self.read_view.publish_delta(histories);
-        record_phase("snapshot.histories");
+        record_phase("snapshot.histories", None);
         self.snapshot_observations.ready = true;
         self.publish_all_snapshot_projection();
-        record_phase("snapshot.publish");
+        record_phase("snapshot.publish", None);
     }
 
     fn snapshot_owner_ids(&self) -> Vec<String> {

@@ -364,7 +364,9 @@ pub(in crate::app) fn compact_before_turn(
     let send = loop {
         let mut app = lock_compaction(state, turn, timer, due);
         if (due || device(&app)) && !super::preflight::current_target(&app, turn) {
-            return None;
+            // End this attempt even if the checkout returns before handoff.
+            // Falling through would let the prompt skip the managed check.
+            return Some(DeliveryOutcome::Delivered(None));
         }
         // A reading that changed during the poll can make input forbidden,
         // even when the session would now report compaction due.

@@ -1433,14 +1433,33 @@ fn orphaned_upload_file(root: &std::path::Path) -> PathBuf {
     path
 }
 
-/// No bridge can tell staging its own crashed upload left from a peer
-/// bridge's live upload on a root they share, so a bridge that starts removes
-/// none of it: not as its state starts, not while it serves, and not from the
-/// idle reaper, which knows only the uploads this process began.
+/// The markers this process holds for its unsettled uploads.
+fn upload_markers(state_root: &std::path::Path) -> Vec<String> {
+    let Ok(generations) = std::fs::read_dir(state_root.join("upload-staging")) else {
+        return Vec::new();
+    };
+    generations
+        .flat_map(|generation| std::fs::read_dir(generation.unwrap().path()).unwrap())
+        .map(|marker| marker.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// A bridge that starts where an earlier process stopped, in the same state
+/// directory: every marker on disk belongs to a process before it.
+fn restart_cleanup(state_root: &std::path::Path) -> crate::staging_ledger::Cleanup {
+    crate::staging_ledger::clean_generations_before(state_root, "restarted").unwrap()
+}
+
+/// A bridge cannot tell, from a staging file alone, its own crashed upload
+/// from a peer bridge's live upload on a root they share. It removes staging
+/// only by the markers in its own state directory, so staging it has no
+/// marker for survives its start, its service, its idle reaper and its
+/// restart, while the upload it left unsettled itself is removed.
 #[test]
-fn a_started_bridge_leaves_upload_staging_it_did_not_create() {
+fn a_restarted_bridge_removes_its_own_unsettled_upload_and_no_other_staging() {
     use std::time::{Duration, Instant};
     let (_dir, mut app, project_id, repo, plain) = project_files_fixture();
+    let state_root = app.state_root.clone();
     let nested = plain.join("assets");
     std::fs::create_dir(&nested).unwrap();
     let sources = [crate::workspace::WorkspaceSource {
@@ -1466,19 +1485,39 @@ fn a_started_bridge_leaves_upload_staging_it_did_not_create() {
     let handler = AppState::handler(state.clone());
     let sender = SessionSender::detached("uploader");
     let scope = json!({ "project_id": project_id, "source_id": "source-2", "parent": "assets" });
-    let mut begin = scope.clone();
-    begin["name"] = json!("own.bin");
-    begin["size"] = json!(1);
-    let begun = handler.call(sender.clone(), req("fs.uploadBegin", begin));
-    assert_eq!(begun["ok"], true, "{begun}");
-    let id = begun["result"]["upload_id"].as_str().unwrap();
-    let own = nested.join(format!(".build-upload-{id}.part"));
-    assert!(own.exists());
-    let aborted = handler.call(sender, req("fs.uploadAbort", json!({ "upload_id": id })));
+    let begin = |name: &str| {
+        let mut begin = scope.clone();
+        begin["name"] = json!(name);
+        begin["size"] = json!(1);
+        let begun = handler.call(sender.clone(), req("fs.uploadBegin", begin));
+        assert_eq!(begun["ok"], true, "{begun}");
+        begun["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let aborted_id = begin("aborted.bin");
+    let aborted_staging = nested.join(format!(".build-upload-{aborted_id}.part"));
+    assert!(aborted_staging.exists());
+    assert_eq!(upload_markers(&state_root), [aborted_id.clone()]);
+    let aborted = handler.call(
+        sender.clone(),
+        req("fs.uploadAbort", json!({ "upload_id": aborted_id })),
+    );
     assert_eq!(aborted["ok"], true, "{aborted}");
-    assert!(!own.exists(), "the bridge kept its own aborted staging");
+    assert!(
+        !aborted_staging.exists(),
+        "the bridge kept its own aborted staging"
+    );
+    assert!(upload_markers(&state_root).is_empty());
     let late = Instant::now() + Duration::from_secs(601);
     assert_eq!(state.lock().unwrap().reap_idle_uploads_at(late), 0);
+
+    let unsettled_id = begin("unsettled.bin");
+    let unsettled = nested.join(format!(".build-upload-{unsettled_id}.part"));
+    assert!(unsettled.exists());
+    let cleanup = restart_cleanup(&state_root);
+
+    assert_eq!((cleanup.removed, cleanup.left, cleanup.deferred), (1, 0, 0));
+    assert!(!unsettled.exists(), "the restart kept its own dead staging");
+    assert!(upload_markers(&state_root).is_empty());
     for orphan in &orphans {
         assert_eq!(
             std::fs::read(orphan).unwrap(),
@@ -1486,6 +1525,51 @@ fn a_started_bridge_leaves_upload_staging_it_did_not_create() {
             "{orphan:?}"
         );
     }
+}
+
+/// Finishing and idle reaping settle an upload as abort does: no marker
+/// outlives the upload, so a restart finds nothing to remove and the
+/// published file is safe from it.
+#[test]
+fn a_finished_or_reaped_upload_leaves_no_marker_for_a_restart() {
+    use std::time::{Duration, Instant};
+    let (_dir, app, project_id, _repo, plain) = project_files_fixture();
+    let state_root = app.state_root.clone();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let sender = SessionSender::detached("uploader");
+    let begin = |name: &str, size: u64| {
+        let begun = handler.call(
+            sender.clone(),
+            req(
+                "fs.uploadBegin",
+                json!({
+                    "project_id": project_id, "source_id": "source-2",
+                    "parent": "", "name": name, "size": size,
+                }),
+            ),
+        );
+        assert_eq!(begun["ok"], true, "{begun}");
+        begun["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let finished = begin("finished.bin", 0);
+    assert_eq!(upload_markers(&state_root), [finished.clone()]);
+    let done = handler.call(
+        sender.clone(),
+        req("fs.uploadFinish", json!({ "upload_id": finished })),
+    );
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(upload_markers(&state_root).is_empty());
+
+    let idle = begin("idle.bin", 1);
+    assert_eq!(upload_markers(&state_root), [idle.clone()]);
+    let late = Instant::now() + Duration::from_secs(601);
+    assert_eq!(state.lock().unwrap().reap_idle_uploads_at(late), 1);
+    assert!(upload_markers(&state_root).is_empty());
+
+    assert_eq!(restart_cleanup(&state_root), Default::default());
+    assert!(plain.join("finished.bin").is_file());
+    assert!(!plain.join(format!(".build-upload-{idle}.part")).exists());
 }
 
 #[test]

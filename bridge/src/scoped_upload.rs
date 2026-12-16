@@ -1,15 +1,18 @@
 //! New entries published relative to a fenced, no-follow directory descriptor.
 
 use crate::api::ApiError;
+use crate::staging_ledger::{Marker, StagingLedger};
 use std::ffi::{CStr, CString};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) struct Destination {
     directory: File,
+    /// Where `directory` was opened, for the upload's ownership marker.
+    location: PathBuf,
     name: CString,
     path: String,
 }
@@ -30,6 +33,11 @@ impl Destination {
         };
         Ok(Self {
             directory,
+            location: if parent.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(parent)
+            },
             name,
             path,
         })
@@ -96,10 +104,20 @@ impl Destination {
         Ok(())
     }
 
-    pub(crate) fn stage(self, upload_id: &str, replace: bool) -> Result<StagedFile, ApiError> {
+    /// Create the staging file for one upload. Its ownership marker reaches
+    /// the ledger first, so startup cleanup knows every staging file this
+    /// bridge made; without a marker there is no upload.
+    pub(crate) fn stage(
+        self,
+        upload_id: &str,
+        replace: bool,
+        ledger: &StagingLedger,
+    ) -> Result<StagedFile, ApiError> {
         self.check_target(replace)?;
-        let temp_name = CString::new(format!(".build-upload-{upload_id}.part"))
-            .expect("upload UUID has no NUL");
+        let marker = ledger
+            .claim(upload_id, &self.location)
+            .map_err(|error| marker_error(&error))?;
+        let temp_name = staging_name(upload_id);
         // SAFETY: the parent and C string are live, flags create a new file without following symlinks.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let fd = unsafe {
@@ -116,12 +134,19 @@ impl Destination {
         // SAFETY: openat returned a new owned descriptor.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let file = unsafe { File::from_raw_fd(fd) };
-        let staged = StagedFile {
+        let mut staged = StagedFile {
             destination: self,
             temp_name,
             file,
             replace,
+            marker,
         };
+        let created = stat_file(&staged.file)
+            .ok_or_else(|| ApiError::internal("cannot inspect upload file"))?;
+        staged
+            .marker
+            .identify(created.st_ino)
+            .map_err(|error| marker_error(&error))?;
         staged
             .file
             .set_permissions(std::fs::Permissions::from_mode(0o600))
@@ -135,6 +160,8 @@ pub(crate) struct StagedFile {
     temp_name: CString,
     file: File,
     replace: bool,
+    /// Dropped after the staging name is settled, which removes the marker.
+    marker: Marker,
 }
 
 impl StagedFile {
@@ -292,19 +319,24 @@ impl Drop for StagedFile {
         if !entry_matches(&self.destination.directory, &self.temp_name, &self.file) {
             return;
         }
-        // SAFETY: unlinkat only removes our entry in the still-owned directory.
-        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        unsafe {
-            libc::unlinkat(
-                self.destination.directory.as_raw_fd(),
-                self.temp_name.as_ptr(),
-                0,
-            )
-        };
+        let unlinked = unlink_at(&self.destination.directory, &self.temp_name);
+        if unlinked.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
+            // The file is still staged: the next start removes it by its marker.
+            self.marker.keep();
+        }
     }
 }
 
-fn stat_at(directory: &File, name: &CString) -> Result<Option<libc::stat>, ApiError> {
+pub(crate) fn unlink_at(directory: &File, name: &CString) -> std::io::Result<()> {
+    // SAFETY: the directory is owned and the name is a live C string; unlinkat removes that one entry.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { libc::unlinkat(directory.as_raw_fd(), name.as_ptr(), 0) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub(crate) fn stat_at(directory: &File, name: &CString) -> Result<Option<libc::stat>, ApiError> {
     let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstatat initializes metadata on success. The name/descriptor remain live and symlinks are not followed.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -331,21 +363,29 @@ fn stat_at(directory: &File, name: &CString) -> Result<Option<libc::stat>, ApiEr
 }
 
 fn entry_matches(directory: &File, name: &CString, file: &File) -> bool {
-    let Ok(Some(entry)) = stat_at(directory, name) else {
+    let (Ok(Some(entry)), Some(opened)) = (stat_at(directory, name), stat_file(file)) else {
         return false;
     };
+    entry.st_mode & libc::S_IFMT == libc::S_IFREG
+        && entry.st_dev == opened.st_dev
+        && entry.st_ino == opened.st_ino
+}
+
+fn stat_file(file: &File) -> Option<libc::stat> {
     let mut opened = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: the owned fd remains live, and fstat initializes the output on success.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     if unsafe { libc::fstat(file.as_raw_fd(), opened.as_mut_ptr()) } < 0 {
-        return false;
+        return None;
     }
     // SAFETY: fstat succeeded and initialized the value.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let opened = unsafe { opened.assume_init() };
-    entry.st_mode & libc::S_IFMT == libc::S_IFREG
-        && entry.st_dev == opened.st_dev
-        && entry.st_ino == opened.st_ino
+    Some(unsafe { opened.assume_init() })
+}
+
+/// The staging name of one upload, `.build-upload-<upload id>.part`.
+pub(crate) fn staging_name(upload_id: &str) -> CString {
+    CString::new(format!(".build-upload-{upload_id}.part")).expect("upload UUID has no NUL")
 }
 
 /// The upload id of a name in the staging namespace,
@@ -407,6 +447,10 @@ fn open_parent(root: &Path, parent: &str) -> Result<File, ApiError> {
         directory = unsafe { File::from_raw_fd(fd) };
     }
     Ok(directory)
+}
+
+fn marker_error(error: &std::io::Error) -> ApiError {
+    ApiError::internal(format!("cannot record upload staging: {error}"))
 }
 
 fn entry_error(context: &str) -> ApiError {

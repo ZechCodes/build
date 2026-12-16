@@ -605,15 +605,49 @@ bridge's user with mode 0600. Creation refuses that reserved namespace as a
 destination, including case variants, so a published user file is never
 mistaken for staging.
 
-Only the upload that created a staging file removes it. The bridge does not
-clean staging when it starts: it walks no tree and deletes nothing. Two
-bridges can serve one root (prod and dev share their project and workspace
-roots after a migration), and a bridge looking at the tree cannot tell a file
-its own stopped upload left from a peer's live upload, so a staging file left
-by a bridge that stopped mid-upload stays until someone removes it. #42
-restores that cleanup from a record each bridge keeps of its own uploads. The
-boot-time sweep this replaces walked every known root with the app lock held
-and kept client frames waiting 53 s on a large machine (#27).
+A staging file is removed by the upload that created it or, when that upload's
+process died first, by the next start of the same bridge. Before an upload
+creates its staging file the bridge writes a marker named for the upload ID
+into its own state directory, under `upload-staging/<process>/` where
+`<process>` is a random name each process picks (`staging_ledger.rs`). The
+marker records the staging directory and, once the file exists, its inode.
+Both writes are synced before the upload accepts a chunk. An upload whose
+marker cannot be written is refused. The marker is removed when the upload
+settles: finish, abort, failed publication, session end or idle expiry.
+
+At start, the markers filed under earlier processes are the uploads those
+processes left unsettled. That holds for one process per state directory: a
+second process started on a state directory another still serves would take
+that process's live uploads for left ones. For each marker, cleanup opens the
+recorded directory without following a symlink in its last component and
+looks up that upload's staging name. It unlinks the entry only when it is a
+regular file owned by the bridge's user with the recorded inode; when the
+process died before recording an inode, only when the file is empty. Anything
+else at the name is left and its marker retired, as is a marker whose file or
+directory is gone. A directory that cannot be opened keeps its marker for the
+next start. Device numbers are not compared, because they can change across a
+reboot.
+
+This cleanup is handed the state directory and nothing else. It lists no
+directory outside it, costs one lookup per marker (an earlier process leaves
+at most 64) and takes no app lock. It runs off the runtime workers and the
+relay dial does not wait for it, since a recorded directory can sit on a slow
+mount. The boot-time sweep it replaces walked every known root with the app
+lock held and kept client frames waiting 53 s on a large machine (#27).
+
+Two bridges can serve one root (prod and dev share their project and
+workspace roots after a migration). A peer writes its markers into its own
+state directory, and `buildctl migrate` copies a fixed list of state entries
+that does not include `upload-staging`, so this cleanup removes no peer's
+upload staging on any root, mount or alias. Upload staging with no marker is
+never removed automatically. That covers a peer's, and staging left by a
+bridge older than #42 that stopped mid-upload: such a file stays beside its
+destination until someone removes it by hand. An owner removes its idle
+staging after ten minutes, so a `.build-upload-*.part` file not modified for
+an hour belongs to no running upload. A bridge older than #27 still runs the
+old sweep when it starts and can remove a newer bridge's live staging on a
+shared root. A newer bridge cannot prevent that; it ends when no such bridge
+is running.
 
 File writes, creation, host `fs.mkdir`, and upload operations use the deferred
 drain in `app/fs/deferred.rs`. They capture source identities under the app

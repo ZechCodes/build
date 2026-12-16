@@ -264,8 +264,13 @@ describe("a message from the conversation host", () => {
   it("decides when the message is sent, not when it was typed", async () => {
     await mountProjectRail();
     panel().querySelector("#railinput").value = "typed on the project's page";
+    expect(tray().querySelector('[data-context-gate="open"]')?.textContent.trim()).toBe("Context");
     await pageMovesTo(OTHER_PROJECT);
 
+    expect(tray().hidden).toBe(false);
+    expect(tray().querySelector('[data-context-gate="closed"]')?.textContent.trim())
+      .toBe("No context shared · Different project");
+    expect(trayChips()).toEqual([]);
     panel().querySelector("#railsend").click();
     await flush();
 

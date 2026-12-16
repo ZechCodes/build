@@ -6,7 +6,7 @@ use super::super::project_coordinator::refused_with;
 use super::*;
 use crate::app::tests::workflow::lifecycle_offlock::frame_on_a_thread;
 use crate::source_sync::SyncLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A project over two git sources, `code` (its home) and `docs`, with its
 /// owner and one worker.
@@ -562,14 +562,26 @@ fn a_worker_held_source_syncs_without_releasing_its_location_hold() {
     assert_eq!(asked["ok"], true, "{asked}");
     let shared = f.state.shared();
     let (held, _) = SyncLock::acquire(&docs, Duration::ZERO).unwrap();
+    assert!(!shared.lock().unwrap().path_filesystem_busy(&docs));
     let syncing = Arc::clone(&shared);
     let (answered, answers) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let sync = std::thread::spawn(move || {
         AppState::sync_sources(&syncing, crate::app::SyncPass::Requested, 1_000);
         let _ = answered.send(());
     });
-    assert!(answers.recv_timeout(Duration::from_millis(400)).is_err());
-    assert!(shared.try_lock().is_ok());
+    // The service installs this checkout claim after accepting the request
+    // and before waiting for Git. Seeing it also proves AppState is available.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !shared
+        .try_lock()
+        .is_ok_and(|app| app.path_filesystem_busy(&docs))
+    {
+        assert!(
+            Instant::now() < deadline && !sync.is_finished(),
+            "source sync never claimed the checkout"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let refused = frame_on_a_thread(&shared, "move", "project.update_source", move_params)
         .recv_timeout(Duration::from_secs(30))
         .unwrap();
@@ -581,6 +593,7 @@ fn a_worker_held_source_syncs_without_releasing_its_location_hold() {
     assert!(!docs.join("news.txt").exists());
     drop(held);
     answers.recv_timeout(Duration::from_secs(30)).unwrap();
+    sync.join().unwrap();
 
     assert_eq!(
         git2::Repository::open(&docs)
@@ -595,6 +608,7 @@ fn a_worker_held_source_syncs_without_releasing_its_location_hold() {
         "incoming\n"
     );
     let mut app = shared.lock().unwrap();
+    assert!(!app.path_filesystem_busy(&docs));
     let removed = app.handle(req(
         "project.remove_source",
         json!({"project_id": f.project_id, "source_id": "source-2"}),

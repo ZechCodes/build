@@ -143,3 +143,60 @@ impl TestLockClock {
         self.elapsed_ms.fetch_add(elapsed_ms, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measure_hold(work: impl FnOnce()) -> (f64, f64) {
+        let state = ScopedMutex::new(());
+        let line = std::cell::OnceCell::new();
+        let guard = LoggedAppLock::with_sink(&state, "probe", |message| {
+            assert!(state.try_lock().is_ok());
+            line.set(message.to_owned()).unwrap();
+        });
+        work();
+        drop(guard);
+        let line = line.get().expect("a long hold logs once");
+        let (wall, cpu) = line
+            .strip_prefix("app_lock_hold=probe/")
+            .unwrap()
+            .split_once(" cpu_ms=")
+            .expect("thread CPU accompanies wall time");
+        (wall.parse().unwrap(), cpu.parse().unwrap())
+    }
+
+    #[test]
+    fn app_lock_sleep_counts_wall_but_little_thread_cpu() {
+        let (wall, cpu) = measure_hold(|| std::thread::sleep(Duration::from_millis(120)));
+        assert!(wall >= 110. && cpu < wall / 4., "{wall} wall, {cpu} CPU");
+    }
+
+    #[test]
+    fn app_lock_spin_counts_running_time_even_under_contention() {
+        // Scheduling gaps on a loaded host can inflate wall time. Compare with
+        // the CPU budget we actually spent spinning, independent of those gaps.
+        let cpu_now = || {
+            let mut ts = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            // SAFETY: ts is a valid, writable timespec.
+            assert_eq!(
+                unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) },
+                0
+            );
+            Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+        };
+        let (wall, cpu) = measure_hold(|| {
+            let start = cpu_now();
+            while cpu_now() - start < Duration::from_millis(120) {
+                std::hint::spin_loop();
+            }
+        });
+        assert!(
+            (119.0..130.0).contains(&cpu) && cpu <= wall + 1.,
+            "{wall} wall, {cpu} CPU"
+        );
+    }
+}

@@ -1332,10 +1332,9 @@ mod tests {
         time.advance_ms(125);
         assert!(lines.lock().unwrap().is_empty());
         drop(guard);
-        assert_eq!(
-            *lines.lock().unwrap(),
-            ["app_lock_hold=agent.deliver/125.0"]
-        );
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 cpu_ms="));
     }
 
     #[test]
@@ -1356,10 +1355,9 @@ mod tests {
         let guard = LoggedAppLock::with_sink(&state, "snapshot.maintenance.capture", sink);
         time.advance_ms(151);
         drop(guard);
-        assert_eq!(
-            *lines.borrow(),
-            ["app_lock_hold=snapshot.maintenance.capture/151.0"]
-        );
+        let lines = lines.borrow();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("app_lock_hold=snapshot.maintenance.capture/151.0 cpu_ms="));
     }
 
     #[test]
@@ -1565,6 +1563,7 @@ mod tests {
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 released_at="));
+        assert!(lines[0].contains(" cpu_ms="));
     }
 
     #[test]

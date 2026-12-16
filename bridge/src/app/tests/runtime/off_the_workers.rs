@@ -443,10 +443,8 @@ fn off_lock_apply_logs_the_jobs_fixed_label() {
             crate::app::board::cache::DiffRefreshJob::APPLY_LABEL,
         );
     });
-    assert_eq!(
-        lines,
-        ["app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0"]
-    );
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 cpu_ms="));
 }
 
 /// A job whose decide phase is immediate, so its apply phase falls due inside

@@ -452,7 +452,8 @@ fn waiting_on_reconciliation_logs_its_store_hold() {
     let lines = crate::timing::capture_raw_holds_for_test(|| {
         AppState::pump_waiting_on_changes_for_test(&state).unwrap();
     });
-    assert_eq!(lines, ["app_lock_hold=tasks.waiting_on.reconcile/125.0"]);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("app_lock_hold=tasks.waiting_on.reconcile/125.0 cpu_ms="));
 }
 
 #[test]

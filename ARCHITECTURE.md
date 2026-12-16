@@ -657,12 +657,14 @@ processes left unsettled. That holds for one process per state directory: a
 second process started on a state directory another still serves would take
 that process's live uploads for left ones. Before it acts on any marker,
 cleanup opens `upload-staging` under the same privacy check, and then every
-entry in it that is named as a process names itself (a version 4 UUID),
-other than the running process's own. Each of those must be a private
-directory by that check. If one is not (a link, a file, another user's
-directory, or one open to group or others), cleanup reports itself
-unavailable and removes nothing. An entry of `upload-staging` with any other
-name is not the bridge's: it is not opened, listed or removed.
+entry in it that is named as a process names itself (a version 4 UUID of
+the RFC 4122 variant, in the lowercase hyphenated spelling), other than the
+running process's own. Each of those must be a private directory by that
+check. If one is not (a link, a file, another user's directory, or one open
+to group or others), cleanup reports itself unavailable and removes nothing.
+An entry of `upload-staging` with any other name, a UUID of another version
+or variant included, is not the bridge's: it is not opened, listed or
+removed.
 
 A marker is read only when it is a regular file owned by the bridge's user
 with no access for group or others, opened without following a link and

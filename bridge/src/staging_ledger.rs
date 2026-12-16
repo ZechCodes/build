@@ -665,11 +665,13 @@ fn is_recordable(directory: &Path) -> bool {
         && respelled.as_os_str().as_bytes() == bytes
 }
 
-/// A version 4 UUID spelled as the bridge writes one: an upload's ID, or the
-/// name a process files its markers under.
+/// A UUID the bridge could have generated, spelled as it writes one: version
+/// 4, in the RFC 4122 variant. An upload's ID, or the name a process files
+/// its markers under.
 fn canonical_uuid(id: &str) -> Option<String> {
     let uuid = uuid::Uuid::parse_str(id).ok()?;
-    (uuid.get_version_num() == 4 && uuid.to_string() == id).then(|| id.to_string())
+    let generated = uuid.get_version_num() == 4 && uuid.get_variant() == uuid::Variant::RFC4122;
+    (generated && uuid.to_string() == id).then(|| id.to_string())
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -866,6 +868,16 @@ mod tests {
         uuid::Uuid::new_v4().to_string()
     }
 
+    /// UUIDs the bridge never generates: one of version 7, then one of each
+    /// variant but RFC 4122, which the first digit of the fourth group gives
+    /// (8, 9, a or b in a generated one).
+    fn ungenerated_ids() -> [String; 4] {
+        [(14, '7'), (19, '0'), (19, 'c'), (19, 'e')].map(|(at, digit)| {
+            let id = upload_id();
+            format!("{}{digit}{}", &id[..at], &id[at + 1..])
+        })
+    }
+
     fn removed(count: usize) -> Cleanup {
         Cleanup {
             removed: count,
@@ -1014,7 +1026,10 @@ mod tests {
     fn an_upload_id_that_is_not_a_uuid_is_never_a_marker_name() {
         let fixture = Fixture::new();
         let (ledger, directory) = (fixture.ledger(), File::open(&fixture.source).unwrap());
-        for id in ["../escape", "binding-upload", &upload_id().to_uppercase()] {
+        let mut refused = vec!["../escape".to_string(), "binding-upload".to_string()];
+        refused.push(upload_id().to_uppercase());
+        refused.extend(ungenerated_ids());
+        for id in &refused {
             let claimed = ledger.claim(id, &fixture.source, &directory);
             assert!(claimed.is_err(), "{id}");
         }
@@ -1413,8 +1428,9 @@ mod tests {
         }
     }
 
-    /// Only a name a process could have picked is a process directory. Any
-    /// other entry is not opened, listed or removed, whatever it is.
+    /// Only a name a process could have picked is a process directory: a
+    /// UUID of the version and variant the bridge generates. Any other entry
+    /// is not opened, listed or removed, whatever it is.
     #[test]
     fn a_ledger_entry_no_process_names_itself_is_ignored() {
         let fixture = Fixture::new();
@@ -1429,19 +1445,28 @@ mod tests {
         ]
         .concat();
         let ledger = fixture.ledger_directory();
-        let (stray, folder, link) = (ledger.join("stray"), ledger.join("notes"), ledger.join("l"));
+        let (stray, link) = (ledger.join("stray"), ledger.join("l"));
         plant(&stray, b"");
-        std::fs::create_dir(&folder).unwrap();
-        mode(&folder, 0o700);
-        plant(&folder.join(&other), &claim);
-        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        let mut folders = vec![ledger.join("notes")];
+        folders.extend(ungenerated_ids().map(|name| ledger.join(name)));
+        for folder in &folders {
+            std::fs::create_dir(folder).unwrap();
+            mode(folder, 0o700);
+            plant(&folder.join(&other), &claim);
+        }
+        let empty = ledger.join(&ungenerated_ids()[1]);
+        std::fs::create_dir(&empty).unwrap();
+        mode(&empty, 0o700);
+        std::os::unix::fs::symlink(&folders[0], &link).unwrap();
 
         assert_eq!(fixture.restart(), removed(1));
 
         assert!(!fixture.staging(&id).exists());
         assert!(bystander.exists());
-        assert!(stray.exists() && link.is_symlink());
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        assert!(stray.exists() && link.is_symlink() && empty.is_dir());
+        for folder in &folders {
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "{folder:?}");
+        }
     }
 
     /// Retiring a marker is one unlink of one name. It removes no directory,

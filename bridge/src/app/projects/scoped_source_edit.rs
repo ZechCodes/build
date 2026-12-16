@@ -83,6 +83,16 @@ fn project_scope(projects: &[String]) -> ScopeSet {
         .build()
 }
 
+fn source_admission_error(message: String) -> String {
+    let classified = ApiError::classify(message.clone());
+    let original = classified.code();
+    let refined = crate::api::v1::board::refine(classified);
+    if refined.code() == original {
+        return message;
+    }
+    super::archive_error_string(refined)
+}
+
 struct DeferredSourceEdit {
     operation: SourceEditOperation,
     params: Value,
@@ -144,7 +154,10 @@ impl DeferredSourceEdit {
                 .map_err(super::archive_error_string)?;
             self.projects = self.operation.project_ids(&app, &self.params);
             app.device_lifecycle_holds += 1;
-            let result = self.operation.apply(&mut app, &self.params);
+            let result = self
+                .operation
+                .apply(&mut app, &self.params)
+                .map_err(source_admission_error);
             let next = app.take_deferred();
             app.device_lifecycle_holds -= 1;
             app.settle_device_lifecycle();

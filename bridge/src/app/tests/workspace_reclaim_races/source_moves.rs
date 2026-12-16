@@ -1,5 +1,13 @@
-use super::super::{project_agent, workspace_reclaim_branches};
+use super::super::workflow::lifecycle_offlock::frame_on_a_thread;
+use super::super::workspace_reclaim_branches;
 use super::*;
+use std::time::Duration;
+
+fn routed_call(state: &Arc<AppMutex>, method: &'static str, params: Value) -> Value {
+    frame_on_a_thread(state, "source-reclaim-race", method, params)
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap()
+}
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -13,7 +21,16 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let (temp, state, project, task) = workspace_reclaim_branches::two_source_project();
-        let workspace = project_agent::workspace(&mut state.lock().unwrap(), &project, "pair");
+        let created = routed_call(
+            &state,
+            "workspace.create",
+            json!({ "project_id": project, "name": "pair", "isolation": "worktree" }),
+        );
+        assert_eq!(created["ok"], true, "{created:?}");
+        let workspace = created["result"]["workspace_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let linked = link_task(
             &mut state.lock().unwrap(),
             json!({ "task_id": task, "workspace_id": workspace }),
@@ -44,7 +61,7 @@ impl Fixture {
     }
 
     fn update_source(&self) -> Value {
-        call(&self.state, "project.update_source", self.edit.clone())
+        routed_call(&self.state, "project.update_source", self.edit.clone())
     }
 
     fn reclaim_params(&self) -> Value {

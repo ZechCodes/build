@@ -1,8 +1,10 @@
-//! A large call that finds its turn taken waits for it, in arrival order and
-//! for a bounded time, holding no buffer bytes meanwhile.
+//! A large call that finds its turn taken waits for it in the bridge's one
+//! line, for a bounded time, holding no turn and no buffer bytes meanwhile.
 use std::future::{pending, ready, Future};
 use std::pin::Pin;
+use std::task::{Context, Wake, Waker};
 
+use futures_util::future::{join, join3};
 use futures_util::FutureExt;
 
 use super::*;
@@ -90,19 +92,26 @@ async fn a_large_call_waits_for_room_another_opening_holds() {
     nothing_is_held(&budget, &[one, other]);
 }
 
+/// Whether its own opening's call or the bulk pool is in its way, a waiting
+/// call holds its place in the line and nothing else.
 #[tokio::test(start_paused = true)]
 async fn a_waiting_call_holds_no_buffer_bytes() {
     let budget = BufferBudget::default();
-    let [opening] = openings();
-    let _first = admit(&budget, ATTACH, &opening).await.unwrap();
+    let [busy, idle] = openings();
+    let _running = admit(&budget, ATTACH, &busy).await.unwrap();
     let held = ATTACH.0 + ATTACH.1;
-    let mut second = admit(&budget, ATTACH, &opening);
-    assert!(waits(&mut second));
+    let mut waiting = [&busy, &idle].map(|opening| admit(&budget, ATTACH, opening));
+    assert!(waiting.iter_mut().all(waits));
+    assert_eq!(budget.large_calls_waiting(), 2);
     assert_eq!(budget.available(), TOTAL_BUFFER_BYTES - held);
     assert_eq!(
-        opening.bytes.available_permits(),
-        OPENING_BUFFER_BYTES - held
+        budget.bulk_bytes.available_permits(),
+        BULK_BUFFER_BYTES - held
     );
+    assert_eq!(budget.large_calls.available_permits(), 1);
+    assert_eq!(busy.bytes.available_permits(), OPENING_BUFFER_BYTES - held);
+    assert_eq!(idle.bytes.available_permits(), OPENING_BUFFER_BYTES);
+    assert_eq!(idle.large_calls.available_permits(), 1);
     assert_eq!(budget.family_rpc_bytes.lock().unwrap()["family"], held);
 }
 
@@ -118,6 +127,145 @@ async fn turns_come_in_arrival_order() {
         running = admitted_now(&mut waiting[next]);
         assert!(waiting[next + 1..].iter_mut().all(waits));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn calls_on_one_opening_take_turns_in_arrival_order() {
+    let budget = BufferBudget::default();
+    let [opening] = openings();
+    let running = admit(&budget, ATTACH, &opening).await.unwrap();
+    let mut older = admit(&budget, ATTACH, &opening);
+    let mut newer = admit(&budget, ATTACH, &opening);
+    assert!(waits(&mut older) && waits(&mut newer));
+    drop(running);
+    assert!(waits(&mut newer), "passed the call ahead of it");
+    drop(admitted_now(&mut older));
+    drop(admitted_now(&mut newer));
+}
+
+/// The older call waits on its own opening, the newer one for bulk room. When
+/// the running call ends both could go, and the older one does.
+#[tokio::test(start_paused = true)]
+async fn a_call_held_by_its_own_opening_keeps_its_place_ahead_of_newer_calls() {
+    let budget = BufferBudget::default();
+    let [a, b] = openings();
+    let running = admit(&budget, ATTACH, &a).await.unwrap();
+    let mut older = admit(&budget, ATTACH, &a);
+    assert!(waits(&mut older));
+    let mut newer = admit(&budget, ATTACH, &b);
+    assert!(waits(&mut newer));
+    drop(running);
+    assert!(waits(&mut newer), "newer opening jumped the line");
+    drop(admitted_now(&mut older));
+    drop(admitted_now(&mut newer));
+}
+
+/// A call its own opening holds back could not take a turn, so it keeps none
+/// from another opening.
+#[tokio::test(start_paused = true)]
+async fn a_call_held_by_its_own_opening_is_not_in_another_openings_way() {
+    let budget = BufferBudget::default();
+    let [busy, other] = openings();
+    let _running = admit(&budget, WRITE, &busy).await.unwrap();
+    let mut held_back = admit(&budget, WRITE, &busy);
+    assert!(waits(&mut held_back));
+    drop(admitted_now(&mut admit(&budget, WRITE, &other)));
+}
+
+/// A call that may not wait is behind every call that does.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_cannot_wait_does_not_pass_the_line() {
+    let budget = BufferBudget::default();
+    let [one, two, three] = openings();
+    let _running = admit(&budget, WRITE, &one).await.unwrap();
+    let mut waiting = admit(&budget, ATTACH, &two);
+    assert!(waits(&mut waiting));
+    let passing = budget.reserve(WRITE.0, WRITE.1, &three);
+    assert_eq!(passing.err(), Some(Limit::BridgeLargeCalls));
+}
+
+/// Nothing polls a joined call again but its own waker: the ended turn has to
+/// wake the call waiting for it, before its wait runs out.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ends_wakes_the_call_waiting_for_it() {
+    let budget = BufferBudget::default();
+    let [opening] = openings();
+    let first = admit(&budget, ATTACH, &opening).await.unwrap();
+    let asked = Instant::now();
+    let second = admit(&budget, ATTACH, &opening);
+    let (second, ()) = join(second, async { drop(first) }).await;
+    drop(second.expect("woken for its turn"));
+    assert_eq!(asked.elapsed(), Duration::ZERO);
+}
+
+/// Two writes fit together. The newer one is polled first, every time, and
+/// finds the older one ahead. The older one taking its turn has to wake it.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_takes_its_turn_wakes_the_one_behind_it() {
+    let budget = BufferBudget::default();
+    let [one, two, three] = openings();
+    let running = admit(&budget, ATTACH, &one).await.unwrap();
+    let mut older = admit(&budget, WRITE, &two);
+    let mut newer = admit(&budget, WRITE, &three);
+    assert!(waits(&mut older) && waits(&mut newer));
+    let asked = Instant::now();
+    let (newer, older, ()) = join3(newer, older, async { drop(running) }).await;
+    drop((newer.expect("woken"), older.expect("its turn came")));
+    assert_eq!(asked.elapsed(), Duration::ZERO);
+    nothing_is_held(&budget, &[one, two, three]);
+}
+
+/// What the bridge still holds for its calls at the moment a waiting call
+/// is woken: total bytes, bulk bytes, and turns out of the bridge's two.
+struct HeldAtWake {
+    budget: Arc<BufferBudget>,
+    held: Mutex<Vec<[usize; 3]>>,
+}
+
+impl Wake for HeldAtWake {
+    fn wake(self: Arc<Self>) {
+        let budget = &self.budget;
+        self.held.lock().unwrap().push([
+            TOTAL_BUFFER_BYTES - budget.available(),
+            BULK_BUFFER_BYTES - budget.bulk_bytes.available_permits(),
+            2 - budget.large_calls.available_permits(),
+        ]);
+    }
+}
+
+/// A woken call can look at once, on another thread. A turn that told the
+/// line before giving everything back would be found still taken, and the
+/// call would wait on with nothing left to wake it.
+#[tokio::test(start_paused = true)]
+async fn a_turn_wakes_the_line_once_all_it_held_is_back() {
+    let budget = Arc::new(BufferBudget::default());
+    let [one, other] = openings();
+    let running = admit(&budget, ATTACH, &one).await.unwrap();
+    let mut waiting = admit(&budget, ATTACH, &other);
+    let at_wake = Arc::new(HeldAtWake {
+        budget: budget.clone(),
+        held: Mutex::default(),
+    });
+    let waker = Waker::from(at_wake.clone());
+    let polled = waiting.as_mut().poll(&mut Context::from_waker(&waker));
+    assert!(polled.is_pending());
+    drop(running);
+    assert_eq!(*at_wake.held.lock().unwrap(), [[0, 0, 0]]);
+}
+
+/// The turn frees after the wait has run out, before the timer's wake is
+/// acted on: the call is refused all the same.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_frees_after_the_wait_ran_out_is_not_taken() {
+    let budget = BufferBudget::default();
+    let [opening] = openings();
+    let running = admit(&budget, ATTACH, &opening).await.unwrap();
+    let mut waiting = admit(&budget, ATTACH, &opening);
+    assert!(waits(&mut waiting));
+    tokio::time::advance(LARGE_CALL_WAIT + Duration::from_secs(1)).await;
+    drop(running);
+    assert_eq!(refusal(waiting.await).limit, Limit::OpeningLargeCall);
+    nothing_is_held(&budget, &[opening]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -210,8 +358,8 @@ async fn only_so_many_large_calls_wait_on_the_bridge() {
     );
 }
 
-/// The call that stops waiting holds its opening's turn and one of the
-/// bridge's two while it waits for bulk room. Both go to the call behind it.
+/// The call that stops waiting is ahead of the one behind it, which would
+/// fit beside the running call. Its place gone, the one behind takes a turn.
 #[tokio::test(start_paused = true)]
 async fn a_call_that_stops_waiting_gives_up_its_place() {
     let budget = BufferBudget::default();

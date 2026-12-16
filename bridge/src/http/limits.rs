@@ -5,15 +5,18 @@
 //!
 //! A large call is one whose body may pass `DEFAULT_BODY_BYTES`. One runs per
 //! opening, two per bridge, and together they stay inside `BULK_BUFFER_BYTES`.
-//! A large call that finds those taken waits its turn, in arrival order, for
-//! at most `LARGE_CALL_WAIT`. It waits before its handler reads the body, so
-//! it holds a socket and no bytes of any pool. The total, family and opening
-//! byte pools never wait: they refuse at once.
+//! A call's turn is all three at once: its opening's one, one of the bridge's
+//! two, and its bytes of the bulk pool. A large call that finds its turn
+//! taken waits for it, for at most `LARGE_CALL_WAIT`, in one line for the
+//! whole bridge. It waits before its handler reads the body, and holds a
+//! socket and its place in the line: no part of a turn, and no bytes of any
+//! pool. The total, family and opening byte pools never wait: they refuse at
+//! once.
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 // Full pre-execution reservations trade a higher worst-case wire allowance
@@ -170,6 +173,7 @@ pub struct BufferBudget {
     large_calls: Arc<Semaphore>,
     large_call_waiters: Arc<Semaphore>,
     large_call_wait: Duration,
+    line: Arc<Line>,
 }
 
 pub struct OpeningBudget {
@@ -183,8 +187,100 @@ pub struct OpeningBudget {
 pub struct BufferReservation {
     // Fields drop in order: the family count is released before the pool
     // permit, on purpose, so a returned permit never meets a stale count.
+    // The turn ends last, so the call it wakes finds the bytes returned.
     _family: Option<FamilyReservation>,
     _permits: Vec<OwnedSemaphorePermit>,
+    _turn: Option<Turn>,
+}
+
+/// A large call's turn: its opening's one, one of the bridge's two, and its
+/// bytes of the bulk pool. No call waits on these semaphores. `take_turn`
+/// takes all three under the line's lock, or none.
+struct Turn {
+    // Fields drop in order: the permits are back before the line is told.
+    _held: [OwnedSemaphorePermit; 3],
+    _ended: TurnEnded,
+}
+
+struct TurnEnded(Arc<Line>);
+
+impl Drop for TurnEnded {
+    fn drop(&mut self) {
+        self.0.changed.notify_waiters();
+    }
+}
+
+/// The large calls waiting for a turn, from every opening, oldest first.
+#[derive(Default)]
+struct Line {
+    waiting: Mutex<Waiting>,
+    /// Told when a turn ends and when a call leaves the line.
+    changed: Notify,
+}
+
+#[derive(Default)]
+struct Waiting {
+    arrivals: u64,
+    calls: Vec<Place>,
+}
+
+struct Place {
+    arrival: u64,
+    /// The one large call at a time of the waiting call's opening.
+    opening: Arc<Semaphore>,
+}
+
+/// A waiting call's place in the line, given up when this drops.
+struct InLine {
+    line: Arc<Line>,
+    arrival: u64,
+}
+
+impl Line {
+    fn join(self: &Arc<Self>, opening: &OpeningBudget) -> InLine {
+        let mut waiting = self.waiting.lock().unwrap();
+        waiting.arrivals += 1;
+        let arrival = waiting.arrivals;
+        waiting.calls.push(Place {
+            arrival,
+            opening: opening.large_calls.clone(),
+        });
+        InLine {
+            line: self.clone(),
+            arrival,
+        }
+    }
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        let mut waiting = self.line.waiting.lock().unwrap();
+        waiting.calls.retain(|place| place.arrival != self.arrival);
+        drop(waiting);
+        // A call behind this one may be next now.
+        self.line.changed.notify_waiters();
+    }
+}
+
+impl Waiting {
+    /// Names what a call ahead puts in the way of a call on `opening`.
+    /// `arrival` is that call's own place; a call with none is behind the
+    /// whole line. A call ahead on the same opening is in the way. So is one
+    /// on another opening that has no large call running, because the next
+    /// turn is its own. One held back by its own opening's running call
+    /// could not take a turn, and keeps none from the calls behind it.
+    fn ahead_of(&self, arrival: Option<u64>, opening: &OpeningBudget) -> Result<(), Limit> {
+        let is_ahead = |place: &&Place| arrival.is_none_or(|own| place.arrival < own);
+        for place in self.calls.iter().take_while(is_ahead) {
+            if Arc::ptr_eq(&place.opening, &opening.large_calls) {
+                return Err(Limit::OpeningLargeCall);
+            }
+            if place.opening.available_permits() > 0 {
+                return Err(Limit::BridgeLargeCalls);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A family's live stream count or RPC bytes, held until the reservation drops.
@@ -223,6 +319,7 @@ impl Default for BufferBudget {
             large_calls: Arc::new(Semaphore::new(2)),
             large_call_waiters: Arc::new(Semaphore::new(MAX_LARGE_CALL_WAITERS)),
             large_call_wait: LARGE_CALL_WAIT,
+            line: Arc::default(),
         }
     }
 }
@@ -281,9 +378,11 @@ impl BufferBudget {
         let total = wire_allowance(input, output).map_err(refused)?;
         let turn = match self.turn_now(input, total, opening) {
             // A call the bulk pool could never hold would only be in the way.
-            Err(_) if total <= BULK_BUFFER_BYTES => {
-                let in_line = self.turn_in_line(asked + self.large_call_wait, total, opening);
-                unless(gone, in_line).await.ok_or(NotAdmitted::CallerGone)?
+            Err(in_the_way) if total <= BULK_BUFFER_BYTES => {
+                let deadline = asked + self.large_call_wait;
+                let in_line = self.turn_in_line(deadline, in_the_way, total, opening);
+                let turn = unless(gone, in_line).await;
+                turn.ok_or(NotAdmitted::CallerGone)?.map(Some)
             }
             now => now,
         };
@@ -297,38 +396,62 @@ impl BufferBudget {
         input: usize,
         total: usize,
         opening: &OpeningBudget,
-    ) -> Result<Vec<OwnedSemaphorePermit>, Limit> {
+    ) -> Result<Option<Turn>, Limit> {
         if input <= DEFAULT_BODY_BYTES {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        Ok(vec![
-            acquire(&opening.large_calls, 1).map_err(|_| Limit::OpeningLargeCall)?,
-            acquire(&self.large_calls, 1).map_err(|_| Limit::BridgeLargeCalls)?,
-            acquire(&self.bulk_bytes, total).map_err(|_| Limit::BulkBytes)?,
-        ])
+        self.take_turn(None, total, opening).map(Some)
     }
 
-    /// The same turn, waited for until `deadline`. Each semaphore hands out
-    /// its permits in the order they were asked for, and never to a newcomer
-    /// while a call waits, so turns come in arrival order. Dropping this
-    /// future gives back its place and whatever part of the turn it had.
+    /// A whole turn, or the limit in the way and nothing held. `arrival` is
+    /// the call's place in the line; a call with none is behind the whole
+    /// line. Turns are taken only here, under the line's lock, so no call
+    /// sees the part of a turn that another one tried and gave back.
+    fn take_turn(
+        &self,
+        arrival: Option<u64>,
+        total: usize,
+        opening: &OpeningBudget,
+    ) -> Result<Turn, Limit> {
+        let waiting = self.line.waiting.lock().unwrap();
+        let on_opening = acquire(&opening.large_calls, 1).map_err(|_| Limit::OpeningLargeCall)?;
+        waiting.ahead_of(arrival, opening)?;
+        let on_bridge = acquire(&self.large_calls, 1).map_err(|_| Limit::BridgeLargeCalls)?;
+        let bulk = acquire(&self.bulk_bytes, total).map_err(|_| Limit::BulkBytes)?;
+        Ok(Turn {
+            _held: [on_opening, on_bridge, bulk],
+            _ended: TurnEnded(self.line.clone()),
+        })
+    }
+
+    /// The same turn, waited for in the line. `in_the_way` is the limit the
+    /// call met when it arrived. No turn is taken once `deadline` has come,
+    /// even one that frees before the timer's wake is acted on. Dropping
+    /// this future gives up the call's place, which is all it holds.
     async fn turn_in_line(
         &self,
         deadline: Instant,
+        mut in_the_way: Limit,
         total: usize,
         opening: &OpeningBudget,
-    ) -> Result<Vec<OwnedSemaphorePermit>, Limit> {
-        let _place = self.place_in_line(opening)?;
-        let on_opening = queue_by(deadline, &opening.large_calls, 1).await;
-        let on_opening = on_opening.ok_or(Limit::OpeningLargeCall)?;
-        let on_bridge = queue_by(deadline, &self.large_calls, 1).await;
-        let on_bridge = on_bridge.ok_or(Limit::BridgeLargeCalls)?;
-        let bulk = queue_by(deadline, &self.bulk_bytes, total).await;
-        Ok(vec![on_opening, on_bridge, bulk.ok_or(Limit::BulkBytes)?])
+    ) -> Result<Turn, Limit> {
+        let _room = self.room_to_wait(opening)?;
+        let place = self.line.join(opening);
+        while Instant::now() < deadline {
+            // Created before the look, so a change between the look and the
+            // wait is not missed.
+            let changed = self.line.changed.notified();
+            match self.take_turn(Some(place.arrival), total, opening) {
+                Ok(turn) => return Ok(turn),
+                Err(limit) => in_the_way = limit,
+            }
+            let _ = tokio::time::timeout_at(deadline, changed).await;
+        }
+        Err(in_the_way)
     }
 
     /// Refuses the call that would make too many wait.
-    fn place_in_line(&self, opening: &OpeningBudget) -> Result<[OwnedSemaphorePermit; 2], Limit> {
+    fn room_to_wait(&self, opening: &OpeningBudget) -> Result<[OwnedSemaphorePermit; 2], Limit> {
         Ok([
             acquire(&opening.large_call_waiters, 1).map_err(|_| Limit::OpeningWaiters)?,
             acquire(&self.large_call_waiters, 1).map_err(|_| Limit::BridgeWaiters)?,
@@ -343,18 +466,21 @@ impl BufferBudget {
         total: usize,
         opening: &OpeningBudget,
         family: &str,
-        mut permits: Vec<OwnedSemaphorePermit>,
+        turn: Option<Turn>,
     ) -> Result<BufferReservation, Limit> {
         let mut families = self.family_rpc_bytes.lock().unwrap();
         let used = families.get(family).copied().unwrap_or(0);
         if total > FAMILY_BUFFER_BYTES.saturating_sub(used) {
             return Err(Limit::FamilyBytes);
         }
-        permits.push(acquire(&opening.bytes, total).map_err(|_| Limit::OpeningBytes)?);
-        permits.push(acquire(&self.bytes, total).map_err(|_| Limit::TotalBytes)?);
+        let permits = vec![
+            acquire(&opening.bytes, total).map_err(|_| Limit::OpeningBytes)?,
+            acquire(&self.bytes, total).map_err(|_| Limit::TotalBytes)?,
+        ];
         families.insert(family.to_owned(), used + total);
         Ok(BufferReservation {
             _permits: permits,
+            _turn: turn,
             _family: Some(FamilyReservation {
                 families: self.family_rpc_bytes.clone(),
                 family: family.to_owned(),
@@ -377,6 +503,7 @@ impl BufferBudget {
         families.insert(family.to_owned(), count + 1);
         Ok(BufferReservation {
             _permits: vec![permit],
+            _turn: None,
             _family: Some(FamilyReservation {
                 families: self.family_streams.clone(),
                 family: family.to_owned(),
@@ -423,17 +550,6 @@ async fn unless<T>(gone: impl Future<Output = ()>, waiting: impl Future<Output =
         () = gone => None,
         output = waiting => Some(output),
     }
-}
-
-/// Waits in the semaphore's own line until `deadline`.
-async fn queue_by(
-    deadline: Instant,
-    semaphore: &Arc<Semaphore>,
-    count: usize,
-) -> Option<OwnedSemaphorePermit> {
-    let count = u32::try_from(count).ok()?;
-    let queued = semaphore.clone().acquire_many_owned(count);
-    tokio::time::timeout_at(deadline, queued).await.ok()?.ok()
 }
 
 fn acquire(

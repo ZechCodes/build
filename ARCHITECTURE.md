@@ -459,9 +459,10 @@ ending turn gives its opening back first, so the call waiting behind it is
 next before the rest of the turn is free. A call waits at most five seconds
 (`LARGE_CALL_WAIT`). The clock is read with the turn in hand too, and a turn
 held only after the five seconds is given back: one that frees as the wait
-runs out, or that a late look finds, goes to the next call. At most four calls
-wait on one opening and sixteen on the bridge, and a call past either cap is
-refused at once.
+runs out, or that a late look finds, goes to the next call. Once the five
+seconds are up a call is refused without another look, however often the line
+changes after that. At most four calls wait on one opening and sixteen on the
+bridge, and a call past either cap is refused at once.
 
 A call that is waiting when its client is seen to disconnect leaves the line
 without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)

@@ -4,10 +4,13 @@ mod notice;
 mod policy;
 
 use super::StoredAnswer;
+use crate::app::scopes::{ActiveReservation, Reservation};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
-use crate::store::task_custody::{CustodyDelivery, CustodyFacts, CustodyPass, PAGE};
+use crate::store::task_custody::{
+    CustodyDelivery, CustodyFacts, CustodyPass, CustodyReceipt, PAGE,
+};
 use crate::store::Store;
-use crate::timing::LoggedAppLock;
+use crate::timing::FrameTimer;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -55,32 +58,96 @@ impl AppState {
         Some(TaskCustodyService(task, stopped))
     }
 
-    fn settle_custody(&mut self, facts: &CustodyFacts, now: i64) -> Result<bool, String> {
+    fn prepare_custody<'a>(
+        &self,
+        facts: &'a CustodyFacts,
+        now: i64,
+    ) -> Result<Option<PreparedNotice<'a>>, String> {
         let Some(project) = self
             .project_by_key(&facts.project)
             .filter(|project| project.archived_at.is_none())
             .map(|project| project.id.clone())
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(watch) = self.custody_watch(&project, facts, now) else {
-            return Ok(false);
+            return Ok(None);
         };
         let recipient = self.custody_recipient(&project, watch.work, watch.merge)?;
         let Some((owner, agent)) = recipient else {
-            return Ok(false);
+            return Ok(None);
         };
         // A routing change takes effect immediately on observation, without
         // inheriting the retired recipient's backoff.
         let watch = watch.addressed_to(&agent);
         let Some(receipt) = watch.next_receipt(facts.receipt.as_ref(), now) else {
-            return Ok(false);
+            return Ok(None);
         };
-        let watch = watch.quote_holder(self)?;
-        let body = notice::body(facts, &watch, now);
-        self.deliver_custody(&owner, &agent, body, &CustodyDelivery { facts, receipt })?;
+        Ok(Some(PreparedNotice {
+            project,
+            owner,
+            agent,
+            watch,
+            receipt,
+        }))
+    }
+}
+
+struct PreparedNotice<'a> {
+    project: String,
+    owner: String,
+    agent: String,
+    watch: policy::Watch<'a>,
+    receipt: CustodyReceipt,
+}
+
+impl PreparedNotice<'_> {
+    fn quote(mut self, store: &Store) -> Result<Self, String> {
+        self.watch = self.watch.quote_holder(store)?;
+        Ok(self)
+    }
+
+    fn deliver(self, app: &mut AppState, facts: &CustodyFacts, now: i64) -> Result<bool, String> {
+        let recipient = app.custody_recipient(&self.project, self.watch.work, self.watch.merge)?;
+        if recipient
+            .as_ref()
+            .is_none_or(|(owner, agent)| owner != &self.owner || agent != &self.agent)
+        {
+            return Ok(false);
+        }
+        let body = notice::body(facts, &self.watch, now);
+        app.deliver_custody(
+            &self.owner,
+            &self.agent,
+            body,
+            &CustodyDelivery {
+                facts,
+                receipt: self.receipt,
+            },
+        )?;
         Ok(true)
     }
+}
+
+fn settle_candidate(
+    state: &AppMutex,
+    store: &Store,
+    timer: &FrameTimer,
+    facts: &CustodyFacts,
+    stop: &AtomicBool,
+    now: i64,
+) -> Result<bool, String> {
+    let app = timer.lock(state);
+    let Some(notice) = app.prepare_custody(facts, now)? else {
+        return Ok(false);
+    };
+    let active = ActiveReservation::enter(Reservation::from(app));
+    let notice = notice.quote(store)?;
+    let mut app = timer.lock_reserved(state, active.leave());
+    if stop.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    notice.deliver(&mut app, facts, now)
 }
 
 fn sweep(state: &Arc<AppMutex>, store: &Store, now: i64, stop: &AtomicBool) {
@@ -100,12 +167,12 @@ fn sweep(state: &Arc<AppMutex>, store: &Store, now: i64, stop: &AtomicBool) {
             return;
         }
         if let Err(error) = sweep_project(store, &project, |facts| {
-            let mut app = LoggedAppLock::lock(state, "tasks.custody.settle");
             if stop.load(Ordering::Acquire) {
                 return Ok(false);
             }
-            sent |= app.settle_custody(facts, now)?;
-            Ok(true)
+            let timer = clock.frame("tasks.custody.settle");
+            sent |= settle_candidate(state, store, &timer, facts, stop, now)?;
+            Ok(!stop.load(Ordering::Acquire))
         }) {
             eprintln!("task custody: {error}");
         }
@@ -165,7 +232,12 @@ impl AppState {
         facts: &CustodyFacts,
         now: i64,
     ) -> Result<bool, String> {
-        self.settle_custody(facts, now)
+        let Some(notice) = self.prepare_custody(facts, now)? else {
+            return Ok(false);
+        };
+        notice
+            .quote(self.tracker_store()?)?
+            .deliver(self, facts, now)
     }
 
     pub(in crate::app) fn scan_task_custody_at(&mut self, now: i64) {
@@ -177,7 +249,7 @@ impl AppState {
             .collect::<Vec<_>>();
         for key in keys {
             sweep_project(&store, &key, |facts| {
-                self.settle_custody(facts, now).map(|_| true)
+                self.settle_custody_for_test(facts, now).map(|_| true)
             })
             .unwrap();
         }

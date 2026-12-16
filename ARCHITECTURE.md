@@ -2314,8 +2314,10 @@ A committed task publication wakes the service. A periodic pass also observes ag
 lifecycle changes and retries after a restart. The service reads indexed
 pages of active task facts, plus parked prerequisites, on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
-that saves each conversation notice and its private receipt. The receipt
-check reads the maintained required-child counts and seeks eligible linked
+that saves each conversation notice and its private receipt. The holder's
+quoted comment is read with the app mutex released. The service rechecks the
+addressed recipient when it reacquires the mutex. The receipt check reads
+the maintained required-child counts and seeks eligible linked
 reviews through a partial index on task summaries.
 
 Unassigned or unavailable work can notify a project agent immediately,
@@ -4094,8 +4096,10 @@ transaction without rewriting the task row.
 The common tracker writer journals status, state and title changes, so ordinary
 updates, review lifecycle writes and workspace finish all reach the same
 reconciliation rule. `app/tracker/waiting_on.rs` drains bounded pages at startup
-and after committed writes, off tokio workers, and invalidates affected task
-summaries through the existing change bus. Readiness events preserve Done/close
+and after committed writes, off tokio workers. It releases the app mutex for
+the reconciliation and invalidation batches and publishes their affected task
+summaries through the existing change bus. An intervening edge edit records
+its own invalidation in SQLite. Readiness events preserve Done/close
 provenance and have durable outbox receipts. This storage slice grants no
 assignment delivery authority; durable assignments are the following #561
 slice. #562 verifies the graph, dispatch and read contract and announces
@@ -4443,7 +4447,9 @@ receiver is initialized in a separate staging directory and published only
 after its files are durable. Interrupted staging is retained without blocking
 retry. The caller holds the workspace mutation lease and supplies hooks for
 live reclaim/placement
-checks, manifest installation and idempotent reviewer dispatch. Reviewer
+checks, manifest installation and idempotent reviewer dispatch. Workspace
+checks run before each source-lock acquisition. Each resumed Git stage
+validates the recorded placement after acquiring the source lock. Reviewer
 delivery runs after publication, with a durable status and explicit retry.
 
 New receivers share immutable source object files through hardlinks when the
@@ -5561,8 +5567,11 @@ waiting-on edges, and `list_task_dependents` pages same-project reverse digests
 with an opaque scoped cursor and a maximum of 100 rows. Every endpoint is
 validated before a write lands. `assign_task` accepts `retry_deferred_id` alone
 to retry the exact current failed intent, retaining its target, note and receipt
-identity. Assignment while blocked saves authority without enrolling or
-waking its holder. Comments still arrive; Complete reminders and automatic
+identity. The failure writer checks the current generation, readiness and
+any committed receipt in the transaction that records the failure. Complete
+rechecks the consumed delivery generation, review record and dependencies
+in the transaction that moves the task. Assignment while blocked saves
+authority without enrolling or waking its holder. Comments still arrive; Complete reminders and automatic
 moves exclude blocked or undelivered assignments. A blocked user assignment
 is not an assignment-only ask; explicit questions and existing watch/read/
 dismissal marks remain effective, and unblock makes the assignment actionable.

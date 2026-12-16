@@ -66,12 +66,9 @@ impl Watch<'_> {
     }
 
     /// Quotes the holder's latest comment, read once the notice is due.
-    pub(super) fn quote_holder(mut self, app: &AppState) -> Result<Self, String> {
+    pub(super) fn quote_holder(mut self, store: &crate::store::Store) -> Result<Self, String> {
         if let Some(agent) = self.holder.as_deref() {
-            self.note = app
-                .tracker_store()?
-                .custody_holder_note(&self.work.id, agent)
-                .stored()?;
+            self.note = store.custody_holder_note(&self.work.id, agent).stored()?;
         }
         Ok(self)
     }

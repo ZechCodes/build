@@ -445,15 +445,16 @@ fn waiting_reads_bound_reverse_preview_and_share_summaries() {
 }
 
 #[test]
-fn waiting_on_reconciliation_logs_its_store_hold() {
+fn waiting_on_reconciliation_keeps_both_sql_batches_outside_the_app_hold() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, app, _) = tracked(root.path());
     let state = app.shared();
-    let lines = crate::timing::capture_raw_holds_for_test(|| {
-        AppState::pump_waiting_on_changes_for_test(&state).unwrap();
-    });
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("app_lock_hold=tasks.waiting_on.reconcile/125.0 cpu_ms="));
+    let samples = state.lock().unwrap().frame_clock.capture_phases();
+    AppState::pump_waiting_on_changes_for_test(&state).unwrap();
+    let snapshot = samples.snapshot();
+    let reconciliation = &snapshot["tasks.waiting_on.reconcile"];
+    assert_eq!(reconciliation["entered.lock"]["count"], 1);
+    assert!(reconciliation.get("entered.sql.write").is_none());
 }
 
 #[test]

@@ -2,15 +2,17 @@
 mod physical;
 #[cfg(test)]
 mod tests;
+mod warmup;
 
-use super::super::board::cache::DiffCacheRefresh;
+use super::super::board::cache::{DiffCacheEntry, DiffCacheRefresh};
 use super::super::{BoardWarmupTimings, CacheEffect};
 use super::workspace_reviews::{RenderedWorkspaceReviewRefresh, WorkspaceReviewRefresh};
 use super::*;
 pub(super) use physical::PhysicalVersions;
 use physical::{PhysicalInputs, PhysicalObservations};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use warmup::{run_group, MAX_STARTUP_WARMUP_WORKERS};
 
 pub(in crate::app) struct SnapshotObservationRefresh {
     physical: PhysicalInputs,
@@ -49,24 +51,65 @@ impl AppState {
         let _warm_phase = work::phase(Phase::Construction);
         let capture_started = startup.then(Instant::now);
         let jobs = self.capture_snapshot_board_warmup();
-        let mut timings = capture_started.map(|started| BoardWarmupTimings {
-            capture: started.elapsed(),
-            ..Default::default()
-        });
+        let capture = capture_started.map(|started| started.elapsed());
 
         #[cfg(test)]
         let _pass = work::phase(Phase::ComputeStore);
-        let mut board_changed = false;
+        if let Some(capture) = capture {
+            return Some(self.warm_startup_board(&jobs, capture));
+        }
         for job in jobs {
             #[cfg(test)]
             work::job();
-            if let Some(timings) = timings.as_mut() {
-                board_changed |= self.install_measured_board_warmup_job(job, timings);
-            } else if let Some(entry) = job.compute(None) {
+            if let Some(entry) = job.compute(None) {
                 self.store_diff_entry(entry);
             }
         }
-        if let Some(timings) = timings.as_mut().filter(|_| board_changed) {
+        None
+    }
+
+    fn warm_startup_board(
+        &mut self,
+        jobs: &[DiffCacheRefresh],
+        capture: Duration,
+    ) -> BoardWarmupTimings {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(MAX_STARTUP_WARMUP_WORKERS);
+        let mut timings = BoardWarmupTimings {
+            capture,
+            ..Default::default()
+        };
+        let mut board_changed = false;
+
+        // Capture orders run stats, external scans, then workspace summaries.
+        // Finish each group before the next: external scans can update base refs.
+        for group in jobs
+            .chunk_by(|left, right| std::mem::discriminant(left) == std::mem::discriminant(right))
+        {
+            let (sample, workers) = match &group[0] {
+                DiffCacheRefresh::RunStat { .. } => (&mut timings.run_stat, workers),
+                DiffCacheRefresh::ExternalScan { .. } => (&mut timings.external_scan, 1),
+                DiffCacheRefresh::WorkspaceSummary { .. } => {
+                    (&mut timings.workspace_summary, workers)
+                }
+            };
+            *sample = run_group(
+                group,
+                workers,
+                |job| job.compute(None),
+                |entry| {
+                    #[cfg(test)]
+                    crate::workspace::warm_work_counts::job();
+                    if let Some(entry) = entry {
+                        let started = Instant::now();
+                        board_changed |= self.install_startup_board_entry(entry);
+                        timings.install += started.elapsed();
+                    }
+                },
+            );
+        }
+        if board_changed {
             // One notice sees every entry in this pass. Clients and watcher
             // reconciliation start after shared() publishes the first board.
             let started = Instant::now();
@@ -127,23 +170,7 @@ impl AppState {
         jobs
     }
 
-    fn install_measured_board_warmup_job(
-        &mut self,
-        job: DiffCacheRefresh,
-        timings: &mut BoardWarmupTimings,
-    ) -> bool {
-        let sample = match &job {
-            DiffCacheRefresh::RunStat { .. } => &mut timings.run_stat,
-            DiffCacheRefresh::ExternalScan { .. } => &mut timings.external_scan,
-            DiffCacheRefresh::WorkspaceSummary { .. } => &mut timings.workspace_summary,
-        };
-        let started = Instant::now();
-        let entry = job.compute(None);
-        sample.compute += started.elapsed();
-        sample.jobs += 1;
-        let Some(entry) = entry else { return false };
-
-        let started = Instant::now();
+    fn install_startup_board_entry(&mut self, entry: DiffCacheEntry) -> bool {
         let mut board_changed = false;
         for effect in self.install_diff_entry(entry) {
             match effect {
@@ -154,9 +181,9 @@ impl AppState {
                 }
             }
         }
-        timings.install += started.elapsed();
         board_changed
     }
+
     /// Startup owns the state exclusively. Keep the initial physical warmup
     /// separate from loading review SQL, as in the periodic producer.
     pub(in crate::app) fn refresh_snapshot_observations(&mut self) -> WorkspaceReviewRefresh {

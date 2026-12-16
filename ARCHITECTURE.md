@@ -851,8 +851,11 @@ thread's voluntary and involuntary context switches (`nvcsw`, `nivcsw`) and
 minor and major page faults (`minflt`, `majflt`) as deltas from
 `getrusage(RUSAGE_THREAD)`. These counts cannot identify the wait site or
 its duration. All four fields read `unavailable` on other platforms, on
-a failed sample or if a counter decreases. A condition-variable wait ends
-one interval and the next acquisition starts another. Deferred jobs retain the
+a failed sample or if a counter decreases. Each acquisition keeps its baseline
+under its own mutex, so overlapping holds on distinct mutexes stay independent.
+A condition-variable wait buffers the two endpoints of the old hold and the
+next acquisition starts fresh. Counter subtraction runs after unlock when
+the line is formatted. Deferred jobs retain the
 `app.off_lock_job.apply.<family>` label and append a fixed `job_kind` and
 `settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
 `run_stat`, `workspace_summary` and `external_scan` by kind. This covers named

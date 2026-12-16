@@ -607,8 +607,8 @@ impl FrameTimer {
             self.record_scope_wait(waited);
         }
         let asked_at = app_lock_now();
-        let guard = state.lock_reserved(grant).unwrap();
-        let acquired_at = Hold::begin();
+        let mut guard = state.lock_reserved(grant).unwrap();
+        let acquired_at = guard.begin_hold();
         let waited = acquired_at.wall.duration_since(asked_at);
         self.lock_wait_micros
             .fetch_add(micros(waited), Ordering::Relaxed);
@@ -746,7 +746,7 @@ impl<'a, T> LockedFor<'a, T> {
         self.timer.clock.hold_ended();
         // The predicate remains protected until the condvar handoff. Close
         // and timestamp this hold before starting the separate spawn wait.
-        let (held, ()) = Hold::finish(self.acquired_at, || ());
+        let (held, guard) = guard.finish_hold(self.acquired_at, std::convert::identity);
         if held.elapsed.wall > LONG_APP_HOLD {
             log.record(stamp_release(), held);
         }
@@ -769,8 +769,8 @@ impl<'a, T> LockedFor<'a, T> {
         let mut grant = self.state.scopes().legacy(self.timer.family());
         self.timer
             .record_scope_wait(grant.take_frame_wait().expect("fresh wake admission"));
-        let guard = self.state.lock_reserved(grant).unwrap();
-        self.acquired_at = Hold::begin();
+        let mut guard = self.state.lock_reserved(grant).unwrap();
+        self.acquired_at = guard.begin_hold();
         self.timer
             .clock
             .hold_began(&self.timer.method, self.acquired_at.wall);
@@ -810,7 +810,7 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take()?;
         self.timer.clock.hold_ended();
-        let (held, result) = Hold::finish(self.acquired_at, || unlock(guard));
+        let (held, result) = guard.finish_hold(self.acquired_at, unlock);
         #[cfg(test)]
         self.timer.mark_request("app_hold_end");
         self.record_hold(held.elapsed.wall);

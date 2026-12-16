@@ -57,11 +57,15 @@ impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
         Self::acquired(guard, callsite, sink)
     }
 
-    pub(super) fn acquired(guard: ReservedGuard<'a, T>, callsite: &'static str, sink: S) -> Self {
+    pub(super) fn acquired(
+        mut guard: ReservedGuard<'a, T>,
+        callsite: &'static str,
+        sink: S,
+    ) -> Self {
         Self {
+            acquired_at: guard.begin_hold(),
             guard: Some(guard),
             callsite,
-            acquired_at: Hold::begin(),
             sink,
         }
     }
@@ -88,8 +92,8 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
     }
 
     fn unlock(&mut self) -> Elapsed {
-        let guard = self.guard.take();
-        let (held, ()) = Hold::finish(self.acquired_at, || drop(guard));
+        let guard = self.guard.take().expect("held until unlock");
+        let (held, ()) = guard.finish_hold(self.acquired_at, drop);
         report_app_lock_hold(self.callsite, held, None, &self.sink);
         held.elapsed
     }

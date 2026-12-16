@@ -1,57 +1,59 @@
 //! Per-acquisition resource counts. Plain phase clocks never touch the baseline.
 use super::{ClockSample, Elapsed};
+#[cfg(test)]
 use std::cell::Cell;
-use std::time::Instant;
 
 // In log order: voluntary and involuntary switches, minor and major faults.
 type Counters = [u64; 4];
 
-thread_local! {
-    // Reservations prohibit nested app holds and the guard is thread-bound.
-    // Keep the baseline here so ordinary guards and poison errors stay small.
-    static BASELINE: Cell<Option<(Instant, Counters)>> = const { Cell::new(None) };
+#[derive(Default)]
+pub(super) struct Baseline(Option<Counters>);
+
+impl Baseline {
+    pub(super) fn begin(&mut self) -> ClockSample {
+        let start = ClockSample::now();
+        self.0 = sample();
+        start
+    }
+
+    // Both usage reads fall inside the timed hold. A condvar wait releases
+    // implicitly, so keep both endpoints until the post-unlock log flush.
+    pub(super) fn finish<R>(self, start: ClockSample, release: impl FnOnce() -> R) -> (Hold, R) {
+        let after = sample();
+        let end = ClockSample::at_release();
+        let result = release();
+        let held = Hold {
+            elapsed: end.since(start),
+            before: self.0,
+            after,
+        };
+        (held, result)
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Hold {
     pub(super) elapsed: Elapsed,
-    counters: Option<Counters>,
+    before: Option<Counters>,
+    after: Option<Counters>,
 }
 
 impl Hold {
-    pub(super) fn begin() -> ClockSample {
-        let start = ClockSample::now();
-        BASELINE.set(sample().map(|counts| (start.wall, counts)));
-        start
+    fn deltas(&self) -> Option<Counters> {
+        let (before, after) = self.before.zip(self.after)?;
+        #[cfg(test)]
+        SUBTRACTIONS.set(SUBTRACTIONS.get() + 1);
+        Some([
+            after[0].checked_sub(before[0])?,
+            after[1].checked_sub(before[1])?,
+            after[2].checked_sub(before[2])?,
+            after[3].checked_sub(before[3])?,
+        ])
     }
 
-    // Keep both usage reads within the timed hold. The condvar path records
-    // the sample before its implicit release and buffers it until after wake.
-    pub(super) fn finish<R>(start: ClockSample, release: impl FnOnce() -> R) -> (Self, R) {
-        let baseline = BASELINE.take();
-        let current = sample();
-        let end = ClockSample::at_release();
-        let result = release();
-        let elapsed = end.since(start);
-        let counters = baseline
-            .filter(|(wall, _)| *wall == start.wall)
-            .zip(current)
-            .and_then(|((_, before), after)| {
-                #[cfg(test)]
-                SUBTRACTIONS.set(SUBTRACTIONS.get() + 1);
-                Some([
-                    after[0].checked_sub(before[0])?,
-                    after[1].checked_sub(before[1])?,
-                    after[2].checked_sub(before[2])?,
-                    after[3].checked_sub(before[3])?,
-                ])
-            });
-        (Self { elapsed, counters }, result)
-    }
-
-    pub(super) fn append_usage(self, line: &mut String) {
+    pub(super) fn append_usage(&self, line: &mut String) {
         use std::fmt::Write;
-        match self.counters {
+        match self.deltas() {
             Some([nvcsw, nivcsw, minflt, majflt]) => {
                 write!(
                     line,

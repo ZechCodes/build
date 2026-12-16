@@ -8,7 +8,7 @@ use source_publication::publish_source_observation;
 mod repository_refresh;
 use super::read_view::{ReadView, SnapshotDelta};
 use super::workspaces::ProjectionOwnership;
-use super::{AppState, ProjectListRow};
+use super::{AppState, ProjectListRow, StartupTimings};
 pub(in crate::app) use repository_refresh::affected_repository_roots;
 pub(in crate::app) use repository_refresh::RepositoryRefresh;
 use serde_json::{json, Value};
@@ -125,16 +125,24 @@ impl AppState {
         if self.snapshot_observations.ready {
             return;
         }
-        if let Err(error) = self.initialize_device_lifecycle() {
+        let mut startup = StartupTimings::new();
+        let lifecycle = self.initialize_device_lifecycle();
+        startup.phase("snapshot.device_lifecycle");
+        if let Err(error) = lifecycle {
             eprintln!("device sync startup: {error}");
             return;
         }
         self.cli_readings.warm();
+        startup.phase("snapshot.cli_readings");
         self.revive_parked_projects();
         self.warm_environment_snapshot_observations();
+        startup.phase("snapshot.project_and_environment_warmup");
         self.warm_snapshot_board_observations();
+        startup.phase("snapshot.board_warmup_before_workspace_refresh");
         self.refresh_workspace_snapshot_observations();
+        startup.phase("snapshot.workspace_observations");
         self.warm_snapshot_board_observations();
+        startup.phase("snapshot.board_warmup_after_workspace_refresh");
         self.board_list();
         let rows = self.capture_project_snapshot_observations();
         let observed = rows
@@ -142,18 +150,24 @@ impl AppState {
             .map(|row| (row.project_id.clone(), row.render()))
             .collect();
         self.install_project_snapshot_observations(observed);
+        startup.phase("snapshot.board_and_project_observations");
         let reviews = self.refresh_snapshot_observations().load();
         self.install_workspace_review_refresh(reviews);
+        startup.phase("snapshot.review_observations");
         self.refresh_snapshot_task_observations().expect(
             "initial watched-task observations must be authoritative before snapshot admission",
         );
+        startup.phase("snapshot.task_observations");
         self.initialize_native_snapshots();
         self.initialize_stream_snapshots();
+        startup.phase("snapshot.native_and_stream_snapshots");
         let histories = self
             .prepare_snapshot_histories(SnapshotDelta::new(self.read_view.next_version()), None);
         self.read_view.publish_delta(histories);
+        startup.phase("snapshot.histories");
         self.snapshot_observations.ready = true;
         self.publish_all_snapshot_projection();
+        startup.phase("snapshot.publish");
     }
 
     fn snapshot_owner_ids(&self) -> Vec<String> {

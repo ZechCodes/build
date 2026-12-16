@@ -217,8 +217,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
-#[cfg(test)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use portable_pty::PtySize;
@@ -701,6 +700,37 @@ pub struct AppState {
     _test_state_dir: Option<tempfile::TempDir>,
 }
 
+struct StartupTimings {
+    started: Instant,
+    phase_started: Instant,
+}
+
+impl StartupTimings {
+    fn new() -> Self {
+        let started = Instant::now();
+        Self {
+            started,
+            phase_started: started,
+        }
+    }
+
+    fn phase(&mut self, name: &str) {
+        Self::log(name, self.phase_started.elapsed());
+        self.phase_started = Instant::now();
+    }
+
+    fn finish(self, name: &str) {
+        Self::log(name, self.started.elapsed());
+    }
+
+    fn log(name: &str, elapsed: Duration) {
+        crate::logline::say(format_args!(
+            "app.shared.startup phase={name} elapsed_ms={:.3}",
+            elapsed.as_secs_f64() * 1000.0,
+        ));
+    }
+}
+
 impl AppState {
     pub fn new(
         repo_path: impl Into<std::path::PathBuf>,
@@ -1093,10 +1123,13 @@ impl AppState {
     /// drive the same tasks. Stashes a weak self-handle so `&mut self` hooks
     /// can spawn pump tasks (see the `self_handle` field).
     pub fn shared(mut self) -> Arc<AppMutex> {
+        let mut startup = StartupTimings::new();
         if let Err(error) = self.migrate_task_read_fields() {
             eprintln!("task read metadata migration: {error}; retaining derived read fields");
         }
+        startup.phase("task_read_migration");
         self.initialize_snapshot_projection();
+        startup.phase("snapshot_projection");
         let state = Arc::new(AppMutex::new(self));
         let (changes, watchers, push_runtime) = {
             let mut app = state.lock().unwrap();
@@ -1114,6 +1147,7 @@ impl AppState {
                 app.push_runtime.clone(),
             )
         };
+        startup.phase("shared_state");
         Self::attach_secret_publication_source(&state);
         Self::spawn_snapshot_maintenance(&state);
         if let Some(updates) = state.lock().unwrap().update_service() {
@@ -1163,6 +1197,8 @@ impl AppState {
         Self::spawn_restored_recovery_service(&state);
         Self::spawn_waiting_on_service(&state);
         Self::spawn_task_delivery_service(&state);
+        startup.phase("services");
+        startup.finish("total");
         state
     }
 
@@ -1186,6 +1222,74 @@ impl AppState {
         self.changes = facts::bus_with_sources(window, &self.watchers, &self.facts_handle);
         self
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_logs_startup_phase_durations() {
+    const CHILD_ENV: &str = "BUILD_TEST_SHARED_STARTUP_LOG_CHILD";
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let root = tempfile::tempdir().unwrap();
+        let socket = root.path().join("mcp.sock");
+        let state = AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            socket.to_str().unwrap(),
+        )
+        .shared();
+        assert!(state.lock().unwrap().snapshot_projection_initialized());
+        return;
+    }
+
+    let output = crate::core_dump::command(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "app::shared_logs_startup_phase_durations",
+            "--nocapture",
+        ])
+        .env(CHILD_ENV, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let phases: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.split_once(" app.shared.startup phase="))
+        .map(|(stamp, timing)| {
+            use time::format_description::well_known::Rfc3339;
+
+            assert!(stamp.ends_with('Z'));
+            time::OffsetDateTime::parse(stamp, &Rfc3339).unwrap();
+            let (phase, elapsed) = timing.split_once(" elapsed_ms=").unwrap();
+            let elapsed = elapsed.parse::<f64>().unwrap();
+            assert!(elapsed.is_finite() && elapsed >= 0.0);
+            phase
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "task_read_migration",
+            "snapshot.device_lifecycle",
+            "snapshot.cli_readings",
+            "snapshot.project_and_environment_warmup",
+            "snapshot.board_warmup_before_workspace_refresh",
+            "snapshot.workspace_observations",
+            "snapshot.board_warmup_after_workspace_refresh",
+            "snapshot.board_and_project_observations",
+            "snapshot.review_observations",
+            "snapshot.task_observations",
+            "snapshot.native_and_stream_snapshots",
+            "snapshot.histories",
+            "snapshot.publish",
+            "snapshot_projection",
+            "shared_state",
+            "services",
+            "total",
+        ],
+        "{stderr}"
+    );
 }
 
 #[cfg(test)]

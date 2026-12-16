@@ -1128,7 +1128,8 @@ impl AppState {
             eprintln!("task read metadata migration: {error}; retaining derived read fields");
         }
         startup.phase("task_read_migration");
-        self.initialize_snapshot_projection();
+        let mut projection = StartupTimings::new();
+        self.initialize_snapshot_projection_with_phases(|name| projection.phase(name));
         startup.phase("snapshot_projection");
         let state = Arc::new(AppMutex::new(self));
         let (changes, watchers, push_runtime) = {
@@ -1228,31 +1229,50 @@ impl AppState {
 #[test]
 fn shared_logs_startup_phase_durations() {
     const CHILD_ENV: &str = "BUILD_TEST_SHARED_STARTUP_LOG_CHILD";
-    if std::env::var_os(CHILD_ENV).is_some() {
+    if let Ok(entrypoint) = std::env::var(CHILD_ENV) {
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("mcp.sock");
-        let state = AppState::new_unrooted(
+        let app = AppState::new_unrooted(
             root.path().join("worktrees"),
             "main",
             true,
             socket.to_str().unwrap(),
-        )
-        .shared();
+        );
+        let state = match entrypoint.as_str() {
+            "shared" => app.shared(),
+            "handler" => {
+                assert!(!app.snapshot_projection_initialized());
+                let state = Arc::new(AppMutex::new(app));
+                let _handler = AppState::handler(Arc::clone(&state));
+                state
+            }
+            _ => panic!("unknown startup log test entry point {entrypoint}"),
+        };
         assert!(state.lock().unwrap().snapshot_projection_initialized());
         return;
     }
 
-    let output = crate::core_dump::command(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "app::shared_logs_startup_phase_durations",
-            "--nocapture",
-        ])
-        .env(CHILD_ENV, "1")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
+    let capture = |entrypoint: &str| {
+        let output = crate::core_dump::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::shared_logs_startup_phase_durations",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, entrypoint)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        stderr.into_owned()
+    };
+    let handler_stderr = capture("handler");
+    assert!(
+        !handler_stderr.contains(" app.shared.startup phase="),
+        "{handler_stderr}"
+    );
+
+    let stderr = capture("shared");
     let phases: Vec<_> = stderr
         .lines()
         .filter_map(|line| line.split_once(" app.shared.startup phase="))

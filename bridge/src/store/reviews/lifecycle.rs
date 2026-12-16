@@ -102,6 +102,34 @@ impl Store {
         .map(TaskSecretMutation::into_ordinary)
     }
 
+    /// A Complete spends authority for one delivery generation. Recheck the
+    /// exact delivery and the current dependency and review facts with the move.
+    pub(crate) fn save_assigned_task_completion(
+        &self,
+        task: &Task,
+        events: &[TaskEvent],
+        actor: &Actor,
+        now: &str,
+        intent_id: &str,
+        generation: u64,
+    ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            crate::store::delivery_intents::check_completion_authority(
+                tx, &task.id, intent_id, generation,
+            )?;
+            if load_header(tx, &task.id)?.is_some()
+                || crate::store::subtask_events::has_unfinished_required_subtasks(tx, &task.id)?
+            {
+                return Err(StoreError::TaskEditRejected(
+                    "conflict: a review or required subtask now controls completion".into(),
+                ));
+            }
+            let (saved, additional) = save_activity_in_tx(tx, task, &[], events, actor, None, now)?;
+            let observation = ReadTransaction::new(tx).tracker_task_publication(saved, &[])?;
+            Ok((observation, additional))
+        })
+    }
+
     /// Body and review preconditions belong in prepare, after receipt lookup.
     pub(crate) fn save_review_task_activity_with_receipt<'a>(
         &self,

@@ -96,14 +96,7 @@ impl super::Store {
         &self,
         parent_id: &str,
     ) -> Result<bool, StoreError> {
-        Ok(self
-            .connection()
-            .prepare_cached(
-                "SELECT COALESCE(json_extract(record,'$.subtasks.required') >
-                    json_extract(record,'$.subtasks.required_done'),0)
-                 FROM tracker_task_summaries WHERE task_id=?1",
-            )?
-            .query_row([parent_id], |row| row.get(0))?)
+        has_unfinished_required_subtasks(&self.connection(), parent_id)
     }
 
     pub fn parent_with_all_required_done(
@@ -116,4 +109,17 @@ impl super::Store {
             .query_row([child_id], |row| row.get(0))
             .optional()?)
     }
+}
+
+pub(super) fn has_unfinished_required_subtasks(
+    conn: &rusqlite::Connection,
+    parent_id: &str,
+) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT COALESCE(json_extract(record,'$.subtasks.required') >
+                json_extract(record,'$.subtasks.required_done'),0)
+             FROM tracker_task_summaries WHERE task_id=?1",
+        )?
+        .query_row([parent_id], |row| row.get(0))?)
 }

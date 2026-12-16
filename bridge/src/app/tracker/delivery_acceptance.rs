@@ -191,7 +191,7 @@ impl AppState {
                 return Err(error);
             }
         };
-        self.task_delivery_in_flight.insert(claimed.id.clone());
+        self.mark_task_delivery_in_flight(&claimed);
         if let Some(git) = git {
             let pending = json!({"task_id":claimed.task_id,"workspace_id":claimed.reservation["workspace"]["id"],"pending":true});
             self.deferred_work = Some(crate::app::DeferredWork::Git(Box::new(DeferredGit {

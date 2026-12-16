@@ -159,11 +159,27 @@ impl Store {
         id: &str,
         generation: u64,
         error: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            let mut intent = require(tx, id, generation)?;
-            if matches!(intent.state.as_str(), "failed" | "delivered") {
-                return Ok(());
+            let Some(mut intent) = load(tx, id)? else {
+                return Ok(false);
+            };
+            if intent.generation != generation
+                || matches!(intent.state.as_str(), "failed" | "delivered")
+                || !authority(tx, &intent)?
+            {
+                return Ok(false);
+            }
+            let ready = matches!(intent.state.as_str(), "queued" | "provisioning")
+                && is_ready(tx, &intent)?;
+            // A committed receipt can still be recovered after the task
+            // reblocks. An unadmitted worker must leave a fresh wait intact.
+            if !ready
+                && crate::store::ReadTransaction::new(tx)
+                    .operation(&intent.operation_id)?
+                    .is_none()
+            {
+                return Ok(false);
             }
             intent.state = "failed".into();
             intent.error = Some(error.into());
@@ -177,7 +193,7 @@ impl Store {
             );
             tracker::append_activity(tx, &[], std::slice::from_ref(&event))?;
             notices::enqueue(tx, &intent.project_path, &event)?;
-            Ok(())
+            Ok(true)
         })
     }
 

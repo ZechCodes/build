@@ -92,7 +92,7 @@ impl AppState {
             return Ok(None);
         };
         if self.operation_receipt(&intent.operation_id)?.is_some() {
-            self.task_delivery_in_flight.insert(intent.id.clone());
+            self.mark_task_delivery_in_flight(&intent);
             return Ok(Some(TaskDeliveryWork { intent, git: None }));
         }
         match self.prepare_delivery_resource(&mut intent) {
@@ -103,7 +103,7 @@ impl AppState {
                 if git.as_ref().is_some_and(|git| git.registry_change) {
                     self.active_device_registry_jobs += 1;
                 }
-                self.task_delivery_in_flight.insert(intent.id.clone());
+                self.mark_task_delivery_in_flight(&intent);
                 Ok(Some(TaskDeliveryWork { intent, git }))
             }
             Err(error) => {
@@ -201,15 +201,20 @@ impl AppState {
         finished
     }
 
+    pub(super) fn mark_task_delivery_in_flight(&mut self, intent: &DeliveryIntent) {
+        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
+        self.task_delivery_in_flight.insert(intent.id.clone());
+    }
+
     pub(super) fn finish_task_delivery(
         &mut self,
         mut intent: DeliveryIntent,
         git: Option<&DeferredGit>,
         result: Option<Result<Value, String>>,
     ) -> Result<(), String> {
-        let id = intent.id.clone();
         let finished = self.finish_delivery_steps(&mut intent, git, result);
-        self.task_delivery_in_flight.remove(&id);
+        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
+        self.task_delivery_in_flight.remove(&intent.id);
         if let Err(error) = finished {
             self.fail_task_delivery(&intent, &error)?;
         }
@@ -575,22 +580,14 @@ impl AppState {
         if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
             return Ok(());
         }
-        let store = self.tracker_store()?;
-        let authorized = store
-            .delivery_intent_is_current(&intent.id, intent.generation)
-            .stored()?
-            || (self.operation_receipt(&intent.operation_id)?.is_some()
-                && store
-                    .delivery_authority_current(&intent.id, intent.generation)
-                    .stored()?);
-        if !authorized {
-            return Ok(());
-        }
-        self.tracker_store()?
+        let failed = self
+            .tracker_store()?
             .fail_delivery_intent(&intent.id, intent.generation, error)
             .stored()?;
-        if let Some(project) = self.project_by_key(&intent.project_path) {
-            self.note_tasks_changed(&project.id, &intent.task_id);
+        if failed {
+            if let Some(project) = self.project_by_key(&intent.project_path) {
+                self.note_tasks_changed(&project.id, &intent.task_id);
+            }
         }
         Ok(())
     }

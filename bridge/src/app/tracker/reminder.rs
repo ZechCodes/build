@@ -37,6 +37,7 @@ impl AppState {
     /// conversation that could not be written must not turn a finished piece
     /// of work into a failed one.
     pub(in crate::app) fn remind_of_open_tasks(&mut self, entity_id: &str, agent_id: &str) {
+        self.assert_task_agent_scope(agent_id);
         let held = self.open_tasks_held_by(entity_id, agent_id);
         if held.is_empty() {
             // Nothing held is also nothing to remember: an agent that finishes

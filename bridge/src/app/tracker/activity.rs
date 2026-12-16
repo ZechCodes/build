@@ -29,7 +29,7 @@
 //! that handoff. `failures` records one Build comment for that exact dispatch;
 //! ordinary agent reports keep the behavior described above.
 
-use super::{edits, StoredAnswer, TaskWrite};
+use super::{edits, StoredAnswer, TaskCompletionAuthority, TaskWrite};
 use crate::app::AppState;
 use crate::store::TaskFilter;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState, IN_REVIEW_STATUS};
@@ -66,7 +66,8 @@ impl AppState {
     /// over; failing to move a card must not turn a finished piece of work
     /// into a failed one.
     pub(in crate::app) fn move_held_task_on_complete(&mut self, entity_id: &str, agent_id: &str) {
-        let Some((project_id, task)) = self.task_this_turn_was_for(entity_id, agent_id) else {
+        let Some((project_id, task, authority)) = self.task_this_turn_was_for(entity_id, agent_id)
+        else {
             return;
         };
         match self.task_has_review(&task.id) {
@@ -77,7 +78,7 @@ impl AppState {
                 return;
             }
         }
-        if let Err(error) = self.hand_held_task_on(&project_id, agent_id, task) {
+        if let Err(error) = self.hand_held_task_on(&project_id, agent_id, task, &authority) {
             eprintln!("move the task {agent_id} holds on its report: {error}");
         }
     }
@@ -87,6 +88,7 @@ impl AppState {
         project_id: &str,
         agent_id: &str,
         task: Task,
+        authority: &TaskCompletionAuthority,
     ) -> Result<(), String> {
         if !task.is_open() || !self.task_holder_has_actionable_work(&task)? {
             return Ok(());
@@ -119,7 +121,20 @@ impl AppState {
         if let Some(run) = BEFORE_COMPLETION_SAVE.with(|callback| callback.take()) {
             run();
         }
-        self.commit_task_write(project_id, write, &now).map(|_| ())
+        self.prepare_task_write(&mut write, &now)?;
+        let (observation, additional) = self
+            .tracker_store()?
+            .save_assigned_task_completion(
+                &write.task,
+                &write.events,
+                &write.actor,
+                &now,
+                &authority.intent_id,
+                authority.generation,
+            )
+            .stored()?;
+        self.finish_task_write(project_id, write, observation, additional);
+        Ok(())
     }
 
     /// The task THIS TURN was dispatched under, when an assignment started it.
@@ -142,13 +157,13 @@ impl AppState {
         &mut self,
         entity_id: &str,
         agent_id: &str,
-    ) -> Option<(String, Task)> {
-        let task = self.take_task_completion_authority(entity_id, agent_id)?;
+    ) -> Option<(String, Task, TaskCompletionAuthority)> {
+        let (task, authority) = self.take_task_completion_authority(entity_id, agent_id)?;
         let project_id = self.projects.project_id_of(entity_id)?.to_string();
         if self.tracker_project_path(&project_id).ok()? != task.project_path {
             return None;
         }
-        Some((project_id, task))
+        Some((project_id, task, authority))
     }
 
     /// A merged workspace is being finished: complete its active ordinary tasks.

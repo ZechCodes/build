@@ -568,3 +568,291 @@ describe("a task open in the chat and on its full page", () => {
     expect(listed("tasks.comment")).toHaveLength(1);
   });
 });
+
+/** Take the chat down and stand the same task up again, as the inbox does
+ *  when the reader chooses another task and then this one. */
+async function comeBack(over) {
+  chat.dispose();
+  document.body.innerHTML = '<div id="pane"></div>';
+  host = document.querySelector("#pane");
+  return mounted(over);
+}
+
+describe("returning to a task (#1670)", () => {
+  const notes = Array.from({ length: 12 }, (_, index) => comment(index + 1, { author: AGENT, body: `Note ${index + 1}.` }));
+  const allRead = { read_through: notes.at(-1).id };
+  const layout = { pitch: 24, height: 100 };
+  const pane = () => host.querySelector("[data-task-chat-scroll]");
+  const noteElement = (number) => [...host.querySelectorAll(".task-chat-message")]
+    .find((element) => element.textContent.includes(`Note ${number}.`));
+  const topOf = (element) => element.getBoundingClientRect().top;
+  const end = () => pane().scrollHeight - pane().clientHeight;
+  const settled = () => new Promise((done) => setTimeout(done, 60));
+  const marks = () => listed("tasks.read_through").map(([, params]) => params.event_id);
+
+  /** A scroller for jsdom: every transcript item is one row `layout.pitch`
+   *  apart, the pane is `layout.height` tall, and scrollTop is held to the
+   *  range a browser would allow. Chromium checks the real geometry. */
+  function mockScrollingChat() {
+    const nativeRect = Element.prototype.getBoundingClientRect;
+    const isPane = (element) => Boolean(element.matches?.("[data-task-chat-scroll]"));
+    const rowsOf = (scroller) => [...scroller.querySelectorAll(".task-chat-transcript > li")];
+    const tops = new WeakMap();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+      const scroller = this.closest("[data-task-chat-scroll]");
+      if (!scroller) return nativeRect.call(this);
+      if (scroller === this) return new DOMRect(0, 0, 400, layout.height);
+      const row = this.closest(".task-chat-transcript > li");
+      if (!row) return nativeRect.call(this);
+      return new DOMRect(0, rowsOf(scroller).indexOf(row) * layout.pitch - scroller.scrollTop, 400, layout.pitch - 4);
+    });
+    const ofPane = (answer) => ({ configurable: true, get() { return isPane(this) ? answer(this) : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", ofPane(() => layout.height));
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", ofPane((scroller) => rowsOf(scroller).length * layout.pitch));
+    Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+      configurable: true,
+      get() { return tops.get(this) ?? 0; },
+      set(top) { tops.set(this, Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight))); },
+    });
+  }
+
+  /** The reader turns the wheel until `element` stands `offset` below the
+   *  pane's top edge. */
+  function readerScrollsTo(element, offset = 2) {
+    pane().dispatchEvent(new Event("wheel"));
+    pane().scrollTop += topOf(element) - offset;
+    pane().dispatchEvent(new Event("scroll"));
+  }
+
+  const openedAtTheEnd = () => vi.waitFor(() => expect(pane().scrollTop).toBe(end()));
+  const openedAtUnread = () => vi.waitFor(() => expect(topOf(host.querySelector("[data-task-chat-unread]"))).toBe(12));
+
+  beforeEach(async () => {
+    layout.pitch = 24;
+    layout.height = 100;
+    mockScrollingChat();
+  });
+
+  afterEach(() => {
+    delete HTMLElement.prototype.scrollHeight;
+    delete HTMLElement.prototype.scrollTop;
+  });
+
+  describe("the reading position", () => {
+    beforeEach(() => writeRecord(allRead, notes));
+
+    it("puts the reader back on the message they were reading, where it stood", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      expect(topOf(noteElement(7))).toBeLessThan(0);
+      await comeBack();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+      await settled();
+      expect(topOf(noteElement(8))).toBe(2);
+      // Nothing that was already said arrives a second time.
+      expect(host.querySelector(".chat-enter")).toBeNull();
+    });
+
+    it("finds that message again when the layout it comes back to is another", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      const pixel = pane().scrollTop;
+      chat.dispose();
+      layout.pitch = 40; // a narrower column: every message is taller
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+      expect(pane().scrollTop).not.toBe(pixel);
+    });
+
+    it("opens at Unread when something was said while the reader was away", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      chat.dispose();
+      await writeRecord(allRead, [...notes, comment(13, { author: AGENT, body: "Said while away." })]);
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      const divider = () => host.querySelector("[data-task-chat-unread]");
+      await vi.waitFor(() => expect(divider()).not.toBeNull());
+      await settled();
+      expect(divider().nextElementSibling.textContent).toContain("Said while away.");
+      expect(topOf(divider())).toBeGreaterThanOrEqual(0);
+      expect(topOf(divider())).toBeLessThan(layout.height);
+      expect(topOf(noteElement(8))).toBeLessThan(0);
+    });
+
+    it("opens as it always did when the message it left on is no longer in the conversation", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      chat.dispose();
+      await writeRecord(allRead, notes.filter((note) => note !== notes[7]));
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await openedAtTheEnd();
+    });
+
+    it("keeps the place of a reader whose next visit ended before it had landed", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      chat.dispose();
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      mount();
+      await comeBack();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+    });
+
+    it("keeps the last place it saw when the pane is gone by the time the chat is taken down", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      await new Promise((done) => setTimeout(done, 250));
+      layout.height = 0; // the panel is no longer laid out
+      chat.dispose();
+      layout.height = 100;
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+    });
+
+    it("remembers each task's place apart", async () => {
+      await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-2", {
+        task: task({ id: "task-2", number: 1640, ...allRead }),
+        timeline: notes.map((note) => ({ ...note, task_id: "task-2" })),
+      });
+      await mounted();
+      await openedAtTheEnd();
+      readerScrollsTo(noteElement(8));
+      await comeBack({ taskId: "task-2" });
+      await openedAtTheEnd();
+      await settled();
+      expect(pane().scrollTop).toBe(end());
+      await comeBack();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+    });
+  });
+
+  describe("the reading position beside an Unread line", () => {
+    beforeEach(() => writeRecord({ read_through: notes[1].id }, notes));
+
+    it("returns to the place, not to an Unread line the reader had already left behind", async () => {
+      await mounted();
+      await openedAtUnread();
+      readerScrollsTo(noteElement(8));
+      await comeBack();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+      expect(host.querySelector("[data-task-chat-unread]").nextElementSibling).toBe(noteElement(3));
+    });
+
+    it("marks nothing read above the place it returned to", async () => {
+      carriesWatching = true;
+      await mounted();
+      await openedAtUnread();
+      await vi.waitFor(() => expect(marks().length).toBeGreaterThan(0));
+      readerScrollsTo(noteElement(8));
+      await settled();
+      const marked = marks().length;
+      await comeBack();
+      await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
+      await settled();
+      // Notes 3 to 7 are unread and above the pane: the mark stays before them.
+      expect(marks().slice(marked)).toEqual([]);
+    });
+
+    it("stays at the end for a reader who left at the end, whatever is still marked unread", async () => {
+      await mounted();
+      await openedAtUnread();
+      pane().dispatchEvent(new Event("wheel"));
+      pane().scrollTop = end();
+      pane().dispatchEvent(new Event("scroll"));
+      await comeBack();
+      await vi.waitFor(() => expect(pane().scrollTop).toBe(end()));
+      await settled();
+      expect(pane().scrollTop).toBe(end());
+    });
+  });
+
+  describe("the draft's selection", () => {
+    beforeEach(() => writeRecord(allRead, notes));
+
+    const selected = () => [field().selectionStart, field().selectionEnd, field().selectionDirection];
+    const draftIs = (text) => vi.waitFor(() => expect(field().value).toBe(text));
+
+    it("puts the selection back in a draft that still reads the same", async () => {
+      await mounted();
+      type(field(), "One draft");
+      field().setSelectionRange(1, 4, "backward");
+      await comeBack();
+      await draftIs("One draft");
+      expect(selected()).toEqual([1, 4, "backward"]);
+    });
+
+    it("leaves the caret where the browser put it when the draft was changed elsewhere", async () => {
+      await mounted();
+      type(field(), "One draft");
+      field().setSelectionRange(1, 4, "backward");
+      chat.dispose();
+      const elsewhere = uiState.watchUiState(draftAddress(), () => {});
+      await elsewhere.write({ body: "One craft" });
+      elsewhere.dispose();
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await draftIs("One craft");
+      await settled();
+      expect(selected().slice(0, 2)).toEqual([9, 9]);
+    });
+
+    it("leaves a reader who is already in the box where they are", async () => {
+      await mounted();
+      type(field(), "One draft");
+      field().setSelectionRange(1, 4, "backward");
+      chat.dispose();
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      mount();
+      field().dispatchEvent(new Event("pointerdown"));
+      await draftIs("One draft");
+      await settled();
+      expect(selected().slice(0, 2)).toEqual([9, 9]);
+    });
+
+    it("remembers each task's selection apart", async () => {
+      await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-2", { task: task({ id: "task-2", number: 1640 }), timeline: notes.map((note) => ({ ...note, task_id: "task-2" })) });
+      await mounted({ taskId: "task-2" });
+      type(field(), "One draft");
+      await comeBack();
+      type(field(), "One draft");
+      field().setSelectionRange(1, 4, "backward");
+      await comeBack({ taskId: "task-2" });
+      await draftIs("One draft");
+      await settled();
+      expect(selected().slice(0, 2)).toEqual([9, 9]);
+      await comeBack();
+      await draftIs("One draft");
+      expect(selected()).toEqual([1, 4, "backward"]);
+    });
+
+    it("keeps the selection of a reader whose next visit ended before the draft was read", async () => {
+      await mounted();
+      type(field(), "One draft");
+      field().setSelectionRange(1, 4, "backward");
+      chat.dispose();
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      mount();
+      await comeBack();
+      await draftIs("One draft");
+      expect(selected()).toEqual([1, 4, "backward"]);
+    });
+  });
+});

@@ -18,11 +18,12 @@ function filled(html, empty, full) {
   return html.replace(empty, full);
 }
 
-/** The shell with a stand-in toolbar and page, the host holding an agent's chat. */
-export function hostedShellHtml({ toolbar = "", root = "" } = {}) {
+/** The shell with a stand-in toolbar and page, the host holding an agent's chat
+ *  (or, for a fixture of the inbox alone, `conversation: "none"`). */
+export function hostedShellHtml({ toolbar = "", root = "", conversation = "agent" } = {}) {
   const withToolbar = filled(body, '<div id="toolbar"></div>', `<div id="toolbar">${toolbar}</div>`);
   const withRoot = filled(withToolbar, '<main id="root"></main>', `<main id="root">${root}</main>`);
-  return filled(withRoot, 'data-conversation="none"', 'data-conversation="agent"');
+  return filled(withRoot, 'data-conversation="none"', `data-conversation="${conversation}"`);
 }
 
 /** What a fixture adds to its own modules to stand the layout. */
@@ -40,4 +41,20 @@ export async function standHostedLayout(face = "detail") {
   layout.disposeLayout();
   await layout.initLayout();
   if (face === "detail") layout.revealFace("detail", { still: true });
+}
+
+/** What a fixture adds to stand the layout on a saved preference. */
+export const savedLayoutModules = { layout: "src/core/layoutController.js", ui: "src/core/localUiStore.js" };
+
+/**
+ * Runs in the page: the layout controller restored on the saved layout
+ * `preferred`, the way a reload restores it and with no movement. Workspace
+ * floats the panel at every width, shut until `open`.
+ */
+export async function standSavedLayout({ preferred, open = false }) {
+  const { layout, ui } = window.__layoutModules;
+  layout.disposeLayout();
+  await ui.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: preferred });
+  await layout.initLayout();
+  if (open) layout.setPanelOpen(true);
 }

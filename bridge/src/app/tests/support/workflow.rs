@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::app::AppMutex;
 
 /// A QA state with the durable store and published reads used by clients.
 pub(in crate::app::tests) fn qa_state(repo: &std::path::Path, dir: &std::path::Path) -> AppState {
@@ -26,7 +27,7 @@ pub(in crate::app::tests) fn qa_state_before_admission(
 pub(in crate::app::tests) fn shared_qa_state_and_handler(
     repo: &std::path::Path,
     dir: &std::path::Path,
-) -> (Arc<Mutex<AppState>>, FrameHandler) {
+) -> (Arc<AppMutex>, FrameHandler) {
     let state = qa_state_timed_by(FrameClock::new(), repo, dir);
     let handler = AppState::handler(Arc::clone(&state));
     (state, handler)
@@ -39,7 +40,7 @@ pub(in crate::app::tests) fn qa_state_timed_by(
     clock: Arc<FrameClock>,
     repo: &std::path::Path,
     dir: &std::path::Path,
-) -> Arc<Mutex<AppState>> {
+) -> Arc<AppMutex> {
     let mut app = qa_state(repo, dir);
     app.term_shell = "/bin/bash".into();
     app.frame_clock = clock;
@@ -81,7 +82,7 @@ pub(in crate::app::tests) fn agent_pid(tab: &Tab) -> Option<u32> {
 /// COLD (a new agent process), so a test about what the thread carries has to
 /// go this way even though the legacy plan/run records are installed directly.
 pub(in crate::app::tests) fn planned_run_in_review_delivered(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     handler: &FrameHandler,
     goal: &str,
 ) -> (String, String) {
@@ -285,7 +286,7 @@ pub(in crate::app::tests) fn primary_agent_key(
 /// what it spawned, so this is what a start really spent — and unlike the
 /// attach's answer it holds for a session with no terminal.
 pub(in crate::app::tests) fn spawned_provider(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     root: &std::path::Path,
     agent_id: &str,
 ) -> AgentProvider {

@@ -4,6 +4,7 @@ use super::project_agent::workspace;
 use super::tracker::{filed, tracked};
 use super::workflow::lifecycle_offlock::frame_on_a_thread;
 use super::*;
+use crate::app::AppMutex;
 
 #[test]
 fn project_deletion_cleanup_allows_sibling_rename_and_workspace_delete() {
@@ -120,7 +121,7 @@ fn project_deletion_admission_is_sql_free_with_and_without_fences() {
         store
             .task_authority_queries
             .store(0, std::sync::atomic::Ordering::Relaxed);
-        let shared = Arc::new(Mutex::new(app));
+        let shared = Arc::new(AppMutex::new(app));
         {
             let app = shared.lock().unwrap();
             let result = app.guard_archived_rpc("tasks.comment", &json!({"task_id":task["id"]}));
@@ -136,7 +137,7 @@ fn project_deletion_admission_is_sql_free_with_and_without_fences() {
                 "RPC admission queried SQLite under the app lock, pending={pending}"
             );
         }
-        app = Arc::try_unwrap(shared).ok().unwrap().into_inner().unwrap();
+        app = Arc::try_unwrap(shared).ok().unwrap().into_state();
     }
 }
 

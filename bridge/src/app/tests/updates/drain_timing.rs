@@ -1,5 +1,6 @@
 //! Delivery admission charges the existing lock before testing update policy.
 use super::*;
+use crate::app::AppMutex;
 use crate::timing::FrameClock;
 use std::sync::mpsc;
 
@@ -33,7 +34,7 @@ async fn drain_admission_lock_wait_is_reported_before_closed_gate_refusal() {
     app.frame_clock = Arc::clone(&clock);
     app.delivery_queue.enqueue(pending_turn(dir.path()));
     // Passive shared state: background delivery must not consume the sentinel.
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let before = state.lock().unwrap().read_view.load();
     let blocker = state.lock().unwrap();
     let work = Arc::clone(&state);
@@ -69,8 +70,8 @@ async fn drain_admission_lock_wait_is_reported_before_closed_gate_refusal() {
     assert_eq!(frame["entered.lock"]["count"], 1,
         "closed admission returns before the queue lock; this is only the formerly raw acquisition: {captured}");
     assert!(
-        frame["frame.lock_wait"]["sum_ms"].as_f64().unwrap() >= 200.0,
-        "the coordinated admission wait is charged to lock_wait: {captured}"
+        frame["frame.scope_wait"]["sum_ms"].as_f64().unwrap() >= 200.0,
+        "the coordinated admission wait is charged to scope_wait: {captured}"
     );
     let app = state.lock().unwrap();
     assert_eq!(
@@ -99,7 +100,7 @@ fn drain_admission_timing_keeps_open_gate_settling_maintenance() {
         .expect("seed has a real future wake");
     app.delivery_queue.settle_wake_fired(due);
     assert!(app.update_has_working_agents());
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let before = state.lock().unwrap().read_view.load();
     let timer = clock.frame("user.present");
     DeliveryRunner::drain(&state, &timer);

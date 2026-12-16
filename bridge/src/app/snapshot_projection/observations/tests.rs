@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 fn fixture(root: &Path) -> (AppState, PathBuf) {
     let context =
@@ -31,7 +32,7 @@ fn physical_probe_reads_off_lock_and_installs_only_current_inputs() {
     });
     assert_eq!(probes, 0, "capture must not probe the filesystem");
     crate::git_fixture::git_in(&repo, &["checkout", "-b", "after-capture"]);
-    let shared = Mutex::new(app);
+    let shared = AppMutex::new(app);
     let mut app = shared.lock().unwrap();
     let observations = std::thread::spawn(move || capture.load()).join().unwrap();
     assert_eq!(branch(&app, "sibling"), "main");

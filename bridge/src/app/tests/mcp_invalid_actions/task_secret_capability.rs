@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::{DoneServer, TASK_APPROVAL_EDGES, TASK_SECRET_MCP_UNAVAILABLE};
 use std::path::Path;
 use tokio::net::UnixListener;
@@ -72,17 +73,13 @@ fn unauthorized() -> Value {
     json!({ "ok": false, "error": "unauthorized MCP session" })
 }
 
-fn topic(state: &Arc<Mutex<AppState>>, agent: &str) -> Option<String> {
+fn topic(state: &Arc<AppMutex>, agent: &str) -> Option<String> {
     let app = state.lock().unwrap();
     let owner = app.entity_of_agent(agent).unwrap();
     app.resolve_agent(&owner, Some(agent)).unwrap().topic
 }
 
-async fn answer_with_policy(
-    state: &Arc<Mutex<AppState>>,
-    frame: Value,
-    enabled: bool,
-) -> Option<Value> {
+async fn answer_with_policy(state: &Arc<AppMutex>, frame: Value, enabled: bool) -> Option<Value> {
     let (plane, timer) = {
         let app = state.lock().unwrap();
         (
@@ -220,7 +217,7 @@ fn invocation(agent: &str, call: &str) -> Value {
 
 async fn run_against_daemon(
     dir: &Path,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     agent: &str,
     expected: [(Value, bool); 4],
     input: &[&str],

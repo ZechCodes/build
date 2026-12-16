@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 // ---- rtc.* signaling (spec §Signaling) ---------------------------------
 
@@ -9,7 +10,7 @@ pub(in crate::app::tests) fn signaling_fixture(
     repo: &std::path::Path,
     dir: &std::path::Path,
 ) -> (
-    Arc<Mutex<AppState>>,
+    Arc<AppMutex>,
     FrameHandler,
     Arc<crate::rtc::recording::RecordingPeerFactory>,
 ) {

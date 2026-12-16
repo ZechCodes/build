@@ -44,6 +44,7 @@ const READABLE_BODIES: &[&str] = &[
 
 mod client;
 mod compaction;
+pub(crate) mod control_timing;
 mod model_tools;
 mod reviews;
 pub(crate) mod task_secret;

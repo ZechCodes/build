@@ -1,5 +1,6 @@
 use super::frame_locks::{gated_tab, GatedHarness};
 use super::*;
+use crate::app::AppMutex;
 
 #[test]
 fn delivery_writeback_does_not_restart_the_clock_after_terminal_eof() {
@@ -112,7 +113,7 @@ fn interruption_in(thread: &crate::thread::Thread) -> Option<&crate::thread::Thr
 
 /// Hand `run_id`'s first agent a turn: the human asks, the agent reads it,
 /// nothing comes back. That read is what starts the working clock.
-pub(in crate::app::tests) fn open_a_turn(state: &Arc<Mutex<AppState>>, run_id: &str) {
+pub(in crate::app::tests) fn open_a_turn(state: &Arc<AppMutex>, run_id: &str) {
     let mut s = state.lock().unwrap();
     let agent_id = {
         let run = s.runs.get_mut(run_id).expect("the run is on the board");
@@ -196,7 +197,7 @@ async fn a_killed_agent_process_leaves_its_row_inactive() {
 /// A second agent on a run, with its own PTY tab and its own conversation —
 /// the shape of a branch carrying more than one agent. Returns its id and
 /// the key of the tab it runs in.
-fn add_second_agent(state: &Arc<Mutex<AppState>>, run_id: &str) -> (String, TabKey) {
+fn add_second_agent(state: &Arc<AppMutex>, run_id: &str) -> (String, TabKey) {
     let (agent_id, root) = {
         let mut s = state.lock().unwrap();
         let active = s.runs.get_mut(run_id).expect("the run is on the board");
@@ -446,7 +447,7 @@ async fn the_reaper_closes_the_turn_of_an_agent_whose_worktree_vanished() {
 
 /// Point a QA state's only project at a different agent — the seam every
 /// test that cares about what actually gets spawned goes through.
-fn use_agent(state: &Arc<Mutex<AppState>>, repo: &std::path::Path, wt: PathBuf, agent: Agent) {
+fn use_agent(state: &Arc<AppMutex>, repo: &std::path::Path, wt: PathBuf, agent: Agent) {
     state.lock().unwrap().project_at_mut(0).orch = Orchestrator::new(
         repo.to_path_buf(),
         wt,
@@ -456,11 +457,7 @@ fn use_agent(state: &Arc<Mutex<AppState>>, repo: &std::path::Path, wt: PathBuf, 
     );
 }
 
-fn capture_turns(
-    state: &Arc<Mutex<AppState>>,
-    repo: &std::path::Path,
-    dir: &std::path::Path,
-) -> PathBuf {
+fn capture_turns(state: &Arc<AppMutex>, repo: &std::path::Path, dir: &std::path::Path) -> PathBuf {
     let capture = dir.join("named-agent-stdin.txt");
     let path = capture.clone();
     use_agent(

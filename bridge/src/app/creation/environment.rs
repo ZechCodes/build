@@ -2,10 +2,11 @@
 use super::execution::{checkpoint_effect, progress, set_step};
 use super::*;
 use crate::app::environments::Environment;
+use crate::app::AppMutex;
 use crate::timing::LoggedAppLock;
 
 pub(super) fn step(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
     evidence: &mut Value,
@@ -69,7 +70,7 @@ pub(super) fn step(
     Ok(())
 }
 fn persist(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     record: &MutationRecord,
     evidence: &Value,
     id: &str,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::carrier::SessionSender;
 use std::os::unix::fs::PermissionsExt;
 
@@ -67,7 +68,7 @@ async fn assert_unpublished_terminal_pushes(case: Unpublished) {
             (alias.to_owned(), json!({"workspace_id":alias}))
         }
     };
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let (bus, clock) = {
         let mut app = state.lock().unwrap();
         app.self_handle = Some(Arc::downgrade(&state));

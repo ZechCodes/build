@@ -10,7 +10,7 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::read_view::ReadViewSlot;
 use crate::app::snapshot_projection::WorkspaceReviewObservation;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::{ReviewOpeningRequest, ReviewOpeningState};
 use crate::reviews::opening::{OpenReviewRequest, OpenedReview};
 use crate::tracker::{Actor, TaskEventKind, TimelineEntry};
@@ -19,7 +19,7 @@ use delivery::SettlementHooks;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::{Mutex, Weak};
+use std::sync::Weak;
 use validation::{selections, validate_actor};
 pub(super) use validation::{validate_live_workspace, validate_recorded_workspace};
 
@@ -49,7 +49,7 @@ struct OpeningInvalidation {
 }
 
 struct LiveOpeningHooks {
-    shared: Option<Weak<Mutex<AppState>>>,
+    shared: Option<Weak<AppMutex>>,
     registry_root: PathBuf,
     project_id: String,
     project_path: String,
@@ -269,6 +269,10 @@ impl AppState {
 
 impl DeferredGitWork for OpeningJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
+        // The journal stays locked through workspace checks and reviewer delivery.
+        if self.hooks.shared.is_some() {
+            crate::app::scopes::assert_no_reserved_wait("review opening journal");
+        }
         let result = match self.action {
             OpeningAction::Publish { .. } => self.publish().and_then(opened_value),
             OpeningAction::Cancel => self.cancel(),

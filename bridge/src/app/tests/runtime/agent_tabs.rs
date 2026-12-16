@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 // ---- the agent tab primitive: a path-keyed, tab-backed PTY --------------
 
@@ -9,7 +10,7 @@ pub(in crate::app::tests) fn agent_tab_fixture(
     repo: &std::path::Path,
     dir: &std::path::Path,
     owner: &str,
-) -> (Arc<Mutex<AppState>>, FrameHandler, PathBuf) {
+) -> (Arc<AppMutex>, FrameHandler, PathBuf) {
     let root = dir.join("agent-root");
     std::fs::create_dir_all(&root).unwrap();
     agent_tab_fixture_at(repo, dir, owner, root)
@@ -22,7 +23,7 @@ pub(in crate::app::tests) fn agent_tab_fixture_at(
     dir: &std::path::Path,
     owner: &str,
     root: PathBuf,
-) -> (Arc<Mutex<AppState>>, FrameHandler, PathBuf) {
+) -> (Arc<AppMutex>, FrameHandler, PathBuf) {
     let (state, handler) = shared_state_and_handler(repo, dir);
     {
         let mut s = state.lock().unwrap();
@@ -41,7 +42,7 @@ pub(in crate::app::tests) fn agent_tab_fixture_at(
 
 /// The agent tab's screen, rendered — what an attaching client would see.
 pub(in crate::app::tests) fn agent_screen_text(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     root: &std::path::Path,
 ) -> String {
     let root = AppState::canonical_root(root);
@@ -60,7 +61,7 @@ pub(in crate::app::tests) fn agent_screen_text(
 /// Poll the agent tab's screen until it shows `needle` (the pump feeds it),
 /// returning what was on screen at the end either way.
 pub(in crate::app::tests) async fn wait_for_agent_screen(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     root: &std::path::Path,
     needle: &str,
 ) -> String {
@@ -290,7 +291,7 @@ async fn deliver_sends_the_cold_prompt_on_a_fresh_tab_and_the_nudge_on_a_warm_on
 /// It cannot own the state — the state owns the tab that owns the session —
 /// so it holds a `Weak` and upgrades it for the one question it asks.
 struct LockProbingSession {
-    state: std::sync::Weak<Mutex<AppState>>,
+    state: std::sync::Weak<AppMutex>,
     state_was_free: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -380,10 +381,7 @@ fn a_turn_travels_with_the_state_lock_released() {
 }
 
 /// The conversation's open session for `owner`, if it has one.
-pub(in crate::app::tests) fn open_session_count(
-    state: &Arc<Mutex<AppState>>,
-    owner: &str,
-) -> usize {
+pub(in crate::app::tests) fn open_session_count(state: &Arc<AppMutex>, owner: &str) -> usize {
     primary_thread(&state.lock().unwrap().runs[owner].agents)
         .sessions
         .iter()

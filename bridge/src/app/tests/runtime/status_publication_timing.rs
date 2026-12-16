@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::runtime::pumps::status_timing::{GuardSample, MeasuredStatusPump};
+use crate::app::AppMutex;
 use crate::harness::SessionStatusSnapshot;
 use serde_json::json;
 use std::io::Write;
@@ -35,7 +36,7 @@ const SCALES: [Scale; 2] = [
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     pump: MeasuredStatusPump,
     status: tokio::sync::watch::Sender<SessionStatusSnapshot>,
     owner: String,

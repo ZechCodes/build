@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 // ---- terminals + agent screens over runs ---------------------------------
 
@@ -6,7 +7,7 @@ use super::*;
 /// — the shape an attaching client meets. Returns the tab's key and the
 /// wire id it is addressed by.
 pub(in crate::app::tests) fn insert_live_run(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     side_root: std::path::PathBuf,
     run_id: &str,
@@ -64,7 +65,7 @@ pub(in crate::app::tests) fn insert_live_run(
 /// a raw process discovered in a worktree Build has not adopted, so it
 /// must not pass through the managed delivery/session fixtures.
 pub(in crate::app::tests) fn insert_unmanaged_agent_tab(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     root: &std::path::Path,
     owner: &str,
 ) -> Result<TabKey, String> {
@@ -93,7 +94,7 @@ pub(in crate::app::tests) fn insert_unmanaged_agent_tab(
 /// before anyone speaks to it, and the one a surface's "Start agent" button
 /// acts on. Returns the run's canonical root.
 pub(in crate::app::tests) fn insert_run_without_agent(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     side_root: std::path::PathBuf,
     run_id: &str,
@@ -496,7 +497,7 @@ async fn agent_start_refuses_an_id_that_owns_no_worktree() {
 /// Agent tab. The dispatch turn is dropped: this fixture is about the plan,
 /// not about delivering to it.
 pub(in crate::app::tests) fn insert_plan_without_agent(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     side_root: std::path::PathBuf,
     plan_id: &str,

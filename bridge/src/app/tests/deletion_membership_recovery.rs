@@ -2,6 +2,7 @@
 use super::tracker::{tracked, tracked_with_origin};
 use super::workflow::lifecycle_offlock::frame_on_a_thread;
 use super::*;
+use crate::app::AppMutex;
 
 fn fail_projection(store: &crate::store::Store) {
     store.writer_for_test().execute_batch("CREATE TEMP TRIGGER fail_deletion_membership BEFORE DELETE ON secret_project_membership BEGIN SELECT RAISE(ABORT,'injected post-rename membership failure'); END;").unwrap();
@@ -159,7 +160,7 @@ fn finish_sibling_checkout(app: &mut AppState, sibling: &str) {
 
 fn archive_sibling_if_requested(
     archive_sibling: bool,
-    shared: &Arc<Mutex<AppState>>,
+    shared: &Arc<AppMutex>,
     store: &crate::store::Store,
     sibling: &str,
 ) {
@@ -180,7 +181,7 @@ fn archive_sibling_if_requested(
 }
 
 fn assert_reconciled_membership(
-    shared: &Arc<Mutex<AppState>>,
+    shared: &Arc<AppMutex>,
     store: crate::store::Store,
     project: String,
     sibling: String,

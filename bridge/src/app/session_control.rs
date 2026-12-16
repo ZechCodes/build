@@ -28,6 +28,7 @@
 //! free at that instant and is refused `busy` otherwise: this thread never
 //! waits for the app, so nothing queued behind it does either.
 
+use crate::app::AppMutex;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
@@ -92,7 +93,7 @@ pub(in crate::app) struct ControlServices {
     pub(in crate::app) bus: Arc<ChangeBus>,
     pub(in crate::app) watchers: Arc<WorktreeWatchers>,
     pub(in crate::app) facts: FactsHandle,
-    pub(in crate::app) state: Weak<Mutex<AppState>>,
+    pub(in crate::app) state: Weak<AppMutex>,
     pub(in crate::app) clock: Arc<FrameClock>,
 }
 
@@ -557,7 +558,7 @@ impl Lane {
             .upgrade()
             .ok_or_else(|| refused("app_ended", ApiError::unavailable(ENDED)))?;
         let app = state
-            .try_lock()
+            .try_project_read(&source.project_id)
             .map_err(|_| refused("app_busy", ApiError::busy(BUSY)))?;
         let result = app.check_source_subscription(&spec.scope, &spec.kinds);
         drop(app);
@@ -665,7 +666,7 @@ impl AppState {
     /// What the lane captures from the app, once, as the handler is built.
     pub(in crate::app) fn session_control_services(
         &self,
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
     ) -> ControlServices {
         ControlServices {
             admission: self.update_admission(),

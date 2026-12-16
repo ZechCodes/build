@@ -1,6 +1,7 @@
 //! Adjacent immutable publications can share one ephemeral ownership capture.
 use super::*;
 use crate::app::read_view::ReadView;
+use crate::app::AppMutex;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]
@@ -20,7 +21,7 @@ impl Wrapper {
 
 struct Fixture {
     _root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owner: String,
     agent: String,
     other: String,
@@ -43,7 +44,7 @@ impl Fixture {
         app.initialize_read_context();
         Self {
             _root: root,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             owner,
             agent,
             other,

@@ -2,6 +2,7 @@
 //! The collector is thread local: no observer mutex or callback runs under AppState.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::SessionStatusSnapshot;
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
@@ -56,7 +57,7 @@ pub(in crate::app) struct MeasuredStatusPump(StatusPump);
 
 impl MeasuredStatusPump {
     pub(in crate::app) fn new(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         key: TabKey,
         session: &Arc<dyn AgentSession>,
         instance: SessionInstance,

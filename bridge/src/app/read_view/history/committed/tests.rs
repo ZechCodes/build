@@ -1,6 +1,6 @@
 use super::*;
+use crate::app::AppMutex;
 use std::cell::Cell;
-use std::sync::Mutex;
 
 thread_local! { static COPIED: Cell<usize> = const { Cell::new(0) }; }
 
@@ -10,7 +10,7 @@ pub(super) fn record_chunk_copy() {
 
 struct Fixture {
     _root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     committed: CommittedThreadItems,
     sequence: u64,
 }
@@ -71,7 +71,7 @@ impl Fixture {
         };
         Self {
             _root: root,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             committed,
             sequence,
         }

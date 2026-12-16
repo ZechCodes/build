@@ -58,7 +58,7 @@ mod daemon_secrets;
 use std::sync::Arc;
 use std::time::Duration;
 
-use build_bridge::app::AppState;
+use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::FrameIntake;
 use build_bridge::config::{self, BridgeConfig};
 use build_bridge::execution::ExecutionService;
@@ -1078,7 +1078,7 @@ impl ShutdownSignals {
 /// `Reachability` is the one thing both the relay loop and the presence beats
 /// already agree on.
 fn spawn_resume_after_restart(
-    app: std::sync::Arc<std::sync::Mutex<AppState>>,
+    app: std::sync::Arc<AppMutex>,
     tasks_dir: std::path::PathBuf,
     reachable: Reachability,
 ) -> (
@@ -1154,10 +1154,7 @@ async fn sweep_startup_secret_profiles(registry_root: std::path::PathBuf) {
 }
 
 /// Transient artifact cleanup runs before agents resume, outside runtime workers.
-async fn sweep_startup_artifacts(
-    app: Arc<std::sync::Mutex<AppState>>,
-    registry_root: std::path::PathBuf,
-) {
+async fn sweep_startup_artifacts(app: Arc<AppMutex>, registry_root: std::path::PathBuf) {
     sweep_startup_secret_profiles(registry_root).await;
     let removed = tokio::task::spawn_blocking(move || app.lock().unwrap().sweep_stale_uploads())
         .await
@@ -1180,13 +1177,13 @@ async fn wait_for_update_probation(config: &BridgeConfig) {
     }
 }
 
-fn spawn_update_checks(config: &BridgeConfig, app: Arc<std::sync::Mutex<AppState>>) {
+fn spawn_update_checks(config: &BridgeConfig, app: Arc<AppMutex>) {
     if config.channel == config::Channel::Prod {
         AppState::spawn_update_checks(app, Duration::from_secs(5));
     }
 }
 
-fn spawn_update_heartbeat(config: &BridgeConfig, app: std::sync::Arc<std::sync::Mutex<AppState>>) {
+fn spawn_update_heartbeat(config: &BridgeConfig, app: std::sync::Arc<AppMutex>) {
     if config.channel == config::Channel::Dev {
         return;
     }

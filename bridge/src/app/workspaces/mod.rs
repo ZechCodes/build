@@ -2,7 +2,7 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::projects::base_sync::{
     cut_start, cut_warnings, sync_before_cut, SyncSubject, Synced,
 };
-use crate::app::{model_choice_from, require_str, AppState, DeferredGit, DeferredWork};
+use crate::app::{model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::{remove_directory_with_rift_root, Isolation};
 use crate::workspace::{Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource};
 use crate::worktree::{copy_directory_with_rift_root, Worktree, WorktreeManager};
@@ -24,6 +24,7 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+pub(in crate::app) mod scoped;
 mod secret_sources;
 mod sizes;
 mod snapshot_base;
@@ -53,7 +54,7 @@ struct WorkspaceCreateWork {
     isolation: Isolation,
     /// The sources whose base is brought up to date before the cut (#267).
     base_syncs: Vec<SyncSubject>,
-    source_state: Option<std::sync::Weak<std::sync::Mutex<AppState>>>,
+    source_state: Option<std::sync::Weak<AppMutex>>,
     /// What those syncs concluded, for the settlement to write.
     synced: std::sync::Mutex<Vec<Synced>>,
     observer: Option<journal_creation::WorkspaceCreationObserver>,

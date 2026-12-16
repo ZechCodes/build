@@ -3,13 +3,14 @@ mod notifications;
 
 use super::*;
 use crate::app::read_view::{ReadView, ReadViewSlot, SnapshotDelta};
+use crate::app::AppMutex;
 use crate::changes::{BoardLists, EntityFacts, FactsRequest};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owner: String,
     agent: String,
     peer: String,
@@ -49,7 +50,7 @@ impl Fixture {
         let agent = primary_agent_id(&app, &owner);
         Self {
             _directory: directory,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             owner,
             agent,
             peer,

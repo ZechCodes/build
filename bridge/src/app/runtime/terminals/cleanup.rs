@@ -1,19 +1,19 @@
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
-use crate::app::{AppState, LifecycleDiagnostic, TabRole};
+use crate::app::{AppMutex, AppState, LifecycleDiagnostic, TabRole};
 use crate::timing::LoggedAppLock;
 
 impl AppState {
     /// Capture registration identities briefly, then probe roots without the
     /// app guard. Each disappearance is a separate, generation-checked command.
-    pub(in crate::app) fn reap_orphaned_terminals(state: &Arc<Mutex<Self>>) -> Vec<String> {
+    pub(in crate::app) fn reap_orphaned_terminals(state: &Arc<AppMutex>) -> Vec<String> {
         Self::reap_orphaned_terminals_with_probe(state, Path::exists)
     }
 
     pub(in crate::app) fn reap_orphaned_terminals_with_probe(
-        state: &Arc<Mutex<Self>>,
+        state: &Arc<AppMutex>,
         mut root_exists: impl FnMut(&Path) -> bool,
     ) -> Vec<String> {
         let candidates = state

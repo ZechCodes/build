@@ -1,6 +1,7 @@
 use super::*;
+use crate::app::AppMutex;
 
-fn assert_unrelated_frame_completes(state: &Arc<Mutex<AppState>>) {
+fn assert_unrelated_frame_completes(state: &Arc<AppMutex>) {
     assert!(
         state.try_lock().is_ok(),
         "off-lock work retained the app mutex"

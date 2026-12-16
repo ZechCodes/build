@@ -9,10 +9,9 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use super::admission::AgentRoster;
+use super::admission::SharedAgents;
 use super::runner::{StopSignal, WebhookRunner};
 use crate::store::StoreError;
-use crate::webhook_inbox::WebhookMessageSink;
 
 /// What the service drives. [`WebhookRunner`] is the one implementation;
 /// every method blocks and runs on the blocking pool.
@@ -28,7 +27,7 @@ pub trait ServiceSteps: Send + Sync + 'static {
 
 impl<A> ServiceSteps for WebhookRunner<A>
 where
-    A: WebhookMessageSink + AgentRoster + Send + 'static,
+    A: SharedAgents + Send + Sync + 'static,
 {
     fn recover_after_restart(&self) -> Result<usize, StoreError> {
         WebhookRunner::recover_after_restart(self)

@@ -1,9 +1,10 @@
 use super::*;
+use crate::app::AppMutex;
 
 pub(super) async fn scoped_reads(
     repo: &Path,
     agent: &str,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     task: &str,
     comment: &str,
     ids: &[String; 3],
@@ -64,7 +65,7 @@ pub(super) async fn scoped_reads(
     assert!(ids.iter().all(|id| !wire.contains(id)));
 }
 
-pub(super) fn revoke(state: &Arc<Mutex<AppState>>, project: &str, id: &str) {
+pub(super) fn revoke(state: &Arc<AppMutex>, project: &str, id: &str) {
     let reply = state
         .lock()
         .unwrap()
@@ -80,7 +81,7 @@ pub(super) fn revoke(state: &Arc<Mutex<AppState>>, project: &str, id: &str) {
 }
 
 pub(super) fn notice(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     owner: &str,
     worker: &str,
     comment: &str,

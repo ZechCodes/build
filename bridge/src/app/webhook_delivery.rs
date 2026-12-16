@@ -13,6 +13,14 @@ use crate::webhook_inbox::{EnqueueError, WebhookMessageSink};
 use crate::webhook_runner::AgentRoster;
 use serde_json::json;
 
+impl crate::webhook_runner::SharedAgents for super::AppMutex {
+    type Agents = AppState;
+    fn lock_agents(&self) -> impl std::ops::DerefMut<Target = AppState> + '_ {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 impl WebhookMessageSink for AppState {
     fn already_enqueued(&self, operation_id: &str) -> Result<bool, String> {
         Ok(self.operation_receipt(operation_id)?.is_some())

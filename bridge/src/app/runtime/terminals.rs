@@ -1,8 +1,8 @@
 use crate::api::clients::DeclaredClient;
 use crate::api::API_VERSION;
 use crate::app::{
-    capture_conversation_names, err, off_the_workers, record_idle_in_thread, require_str, AppState,
-    HarnessExit, IdleObservation, TabKey,
+    capture_conversation_names, err, off_the_workers, record_idle_in_thread, require_str, AppMutex,
+    AppState, HarnessExit, IdleObservation, TabKey,
 };
 use crate::changes::{Kind, ANNOUNCED_EVENTS, MAX_BATCH_MS, MIN_BATCH_MS};
 use crate::encoding::b64decode;
@@ -13,7 +13,9 @@ use crate::screen::{AttachSnapshot, SnapshotTooLarge, TerminalHandle};
 use crate::timing::{FrameTimer, LoggedAppLock};
 use portable_pty::PtySize;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 use std::time::Duration;
 
 mod cleanup;
@@ -165,7 +167,7 @@ pub(in crate::app) fn terminal_size(cols: u16, rows: u16) -> PtySize {
 ///
 /// Idempotent: a client may greet again after a reconnect.
 pub(in crate::app) fn session_hello(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -269,7 +271,7 @@ pub(in crate::app) fn term_id_suffix(term_id: &str) -> u64 {
 /// Only a shell. A worktree's agent is not created here; it is
 /// [`ensure_agent_tab`]'s, and it is the only agent the worktree gets.
 pub(in crate::app) fn term_create(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: Option<&SessionSender>,
     params: &Value,
     timer: &FrameTimer,
@@ -286,7 +288,7 @@ pub(in crate::app) fn term_create(
 /// new session re-registers and gets a fresh snapshot. Creation is
 /// `term.create`'s (a shell) or a delivery's (the agent) job.
 pub(in crate::app) fn term_attach(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -313,7 +315,7 @@ pub(in crate::app) fn term_attach(
 /// under the mutex that one child wedges the whole daemon, and off it, one
 /// worker.
 pub(in crate::app) fn term_input(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -350,7 +352,7 @@ pub(in crate::app) fn term_input(
 /// Off the lock for the same reason as [`term_input`]: the ioctl goes to a
 /// child that may not answer.
 pub(in crate::app) fn term_resize(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -383,7 +385,7 @@ pub(in crate::app) fn term_resize(
 /// the caller. An unknown id errors like the rest of the family, so a stale
 /// client drops the tab rather than acking into a terminal that is gone.
 pub(in crate::app) fn term_ack(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -511,7 +513,7 @@ impl AppState {
     /// Periodically close tabs whose worktree vanished out-of-band (nothing
     /// went through `finish_*_mutation` — e.g. the user deleted a worktree by
     /// hand). Runs beside `spawn_idle_monitor`.
-    pub fn spawn_terminal_reaper(state: Arc<Mutex<AppState>>, interval: Duration) {
+    pub fn spawn_terminal_reaper(state: Arc<AppMutex>, interval: Duration) {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(interval).await;
@@ -686,7 +688,7 @@ impl AppState {
     /// Watch every working task's harness and demote crashed/quiet ones to
     /// `idle_unreported` — the daemon-side driver for [`Self::mark_idle_tasks`].
     pub fn spawn_idle_monitor(
-        state: Arc<Mutex<AppState>>,
+        state: Arc<AppMutex>,
         quiet_threshold: Duration,
         poll_interval: Duration,
     ) {
@@ -701,7 +703,7 @@ impl AppState {
 
     /// One tick of the idle monitor: demote, reap finished routers, then ask
     /// the live agents their conversations' names.
-    fn sweep_idle(state: &Arc<Mutex<AppState>>, quiet_threshold: Duration) {
+    fn sweep_idle(state: &Arc<AppMutex>, quiet_threshold: Duration) {
         let (demoted, routers) = {
             let mut app = LoggedAppLock::lock(state, "agent.idle_monitor.sweep");
             // A router process that died mid-decision told nobody, and its
@@ -784,7 +786,7 @@ mod greeting_tests {
         }
     }
 
-    fn producer_state(root: &std::path::Path) -> Arc<Mutex<AppState>> {
+    fn producer_state(root: &std::path::Path) -> Arc<crate::app::AppMutex> {
         AppState::new_unrooted(root, "main", true, "unused.sock")
             .with_update_service(Arc::new(crate::update::UpdateService::disabled(
                 "0.2.0".into(),
@@ -1093,6 +1095,12 @@ mod idle_monitor_tests {
         let lines = crate::timing::capture_raw_holds_for_test(|| {
             AppState::sweep_idle(&state, Duration::from_secs(600));
         });
-        assert_eq!(lines, ["app_lock_hold=agent.idle_monitor.sweep/125.0"]);
+        assert_eq!(
+            lines,
+            [
+                "app_lock_hold=agent.idle_monitor.sweep/125.0",
+                "app_lock_hold=agent.self_report.capture/125.0",
+            ]
+        );
     }
 }

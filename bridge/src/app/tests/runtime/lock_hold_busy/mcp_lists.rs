@@ -1,5 +1,6 @@
 //! Focused task/work list latency through real local MCP socket pairs.
 use super::*;
+use crate::app::AppMutex;
 
 const LIST_ROUNDS: usize = 3;
 
@@ -268,7 +269,7 @@ fn matches_filter(row: &Value, key: &str, expected: &Value) -> bool {
 }
 
 async fn reader(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     plane: Arc<ControlPlane>,
     start: Arc<tokio::sync::Barrier>,
     agent: String,

@@ -1,5 +1,6 @@
 //! Measure actual owner commits, including the new native snapshot preparation.
 use super::*;
+use crate::app::AppMutex;
 
 const TASKS: usize = 16;
 const RUNS: usize = 32;
@@ -11,7 +12,7 @@ const NOW: &str = "2026-10-21T12:00:00Z";
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     task: String,
     run: String,
 }
@@ -93,7 +94,7 @@ impl Fixture {
         );
         Self {
             _directory: directory,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             task: tasks[0].clone(),
             run: "run-native-scale-0".into(),
         }

@@ -327,7 +327,8 @@ fn full_candidate_announces_accepted_absence_of_a_removed_owed_owner() {
         app.runs.remove(OWNER).unwrap();
         // Permanent departure retires the committed checkpoint; a borrowed
         // owner intentionally blocks the complete publication instead.
-        app.committed_entities.forget(OWNER);
+        app.committed_entities
+            .forget(&crate::app::scopes::ScopeKey::Run(OWNER.into()));
         app.session_registry.test_remove_tab(&fixture.key).unwrap();
         app.prepare_all_snapshot_projection().unwrap()
     };

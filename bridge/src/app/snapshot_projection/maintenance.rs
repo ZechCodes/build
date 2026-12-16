@@ -2,9 +2,10 @@
 use super::incremental::PeriodicProjection;
 use super::AppState;
 use crate::app::off_the_workers;
+use crate::app::AppMutex;
 use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct InstallTimings {
@@ -138,8 +139,9 @@ impl AppState {
         #[cfg(test)]
         drop(apply);
         let applied = Instant::now();
-        // Alias and live binding changes need a fresh admission overlay even
-        // on ticks where no workspace manifest required a write.
+        // Registry edits and live bindings commit independently of assembly.
+        // Conflicting checkout observations require Device until the accepted
+        // projection refreshes admission in publish_scope_observations.
         #[cfg(test)]
         let metadata = crate::timing::phase_samples::stage("maintenance.metadata");
         let _ownership = self.begin_snapshot_ownership();
@@ -170,7 +172,7 @@ impl AppState {
         self
     }
 
-    pub(in crate::app) fn spawn_snapshot_maintenance(state: &Arc<Mutex<Self>>) {
+    pub(in crate::app) fn spawn_snapshot_maintenance(state: &Arc<AppMutex>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -230,7 +232,7 @@ mod tests {
         app.initialize_snapshot_projection();
         let clock = app.frame_clock.clone();
         let samples = clock.capture_phases();
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(crate::app::AppMutex::new(app));
         let captured = {
             let timer = clock.frame("other");
             let app = timer.lock(&state);

@@ -3,14 +3,14 @@
 use super::scope_resolution::{CapturedScope, ResolvedScope, ScopeUse, Selector};
 use super::TabAttachment;
 use crate::api::ApiError;
-use crate::app::{require_str, rpc, AppState, TabKey};
+use crate::app::{require_str, rpc, AppMutex, AppState, TabKey};
 use crate::execution::{AfterReply, CallContext};
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub(super) fn attachment(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &CallContext,
     params: &Value,
     timer: &FrameTimer,
@@ -21,7 +21,7 @@ pub(super) fn attachment(
 }
 
 pub(in crate::app) fn term_close(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &CallContext,
     params: &Value,
     timer: &FrameTimer,
@@ -60,7 +60,7 @@ impl<'a> TabRequest<'a> {
 
     fn run<T>(
         &self,
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         after_reply: &mut AfterReply,
         apply: impl FnOnce(&mut AppState, &TabKey) -> Result<T, String>,
@@ -135,7 +135,7 @@ impl<'a> TabRequest<'a> {
 /// Adopt the alias resolved by the list. Recheck it before marking and again
 /// at the memory-only commit.
 pub(in crate::app) fn adopt_listed_workspace(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     selector: Selector,
     captured: CapturedScope,
     resolved: ResolvedScope,
@@ -148,7 +148,7 @@ pub(in crate::app) fn adopt_listed_workspace(
 }
 
 fn install_listed_workspace(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     selector: &Selector,
     captured: &CapturedScope,
     resolved: ResolvedScope,
@@ -173,7 +173,7 @@ fn install_listed_workspace(
 }
 
 fn claim_list_adoption(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     selector: &Selector,
     captured: &CapturedScope,
     resolved: &ResolvedScope,
@@ -195,7 +195,7 @@ fn claim_list_adoption(
 }
 
 struct ListAdoptionClaim {
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     id: String,
 }
 

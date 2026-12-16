@@ -1,13 +1,14 @@
 use crate::app::{
-    off_the_workers, record_activity, AppState, DeliveryRunner, LifecycleDiagnostic, PumpWake,
-    SelfReport, TabKey, TabPumps, TabRole, AGENT_DELIVERY_METHOD, NO_ANSWER_SESSION_ENDED,
+    off_the_workers, record_activity, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic,
+    PumpWake, SelfReport, TabKey, TabPumps, TabRole, AGENT_DELIVERY_METHOD,
+    NO_ANSWER_SESSION_ENDED,
 };
 use crate::harness::{AgentSession, AgentStatus};
 use crate::screen::{ScreenHandle, TERM_FLUSH_MS};
 use crate::thread::SessionInstance;
 use crate::timing::LoggedAppLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -25,7 +26,7 @@ pub(in crate::app) mod status_timing;
 /// alternatives — and never neither, because the death rites hang off a stream
 /// closing ([`open_session`] refuses a session with no stream at all).
 pub(in crate::app) fn spawn_tab_pumps(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: TabKey,
     pumps: TabPumps,
     frame_clock: Arc<crate::timing::FrameClock>,
@@ -70,7 +71,7 @@ pub(in crate::app) fn spawn_tab_pumps(
 }
 
 pub(in crate::app) fn spawn_status_pump(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: TabKey,
     session: Arc<dyn AgentSession>,
     instance: Option<SessionInstance>,
@@ -117,7 +118,7 @@ pub(in crate::app) fn spawn_status_pump(
 /// the blocking pool and back with each snapshot, because writing a snapshot
 /// down takes the app mutex.
 struct StatusPump {
-    state: std::sync::Weak<Mutex<AppState>>,
+    state: std::sync::Weak<AppMutex>,
     key: TabKey,
     session: std::sync::Weak<dyn AgentSession>,
     instance: SessionInstance,
@@ -407,7 +408,7 @@ pub(in crate::app) struct BytePump {
 /// A closed screen ends the pump without the registry: a retired tab's child
 /// may keep producing until its kill lands, and nobody is watching.
 pub(in crate::app) fn spawn_tab_pump(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: TabKey,
     session: Arc<dyn AgentSession>,
     instance: Option<SessionInstance>,
@@ -493,14 +494,14 @@ pub(in crate::app) fn still_pumping_instance(
 /// belongs under no lock at all. Both acquisitions are guarded by
 /// [`still_pumping`], because that walk is the gap between them.
 pub(in crate::app) fn end_of_session(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: &TabKey,
     session: &Arc<dyn AgentSession>,
     instance: Option<&SessionInstance>,
     screen: &ScreenHandle,
 ) {
     let ended_agent = {
-        let mut s = state.lock().unwrap();
+        let mut s = LoggedAppLock::lock(state, "agent.session_end.capture");
         if !still_pumping(&s, key, session) {
             return;
         }
@@ -609,7 +610,7 @@ pub(in crate::app) fn end_of_session(
 /// watch closing only retires that watch; only activity EOF performs the death
 /// rites because the revision channel is not a session-lifetime signal.
 pub(in crate::app) fn spawn_activity_pump(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: TabKey,
     session: Arc<dyn AgentSession>,
     instance: Option<SessionInstance>,
@@ -678,7 +679,7 @@ pub(in crate::app) fn spawn_activity_pump(
 /// filesystem walk, first.
 struct ActivityPump {
     frame_clock: Arc<crate::timing::FrameClock>,
-    state: std::sync::Weak<Mutex<AppState>>,
+    state: std::sync::Weak<AppMutex>,
     key: TabKey,
     session: std::sync::Weak<dyn AgentSession>,
     instance: SessionInstance,
@@ -686,7 +687,7 @@ struct ActivityPump {
 }
 
 /// The state and the session an [`ActivityPump`] writes for, while both last.
-type LivePump = (Arc<Mutex<AppState>>, Arc<dyn AgentSession>);
+type LivePump = (Arc<AppMutex>, Arc<dyn AgentSession>);
 
 impl ActivityPump {
     /// Stamp observation before blocking-pool scheduling and retain it through
@@ -936,7 +937,7 @@ async fn next_pump_wake(
 /// The one call that may touch the filesystem — a locator listing the harness's
 /// transcript tree — is made between the two, with the lock released, the way a
 /// turn is handed over.
-pub(in crate::app) fn capture_conversation_names(state: &Arc<Mutex<AppState>>) {
+pub(in crate::app) fn capture_conversation_names(state: &Arc<AppMutex>) {
     /// One live agent, taken out of the registry so the name can be asked for
     /// with the lock released, and put back by `key` once it is known.
     struct LiveAgent {
@@ -949,7 +950,7 @@ pub(in crate::app) fn capture_conversation_names(state: &Arc<Mutex<AppState>>) {
     }
 
     let live: Vec<LiveAgent> = {
-        let s = state.lock().unwrap();
+        let s = LoggedAppLock::lock(state, "agent.self_report.capture");
         s.session_registry
             .live_agent_snapshots()
             .into_iter()

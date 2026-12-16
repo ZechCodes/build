@@ -256,10 +256,12 @@ impl AppState {
         if patch.is_empty() {
             return;
         }
-        self.read_view.publish_delta(
+        if self.read_view.publish_delta(
             super::super::read_view::SnapshotDelta::new(self.read_view.next_version())
                 .patch_observations(patch),
-        );
+        ) {
+            self.publish_scope_observations();
+        }
     }
 
     pub(in crate::app) fn mark_observation_owner_changed(&self, id: &str) {

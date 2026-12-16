@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::device_lifecycle::AdoptionPhase;
+use crate::app::AppMutex;
 use crate::execution::dispatch::Dispatcher;
 use crate::execution::session::Opening;
 use std::sync::mpsc;
@@ -13,7 +14,7 @@ enum Event {
 
 struct LegacyShell {
     _dir: tempfile::TempDir,
-    app: Arc<Mutex<AppState>>,
+    app: Arc<AppMutex>,
     handler: FrameHandler,
     dispatcher: Arc<Dispatcher>,
     shell: Value,

@@ -2,7 +2,7 @@ use super::compaction::compact_before_turn;
 use crate::agent_message::MessageKind;
 use crate::app::conversations::FrozenLegacyDelivery;
 use crate::app::{
-    ensure_agent_tab, AgentSpawnRequest, AppState, DeliveryOutcome, DeliveryPreflight,
+    ensure_agent_tab, AgentSpawnRequest, AppMutex, AppState, DeliveryOutcome, DeliveryPreflight,
     LifecycleDiagnostic, PendingAgentTurn, Spawned, TabKey, TabRole, TurnText,
     TAB_CLOSED_UNDER_A_TURN,
 };
@@ -13,12 +13,12 @@ use crate::templates::without_trailing_standing_notes;
 use crate::thread::SessionInstance;
 use crate::timing::FrameTimer;
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Mint the `Compaction` row for a command said to a terminal session, which
 /// has no event stream of its own to report the compaction's start.
 pub(super) fn record_command_activity(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     timer: &FrameTimer,
     speaker: &CommandSpeaker<'_>,
     session: &dyn crate::harness::AgentSession,
@@ -170,7 +170,7 @@ fn framed_turn(
 /// Decide how one frozen turn reaches its exact captured destination before
 /// any provider-facing operation occurs.
 pub(in crate::app) fn preflight_delivery(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     turn: &PendingAgentTurn,
     timer: &FrameTimer,
 ) -> DeliveryPreflight {
@@ -324,7 +324,7 @@ fn exact_delivery_tab(
 /// travelled — a `Fresh` delivery is a new agent process, which the
 /// conversation records as the start of a session.
 pub(in crate::app) fn deliver(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     turn: &PendingAgentTurn,
     timer: &FrameTimer,
 ) -> Result<DeliveryOutcome, String> {

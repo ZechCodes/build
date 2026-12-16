@@ -5,6 +5,7 @@ use super::*;
 use crate::app::mcp::{
     handle_authenticated_mcp_frame, handle_done_stream, ControlPlane, Turn, MCP_CONTROL_METHOD,
 };
+use crate::app::AppMutex;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 const TOKEN: &str = "test-mcp-capability-672";
@@ -17,7 +18,7 @@ enum Surface {
     Project,
 }
 
-fn fixture(surface: Surface) -> (tempfile::TempDir, Arc<Mutex<AppState>>, String) {
+fn fixture(surface: Surface) -> (tempfile::TempDir, Arc<AppMutex>, String) {
     let (dir, repo) = init_repo();
     let mut app = qa_state(&repo, dir.path());
     let agent = match surface {
@@ -50,7 +51,7 @@ fn parse_error() -> Value {
     json!({ "ok": false, "error": "invalid MCP action request" })
 }
 
-async fn answer(state: &Arc<Mutex<AppState>>, frame: &Value) -> Option<Value> {
+async fn answer(state: &Arc<AppMutex>, frame: &Value) -> Option<Value> {
     let clock = Arc::clone(&state.lock().unwrap().frame_clock);
     let plane = ControlPlane::new(&state.lock().unwrap());
     let timer = clock.frame(MCP_CONTROL_METHOD);

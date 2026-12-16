@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::observation_reads::mixed::MixedReadContext;
+use crate::app::AppMutex;
 
 async fn prepared(
     state: &AppState,
@@ -564,7 +565,7 @@ fn mixed_capture_indexes_repeated_lineages_and_workspaces_once_with_legacy_home_
 
 struct StableDocumentFixture {
     _dir: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     handler: FrameHandler,
     plan: String,
     unrelated: String,

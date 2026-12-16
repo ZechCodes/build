@@ -1,6 +1,7 @@
 //! OFFSOURCE app/tests/mcp_task_reads child; register only after root chooses TDD build split.
 use super::*;
 use crate::app::read_context::HarnessSettings;
+use crate::app::AppMutex;
 
 fn addresses(app: &AppState) -> Arc<crate::app::read_context::McpAddresses> {
     app.read_service().mcp_addresses()
@@ -160,7 +161,7 @@ fn mcp_reset_first_publication_updates_all_own_heads_in_one_metadata_root() {
     app.initialize_read_context();
     app.initialize_snapshot_projection();
     // Passive real producers: no background delivery/waiting services.
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let _handler = AppState::handler(state.clone());
     let mut app = state.lock().unwrap();
     let old = addresses(&app);

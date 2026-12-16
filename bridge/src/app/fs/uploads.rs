@@ -3,6 +3,7 @@ use super::deferred::{FileTarget, PreparedFile};
 use super::{AppState, FileScope};
 use crate::api::v1::git::{FsUploadBeginParams, FsUploadChunkParams, FsUploadIdParams};
 use crate::api::ApiError;
+use crate::app::AppMutex;
 use crate::carrier::{Opening, SessionSender};
 use crate::scoped_upload::{Destination, StagedFile};
 use serde_json::{json, Value};
@@ -191,7 +192,7 @@ impl AppState {
             .any(|upload| upload.root.starts_with(root))
     }
 
-    pub fn spawn_upload_reaper(state: Arc<Mutex<AppState>>, interval: Duration) {
+    pub fn spawn_upload_reaper(state: Arc<AppMutex>, interval: Duration) {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(interval).await;

@@ -1,9 +1,7 @@
 use super::*;
+use crate::app::AppMutex;
 
-fn prepared_list(
-    state: &Arc<Mutex<AppState>>,
-    params: Value,
-) -> crate::carrier::PreparedObservation {
+fn prepared_list(state: &Arc<AppMutex>, params: Value) -> crate::carrier::PreparedObservation {
     state
         .lock()
         .unwrap()

@@ -639,11 +639,57 @@ Example pushes are in `fixtures/api/v1/events.json`.
 
 ### App state and its lock
 
-`AppState` (`bridge/src/app.rs`) holds the daemon's state. It is shared as
-`Arc<std::sync::Mutex<AppState>>` via `AppState::shared()`. It is a std mutex, so
-holding it across an `.await` is denied crate-wide
-(`#![deny(clippy::await_holding_lock)]` in `bridge/src/lib.rs`, which explains
-the wedge that motivated it). No tokio worker waits on it either: a task that
+Each device shares its `AppState` as `Arc<AppMutex>` through
+`AppState::shared()` in `bridge/src/app.rs`. The handle couples a published
+owner index with a private std mutex and a per-device `ScopeTable`. Every
+synchronous state section reserves its keys before acquiring the mutex.
+Direct guards, `LoggedAppLock` and `FrameTimer` all use `timing/scoped_mutex.rs`.
+The guard unlocks state before returning its reservation, including on unwind.
+Direct callers retain poison recovery and immediate try-lock behavior.
+
+`app/scopes.rs` orders claims by device, project, workspace, record or
+tracker task, conversation, then agent. A plan and a run each own a complete
+roster and history. Their typed IDs are independent of tracker tasks.
+`ReadContext::resolve_scope_owner` keeps each committed owner addressable while
+borrowed and includes every applicable workspace alias. Two runs can use one
+checkout and a project run can have no workspace. Retirement names the typed
+record, so a borrowed plan survives retirement of a run with the same ID.
+The index retains raw checkouts and an immutable version of the observed roots.
+A newly observed alias can therefore affect a borrowed record. Publication
+refreshes admission on acceptance, before notices. Uncertain roots require
+exclusive Device. A plan's own chain omits its linked implementation checkout.
+Every path that depends on that checkout, including `take_plan` locating
+conversations, keeps exclusive Device until a layer includes and revalidates
+the implementation's claims.
+
+The builder adds shared ancestors, unions keys and gives exclusive requests
+precedence. Admission grants the entire set together. Conflicting requests
+wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
+holds the table mutex.
+
+RPC and coding MCP dispatch consult the agent, tracker and workspace
+`scoped.rs` hooks. They currently defer to exclusive Device, as do unconverted
+paths such as session and creation operations, mixed delivery and MCP settles.
+Before exposing state, a narrowed dispatch reloads committed ownership under
+the app mutex and checks the guard's grant for every key and mode in every
+build. On a miss it unlocks state, releases the stale grant and retries up to
+three times. Unresolved ownership takes exclusive Device after both releases.
+Published facts and independent SQL reads bypass the gate. A source
+subscription missing from facts tries a shared project claim. Update
+admission scans live records and tries Device.
+Secret publication retries on contention.
+
+End each reservation before deferred work or a delivery drain. Callbacks,
+settles and cleanup each enter separately. Git and review fences with live
+app callbacks must precede reservations until the order audit in step 5b of
+`planning/v2/Bridge Concurrency Plan.md`. A transferable `Reservation` enters
+a synchronous `ActiveReservation` on the worker doing the work. Converting
+a timed guard back to a reservation unlocks the mutex while preserving the
+keys through a save and publication. App guards and activation cannot cross
+an await. The bridge denies Clippy's
+`await_holding_lock` and `await_holding_invalid_type` for these guards.
+
+Blocking waits stay off runtime workers. A task that
 needs the lock (the pumps in `bridge/src/app/runtime/pumps.rs`, the MCP control
 socket in `bridge/src/app/mcp.rs`, the idle monitor, the terminal reaper, the
 update checks, the workspace reclaim service's start and sweeps, an off-lock
@@ -680,14 +726,21 @@ attention and cache/sweep work run during initial warming and from lifecycle
 or periodic producers. Published list/detail replies do not wait on this work. An observation of an
 unregistered terminal workspace can schedule adoption on a separate thread.
 
-`timing.rs::FrameClock` exposes per-method `queued`, `lock_wait` and `held`
-aggregates through `bridge.stats`: each has `count`, `sum_ms`, `p50_ms`,
-`p95_ms` and `max_ms`. Counts are completed computations (one for a folded
-read), including zero wait/hold when no app lock was taken. Wait and hold sum
-all explicitly timed app-lock acquisitions within a computation. The spawn
-reservation condition variable releases AppState and reacquires it internally.
-Delivery logs report that interval, including the implicit reacquisition, as
-`spawn_wait_ms`. Queue time starts at carrier intake and includes per-wire
+`timing.rs::FrameClock` exposes per-method `queued`, `scope_wait`, `lock_wait`
+and `held` aggregates through `bridge.stats`. Each includes `count`, `sum_ms`,
+`p50_ms`, `p95_ms` and `max_ms`. Counts cover completed computations (one
+for a folded read), including zero wait and hold for lock-free reads. Timed
+acquisitions accumulate scope admission and app-mutex waits separately.
+A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
+applies and MCP frames use bounded `app.off_lock_job.apply.*` and
+`mcp.control.*` families.
+
+A spawn waiter gives up Device while the predicate is still protected,
+then waits on the condition variable. The implicit wake guard is immediately
+released, including on timeout. The waiter reserves Device again, locks
+state and rechecks the predicate against the original deadline. Delivery
+logs report the condition-variable interval as `spawn_wait_ms`.
+Queue time starts at carrier intake and includes per-wire
 admission, dispatch and blocking-pool scheduling. Delivery batches measure
 their queue time from before submission to the blocking pool. A fold keeps the
 earliest caller intake, even when carriers reach dispatch out of order.

@@ -1,10 +1,10 @@
 use crate::app::read_view::SnapshotDelta;
-use crate::app::{off_the_workers, require_str, AppState};
+use crate::app::{off_the_workers, require_str, AppMutex, AppState};
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
 use sha2::Digest as _;
 use sha2::Sha256;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A single event in a stream's authoritative log. `seq` is 1-based and dense.
@@ -80,7 +80,7 @@ impl StreamState {
 /// producer that appends `count` ordered output events (one per `interval_ms`) and
 /// a terminal `done` event into the authoritative log.
 pub(in crate::app) fn stream_start(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     params: &Value,
     timer: &FrameTimer,
 ) -> Result<Value, String> {
@@ -138,7 +138,7 @@ pub(in crate::app) fn stream_start(
 
 /// Append one event to a stream's log, completing it on `done`. Whether the
 /// stream is still there to append to.
-fn append_event(state: &Arc<Mutex<AppState>>, stream_id: &str, kind: &str, data: Value) -> bool {
+fn append_event(state: &Arc<AppMutex>, stream_id: &str, kind: &str, data: Value) -> bool {
     let mut s = state.lock().unwrap();
     let Some(stream) = s.streams.get_mut(stream_id) else {
         return false;

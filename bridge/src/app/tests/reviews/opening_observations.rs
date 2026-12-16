@@ -1,9 +1,10 @@
 //! A successful opening must publish its workspace summary before replying.
 use super::*;
 use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
+use crate::app::AppMutex;
 
-fn shared_handler(app: AppState) -> (Arc<Mutex<AppState>>, FrameHandler) {
-    let shared = Arc::new(Mutex::new(app));
+fn shared_handler(app: AppState) -> (Arc<AppMutex>, FrameHandler) {
+    let shared = Arc::new(AppMutex::new(app));
     shared.lock().unwrap().self_handle = Some(Arc::downgrade(&shared));
     let handler = AppState::handler(Arc::clone(&shared));
     (shared, handler)
@@ -103,7 +104,7 @@ async fn mcp_open_review_refreshes_initialized_workspace_observation_before_repl
 }
 
 fn deferred_open(
-    shared: &Arc<Mutex<AppState>>,
+    shared: &Arc<AppMutex>,
     workspace: &str,
 ) -> crate::app::runtime::deferred::DeferredJob {
     let (result, job) = shared
@@ -112,6 +113,20 @@ fn deferred_open(
         .dispatch_deferring("tasks.review.open", &open_params(workspace));
     result.unwrap();
     job.unwrap()
+}
+
+#[test]
+#[should_panic(expected = "cannot wait for review opening journal under a reservation")]
+fn review_open_worker_with_shared_app_rejects_reserved_fence_wait() {
+    use crate::app::scopes::{ActiveReservation, ScopeTable};
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace = workspace(&mut app, &project, "reserved opening");
+    let (shared, _handler) = shared_handler(app);
+    let job = deferred_open(&shared, &workspace);
+    let _reservation = ActiveReservation::enter(ScopeTable::default().legacy("test.opening"));
+    let _ = job.run();
 }
 
 #[test]

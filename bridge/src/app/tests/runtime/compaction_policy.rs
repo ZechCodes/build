@@ -2,6 +2,7 @@ use super::*;
 use crate::app::runtime::spawning::{
     open_agent_session, publish_agent_tab, OpenedSession, ReservedSpawn,
 };
+use crate::app::AppMutex;
 use crate::compaction::{CompactionScope, CompactionSource};
 
 const OWNER: &str = "run-policy-lifecycle";
@@ -9,7 +10,7 @@ const CONTEXT_AT: &str = "2026-10-18T12:00:00Z";
 
 struct PolicyLaunch {
     _dir: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     handler: FrameHandler,
     key: TabKey,
     agent: String,

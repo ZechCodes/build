@@ -1,11 +1,12 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::execution::CallContext;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Weak};
 use std::time::{Duration, Instant};
 
 pub(in crate::app) fn dispatch(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &CallContext,
     id: Value,
     method: &str,
@@ -43,7 +44,7 @@ pub(in crate::app) fn dispatch(
         }
     }
 }
-pub(in crate::app) fn start(state: &Arc<Mutex<AppState>>) {
+pub(in crate::app) fn start(state: &Arc<AppMutex>) {
     let mut app = state.lock().unwrap();
     if app.creation_wakeup.is_some() || app.store.is_none() {
         return;
@@ -76,7 +77,7 @@ pub(in crate::app) fn start(state: &Arc<Mutex<AppState>>) {
         state.lock().unwrap().creation_wakeup = None;
     }
 }
-fn worker(state: Weak<Mutex<AppState>>, receiver: mpsc::Receiver<()>) {
+fn worker(state: Weak<AppMutex>, receiver: mpsc::Receiver<()>) {
     let mut retries = RetryBackoff::default();
     loop {
         let Some(app) = state.upgrade() else {
@@ -138,7 +139,7 @@ impl RetryBackoff {
 }
 
 pub(super) fn reconcile_pending(
-    app: &Arc<Mutex<AppState>>,
+    app: &Arc<AppMutex>,
     writer: &StoreWriter,
     retries: &mut RetryBackoff,
     now: Instant,

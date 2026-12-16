@@ -176,7 +176,7 @@ async fn task_read_publication_preserves_another_checked_out_owner() {
     state.publish_read_metadata();
     let answer = published_task(&state, &task).await;
     assert_eq!(answer["identities"][&first_agent]["available"], true);
-    state.forget_read_owner(&first);
+    state.forget_read_owner(&crate::app::scopes::ScopeKey::Run(first.clone()));
     let answer = published_task(&state, &task).await;
     assert_eq!(answer["identities"][&first_agent]["available"], false);
     state.runs.insert(first, checked_out);

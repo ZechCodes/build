@@ -7,12 +7,12 @@
 //! the queue and travels on the drain the session's return to waiting sets
 //! off, so it lands on the compacted context.
 
-use crate::app::{AppState, PendingAgentTurn, Spawned};
+use crate::app::{AppMutex, AppState, PendingAgentTurn, Spawned};
 use crate::harness::{harness_for, AgentSession, Turn};
 use crate::models::ModelChoice;
 use crate::thread::CompactionDetail;
 use crate::timing::FrameTimer;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod ledger;
 mod tools;
@@ -286,7 +286,7 @@ fn managed_resume_compaction_due(session: &dyn AgentSession, context: Option<u64
 /// turn is sent only by a later drain — the status pump's, once the session
 /// is no longer working. See [`send_compaction`] for what sending does.
 pub(in crate::app) fn compact_before_turn(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     turn: &PendingAgentTurn,
     spawned: Spawned,
     prompt: &str,
@@ -309,7 +309,7 @@ pub(in crate::app) fn compact_before_turn(
 /// that refuses the command is logged and nothing is recorded; its reading is
 /// kept for the next turn.
 pub(in crate::app) fn send_compaction(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     timer: &FrameTimer,
     send: &CompactionSend,
 ) -> bool {

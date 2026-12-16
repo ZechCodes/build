@@ -2,6 +2,7 @@
 use super::*;
 use crate::app::read_view::ReadView;
 use crate::app::snapshot_projection::work_counts;
+use crate::app::AppMutex;
 use std::collections::BTreeMap;
 
 type Views = BTreeMap<(&'static str, String), Value>;
@@ -62,7 +63,7 @@ async fn terminal_attention_patched_views_match_full_rebuild() {
         });
     app.initialize_snapshot_projection();
     app.publish_snapshot_projection();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
     let handler = AppState::handler(Arc::clone(&state));
     for selector in [
@@ -75,7 +76,7 @@ async fn terminal_attention_patched_views_match_full_rebuild() {
 }
 
 fn assert_terminal_views_match(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     handler: &FrameHandler,
     selector: Value,
     project: &str,

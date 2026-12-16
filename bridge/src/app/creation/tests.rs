@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::HarnessContext;
 use tempfile::TempDir;
 
@@ -62,7 +63,7 @@ pub(super) fn at_boundary(boundary: Boundary) {
 
 struct Fixture {
     _root: TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     store: crate::store::Store,
 }
 impl Fixture {
@@ -92,7 +93,7 @@ impl Fixture {
         app.initialize_read_context();
         Self {
             _root: root,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             store,
         }
     }
@@ -121,7 +122,7 @@ impl Fixture {
         let store = app.store.clone().unwrap();
         Self {
             _root,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             store,
         }
     }

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::tests::project_agent::{project_agent, workspace};
+use crate::app::AppMutex;
 use crate::harness::adk::AdkSession;
 use crate::harness::installed::{CliProbe, CliReading, ListedModel, Readings};
 use crate::harness::SessionStatusSnapshot;
@@ -10,7 +11,7 @@ use crate::mcp::BridgeAction;
 struct ModelTool {
     state_root: tempfile::TempDir,
     _repo: tempfile::TempDir,
-    app: Arc<Mutex<AppState>>,
+    app: Arc<AppMutex>,
     project_id: String,
     caller_owner: String,
     caller: String,

@@ -1,8 +1,9 @@
 use super::*;
+use crate::app::AppMutex;
 
 mod attention_scope;
 
-fn counted_post(state: &Arc<Mutex<AppState>>, params: Value) -> (Value, Value) {
+fn counted_post(state: &Arc<AppMutex>, params: Value) -> (Value, Value) {
     let clock = Arc::clone(&state.lock().unwrap().frame_clock);
     let samples = clock.capture_phases();
     let timer = clock.frame("thread.post");
@@ -26,7 +27,7 @@ fn same_owner_post_saves_once_and_keeps_history_attention_receipt_and_delivery()
         if managed {
             params["operation_id"] = json!("single-post-operation");
         }
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let (answer, samples) = counted_post(&state, params.clone());
         assert_eq!(answer["ok"], true, "{answer}");
         {
@@ -100,7 +101,7 @@ fn parked_owner_post_keeps_its_separate_resume_save() {
         active.run.state = parked;
         app.finish_run_mutation(owner.clone(), active).unwrap();
         app.initialize_snapshot_projection();
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let (answer, samples) = counted_post(
             &state,
             json!({"entity_id":owner, "body":"resume committed work"}),
@@ -135,7 +136,7 @@ fn alias_owner_post_keeps_both_canonical_and_addressed_owner_saves() {
         .bind_conversation(&canonical_agent);
     app.finish_run_mutation(alias.clone(), active).unwrap();
     app.initialize_snapshot_projection();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let (answer, samples) = counted_post(
         &state,
         json!({"entity_id":alias, "agent_id":alias_agent, "conversation_id":canonical_agent, "operation_id":"alias-post-operation", "body":"canonical history from alias"}),

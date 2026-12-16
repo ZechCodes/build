@@ -7,12 +7,13 @@ use super::observations::{CheckoutObservation, ObservationRequest, ObservationSi
 use super::{AppState, CheckoutSubject, ReadSubject};
 use crate::app::read_view::shared_json::DigestPatch;
 use crate::app::read_view::{ReadViewSlot, SharedJson};
+use crate::app::AppMutex;
 use crate::changes::{BoardLists, EntityFacts, FactsRequest, ThreadTip, THREAD_PUSH_MAX_ITEMS};
 use crate::thread::Thread;
 use serde_json::{json, Value};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 #[derive(Clone, Default)]
 pub(in crate::app) struct PushFacts {
@@ -286,7 +287,7 @@ pub(in crate::app) struct FactsSource {
 }
 
 impl FactsSource {
-    pub(in crate::app) fn new(view: ReadViewSlot, state: Weak<Mutex<AppState>>) -> Self {
+    pub(in crate::app) fn new(view: ReadViewSlot, state: Weak<AppMutex>) -> Self {
         Self {
             observations: Arc::new(ObservationSink::new(view.clone(), state)),
             view,

@@ -1,1 +1,7 @@
 cognitive-complexity-threshold = 15
+# These wrappers own a synchronous state guard or thread-local activation.
+await-holding-invalid-types = [
+    "build_bridge::timing::app_lock::LoggedAppLock",
+    "build_bridge::timing::LockedFor",
+    "build_bridge::app::scopes::ActiveReservation",
+]

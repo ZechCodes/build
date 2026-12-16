@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use std::sync::Barrier;
 
 fn concurrent_admissions(method: &'static str, params: Value) {
@@ -77,7 +78,7 @@ fn concurrent_workspace_same_operation_reuses_winning_ack() {
     );
 }
 
-pub(super) fn register_legacy(state: &Arc<Mutex<AppState>>, home: &std::path::Path) {
+pub(super) fn register_legacy(state: &Arc<AppMutex>, home: &std::path::Path) {
     let path = home.join("legacy");
     std::fs::create_dir(&path).unwrap();
     let mut app = state.lock().unwrap();

@@ -17,6 +17,7 @@ mod aggregates;
 mod attachments;
 mod bounded_detail;
 mod bounded_pages;
+pub(in crate::app) mod scoped;
 mod secret_detail;
 pub(crate) mod sync_scopes;
 #[cfg(test)]

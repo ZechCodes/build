@@ -33,6 +33,7 @@ pub(in crate::app) struct DiffRefreshJob {
 }
 
 impl OffLockJob for DiffRefreshJob {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.diff_refresh";
     type Claim = RefreshClaim;
     type Decided = Option<DiffCacheEntry>;
 

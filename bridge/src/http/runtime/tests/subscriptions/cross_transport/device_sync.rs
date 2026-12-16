@@ -1,6 +1,6 @@
 use super::fixture::*;
 use super::*;
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::harness::HarnessContext;
 
 #[tokio::test]
@@ -36,7 +36,7 @@ async fn device_sync_wire_http_uses_the_same_typed_scope_and_lease_contract() {
     // A bare handler isolates this transport contract from maintenance jobs.
     // Admission remains non-blocking; use the same bounded busy retry policy
     // as the carrier tests if a writer does contend.
-    let state = std::sync::Arc::new(std::sync::Mutex::new(app));
+    let state = std::sync::Arc::new(AppMutex::new(app));
     let fixture = Fixture::new(AppState::handler(state));
     let client = fixture.http_client("device-sync-family").await;
     for (body, valid) in [

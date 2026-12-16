@@ -1267,6 +1267,7 @@ mod tests {
     mod task_secret_guard;
 
     use super::*;
+    use crate::app::AppMutex;
     use crate::{execution::FrameHandler, timing::FrameClock};
     use axum::{body::Body, http::header::CONTENT_TYPE};
     use futures_util::stream;
@@ -1922,9 +1923,8 @@ mod tests {
         .with_task_store(state_root.join("store"))
         .unwrap();
         let project_id = app_state.add_project(repo, "main".into());
-        let execution = ExecutionService::new(crate::app::AppState::handler(Arc::new(Mutex::new(
-            app_state,
-        ))));
+        let app_state = Arc::new(AppMutex::new(app_state));
+        let execution = ExecutionService::new(crate::app::AppState::handler(app_state));
         let runtime = runtime_with(
             execution,
             Arc::new(WitnessVerifier {
@@ -2032,7 +2032,7 @@ mod tests {
         .with_task_store(state_root.join("store"))
         .unwrap();
         let project_id = app_state.add_project(repo, "main".into());
-        let state = Arc::new(Mutex::new(app_state));
+        let state = Arc::new(AppMutex::new(app_state));
         let execution = ExecutionService::new(crate::app::AppState::handler(Arc::clone(&state)));
         let runtime = runtime_with(
             execution,

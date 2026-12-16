@@ -1,5 +1,6 @@
 use super::testing::{client_request, session_init};
 use super::*;
+use crate::app::AppMutex;
 use crate::test_support::off_lock::OffLockGate;
 use crate::timing::FrameClock;
 use std::future::Future;
@@ -122,7 +123,7 @@ async fn snapshots_bypass_saturated_write_and_sql_admission() {
     sql_held.release();
 }
 
-fn snapshot_state(root: &std::path::Path) -> Arc<Mutex<crate::app::AppState>> {
+fn snapshot_state(root: &std::path::Path) -> Arc<AppMutex> {
     let context =
         crate::harness::HarnessContext::resolved(root.join("unused.sock"), root.to_owned())
             .unwrap();

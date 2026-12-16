@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::changes::{Kind, KindSet, Scope};
 
 /// The refusal when a caller's `source_path` no longer names the folder its
@@ -37,9 +37,7 @@ impl AppState {
     /// Real drains run off the app mutex and revalidate through this handle.
     /// Test-only inline drains already own the app; no other request can move
     /// its sources while that synchronous borrow is held.
-    pub(in crate::app) fn source_validation_handle(
-        &self,
-    ) -> Option<std::sync::Weak<std::sync::Mutex<AppState>>> {
+    pub(in crate::app) fn source_validation_handle(&self) -> Option<std::sync::Weak<AppMutex>> {
         #[cfg(test)]
         if self.inline_deferred {
             return None;

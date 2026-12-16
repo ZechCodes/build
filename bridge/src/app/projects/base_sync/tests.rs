@@ -3,6 +3,7 @@
 //! and a cut that ran out of time leaves the source's status as it was.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::git_fixture::{git_command, git_in, init_repo_named};
 
 const MINUTE_MS: i64 = 60_000;
@@ -289,7 +290,7 @@ fn a_cut_leaves_a_slow_checkout_to_the_service() {
     let smudge_started = base.join(".git/test-smudge-started");
     let project_id = fixture.project_id.clone();
     let before = head_of(&base, "main");
-    let state = Arc::new(Mutex::new(fixture.state));
+    let state = Arc::new(AppMutex::new(fixture.state));
 
     let started = std::time::Instant::now();
     let subjects = state.lock().unwrap().cut_sync_subjects(&project_id);

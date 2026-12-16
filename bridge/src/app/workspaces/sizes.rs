@@ -9,13 +9,13 @@
 //! noted changed, so every subscribed client is sent the size. A walk that
 //! ran out of budget writes nothing, and the last size stands.
 
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::reclaim::{size_is_fresh, size_within, Budget};
 use crate::timing::LoggedAppLock;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the walker sleeps with nothing queued before it looks at the
@@ -48,7 +48,7 @@ impl AppState {
 
     /// Run the walker for the life of the daemon, on a thread of its own so
     /// no runtime worker waits on the app mutex or the disk.
-    pub fn spawn_workspace_sizes(state: Arc<Mutex<AppState>>) {
+    pub fn spawn_workspace_sizes(state: Arc<AppMutex>) {
         let spawned = std::thread::Builder::new()
             .name("bridge-sizes".into())
             .spawn(move || {
@@ -73,10 +73,7 @@ impl AppState {
 
     /// Walk the next queued workspace, if there is one, and write what it
     /// measured. `false` when nothing was queued.
-    pub(in crate::app) fn measure_next_workspace_size(
-        state: &Arc<Mutex<AppState>>,
-        now_ms: i64,
-    ) -> bool {
+    pub(in crate::app) fn measure_next_workspace_size(state: &Arc<AppMutex>, now_ms: i64) -> bool {
         let (requests, workspace_id, walk) = {
             let app = state.lock().unwrap();
             let requests = Arc::clone(&app.size_requests);

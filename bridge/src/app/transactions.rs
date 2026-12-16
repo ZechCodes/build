@@ -227,6 +227,7 @@ impl AppState {
         plan_id: String,
         active: ActivePlan,
     ) -> Result<(), String> {
+        self.assert_record_scope(|| super::scopes::ScopeKey::Plan(plan_id.to_string()));
         let now = now_rfc3339();
         let state = plan_state_str(&active.plan.state);
         let clock = self
@@ -323,6 +324,7 @@ impl AppState {
         active: ActiveRun,
         kind: RunMutationKind<'_>,
     ) -> Result<(), String> {
+        self.assert_record_scope(|| super::scopes::ScopeKey::Run(run_id.to_string()));
         let staged_adoption = match kind {
             RunMutationKind::Existing | RunMutationKind::Notice(..) => None,
             RunMutationKind::Adoption => self.stage_adoption_workspace(&run_id, &active),
@@ -447,6 +449,7 @@ impl AppState {
     /// implementation working it right now, or the primary checkout its own
     /// agent runs in when nothing is implementing it yet.
     pub(in crate::app) fn take_plan(&mut self, plan_id: &str) -> Result<ActivePlan, String> {
+        self.assert_record_scope(|| super::scopes::ScopeKey::Plan(plan_id.to_string()));
         let implementation_checkout = self
             .current_task_implementation(plan_id)
             .map(|run| run.worktree.path.clone());
@@ -463,6 +466,7 @@ impl AppState {
     }
 
     pub(in crate::app) fn take_run(&mut self, run_id: &str) -> Result<ActiveRun, String> {
+        self.assert_record_scope(|| super::scopes::ScopeKey::Run(run_id.to_string()));
         let mut active = self
             .runs
             .remove(run_id)

@@ -393,7 +393,7 @@ fn revision_621_boot_replays_outbox_without_roster_and_when_resume_is_opted_out(
         }
         let state = fixture.state.take().unwrap().shared();
         assert!(AppState::resume_after_restart(&state, fixture.root.path(), "new").is_empty());
-        fixture.state = Some(Arc::try_unwrap(state).ok().unwrap().into_inner().unwrap());
+        fixture.state = Some(Arc::try_unwrap(state).ok().unwrap().into_state());
         fixture.assert_single_reports();
         assert!(!fixture.persisted_episode().needs_notice);
         fixture.state().delivery_queue.lapse_settle_windows();

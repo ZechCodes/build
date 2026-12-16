@@ -521,7 +521,7 @@ async fn a_client_attaching_inside_a_respawn_is_carried_without_rewinding_the_cu
 /// carrier to open — so a caller that swaps the spec swaps the choice
 /// beside it, or runs a stream-json child inside a PTY and proves nothing.
 pub(in crate::app::tests) fn a_provider_running(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     spec: HarnessSpec,
 ) {
@@ -542,7 +542,7 @@ pub(in crate::app::tests) fn a_provider_running(
 /// The same, for a carrier with no terminal, handing back the choice that
 /// opens it.
 pub(in crate::app::tests) fn a_headless_provider_running(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     spec: HarnessSpec,
 ) -> ModelChoice {
@@ -1147,6 +1147,7 @@ fn term_scope_parses_run_project_and_external() {
 // ---- terminals on one original project source (#531) ----------------------
 
 use crate::app::tests::push_project_sources::{add_sources, source_selector};
+use crate::app::AppMutex;
 
 /// `params` beside one source's selector.
 fn on_source(selector: &Value, params: Value) -> Value {

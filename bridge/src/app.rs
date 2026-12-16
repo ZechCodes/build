@@ -37,6 +37,9 @@ mod rpc;
 mod rtc;
 mod runs;
 mod runtime;
+pub(crate) mod scopes;
+pub use scopes::gate::AppMutex;
+pub(crate) type AppGuard<'a> = crate::timing::AppGuard<'a, AppState>;
 mod secret_edit;
 mod secret_publication;
 mod secret_reads;
@@ -211,7 +214,9 @@ pub(crate) use runtime::terminals::{
 };
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 #[cfg(test)]
 use std::time::Duration;
 
@@ -627,7 +632,7 @@ pub struct AppState {
     /// hooks can spawn pump tasks that need the `Arc`. Dispatch paths that run
     /// in tests without an Arc simply skip pump spawning (they assert on
     /// state, not pushes).
-    self_handle: Option<std::sync::Weak<Mutex<AppState>>>,
+    self_handle: Option<std::sync::Weak<AppMutex>>,
     /// The daemon's push runtime (`liveness.rs`), where the change bus's
     /// flusher runs; the session registry holds it too, for the byte pumps.
     /// `None` is the runtime that shares the state.
@@ -1087,12 +1092,12 @@ impl AppState {
     /// Share this state so the relay handler and the done-socket listener both
     /// drive the same tasks. Stashes a weak self-handle so `&mut self` hooks
     /// can spawn pump tasks (see the `self_handle` field).
-    pub fn shared(mut self) -> Arc<Mutex<AppState>> {
+    pub fn shared(mut self) -> Arc<AppMutex> {
         if let Err(error) = self.migrate_task_read_fields() {
             eprintln!("task read metadata migration: {error}; retaining derived read fields");
         }
         self.initialize_snapshot_projection();
-        let state = Arc::new(Mutex::new(self));
+        let state = Arc::new(AppMutex::new(self));
         let (changes, watchers, push_runtime) = {
             let mut app = state.lock().unwrap();
             app.self_handle = Some(Arc::downgrade(&state));

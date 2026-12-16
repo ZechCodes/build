@@ -6,10 +6,10 @@ mod policy;
 mod report;
 pub(super) use report::idle_duration;
 
-use crate::app::{off_the_workers, AppState, DeliveryRunner};
+use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{Store, TaskStallFact};
 use crate::timing::LoggedAppLock;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
@@ -24,7 +24,7 @@ impl Drop for TaskStallService {
 
 impl AppState {
     pub async fn spawn_task_stall_service(
-        state: Arc<Mutex<Self>>,
+        state: Arc<AppMutex>,
         startup_resume: tokio::task::JoinHandle<()>,
     ) -> Option<TaskStallService> {
         let weak = Arc::downgrade(&state);
@@ -57,7 +57,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub(in crate::app) fn sweep_task_stalls_at(state: &Arc<Mutex<Self>>, now_ms: i64) {
+    pub(in crate::app) fn sweep_task_stalls_at(state: &Arc<AppMutex>, now_ms: i64) {
         let store = state
             .lock()
             .unwrap()
@@ -150,7 +150,7 @@ impl AppState {
     }
 }
 
-fn sweep(state: &Arc<Mutex<AppState>>, store: &Store, now_ms: i64) {
+fn sweep(state: &Arc<AppMutex>, store: &Store, now_ms: i64) {
     let (projects, clock) = {
         let app = state.lock().unwrap();
         let projects: Vec<_> = app
@@ -170,7 +170,7 @@ fn sweep(state: &Arc<Mutex<AppState>>, store: &Store, now_ms: i64) {
 }
 
 fn sweep_project(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     store: &Store,
     project_id: &str,
     project_key: &str,

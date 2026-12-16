@@ -10,6 +10,11 @@ pub(crate) struct ChangeKeys {
 }
 
 impl ChangeKeys {
+    /// Retains the latest producer revision even after its dirty keys are acknowledged.
+    pub(crate) fn revision(&self) -> u64 {
+        self.sequence.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn mark(&self, key: impl Into<String>) {
         self.mark_many([key.into()]);
     }

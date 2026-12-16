@@ -107,7 +107,7 @@ struct Fixture {
     agents: Arc<Mutex<Agents>>,
     public: Vec<u8>,
     clock: Arc<AtomicU64>,
-    runner: WebhookRunner<Agents>,
+    runner: WebhookRunner<Mutex<Agents>>,
 }
 
 fn fixture(answer: Result<String, HandlerFailure>) -> Fixture {
@@ -472,7 +472,7 @@ fn eventually(ready: impl Fn() -> bool) {
 fn stop_while_waiting_for_the_app_lock<T: Send + 'static>(
     fx: Fixture,
     waiting: impl FnOnce(&Fixture),
-    step: impl FnOnce(&WebhookRunner<Agents>) -> T + Send + 'static,
+    step: impl FnOnce(&WebhookRunner<Mutex<Agents>>) -> T + Send + 'static,
 ) -> (Fixture, T) {
     let fx = Arc::new(fx);
     let held = fx.agents.lock().unwrap();

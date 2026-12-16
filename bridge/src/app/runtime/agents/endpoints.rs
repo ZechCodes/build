@@ -1,8 +1,8 @@
 use crate::app::runtime::terminals::{terminal_scope_root, TerminalAttachError};
 use crate::app::{
     agent_tab_id, attach_to_tab, attach_view, optional_nonempty_string, require_str,
-    AddressedSession, AppState, DeliveryRunner, LifecycleDiagnostic, PendingAgentTurn, SelfReport,
-    TabFacts, TabKey, TurnText,
+    AddressedSession, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic, PendingAgentTurn,
+    SelfReport, TabFacts, TabKey, TurnText,
 };
 #[cfg(test)]
 use crate::app::{Tab, TabRole};
@@ -16,7 +16,7 @@ use crate::store::now_rfc3339;
 use crate::thread::SessionInstance;
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod digests;
 pub(in crate::app) use digests::{DigestCaptures, RenderedDigests};
@@ -101,7 +101,7 @@ pub(in crate::app) enum DigestScope {
 /// A client that reads `has_terminal` never asks, and one that predates the
 /// field gets a sentence rather than a blank grid it will sit in forever.
 pub(in crate::app) fn agent_attach(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -206,7 +206,7 @@ pub(in crate::app) fn agent_attach(
 /// routes `done` per owner, so an agent with nobody to report to is worse than
 /// none.
 pub(in crate::app) fn agent_start(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -269,7 +269,7 @@ pub(in crate::app) fn agent_start(
 /// Stop the turn running in one exact agent session without ending that
 /// session or posting anything to its conversation.
 pub(in crate::app) fn agent_interrupt(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     params: &Value,
     timer: &FrameTimer,
@@ -1592,7 +1592,7 @@ mod scoped_authorization_tests {
     }
 
     type Endpoint = fn(
-        &Arc<Mutex<AppState>>,
+        &Arc<crate::app::AppMutex>,
         &SessionSender,
         &Value,
         &FrameTimer,

@@ -13,6 +13,7 @@ struct RemoveUnregisteredProject {
 }
 
 impl OffLockJob for RemoveUnregisteredProject {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.remove_unregistered_project";
     type Claim = SourceDirectoryLease;
     type Decided = ();
     fn claim(&mut self) -> Self::Claim {

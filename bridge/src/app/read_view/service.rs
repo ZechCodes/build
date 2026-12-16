@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn models_snapshot_observes_new_offers_without_a_greeting_or_app_lock() {
         use crate::harness::installed::{Readings, CODEX_MODEL_LIST};
-        use std::sync::{atomic::Ordering, Arc, Mutex};
+        use std::sync::{atomic::Ordering, Arc};
         use std::time::Duration;
         let root = tempfile::tempdir().unwrap();
         let fake = Box::leak(Box::new(ChangingCatalog(
@@ -476,7 +476,7 @@ mod tests {
             service.read("models.list", &json!({})).unwrap()["models"][0]["id"],
             "old-model"
         );
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(crate::app::AppMutex::new(app));
         let guard = state.lock().unwrap();
         fake.0.store(true, Ordering::SeqCst);
         readings.fresh_reading("codex", &CODEX_MODEL_LIST, Duration::ZERO);

@@ -200,6 +200,9 @@ impl SnapshotObservations {
         } else {
             self.existing_paths.remove(&path);
         }
-        self.paths.insert(path, canonical);
+        // Keep the immutable root version when only the probe timestamp changed.
+        if self.paths.get(&path) != Some(&canonical) {
+            self.paths.insert(path, canonical);
+        }
     }
 }

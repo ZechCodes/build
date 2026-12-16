@@ -84,7 +84,7 @@ impl AppState {
 
     pub(in crate::app) fn snapshot_ownership_paths(
         &self,
-    ) -> &std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf> {
+    ) -> &imbl::OrdMap<std::path::PathBuf, std::path::PathBuf> {
         &self.snapshot_observations.paths
     }
 

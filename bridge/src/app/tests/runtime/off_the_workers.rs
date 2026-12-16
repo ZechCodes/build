@@ -439,13 +439,16 @@ async fn a_slow_workspace_operation_gives_its_turn_back_while_its_git_runs() {
 fn off_lock_apply_logs_the_jobs_fixed_label() {
     let state = crate::timing::ScopedMutex::new(());
     let lines = crate::timing::capture_raw_holds_for_test(|| {
-        let _guard = crate::timing::LoggedAppLock::lock(
+        let _guard = crate::timing::LoggedAppLock::lock_job(
             &state,
             crate::app::board::cache::DiffRefreshJob::APPLY_LABEL,
+            "run_stat",
+            "apply",
         );
     });
     assert_eq!(lines.len(), 1);
     assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 cpu_ms="));
+    assert!(lines[0].ends_with(" job_kind=run_stat settlement=apply"));
 }
 
 /// A job whose decide phase is immediate, so its apply phase falls due inside

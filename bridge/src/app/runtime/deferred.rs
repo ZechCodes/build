@@ -673,8 +673,7 @@ fn settle_job<J: OffLockJob>(
     decided: Result<J::Decided, tokio::task::JoinError>,
 ) {
     let settlement = if decided.is_ok() { "apply" } else { "abandon" };
-    let mut app =
-        LoggedAppLock::lock(state, J::APPLY_LABEL).for_job(kind.label(), settlement);
+    let mut app = LoggedAppLock::lock_job(state, J::APPLY_LABEL, kind.label(), settlement);
     match decided {
         Ok(decided) => J::apply(&mut app, claim, decided),
         Err(_) => J::abandon(&mut app, claim),

@@ -229,16 +229,31 @@ type Observe = fn(&File) -> io::Result<Place>;
 fn observe_directory(directory: &File) -> io::Result<Place> {
     let filesystem = rustix::fs::fstatfs(directory)?;
     // SAFETY: rustix, pinned to one version, declares `Fsid` as `repr(C)` over
-    // the kernel's two ints and gives no accessor; the sizes are checked here.
+    // the kernel's two ints and gives no accessor. The assertion below fails
+    // the build if its size or alignment is ever anything else.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let halves =
         unsafe { std::mem::transmute::<rustix::fs::Fsid, [libc::c_int; 2]>(filesystem.f_fsid) };
-    let [high, low] = halves.map(|half| u64::from(u32::from_ne_bytes(half.to_ne_bytes())));
     Ok(Place {
         filesystem: u64::try_from(filesystem.f_type).unwrap_or(0),
-        volume: high << 32 | low,
+        volume: volume_of(halves),
         directory: rustix::fs::fstat(directory)?.st_ino,
     })
+}
+
+#[cfg(target_os = "linux")]
+const _: () = {
+    use std::mem::{align_of, size_of};
+    assert!(size_of::<rustix::fs::Fsid>() == size_of::<[libc::c_int; 2]>());
+    assert!(align_of::<rustix::fs::Fsid>() == align_of::<[libc::c_int; 2]>());
+};
+
+/// The kernel's two ints as one number: the first is the high half, and
+/// neither is sign-extended into the other.
+#[cfg(target_os = "linux")]
+fn volume_of(halves: [libc::c_int; 2]) -> u64 {
+    let [high, low] = halves.map(|half| u64::from(u32::from_ne_bytes(half.to_ne_bytes())));
+    high << 32 | low
 }
 
 /// No filesystem off Linux has been verified, so none records a place.
@@ -1533,6 +1548,66 @@ mod tests {
             };
             assert_eq!(place.verified(), None, "{filesystem:#x}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_volume_is_the_two_ints_in_order_and_unsigned() {
+        assert_eq!(volume_of([1, 2]), 0x0000_0001_0000_0002);
+        assert_eq!(volume_of([-1, 1]), 0xFFFF_FFFF_0000_0001);
+        assert_eq!(volume_of([1, -1]), 0x0000_0001_FFFF_FFFF);
+        assert_eq!(volume_of([0, 0]), 0);
+    }
+
+    /// The filesystem type and volume as the C library reads them into the
+    /// `libc` crate's structure: another system call wrapper and another
+    /// declaration than the rustix ones `observe_directory` goes through.
+    #[cfg(target_os = "linux")]
+    fn read_through_libc(directory: &File) -> (u64, u64) {
+        use std::os::fd::AsRawFd;
+        let mut filesystem = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+        // SAFETY: fstatfs is handed a whole statfs to fill and its result is
+        // checked; the id is then read as bytes where libc declares it.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let (kind, words) = unsafe {
+            let filled = libc::fstatfs(directory.as_raw_fd(), filesystem.as_mut_ptr());
+            assert_eq!(filled, 0, "{}", io::Error::last_os_error());
+            let id = std::ptr::addr_of!((*filesystem.as_ptr()).f_fsid);
+            (
+                (*filesystem.as_ptr()).f_type,
+                id.cast::<[u32; 2]>().read_unaligned(),
+            )
+        };
+        (
+            u64::try_from(kind).unwrap_or(0),
+            u64::from(words[0]) << 32 | u64::from(words[1]),
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_place_read_matches_the_c_librarys_read_of_the_same_directory() {
+        let temporary = tempfile::tempdir().unwrap();
+        let candidates = [
+            temporary.path(),
+            Path::new("/"),
+            Path::new("/dev/shm"),
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+        ];
+        let mut volumes = Vec::new();
+        for path in candidates {
+            let Ok(directory) = File::open(path) else {
+                continue;
+            };
+            let place = observe_directory(&directory).unwrap();
+            let (filesystem, volume) = read_through_libc(&directory);
+            assert_eq!(place.filesystem, filesystem, "{}", path.display());
+            assert_eq!(place.volume, volume, "{}", path.display());
+            assert_eq!(place.directory, directory.metadata().unwrap().ino());
+            volumes.push(volume);
+        }
+        // All zero would compare nothing: some directory here must report a volume.
+        assert!(volumes.iter().any(|volume| *volume != 0), "{volumes:x?}");
     }
 
     fn entry(mode: libc::mode_t, user: libc::uid_t, inode: libc::ino_t) -> libc::stat {

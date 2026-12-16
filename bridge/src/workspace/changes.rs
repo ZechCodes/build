@@ -8,6 +8,7 @@ pub(super) struct WorkspaceMutation<'a> {
     before: Workspace,
     current: &'a mut Workspace,
     changes: &'a ChangeKeys,
+    placements: &'a WorkspacePlacements,
     topology: &'a mut HashMap<String, TopologyRegistration>,
 }
 
@@ -30,6 +31,7 @@ impl Drop for WorkspaceMutation<'_> {
         // A failed save that rolls its candidate back emits nothing. Mutators
         // that retain real checkpoint/physical changes keep their old semantics.
         if self.before != *self.current {
+            self.placements.upsert(self.current);
             self.changes.mark(self.id.clone());
             self.topology
                 .insert(self.id.clone(), TopologyRegistration::default());
@@ -56,6 +58,7 @@ impl WorkspaceRegistry {
             before: current.clone(),
             current,
             changes: &self.observation_changes,
+            placements: &self.placements,
             topology: &mut self.topology,
         })
     }
@@ -69,6 +72,7 @@ impl WorkspaceRegistry {
             self.name_requests.remove(&workspace.id);
         }
         if self.workspaces.get(&workspace.id) != Some(&workspace) {
+            self.placements.upsert(&workspace);
             self.observation_changes.mark(workspace.id.clone());
             self.topology
                 .insert(workspace.id.clone(), TopologyRegistration::default());
@@ -127,6 +131,7 @@ impl WorkspaceRegistry {
             rows.get(id)
                 .is_some_and(|workspace| workspace.waiting_for_name)
         });
+        self.placements.reconcile(&rows);
         self.workspaces = rows;
     }
 }

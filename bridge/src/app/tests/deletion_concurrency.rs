@@ -7,6 +7,7 @@ use super::*;
 use crate::app::AppMutex;
 
 mod run_roots;
+mod workspace_removal;
 
 #[test]
 fn disjoint_workspace_deletes_publish_only_after_their_own_settle() {

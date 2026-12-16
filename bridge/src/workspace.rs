@@ -33,6 +33,8 @@ pub(crate) use manifest_publication::ManifestPublication;
 #[cfg(test)]
 mod changes_tests;
 mod naming;
+mod placement;
+pub(crate) use placement::{WorkspacePlacement, WorkspacePlacementRows, WorkspacePlacements};
 mod reservation;
 mod topology;
 pub(crate) use topology::{TopologyRegistration, TopologyRevision};
@@ -169,6 +171,7 @@ pub struct WorkspaceRegistry {
     root: PathBuf,
     storage_anchor: crate::reclaim::containment::StorageAnchor,
     workspaces: WorkspaceRows,
+    placements: WorkspacePlacements,
     topology: HashMap<String, TopologyRegistration>,
     manifest_publications: HashMap<String, Weak<()>>,
     latest_probe: u64,
@@ -176,23 +179,12 @@ pub struct WorkspaceRegistry {
     /// Once per process across the workspace's agents; restart asks again if
     /// the creator's missing name has still not been supplied.
     name_requests: HashSet<String>,
-    observation_changes: Arc<crate::observation_changes::ChangeKeys>,
+    observation_changes: crate::observation_changes::ChangeKeys,
 }
 
 impl WorkspaceRegistry {
     pub fn load(root: impl Into<PathBuf>) -> Result<Self, String> {
-        let root = root.into();
-        let mut registry = Self {
-            storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
-            root,
-            workspaces: WorkspaceRows::new(),
-            topology: HashMap::new(),
-            manifest_publications: HashMap::new(),
-            latest_probe: 0,
-            git_mutations: HashMap::new(),
-            name_requests: HashSet::new(),
-            observation_changes: Default::default(),
-        };
+        let mut registry = Self::empty(root);
         registry.reload()?;
         Ok(registry)
     }
@@ -211,6 +203,7 @@ impl WorkspaceRegistry {
             storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
             root,
             workspaces: WorkspaceRows::new(),
+            placements: WorkspacePlacements::default(),
             topology: HashMap::new(),
             manifest_publications: HashMap::new(),
             latest_probe: 0,
@@ -404,6 +397,7 @@ impl WorkspaceRegistry {
     pub(crate) fn forget_memory(&mut self, id: &str) {
         self.name_requests.remove(id);
         if self.workspaces.remove(id).is_some() {
+            self.placements.remove(id);
             self.topology.remove(id);
             self.observation_changes.mark(id.to_string());
         }
@@ -426,6 +420,7 @@ impl WorkspaceRegistry {
     /// The checkout's lock marker belongs to the existing checkout and survives.
     pub(crate) fn remove_staged_adoption(&mut self, id: &str) {
         if self.workspaces.remove(id).is_some() {
+            self.placements.remove(id);
             self.topology.remove(id);
             self.observation_changes.mark(id.to_string());
         }
@@ -558,8 +553,8 @@ impl WorkspaceRegistry {
         self.workspaces.clone()
     }
 
-    pub(crate) fn workspace_row_revisions(&self) -> Arc<crate::observation_changes::ChangeKeys> {
-        Arc::clone(&self.observation_changes)
+    pub(crate) fn workspace_placements(&self) -> WorkspacePlacements {
+        self.placements.clone()
     }
 
     /// A checkout can change HEAD without replacing its Ready workspace row.

@@ -2,8 +2,8 @@
 
 use super::filesystem_claims::RemovalFilesystemClaims;
 use crate::app::AppState;
-use crate::observation_changes::ChangeKeys;
-use crate::workspace::{Workspace, WorkspaceRows};
+use crate::workspace::{WorkspacePlacement, WorkspacePlacementRows, WorkspacePlacements};
+use arc_swap::ArcSwapOption;
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -12,40 +12,82 @@ use std::sync::Arc;
 pub(super) struct RemovalAliases {
     workspace_id: String,
     root: PathBuf,
-    rows: WorkspaceRows,
-    revisions: Arc<ChangeKeys>,
-    revision: u64,
+    initial: Arc<WorkspacePlacementRows>,
+    placements: WorkspacePlacements,
+    validated: ArcSwapOption<WorkspacePlacementRows>,
     aliases: HashSet<String>,
     claims: RemovalFilesystemClaims,
 }
 
 impl RemovalAliases {
     pub(super) fn capture(app: &AppState, workspace_id: &str, root: &Path) -> Self {
-        let revisions = app.workspaces.workspace_row_revisions();
+        let placements = app.workspaces.workspace_placements();
         Self {
             workspace_id: workspace_id.to_owned(),
             root: root.to_owned(),
-            rows: app.workspaces.snapshot_rows(),
-            revision: revisions.revision(),
-            revisions,
+            initial: placements.load(),
+            placements,
+            validated: ArcSwapOption::empty(),
             aliases: Self::observed_aliases(app, workspace_id, root),
             claims: app.capture_removal_filesystem_claims(),
         }
     }
 
     pub(super) fn physically_current(&self) -> bool {
-        self.revisions.revision() == self.revision
-            && !self.claims.overlaps(&self.root, resolve_path)
-            && self.rows.iter().all(|(id, row)| {
-                *id == self.workspace_id
-                    || path_is_inside(row, &self.root) == Some(self.aliases.contains(id))
-            })
-            && self.revisions.revision() == self.revision
+        self.validated.store(None);
+        if self.claims.overlaps(&self.root, resolve_path) {
+            return false;
+        }
+        for _ in 0..3 {
+            let candidate = self.placements.load();
+            let matches = self.matches_physical(&candidate);
+            let current = self.placements.load();
+            if Arc::ptr_eq(&candidate, &current)
+                || (matches && self.covers_current(&candidate, &current))
+            {
+                if matches {
+                    self.validated.store(Some(current));
+                }
+                return matches;
+            }
+        }
+        false
     }
 
     pub(super) fn registry_current(&self, app: &AppState) -> bool {
-        self.rows.ptr_eq(&app.workspaces.snapshot_rows())
+        self.validated
+            .load_full()
+            .is_some_and(|validated| self.covers_current(&validated, &self.placements.load()))
             && Self::observed_aliases(app, &self.workspace_id, &self.root) == self.aliases
+    }
+
+    fn matches_physical(&self, rows: &WorkspacePlacementRows) -> bool {
+        self.covers_captured_owners(rows)
+            && rows.iter().all(|(id, row)| {
+                if *id == self.workspace_id {
+                    return !row.locked;
+                }
+                let was_alias = self.aliases.contains(id);
+                (!was_alias || !row.locked) && path_is_inside(row, &self.root) == Some(was_alias)
+            })
+    }
+
+    fn covers_captured_owners(&self, rows: &WorkspacePlacementRows) -> bool {
+        std::iter::once(&self.workspace_id)
+            .chain(&self.aliases)
+            .all(|id| same_placement(&self.initial, rows, id))
+    }
+
+    /// Removing an unrelated row cannot introduce a physical alias. A new
+    /// placement must be probed before its result can authorize removal.
+    fn covers_current(
+        &self,
+        probed: &WorkspacePlacementRows,
+        current: &WorkspacePlacementRows,
+    ) -> bool {
+        probed.ptr_eq(current)
+            || (self.covers_captured_owners(current)
+                && current.keys().all(|id| same_placement(probed, current, id)))
     }
 
     fn observed_aliases(app: &AppState, workspace_id: &str, root: &Path) -> HashSet<String> {
@@ -55,12 +97,18 @@ impl RemovalAliases {
     }
 }
 
-fn path_is_inside(workspace: &Workspace, root: &Path) -> Option<bool> {
+fn same_placement(a: &WorkspacePlacementRows, b: &WorkspacePlacementRows, id: &str) -> bool {
+    a.get(id)
+        .zip(b.get(id))
+        .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+}
+
+fn path_is_inside(workspace: &WorkspacePlacement, root: &Path) -> Option<bool> {
     if !resolve_path(&workspace.root)?.starts_with(root) {
         return Some(false);
     }
-    for directory in &workspace.directories {
-        if !resolve_path(&directory.path)?.starts_with(root) {
+    for path in workspace.checkout_paths() {
+        if !resolve_path(path)?.starts_with(root) {
             return Some(false);
         }
     }

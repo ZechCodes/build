@@ -3518,7 +3518,9 @@ is still current.
 Deferred filesystem work carries its checkout paths from admission to
 settlement. Workspace lifecycle checks match overlapping roots, including
 aliases across projects. Destructive workspace work verifies physical alias
-membership off-lock before changing files. The deletion lease takes over
+membership off-lock before changing files. It reads the registry's current
+checkout placements and locks, retrying the probe if a relevant placement
+changes while it runs. The deletion lease takes over
 writer exclusion after the final reclaim check and keeps it through settlement.
 Work with unresolved ownership keeps its device-wide lease. Source edit
 admission checks worker and queue state, and settlement

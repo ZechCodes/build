@@ -9,13 +9,12 @@ normal unit gate skips these cases when the URL is absent.
 
 import asyncio
 import os
-from datetime import timedelta
 
 import pytest
 import pytest_asyncio
 
 from buildapp.webhook_fingerprint_key import KeyUnavailable
-from buildapp.webhook_queue_test_support import FINGERPRINT_KEY, START, FakeClock
+from buildapp.webhook_queue_test_support import FINGERPRINT_KEY
 
 from buildapp.db_test_support import create_skrift_tables, disposable_postgres_database, session_maker_for
 from buildapp.test_webhook_key_migration import check_downgrade_refused, check_round_trip
@@ -23,8 +22,11 @@ from buildapp.webhook_key_test_support import (
     APP_SECRET,
     OTHER_APP_SECRET,
     THIRD_APP_SECRET,
+    RECORDED,
     RivalCommitsAfterFirstRead,
     a_retained_receipt,
+    differing_mount_refusal,
+    gives_no_verdict,
     markers,
     replica,
     rows,
@@ -205,21 +207,10 @@ async def test_replicas_starting_together_over_a_used_queue_never_generate_on_po
     assert {await store.key() for store in stores} == {FINGERPRINT_KEY}
 
 
-async def differing_mount_refusal(sessions, generated: timedelta) -> str:
-    """What a replica mounting another key says of a key generated ``generated`` from
-    the moment the queue's one held call was received."""
-    await replica(sessions, clock=FakeClock(START + generated)).key()
-    await a_retained_receipt(sessions)
-    with pytest.raises(KeyUnavailable, match="differ") as refusal:
-        await replica(sessions, mounted=lambda: FINGERPRINT_KEY).key()
-    return str(refusal.value)
-
-
-async def test_a_differing_mount_is_kept_when_a_held_call_is_older_than_the_generated_key_on_postgres(sessions):
-    said = await differing_mount_refusal(sessions, generated=timedelta(seconds=1))
-    assert "the mounted key may: do not remove the mounted file" in said and "remove the mount to keep" not in said
-
-
-async def test_a_differing_mount_may_go_when_no_held_call_is_older_than_the_generated_key_on_postgres(sessions):
-    said = await differing_mount_refusal(sessions, generated=-timedelta(seconds=1))
-    assert "matches every call the queue holds: remove the mount to keep it" in said
+@pytest.mark.parametrize(("made", "received", "recorded"), RECORDED.values(), ids=RECORDED)
+async def test_a_differing_mount_is_told_what_the_rows_record_and_never_which_key_matches_on_postgres(
+    sessions, made, received, recorded,
+):
+    # PostgreSQL keeps the marker's microseconds; a call's time is stored to the millisecond.
+    said = await differing_mount_refusal(sessions, made, received)
+    assert recorded in said and gives_no_verdict(said)

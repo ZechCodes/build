@@ -5,16 +5,19 @@ from __future__ import annotations
 
 import base64
 import logging
+from datetime import timedelta
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, FingerprintKeyStore
+from buildapp.webhook_fingerprint_key import KEY_FILE_ENV, FingerprintKeyStore, KeyUnavailable
 from buildapp.webhook_key_models import HostedWebhookKeyMarker, HostedWebhookKeyWrap
 from buildapp.webhook_queue import WebhookQueue
+from buildapp.webhook_queue_scope import whole_milliseconds
 from buildapp.webhook_queue_test_support import (
     FINGERPRINT_KEY,
+    START,
     FakeClock,
     call,
     paired_device,
@@ -87,6 +90,48 @@ async def a_retained_receipt(sessions, key: bytes = FINGERPRINT_KEY, clock: Fake
     queue = WebhookQueue(sessions, key, clock=clock or FakeClock())
     hook = await queue.register(device.actor, registration())
     await queue.accept(await queue.authenticate(hook.secret), call(), seal)
+
+
+MILLISECOND = whole_milliseconds(START)  # a moment with no microseconds, to place others around
+MICROSECOND = timedelta(microseconds=1)
+KEEP_BOTH = "Keep the mounted file and the stored rows as they are until it is decided which key to keep"
+VERDICTS = ("match", "remove", "discard", "delete", "may go", "is the original", "put the file back")
+# What a refusal says the rows record, by when the key was generated and when the
+# queue's one held call was received (``None``: it holds none), from ``MILLISECOND``.
+RECORDED = {
+    "a call a second before the key": (1_000_000, 0, "record a held call received before the stored key was made"),
+    "a call a second after the key": (0, 1_000_000, "record no held call received before the stored key was made"),
+    "the key 100 µs and the call 900 µs into one millisecond": (100, 900, "in the same millisecond"),
+    "the call 100 µs and the key 900 µs into one millisecond": (900, 100, "in the same millisecond"),
+    "a call in the millisecond before the key": (1_100, 900, "record a held call received before the stored key was made"),
+    "a call in the millisecond after the key": (900, 1_100, "record no held call received before the stored key was made"),
+    "no call held": (0, None, "The queue holds no call"),
+}
+
+
+def gives_no_verdict(said: str) -> bool:
+    """Whether a refusal of a differing mount keeps both keys and judges neither: no
+    time a row records shows which key a call was fingerprinted under."""
+    return said.endswith(KEEP_BOTH) and not any(verdict in said for verdict in VERDICTS)
+
+
+async def differing_mount_refusal(sessions, made: int, received: int | None) -> str:
+    """What a replica mounting another key says of a key generated ``made`` microseconds
+    into ``MILLISECOND``, over a queue whose one call was received at ``received``."""
+    key = await replica(sessions, clock=FakeClock(MILLISECOND + made * MICROSECOND)).key()
+    if received is not None:
+        await a_retained_receipt(sessions, key, FakeClock(MILLISECOND + received * MICROSECOND))
+    before = await rows(sessions)
+    for _attempt in range(2):
+        try:
+            await replica(sessions, mounted=lambda: FINGERPRINT_KEY).key()
+        except KeyUnavailable as refusal:
+            said = str(refusal)
+        else:
+            raise AssertionError("a mounted key unlike the stored one was not refused")
+    assert "differ; neither is chosen" in said and not quotes(said, key, FINGERPRINT_KEY)
+    assert await rows(sessions) == before
+    return said
 
 
 def unreachable_once(sessions):

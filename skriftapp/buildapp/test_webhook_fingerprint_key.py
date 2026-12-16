@@ -34,8 +34,11 @@ from buildapp.webhook_key_test_support import (
     THIRD_APP_SECRET,
     CommitsAfterRival,
     RivalCommitsAfterFirstRead,
+    RECORDED,
     a_retained_receipt,
     as_deployed,
+    differing_mount_refusal,
+    gives_no_verdict,
     lose_the_key,
     markers,
     mount_key_file,
@@ -505,7 +508,7 @@ async def test_over_an_unused_queue_a_replica_without_the_mount_may_generate_fir
     for _attempt in range(2):
         with pytest.raises(KeyUnavailable, match="differ") as refusal:
             await mounted.key()
-    assert "matches every call the queue holds" in str(refusal.value)  # there are none: nothing is lost
+    assert "The queue holds no call" in str(refusal.value) and gives_no_verdict(str(refusal.value))
     [marker] = await markers(sessions)
     assert marker.source == "generated" and await unmounted.key() == generated
 
@@ -521,44 +524,32 @@ async def test_a_replica_with_the_mount_that_loses_first_use_to_one_without_stop
     assert await winner.key() != FINGERPRINT_KEY
 
 
-# Which key matches the queue's history, when the mount and the store differ
+# What the stored rows record, when the mount and the store differ
 
 
-async def test_a_differing_mount_may_go_when_no_held_call_is_older_than_the_stored_key(sessions, monkeypatch, tmp_path):
-    key = await replica(sessions, clock=FakeClock(START - timedelta(days=1))).key()
-    await a_retained_receipt(sessions, key)
-    mount_key_file(monkeypatch, tmp_path)
-    with pytest.raises(KeyUnavailable, match="differ") as refusal:
-        await replica(sessions).key()
-    assert "matches every call the queue holds: remove the mount to keep it" in str(refusal.value)
+@pytest.mark.parametrize(("made", "received", "recorded"), RECORDED.values(), ids=RECORDED)
+async def test_a_differing_mount_is_told_what_the_rows_record_and_never_which_key_matches(
+    sessions, made, received, recorded,
+):
+    said = await differing_mount_refusal(sessions, made, received)
+    assert recorded in said and gives_no_verdict(said)
+    assert len([known for _made, _received, known in RECORDED.values() if known in said]) == 1
 
 
-async def test_a_differing_mount_is_kept_when_held_calls_are_older_than_a_generated_key(sessions, monkeypatch, tmp_path):
-    key = await replica(sessions, clock=FakeClock(START + timedelta(days=1))).key()
-    await a_retained_receipt(sessions)  # received before that key was generated, under the mounted one
-    before = await rows(sessions)
-    mount_key_file(monkeypatch, tmp_path)
-    for _attempt in range(2):
-        with pytest.raises(KeyUnavailable, match="differ") as refusal:
-            await replica(sessions).key()
-    assert "the mounted key may: do not remove the mounted file" in str(refusal.value)
-    assert "remove the mount to keep" not in str(refusal.value)
-    assert await rows(sessions) == before and not quotes(str(refusal.value), key, FINGERPRINT_KEY)
-
-
-async def test_a_mount_changed_after_its_key_was_adopted_is_said_to_have_changed(sessions, monkeypatch, tmp_path):
+async def test_a_mount_unlike_the_key_adopted_from_it_is_told_so_and_never_which_key_matches(
+    sessions, monkeypatch, tmp_path,
+):
     """An adopted key is the file as it was. Nothing stored can prove it against the
-    held calls, so the refusal says what is known and claims no match."""
+    held calls, so the refusal says what is known and judges neither key."""
     await a_retained_receipt(sessions)
     mount_key_file(monkeypatch, tmp_path)
     await replica(sessions, clock=FakeClock(START + timedelta(days=1))).key()
     mount_key_file(monkeypatch, tmp_path, as_deployed(bytes(reversed(FINGERPRINT_KEY))))
-    with pytest.raises(KeyUnavailable, match="differ") as refusal:
+    with pytest.raises(KeyUnavailable, match="differ; neither is chosen") as refusal:
         await replica(sessions).key()
     said = str(refusal.value)
-    assert "was imported from this mount, and the file has changed since" in said
-    assert "put the file back, or remove the mount to keep the stored key" in said
-    assert "matches every call" not in said
+    assert "was imported from a file mounted here, and the mounted file holds another key now" in said
+    assert gives_no_verdict(said) and not any(known in said for _made, _received, known in RECORDED.values())
 
 
 # Restore

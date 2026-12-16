@@ -1,7 +1,105 @@
+//! Per-acquisition resource counts. Plain phase clocks never touch the baseline.
+use super::{ClockSample, Elapsed};
+use std::cell::Cell;
+use std::time::Instant;
+
+// In log order: voluntary and involuntary switches, minor and major faults.
+type Counters = [u64; 4];
+
+thread_local! {
+    // Reservations prohibit nested app holds and the guard is thread-bound.
+    // Keep the baseline here so ordinary guards and poison errors stay small.
+    static BASELINE: Cell<Option<(Instant, Counters)>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Hold {
+    pub(super) elapsed: Elapsed,
+    counters: Option<Counters>,
+}
+
+impl Hold {
+    pub(super) fn begin() -> ClockSample {
+        let start = ClockSample::now();
+        BASELINE.set(sample().map(|counts| (start.wall, counts)));
+        start
+    }
+
+    // Keep both usage reads within the timed hold. The condvar path records
+    // the sample before its implicit release and buffers it until after wake.
+    pub(super) fn finish<R>(start: ClockSample, release: impl FnOnce() -> R) -> (Self, R) {
+        let baseline = BASELINE.take();
+        let current = sample();
+        let end = ClockSample::at_release();
+        let result = release();
+        let elapsed = end.since(start);
+        let counters = baseline
+            .filter(|(wall, _)| *wall == start.wall)
+            .zip(current)
+            .and_then(|((_, before), after)| {
+                Some([
+                    after[0].checked_sub(before[0])?,
+                    after[1].checked_sub(before[1])?,
+                    after[2].checked_sub(before[2])?,
+                    after[3].checked_sub(before[3])?,
+                ])
+            });
+        (Self { elapsed, counters }, result)
+    }
+
+    pub(super) fn append_usage(self, line: &mut String) {
+        use std::fmt::Write;
+        match self.counters {
+            Some([nvcsw, nivcsw, minflt, majflt]) => {
+                write!(
+                    line,
+                    " nvcsw={nvcsw} nivcsw={nivcsw} minflt={minflt} majflt={majflt}"
+                )
+                .unwrap();
+            }
+            None => line.push_str(
+                " nvcsw=unavailable nivcsw=unavailable minflt=unavailable majflt=unavailable",
+            ),
+        }
+    }
+}
+
+fn sample() -> Option<Counters> {
+    #[cfg(test)]
+    if let Some((next, rest)) = SAMPLES.get().split_first() {
+        SAMPLES.set(rest);
+        return *next;
+    }
+    thread_usage()
+}
+
+#[cfg(target_os = "linux")]
+fn thread_usage() -> Option<Counters> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: getrusage writes the supplied rusage on success. Read it only then.
+    let usage = unsafe {
+        if libc::getrusage(libc::RUSAGE_THREAD, usage.as_mut_ptr()) != 0 {
+            return None;
+        }
+        usage.assume_init()
+    };
+    Some([
+        usage.ru_nvcsw.try_into().ok()?,
+        usage.ru_nivcsw.try_into().ok()?,
+        usage.ru_minflt.try_into().ok()?,
+        usage.ru_majflt.try_into().ok()?,
+    ])
+}
+
+#[cfg(not(target_os = "linux"))]
+fn thread_usage() -> Option<Counters> {
+    None
+}
+
 #[cfg(test)]
 thread_local! {
-    static SAMPLES: std::cell::Cell<&'static [Option<[u64; 4]>]> =
-        const { std::cell::Cell::new(&[]) };
+    static SAMPLES: Cell<&'static [Option<Counters>]> =
+        const { Cell::new(&[]) };
 }
 
 #[cfg(test)]

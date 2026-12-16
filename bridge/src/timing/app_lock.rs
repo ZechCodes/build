@@ -1,4 +1,5 @@
 use super::scoped_mutex::{ReservedGuard, ScopedMutex};
+use super::usage::Hold;
 use super::{ClockSample, Elapsed};
 use std::time::{Duration, Instant};
 
@@ -60,7 +61,7 @@ impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
         Self {
             guard: Some(guard),
             callsite,
-            acquired_at: ClockSample::now(),
+            acquired_at: Hold::begin(),
             sink,
         }
     }
@@ -87,11 +88,10 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
     }
 
     fn unlock(&mut self) -> Elapsed {
-        let end = ClockSample::at_release();
-        drop(self.guard.take());
-        let held = end.since(self.acquired_at);
+        let guard = self.guard.take();
+        let (held, ()) = Hold::finish(self.acquired_at, || drop(guard));
         report_app_lock_hold(self.callsite, held, None, &self.sink);
-        held
+        held.elapsed
     }
 }
 
@@ -105,17 +105,18 @@ impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
 
 pub(super) fn report_app_lock_hold(
     callsite: &str,
-    held: Elapsed,
+    held: Hold,
     released_at: Option<time::OffsetDateTime>,
     sink: impl FnOnce(&str),
 ) {
-    if held.wall > LONG_APP_HOLD {
+    if held.elapsed.wall > LONG_APP_HOLD {
         use std::fmt::Write;
-        let mut line = format!("app_lock_hold={callsite}/{:.1}", held.wall_ms());
+        let mut line = format!("app_lock_hold={callsite}/{:.1}", held.elapsed.wall_ms());
         if let Some(at) = released_at {
             write!(line, " released_at={}", crate::logline::stamp_at(at)).unwrap();
         }
-        write!(line, " cpu_ms={}", held.cpu_ms()).unwrap();
+        write!(line, " cpu_ms={}", held.elapsed.cpu_ms()).unwrap();
+        held.append_usage(&mut line);
         sink(&line);
     }
 }

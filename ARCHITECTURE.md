@@ -846,7 +846,13 @@ individual hold longer than 100 ms emits `app_lock_hold=<callsite>/<held_ms>`
 after unlocking. The appended `cpu_ms` measures the holding thread over that
 same acquisition (`unavailable` if sampling fails). Both clocks start after
 scope admission and mutex acquisition. Wall time in excess of CPU includes
-both blocking and time descheduled. Deferred jobs retain the
+both blocking and time descheduled. On Linux each hold records the holding
+thread's voluntary and involuntary context switches (`nvcsw`, `nivcsw`) and
+minor and major page faults (`minflt`, `majflt`) as deltas from
+`getrusage(RUSAGE_THREAD)`. These counts cannot identify the wait site or
+its duration. All four fields read `unavailable` on other platforms, on
+a failed sample or if a counter decreases. A condition-variable wait ends
+one interval and the next acquisition starts another. Deferred jobs retain the
 `app.off_lock_job.apply.<family>` label and append a fixed `job_kind` and
 `settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
 `run_stat`, `workspace_summary` and `external_scan` by kind. This covers named

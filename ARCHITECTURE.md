@@ -877,8 +877,8 @@ saves. Publication and live roster replacement run under the app mutex.
 
 The tracker publishes task-to-project ownership after a committed task write.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
-takes the task and its dependency neighbors exclusively. It checks the
-affected set again in the SQLite writer and holds the grant through
+takes the task, its dependency neighbors and its parent chain exclusively.
+It checks the affected set again in the SQLite writer and holds the grant through
 publication of committed task and dependency observations. The task row
 version advances on every SQLite update, including dependency and
 reconciliation writes. A whole-row writer checks that version in its
@@ -889,6 +889,8 @@ recipient conversation. Each recipient's notice rechecks that recipient's
 binding, the committed event and tracking state before saving. Finishing a
 task still sends the last notice to the trackers it removed. A failed
 conversation save leaves the task write and the other recipients intact.
+The last required child’s move to Done also checks the parent’s current
+assignee and required-child counts before sending the parent’s notice.
 
 Custody admission first reads the existing project recipient. A warm notice
 claims its task, the recipient's roster and conversation owners, and shared

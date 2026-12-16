@@ -42,10 +42,12 @@ reported as such.
 
 The app secret can rotate under the same key. A store takes one app secret or two
 (``SECRET_KEY`` and, during a rotation, ``WEBHOOK_ROTATION_SECRET_KEY``: the secret
-being rotated away from). Only ``SECRET_KEY`` is ever given a wrap; the other secret
-only opens the key. When ``SECRET_KEY`` has no wrap the store adds one and keeps
-beside it the wrap the key was opened with, so the last rotation can be rolled
-back; wraps older than that one are removed. A wrap newer than it belongs to a
+being rotated away from). A key first made while both are set is committed with a
+wrap under each, ``SECRET_KEY``'s the newest, so the replicas on both sides of that
+rollout open it and so does a rollback. Once a key exists only ``SECRET_KEY`` is ever
+given a wrap; the other secret only opens the key. When ``SECRET_KEY`` has no wrap
+the store adds one and keeps beside it the wrap the key was opened with, so the last
+rotation can be rolled back; wraps older than that one are removed. A wrap newer than it belongs to a
 rotation this replica does not know: it is never displaced, and the rotation is
 refused before anything is written. Every wrap a configured secret can open must
 open, and to the same key. A rotation made without the other secret matches no
@@ -467,10 +469,16 @@ class FingerprintKeyStore:
         return made
 
     def _first_wrap(self, key: bytes) -> StoredKey:
+        """The key's first rows: a wrap under each configured app secret, ``SECRET_KEY``'s
+        the newest, as a rotation would have left them. A key first made while the app
+        secret is rotating then opens on both sides of the rollout and after a rollback."""
         key_id = uuid4()
-        _name, root = self._roots[0]
-        wrap = root.wrap(key, FIRST_VERSION, associated_data(self._environment, key_id, FIRST_VERSION))
-        return StoredKey(key_id, (wrap,))
+        oldest_first = {root.root_id: root for _name, root in reversed(self._roots)}
+        wraps = tuple(
+            root.wrap(key, version, associated_data(self._environment, key_id, version))
+            for version, root in enumerate(oldest_first.values(), FIRST_VERSION)
+        )
+        return StoredKey(key_id, wraps)
 
     async def _usable(self, db: AsyncSession, stored: StoredKey, mounted: bytes | None) -> bytes:
         """The key in ``stored``, once it is the key this process uses, agrees with the

@@ -562,7 +562,7 @@ async def test_once_both_wraps_exist_either_secret_opens_the_same_key(sessions, 
     assert await rows(sessions) == before
 
 
-async def test_only_secret_key_is_ever_given_a_wrap(sessions):
+async def test_once_a_key_exists_only_secret_key_is_ever_given_a_wrap(sessions):
     # The other secret opens the key and nothing more: naming the next secret there
     # ahead of the change writes nothing, whether or not there is room for a wrap.
     key = await replica(sessions, OLD).key()

@@ -808,3 +808,111 @@ fn workspace_checks_in_review_opening_run_outside_the_source_lock() {
     let asked = request(home.path(), &source);
     open(&store, &asked, &CheckSource).unwrap();
 }
+
+#[test]
+fn opening_revalidates_a_source_edit_that_settled_before_git_admission() {
+    check_opening_registry_change(true);
+}
+
+#[test]
+fn opening_retries_after_an_unrelated_registry_write() {
+    check_opening_registry_change(false);
+}
+
+fn check_opening_registry_change(repoint: bool) {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    struct ChangeAfterCheck<'a> {
+        store: &'a Store,
+        repoint: bool,
+        branch_created: Cell<bool>,
+        changed: Cell<bool>,
+        captured: Cell<i64>,
+        checked_after_change: Cell<bool>,
+        remote_configured: Cell<bool>,
+    }
+
+    impl OpeningHooks for ChangeAfterCheck<'_> {
+        fn check_workspace(&self, workspace: &Workspace) -> Result<(), String> {
+            if self.changed.get() {
+                self.checked_after_change.set(true);
+                if self.repoint {
+                    return Err("conflict: review source placement changed".into());
+                }
+            }
+            let generation = self.store.device_dirty_generation().unwrap();
+            self.captured.set(generation);
+            if self.branch_created.get() && !self.changed.replace(true) {
+                let (lock, waited) = crate::source_sync::SyncLock::acquire(
+                    &workspace.directories[0].source_path,
+                    Duration::ZERO,
+                )
+                .expect("source lock is free after the opening's workspace check");
+                assert!(!waited);
+                let (kind, key) = if self.repoint {
+                    ("registry", "lifecycle")
+                } else {
+                    ("project", "unrelated")
+                };
+                let writer = self.store.writer();
+                assert!(writer.device_registry_generation().unwrap().is_none());
+                let dirty = writer.mark_sync_dirty(kind, key, 1).unwrap();
+                writer
+                    .reconcile_sync_dirty(kind, key, dirty, None, 1)
+                    .unwrap();
+                assert!(writer.device_registry_generation().unwrap().is_none());
+                drop(lock);
+            }
+            Ok(())
+        }
+
+        fn source_placement_current(&self) -> Result<bool, String> {
+            Ok(self.store.device_dirty_generation().unwrap() == self.captured.get())
+        }
+
+        fn checkpoint(&self, step: OpeningStep) -> Result<(), String> {
+            if step == OpeningStep::BranchCreated {
+                self.branch_created.set(true);
+            }
+            if step == OpeningStep::RemoteConfigured {
+                self.remote_configured.set(true);
+                assert!(
+                    self.checked_after_change.get(),
+                    "configuration used a stale check"
+                );
+            }
+            Ok(())
+        }
+
+        fn workspace_changed(&self, _: &Workspace) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn dispatch_reviewer(&self, _: &Task, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let (home, source) = init_repo();
+    let store = Store::new(home.path().join("db")).unwrap();
+    let asked = request(home.path(), &source);
+    let hooks = ChangeAfterCheck {
+        store: &store,
+        repoint,
+        branch_created: Cell::new(false),
+        changed: Cell::new(false),
+        captured: Cell::new(0),
+        checked_after_change: Cell::new(false),
+        remote_configured: Cell::new(false),
+    };
+    let result = open(&store, &asked, &hooks);
+    assert!(hooks.changed.get());
+    if repoint {
+        assert!(result.unwrap_err().contains("source placement changed"));
+        assert!(!hooks.remote_configured.get());
+    } else {
+        result.unwrap();
+        assert!(hooks.remote_configured.get());
+    }
+}

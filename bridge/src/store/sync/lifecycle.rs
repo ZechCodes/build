@@ -1,6 +1,6 @@
 //! Authoritative registry rows converge under the same dirty-generation fence.
 use super::{Entity, SyncError};
-use crate::store::StoreWriter;
+use crate::store::{Store, StoreWriter};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -12,6 +12,24 @@ const FAMILIES: [&str; 5] = [
     "workspace_directory",
     "badge",
 ];
+impl Store {
+    /// Read the monotonic counter, which survives reconciliation clearing a
+    /// dirty marker. A caller holding another resource must not wait on the writer.
+    pub(crate) fn device_dirty_generation(&self) -> Result<i64, SyncError> {
+        let mut source = self
+            .read_pool()
+            .try_acquire()
+            .ok_or_else(|| SyncError::Unavailable("registry reader is busy".into()))?;
+        Ok(source.read(|read| {
+            read.connection().query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta WHERE key='device_dirty_generation'",
+                [],
+                |row| row.get(0),
+            )
+        })??)
+    }
+}
+
 impl StoreWriter {
     pub fn device_registry_generation(&self) -> Result<Option<i64>, SyncError> {
         Ok(self

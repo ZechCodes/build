@@ -50,6 +50,11 @@ pub enum OpeningStep {
 /// Git and file work run off that lock. Dispatch must deduplicate operation_id.
 pub trait OpeningHooks {
     fn check_workspace(&self, workspace: &Workspace) -> Result<(), String>;
+    /// Check the captured registry generation using only a fresh reader.
+    /// This hook runs with the source lock held and cannot call into app state.
+    fn source_placement_current(&self) -> Result<bool, String> {
+        Ok(true)
+    }
     fn workspace_changed(&self, workspace: &Workspace) -> Result<(), String>;
     fn dispatch_reviewer(&self, task: &Task, operation_id: &str) -> Result<(), String>;
     fn checkpoint(&self, _step: OpeningStep) -> Result<(), String> {

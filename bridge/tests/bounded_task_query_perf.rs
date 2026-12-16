@@ -356,7 +356,9 @@ fn query_projection_backfill_reopen_and_write_costs() {
             observe("ordinary_metadata_write", || {
                 store.save_tracker_task_activity(&task, &[], &[]).unwrap()
             });
-            task = load_task();
+            let metadata = load_task();
+            assert_eq!(metadata.title, task.title);
+            task = metadata;
             let id = format!("tc-{:026}", cycle * 3 + sample);
             let note: TaskComment = serde_json::from_value(json!({"id":id,"task_id":task.id,"author":{"kind":"agent","agent_id":"agent-cost"},"body":"new activity","created_at":"2026-10-01T01:00:00Z"})).unwrap();
             observe("history_append", || {
@@ -369,7 +371,9 @@ fn query_projection_backfill_reopen_and_write_costs() {
             observe("read_mark_write", || {
                 store.save_tracker_task_activity(&task, &[], &[]).unwrap()
             });
-            task = load_task();
+            let marked = load_task();
+            assert_eq!(marked.read_through, task.read_through);
+            task = marked;
             task.links.workspace_ids = vec![format!("workspace-{cycle}-{sample}")];
             task.trackers = vec![format!("agent-{cycle}-{sample}")];
             observe("relation_write", || {

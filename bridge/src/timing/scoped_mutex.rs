@@ -4,15 +4,24 @@ use crate::app::scopes::{self, ActiveReservation, Reservation, ScopeSet, ScopeTa
 use std::sync::{LockResult, Mutex, MutexGuard, PoisonError, TryLockError, TryLockResult};
 
 use super::app_lock::{say_raw_hold, LoggedAppLock};
+use super::usage::{Baseline, Hold};
+use super::ClockSample;
 
 pub struct ScopedMutex<T> {
-    data: Mutex<T>,
+    data: Mutex<Protected<T>>,
     table: ScopeTable,
+}
+
+// Only the current acquisition can use this slot. Keeping it under the
+// same mutex isolates overlapping holds without enlarging poison errors.
+pub(super) struct Protected<T> {
+    value: T,
+    baseline: Baseline,
 }
 
 /// Fields drop in order. Always unlock state before returning the grant.
 pub(super) struct ReservedGuard<'a, T> {
-    data: MutexGuard<'a, T>,
+    data: MutexGuard<'a, Protected<T>>,
     state: StateGuard,
     operation: ActiveReservation,
 }
@@ -22,7 +31,10 @@ pub type AppGuard<'a, T> = LoggedAppLock<'a, T, fn(&str)>;
 impl<T> ScopedMutex<T> {
     pub fn new(value: T) -> Self {
         Self {
-            data: Mutex::new(value),
+            data: Mutex::new(Protected {
+                value,
+                baseline: Baseline::default(),
+            }),
             table: ScopeTable::default(),
         }
     }
@@ -33,7 +45,7 @@ impl<T> ScopedMutex<T> {
 
     #[cfg(test)]
     pub(crate) fn into_inner(self) -> LockResult<T> {
-        self.data.into_inner()
+        map_guard(self.data.into_inner(), |protected| protected.value)
     }
 
     pub fn is_poisoned(&self) -> bool {
@@ -123,6 +135,19 @@ fn map_try_guard<T, U>(result: TryLockResult<T>, wrap: impl FnOnce(T) -> U) -> T
 }
 
 impl<'a, T> ReservedGuard<'a, T> {
+    pub(super) fn begin_hold(&mut self) -> ClockSample {
+        self.data.baseline.begin()
+    }
+
+    pub(super) fn finish_hold<R>(
+        mut self,
+        start: ClockSample,
+        release: impl FnOnce(Self) -> R,
+    ) -> (Hold, R) {
+        let baseline = std::mem::take(&mut self.data.baseline);
+        baseline.finish(start, || release(self))
+    }
+
     pub(super) fn reservation(&self) -> &Reservation {
         self.operation.grant()
     }
@@ -135,7 +160,7 @@ impl<'a, T> ReservedGuard<'a, T> {
 
     /// The spawn predicate and Condvar must stay paired with the std guard.
     /// The caller may only pass this guard straight into wait_timeout.
-    pub(super) fn release_for_wait(self) -> MutexGuard<'a, T> {
+    pub(super) fn release_for_wait(self) -> MutexGuard<'a, Protected<T>> {
         assert!(self
             .operation
             .grant()
@@ -149,12 +174,12 @@ impl<'a, T> ReservedGuard<'a, T> {
 impl<T> std::ops::Deref for ReservedGuard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
-        &self.data
+        &self.data.value
     }
 }
 
 impl<T> std::ops::DerefMut for ReservedGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        &mut self.data
+        &mut self.data.value
     }
 }

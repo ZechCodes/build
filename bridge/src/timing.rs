@@ -35,6 +35,7 @@ pub(crate) use elapsed::{ClockSample, Elapsed};
 
 mod app_lock;
 mod scoped_mutex;
+mod usage;
 use crate::app::scopes::Reservation;
 pub(crate) use app_lock::LoggedAppLock;
 use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
@@ -42,6 +43,7 @@ use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
 pub(crate) use app_lock::{capture_raw_holds_for_test, TestLockClock};
 use scoped_mutex::ReservedGuard;
 pub use scoped_mutex::{AppGuard, ScopedMutex};
+use usage::Hold;
 
 mod publication;
 pub(crate) use publication::PublicationPhase;
@@ -605,8 +607,8 @@ impl FrameTimer {
             self.record_scope_wait(waited);
         }
         let asked_at = app_lock_now();
-        let guard = state.lock_reserved(grant).unwrap();
-        let acquired_at = ClockSample::now();
+        let mut guard = state.lock_reserved(grant).unwrap();
+        let acquired_at = guard.begin_hold();
         let waited = acquired_at.wall.duration_since(asked_at);
         self.lock_wait_micros
             .fetch_add(micros(waited), Ordering::Relaxed);
@@ -744,11 +746,11 @@ impl<'a, T> LockedFor<'a, T> {
         self.timer.clock.hold_ended();
         // The predicate remains protected until the condvar handoff. Close
         // and timestamp this hold before starting the separate spawn wait.
-        let held = ClockSample::at_release().since(self.acquired_at);
-        if held.wall > LONG_APP_HOLD {
+        let (held, guard) = guard.finish_hold(self.acquired_at, std::convert::identity);
+        if held.elapsed.wall > LONG_APP_HOLD {
             log.record(stamp_release(), held);
         }
-        self.record_hold(held.wall);
+        self.record_hold(held.elapsed.wall);
         // Sample after closing the old hold, including any release timestamp.
         let wait_start = app_lock_now();
         let (wake, result) = condvar
@@ -767,8 +769,8 @@ impl<'a, T> LockedFor<'a, T> {
         let mut grant = self.state.scopes().legacy(self.timer.family());
         self.timer
             .record_scope_wait(grant.take_frame_wait().expect("fresh wake admission"));
-        let guard = self.state.lock_reserved(grant).unwrap();
-        self.acquired_at = ClockSample::now();
+        let mut guard = self.state.lock_reserved(grant).unwrap();
+        self.acquired_at = guard.begin_hold();
         self.timer
             .clock
             .hold_began(&self.timer.method, self.acquired_at.wall);
@@ -808,12 +810,10 @@ impl<'a, T> LockedFor<'a, T> {
         self.phase_sample.take();
         let guard = self.guard.take()?;
         self.timer.clock.hold_ended();
-        let end = ClockSample::at_release();
-        let result = unlock(guard);
-        let held = end.since(self.acquired_at);
+        let (held, result) = guard.finish_hold(self.acquired_at, unlock);
         #[cfg(test)]
         self.timer.mark_request("app_hold_end");
-        self.record_hold(held.wall);
+        self.record_hold(held.elapsed.wall);
         report_app_lock_hold(
             &self.timer.method.method,
             held,
@@ -844,7 +844,7 @@ impl<T> Drop for LockedFor<'_, T> {
 /// the buffer on its slow-path stack and drops it after unlocking AppState.
 pub(crate) struct SpawnWaitLog<'a> {
     timer: &'a FrameTimer,
-    releases: &'a mut [MaybeUninit<(OffsetDateTime, Elapsed)>],
+    releases: &'a mut [MaybeUninit<(OffsetDateTime, Hold)>],
     count: usize,
 }
 
@@ -856,7 +856,7 @@ impl<'a> SpawnWaitLog<'a> {
 
     pub(crate) fn new<const N: usize>(
         timer: &'a FrameTimer,
-        scratch: &'a mut MaybeUninit<[(OffsetDateTime, Elapsed); N]>,
+        scratch: &'a mut MaybeUninit<[(OffsetDateTime, Hold); N]>,
     ) -> Self {
         // SAFETY: The array and the N MaybeUninit slots have the same layout.
         // The exclusive borrow keeps the scratch storage alive and unaliased.
@@ -868,7 +868,7 @@ impl<'a> SpawnWaitLog<'a> {
         }
     }
 
-    fn record(&mut self, released_at: OffsetDateTime, held: Elapsed) {
+    fn record(&mut self, released_at: OffsetDateTime, held: Hold) {
         if let Some(slot) = self.releases.get_mut(self.count) {
             slot.write((released_at, held));
             self.count += 1;
@@ -1658,6 +1658,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 released_at="));
         assert!(lines[0].contains(" cpu_ms="));
+        assert!(lines[0].contains(" nvcsw="), "{}", lines[0]);
     }
 
     #[test]

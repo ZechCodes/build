@@ -1,4 +1,5 @@
 use super::scoped_mutex::{ReservedGuard, ScopedMutex};
+use super::usage::Hold;
 use super::{ClockSample, Elapsed};
 use std::time::{Duration, Instant};
 
@@ -56,11 +57,15 @@ impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
         Self::acquired(guard, callsite, sink)
     }
 
-    pub(super) fn acquired(guard: ReservedGuard<'a, T>, callsite: &'static str, sink: S) -> Self {
+    pub(super) fn acquired(
+        mut guard: ReservedGuard<'a, T>,
+        callsite: &'static str,
+        sink: S,
+    ) -> Self {
         Self {
+            acquired_at: guard.begin_hold(),
             guard: Some(guard),
             callsite,
-            acquired_at: ClockSample::now(),
             sink,
         }
     }
@@ -87,11 +92,10 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
     }
 
     fn unlock(&mut self) -> Elapsed {
-        let end = ClockSample::at_release();
-        drop(self.guard.take());
-        let held = end.since(self.acquired_at);
+        let guard = self.guard.take().expect("held until unlock");
+        let (held, ()) = guard.finish_hold(self.acquired_at, drop);
         report_app_lock_hold(self.callsite, held, None, &self.sink);
-        held
+        held.elapsed
     }
 }
 
@@ -105,17 +109,18 @@ impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
 
 pub(super) fn report_app_lock_hold(
     callsite: &str,
-    held: Elapsed,
+    held: Hold,
     released_at: Option<time::OffsetDateTime>,
     sink: impl FnOnce(&str),
 ) {
-    if held.wall > LONG_APP_HOLD {
+    if held.elapsed.wall > LONG_APP_HOLD {
         use std::fmt::Write;
-        let mut line = format!("app_lock_hold={callsite}/{:.1}", held.wall_ms());
+        let mut line = format!("app_lock_hold={callsite}/{:.1}", held.elapsed.wall_ms());
         if let Some(at) = released_at {
             write!(line, " released_at={}", crate::logline::stamp_at(at)).unwrap();
         }
-        write!(line, " cpu_ms={}", held.cpu_ms()).unwrap();
+        write!(line, " cpu_ms={}", held.elapsed.cpu_ms()).unwrap();
+        held.append_usage(&mut line);
         sink(&line);
     }
 }
@@ -185,7 +190,7 @@ impl TestLockClock {
 mod tests {
     use super::*;
 
-    fn measure_hold(work: impl FnOnce()) -> (f64, f64) {
+    fn measure_hold(work: impl FnOnce()) -> (f64, f64, String) {
         let state = ScopedMutex::new(());
         let line = std::cell::OnceCell::new();
         let guard = LoggedAppLock::with_sink(&state, "probe", |message| {
@@ -194,19 +199,41 @@ mod tests {
         });
         work();
         drop(guard);
-        let line = line.get().expect("a long hold logs once");
+        let line = line.into_inner().expect("a long hold logs once");
         let (wall, cpu) = line
             .strip_prefix("app_lock_hold=probe/")
             .unwrap()
             .split_once(" cpu_ms=")
             .expect("thread CPU accompanies wall time");
-        (wall.parse().unwrap(), cpu.parse().unwrap())
+        (
+            wall.parse().unwrap(),
+            cpu.split_whitespace().next().unwrap().parse().unwrap(),
+            line,
+        )
     }
 
     #[test]
     fn app_lock_sleep_counts_wall_but_little_thread_cpu() {
-        let (wall, cpu) = measure_hold(|| std::thread::sleep(Duration::from_millis(120)));
+        let (wall, cpu, line) = measure_hold(|| std::thread::sleep(Duration::from_millis(120)));
         assert!(wall >= 110. && cpu < wall / 4., "{wall} wall, {cpu} CPU");
+        #[cfg(target_os = "linux")]
+        {
+            let count = |field: &str| {
+                line.split_whitespace()
+                    .find_map(|word| word.strip_prefix(field))
+                    .unwrap_or_else(|| panic!("missing {field} in {line}"))
+                    .parse::<u64>()
+                    .unwrap()
+            };
+            assert!(count("nvcsw=") > 0, "{line}");
+            count("nivcsw=");
+            count("minflt=");
+            count("majflt=");
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!(line.ends_with(
+            " nvcsw=unavailable nivcsw=unavailable minflt=unavailable majflt=unavailable"
+        ));
     }
 
     #[test]
@@ -225,7 +252,7 @@ mod tests {
             );
             Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
         };
-        let (wall, cpu) = measure_hold(|| {
+        let (wall, cpu, _) = measure_hold(|| {
             let start = cpu_now();
             while cpu_now() - start < Duration::from_millis(120) {
                 std::hint::spin_loop();

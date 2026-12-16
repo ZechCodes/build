@@ -73,3 +73,70 @@ fn dismissing_an_ask_does_not_publish_its_dependency_peer() {
             .ask_pending
     );
 }
+
+#[test]
+fn task_ownership_snapshots_publish_creation_and_deletion() {
+    use crate::app::scopes::ScopeKey;
+    use crate::tracker::{Actor, Task};
+    use serde_json::json;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = super::tracker::tracked(home.path());
+    app.initialize_read_context();
+    let before = app.read_context.load_full().unwrap();
+    let key = app.tracker_project_path(&project).unwrap();
+    let store = app.tracker_store().unwrap().clone();
+    let mut draft = Task::drafted(
+        &key,
+        "Watched prerequisite",
+        Actor::User,
+        "2026-01-01T00:00:00Z",
+    );
+    draft.watched = true;
+    let prerequisite = store.create_tracker_task(draft, &[]).unwrap();
+    let created = app.handle(super::req(
+        "tasks.create",
+        json!({"project_id": project, "title": "Following task", "waiting_on": [prerequisite.id]}),
+    ));
+    assert_eq!(created["ok"], true, "{created}");
+    let id = created["result"]["task"]["id"].as_str().unwrap();
+    let visible = app.read_context.load_full().unwrap();
+
+    let independent = store
+        .create_tracker_task(
+            Task::drafted(
+                &key,
+                "Independent task",
+                Actor::User,
+                "2026-01-01T00:00:00Z",
+            ),
+            &[],
+        )
+        .unwrap();
+    app.note_tasks_changed(&project, &independent.id);
+    let after_single = app.read_context.load_full().unwrap();
+    let deleted = app.handle(super::req(
+        "project.delete",
+        json!({"project_id": project, "confirm": true, "tasks": "delete"}),
+    ));
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    let after_delete = app.read_context.load_full().unwrap();
+
+    for id in [id, &prerequisite.id, &independent.id] {
+        let task = ScopeKey::Task(id.to_string());
+        assert!(before.resolve_scope_owner(Some(&task), None).is_err());
+        let owner = after_single.resolve_scope_owner(Some(&task), None).unwrap();
+        assert_eq!(owner.project.as_deref(), Some(project.as_str()));
+        assert_eq!(owner.task.as_deref(), Some(id));
+        assert!(after_delete.resolve_scope_owner(Some(&task), None).is_err());
+    }
+    assert!(visible
+        .resolve_scope_owner(Some(&ScopeKey::Task(id.to_string())), None)
+        .is_ok());
+    assert!(visible
+        .resolve_scope_owner(Some(&ScopeKey::Task(prerequisite.id)), None)
+        .is_ok());
+    assert!(visible
+        .resolve_scope_owner(Some(&ScopeKey::Task(independent.id)), None)
+        .is_err());
+}

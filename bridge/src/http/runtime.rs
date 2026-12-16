@@ -40,6 +40,7 @@ use crate::execution::{
     ExecutionService, Invocation, RequestMetadata,
 };
 
+mod admission;
 mod discovery;
 mod opening_diagnostics;
 mod renewal;
@@ -191,6 +192,7 @@ struct HttpState {
     openings: Arc<Mutex<HashMap<String, MountedOpening>>>,
     accepting: Arc<AtomicBool>,
     buffers: Arc<super::limits::BufferBudget>,
+    refusals: Arc<admission::Refusals>,
     discovery: Option<Arc<discovery::Discovery>>,
     terminal_tickets: Option<Arc<terminal_tickets::TerminalTickets>>,
     #[cfg(test)]
@@ -441,6 +443,7 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             openings: Arc::new(Mutex::new(HashMap::new())),
             accepting: Arc::new(AtomicBool::new(true)),
             buffers: Arc::new(super::limits::BufferBudget::default()),
+            refusals: Arc::default(),
             discovery: None,
             terminal_tickets: Some(Arc::default()),
             #[cfg(test)]
@@ -478,7 +481,7 @@ async fn resource_response(
     let authority = state
         .verify_bearer(bearer, request.extensions())
         .await
-        .map_err(auth_refusal)?;
+        .map_err(|error| admission::unverified(state, error))?;
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;
@@ -508,17 +511,9 @@ async fn resource_response(
     timer.resource(&trace, &operation.method);
     let events =
         subscriptions::resource_events(&streams, request.headers(), operation.requires_events)?;
-    let reservation = Arc::new(
-        state
-            .buffers
-            .reserve_for_family(
-                operation.request_max_bytes,
-                operation.response_max_bytes,
-                &opening_budget,
-                &authority.identity.family_id,
-            )
-            .map_err(|_| refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded"))?,
-    );
+    let family = &authority.identity.family_id;
+    let reservation =
+        Arc::new(admission::admit(state, operation, &opening_budget, family, &output).await?);
     let metadata = request_metadata(request.headers())?;
     let body_authorization = request_authorization.clone();
     let body_deadline = body_authorization
@@ -1260,6 +1255,7 @@ pub(crate) use tests::secret_qualification::HttpQualification;
 mod tests {
     pub(super) mod advertised;
     mod discovery;
+    mod large_calls;
     mod project_unread;
     mod secret_edit;
     pub(super) mod secret_qualification;

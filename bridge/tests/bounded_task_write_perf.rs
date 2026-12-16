@@ -395,13 +395,14 @@ impl MetadataFixture {
         self.sample += 1;
     }
 
-    fn verify_metadata(&self, store: &Store) {
+    fn verify_metadata(&self, store: &Store) -> Task {
         let actual = store.load_tracker_task(&self.task.id).unwrap().unwrap();
         assert_eq!(actual.title, self.task.title);
         assert_eq!(actual.labels, self.task.labels);
         assert_eq!(actual.status, self.task.status);
         assert_eq!(actual.updated_at, self.task.updated_at);
         assert_eq!(actual.body, self.task.body);
+        actual
     }
 }
 
@@ -414,7 +415,7 @@ fn store_metadata_series(huge: bool, prefix: &'static str) {
     };
     for sample in 0..5 {
         fixture.write(if sample == 0 { "first" } else { "warm" }, 0, save);
-        fixture.task = store.load_tracker_task(&fixture.task.id).unwrap().unwrap();
+        fixture.task = fixture.verify_metadata(&store);
     }
     for cycle in 0..5 {
         // Independent DDL invalidates the real Store writer's cached bytecode.
@@ -444,10 +445,9 @@ fn store_metadata_series(huge: bool, prefix: &'static str) {
                 cycle,
                 save,
             );
-            fixture.task = store.load_tracker_task(&fixture.task.id).unwrap().unwrap();
+            fixture.task = fixture.verify_metadata(&store);
         }
     }
-    fixture.verify_metadata(&store);
 }
 
 #[test]

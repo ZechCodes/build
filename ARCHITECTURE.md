@@ -605,15 +605,154 @@ bridge's user with mode 0600. Creation refuses that reserved namespace as a
 destination, including case variants, so a published user file is never
 mistaken for staging.
 
-Only the upload that created a staging file removes it. The bridge does not
-clean staging when it starts: it walks no tree and deletes nothing. Two
-bridges can serve one root (prod and dev share their project and workspace
-roots after a migration), and a bridge looking at the tree cannot tell a file
-its own stopped upload left from a peer's live upload, so a staging file left
-by a bridge that stopped mid-upload stays until someone removes it. #42
-restores that cleanup from a record each bridge keeps of its own uploads. The
-boot-time sweep this replaces walked every known root with the app lock held
+A staging file is removed by the upload that created it or, when that upload's
+process died first, by the next start of the same bridge. Before an upload
+creates its staging file the bridge writes a marker named for the upload ID
+into its own state directory, under `upload-staging/<process>/` where
+`<process>` is a random name each process picks (`staging_ledger.rs`). The
+marker records the staging directory as the bridge opened it, the place that
+directory was (below) and, once the file exists, the file's inode. The ledger
+must be private: `upload-staging` and the process directory are opened
+without following a link and must be directories owned by the bridge's user
+with no access for group or others. The marker is created exclusively, mode
+0600, through that process directory, and removed through the same handle
+when the upload settles: finish, abort, failed publication, session end or
+idle expiry. An upload is refused when the ledger fails that check, when the
+marker cannot be written, when the directory's place cannot be read, or when
+the directory is not a plain absolute path that fits a marker (16 KiB).
+
+Durability is best effort. Each marker write is synced, and every upload
+syncs its process directory, `upload-staging` and the state directory before
+it creates staging, whichever upload created them. Removing a marker is not
+synced, so a settled upload's marker can reappear after a power cut; the next
+start finds nothing, or something else, at its name and retires it. A process
+that dies after creating a staging file and before recording its inode leaves
+an empty `.build-upload-<uuid>.part` that is never cleaned up: its marker
+names no file, removes nothing and is retired.
+
+The place is the filesystem type and filesystem ID from one `fstatfs` and the
+directory's inode from `fstat`, read from the descriptor the staging file is
+created through. It is recorded only on Linux, only when the ID is not zero,
+and only for the filesystems whose ID was read in the kernel source:
+
+- Btrfs: the ID is the filesystem's UUID folded to 64 bits, with the
+  subvolume's ID mixed in. Within one filesystem a native snapshot or another
+  subvolume therefore reports a different ID. Nothing more is claimed for
+  Btrfs.
+- ext2, ext3 and ext4: the ID is the on-disk UUID folded to 64 bits. It is
+  not the UUID itself.
+- XFS: the ID is the number of the block device the filesystem is mounted
+  from at the time, not anything stored on it.
+- tmpfs: the ID is a UUID folded to 64 bits, generated when the tmpfs
+  instance is created and reported by every mount of that instance. It does
+  not survive a reboot, and neither do the files, which is why tmpfs is
+  listed all the same.
+
+On any other filesystem (NFS, FUSE, overlayfs, ZFS and the rest), on one that
+reports a zero ID, and off Linux, a marker records no place and start-up
+cleanup never unlinks for it (#69).
+
+At start, the markers filed under earlier processes are the uploads those
+processes left unsettled. That holds for one process per state directory: a
+second process started on a state directory another still serves would take
+that process's live uploads for left ones. Before it acts on any marker,
+cleanup opens `upload-staging` under the same privacy check, and then every
+entry in it that is named as a process names itself (a version 4 UUID of
+the RFC 4122 variant, in the lowercase hyphenated spelling), other than the
+running process's own. Each of those must be a private directory by that
+check. If one is not (a link, a file, another user's directory, or one open
+to group or others), cleanup reports itself unavailable and removes nothing.
+An entry of `upload-staging` with any other name, a UUID of another version
+or variant included, is not the bridge's: it is not opened, listed or
+removed.
+
+A marker is read only when it is a regular file owned by the bridge's user
+with no access for group or others, opened without following a link and
+without waiting on a pipe. Its record must be whole and spelled as
+the writer spells it: at most 16 KiB, a plain absolute directory with no `.`,
+`..`, doubled or trailing separator, a place the writer could have recorded,
+and the inode, with nothing missing or added. Any other entry or record is
+retired without touching a source.
+
+Retiring a marker is best effort: one unlink of that one name, not recursive
+and not checked. An entry it cannot remove, such as a directory, stays. A
+process directory is removed once it is empty, so one that still holds such
+an entry, or a marker kept for a retry, stays too, and each start passes
+over it again.
+
+For a whole record, cleanup opens the recorded directory without following a
+link in its last component, reads the place from that descriptor and compares
+all three values with the record, then looks up the upload's staging name
+through the same descriptor. It unlinks the entry, through that descriptor,
+only when it is a regular file owned by the bridge's user with the recorded
+inode. An upload that settles while the bridge runs unlinks its staging the
+same way through the directory it kept open, comparing with the file it still
+holds. Both end in one of three ways:
+
+- The staged file is there: it is unlinked and the marker removed.
+- A verified mismatch: nothing is at the name, something else is, the
+  directory is gone, is no longer a directory, cannot be opened by its
+  recorded path because the path is too long, or is in a different place, or
+  the record has no place. The entry is left and the marker removed.
+- The marker, the directory, its place or the entry could not be read, or the
+  unlink failed, for any other reason. The marker is kept and the next start
+  tries again.
+
+The comparison establishes one thing: the directory the unlink goes through
+reports the recorded filesystem type, filesystem ID and inode number. It does
+not prove that this is the directory the upload staged in. A link in an
+earlier component of the recorded path is followed, and a replaced ancestor
+can lead to another directory; cleanup acts there only when that directory
+reports the same three values, and what tells two directories apart is no
+more than the list above says for each filesystem. Nor does a match prove
+the same allocation. Inode numbers are reused, so a staging file restored
+under its original name into a recreated directory can be removed as the
+orphan it is. These limits apply:
+
+- The bridge removes a name only when, at check time, it is a regular file
+  owned by the bridge's user with the recorded inode, in the directory the
+  recorded path opens with its last component not followed, and that
+  directory reports the recorded place. The check and the unlink are separate
+  calls. An actor able to write in that directory can swap the entry between
+  them, and one able to write in its ancestors chooses which directory the
+  path opens; both are outside the guarantee.
+- A writable block-level copy can match. An LVM snapshot, disk image or
+  clone of a Btrfs or ext filesystem, made by an administrator and mounted
+  writable, carries the same UUID, subvolume IDs and inodes, so it can report
+  the recorded place. When the recorded path leads into such a copy, cleanup
+  removes the copy's staging file. An XFS copy is told apart for as long as
+  it is mounted from a device with a different number; once the copy holds
+  the recorded device number, it matches as well. tmpfs has no such copy.
+- XFS whose device number changed between the upload and the next start is a
+  different place: the staging file is left and its marker retired.
+- This was analysed from the kernel's source (v6.12: `btrfs_statfs`,
+  `ext4_statfs`, `ext2_statfs`, `uuid_to_fsid`, `xfs_fs_statfs`,
+  `shmem_statfs`) and documentation. It was not reproduced on a Btrfs
+  snapshot, on a block-level copy or across a reboot.
+
+This cleanup is handed the state directory and nothing else. It lists no
+directory outside it, costs one directory open and one lookup per marker and
+takes no app lock. A process has at most 64 uploads open, but markers kept
+for a retry carry over from start to start, so the number of markers is not
+bounded by 64. It runs off the runtime workers and the relay dial does not
+wait for it, since a recorded directory can sit on a slow mount. The
+boot-time sweep it replaces walked every known root with the app lock held
 and kept client frames waiting 53 s on a large machine (#27).
+
+Two bridges can serve one root (prod and dev share their project and
+workspace roots after a migration). A peer writes its markers into its own
+state directory, and `buildctl migrate` copies a fixed list of state entries
+that does not include `upload-staging`, so this cleanup removes no peer's
+upload staging on any root, mount or alias. Upload staging with no marker is
+never removed automatically. That covers a peer's, and staging left by a
+bridge older than #42 that stopped mid-upload: such a file stays beside its
+destination until someone removes it by hand. So does staging whose marker
+was retired with the file left, as above. A running owner removes its idle
+staging after ten minutes, but the age of a `.build-upload-*.part` file does
+not prove its upload has settled. A bridge older than #27 still runs the old
+sweep when it starts and can remove a newer bridge's live staging on a shared
+root. A newer bridge cannot prevent that; it ends when no such bridge is
+running.
 
 File writes, creation, host `fs.mkdir`, and upload operations use the deferred
 drain in `app/fs/deferred.rs`. They capture source identities under the app

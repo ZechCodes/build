@@ -876,6 +876,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         &runtime.harness_context.state_root,
     ))
     .await;
+    clean_startup_upload_staging(runtime.harness_context.state_root.clone());
     // The relay socket redials on the liveness runtime while RTC is allowed. The main thread waits for the signal that ends the
     // daemon; the socket task is aborted then, which is the socket generation
     // ending the way every other end does (`relay::RelayConnection`'s drop).
@@ -1133,6 +1134,25 @@ fn spawn_resume_after_restart(
         }
     });
     (task, custody_ready)
+}
+
+/// Removes the upload staging that earlier processes of this bridge left
+/// unsettled, by the markers in the state directory. A marker names a
+/// directory on a project source, which can sit on a slow or dead mount, so
+/// this runs outside runtime workers and nothing waits for it.
+fn clean_startup_upload_staging(state_root: std::path::PathBuf) {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let report = match build_bridge::staging_ledger::clean_previous_uploads(&state_root) {
+            Ok(cleanup) if cleanup == Default::default() => return,
+            Ok(cleanup) => format!(
+                "upload staging cleanup: removed {}, left {}, deferred {}",
+                cleanup.removed, cleanup.left, cleanup.deferred
+            ),
+            Err(_) => "upload staging cleanup unavailable".to_string(),
+        };
+        let _ = writeln!(std::io::stderr().lock(), "{report}");
+    });
 }
 
 /// Stage cleanup is startup I/O and runs outside runtime workers.
@@ -1698,7 +1718,8 @@ mod tests {
     /// Startup cleanup once walked every project tree for upload staging with
     /// the app lock held, and client frames waited 53 s behind it (#27). What
     /// runs between update probation and the relay dial is handed no app
-    /// state, so it has no app lock to take.
+    /// state, so it has no app lock to take. Upload staging is cleaned there
+    /// from the state directory's markers alone (#42).
     #[test]
     fn startup_cleanup_before_the_relay_dial_is_handed_no_app_state() {
         let source = include_str!("main.rs");
@@ -1717,6 +1738,12 @@ mod tests {
         assert!(
             cleanup.contains("sweep_startup_secret_profiles("),
             "the startup cleanup is not between probation and the relay dial:\n{cleanup}"
+        );
+        assert!(
+            cleanup.contains(
+                "clean_startup_upload_staging(runtime.harness_context.state_root.clone());"
+            ),
+            "upload staging cleanup is not handed the state directory alone:\n{cleanup}"
         );
     }
 

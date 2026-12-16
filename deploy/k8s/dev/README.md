@@ -275,9 +275,13 @@ nothing else.
    secret can make the key, and they give it a wrap under `SECRET_KEY`.
 
    A replica that logs `webhook fingerprint key unavailable at a rotation
-   check` or `not checked at a rotation check` has confirmed neither. Find
-   the cause in the table above; the replica checks again every minute and
-   logs one of the two results once it can.
+   check` or `not checked at a rotation check` has confirmed neither by that
+   line. Find the cause in the table above; the replica checks again every
+   minute and logs the failure each time. Once it can check again, a
+   replica that has not yet logged a result in this rollout logs one of the
+   two. A replica that had already logged `ready` in this rollout logs it
+   again only if the stored key rows or the mount changed in between. Its
+   earlier `ready` line still counts, so do not wait for a second one.
 
    A key first made during the rollout is safe on both sides of it. A
    replica that has both secrets commits the key with a wrap under each

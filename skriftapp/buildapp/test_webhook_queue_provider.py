@@ -301,6 +301,27 @@ async def test_a_rotation_check_that_cannot_open_the_key_says_so_each_time_and_k
     assert await versions(maker) == [1]
 
 
+async def test_a_ready_replica_that_recovers_from_a_failed_check_does_not_say_ready_again(monkeypatch, caplog):
+    maker = await database()
+    await witness(maker)
+    restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
+    app = app_on(maker)
+    caplog.clear()  # the replica that made the key said it was ready too
+
+    def unreachable():
+        raise ConnectionError("the database did not answer")
+
+    with caplog.at_level(logging.INFO):
+        await open_existing_key(app)  # ready, naming the wrap under the new secret
+        with monkeypatch.context() as outage:
+            outage.setattr(provider.key_store_for_app(app), "_sessions", unreachable)
+            await rotation_checks(app, 1)
+        await rotation_checks(app, 2)  # the rows and the mount are as they were
+    assert len(said(caplog, "webhook fingerprint key not checked at a rotation check", logging.ERROR)) == 1
+    ready = said(caplog, "webhook fingerprint key ready", logging.INFO)
+    assert len(ready) == 1 and "SECRET_KEY opens wrap version 2" in ready[0]
+
+
 @pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
 async def test_a_rotation_check_says_no_more_of_an_unexpected_failure_than_its_type(failure, caplog):
     app = app_on(await database(), FailingKeyStore(failure))

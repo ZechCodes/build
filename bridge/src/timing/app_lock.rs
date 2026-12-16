@@ -185,7 +185,7 @@ impl TestLockClock {
 mod tests {
     use super::*;
 
-    fn measure_hold(work: impl FnOnce()) -> (f64, f64) {
+    fn measure_hold(work: impl FnOnce()) -> (f64, f64, String) {
         let state = ScopedMutex::new(());
         let line = std::cell::OnceCell::new();
         let guard = LoggedAppLock::with_sink(&state, "probe", |message| {
@@ -194,19 +194,41 @@ mod tests {
         });
         work();
         drop(guard);
-        let line = line.get().expect("a long hold logs once");
+        let line = line.into_inner().expect("a long hold logs once");
         let (wall, cpu) = line
             .strip_prefix("app_lock_hold=probe/")
             .unwrap()
             .split_once(" cpu_ms=")
             .expect("thread CPU accompanies wall time");
-        (wall.parse().unwrap(), cpu.parse().unwrap())
+        (
+            wall.parse().unwrap(),
+            cpu.split_whitespace().next().unwrap().parse().unwrap(),
+            line,
+        )
     }
 
     #[test]
     fn app_lock_sleep_counts_wall_but_little_thread_cpu() {
-        let (wall, cpu) = measure_hold(|| std::thread::sleep(Duration::from_millis(120)));
+        let (wall, cpu, line) = measure_hold(|| std::thread::sleep(Duration::from_millis(120)));
         assert!(wall >= 110. && cpu < wall / 4., "{wall} wall, {cpu} CPU");
+        #[cfg(target_os = "linux")]
+        {
+            let count = |field: &str| {
+                line.split_whitespace()
+                    .find_map(|word| word.strip_prefix(field))
+                    .unwrap_or_else(|| panic!("missing {field} in {line}"))
+                    .parse::<u64>()
+                    .unwrap()
+            };
+            assert!(count("nvcsw=") > 0, "{line}");
+            count("nivcsw=");
+            count("minflt=");
+            count("majflt=");
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!(line.ends_with(
+            " nvcsw=unavailable nivcsw=unavailable minflt=unavailable majflt=unavailable"
+        ));
     }
 
     #[test]
@@ -225,7 +247,7 @@ mod tests {
             );
             Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
         };
-        let (wall, cpu) = measure_hold(|| {
+        let (wall, cpu, _) = measure_hold(|| {
             let start = cpu_now();
             while cpu_now() - start < Duration::from_millis(120) {
                 std::hint::spin_loop();

@@ -35,6 +35,7 @@ pub(crate) use elapsed::{ClockSample, Elapsed};
 
 mod app_lock;
 mod scoped_mutex;
+mod usage;
 use crate::app::scopes::Reservation;
 pub(crate) use app_lock::LoggedAppLock;
 use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
@@ -1658,6 +1659,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 released_at="));
         assert!(lines[0].contains(" cpu_ms="));
+        assert!(lines[0].contains(" nvcsw="), "{}", lines[0]);
     }
 
     #[test]

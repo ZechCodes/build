@@ -18,6 +18,7 @@ enum Footprint {
         project: Option<String>,
         paths: Vec<PathBuf>,
         git_sources: Vec<PathBuf>,
+        writer_root: Option<PathBuf>,
     },
     SourceSync {
         paths: Vec<PathBuf>,
@@ -138,10 +139,11 @@ impl AppState {
             .then(|| match git.call.filesystem_paths() {
                 Some(paths) => {
                     let git_sources = git.call.git_removal_sources();
-                    if git_sources.is_empty() {
+                    let writer_root = git.call.checkout_removal_root();
+                    if git_sources.is_empty() && writer_root.is_none() {
                         self.claim_filesystem_paths(paths)
                     } else {
-                        self.claim_removal_filesystem(None, paths, git_sources)
+                        self.claim_removal_filesystem(None, paths, git_sources, writer_root)
                     }
                 }
                 None => self.claim_device_filesystem(),
@@ -153,6 +155,7 @@ impl AppState {
         project: Option<String>,
         paths: impl IntoIterator<Item = &'a Path>,
         git_sources: impl IntoIterator<Item = &'a Path>,
+        writer_root: Option<&Path>,
     ) -> FilesystemLease {
         let paths = self.filesystem_paths(paths);
         let git_sources = self.filesystem_paths(git_sources);
@@ -161,6 +164,7 @@ impl AppState {
                 project,
                 paths,
                 git_sources,
+                writer_root: writer_root.map(Path::to_owned),
             })
     }
 
@@ -184,7 +188,15 @@ impl AppState {
             Some(project.to_owned()),
             paths.iter().map(PathBuf::as_path),
             git_sources.iter().map(PathBuf::as_path),
+            None,
         ))
+    }
+
+    pub(super) fn checkout_removal_blocks_writers(&self, path: &Path) -> bool {
+        self.active_deferred_filesystem_jobs.active().any(|lease| {
+            matches!(lease.as_ref(), Footprint::Removal { writer_root: Some(root), .. }
+                if path.starts_with(root))
+        })
     }
 
     pub(in crate::app) fn project_removal_blocks_paths<'a>(

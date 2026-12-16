@@ -568,6 +568,7 @@ impl AppState {
     /// there waits, and a terminal does not open there.
     pub(in crate::app) fn reclaim_reserved_at(&self, root: &Path) -> bool {
         reserved_holds(&self.reclaim_reserved, root)
+            || self.checkout_removal_blocks_writers(root)
             || self
                 .creation_roots
                 .values()

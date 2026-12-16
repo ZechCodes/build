@@ -84,12 +84,15 @@ impl DeferredGitWork for MeasureBeforeReclaim {
             measured.push(crate::reclaim::HOLD_UNMEASURED);
         }
         let result = self.claim.checked_workspace(app, &measured);
-        if result.is_err() || self.phase == ProbePhase::Final {
+        if result.is_err() {
             self.claim.release(app);
         }
         let (workspace, tasks) = result?;
         if self.phase == ProbePhase::Final {
-            app.remove_reclaimed_workspace(&workspace, &tasks, &self.claim)?;
+            let removal = app.remove_reclaimed_workspace(&workspace, &tasks, &self.claim);
+            // The deferred drain claims the removal under this same app guard.
+            self.claim.release(app);
+            removal?;
         } else {
             self.claim.defer_probe(app, ProbePhase::Final);
         }

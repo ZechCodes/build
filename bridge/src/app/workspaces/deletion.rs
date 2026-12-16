@@ -104,6 +104,10 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             .collect()
     }
 
+    fn checkout_removal_root(&self) -> Option<&Path> {
+        Some(self.boundary.expected_root())
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         self.validate_physical_aliases()?;
         self.boundary.validate_removal().map_err(|error| {

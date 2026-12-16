@@ -3518,17 +3518,20 @@ is still current.
 Deferred filesystem work carries its checkout paths from admission to
 settlement. Workspace lifecycle checks match overlapping roots, including
 aliases across projects. Destructive workspace work verifies physical alias
-membership off-lock before changing files. Work with unresolved ownership keeps its device-wide
-lease. Source edit admission checks worker and queue state, and settlement
+membership off-lock before changing files. The deletion lease takes over
+writer exclusion after the final reclaim check and keeps it through settlement.
+Work with unresolved ownership keeps its device-wide lease. Source edit
+admission checks worker and queue state, and settlement
 can reconcile the device registry. Both sections take exclusive Device while
 the Git and configuration probes run outside the reservation. An inherited
 edit keeps the source-move fences for every member through the off-lock work.
 
 Deferred workspace writers publish their own manifests at settlement. While a
 writer is in flight, a registry reload preserves the previously published row
-or its absence and keeps its topology revision current. Workspace deletion
-captures the owning project at admission and retains the removed conversation's
-message timestamps for that project's inbox at settlement.
+or its absence and keeps its topology revision current. Git initialization
+and provisioning retry check that hold before modifying the manifest.
+Workspace deletion captures the owning project at admission and retains the
+removed conversation's message timestamps for that project's inbox at settlement.
 
 Diff refresh publishes changed run stats from a snapshot assembled outside
 the app guard. A newer snapshot can invalidate the assembled update. Two

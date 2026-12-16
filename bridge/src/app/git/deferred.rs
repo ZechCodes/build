@@ -221,6 +221,11 @@ pub(in crate::app) trait DeferredGitWork: Send {
         Vec::new()
     }
 
+    /// Checkout content excluded from writes until this removal settles.
+    fn checkout_removal_root(&self) -> Option<&Path> {
+        None
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String>;
     fn invalidate(&self, app: &mut AppState);
 

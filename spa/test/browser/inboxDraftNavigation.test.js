@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { withLayoutPage } from "./layoutHarness.mjs";
-import { mountWatchedTaskInbox, disposeWatchedTaskInbox } from "./watchedTaskInboxSeed.mjs";
+import { ASK_TASK, mountWatchedTaskInbox, disposeWatchedTaskInbox } from "./watchedTaskInboxSeed.mjs";
 
 // Exercise the real cached task list, shell and task editor together. No active
 // bridge is needed to read the discussion, switch layout or keep a local draft.
@@ -52,3 +52,29 @@ it("leaves the docked task header draggable and Back clear of the window control
     await disposeWatchedTaskInbox(page);
   }, { width: 1280, height: 800 });
 });
+
+it("restores the editable task draft after visiting an agent conversation", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountWatchedTaskInbox(page, basePath, { unread: true, agentChat: true });
+    await page.evaluate(() => window.__layoutModules.inbox.setInboxView("inbox"));
+    await page.getByRole("button", { name: /inbox layout/i }).first().click();
+    await page.getByText("Two columns", { exact: true }).click();
+    const task = page.locator(`#inbox-list [data-key="tracker_task:${ASK_TASK}"] button`);
+    const chat = page.locator('#conversation-host[data-conversation="task"] #task-chat');
+    const composer = chat.getByPlaceholder(/reply to task/i);
+    const draft = "Two draft";
+    await task.click();
+    await composer.fill(draft);
+    await page.locator('#inbox-list .conversation-row[data-kind="chat"] button').click();
+    await page.locator('#conversation-host[data-conversation="agent"]').getByText("Agent response", { exact: true }).waitFor();
+
+    await task.click();
+    await expect.poll(() => task.getAttribute("aria-current")).toBe("page");
+    await chat.locator("[data-task-chat-title]").filter({ hasText: "Your next choice" }).waitFor();
+    await composer.waitFor({ state: "visible" });
+    expect(await composer.isEditable()).toBe(true);
+    await expect.poll(() => composer.inputValue()).toBe(draft);
+    await disposeWatchedTaskInbox(page);
+  }, { width: 1520, height: 800 });
+}, 45000);

@@ -65,6 +65,8 @@ it("keeps the Tasks label readable above the composer when custody notices scrol
     expect(last.y + last.height).toBeLessThan(strip.y);
     await captureLayout(page, "custody-notices-at-bottom.png");
 
+    // Notices now start at the message gutter. Scroll the notice behind
+    // the status strip at the label's height, then compare the whole strip.
     const overlap = await page.locator("#rail-body").evaluate((scroller) => {
       const label = document.querySelector(".rail-status .surface-pill-label");
       const headline = document.querySelector(".thread-notice-more summary .thread-task-said");
@@ -76,8 +78,9 @@ it("keeps the Tasks label readable above the composer when custody notices scrol
       const task = textRect(label);
       scroller.scrollTop += textRect(headline).top - task.top;
       const notice = textRect(headline);
+      const statusBox = label.closest(".rail-status").getBoundingClientRect();
       return {
-        x: Math.min(task.right, notice.right) - Math.max(task.left, notice.left),
+        x: Math.min(statusBox.right, notice.right) - Math.max(statusBox.left, notice.left),
         y: Math.min(task.bottom, notice.bottom) - Math.max(task.top, notice.top),
       };
     });

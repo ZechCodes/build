@@ -12,7 +12,7 @@ const shell = readFileSync(fileURLToPath(new URL("../../index.html", import.meta
 
 /** Cold cached inbox, mounted through its production feed and watch follower.
  * Painting has no session; only the action tests subsequently adopt a fake one. */
-export async function mountWatchedTaskInbox(page, basePath, { unread = false } = {}) {
+export async function mountWatchedTaskInbox(page, basePath, { unread = false, agentChat = false } = {}) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, shell, { basePath });
   await loadBrowserModules(page, {
@@ -20,7 +20,7 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
     feed: "src/core/taskFeed.js", rail: "src/core/inboxShell.js", inbox: "src/core/inboxView.js",
     rule: "src/core/needsYouRule.js", contexts: "src/core/deviceContexts.js",
   }, basePath);
-  await page.evaluate(async ({ deviceId, projectId, quietId, askId, unread }) => {
+  await page.evaluate(async ({ deviceId, projectId, quietId, askId, unread, agentChat }) => {
     const { app, cache, tracker, feed, rail, inbox, rule } = window.__layoutModules;
     Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: deviceId, name: "This computer" }],
       selectedDeviceId: deviceId, deviceFilter: null });
@@ -52,6 +52,16 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
     await cache.writeCached(address("workspaces"), []);
     const owner = { kind: "branch", deviceId, project_id: projectId, projectKey: project.projectKey,
       run_id: project.entity_id, agents: [{ id: "watched-project-agent", watched: true, working: false, unread_count: 0 }] };
+    if (agentChat) {
+      const agent = owner.agents[0];
+      Object.assign(agent, { topic: "Agent detour", ordinal: 1, provider: "codex", unread_count: 1 });
+      Object.assign(owner, { kind: "project", entity_id: project.entity_id, pinned_agent_id: agent.id });
+      const scope = { deviceId, entityId: project.entity_id };
+      await cache.writeCached({ ...scope, kind: "row" }, owner);
+      await cache.writeCached({ ...scope, kind: "thread", sub: agent.id }, {
+        items: [{ type: "message", data: { sequence: 1, role: "agent", body: "Agent response" } }], deliveredSequence: 1,
+      });
+    }
     await cache.writeCached(address("feed"), { items: [owner], runs: [owner], projects: [project], workspaces: [] });
     await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(tasks, []));
     for (const task of tasks) {
@@ -68,7 +78,7 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
     await feed.startFeed();
     if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
     window.__watchedTaskFixture = tasks;
-  }, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, quietId: QUIET_TASK, askId: ASK_TASK, unread });
+  }, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, quietId: QUIET_TASK, askId: ASK_TASK, unread, agentChat });
   await page.locator(`[data-key="tracker_task:${ASK_TASK}"]`).waitFor({ state: "visible" });
   await page.evaluate(sidePanelAtRest);
   await page.evaluate(() => document.fonts.ready);

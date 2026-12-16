@@ -70,7 +70,9 @@ function measureToggle(head) {
   const action = head.closest(".thread-activity-run").querySelector(".thread-task-action");
   const time = head.querySelector("time");
   return {
-    button: textMetrics(button), action: textMetrics(action),
+    // The disclosure label follows a rotating chevron. Its box, rather
+    // than the first letter after it, lines up with the actions below.
+    button: { ...textMetrics(button), left: button.getBoundingClientRect().left }, action: textMetrics(action),
     timestampAtRight: time.getBoundingClientRect().right === head.getBoundingClientRect().right,
     marker: getComputedStyle(head, "::before").content,
   };
@@ -199,14 +201,15 @@ it.each(viewports)("makes the entire action disclosure row clickable at $width p
     await mountActionLog(page, basePath, 6, true);
     const head = page.locator('[data-activity-run="24"] .thread-activity-group-head');
     const toggle = head.locator("button");
-    const minimumWidth = viewport.width === 390 ? 282 : 356;
+    // Compare the hit area with the actual transcript column in this layout.
+    const rowWidth = await head.evaluate((element) => element.closest(".thread-activity-run").getBoundingClientRect().width);
 
     async function expectFullTarget(preview) {
       const target = await head.evaluate(measureHitTarget);
       expect(target).toMatchObject({ misses: 0, preview, timestamp: true });
-      expect(target.width).toBeGreaterThanOrEqual(minimumWidth);
+      expect(target.width).toBeCloseTo(rowWidth, 0);
       expect(target.height).toBeGreaterThanOrEqual(18);
-      expect(target.samples).toBeGreaterThanOrEqual(minimumWidth * 18);
+      expect(target.samples).toBeGreaterThanOrEqual(Math.floor(rowWidth) * 18);
     }
 
     await head.scrollIntoViewIfNeeded();

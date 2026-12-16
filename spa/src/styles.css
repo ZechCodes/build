@@ -947,6 +947,8 @@ main#root.surface { max-width:none;
 .mdtable th:last-child, .mdtable td:last-child { padding-right:8px; }
 @media (max-width:500px) {
   .mdtable th:not(:last-child), .mdtable td:not(:last-child) { padding-right:10px; }
+  /* Retain room for the condition beside both timing columns in narrow agent cards. */
+  .thread-message.from-agent .mdtable { font-size:13px; }
 }
 /* plan */
 /* The doc card sits INSIDE a panel, so it takes the inner step (--panel2) and

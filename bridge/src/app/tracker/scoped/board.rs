@@ -1,4 +1,4 @@
-//! Ordinary board moves own the card and the dependency rows it publishes.
+//! Ordinary board moves own the card and the affected task rows it publishes.
 
 use super::super::{edits, TaskWrite};
 use super::task_project;
@@ -87,7 +87,7 @@ pub(super) fn dispatch<'a>(
 struct PreparedMove {
     write: TaskWrite,
     timeline: Vec<TimelineEntry>,
-    neighbors: BTreeSet<String>,
+    affected: BTreeSet<String>,
     now: String,
 }
 
@@ -96,7 +96,7 @@ impl PreparedMove {
         let BoardMoveInputs {
             task,
             mut timeline,
-            neighbors,
+            affected,
         } = inputs;
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(Actor::User, task);
@@ -105,7 +105,7 @@ impl PreparedMove {
         Self {
             write,
             timeline,
-            neighbors,
+            affected,
             now,
         }
     }
@@ -139,7 +139,7 @@ fn claim<'a>(
         let Some(prepared) = prepared else {
             return Ok(None);
         };
-        let Some(required) = move_scope(&app, &project, &request.task_id, &prepared.neighbors)
+        let Some(required) = move_scope(&app, &project, &request.task_id, &prepared.affected)
         else {
             return Ok(None);
         };
@@ -160,7 +160,7 @@ fn claim<'a>(
         app = timer.lock_reserved(state, grant);
     }
     Err(ApiError::busy(
-        "task dependencies changed during board admission",
+        "affected tasks changed during board admission",
     ))
 }
 
@@ -168,10 +168,10 @@ fn move_scope(
     app: &AppState,
     project: &str,
     task: &str,
-    neighbors: &BTreeSet<String>,
+    affected: &BTreeSet<String>,
 ) -> Option<ScopeSet> {
     let mut set = ScopeSet::builder();
-    for id in std::iter::once(task).chain(neighbors.iter().map(String::as_str)) {
+    for id in std::iter::once(task).chain(affected.iter().map(String::as_str)) {
         let chain = app
             .resolve_scope_owner(Some(&ScopeKey::Task(id.to_owned())), None)
             .ok()?;
@@ -194,32 +194,45 @@ impl<'a> ClaimedMove<'a> {
         let PreparedMove {
             mut write,
             timeline,
-            neighbors,
+            affected,
             now,
         } = prepared;
         app.capture_task_identities(&mut write.task, &timeline);
         let active = ActiveReservation::enter(Reservation::from(app));
-        let result = store.save_board_move(&write.task, &write.events, &neighbors, &now);
+        let result = store.save_board_move(&write.task, &write.events, &affected, &now);
+        let parent_to_notify = result
+            .as_ref()
+            .ok()
+            .and_then(|_| super::tracker_notice::PlannedParentNotice::load_parent(&store, &write));
 
         let mut app = timer.lock_reserved(state, active.leave());
-        let (publication, events) = result.map_err(|error| {
+        let (publication, additional) = result.map_err(|error| {
             refine_task_update_error(&app, ApiError::classify(error.to_string()), &write.task.id)
         })?;
         write.task = publication.current.task.clone();
-        write.events.extend(events);
+        write.events.extend(additional);
         app.publish_task_write_observation(&project, &write, &publication);
         let notices = super::tracker_notice::prepare(&app, &project, &write);
+        let parent = parent_to_notify.and_then(|parent| {
+            super::tracker_notice::PlannedParentNotice::prepare(&app, &project, &write, parent)
+        });
         app.push_task_news(&write);
         let reply = json!({ "task": app.observed_task_json(&project, &publication.current) });
         let activity = app.observe_user_activity(now_ms());
         drop(app);
         persist_activity(Some(&store), activity);
+        #[cfg(test)]
+        if let Some(gate) = (notices.is_some() || parent.is_some())
+            .then(|| BEFORE_BOARD_NOTICES.with_borrow_mut(Option::take))
+            .flatten()
+        {
+            gate.arrive();
+        }
         if let Some(notices) = notices {
-            #[cfg(test)]
-            if let Some(gate) = BEFORE_BOARD_NOTICES.with_borrow_mut(Option::take) {
-                gate.arrive();
-            }
             notices.deliver(state, timer, &store, &project, &write.task);
+        }
+        if let Some(parent) = parent {
+            parent.deliver(state, timer, &store, &project, &write.task);
         }
         Ok(reply)
     }

@@ -256,6 +256,16 @@ const ANCESTORS: &str = "WITH RECURSIVE parents(id, project_key) AS (
     WHERE t.id<>?1 OR ?2 OR (t.state='open' AND t.status<>'done')
 )";
 
+pub(super) fn task_ancestor_ids(
+    conn: &rusqlite::Connection,
+    task_id: &str,
+) -> Result<Vec<String>, StoreError> {
+    let mut statement =
+        conn.prepare_cached(&format!("{ANCESTORS} SELECT id FROM parents WHERE id<>?1"))?;
+    let rows = statement.query_map(params![task_id, true], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// A finishing move can clear its own marker after the column changed.
 /// SubtaskFinished is separately appended to its parent by the task writer.
 fn clear_for_task_activity(

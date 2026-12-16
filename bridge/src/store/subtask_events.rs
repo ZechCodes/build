@@ -103,12 +103,18 @@ impl super::Store {
         &self,
         child_id: &str,
     ) -> Result<Option<String>, StoreError> {
-        Ok(self
-            .connection()
-            .prepare_cached(PARENT_ALL_REQUIRED_DONE)?
-            .query_row([child_id], |row| row.get(0))
-            .optional()?)
+        parent_with_all_required_done(&self.connection(), child_id)
     }
+}
+
+pub(super) fn parent_with_all_required_done(
+    conn: &rusqlite::Connection,
+    child_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .prepare_cached(PARENT_ALL_REQUIRED_DONE)?
+        .query_row([child_id], |row| row.get(0))
+        .optional()?)
 }
 
 pub(super) fn has_unfinished_required_subtasks(

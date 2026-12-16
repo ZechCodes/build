@@ -2,7 +2,7 @@
 use super::tracking::dismiss_ask_error;
 use crate::api::{v1::tasks::TasksDismissAskParams, ApiError};
 use crate::app::scopes::{
-    ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
+    ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
 };
 use crate::app::session_summaries::{now_ms, persist_activity};
 use crate::app::{mcp::McpConversationGeneration, read_context::ReadContext, AppMutex, AppState};
@@ -16,6 +16,26 @@ mod tracker_notice;
 pub(in crate::app) use board::pause_before_board_notices;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
+
+impl AppState {
+    /// Resolve both sides of a bound conversation before claiming its roster.
+    pub(super) fn task_notice_owners(&self, owner: &str, agent: &str) -> Option<Vec<OwnerChain>> {
+        let current = self.read_context.load();
+        let members = current.as_deref()?.delivery_owners(owner, Some(agent))?;
+        for member in &members {
+            if !matches!(member.record, Some(ScopeKey::Run(_)))
+                || self
+                    .resolve_scope_owner(None, Some(member.agent.as_deref()?))
+                    .ok()
+                    .as_ref()
+                    != Some(member)
+            {
+                return None;
+            }
+        }
+        Some(members)
+    }
+}
 
 pub(in crate::app) fn scope(
     context: &ReadContext,

@@ -132,7 +132,7 @@ impl AppState {
                 set.shared(&chain, ScopeLevel::Task)
             };
         }
-        for chain in self.custody_rosters(&notice.owner, &notice.agent)? {
+        for chain in self.task_notice_owners(&notice.owner, &notice.agent)? {
             set = set
                 .exclusive(&chain, ScopeLevel::Record)
                 .exclusive(&chain, ScopeLevel::Conversation)
@@ -140,28 +140,11 @@ impl AppState {
         }
         if let Some(agent) = notice.watch.activity_agent(facts) {
             let owner = self.live_task_delivery_agent(&notice.project, agent).ok()?;
-            for chain in self.custody_rosters(&owner, agent)? {
+            for chain in self.task_notice_owners(&owner, agent)? {
                 set = set.shared(&chain, ScopeLevel::Agent);
             }
         }
         Some(set.build())
-    }
-
-    fn custody_rosters(&self, owner: &str, agent: &str) -> Option<Vec<OwnerChain>> {
-        let context = self.read_context.load();
-        let chains = context.as_deref()?.delivery_owners(owner, Some(agent))?;
-        for chain in &chains {
-            if !matches!(chain.record, Some(ScopeKey::Run(_)))
-                || self
-                    .resolve_scope_owner(None, Some(chain.agent.as_deref()?))
-                    .ok()
-                    .as_ref()
-                    != Some(chain)
-            {
-                return None;
-            }
-        }
-        Some(chains)
     }
 }
 

@@ -313,7 +313,7 @@ impl AgentWrite<'_> {
         })
     }
 
-    fn write_build_notice(
+    pub(super) fn write_build_notice(
         &mut self,
         entity_id: &str,
         agent_id: &str,

@@ -5,8 +5,8 @@ use super::{
     TaskFilter,
 };
 use crate::reviews::model::ReviewSummary;
-use crate::tracker::{Task, TaskEvent, TimelineEntry};
-use rusqlite::params;
+use crate::tracker::{Assignee, Task, TaskEvent, TimelineEntry, DONE_STATUS};
+use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeSet;
 
 pub(crate) struct TrackerTaskPublication {
@@ -37,24 +37,27 @@ pub(crate) struct ParentDigest {
 
 pub(crate) struct BoardMoveInputs {
     pub task: Task,
-    pub neighbors: BTreeSet<String>,
+    pub affected: BTreeSet<String>,
     pub timeline: Vec<TimelineEntry>,
 }
 
 impl ReadTransaction<'_> {
-    pub(crate) fn board_move_neighbors(
+    pub(crate) fn board_move_affected_tasks(
         &self,
         task: &Task,
     ) -> Result<Option<BTreeSet<String>>, StoreError> {
-        // Review completion, workspace reclaim and parent bookkeeping
-        // require additional owners in the task write itself.
-        if task.links.parent_task_id.is_some()
-            || !task.links.workspace_ids.is_empty()
-            || self.load_review_summary(&task.id)?.is_some()
-        {
+        if !task.links.workspace_ids.is_empty() || self.load_review_summary(&task.id)?.is_some() {
             return Ok(None);
         }
-        self.tracker_task_neighbors(&task.id).map(Some)
+        let mut affected = self.tracker_task_neighbors(&task.id)?;
+        if let Some(parent) = &task.links.parent_task_id {
+            let ancestors = super::task_stalls::task_ancestor_ids(self.connection(), &task.id)?;
+            if !ancestors.contains(parent) {
+                return Ok(None);
+            }
+            affected.extend(ancestors);
+        }
+        Ok(Some(affected))
     }
 
     pub(crate) fn tracker_task_publication(
@@ -142,6 +145,49 @@ impl ReadTransaction<'_> {
 }
 
 impl Store {
+    pub(crate) fn parent_notice_is_current(
+        &self,
+        child: &Task,
+        parent: &str,
+        agent: &str,
+        move_event: &str,
+    ) -> Result<bool, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let read = ReadTransaction::new(&transaction);
+        let Some(current) = read.load_tracker_task(&child.id)? else {
+            return Ok(false);
+        };
+        if current.project_path != child.project_path
+            || current.status != DONE_STATUS
+            || current.links.parent_task_id.as_deref() != Some(parent)
+        {
+            return Ok(false);
+        }
+        let Some(holder) = read.load_tracker_task(parent)? else {
+            return Ok(false);
+        };
+        if holder.project_path != child.project_path
+            || holder.assignee.as_ref().and_then(Assignee::agent_id) != Some(agent)
+            || super::subtask_events::parent_with_all_required_done(&transaction, &child.id)?
+                .as_deref()
+                != Some(parent)
+        {
+            return Ok(false);
+        }
+        let latest: Option<String> = transaction
+            .query_row(
+                "SELECT id FROM tracker_events WHERE task_id = ?1
+                 AND json_extract(record, '$.kind') = 'moved'
+                 ORDER BY at DESC, id DESC LIMIT 1",
+                [&child.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        transaction.commit()?;
+        Ok(latest.as_deref() == Some(move_event))
+    }
+
     /// Revalidate a committed tracker event without tying its notice to
     /// unrelated edits to the task. Finishing already removed its recipients.
     pub(crate) fn tracker_notice_is_current(
@@ -188,14 +234,14 @@ impl Store {
             .load_tracker_task(task_id)?
             .filter(|task| task.project_path == project)
             .ok_or_else(|| StoreError::TaskEditRejected(format!("unknown task_id: {task_id}")))?;
-        let Some(neighbors) = read.board_move_neighbors(&task)? else {
+        let Some(affected) = read.board_move_affected_tasks(&task)? else {
             return Ok(None);
         };
         let timeline = read.load_tracker_timeline(task_id)?;
         transaction.commit()?;
         Ok(Some(BoardMoveInputs {
             task,
-            neighbors,
+            affected,
             timeline,
         }))
     }

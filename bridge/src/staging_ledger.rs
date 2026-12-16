@@ -58,7 +58,7 @@ impl StagingLedger {
         Self {
             state_root: state_root.to_path_buf(),
             generation: generation.to_string(),
-            observe: observe_directory,
+            observe: host_observer(),
         }
     }
 
@@ -72,7 +72,7 @@ impl StagingLedger {
         location: &Path,
         directory: &File,
     ) -> io::Result<Marker> {
-        let upload = canonical_upload_id(upload_id)
+        let upload = canonical_uuid(upload_id)
             .ok_or_else(|| invalid("upload id is not a version 4 UUID"))?;
         if !is_recordable(location) {
             return Err(invalid("staging directory is not a plain absolute path"));
@@ -258,12 +258,76 @@ fn volume_of(halves: [libc::c_int; 2]) -> u64 {
 
 /// No filesystem off Linux has been verified, so none records a place.
 #[cfg(not(target_os = "linux"))]
-fn observe_directory(_directory: &File) -> io::Result<Place> {
+fn observe_directory(directory: &File) -> io::Result<Place> {
+    observe_nothing(directory)
+}
+
+/// What a directory reports where nothing identifies it.
+#[cfg(any(test, not(target_os = "linux")))]
+fn observe_nothing(_directory: &File) -> io::Result<Place> {
     Ok(Place {
         filesystem: 0,
         volume: 0,
         directory: 0,
     })
+}
+
+/// How this process reads a place: from the kernel.
+#[cfg(not(test))]
+fn host_observer() -> Observe {
+    observe_directory
+}
+
+#[cfg(test)]
+use test_filesystem::observer as host_observer;
+
+/// Tests stage in the host's temporary directory, and what that reports is
+/// not theirs to choose: overlayfs gives no place, and nothing does off
+/// Linux. A test thread names the filesystem its ledgers and its restarts
+/// see, until the guard it is handed drops.
+#[cfg(test)]
+pub(crate) mod test_filesystem {
+    use super::{observe_directory, observe_nothing, Observe, Place, VERIFIED_FILESYSTEMS};
+    use std::cell::Cell;
+    use std::fs::File;
+    use std::io;
+    use std::os::unix::fs::MetadataExt;
+
+    thread_local! {
+        static STANDING_IN: Cell<Option<Observe>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn observer() -> Observe {
+        STANDING_IN.get().unwrap_or(observe_directory)
+    }
+
+    /// A listed filesystem that reports a volume, whatever the host has: the
+    /// directory's own inode under a type and a volume that are made up.
+    pub(super) fn verified(directory: &File) -> io::Result<Place> {
+        Ok(Place {
+            filesystem: VERIFIED_FILESYSTEMS[0],
+            volume: 0x0005_EED0_0000_0001,
+            directory: directory.metadata()?.ino(),
+        })
+    }
+
+    /// Puts back what stood in before it.
+    pub(crate) struct StandIn(Option<Observe>);
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            STANDING_IN.set(self.0);
+        }
+    }
+
+    pub(crate) fn with_a_verified_identity() -> StandIn {
+        StandIn(STANDING_IN.replace(Some(verified)))
+    }
+
+    /// The host as it is off Linux, or on a filesystem that is not listed.
+    pub(crate) fn without_an_identity() -> StandIn {
+        StandIn(STANDING_IN.replace(Some(observe_nothing)))
+    }
 }
 
 /// What startup cleanup did with the markers earlier processes left.
@@ -287,7 +351,7 @@ pub fn clean_previous_uploads(state_root: &Path) -> io::Result<Cleanup> {
 }
 
 pub(crate) fn clean_generations_before(state_root: &Path, current: &str) -> io::Result<Cleanup> {
-    clean(state_root, current, observe_directory)
+    clean(state_root, current, host_observer())
 }
 
 /// Every earlier generation is opened, verified and listed before any marker
@@ -322,23 +386,30 @@ fn open_ledger(state_root: &Path) -> io::Result<Option<OwnedFd>> {
     }
 }
 
+/// Every entry of the ledger named as a process names itself, but for the
+/// running one. Each must be that process's private directory: a link, a
+/// file or a directory open to others under such a name fails the whole
+/// ledger. An entry with any other name is none of the bridge's and is not
+/// opened.
 fn earlier_generations(ledger: &OwnedFd, current: &str) -> io::Result<Vec<Generation>> {
     let mut generations = Vec::new();
     for name in entry_names(ledger)? {
-        if name.as_bytes() == current.as_bytes() {
+        if name.as_bytes() == current.as_bytes() || !names_a_process(&name) {
             continue;
         }
-        match open_private(ledger, &name) {
-            Ok(directory) => generations.push(Generation {
-                markers: entry_names(&directory)?,
-                name,
-                directory,
-            }),
-            Err(error) if is_not_a_directory(&error) => {}
-            Err(error) => return Err(error),
-        }
+        let directory = open_private(ledger, &name)?;
+        generations.push(Generation {
+            markers: entry_names(&directory)?,
+            name,
+            directory,
+        });
     }
     Ok(generations)
+}
+
+/// Whether `name` is spelled as `process_generation` spells one.
+fn names_a_process(name: &CStr) -> bool {
+    name.to_str().ok().and_then(canonical_uuid).is_some()
 }
 
 fn entry_names(directory: &OwnedFd) -> io::Result<Vec<CString>> {
@@ -401,6 +472,9 @@ impl Cleanup {
                 return;
             }
         }
+        // Retiring is one unlink of one name and is not checked: an entry it
+        // cannot remove, such as a directory, stays and is passed over again
+        // at the next start.
         let _ = rustix::fs::unlinkat(generation, marker, AtFlags::empty());
     }
 }
@@ -454,12 +528,6 @@ fn unopened(error: &io::Error) -> Outcome {
     }
 }
 
-/// A name that is now a symlink or another kind of entry is refused as
-/// `ENOTDIR` or `ELOOP`, by platform.
-fn is_not_a_directory(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP))
-}
-
 fn open_directory(path: &Path) -> io::Result<File> {
     let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     Ok(File::from(rustix::fs::open(
@@ -478,7 +546,7 @@ enum Record {
 }
 
 fn read_record(generation: &OwnedFd, name: &CStr) -> Record {
-    let Some(upload) = name.to_str().ok().and_then(canonical_upload_id) else {
+    let Some(upload) = name.to_str().ok().and_then(canonical_uuid) else {
         return Record::Invalid;
     };
     match read_marker(generation, name) {
@@ -597,7 +665,9 @@ fn is_recordable(directory: &Path) -> bool {
         && respelled.as_os_str().as_bytes() == bytes
 }
 
-fn canonical_upload_id(id: &str) -> Option<String> {
+/// A version 4 UUID spelled as the bridge writes one: an upload's ID, or the
+/// name a process files its markers under.
+fn canonical_uuid(id: &str) -> Option<String> {
     let uuid = uuid::Uuid::parse_str(id).ok()?;
     (uuid.get_version_num() == 4 && uuid.to_string() == id).then(|| id.to_string())
 }
@@ -608,6 +678,7 @@ fn invalid(message: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    use super::test_filesystem::verified;
     use super::*;
     use crate::scoped_upload::{Destination, StagedFile};
     use std::ffi::OsStr;
@@ -615,8 +686,10 @@ mod tests {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::time::Duration;
 
-    const EARLIER: &str = "earlier-process";
-    const RESTARTED: &str = "restarted-process";
+    // Processes name themselves with a version 4 UUID.
+    const EARLIER: &str = "00000000-0000-4000-8000-00000000000e";
+    const OLDER: &str = "00000000-0000-4000-8000-000000000001";
+    const RESTARTED: &str = "00000000-0000-4000-8000-0000000000f5";
 
     struct Fixture {
         _directory: tempfile::TempDir,
@@ -638,15 +711,17 @@ mod tests {
             }
         }
 
+        /// The earlier process's ledger, on a filesystem with a verified
+        /// identity whatever the test host's temporary directory is on.
         fn ledger(&self) -> StagingLedger {
-            StagingLedger::for_generation(&self.state, EARLIER)
+            self.ledger_observing(verified)
         }
 
         /// The earlier process's ledger on a filesystem that answers as `observe` does.
         fn ledger_observing(&self, observe: Observe) -> StagingLedger {
             StagingLedger {
                 observe,
-                ..self.ledger()
+                ..StagingLedger::for_generation(&self.state, EARLIER)
             }
         }
 
@@ -679,9 +754,9 @@ mod tests {
             self.ledger().claim(id, &self.source, &directory).unwrap()
         }
 
-        /// What the test host's filesystem reports for the staging directory.
+        /// What the fixture's filesystem reports for the staging directory.
         fn place(&self) -> Place {
-            observe_directory(&File::open(&self.source).unwrap()).unwrap()
+            verified(&File::open(&self.source).unwrap()).unwrap()
         }
 
         /// The earlier process's generation directory, as that process made it.
@@ -698,8 +773,9 @@ mod tests {
             self.state.join(LEDGER_DIRECTORY).join(EARLIER).join(id)
         }
 
+        /// A restart on the filesystem the fixture's ledger staged on.
         fn restart(&self) -> Cleanup {
-            clean_generations_before(&self.state, RESTARTED).unwrap()
+            self.restart_observing(verified)
         }
 
         /// A restart on a filesystem that answers as `observe` does.
@@ -736,7 +812,7 @@ mod tests {
 
     /// The same directory as a snapshot of its volume would report it.
     fn on_a_snapshot(directory: &File) -> io::Result<Place> {
-        let place = observe_directory(directory)?;
+        let place = verified(directory)?;
         Ok(Place {
             volume: place.volume ^ 1,
             ..place
@@ -745,7 +821,7 @@ mod tests {
 
     /// The same numbers reported by another filesystem on the list.
     fn on_another_listed_filesystem(directory: &File) -> io::Result<Place> {
-        let place = observe_directory(directory)?;
+        let place = verified(directory)?;
         let filesystem = VERIFIED_FILESYSTEMS
             .into_iter()
             .find(|listed| *listed != place.filesystem)
@@ -758,7 +834,7 @@ mod tests {
 
     /// A filesystem off the list that still reports a volume.
     fn on_fuse(directory: &File) -> io::Result<Place> {
-        let place = observe_directory(directory)?;
+        let place = verified(directory)?;
         Ok(Place {
             filesystem: FUSE,
             ..place
@@ -767,7 +843,7 @@ mod tests {
 
     /// A listed filesystem that reports no volume.
     fn without_a_volume(directory: &File) -> io::Result<Place> {
-        let place = observe_directory(directory)?;
+        let place = verified(directory)?;
         Ok(Place { volume: 0, ..place })
     }
 
@@ -862,7 +938,7 @@ mod tests {
         let fixture = Fixture::new();
         let id = upload_id();
         let place = fixture.place().verified();
-        assert!(place.is_some(), "the test host stages where cleanup is off");
+        assert!(place.is_some());
         let claimed = fixture.claim(&id);
         assert!(!fixture.staging(&id).exists());
         let record = std::fs::read(fixture.marker(&id)).unwrap();
@@ -1147,6 +1223,7 @@ mod tests {
 
     #[test]
     fn the_startup_entry_cleans_earlier_processes_and_spares_this_one() {
+        let _filesystem = test_filesystem::with_a_verified_identity();
         let fixture = Fixture::new();
         let dead = fixture.unsettled(b"dead with its process");
         let live = upload_id();
@@ -1282,11 +1359,11 @@ mod tests {
     fn a_ledger_others_could_write_makes_cleanup_unavailable_and_removes_nothing() {
         for exposed in [
             LEDGER_DIRECTORY.to_string(),
-            format!("{LEDGER_DIRECTORY}/older"),
+            format!("{LEDGER_DIRECTORY}/{OLDER}"),
         ] {
             let fixture = Fixture::new();
             let id = fixture.unsettled(b"claimed in a private generation");
-            let older = StagingLedger::for_generation(&fixture.state, "older");
+            let older = StagingLedger::for_generation(&fixture.state, OLDER);
             let other = upload_id();
             let staged = Destination::open(&fixture.source, "", "other.bin")
                 .unwrap()
@@ -1303,6 +1380,98 @@ mod tests {
             assert!(fixture.staging(&id).exists(), "{exposed}");
             assert!(fixture.staging(&other).exists(), "{exposed}");
             assert!(fixture.marker(&id).exists(), "{exposed}");
+        }
+    }
+
+    /// A name a process files its markers under is that process's directory
+    /// or it is a ledger this bridge did not write: no marker is acted on.
+    #[test]
+    fn a_process_name_that_is_not_a_private_directory_makes_cleanup_unavailable() {
+        type Plant = fn(&Path, &Path);
+        let linked: Plant = |slot, elsewhere| std::os::unix::fs::symlink(elsewhere, slot).unwrap();
+        let dangling: Plant = |slot, elsewhere| {
+            std::os::unix::fs::symlink(elsewhere.join("absent"), slot).unwrap();
+        };
+        let a_file: Plant = |slot, _| plant(slot, b"");
+        for (case, plant_slot) in [("link", linked), ("dangling", dangling), ("file", a_file)] {
+            let fixture = Fixture::new();
+            let id = fixture.unsettled(b"claimed in a valid generation");
+            let elsewhere = fixture.state.join("elsewhere");
+            std::fs::create_dir(&elsewhere).unwrap();
+            mode(&elsewhere, 0o700);
+            plant_slot(&fixture.ledger_directory().join(OLDER), &elsewhere);
+
+            let cleanup = clean(&fixture.state, RESTARTED, verified);
+
+            assert!(cleanup.is_err(), "{case}");
+            assert_eq!(
+                std::fs::read(fixture.staging(&id)).unwrap(),
+                b"claimed in a valid generation",
+                "{case}"
+            );
+            assert!(fixture.marker(&id).exists(), "{case}");
+        }
+    }
+
+    /// Only a name a process could have picked is a process directory. Any
+    /// other entry is not opened, listed or removed, whatever it is.
+    #[test]
+    fn a_ledger_entry_no_process_names_itself_is_ignored() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"claimed in a valid generation");
+        let other = upload_id();
+        let bystander = fixture.staging(&other);
+        std::fs::write(&bystander, b"").unwrap();
+        let inode = std::fs::metadata(&bystander).unwrap().ino();
+        let claim = [
+            encode_claim(&fixture.source, fixture.place().verified()),
+            identity(inode),
+        ]
+        .concat();
+        let ledger = fixture.ledger_directory();
+        let (stray, folder, link) = (ledger.join("stray"), ledger.join("notes"), ledger.join("l"));
+        plant(&stray, b"");
+        std::fs::create_dir(&folder).unwrap();
+        mode(&folder, 0o700);
+        plant(&folder.join(&other), &claim);
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+
+        assert_eq!(fixture.restart(), removed(1));
+
+        assert!(!fixture.staging(&id).exists());
+        assert!(bystander.exists());
+        assert!(stray.exists() && link.is_symlink());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    /// Retiring a marker is one unlink of one name. It removes no directory,
+    /// so a directory among the markers stays, with its process directory,
+    /// and every start passes over it again.
+    #[test]
+    fn a_directory_among_the_markers_is_passed_over_and_stays() {
+        let fixture = Fixture::new();
+        let id = fixture.unsettled(b"claimed beside a directory");
+        let generation = fixture.ledger_directory().join(EARLIER);
+        let (named, unnamed) = (generation.join(upload_id()), generation.join("folder"));
+        for folder in [&named, &unnamed] {
+            std::fs::create_dir(folder).unwrap();
+            mode(folder, 0o700);
+            plant(&folder.join("kept"), b"not a marker's to remove");
+        }
+        let empty = generation.join(upload_id());
+        std::fs::create_dir(&empty).unwrap();
+
+        assert_eq!(fixture.restart(), removed(1));
+        assert_eq!(fixture.restart(), Cleanup::default());
+
+        assert!(!fixture.staging(&id).exists());
+        assert!(!fixture.marker(&id).exists());
+        assert!(empty.is_dir());
+        for folder in [&named, &unnamed] {
+            assert_eq!(
+                std::fs::read(folder.join("kept")).unwrap(),
+                b"not a marker's to remove"
+            );
         }
     }
 
@@ -1476,18 +1645,78 @@ mod tests {
 
     #[test]
     fn a_filesystem_without_a_verified_identity_records_no_place_and_is_never_cleaned() {
-        for observe in [on_fuse as Observe, without_a_volume] {
-            let fixture = Fixture::new();
-            let ledger = fixture.ledger_observing(observe);
-            let id = fixture.unsettled_in(b"staged where nothing identifies it", &ledger);
-            let record = std::fs::read(fixture.marker(&id)).unwrap();
-            assert_eq!(parse_claim(&record).unwrap().place, None);
+        for staged_on in [on_fuse as Observe, without_a_volume, observe_nothing] {
+            // Not where it staged, and not where the directory has since
+            // gained an identity either.
+            for restarted_on in [staged_on, verified] {
+                let fixture = Fixture::new();
+                let ledger = fixture.ledger_observing(staged_on);
+                let id = fixture.unsettled_in(b"staged where nothing identifies it", &ledger);
+                let record = std::fs::read(fixture.marker(&id)).unwrap();
+                assert_eq!(parse_claim(&record).unwrap().place, None);
 
-            assert_eq!(fixture.restart_observing(observe), left(1));
+                assert_eq!(fixture.restart_observing(restarted_on), left(1));
+
+                assert_eq!(
+                    std::fs::read(fixture.staging(&id)).unwrap(),
+                    b"staged where nothing identifies it"
+                );
+                assert!(!fixture.marker(&id).exists());
+            }
+        }
+    }
+
+    #[test]
+    fn staging_is_left_when_its_directory_no_longer_gives_an_identity() {
+        for restarted_on in [on_fuse as Observe, without_a_volume, observe_nothing] {
+            let fixture = Fixture::new();
+            let id = fixture.unsettled(b"staged where it had an identity");
+
+            assert_eq!(fixture.restart_observing(restarted_on), left(1));
 
             assert!(fixture.staging(&id).exists());
             assert!(!fixture.marker(&id).exists());
         }
+    }
+
+    /// The one test that stages on whatever the host's temporary directory
+    /// is on: with nothing standing in, a ledger and a restart read the
+    /// place from the kernel, and what that reports decides.
+    #[test]
+    fn with_nothing_standing_in_the_host_filesystem_decides() {
+        let fixture = Fixture::new();
+        let ledger = StagingLedger::for_generation(&fixture.state, EARLIER);
+        let id = fixture.unsettled_in(b"on the host's own filesystem", &ledger);
+        let source = File::open(&fixture.source).unwrap();
+        let host = observe_directory(&source).unwrap().verified();
+        let record = std::fs::read(fixture.marker(&id)).unwrap();
+        assert_eq!(parse_claim(&record).unwrap().place, host);
+
+        let cleanup = clean_generations_before(&fixture.state, RESTARTED).unwrap();
+
+        let expected = if host.is_some() { removed(1) } else { left(1) };
+        assert_eq!(cleanup, expected);
+        assert_eq!(fixture.staging(&id).exists(), host.is_none());
+        assert!(!fixture.marker(&id).exists());
+    }
+
+    #[test]
+    fn a_stand_in_filesystem_lasts_as_long_as_its_guard() {
+        let fixture = Fixture::new();
+        let source = File::open(&fixture.source).unwrap();
+        let observed = || (StagingLedger::for_process(&fixture.state).observe)(&source).unwrap();
+        let host = observe_directory(&source).unwrap();
+        {
+            let _outer = test_filesystem::with_a_verified_identity();
+            assert_eq!(observed(), fixture.place());
+            {
+                let _inner = test_filesystem::without_an_identity();
+                assert_eq!(observed().verified(), None);
+            }
+            assert_eq!(observed(), fixture.place());
+        }
+        assert_eq!(observed(), host);
+        assert_ne!(fixture.place(), host);
     }
 
     #[test]

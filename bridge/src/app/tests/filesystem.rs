@@ -1458,6 +1458,7 @@ fn restart_cleanup(state_root: &std::path::Path) -> crate::staging_ledger::Clean
 #[test]
 fn a_restarted_bridge_removes_its_own_unsettled_upload_and_no_other_staging() {
     use std::time::{Duration, Instant};
+    let _filesystem = crate::staging_ledger::test_filesystem::with_a_verified_identity();
     let (_dir, mut app, project_id, repo, plain) = project_files_fixture();
     let state_root = app.state_root.clone();
     let nested = plain.join("assets");
@@ -1528,6 +1529,55 @@ fn a_restarted_bridge_removes_its_own_unsettled_upload_and_no_other_staging() {
             "{orphan:?}"
         );
     }
+}
+
+/// Where the filesystem gives the staging directory no identity (off Linux,
+/// or a filesystem that is not listed), uploads work and settle as anywhere,
+/// and a restart removes nothing: the unsettled upload's staging stays.
+#[test]
+fn a_restarted_bridge_leaves_its_unsettled_upload_where_nothing_identifies_the_directory() {
+    let _filesystem = crate::staging_ledger::test_filesystem::without_an_identity();
+    let (_dir, app, project_id, _repo, plain) = project_files_fixture();
+    let state_root = app.state_root.clone();
+    let handler = AppState::handler(app.shared());
+    let sender = SessionSender::detached("uploader");
+    let begin = |name: &str| {
+        let begun = handler.call(
+            sender.clone(),
+            req(
+                "fs.uploadBegin",
+                json!({
+                    "project_id": project_id, "source_id": "source-2",
+                    "parent": "", "name": name, "size": 1,
+                }),
+            ),
+        );
+        assert_eq!(begun["ok"], true, "{begun}");
+        begun["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let staging = |id: &str| plain.join(format!(".build-upload-{id}.part"));
+    let aborted_id = begin("aborted.bin");
+    assert!(staging(&aborted_id).exists());
+    let aborted = handler.call(
+        sender.clone(),
+        req("fs.uploadAbort", json!({ "upload_id": aborted_id })),
+    );
+    assert_eq!(aborted["ok"], true, "{aborted}");
+    assert!(!staging(&aborted_id).exists());
+
+    let unsettled_id = begin("unsettled.bin");
+    assert_eq!(
+        upload_markers(&state_root),
+        std::slice::from_ref(&unsettled_id)
+    );
+    let cleanup = restart_cleanup(&state_root);
+
+    assert_eq!((cleanup.removed, cleanup.left, cleanup.deferred), (0, 1, 0));
+    assert!(
+        staging(&unsettled_id).exists(),
+        "the restart unlinked staging it could not place"
+    );
+    assert!(upload_markers(&state_root).is_empty());
 }
 
 /// Finishing and idle reaping settle an upload as abort does: no marker

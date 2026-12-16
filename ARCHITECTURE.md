@@ -635,13 +635,18 @@ directory's inode from `fstat`, read from the descriptor the staging file is
 created through. It is recorded only on Linux, only when the ID is not zero,
 and only for the filesystems whose ID was read in the kernel source:
 
-- Btrfs: the ID is the filesystem's UUID combined with the subvolume, so a
-  native snapshot or another subvolume is a different place. Nothing more is
-  claimed for Btrfs.
-- ext2, ext3 and ext4: the ID is the filesystem's UUID.
-- XFS: the ID is the number of the device it is mounted from.
-- tmpfs: the ID is generated for each mount. It does not survive a reboot,
-  and neither do the files, which is why tmpfs is listed all the same.
+- Btrfs: the ID is the filesystem's UUID folded to 64 bits, with the
+  subvolume's ID mixed in. Within one filesystem a native snapshot or another
+  subvolume therefore reports a different ID. Nothing more is claimed for
+  Btrfs.
+- ext2, ext3 and ext4: the ID is the on-disk UUID folded to 64 bits. It is
+  not the UUID itself.
+- XFS: the ID is the number of the block device the filesystem is mounted
+  from at the time, not anything stored on it.
+- tmpfs: the ID is a UUID folded to 64 bits, generated when the tmpfs
+  instance is created and reported by every mount of that instance. It does
+  not survive a reboot, and neither do the files, which is why tmpfs is
+  listed all the same.
 
 On any other filesystem (NFS, FUSE, overlayfs, ZFS and the rest), on one that
 reports a zero ID, and off Linux, a marker records no place and start-up
@@ -650,16 +655,28 @@ cleanup never unlinks for it (#69).
 At start, the markers filed under earlier processes are the uploads those
 processes left unsettled. That holds for one process per state directory: a
 second process started on a state directory another still serves would take
-that process's live uploads for left ones. Cleanup opens `upload-staging` and
-every earlier process directory under the same privacy check before it acts
-on any marker; if one fails, cleanup reports itself unavailable and removes
-nothing. A marker is read only when it is a regular file owned by the
-bridge's user with no access for group or others, opened without following a
-link and without waiting on a pipe. Its record must be whole and spelled as
+that process's live uploads for left ones. Before it acts on any marker,
+cleanup opens `upload-staging` under the same privacy check, and then every
+entry in it that is named as a process names itself (a version 4 UUID),
+other than the running process's own. Each of those must be a private
+directory by that check. If one is not (a link, a file, another user's
+directory, or one open to group or others), cleanup reports itself
+unavailable and removes nothing. An entry of `upload-staging` with any other
+name is not the bridge's: it is not opened, listed or removed.
+
+A marker is read only when it is a regular file owned by the bridge's user
+with no access for group or others, opened without following a link and
+without waiting on a pipe. Its record must be whole and spelled as
 the writer spells it: at most 16 KiB, a plain absolute directory with no `.`,
 `..`, doubled or trailing separator, a place the writer could have recorded,
 and the inode, with nothing missing or added. Any other entry or record is
 retired without touching a source.
+
+Retiring a marker is best effort: one unlink of that one name, not recursive
+and not checked. An entry it cannot remove, such as a directory, stays. A
+process directory is removed once it is empty, so one that still holds such
+an entry, or a marker kept for a retry, stays too, and each start passes
+over it again.
 
 For a whole record, cleanup opens the recorded directory without following a
 link in its last component, reads the place from that descriptor and compares
@@ -679,29 +696,37 @@ holds. Both end in one of three ways:
   unlink failed, for any other reason. The marker is kept and the next start
   tries again.
 
-The comparison establishes that the unlink happens in a directory with the
-recorded filesystem type, filesystem ID and inode number, so replacing the
-recorded path or one of its ancestors cannot steer cleanup into a directory
-elsewhere. It does not prove that the directory is the same allocation. Inode
-numbers are reused, so a staging file restored under its original name into a
-recreated directory can be removed as the orphan it is. These limits apply:
+The comparison establishes one thing: the directory the unlink goes through
+reports the recorded filesystem type, filesystem ID and inode number. It does
+not prove that this is the directory the upload staged in. A link in an
+earlier component of the recorded path is followed, and a replaced ancestor
+can lead to another directory; cleanup acts there only when that directory
+reports the same three values, and what tells two directories apart is no
+more than the list above says for each filesystem. Nor does a match prove
+the same allocation. Inode numbers are reused, so a staging file restored
+under its original name into a recreated directory can be removed as the
+orphan it is. These limits apply:
 
 - The bridge removes a name only when, at check time, it is a regular file
-  owned by the bridge's user with the recorded inode, in the recorded
-  directory opened no-follow and found in the recorded place. The check and
-  the unlink are separate calls. An actor able to write in that directory can
-  swap the entry between them, and is outside the guarantee.
-- A block-level copy is indistinguishable on every listed filesystem. An LVM
-  snapshot, disk image or clone of the same filesystem, made by an
-  administrator and mounted writable, carries the same UUID, subvolume IDs
-  and inodes. When the recorded path leads into such a copy, cleanup removes
-  the copy's staging file. An XFS device number reassigned to such a clone is
-  this case.
+  owned by the bridge's user with the recorded inode, in the directory the
+  recorded path opens with its last component not followed, and that
+  directory reports the recorded place. The check and the unlink are separate
+  calls. An actor able to write in that directory can swap the entry between
+  them, and one able to write in its ancestors chooses which directory the
+  path opens; both are outside the guarantee.
+- A writable block-level copy can match. An LVM snapshot, disk image or
+  clone of a Btrfs or ext filesystem, made by an administrator and mounted
+  writable, carries the same UUID, subvolume IDs and inodes, so it can report
+  the recorded place. When the recorded path leads into such a copy, cleanup
+  removes the copy's staging file. An XFS copy is told apart for as long as
+  it is mounted from a device with a different number; once the copy holds
+  the recorded device number, it matches as well. tmpfs has no such copy.
 - XFS whose device number changed between the upload and the next start is a
   different place: the staging file is left and its marker retired.
 - This was analysed from the kernel's source (v6.12: `btrfs_statfs`,
-  `ext4_statfs`, `ext2_statfs`, `xfs_fs_statfs`, `shmem_statfs`) and
-  documentation, not reproduced on a Btrfs snapshot.
+  `ext4_statfs`, `ext2_statfs`, `uuid_to_fsid`, `xfs_fs_statfs`,
+  `shmem_statfs`) and documentation. It was not reproduced on a Btrfs
+  snapshot, on a block-level copy or across a reboot.
 
 This cleanup is handed the state directory and nothing else. It lists no
 directory outside it, costs one directory open and one lookup per marker and

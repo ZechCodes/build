@@ -112,7 +112,7 @@ pub(crate) fn capture_raw_holds_for_test(run: impl FnOnce()) -> Vec<String> {
 }
 
 #[cfg(test)]
-pub(super) struct TestLockClock {
+pub(crate) struct TestLockClock {
     start: Instant,
     elapsed_ms: AtomicU64,
     step_ms: u64,
@@ -124,7 +124,7 @@ impl TestLockClock {
         Self::stepping(0)
     }
 
-    fn stepping(step_ms: u64) -> Arc<Self> {
+    pub(crate) fn stepping(step_ms: u64) -> Arc<Self> {
         let clock = Arc::new(Self {
             start: Instant::now(),
             elapsed_ms: AtomicU64::new(0),

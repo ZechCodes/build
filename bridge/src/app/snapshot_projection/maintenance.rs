@@ -15,8 +15,8 @@ struct InstallTimings {
 }
 
 impl InstallTimings {
-    fn log(&self) {
-        crate::logline::say(format_args!(
+    fn log(&self, sink: impl FnOnce(&str)) {
+        sink(&format!(
             "snapshot.maintenance.install apply_ms={:.3} metadata_ms={:.3} projection_ms={:.3}",
             self.apply.as_secs_f64() * 1000.,
             self.metadata.as_secs_f64() * 1000.,
@@ -172,6 +172,24 @@ impl AppState {
         self
     }
 
+    fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) {
+        let inputs =
+            LoggedAppLock::lock(state, "snapshot.maintenance.capture").capture_maintenance_inputs();
+        let results = inputs.load();
+        let (captured, timings) = {
+            let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.install");
+            app.timed_install_maintenance_results(results)
+        };
+        timings.log(sink);
+        if let Some(captured) = captured {
+            let delta = captured.assemble();
+            let app = LoggedAppLock::lock(state, "snapshot.maintenance.publish");
+            if app.can_publish_snapshot_projection() {
+                app.publish_prepared_snapshot_projection(delta);
+            }
+        }
+    }
+
     pub(in crate::app) fn spawn_snapshot_maintenance(state: &Arc<AppMutex>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
@@ -194,21 +212,7 @@ impl AppState {
                     return;
                 };
                 off_the_workers(move || {
-                    let inputs = LoggedAppLock::lock(&state, "snapshot.maintenance.capture")
-                        .capture_maintenance_inputs();
-                    let results = inputs.load();
-                    let (captured, timings) = {
-                        let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                        app.timed_install_maintenance_results(results)
-                    };
-                    timings.log();
-                    if let Some(captured) = captured {
-                        let delta = captured.assemble();
-                        let app = LoggedAppLock::lock(&state, "snapshot.maintenance.publish");
-                        if app.can_publish_snapshot_projection() {
-                            app.publish_prepared_snapshot_projection(delta);
-                        }
-                    }
+                    Self::maintenance_tick(&state, |line| crate::logline::say(line))
                 })
                 .await;
             }
@@ -219,6 +223,65 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn short_tick(state: &AppMutex) -> String {
+        // Each sample advances one millisecond even on a loaded host.
+        let _clock = crate::timing::TestLockClock::stepping(1);
+        let mut message = None;
+        AppState::maintenance_tick(state, |line| {
+            assert!(state.try_lock().is_ok(), "maintenance logged under guard");
+            message = Some(line.to_owned());
+        });
+        message.expect("a short tick must log")
+    }
+
+    #[test]
+    fn app_lock_short_maintenance_ticks_report_mode_outcome_and_phases() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(root.path(), "main", true, "unused");
+        app.initialize_snapshot_projection();
+        app.maintenance_notice
+            .set(Some((app.read_view.next_version(), BoardLists::PROJECTS)));
+        let state = AppMutex::new(app);
+        let full = short_tick(&state);
+        assert!(full.starts_with("snapshot.maintenance.install apply_ms="));
+        assert!(full.contains(" mode=full outcome=accepted"), "{full}");
+        let incremental = short_tick(&state);
+        assert!(
+            incremental.contains(" mode=incremental outcome=accepted"),
+            "{incremental}"
+        );
+        for line in [full, incremental] {
+            let fields: std::collections::HashMap<_, _> = line
+                .split_whitespace()
+                .filter_map(|field| field.split_once('='))
+                .collect();
+            for phase in [
+                "capture",
+                "install",
+                "apply",
+                "metadata",
+                "projection",
+                "publish",
+                "checks",
+                "swap",
+                "drop",
+                "receipts",
+            ] {
+                let wall = fields[format!("{phase}_ms").as_str()]
+                    .parse::<f64>()
+                    .unwrap();
+                let cpu = fields[format!("{phase}_cpu_ms").as_str()]
+                    .parse::<f64>()
+                    .unwrap();
+                assert!(wall > 0. && wall < 100. && cpu >= 0., "{line}");
+            }
+        }
+        state.lock().unwrap().snapshot_observations.ready = false;
+        let skipped = short_tick(&state);
+        assert!(skipped.contains(" mode=none outcome=skipped"), "{skipped}");
+        assert!(skipped.contains(" publish_ms=0.000"), "{skipped}");
+    }
 
     #[test]
     fn maintenance_assembles_lists_while_a_sibling_publishes() {

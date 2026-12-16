@@ -34,7 +34,7 @@ mod app_lock;
 mod scoped_mutex;
 use crate::app::scopes::Reservation;
 #[cfg(test)]
-pub(crate) use app_lock::capture_raw_holds_for_test;
+pub(crate) use app_lock::{capture_raw_holds_for_test, TestLockClock};
 pub(crate) use app_lock::LoggedAppLock;
 use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
 use scoped_mutex::ReservedGuard;

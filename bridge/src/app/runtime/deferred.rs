@@ -629,16 +629,21 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
         let worker_state = Arc::clone(&state);
         let decided =
             tokio::task::spawn_blocking(move || job.decide_on_worker(&worker_state)).await;
-        off_the_workers(move || {
-            let mut app = LoggedAppLock::lock(&state, J::APPLY_LABEL);
-            match decided {
-                Ok(decided) => J::apply(&mut app, claim, decided),
-                Err(_) => J::abandon(&mut app, claim),
-            }
-        })
-        .await;
+        off_the_workers(move || settle_job::<J>(&state, claim, decided)).await;
     });
     Ok(())
+}
+
+fn settle_job<J: OffLockJob>(
+    state: &AppMutex,
+    claim: J::Claim,
+    decided: Result<J::Decided, tokio::task::JoinError>,
+) {
+    let mut app = LoggedAppLock::lock(state, J::APPLY_LABEL);
+    match decided {
+        Ok(decided) => J::apply(&mut app, claim, decided),
+        Err(_) => J::abandon(&mut app, claim),
+    }
 }
 
 impl AppState {
@@ -1163,5 +1168,32 @@ impl AppState {
             .filter(|(_, path)| Self::canonical_root(path) == root)
             .map(|(entity_id, _)| entity_id)
             .collect()
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn app_lock_job_settlement_distinguishes_apply_and_abandon() {
+    use super::recovery::{VanishedRunSweep, VanishedStageCheck};
+
+    let root = tempfile::tempdir().unwrap();
+    let state = AppMutex::new(AppState::new_unrooted(root.path(), "main", true, "unused"));
+    let pending = tokio::spawn(std::future::pending::<()>());
+    pending.abort();
+    let cancelled = pending.await.unwrap_err();
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        settle_job::<VanishedRunSweep>(&state, (), Ok(vec![]));
+        settle_job::<VanishedStageCheck>(&state, (), Err(cancelled));
+    });
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, expected) in lines.iter().zip([
+        "job_kind=vanished_run_sweep settlement=apply",
+        "job_kind=vanished_stage_check settlement=abandon",
+    ]) {
+        assert!(
+            line.starts_with("app_lock_hold=app.off_lock_job.apply."),
+            "{line}"
+        );
+        assert!(line.ends_with(expected), "{line}");
     }
 }

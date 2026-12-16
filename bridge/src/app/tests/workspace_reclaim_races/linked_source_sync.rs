@@ -6,10 +6,11 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const SYNC_TIME: i64 = 2_002_000;
-const REMOVALS: [&str; 3] = [
+const REMOVALS: [&str; 4] = [
     "workspace.delete",
     "workspace.reclaim",
     "workspace.remove_directory",
+    "project.delete",
 ];
 
 struct Fixture {
@@ -17,6 +18,7 @@ struct Fixture {
     state: Arc<AppMutex>,
     sync_project: String,
     sync_path: PathBuf,
+    linked_project: String,
     removal: Value,
 }
 
@@ -53,6 +55,7 @@ impl Fixture {
             state: app.shared(),
             sync_project,
             sync_path,
+            linked_project,
             removal,
         }
     }
@@ -91,10 +94,10 @@ impl Fixture {
     }
 
     fn removal_params(&self, method: &str) -> Value {
-        if method == "workspace.remove_directory" {
-            self.removal.clone()
-        } else {
-            json!({ "workspace_id": self.removal["workspace_id"] })
+        match method {
+            "workspace.remove_directory" => self.removal.clone(),
+            "project.delete" => json!({"project_id": self.linked_project, "confirm": true}),
+            _ => json!({ "workspace_id": self.removal["workspace_id"] }),
         }
     }
 
@@ -178,6 +181,18 @@ fn sync_waits_for_removal_from_a_distinct_linked_git_source() {
         let before = f.last_sync(&f.sync_project);
         let (answer, pending) = f.dispatch_removal(method);
         assert!(answer.is_ok(), "{method}: {answer:?}");
+        let mut pending = pending.unwrap();
+        if method == "project.delete" {
+            let done = pending.run();
+            let mut app = f.state.lock().unwrap();
+            let DeferredNext::Again(next) =
+                app.apply_deferred_stage(method, &f.removal_params(method), done)
+            else {
+                panic!("recorded project deletion did not reach its cleanup stage");
+            };
+            assert!(!app.project_deletion_records().unwrap().is_empty());
+            pending = next;
+        }
 
         let sync_source = f.request_sync(&f.sync_project);
         f.request_sync(&independent);
@@ -196,7 +211,7 @@ fn sync_waits_for_removal_from_a_distinct_linked_git_source() {
         assert_eq!(f.last_sync(&independent), Some(SYNC_TIME));
         assert!(independent_checkout.join("published.txt").is_file());
 
-        f.finish_removal(method, pending.unwrap());
+        f.finish_removal(method, pending);
         AppState::sync_sources(&f.state, SyncPass::Requested, SYNC_TIME + 1);
         assert_eq!(
             f.last_sync(&f.sync_project),

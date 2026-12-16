@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { sidePanelAtRest } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 export const WATCH_DEVICE = "watched-task-device";
@@ -65,10 +66,11 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false } =
     // grouped Inbox lists each as a conversation row (#1610).
     inbox.setInboxView("projects");
     await feed.startFeed();
-    if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
+    if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
     window.__watchedTaskFixture = tasks;
   }, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, quietId: QUIET_TASK, askId: ASK_TASK, unread });
   await page.locator(`[data-key="tracker_task:${ASK_TASK}"]`).waitFor({ state: "visible" });
+  await page.evaluate(sidePanelAtRest);
   await page.evaluate(() => document.fonts.ready);
 }
 

@@ -250,8 +250,7 @@ for (const { label, width, floating, nameX, groupedNameX } of [
     await withLayoutPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       for (const grouped of [false, true]) {
-        await mountStatusDotInbox(page, basePath, { grouped });
-        if (floating) await page.evaluate(() => document.body.classList.add("inbox-collapsed", "inbox-popover-open"));
+        await mountStatusDotInbox(page, basePath, { grouped, floating });
         const dotted = page.locator('[data-key="workspace:layout-device/attention"]');
         const dotless = await rowLayout(page.locator('[data-key="workspace:layout-device/read"]'));
         expect(dotless.dot).toBeNull();
@@ -266,8 +265,7 @@ for (const { label, width, floating, nameX, groupedNameX } of [
           expect(layout.dot.left).toBeGreaterThanOrEqual(layout.row.left + 6);
           expect(layout.dot.top + layout.dot.height / 2).toBeCloseTo(layout.name.top + layout.name.height / 2, 1);
         }
-        await mountStatusDotInbox(page, basePath, { grouped: true, folded: true });
-        if (floating) await page.evaluate(() => document.body.classList.add("inbox-collapsed", "inbox-popover-open"));
+        await mountStatusDotInbox(page, basePath, { grouped: true, folded: true, floating });
         const head = page.locator(".inbox-project-head");
         const name = await head.locator(".inbox-project-name").boundingBox();
         expect(name.x).toBe(groupedNameX);

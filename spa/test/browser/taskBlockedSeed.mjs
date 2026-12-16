@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { sidePanelAtRest } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 export const BLOCK_DEVICE = "blocked-device";
 export const BLOCK_PROJECT = "blocked-project";
@@ -121,7 +122,8 @@ export async function mountBlockedInbox(page, basePath, { question = false, them
     }
     await rule.rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
     await rail.initInboxRail(); inbox.setInboxView("projects"); await feed.startFeed();
-    if (innerWidth <= 900) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
+    if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
   }, { tasks: blockedTasks(), deviceId: BLOCK_DEVICE, projectId: BLOCK_PROJECT, question });
   await page.locator('[data-key="tracker_task:blocked-user"]').waitFor();
+  await page.evaluate(sidePanelAtRest);
 }

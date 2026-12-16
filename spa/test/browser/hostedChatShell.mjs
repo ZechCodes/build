@@ -49,12 +49,20 @@ export const savedLayoutModules = { layout: "src/core/layoutController.js", ui: 
 /**
  * Runs in the page: the layout controller restored on the saved layout
  * `preferred`, the way a reload restores it and with no movement. Workspace
- * floats the panel at every width, shut until `open`.
+ * floats the panel at every width, shut until `open`, and then at rest.
  */
 export async function standSavedLayout({ preferred, open = false }) {
   const { layout, ui } = window.__layoutModules;
   layout.disposeLayout();
   await ui.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: preferred });
   await layout.initLayout();
-  if (open) layout.setPanelOpen(true);
+  if (!open) return;
+  layout.setPanelOpen(true);
+  await Promise.all(document.querySelector("#side-panel").getAnimations().map((moving) => moving.finished.catch(() => {})));
 }
+
+/** Runs in the page: resolves once the side panel's own movement is over. A
+ *  fixture that opens the floating panel as a reader does measures it at rest,
+ *  never part-way through the card's opening (it grows from 98.5%). */
+export const sidePanelAtRest = () => Promise.all(document.querySelector("#side-panel").getAnimations()
+  .map((moving) => moving.finished.catch(() => {})));

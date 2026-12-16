@@ -154,6 +154,26 @@ mod tests {
     }
 
     #[test]
+    fn poisoned_guard_recovery_starts_a_new_sample() {
+        let state = ScopedMutex::new(0);
+        SAMPLES.set(&[Some([10; 4]), Some([11; 4]), Some([100; 4]), Some([102; 4])]);
+        let lines = crate::timing::capture_raw_holds_for_test(|| {
+            let result = std::panic::catch_unwind(|| {
+                let _held = state.lock().unwrap();
+                panic!("poison the lock");
+            });
+            assert!(result.is_err());
+            assert!(state.is_poisoned());
+            let mut recovered = state.lock().unwrap_or_else(|error| error.into_inner());
+            *recovered = 42;
+        });
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with(" nvcsw=1 nivcsw=1 minflt=1 majflt=1"));
+        assert!(lines[1].ends_with(" nvcsw=2 nivcsw=2 minflt=2 majflt=2"));
+        assert_eq!(state.into_inner().unwrap_err().into_inner(), 42);
+    }
+
+    #[test]
     fn app_lock_usage_distinguishes_zero_from_missing_or_decreasing_counters() {
         let state = ScopedMutex::new(());
         SAMPLES.set(&[

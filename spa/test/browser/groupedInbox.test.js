@@ -41,8 +41,10 @@ async function mount(page, basePath, mobile) {
     await tracker.writeTasksRecord(deviceId, "Build", tracker.tasksRecord([task], []));
     await rail.initInboxRail();
     await feed.startFeed();
-    if (mobile) await rail.setInboxCollapsed(true, { animate: false, persist: false, reveal: true });
   }, mobile);
+  // A phone is too narrow to dock the inbox: it floats, closed until its
+  // button is pressed (#1667).
+  if (mobile) await page.locator("#inbox-open").click();
   await page.locator(".conversation-row").nth(2).waitFor({ state: "visible", timeout: 5000 });
 }
 
@@ -173,15 +175,21 @@ it("opens both real editors from + with the filtered project on a phone", async 
   }, { width: 390, height: 800, hasTouch: true });
 });
 
-it("holds a read chat while open and for five seconds after navigation", async () => {
+// The open chat is the one chosen in the conversation host, whatever page
+// stands beside it (#1667): rows are pressed where the route used to be set.
+it("holds a read chat while open and for five seconds after another is chosen", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, false);
+    // Side by side, the list stays on screen beside the open chat.
+    await page.locator("#inbox-rail [data-layout-menu]:visible").first().click();
+    await page.getByRole("menuitemradio", { name: /^Two columns/ }).click();
+    await page.locator('body[data-layout="two"]').waitFor({ state: "attached", timeout: 4000 });
     await page.clock.install();
     const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Bridge reconnect" });
+    await unread.locator("button").first().click();
+    await page.locator('#conversation-host[data-conversation="agent"]').waitFor({ state: "attached", timeout: 4000 });
     await page.evaluate(async () => {
-      const { app, cache, rail } = window.__layoutModules;
-      app.App.route = { name: "project", deviceId: "device", projectId: "Build", agent: "a0" };
-      rail.inboxRouteChanged();
+      const { cache } = window.__layoutModules;
       const key = { kind: "feed", deviceId: "device", entityId: "" };
       const record = await cache.readCached(key);
       record.value.items[0].agents[0].unread_count = 0;
@@ -190,11 +198,8 @@ it("holds a read chat while open and for five seconds after navigation", async (
     await unread.locator(".conversation-count").waitFor({ state: "detached", timeout: 4000 });
     await page.clock.fastForward(30000);
     expect(await unread.count()).toBe(1);
-    await page.evaluate(() => {
-      const { app, rail } = window.__layoutModules;
-      app.App.route = { name: "inbox" };
-      rail.inboxRouteChanged();
-    });
+    await page.locator("#group-unread .conversation-row").filter({ hasText: "Design review" }).locator("button").first().click();
+    expect(await page.evaluate(() => location.hash)).toBe("");
     await page.clock.fastForward(4500);
     expect(await unread.count()).toBe(1);
     await page.clock.fastForward(600);

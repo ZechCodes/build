@@ -215,6 +215,77 @@ fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
 }
 
 #[test]
+fn board_move_with_a_dependency_commits_during_an_independent_ask_save() {
+    use super::{req, tracker, AppState, SessionSender};
+    use crate::test_support::off_lock::OffLockGate;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let answer = tracker::filed(&mut app, &project, "Independent ask");
+    let ask_task = answer["id"].as_str().unwrap().to_owned();
+    let answer = tracker::filed(&mut app, &project, "Board move");
+    let moved = answer["id"].as_str().unwrap().to_owned();
+    let dependent = app.handle(req(
+        "tasks.create",
+        json!({
+            "project_id": project, "title":"Dependent task", "waiting_on": [moved]
+        }),
+    ));
+    assert_eq!(dependent["ok"], true, "{dependent}");
+    assert_eq!(dependent["result"]["task"]["dependencies"]["blocked"], true);
+    let dependent_id = dependent["result"]["task"]["id"].as_str().unwrap();
+    let store = app.tracker_store().unwrap().clone();
+    let row = store.load_tracker_task(&ask_task).unwrap().unwrap();
+    let ask = add_pending_ask(&store, &row);
+    let handler = AppState::handler(app.shared());
+
+    let (gate, parked) = OffLockGate::new();
+    let first = std::thread::spawn({
+        let (handler, ask) = (handler.clone(), ask.clone());
+        move || {
+            Store::pause_next_dismiss_ask_for_test(gate);
+            handler.call(
+                SessionSender::detached("pause-board-ask"),
+                req(
+                    "tasks.dismiss_ask",
+                    json!({"task_id":ask_task, "comment_id":ask}),
+                ),
+            )
+        }
+    });
+    parked.wait_for_arrival();
+    let (answer, progress) = mpsc::channel();
+    let move_worker = std::thread::spawn({
+        let moved = moved.clone();
+        move || {
+            let reply = handler.call(
+                SessionSender::detached("independent-board-move"),
+                req("tasks.update", json!({"task_id":moved, "status":"done"})),
+            );
+            answer.send(reply).unwrap();
+        }
+    });
+    let progress = progress.recv_timeout(Duration::from_secs(5));
+    let saved_status = store.load_tracker_task(&moved).unwrap().unwrap().status;
+    let blocked = store
+        .waiting_on_summary(&row.project_path, dependent_id)
+        .unwrap()
+        .blocked;
+    let still_pending = ask_pending(&store, &ask);
+    parked.release();
+    move_worker.join().unwrap();
+    let dismissal = first.join().unwrap();
+
+    assert!(still_pending);
+    assert_eq!(saved_status, "done", "{progress:?}");
+    assert!(!blocked);
+    assert_eq!(progress.unwrap()["ok"], true);
+    assert_eq!(dismissal["ok"], true, "{dismissal}");
+}
+
+#[test]
 fn task_ownership_snapshots_publish_creation_and_deletion() {
     use crate::app::scopes::ScopeKey;
     use crate::tracker::Actor;

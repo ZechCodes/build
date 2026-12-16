@@ -45,7 +45,7 @@ use crate::timing::LoggedAppLock;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -685,12 +685,11 @@ impl AppState {
             || self.workspace_contains_pending_shell(workspace_id)
             || self.upload_open_within(&Self::canonical_root(&workspace.root))
             || (!reserved && self.workspace_reserved(workspace_id));
-        if busy || self.refuse_removing_what_is_not_builds(workspace).is_err() {
+        if busy {
             return None;
         }
-        let tasks = self
-            .tasks_linking_workspaces()
-            .map(|mut linked| linked.remove(workspace_id).unwrap_or_default());
+        let boundary = self.refuse_removing_what_is_not_builds(workspace).ok()?;
+        let tasks = self.tasks_of_reclaim_root(workspace_id, boundary.expected_root());
         let holds = self.live_holds(workspace, &tasks);
         Some((holds, tasks.unwrap_or_default()))
     }
@@ -870,6 +869,27 @@ impl AppState {
             }
         }
         Ok(linked)
+    }
+
+    /// A destructive reclaim or prune checks links to the same fully
+    /// contained workspace aliases that deletion can retire.
+    fn tasks_of_reclaim_root(
+        &self,
+        workspace_id: &str,
+        root: &Path,
+    ) -> Result<Vec<LinkedTask>, String> {
+        let linked = self.tasks_linking_workspaces()?;
+        let aliases = self
+            .workspace_aliases_within(workspace_id, root)
+            .map(|alias| alias.id.as_str());
+        let mut seen = HashSet::new();
+        Ok(std::iter::once(workspace_id)
+            .chain(aliases)
+            .filter_map(|id| linked.get(id))
+            .flatten()
+            .filter(|&task| seen.insert(task.task_id.as_str()))
+            .cloned()
+            .collect())
     }
 
     fn every_task_of(&self, project_id: &str) -> Result<Vec<Task>, String> {

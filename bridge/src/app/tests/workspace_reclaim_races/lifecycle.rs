@@ -5,6 +5,79 @@ use crate::run::{RunId, RunState};
 use std::time::Duration;
 
 #[test]
+fn linking_an_open_task_to_an_alias_after_the_final_probe_refuses_reclaim() {
+    let (tmp, state, _project, id, task) = linked_workspace();
+    finish(&state, &task);
+    let (root, _checkout) = root_and_checkout(&state, &id);
+    let (alias, alias_task) = file_unlinked_alias_task(tmp.path(), &state, &id);
+    let params = json!({ "workspace_id": id });
+    let (answer, measuring) = state
+        .lock()
+        .unwrap()
+        .dispatch_deferring("workspace.reclaim", &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let measured = next_reclaim_work(&state, &params, measuring.unwrap()).run();
+
+    let mut app = state.lock().unwrap();
+    link_open_alias_task(&mut app, &alias, &alias_task);
+    let DeferredNext::Answered(answer) =
+        app.apply_deferred_stage("workspace.reclaim", &params, measured)
+    else {
+        panic!("an open task linked to the alias must prevent removal");
+    };
+    assert_eq!(
+        answer.unwrap_err(),
+        "Build cannot reclaim quiet yet: a task linked to it is not Done."
+    );
+    assert!(root.exists());
+    assert!(app.workspaces.get(&id).is_some());
+    assert!(app.workspaces.get(&alias).is_some());
+    assert!(!app.workspace_reserved(&id));
+}
+
+#[test]
+fn linking_an_open_task_to_an_alias_during_prune_preserves_build_output() {
+    let (tmp, state, _project, id, task) = linked_workspace();
+    finish(&state, &task);
+    let (_root, checkout) = root_and_checkout(&state, &id);
+    let output = build_output_in(&checkout);
+    let (alias, alias_task) = file_unlinked_alias_task(tmp.path(), &state, &id);
+    let linked = std::cell::Cell::new(false);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Validated, || {
+            link_open_alias_task(&mut state.lock().unwrap(), &alias, &alias_task);
+            linked.set(true);
+        }),
+    );
+
+    assert!(linked.get(), "prune reached its final check");
+    assert!(output.exists());
+    assert_eq!(holds(&lifecycle(&state, &id)), ["task_open"]);
+}
+
+fn file_unlinked_alias_task(
+    tmp: &Path,
+    state: &Arc<AppMutex>,
+    workspace_id: &str,
+) -> (String, String) {
+    let repo = crate::git_fixture::init_repo_named(tmp, "alias-project");
+    let mut app = state.lock().unwrap();
+    let project = super::super::project_agent::added_project(&mut app, &repo);
+    let alias = install_alias(&mut app, workspace_id, "workspace-alias", &project);
+    let task = super::super::tracker::filed(&mut app, &project, "Keep the alias");
+    (alias.id, task["id"].as_str().unwrap().to_owned())
+}
+
+fn link_open_alias_task(app: &mut AppState, alias: &str, task: &str) {
+    let linked = link_task(app, json!({ "task_id": task, "workspace_id": alias }));
+    assert_eq!(linked["ok"], true, "{linked:?}");
+}
+
+#[test]
 fn reclaim_retires_finished_and_live_runs_and_the_workspace_alias() {
     let (tmp, state, project, id, task) = linked_workspace();
     finish(&state, &task);

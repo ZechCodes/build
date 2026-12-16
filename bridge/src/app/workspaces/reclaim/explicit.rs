@@ -146,7 +146,7 @@ impl ReclaimClaim {
                 &[crate::reclaim::HOLD_UNMEASURED],
             ));
         }
-        let tasks = app.tasks_of_workspace(&workspace.id);
+        let tasks = app.tasks_of_reclaim_root(&workspace.id, self.boundary.expected_root());
         let mut holds = app.live_holds(workspace, &tasks);
         for blocker in measured {
             if !holds.contains(blocker) {
@@ -175,7 +175,7 @@ impl AppState {
             return Err(crate::reclaim::BUSY.into());
         }
         let boundary = self.refuse_removing_what_is_not_builds(&workspace)?;
-        let tasks = self.tasks_of_workspace(&workspace.id);
+        let tasks = self.tasks_of_reclaim_root(&workspace.id, boundary.expected_root());
         let holds = self.live_holds(&workspace, &tasks);
         if !holds.is_empty() {
             return Err(reclaim_refusal(&workspace.name, &holds));
@@ -225,11 +225,6 @@ impl AppState {
         self.workspace_lifecycle.remove(&workspace.id);
         self.persist_workspace_lifecycle();
         Ok(())
-    }
-
-    /// The tasks linking one workspace, or why they could not be read.
-    fn tasks_of_workspace(&self, workspace_id: &str) -> Result<Vec<LinkedTask>, String> {
-        super::tasks_of(&self.tasks_linking_workspaces(), workspace_id)
     }
 
     /// Each linked task records the reclaim before the removal starts, the

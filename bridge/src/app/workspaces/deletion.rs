@@ -513,7 +513,7 @@ impl AppState {
         Ok(boundary)
     }
 
-    fn workspace_aliases_within<'a>(
+    pub(super) fn workspace_aliases_within<'a>(
         &'a self,
         workspace_id: &'a str,
         root: &'a Path,

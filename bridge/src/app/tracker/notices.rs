@@ -32,7 +32,50 @@ use crate::templates::{
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
 
+#[cfg(test)]
+struct TrackerNoticeSaveProbe {
+    recipient: String,
+    before_save: Box<dyn FnOnce()>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TRACKER_NOTICE_SAVE: std::cell::RefCell<Option<TrackerNoticeSaveProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn probe_tracker_notice_save(recipient: &str) {
+    let probe = TRACKER_NOTICE_SAVE.with_borrow_mut(|slot| {
+        if slot
+            .as_ref()
+            .is_some_and(|probe| probe.recipient == recipient)
+        {
+            slot.take()
+        } else {
+            None
+        }
+    });
+    if let Some(probe) = probe {
+        (probe.before_save)();
+    }
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn before_tracker_notice_save_for_test(
+        &self,
+        recipient: &str,
+        before_save: impl FnOnce() + 'static,
+    ) {
+        TRACKER_NOTICE_SAVE.with(|slot| {
+            slot.replace(Some(TrackerNoticeSaveProbe {
+                recipient: recipient.to_string(),
+                before_save: Box::new(before_save),
+            }))
+        });
+    }
+
     /// A service accepting new work under the app lock addresses the current
     /// generation. Observations carried across an unlocked stage must retain
     /// their original generation instead.
@@ -230,6 +273,8 @@ impl AppState {
         let envelope = envelope.clone();
         let notice = notice.clone();
         self.post_from_build_and_wake(&entity_id, agent_id, "task_notice", |thread, now| {
+            #[cfg(test)]
+            probe_tracker_notice_save(agent_id);
             thread.post_user_from_build(body, now);
             // Both: the envelope says WHICH task, the notice says what
             // happened to it, and one line that links the right thing needs

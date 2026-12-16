@@ -122,7 +122,7 @@ fn shared_repository_mutation_invalidates_every_referencing_project() {
             SyncOrigin::Service,
         )
     };
-    let synced = sync_for_the_service(subject, &state, false).unwrap();
+    let synced = sync_for_the_service(subject, &state, false, SERVICE_FETCH_DEADLINE).unwrap();
     assert!(synced.report.fetched);
     assert!(matches!(
         synced.report.outcome,

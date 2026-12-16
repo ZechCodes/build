@@ -105,9 +105,78 @@ fn git_lock_released_before_app_admission_for_source_sync() {
     let state = fixture.state.shared();
 
     let synced = crate::app::git::deferred::assert_git_free_at_app_wait(&state, &path, || {
-        sync_for_the_service(subject, &state, false)
+        sync_for_the_service(subject, &state, false, SERVICE_FETCH_DEADLINE)
     });
     assert!(synced.is_some());
+}
+
+#[test]
+fn manual_sync_survives_git_lock_timeout() {
+    manual_sync_after_git_lock_timeout(false);
+}
+
+#[test]
+fn manual_sync_git_lock_timeout_preserves_newer_request() {
+    manual_sync_after_git_lock_timeout(true);
+}
+
+fn manual_sync_after_git_lock_timeout(newer_request: bool) {
+    let mut fixture = fixture();
+    let source = fixture.source().id.clone();
+    let project = fixture.project_id.clone();
+    let key = (project.clone(), source.clone());
+    fixture
+        .state
+        .projects
+        .source_mut(&project, &source)
+        .unwrap()
+        .sync_base = Some(false);
+    fixture
+        .state
+        .request_source_sync(project.clone(), source.clone());
+    let subject = fixture
+        .state
+        .source_sync_subjects(SyncPass::Requested, START_MS)
+        .pop()
+        .unwrap();
+    if newer_request {
+        fixture.state.request_source_sync(project.clone(), source);
+        fixture
+            .state
+            .source_sync_requested
+            .get_mut(&key)
+            .unwrap()
+            .fetch = Fetch::Skip;
+    }
+    let state = fixture.state.shared();
+    let (held, _) = SyncLock::acquire(&subject.path, Duration::ZERO).unwrap();
+    let synced = std::thread::scope(|scope| {
+        scope
+            .spawn(|| sync_for_the_service(subject, &state, false, Duration::ZERO))
+            .join()
+            .unwrap()
+    });
+    assert!(synced.is_none());
+    drop(held);
+
+    {
+        let app = state.lock().unwrap();
+        let queued = app
+            .source_sync_requested
+            .get(&key)
+            .expect("a manual request must remain queued after timeout");
+        assert_eq!(matches!(queued.fetch, Fetch::Skip), newer_request);
+    }
+
+    AppState::sync_sources(&state, SyncPass::Requested, START_MS);
+    let app = state.lock().unwrap();
+    assert!(app.source_sync_requested.is_empty());
+    let source = &app.projects.get(&project).unwrap().sources[0];
+    assert!(!source.syncs_base());
+    assert_eq!(
+        source.sync_status.as_ref().unwrap().last_attempt_ms,
+        START_MS
+    );
 }
 
 #[test]

@@ -300,6 +300,7 @@ fn sync_for_the_service(
     subject: SyncSubject,
     state: &Arc<AppMutex>,
     already_claimed: bool,
+    git_wait: Duration,
 ) -> Option<Synced> {
     let (filesystem, moves) = {
         let mut app = state.lock().unwrap();
@@ -318,17 +319,29 @@ fn sync_for_the_service(
             (!already_claimed).then(|| app.claim_filesystem_paths([subject.path.as_path()]));
         (lease, moves)
     };
-    let report = {
+    let report = (|| -> Result<SyncReport, String> {
         let _held = acquire_validated(
             &subject.path,
-            Instant::now() + SERVICE_FETCH_DEADLINE,
+            Instant::now() + git_wait,
             "Another source operation is still running; try again.",
             || subject.validate(&state.lock().unwrap()),
-        )
-        .ok()?;
-        validate_topology(&moves).ok()?;
-        subject.validate_revision().ok()?;
-        sync_base(&subject.path, &subject.base_branch, subject.fetch)
+        )?;
+        validate_topology(&moves)?;
+        subject.validate_revision()?;
+        Ok(sync_base(
+            &subject.path,
+            &subject.base_branch,
+            subject.fetch,
+        ))
+    })();
+    let Ok(report) = report else {
+        // The Git guard has dropped. Recheck the captured source before
+        // returning a blocked manual request to the next service pass.
+        drop(filesystem);
+        if subject.requested {
+            state.lock().unwrap().requeue_blocked_source_sync(subject);
+        }
+        return None;
     };
     let environments = changed_repository(&report).then(|| {
         let refresh = state.lock().unwrap().capture_repository_refresh();
@@ -597,7 +610,7 @@ fn cut_warning(synced: &Synced) -> Option<String> {
 
 impl AppState {
     fn requeue_blocked_source_sync(&mut self, subject: SyncSubject) {
-        if subject.requested {
+        if subject.requested && subject.is_current(self) {
             let key = (subject.project_id.clone(), subject.source_id.clone());
             // The next scheduled pass retries without spinning on a lease.
             self.source_sync_requested.entry(key).or_insert(subject);
@@ -703,7 +716,8 @@ impl AppState {
             .into_iter()
             .filter_map(|subject| {
                 let already_claimed = claimed.contains(&subject.path);
-                let sync = sync_for_the_service(subject, state, already_claimed)?;
+                let sync =
+                    sync_for_the_service(subject, state, already_claimed, SERVICE_FETCH_DEADLINE)?;
                 claimed.insert(sync.subject.path.clone());
                 Some(sync)
             })
@@ -831,8 +845,9 @@ impl AppState {
             }
         }
         let mut wrote = false;
-        for sync in synced.iter().filter(|sync| sync.tells_the_timer()) {
+        for sync in synced.into_iter().filter(Synced::tells_the_timer) {
             if !sync.is_current(self) {
+                self.requeue_blocked_source_sync(sync.subject);
                 continue;
             }
             let subject = &sync.subject;

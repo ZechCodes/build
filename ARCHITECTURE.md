@@ -875,6 +875,29 @@ checkout branch. A physical change reaches this field after a fresh checkout
 observation and a subsequent save. The shared SQL writer can still serialize
 saves. Publication and live roster replacement run under the app mutex.
 
+The tracker publishes task-to-project ownership after a committed task write.
+Ask dismissal takes the affected Task exclusively. An ordinary board move
+takes the task and its dependency neighbors exclusively. It checks the
+affected set again in the SQLite writer and holds the grant through
+publication of committed task and dependency observations. The task row
+version advances on every SQLite update, including dependency and
+reconciliation writes. A whole-row writer checks that version in its
+transaction before saving.
+
+A tracked board move publishes the committed row before it reserves any
+recipient conversation. Each recipient's notice rechecks that recipient's
+binding, the committed event and tracking state before saving. Finishing a
+task still sends the last notice to the trackers it removed. A failed
+conversation save leaves the task write and the other recipients intact.
+
+Custody admission first reads the existing project recipient. A warm notice
+claims its task, the recipient's roster and conversation owners, and shared
+owners for the review parent and activity holder when applicable. It
+revalidates the recipient and receipt under that grant, then saves the
+conversation and custody receipt in one transaction before queuing the wake.
+A missing coordinator is provisioned under exclusive Device. Admission then
+resolves the recipient again before sending the notice.
+
 A post captures the physical checkout in its receipt and queued turn.
 A scoped run post releases the app mutex for that lookup while retaining
 the record reservation. Replays keep the accepted path. Before a provider

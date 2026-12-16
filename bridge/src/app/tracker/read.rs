@@ -1,5 +1,6 @@
 //! Task reads combine one SQL snapshot with a small, immutable live overlay.
 use super::{edits, pages, read_source::TaskReadSource, views, StoredAnswer};
+use crate::app::scopes::{owners::OwnerResolveError, OwnerChain};
 use crate::app::session_summaries::Presence;
 use crate::app::{require_str, AppState};
 use crate::store::{TaskFilter, TaskSeek};
@@ -80,12 +81,7 @@ impl AppState {
 }
 
 impl TaskReadContext {
-    pub(in crate::app) fn task_scope_owner(
-        &self,
-        task: &str,
-    ) -> Result<crate::app::scopes::OwnerChain, crate::app::scopes::OwnerResolveError> {
-        use crate::app::scopes::{OwnerChain, OwnerResolveError};
-
+    pub(in crate::app) fn task_scope_owner(&self, task: &str) -> Result<OwnerChain, OwnerResolveError> {
         let key = self
             .admission_keys
             .get(task)

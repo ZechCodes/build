@@ -1,0 +1,260 @@
+//! Periodic projection owns only inputs from the guarded capture and the exact
+//! accepted root it was based on. No renderer below can borrow the live app.
+use super::layout::Layout;
+use super::rows::Row;
+use super::*;
+use crate::app::facts::PushFacts;
+use crate::app::{DigestCaptures, DigestScope, RenderedDigests};
+use crate::run::RunState;
+
+pub(in crate::app) struct PeriodicProjection(Box<dyn FnOnce() -> SnapshotDelta + Send>);
+
+impl PeriodicProjection {
+    pub(in crate::app) fn assemble(self) -> SnapshotDelta {
+        self.0()
+    }
+}
+
+impl AppState {
+    pub(in crate::app::snapshot_projection) fn capture_periodic_projection(
+        &self,
+    ) -> Option<PeriodicProjection> {
+        if !self.can_publish_snapshot_projection() {
+            return None;
+        }
+        let base = self.read_view.load();
+        let receipts = self.snapshot_observations.pending_owners.snapshot();
+        let requested = receipts.iter().map(|(key, _)| key.clone()).collect();
+        let mut delta =
+            SnapshotDelta::new(self.read_view.next_version()).with_owner_receipts(receipts);
+        delta.maintenance_notice = self.maintenance_notice.get().map(|(revision, _)| revision);
+        let projects = self.project_list_rows();
+        let layout = Arc::new(Layout::capture_with_projects(self, Some(&projects)));
+        // A deferred board notice can cover more than the marked owners (e.g.
+        // project revival). Capture all inputs in that case as well.
+        let (mut cache, changed) = match base.global.as_deref() {
+            Some(old)
+                if delta.maintenance_notice.is_none() && old.layout.as_ref() == Some(&layout) =>
+            {
+                let (cache, owners) = old.refresh_inputs(self, &requested, layout.clone());
+                (cache, Some(owners))
+            }
+            _ => (GlobalProjection::empty(self, Some(layout.clone())), None),
+        };
+        let changed = changed.as_ref();
+        let mut captures = DigestCaptures::default();
+        let runs = capture_runs(self, changed, &mut captures);
+        let board = capture_board(self);
+        let workspaces = capture_workspaces(self, &cache, changed);
+        let details = self.capture_workspace_snapshot_details(&base, changed, &mut captures);
+        let inputs = ListInputs::capture(self);
+        let mut facts = self.capture_periodic_facts(&base.facts, changed);
+        let delta = self.prepare_native_project_snapshots(delta, &base);
+        let delta = self.prepare_observation_inputs(delta, &base);
+        let delta = self.prepare_attention_notice_receipts(delta, changed);
+        let mut delta = self.prepare_native_owner_snapshots(delta, &base, &requested);
+        let mut agents = Vec::with_capacity(requested.len());
+        for owner in requested {
+            delta = self.prepare_snapshot_histories(delta, Some(&owner));
+            agents.push((
+                self.capture_snapshot_agent_list(&owner, &mut captures),
+                owner,
+            ));
+        }
+        Some(PeriodicProjection(Box::new(move || {
+            let digests = captures.render();
+            runs(&mut cache, &mut facts, &digests);
+            board(&mut cache);
+            workspaces(&mut cache.workspaces);
+            cache.projects = projects
+                .into_iter()
+                .map(|row| {
+                    let observed = &layout.project_observations[&row.project_id];
+                    Row::new(
+                        "project_id",
+                        row.render_observed(
+                            observed["isolation_available"].clone(),
+                            Some(observed),
+                        ),
+                    )
+                })
+                .collect();
+            for (render, owner) in agents {
+                delta = match render {
+                    Some(render) => {
+                        put_changed(delta, &base, "agent.list", &owner, render(&digests))
+                    }
+                    None => delta.remove("agent.list", owner),
+                };
+            }
+            let delta = details.assemble(delta, &base, &digests);
+            let delta = cache.publish(inputs, delta, &base);
+            let facts = facts.with_lists(cache.lists());
+            delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache))
+        })))
+    }
+}
+
+fn capture_runs(
+    app: &AppState,
+    changed: Option<&BTreeSet<String>>,
+    captures: &mut DigestCaptures,
+) -> impl FnOnce(&mut GlobalProjection, &mut PushFacts, &RenderedDigests) + Send + 'static {
+    let full = changed.is_none();
+    let runs = app
+        .runs
+        .iter()
+        .filter(|(id, active)| {
+            active.run.state != RunState::Archived
+                && changed.is_none_or(|owners| owners.contains(*id))
+        })
+        .map(|(id, active)| {
+            let stat = app
+                .board
+                .diff()
+                .run_stat(id)
+                .map(|s| s.value.clone())
+                .unwrap_or(Value::Null);
+            let view = app.capture_run_view(id, active, DigestScope::List, captures);
+            let branch = app.capture_branch_candidate(id, &stat, captures);
+            let watched = active.agents.is_empty() || active.agents.iter().any(|a| a.watched);
+            (stat, view, branch, watched)
+        })
+        .collect::<Vec<_>>();
+    move |cache, facts, digests| {
+        let mut candidates = Vec::new();
+        let mut named = HashMap::new();
+        let mut rows = Vec::with_capacity(runs.len());
+        for (stat, view, branch, watched) in runs {
+            let mut view = view(digests);
+            view["stat"] = stat;
+            let row = Row::new("run_id", view);
+            let mut candidate = branch(digests);
+            let value = SharedJson::value(crate::branch::named_project_row(candidate.row));
+            facts.set_run_state(row.id.clone(), value.clone());
+            if watched {
+                if full {
+                    // The fold uses candidate metadata alone. Return just the
+                    // winning ids and share the named leaves with push facts.
+                    candidate.row = json!({"run_id": row.id});
+                    candidates.push(candidate);
+                }
+                named.insert(row.id.clone(), Row::from_shared("run_id", value));
+            }
+            rows.push(row);
+        }
+        if full {
+            cache.runs = rows;
+            // Runs outrank bare external checkouts, which never enter the feed.
+            cache.winners = crate::branch::fold_work_items(candidates)
+                .into_iter()
+                .filter_map(|row| named.remove(row["run_id"].as_str()?))
+                .collect();
+        } else {
+            replace_rows(
+                &mut cache.runs,
+                rows.into_iter().map(|row| (row.id.clone(), row)).collect(),
+            );
+            replace_rows(&mut cache.winners, named);
+        }
+    }
+}
+
+fn replace_rows(rows: &mut [Row], mut changed: HashMap<String, Row>) {
+    for row in rows {
+        if let Some(new) = changed.remove(&row.id) {
+            *row = new;
+        }
+    }
+}
+
+fn capture_workspaces(
+    app: &AppState,
+    cache: &GlobalProjection,
+    changed: Option<&BTreeSet<String>>,
+) -> impl FnOnce(&mut Vec<Row>) + Send + 'static {
+    let full = changed.is_none();
+    let workspaces = match changed {
+        None => app
+            .workspaces
+            .list(None)
+            .into_iter()
+            .filter(|ws| app.refuse_deleting_address(&ws.project_id).is_ok())
+            .filter(|ws| !app.is_projects_own_checkout(ws))
+            .collect::<Vec<_>>(),
+        Some(owners) => cache
+            .workspaces
+            .iter()
+            .filter(|row| row.owner.as_ref().is_some_and(|id| owners.contains(id)))
+            .filter_map(|row| app.workspaces.get(&row.id))
+            .collect(),
+    };
+    let renders = workspaces
+        .into_iter()
+        .map(|workspace| app.capture_workspace_list_row(workspace))
+        .collect::<Vec<_>>();
+    move |rows| {
+        let updates = renders
+            .into_iter()
+            .map(|render| Row::object("workspace_id", render()));
+        if full {
+            *rows = updates.collect();
+        } else {
+            replace_rows(rows, updates.map(|row| (row.id.clone(), row)).collect());
+        }
+    }
+}
+
+fn capture_board(app: &AppState) -> impl FnOnce(&mut GlobalProjection) + Send + 'static {
+    let checkouts = app.cached_external_worktrees_json();
+    let summaries = app.capture_workspace_summaries();
+    let projects = app
+        .projects
+        .iter()
+        .map(|p| {
+            (
+                p.id.clone(),
+                p.name.clone(),
+                p.repo_path.clone(),
+                p.base_branch.clone(),
+                p.is_git,
+            )
+        })
+        .collect::<Vec<_>>();
+    let captures = app.capture_candidates();
+    let tasks = app.snapshot_watched_task_shared_rows();
+    let pending = app.pending_rows_json();
+    let usage = app.usage_limits_json();
+    let mut environments = app.snapshot_environment_list();
+    move |cache| {
+        cache.tasks = rows::tasks(tasks, &cache.tasks);
+        cache.captures = crate::branch::fold_work_items(captures)
+            .into_iter()
+            .map(|value| Row::new("capture_id", value))
+            .collect();
+        cache.summaries = summaries()
+            .into_iter()
+            .map(|value| Row::object("workspace_id", value))
+            .collect();
+        let projects = projects
+            .into_iter()
+            .map(|(id, name, path, base, git)| {
+                json!({
+                    "project_id":id, "name":name, "path":path.display().to_string(),
+                    "base_branch":base, "is_git":git,
+                })
+            })
+            .collect();
+        cache.board_fields = [
+            ("projects", Value::Array(projects)),
+            ("external_worktrees", Value::Array(checkouts.rows)),
+            ("scanning", Value::Bool(checkouts.scanning)),
+            ("pending", Value::Array(pending)),
+            ("usage_limits", usage),
+            ("environments", environments["environments"].take()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), SharedJson::value(v)))
+        .collect();
+    }
+}

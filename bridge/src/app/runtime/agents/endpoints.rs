@@ -1,13 +1,12 @@
 use crate::app::runtime::terminals::{terminal_scope_root, TerminalAttachError};
 use crate::app::{
     agent_tab_id, attach_to_tab, attach_view, optional_nonempty_string, require_str,
-    working_time_json, AddressedSession, AppState, DeliveryRunner, LifecycleDiagnostic,
-    PendingAgentTurn, SelfReport, TabFacts, TabKey, TurnText,
+    AddressedSession, AppState, DeliveryRunner, LifecycleDiagnostic, PendingAgentTurn, SelfReport,
+    TabFacts, TabKey, TurnText,
 };
 #[cfg(test)]
 use crate::app::{Tab, TabRole};
 use crate::execution::CallContext as SessionSender;
-use crate::harness::harness_for;
 use crate::harness::installed::held_refusal;
 use crate::harness::AgentStatus;
 use crate::models::{AgentProvider, ModelChoice};
@@ -19,8 +18,17 @@ use crate::timing::FrameTimer;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-/// The most of an opening message a bubble's title wears.
-const TITLE_MAX_CHARS: usize = 120;
+mod digests;
+pub(in crate::app) use digests::{DigestCaptures, RenderedDigests};
+
+fn agent_list_row(entity_id: &str, agents: Vec<Value>, pin: Option<&str>) -> Value {
+    let mut listed = json!({ "entity_id": entity_id });
+    listed["agents"] = Value::Array(agents);
+    if let Some(pin) = pin {
+        listed["pinned_agent_id"] = json!(pin);
+    }
+    listed
+}
 
 #[derive(Debug)]
 pub(in crate::app) enum ScopedEndpointError {
@@ -1479,23 +1487,11 @@ impl AppState {
             .into_iter()
             .map(|agent| self.agent_digest(&entity_id, agent, root.as_deref(), DigestScope::List))
             .collect();
-        let mut listed = json!({ "entity_id": entity_id });
-        listed["agents"] = Value::Array(agents);
-        if let Some(pin) = self.project_pin(&entity_id) {
-            listed["pinned_agent_id"] = json!(pin);
-        }
-        Ok(listed)
-    }
-
-    /// What the rail's bubble strip renders for one entity: one digest per
-    /// agent, in rail order. A project owner's is its pin alone
-    /// ([`AppState::listed_agents`]); `agent.list` is where its workers are.
-    pub(in crate::app) fn agent_digests(&self, entity_id: &str, scope: DigestScope) -> Vec<Value> {
-        let root = self.entity_agent_snapshot_root(entity_id);
-        self.listed_agents(entity_id, false)
-            .into_iter()
-            .map(|agent| self.agent_digest(entity_id, agent, root.as_deref(), scope))
-            .collect()
+        Ok(agent_list_row(
+            &entity_id,
+            agents,
+            self.project_pin(&entity_id),
+        ))
     }
 
     /// Conversation identities for rail navigation; inbox sessions live on
@@ -1515,173 +1511,6 @@ impl AppState {
                 }))
             })
             .collect()
-    }
-
-    /// One bubble: who the agent is, what it runs on, whether it is live, and
-    /// how much of its conversation is waiting for the human.
-    ///
-    /// Unread is counted from the agent's canonical conversation binding.
-    pub(in crate::app) fn agent_digest(
-        &self,
-        entity_id: &str,
-        agent: &crate::agent::Agent,
-        root: Option<&std::path::Path>,
-        scope: DigestScope,
-    ) -> Value {
-        // Snapshot callers borrow the immutable canonical roster. A preview
-        // may supply a changed copy; keep rendering its supplied metadata.
-        let Some(context) = self.snapshot_ownership_context().filter(|_| {
-            self.entity_agents(entity_id).is_ok_and(|roster| {
-                roster
-                    .by_id(&agent.id)
-                    .is_some_and(|canonical| std::ptr::eq(canonical, agent))
-            })
-        }) else {
-            return self.render_agent_digest(entity_id, agent, root, scope);
-        };
-        let key = (
-            entity_id.to_owned(),
-            agent.id.clone(),
-            root.map(std::path::Path::to_owned),
-            matches!(scope, DigestScope::Detail),
-        );
-        if let Some(cached) = context.rendering.agent_digest(&key) {
-            return cached;
-        }
-        let digest = self.render_agent_digest(entity_id, agent, root, scope);
-        context.rendering.remember_agent_digest(key, &digest);
-        digest
-    }
-
-    fn render_agent_digest(
-        &self,
-        entity_id: &str,
-        agent: &crate::agent::Agent,
-        root: Option<&std::path::Path>,
-        scope: DigestScope,
-    ) -> Value {
-        #[cfg(test)]
-        crate::app::snapshot_projection::work_counts::agent();
-        let thread = self
-            .agent_conversation(entity_id, Some(&agent.id))
-            .unwrap_or(&agent.thread);
-        let unread = self.agent_unread(entity_id, agent, thread);
-        let tab = root.map(|root| TabKey::agent(root, &agent.id));
-        let tab = tab.as_ref().and_then(|key| {
-            self.session_registry
-                .agent_digest_facts(key, matches!(scope, DigestScope::Detail))
-        });
-        let live = tab.as_ref().is_some_and(|tab| tab.live);
-        let next_start = agent.choice.clone();
-        let max_context_tokens = self
-            .canonical_compaction_override(entity_id, &agent.id)
-            .unwrap_or(None);
-        let mut digest = json!({
-            "id": agent.id,
-            "watched": agent.watched,
-            "conversation_id": agent.conversation_id(),
-            "thread_id": thread.id,
-            "thread_generation_revision": thread.generation_revision,
-            "ordinal": agent.ordinal,
-            "provider": agent.choice.provider,
-            "model": next_start.model.clone().unwrap_or_default(),
-            "effort": next_start.effort.clone().unwrap_or_default(),
-            "active_model": agent
-                .active_model
-                .clone()
-                .or(next_start.model)
-                .unwrap_or_default(),
-            "active_effort": agent
-                .active_effort
-                .clone()
-                .unwrap_or_default(),
-            "state": if live {
-                crate::agent::AgentLifecycle::Live.as_str()
-            } else {
-                agent.state.as_str()
-            },
-            "unread_count": unread.count,
-            "unread_reason": unread.reason,
-            // Where the reader got to, so the panel can rule its unread divider
-            // and open on the first message they have not seen.
-            "read_through_sequence": self.read_cursor(entity_id, &agent.id),
-            "working": tab.as_ref().is_some_and(|tab| tab.working),
-            "turn_open": tab.as_ref().is_some_and(|tab| tab.turn_open),
-            "working_time": working_time_json(agent.working_since.as_deref()),
-            "choice_revision": agent.choice_revision,
-            // Whether the rail offers this agent a basement. The live session
-            // answers for an agent that is running, since it is the only thing
-            // that can; before there is one the PROVIDER answers, because it
-            // knows whether its spawn will open a terminal. Same authority either
-            // side of the spawn, so the rail never offers a TUI button that the
-            // spawn then refuses.
-            "has_terminal": match &tab {
-                Some(tab) => tab.has_terminal,
-                None => harness_for(agent.choice.provider).has_terminal(),
-            },
-            // Whether the composer offers "Interrupt & send". Unlike
-            // `has_terminal` the PROVIDER cannot answer this one: the capability
-            // is announced by the child in its own `init` line rather than
-            // decided by the argv, so the same provider answers differently on
-            // two versions of the same CLI. No session, no turn to stop.
-            "can_interrupt": tab.as_ref().is_some_and(|tab| tab.can_interrupt),
-            // Surfaces are process-local observations. The client scopes its
-            // cache to this instance identity so a restarted process cannot
-            // inherit the previous process's goal or checklist snapshot.
-            "surface_session_generation": tab
-                .as_ref()
-                .and_then(|tab| tab.surface_session_generation.clone()),
-            // Why the last turn queued for this agent never reached a harness.
-            // The client's "starting" state is laid on before there is any
-            // session to report, and this is what takes it off when none ever
-            // opened — the only word a start that failed ever gets to say.
-            "start_error": agent.start_error,
-            "created_at": agent.created_at,
-            // What the agent named its conversation, for the header to wear in
-            // place of the harness name. Null until it has, which the client
-            // shows as "Starting".
-            "topic": agent.topic,
-            // What to CALL it, everywhere it used to be "Agent 1". Null until
-            // somebody names it, and a client that has never heard of the
-            // field — or is looking at an agent that has no name yet — falls
-            // back to the ordinal, which has not moved.
-            "name": agent.name,
-            // The agent whose Build MCP call made this one (#216), for the
-            // creator's activity panel; null for one the user made.
-            "created_by": agent.created_by,
-            // What the last turn left in context and what the session's cache
-            // reads have come to, as the harness reported them; null until it
-            // has. The threshold is the conversation's own when it set one,
-            // and the legacy effective scalar retains its device fallback.
-            "last_context_tokens": agent.last_context_tokens,
-            // When that reading was recorded; null exactly when it is.
-            "last_context_at": agent.last_context_at,
-            "session_cache_read_tokens": agent.session_cache_read_tokens,
-            "max_context_tokens": max_context_tokens,
-            "compact_at_tokens": max_context_tokens.unwrap_or(self.compact_above_tokens),
-            "compaction": self.agent_compaction_observation(entity_id, &agent.id,
-                tab.as_ref().and_then(|tab| tab.compaction.as_ref()),
-                tab.as_ref().and_then(|tab| tab.admitted_between_turn_compaction.as_ref())),
-            // What to CALL this conversation in a list: the agent's own topic,
-            // or — until it sets one — the first line the human opened with.
-            // Null for a conversation with neither, which is one nothing has
-            // been said in yet.
-            "title": agent
-                .topic
-                .clone()
-                .or_else(|| thread.first_user_line(TITLE_MAX_CHARS)),
-        });
-        let working = tab.as_ref().is_some_and(|tab| tab.working);
-        insert_inbox_message_facts(&mut digest, thread, working);
-        if let Some(surfaces) = tab.and_then(|tab| tab.surfaces) {
-            digest["surfaces"] = surfaces;
-        }
-        // What a project's agent is for (`agents.projectWorkers`): its pinned
-        // coordinator, or a worker. Absent on every other owner's agents.
-        if let Some(role) = agent.project_role {
-            digest["project_role"] = json!(role);
-        }
-        digest
     }
 
     /// Write down what a session said about itself.
@@ -1745,40 +1574,6 @@ impl AppState {
             .entity_agents(&address.conversation_entity_id)?
             .resolve(Some(&address.conversation_id))?;
         Ok(agent.thread.session_instance_is_named(instance, named))
-    }
-}
-
-/// The inbox's chat facts (`inbox.messageFacts`), present only when known.
-/// A Complete ends the chat only while no turn is working on it.
-fn insert_inbox_message_facts(digest: &mut Value, thread: &crate::thread::Thread, working: bool) {
-    if let Some(at) = thread.last_message_at() {
-        digest["last_message_at"] = json!(at);
-    }
-    if let Some(at) = thread.completed_at().filter(|_| !working) {
-        digest["ended_at"] = json!(at);
-    }
-}
-
-#[cfg(test)]
-mod inbox_message_facts_tests {
-    use super::*;
-
-    #[test]
-    fn a_working_turn_keeps_a_complete_from_ending_the_chat() {
-        let mut thread = crate::thread::Thread::for_agent("agent-a");
-        thread.post_outcome(
-            crate::thread::MessageOutcome::Completed,
-            "done",
-            None,
-            "2026-12-14T11:00:00Z",
-        );
-        let mut idle = json!({});
-        insert_inbox_message_facts(&mut idle, &thread, false);
-        assert_eq!(idle["ended_at"], "2026-12-14T11:00:00Z");
-        let mut working = json!({});
-        insert_inbox_message_facts(&mut working, &thread, true);
-        assert_eq!(working["last_message_at"], "2026-12-14T11:00:00Z");
-        assert!(working.get("ended_at").is_none(), "{working:?}");
     }
 }
 

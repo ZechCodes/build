@@ -1,4 +1,7 @@
-use super::{count_serialized_items, ArtifactKind, MessageAttachment, Thread, ThreadItem};
+use super::{
+    count_serialized_items, AgentIdentity, ArtifactKind, MessageAttachment, Thread,
+    ThreadEventKind, ThreadItem,
+};
 use serde_json::json;
 use serde_json::Value;
 use std::path::Path;
@@ -10,6 +13,28 @@ pub(crate) fn wire_thread_items<'a>(
         .into_iter()
         .filter(|item| !item.is_dismissed())
         .collect()
+}
+
+fn thread_digest_json(
+    id: &str,
+    generation: u64,
+    agent: &AgentIdentity,
+    count: u64,
+    last_sequence: u64,
+    event: Option<(ThreadEventKind, &str)>,
+) -> Value {
+    json!({
+        "id": id,
+        "thread_id": id,
+        "thread_generation_revision": generation,
+        "agent": agent,
+        "item_count": count,
+        "last_sequence": last_sequence,
+        "last_event": event.map(|(kind, created_at)| json!({
+            "event": kind,
+            "created_at": created_at,
+        })),
+    })
 }
 
 impl Thread {
@@ -49,23 +74,51 @@ impl Thread {
     /// latest event, never message bodies or the item array, so the polled
     /// board payload stops growing with conversation length.
     pub fn digest_value(&self) -> Value {
-        let latest_event = self.items.iter().rev().find_map(|item| match item {
-            ThreadItem::Event(event) => Some(event),
+        self.digest_value_at(self.last_sequence())
+    }
+
+    pub(crate) fn digest_value_at(&self, last_sequence: u64) -> Value {
+        thread_digest_json(
+            &self.id,
+            self.generation_revision,
+            &self.agent,
+            self.total_item_count(),
+            last_sequence,
+            self.latest_digest_event(),
+        )
+    }
+
+    /// Capture the bounded inputs for a digest that will be rendered later.
+    pub(crate) fn capture_digest(
+        &self,
+        last_sequence: u64,
+    ) -> impl FnOnce() -> Value + Send + 'static {
+        let id = self.id.clone();
+        let generation = self.generation_revision;
+        let agent = self.agent.clone();
+        let count = self.total_item_count();
+        let event = self
+            .latest_digest_event()
+            .map(|(kind, created_at)| (kind, created_at.to_owned()));
+        move || {
+            thread_digest_json(
+                &id,
+                generation,
+                &agent,
+                count,
+                last_sequence,
+                event.as_ref().map(|(kind, time)| (*kind, time.as_str())),
+            )
+        }
+    }
+
+    fn latest_digest_event(&self) -> Option<(ThreadEventKind, &str)> {
+        self.items.iter().rev().find_map(|item| match item {
+            ThreadItem::Event(event) => Some((event.event, event.created_at.as_str())),
             ThreadItem::Message(_) => None,
-        });
-        json!({
-            "id": self.id,
-            "thread_id": self.id,
-            "thread_generation_revision": self.generation_revision,
-            "agent": self.agent,
-            "item_count": self.total_item_count(),
-            "last_sequence": self.last_sequence(),
-            "last_event": latest_event.map(|event| json!({
-                "event": event.event,
-                "created_at": event.created_at,
-            })),
         })
     }
+
     /// Cursor view for the detail polls: only items created — or mutated in
     /// place — strictly after `after_sequence`, plus `thread_total` /
     /// `thread_last_sequence` so the client can detect a gap (bridge restart,

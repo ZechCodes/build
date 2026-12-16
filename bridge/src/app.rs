@@ -67,7 +67,7 @@ pub(in crate::app) use self::board::cache::DiffCacheKey;
 pub(in crate::app) use self::board::cache::{
     DiffComputeObserver, ExternalWorktreeRows, WORKSPACE_SUMMARY_TTL,
 };
-pub(in crate::app) use self::board::views::{working_time_json, EntitylessRow};
+pub(in crate::app) use self::board::views::EntitylessRow;
 pub(in crate::app) use self::board_index::{BoardIndex, CacheEffect, RefreshClaim};
 #[cfg(test)]
 pub(in crate::app) use self::fs::FS_READ_MAX_BYTES;
@@ -104,7 +104,8 @@ pub(in crate::app) use self::runs::views::{
 pub(in crate::app) use self::runtime::agents::endpoints::agent_is_working;
 pub(in crate::app) use self::runtime::agents::endpoints::{
     activity_event_kind, agent_attach, agent_interrupt, agent_start, has_agent_choice,
-    model_choice_from, named_agent_id, AgentSpawnRequest, DigestScope,
+    model_choice_from, named_agent_id, AgentSpawnRequest, DigestCaptures, DigestScope,
+    RenderedDigests,
 };
 pub(in crate::app) use self::runtime::agents::records::{
     record_activity, PumpWake, SelfReport, NO_ANSWER_SESSION_ENDED, SESSION_DIED_SUMMARY,

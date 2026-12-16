@@ -119,9 +119,14 @@ impl AppState {
             })
     }
 
+    pub(in crate::app) fn capture_thread_digest(
+        &self,
+        thread: &Thread,
+    ) -> impl FnOnce() -> Value + Send + 'static {
+        thread.capture_digest(self.snapshot_thread_sequence(thread))
+    }
+
     pub(in crate::app) fn snapshot_thread_digest(&self, thread: &Thread) -> Value {
-        let mut digest = thread.digest_value();
-        digest["last_sequence"] = json!(self.snapshot_thread_sequence(thread));
-        digest
+        thread.digest_value_at(self.snapshot_thread_sequence(thread))
     }
 }

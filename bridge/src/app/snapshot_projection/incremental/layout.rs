@@ -17,13 +17,17 @@ pub(super) struct Layout {
     paths: BTreeMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,
-    reviews: BTreeMap<String, Value>,
+    reviews: BTreeMap<String, Arc<Value>>,
     lifecycle: HashMap<String, crate::reclaim::LifecycleRecord>,
     registrations: Vec<ProjectionRegistration>,
     settings: Value,
     render_mode: (bool, String),
-    external_versions: Vec<(Option<Instant>, bool)>,
-    project_versions: Vec<(String, u64)>,
+    external_versions: Vec<Option<Instant>>,
+    // Probe generations advance on every tick, including identical results.
+    // Keep the effective values for the worker. Installation still fences
+    // stale loads with the live observation generations.
+    pub(super) project_observations: BTreeMap<String, Value>,
+    deleting: std::collections::HashSet<String>,
     compaction_policies: crate::app::config::CompactionPolicies,
 }
 
@@ -99,6 +103,12 @@ impl Layout {
                 .snapshot_observations
                 .workspace_reviews
                 .iter()
+                // The first empty SQL observation after adoption contributes
+                // the same wire fields as no observation at all.
+                .filter(|(_, review)| {
+                    review.value.get("active_review").is_some()
+                        || review.value.get("legacy_review").is_some()
+                })
                 .map(|(id, observed)| (id.clone(), observed.value.clone()))
                 .collect(),
             lifecycle: app.workspace_lifecycle.clone(),
@@ -109,17 +119,20 @@ impl Layout {
                 .projects
                 .iter()
                 .map(|project| {
-                    let scan = app.board.diff().external_scan(&project.id);
-                    (scan.settled_at, scan.has_readable_scan)
+                    app.board
+                        .diff()
+                        .external_scan_cache(&project.id)
+                        .map(|scan| scan.changed_at)
                 })
                 .collect(),
-            project_versions: app
+            deleting: app.deletion_pending_addresses(),
+            project_observations: app
                 .snapshot_observations
                 .projects
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(id, observed)| (id.clone(), observed.version))
+                .map(|(id, observed)| (id.clone(), observed.value.clone()))
                 .collect(),
             compaction_policies: app.compaction_policies.clone(),
         }
@@ -337,7 +350,7 @@ fn project_layouts(app: &AppState, projects: Option<&[crate::app::ProjectListRow
         }
     };
     projects.iter().map(|row| json!({
-        "id": row.project_id, "name": row.name, "base": row.base_branch, "git": row.is_git,
+        "id": row.project_id, "archived_at":row.archived_at, "name": row.name, "base": row.base_branch, "git": row.is_git,
         "environment_id":row.environment_id, "environment_name":row.environment_name,
         "project_key":row.project_key, "diverged":row.diverged, "device":row.device,
         "sources": row.sources.iter().map(|source| source.wire_observed(Value::Null)).collect::<Vec<_>>(),

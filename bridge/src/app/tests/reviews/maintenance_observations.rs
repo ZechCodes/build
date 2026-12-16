@@ -614,6 +614,19 @@ fn maintenance_hides_cached_rows_after_a_store_key_change() {
 }
 
 #[test]
+fn maintenance_loads_review_observations_before_rendering_watched_rows() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    workspace(&mut app, &project, "review observation");
+    filed(&mut app, &project, "Watched during maintenance");
+    app.initialize_snapshot_projection();
+    let inputs = app.capture_maintenance_inputs();
+    let (_, work) = crate::app::snapshot_projection::work_counts::measure(|| inputs.load());
+    assert_eq!(work.watched_at_review_load, Some(0));
+    assert_eq!(work.watched_tasks, 1);
+}
+
+#[test]
 fn maintenance_reuses_unchanged_watched_rows_and_preserves_old_readers() {
     let home = tempfile::tempdir().unwrap();
     let (_repository, mut app, project) = tracked(home.path());
@@ -621,7 +634,14 @@ fn maintenance_reuses_unchanged_watched_rows_and_preserves_old_readers() {
     app.initialize_snapshot_projection();
     let before = app.snapshot_watched_task_shared_rows();
     assert_eq!(before.len(), 1);
-    app.install_project_task_refresh(app.capture_project_task_refresh().load());
+    let refresh = app.capture_project_task_refresh();
+    let (loaded, preparation) =
+        crate::app::snapshot_projection::work_counts::measure(|| refresh.load());
+    let (_, install) = crate::app::snapshot_projection::work_counts::measure(|| {
+        app.install_project_task_refresh(loaded)
+    });
+    assert_eq!(install.watched_tasks, 0, "{install:?}");
+    assert_eq!(preparation.watched_tasks, 1, "{preparation:?}");
     let refreshed = app.snapshot_watched_task_shared_rows();
     assert!(Arc::ptr_eq(&before[0], &refreshed[0]));
     let id = task["id"].as_str().unwrap();

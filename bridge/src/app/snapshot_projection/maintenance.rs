@@ -1,10 +1,28 @@
 //! Periodic producers replace maintenance formerly triggered by list reads.
+use super::incremental::PeriodicProjection;
 use super::AppState;
 use crate::app::off_the_workers;
 use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+struct InstallTimings {
+    apply: Duration,
+    metadata: Duration,
+    projection: Duration,
+}
+
+impl InstallTimings {
+    fn log(&self) {
+        crate::logline::say(format_args!(
+            "snapshot.maintenance.install apply_ms={:.3} metadata_ms={:.3} projection_ms={:.3}",
+            self.apply.as_secs_f64() * 1000.,
+            self.metadata.as_secs_f64() * 1000.,
+            self.projection.as_secs_f64() * 1000.,
+        ));
+    }
+}
 
 pub(in crate::app) struct MaintenanceInputs {
     board: crate::app::board::BoardRefresh,
@@ -26,12 +44,18 @@ impl MaintenanceInputs {
     pub(in crate::app) fn load(self) -> MaintenanceResults {
         let workspaces = self.workspaces.load();
         let tasks = self.tasks.with_returning(&workspaces.returned);
+        let board = self.board.load();
+        let projects = self.projects.render();
+        // Return the task reader before loading workspace observations. These
+        // reads are independent, so keep rendering out of the interval.
+        let tasks = tasks.read();
+        let observations = self.observations.load();
         MaintenanceResults {
             workspaces,
-            board: self.board.load(),
-            projects: self.projects.render(),
-            tasks: tasks.load(),
-            observations: self.observations.load(),
+            board,
+            projects,
+            tasks: tasks.prepare(),
+            observations,
         }
     }
 }
@@ -95,16 +119,46 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn install_maintenance_results(
         &mut self,
         results: MaintenanceResults,
-    ) -> Option<MaintenanceProjection> {
+    ) -> Option<PeriodicProjection> {
+        self.timed_install_maintenance_results(results).0
+    }
+
+    fn timed_install_maintenance_results(
+        &mut self,
+        results: MaintenanceResults,
+    ) -> (Option<PeriodicProjection>, InstallTimings) {
+        let start = Instant::now();
+        #[cfg(test)]
+        let apply = crate::timing::phase_samples::stage("maintenance.apply");
         MaintenanceInstall(self).apply(results);
+        #[cfg(test)]
+        drop(apply);
+        let applied = Instant::now();
         // Alias and live binding changes need a fresh admission overlay even
         // on ticks where no workspace manifest required a write.
+        #[cfg(test)]
+        let metadata = crate::timing::phase_samples::stage("maintenance.metadata");
         let _ownership = self.begin_snapshot_ownership();
         self.publish_read_metadata_only();
-        self.capture_maintenance_projection()
+        #[cfg(test)]
+        drop(metadata);
+        let published = Instant::now();
+        #[cfg(test)]
+        let _projection = crate::timing::phase_samples::stage("maintenance.projection");
+        let captured = self.capture_periodic_projection();
+        drop(_ownership);
+        (
+            captured,
+            InstallTimings {
+                apply: applied.duration_since(start),
+                metadata: published.duration_since(applied),
+                projection: published.elapsed(),
+            },
+        )
     }
 
     /// Let integration fixtures exercise the real periodic producer without
@@ -141,10 +195,11 @@ impl AppState {
                     let inputs = LoggedAppLock::lock(&state, "snapshot.maintenance.capture")
                         .capture_maintenance_inputs();
                     let results = inputs.load();
-                    let captured = {
+                    let (captured, timings) = {
                         let mut app = LoggedAppLock::lock(&state, "snapshot.maintenance.install");
-                        app.install_maintenance_results(results)
+                        app.timed_install_maintenance_results(results)
                     };
+                    timings.log();
                     if let Some(captured) = captured {
                         let delta = captured.assemble();
                         let app = LoggedAppLock::lock(&state, "snapshot.maintenance.publish");
@@ -156,45 +211,6 @@ impl AppState {
                 .await;
             }
         });
-    }
-}
-
-/// Keep the exact shared base through comparison and aggregate assembly.
-/// The installer checks it again inside the publication CAS loop.
-pub(in crate::app) struct MaintenanceProjection {
-    base: Arc<super::ReadView>,
-    delta: super::SnapshotDelta,
-    projection: super::incremental::FullProjection,
-}
-
-impl MaintenanceProjection {
-    pub(in crate::app) fn assemble(self) -> super::SnapshotDelta {
-        self.projection.assemble(self.delta, &self.base)
-    }
-}
-
-impl AppState {
-    pub(in crate::app) fn capture_maintenance_projection(&self) -> Option<MaintenanceProjection> {
-        if !self.can_publish_snapshot_projection() {
-            return None;
-        }
-        let receipts = self.snapshot_observations.pending_owners.snapshot();
-        let _ownership = self.begin_snapshot_ownership();
-        let base = self.read_view.load();
-        let delta = super::SnapshotDelta::new(self.read_view.next_version());
-        let (delta, projection) = {
-            #[cfg(test)]
-            let _phase = crate::timing::phase_samples::phase("publication.global");
-            self.capture_full_projection(delta, &base)
-        };
-        let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
-        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
-        let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);
-        Some(MaintenanceProjection {
-            base,
-            delta: delta.with_owner_receipts(receipts),
-            projection,
-        })
     }
 }
 
@@ -218,7 +234,8 @@ mod tests {
         let captured = {
             let timer = clock.frame("other");
             let app = timer.lock(&state);
-            app.capture_maintenance_projection().unwrap()
+            let _ownership = app.begin_snapshot_ownership();
+            app.capture_periodic_projection().unwrap()
         };
         let app = state.lock().unwrap();
         let worker = std::thread::spawn(move || captured.assemble());

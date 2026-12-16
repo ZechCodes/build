@@ -42,7 +42,7 @@ use crate::reclaim::{
 use crate::timing::LoggedAppLock;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -493,15 +493,6 @@ impl AppState {
     /// that workspace may have become reclaimable.
     pub(in crate::app) fn nudge_workspace_reclaim(&self) {
         self.reclaim_nudge.notify_one();
-    }
-
-    /// The last verdict on one workspace, as its row carries it. `null` before
-    /// the first sweep has measured it or a size walk has sized it (#273).
-    pub(in crate::app) fn workspace_lifecycle_json(&self, workspace_id: &str) -> Value {
-        self.workspace_lifecycle
-            .get(workspace_id)
-            .map(|record| serde_json::to_value(record).unwrap_or(Value::Null))
-            .unwrap_or(Value::Null)
     }
 
     /// Bring back what the service last concluded, so a restart does not

@@ -26,12 +26,14 @@ mod projection_rendering;
 mod reclaim;
 mod secret_sources;
 mod sizes;
+mod snapshot_base;
 mod snapshots;
 
 pub(in crate::app) use maintenance::{WorkspaceChanges, WorkspaceSnapshotRefresh};
 #[cfg(test)]
 pub(in crate::app) use ownership::work_counts as ownership_work_counts;
 pub(in crate::app) use ownership::{ProjectionOwnership, ProjectionStructure, RootsOwnership};
+pub(in crate::app) use projection_rendering::AgentDigestKey;
 #[cfg(test)]
 pub(in crate::app) use reclaim::probe_reclaim_stop_for_test;
 #[cfg(test)]
@@ -537,37 +539,6 @@ impl AppState {
         )])))
     }
 
-    pub(in crate::app) fn workspace_list_snapshot_row(
-        &self,
-        workspace: &Workspace,
-    ) -> Result<Value, String> {
-        // The conversation entity, as `workspace.get` names it: a
-        // client standing on the list files the workspace's git
-        // under it without asking for the row.
-        let owner = self.workspace_snapshot_conversation_owner(workspace);
-        let mut value = self.workspace_json(workspace);
-        self.add_scope_compaction(
-            &mut value,
-            &crate::compaction::CompactionScope::Workspace(workspace.id.clone()),
-        );
-        let summary = owner
-            .as_deref()
-            .map(|id| self.session_summary(id))
-            .unwrap_or_default();
-        value["session_started_ms"] = json!(summary.session_started_ms);
-        value["last_activity_ms"] = json!(summary.last_activity_ms);
-        value["conversations"] = Value::Array(
-            owner
-                .as_deref()
-                .map(|id| self.conversation_activity_rows(id))
-                .unwrap_or_default(),
-        );
-        value["entity_id"] = owner.map(Value::String).unwrap_or(Value::Null);
-        value["lifecycle"] = self.workspace_lifecycle_json(&workspace.id);
-        self.extend_workspace_review_summary(&workspace.id, &mut value)?;
-        Ok(value)
-    }
-
     fn workspace_paths_match(&self, left: &Path, right: &Path, observed: bool) -> bool {
         if observed {
             self.observed_same_path(left, right)
@@ -590,7 +561,7 @@ impl AppState {
     /// root (terminals, git init) can still name it, but it is never listed:
     /// a template is not a place to work, and nothing in the client opens it.
     /// The same root under a run's id (a primary adoption) is the same answer.
-    fn is_projects_own_checkout(&self, workspace: &Workspace) -> bool {
+    pub(in crate::app) fn is_projects_own_checkout(&self, workspace: &Workspace) -> bool {
         if workspace.managed {
             return false;
         }

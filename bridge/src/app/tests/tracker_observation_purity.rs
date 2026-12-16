@@ -177,3 +177,22 @@ fn dependency_edit_captures_a_new_actor_before_publishing_its_reply() {
         assert_eq!(saved.identities[&actor.1].name.as_deref(), Some(name));
     }
 }
+
+#[test]
+fn maintenance_resolves_a_task_actor_renamed_after_load() {
+    let mut fixture = Fixture::new();
+    let app = &mut fixture.app;
+    let loaded = app.capture_project_task_refresh().load();
+    let owner = app.entity_of_agent(&fixture.actor).unwrap();
+    app.runs
+        .get_mut(&owner)
+        .unwrap()
+        .agents
+        .by_id_mut(&fixture.actor)
+        .unwrap()
+        .name = Some("After load".into());
+    app.install_project_task_refresh(loaded);
+    let rows = app.snapshot_watched_task_shared_rows();
+    assert_eq!(rows[0]["last_event"]["actor"], "After load");
+    assert_eq!(rows[0]["last_event"]["text"], "New comment from After load");
+}

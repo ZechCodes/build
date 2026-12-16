@@ -3,10 +3,11 @@ use super::*;
 use crate::app::read_view::SharedJson;
 
 mod assembly;
-pub(super) use assembly::FullProjection;
-use assembly::ListInputs;
+use assembly::{FullProjection, ListInputs};
 mod cache;
 mod layout;
+mod periodic;
+pub(super) use periodic::PeriodicProjection;
 mod refresh;
 mod rows;
 
@@ -50,7 +51,7 @@ impl AppState {
         projection.assemble(delta, previous)
     }
 
-    pub(super) fn capture_full_projection(
+    fn capture_full_projection(
         &self,
         mut delta: SnapshotDelta,
         previous: &ReadView,

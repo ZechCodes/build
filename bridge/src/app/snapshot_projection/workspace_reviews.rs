@@ -9,10 +9,18 @@ pub(in crate::app) struct WorkspaceReviewObservation {
     /// A task-link write can update this field without refreshing SQL status.
     /// Keep its generation separate so it cannot fence out a prepared status.
     parent_version: u64,
-    pub(super) value: Value,
+    pub(super) value: Arc<Value>,
 }
 
 impl WorkspaceReviewObservation {
+    pub(in crate::app) fn add_fields(observed: &Value, row: &mut Value) {
+        for field in ["active_review", "legacy_review"] {
+            if let Some(value) = observed.get(field) {
+                row[field] = value.clone();
+            }
+        }
+    }
+
     pub(in crate::app) fn parent_task_id(&self, review_task: &str) -> Option<&str> {
         let summary = self.value.get("active_review")?;
         if summary.get("task_id")?.as_str()? != review_task {
@@ -22,7 +30,7 @@ impl WorkspaceReviewObservation {
     }
 
     fn set_parent(&mut self, parent: Option<&str>) {
-        let active = self.value["active_review"]
+        let active = Arc::make_mut(&mut self.value)["active_review"]
             .as_object_mut()
             .expect("accepted review summary");
         active.remove("parent_task_id");
@@ -68,7 +76,7 @@ impl WorkspaceReviewObservation {
         Ok(Self {
             version,
             parent_version: version,
-            value,
+            value: Arc::new(value),
         })
     }
 }
@@ -124,13 +132,16 @@ impl AppState {
         true
     }
 
+    pub(in crate::app) fn capture_workspace_review(&self, id: &str) -> Option<Arc<Value>> {
+        self.snapshot_observations
+            .workspace_reviews
+            .get(id)
+            .map(|observed| Arc::clone(&observed.value))
+    }
+
     pub(in crate::app) fn snapshot_workspace_review(&self, id: &str, row: &mut Value) {
         if let Some(observed) = self.snapshot_observations.workspace_reviews.get(id) {
-            for field in ["active_review", "legacy_review"] {
-                if let Some(value) = observed.value.get(field) {
-                    row[field] = value.clone();
-                }
-            }
+            WorkspaceReviewObservation::add_fields(&observed.value, row);
         }
     }
 }
@@ -163,7 +174,7 @@ impl WorkspaceReviewRefresh {
     }
 
     pub(in crate::app) fn load(self) -> RenderedWorkspaceReviewRefresh {
-        RenderedWorkspaceReviewRefresh {
+        let refresh = RenderedWorkspaceReviewRefresh {
             observations: self
                 .workspaces
                 .into_iter()
@@ -181,7 +192,10 @@ impl WorkspaceReviewRefresh {
                     (owner, observed)
                 })
                 .collect(),
-        }
+        };
+        #[cfg(test)]
+        super::work_counts::reviews_loaded();
+        refresh
     }
 }
 

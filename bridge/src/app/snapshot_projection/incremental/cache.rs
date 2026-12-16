@@ -226,12 +226,7 @@ pub(super) fn wrapped_rows(value: Value, field: &str, id: &str, structured: bool
 pub(super) fn stat_versions(app: &AppState) -> BTreeMap<String, Option<std::time::Instant>> {
     app.runs
         .keys()
-        .map(|id| {
-            (
-                id.clone(),
-                app.board.diff().run_stat(id).map(|stat| stat.computed_at),
-            )
-        })
+        .map(|id| (id.clone(), app.board.diff().run_stat_changed_at(id)))
         .collect()
 }
 

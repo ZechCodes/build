@@ -535,3 +535,64 @@ fn newer_version_from_stale_base_cannot_replace_a_published_sibling() {
             .any(|run| run["goal"] == goal));
     }
 }
+
+#[tokio::test]
+async fn maintenance_reuses_idle_rows_and_matches_full_publication() {
+    let (_root, app) = fixture();
+    let requests = requests(&app);
+    // Refresh real probes once to establish the observed physical layout.
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let results = app.capture_maintenance_inputs().load();
+    let capture = app.install_maintenance_results(results).unwrap();
+    app.publish_prepared_snapshot_projection(capture.assemble());
+
+    let owner = "run-00";
+    app.runs.get_mut(owner).unwrap().run.goal = "newly marked".into();
+    app.mark_snapshot_owner_pending(owner);
+    let results = app.capture_maintenance_inputs().load();
+    let (captured, work) = crate::app::snapshot_projection::work_counts::measure(|| {
+        app.install_maintenance_results(results).unwrap()
+    });
+    assert_eq!(work.branches, 0, "{work:?}");
+    assert_eq!(work.run_rows, 0, "{work:?}");
+    assert_eq!(work.agents, 0, "{work:?}");
+    drop(app);
+    let (delta, rendered) =
+        crate::app::snapshot_projection::work_counts::measure(|| captured.assemble());
+    let app = state.lock().unwrap();
+    app.publish_prepared_snapshot_projection(delta);
+    let published = app.read_view.load();
+    assert_full_reference(&app, &published, &requests);
+    assert_eq!(work.workspace_details_full, 0, "{work:?}");
+    assert_eq!(rendered.branches, 1, "{rendered:?}");
+    assert!(rendered.run_rows > 0 && rendered.agents > 0, "{rendered:?}");
+}
+
+#[tokio::test]
+async fn repeated_maintenance_cache_probes_do_not_render_idle_owners() {
+    let (_root, app) = fixture();
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let project = app.projects.at(0).id.clone();
+    app.board.diff_mut().register_project(project.clone());
+    for tick in 0..3 {
+        let at = std::time::Instant::now();
+        app.board.diff_mut().store_entry_for_adapter(
+            crate::app::board_index::DiffCacheEntry::ExternalScan {
+                project_id: project.clone(),
+                worktrees: Vec::new(),
+            },
+            at,
+        );
+        app.store_run_stat("run-03".into(), json!({"files_changed":1}), at);
+        let results = app.capture_maintenance_inputs().load();
+        let captured = app.install_maintenance_results(results).unwrap();
+        let (delta, rendered) =
+            crate::app::snapshot_projection::work_counts::measure(|| captured.assemble());
+        app.publish_prepared_snapshot_projection(delta);
+        if tick == 2 {
+            assert_eq!(rendered.branches, 0, "{rendered:?}");
+        }
+    }
+}

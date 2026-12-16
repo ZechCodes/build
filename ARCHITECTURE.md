@@ -3988,8 +3988,8 @@ connected client. Agent turn activity and threshold changes can request an
 earlier sweep. The service reads the open task graph and relevant activity
 from SQLite outside the app lock. It reduces activity from descendants,
 checks the exact assigned agents and their pending or background work, then
-revalidates the task facts before committing marker changes. In progress and
-In review default to two hours and one day respectively. The project can
+revalidates the task facts and their row versions before committing marker
+changes. In progress and In review default to two hours and one day respectively. The project can
 change either threshold in Lifecycle settings.
 
 Build's quiet timeline entries accompany marker transitions. Task activity
@@ -4079,6 +4079,17 @@ Edges are same-project, bounded at 20, and checked for cycles under the store's
 IMMEDIATE write transaction, including edges already resolved by Done or close.
 Forward summaries are batched; reverse reads seek by immutable task number
 with a project/blocker/store-bound cursor.
+
+The tracker owns a private SQLite row version for each task. Whole-row edits
+prepared outside the writer transaction carry the version read with the task.
+The writer refuses a stale snapshot before committing task, review, assignment
+or timeline changes. A caller can reload and reapply the edit. Review verdicts
+also retain their separate snapshot and review-version checks. Updates from
+dependency reconciliation and stall markers advance the same task row version.
+The column defaults to zero and its trigger also versions updates from the
+previous binary's SQL. Task JSON and sync revisions keep their existing
+public shapes. Workspace bookkeeping appends its timeline event by ID in a
+transaction without rewriting the task row.
 
 The common tracker writer journals status, state and title changes, so ordinary
 updates, review lifecycle writes and workspace finish all reach the same

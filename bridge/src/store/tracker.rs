@@ -1,9 +1,7 @@
 //! The task tracker's persistence (spec: Tasks).
 //!
-//! Six methods, all whole-record: nothing above this line is handed SQL, a
-//! connection, or a row. Replacing SQLite with something else — a service, a
-//! file per task, a git-backed store — is implementing these six against
-//! something else, and the app layer does not change.
+//! Mutable snapshots carry the version read with their record. Timeline-only
+//! bookkeeping can append independently of a task snapshot.
 //!
 //! Every write is one transaction, for the reason every other write here is:
 //! a task and the events that explain it land together or not at all. A
@@ -14,7 +12,7 @@ use super::{Store, StoreError};
 
 mod terminal_migration;
 use crate::store::ReadTransaction;
-use crate::tracker::{Task, TaskComment, TaskEvent, TaskState, TimelineEntry};
+use crate::tracker::{Task, TaskComment, TaskEvent, TaskRowVersion, TaskState, TimelineEntry};
 use rusqlite::{OptionalExtension, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -116,7 +114,7 @@ pub(crate) fn stretch_query(
         None => String::new(),
     };
     let sql = format!(
-        "SELECT id, number, record FROM tracker_tasks WHERE project_key = ?1{tail}{below} \
+        "SELECT id, number, record, row_version FROM tracker_tasks WHERE project_key = ?1{tail}{below} \
          ORDER BY number DESC"
     );
     (sql, values)
@@ -142,7 +140,7 @@ impl Store {
             let task = canonical_task_status(&Task { number, ..draft }).into_owned();
             write_tracker_task(tx, &task)?;
             append_activity(tx, &[], events)?;
-            Ok(task)
+            require_tracker_task(tx, &task.id)
         })
     }
 
@@ -159,7 +157,7 @@ impl Store {
                     let number = next_task_number(tx, &draft.project_path)?;
                     let task = Task { number, ..draft };
                     write_tracker_task(tx, &task)?;
-                    Ok(task)
+                    require_tracker_task(tx, &task.id)
                 })
                 .collect()
         })
@@ -179,6 +177,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.in_waiting_on_transaction(|tx| {
             if comments.is_empty() && events.is_empty() {
+                check_task_row_version(tx, task)?;
                 return write_tracker_task(tx, task);
             }
             let actor = comments
@@ -196,6 +195,19 @@ impl Store {
                 &task.updated_at,
             )
             .map(|_| ())
+        })
+    }
+
+    /// Append quiet bookkeeping without resaving the task or moving it on the board.
+    pub fn append_tracker_task_event(&self, event: &TaskEvent) -> Result<(), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            if task_row_version(tx, &event.task_id)?.is_none() {
+                return Err(StoreError::ReviewTaskNotFound {
+                    task_id: event.task_id.clone(),
+                });
+            }
+            append_event(tx, event)?;
+            Ok(())
         })
     }
 
@@ -308,25 +320,13 @@ impl Store {
     /// concurrent task lifecycle writes.
     pub fn backfill_tracker_task(&self, task: &Task) -> Result<Task, StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            let raw: Option<String> = tx
-                .query_row(
-                    "SELECT record FROM tracker_tasks WHERE id = ?1",
-                    [&task.id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let mut current: Task = raw
-                .map(|raw| decode(&raw, "tracker_tasks", &task.id))
-                .transpose()?
-                .ok_or_else(|| StoreError::ReviewTaskNotFound {
-                    task_id: task.id.clone(),
-                })?;
+            let mut current = require_tracker_task(tx, &task.id)?;
             current.identities.extend(task.identities.clone());
             if current.status == crate::tracker::DONE_STATUS && current.done_at.is_none() {
                 current.done_at = task.done_at.clone();
             }
             write_tracker_task(tx, &current)?;
-            Ok(current)
+            require_tracker_task(tx, &task.id)
         })
     }
 
@@ -717,6 +717,35 @@ fn reconcile_ask_attention(
     Ok(())
 }
 
+pub(super) fn require_tracker_task(tx: &Transaction, task_id: &str) -> Result<Task, StoreError> {
+    ReadTransaction::new(tx)
+        .load_tracker_task(task_id)?
+        .ok_or_else(|| StoreError::ReviewTaskNotFound {
+            task_id: task_id.into(),
+        })
+}
+
+fn task_row_version(tx: &Transaction, task_id: &str) -> Result<Option<TaskRowVersion>, StoreError> {
+    Ok(tx
+        .prepare_cached("SELECT row_version FROM tracker_tasks WHERE id=?1")?
+        .query_row([task_id], |row| row.get(0).map(TaskRowVersion))
+        .optional()?)
+}
+
+pub(super) fn check_task_row_version(tx: &Transaction, task: &Task) -> Result<(), StoreError> {
+    match task_row_version(tx, &task.id)? {
+        Some(version) if Some(version) == task.row_version => Ok(()),
+        Some(_) => Err(StoreError::TaskRowChanged {
+            task_id: task.id.clone(),
+        }),
+        None => Err(StoreError::ReviewTaskNotFound {
+            task_id: task.id.clone(),
+        }),
+    }
+}
+
+/// Apply a draft, a transaction-local edit, or an edit whose snapshot was
+/// checked earlier in this immediate writer transaction.
 pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), StoreError> {
     let mut normalized = canonical_task_status(task);
     let task = normalized.as_ref();
@@ -788,6 +817,12 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
     Ok(())
 }
 
+pub(super) fn decode_task(raw: &str, id: &str, version: i64) -> Result<Task, StoreError> {
+    let mut task: Task = decode(raw, "tracker_tasks", id)?;
+    task.row_version = Some(TaskRowVersion(version));
+    Ok(task)
+}
+
 fn note_dependency_custody(
     tx: &Transaction,
     before: Option<&Task>,
@@ -819,6 +854,7 @@ fn sync_visible_task_changed(before: Option<&Task>, after: &Task) -> bool {
     };
     let mut before = before.clone();
     let mut after = after.clone();
+    after.row_version = before.row_version;
     for identity in before.identities.values_mut() {
         identity.available = false;
     }
@@ -870,20 +906,8 @@ pub(super) fn append_activity_with_dependency_causes(
         }
     }
     for event in events {
-        let inserted = tx.prepare_cached(APPEND_EVENT)?.execute(rusqlite::params![
-            event.id,
-            event.task_id,
-            event.at,
-            serde_json::to_string(event).expect("an event always serializes"),
-        ])?;
-        if inserted != 0 {
+        if append_event(tx, event)? {
             stall_activity.event(event);
-            super::task_summaries::history_append(
-                tx,
-                super::task_summaries::HistoryKind::Event,
-                &event.task_id,
-                &event.id,
-            )?;
         }
     }
     if readiness_changed {
@@ -891,6 +915,25 @@ pub(super) fn append_activity_with_dependency_causes(
     }
     super::delivery_intents::note_activity(tx, events)?;
     stall_activity.clear(tx)
+}
+
+fn append_event(tx: &Transaction, event: &TaskEvent) -> Result<bool, StoreError> {
+    let inserted = tx.prepare_cached(APPEND_EVENT)?.execute(rusqlite::params![
+        event.id,
+        event.task_id,
+        event.at,
+        serde_json::to_string(event).expect("an event always serializes"),
+    ])?;
+    if inserted == 0 {
+        return Ok(false);
+    }
+    super::task_summaries::history_append(
+        tx,
+        super::task_summaries::HistoryKind::Event,
+        &event.task_id,
+        &event.id,
+    )?;
+    Ok(true)
 }
 
 /// Every record of one task's from one table, in the table's own order.
@@ -984,13 +1027,18 @@ impl ReadTransaction<'_> {
     /// Refuse oversized imported records before copying or decoding their body.
     /// Normal task body writes already enforce MAX_BODY_BYTES (32,000 bytes).
     pub fn load_tracker_task_bounded(&self, task_id: &str) -> Result<Option<Task>, StoreError> {
-        let raw: Option<Option<String>> = self.connection().query_row(
-            "SELECT CASE WHEN length(CAST(record AS BLOB))<=524288 THEN record END FROM tracker_tasks WHERE id=?1",
-            [task_id], |row| row.get(0),
-        ).optional()?;
+        let raw: Option<(Option<String>, i64)> = self
+            .connection()
+            .query_row(
+                "SELECT CASE WHEN length(CAST(record AS BLOB))<=524288 THEN record END, row_version
+             FROM tracker_tasks WHERE id=?1",
+                [task_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
         match raw {
-            Some(Some(raw)) => decode(&raw, "tracker_tasks", task_id).map(Some),
-            Some(None) => Err(StoreError::TaskSummaryInvalid(
+            Some((Some(raw), version)) => decode_task(&raw, task_id, version).map(Some),
+            Some((None, _)) => Err(StoreError::TaskSummaryInvalid(
                 "bounded task record exceeds 524288 bytes".into(),
             )),
             None => Ok(None),
@@ -999,14 +1047,14 @@ impl ReadTransaction<'_> {
 
     pub fn load_tracker_task(&self, task_id: &str) -> Result<Option<Task>, StoreError> {
         let conn = self.connection();
-        let raw: Option<String> = conn
+        let raw: Option<(String, i64)> = conn
             .query_row(
-                "SELECT record FROM tracker_tasks WHERE id = ?1",
+                "SELECT record, row_version FROM tracker_tasks WHERE id = ?1",
                 [task_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        raw.map(|raw| decode(&raw, "tracker_tasks", task_id))
+        raw.map(|(raw, version)| decode_task(&raw, task_id, version))
             .transpose()
     }
     pub fn list_tracker_tasks(
@@ -1074,12 +1122,13 @@ impl ReadTransaction<'_> {
                 break;
             }
             scanned += 1;
-            let (id, number, raw): (String, i64, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            let (id, number, raw, version): (String, i64, String, i64) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
             last_read = u64::try_from(number).ok();
             let task = {
                 #[cfg(test)]
                 let _phase = crate::timing::phase_samples::phase("task.decoded");
-                decode(&raw, "tracker_tasks", &id)?
+                decode_task(&raw, &id, version)?
             };
             if keep(conn, &task)? {
                 stretch.tasks.push(task);

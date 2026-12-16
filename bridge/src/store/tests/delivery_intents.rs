@@ -38,7 +38,7 @@ fn assignment(store: &Store) -> (Task, DeliveryIntent) {
     let intent = store
         .accept_delivery_intent(&task, &[event], intent)
         .unwrap();
-    (task, intent)
+    (store.load_tracker_task(&task.id).unwrap().unwrap(), intent)
 }
 
 fn freeze_post(
@@ -164,9 +164,10 @@ fn durable_delivery_generation_and_live_graph_fence_saved_work() {
     assert!(!store
         .delivery_intent_is_current(&first.id, first.generation)
         .unwrap());
+    let current = store.load_tracker_task(&task.id).unwrap().unwrap();
     let second = store
         .accept_delivery_intent(
-            &task,
+            &current,
             &[],
             DeliveryIntent {
                 id: String::new(),
@@ -187,7 +188,7 @@ fn durable_delivery_generation_and_live_graph_fence_saved_work() {
     assert!(store
         .delivery_intent_is_current(&second.id, second.generation)
         .unwrap());
-    let mut unassigned = task.clone();
+    let mut unassigned = store.load_tracker_task(&task.id).unwrap().unwrap();
     unassigned.assignee = None;
     store
         .save_tracker_task_activity(&unassigned, &[], &[])
@@ -223,6 +224,7 @@ fn delivery_receipt_recovery_keeps_reblocked_task_column_and_timeline() {
         .delivery_intent_is_current(&intent.id, intent.generation)
         .unwrap());
     assert_eq!(store.delivery_intents_ready(1).unwrap().len(), 1);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let before = task.status.clone();
     task.status = "in_progress".into();
     let moved = TaskEvent::new(
@@ -292,7 +294,7 @@ fn delivery_admission_fences_graph_writes_and_failed_retry() {
     store
         .accept_thread_post("owner-fenced", &plan.agents, &receipt)
         .unwrap();
-    let mut unassigned = task.clone();
+    let mut unassigned = store.load_tracker_task(&task.id).unwrap().unwrap();
     unassigned.assignee = None;
     store
         .save_tracker_task_activity(&unassigned, &[], &[])

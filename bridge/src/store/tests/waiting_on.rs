@@ -22,6 +22,7 @@ fn drain(store: &Store) {
 }
 
 fn change(store: &Store, task: &mut Task, status: &str, state: TaskState) -> TaskEvent {
+    *task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let event = TaskEvent::new(
         &task.id,
         Actor::User,

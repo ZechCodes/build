@@ -563,8 +563,8 @@ impl AppState {
     ///
     /// What happens to a task's workspace (#135) — Build noticing it went
     /// quiet, Build dropping its build output, somebody reclaiming it — is
-    /// bookkeeping about the workspace, not a change to the task. The record
-    /// is saved as it stands, so the task keeps its place in every list, and
+    /// bookkeeping about the workspace. The append leaves the task in its
+    /// place in every list, and
     /// its watchers are not told: the project agent hears about quiet
     /// workspaces in one notice for the whole sweep, and whoever reclaimed one
     /// already knows.
@@ -575,13 +575,13 @@ impl AppState {
         kind: TaskEventKind,
         payload: Value,
     ) -> Result<(), String> {
-        let (project_id, task) = self.tracker_task(task_id)?;
+        let (project_id, _) = self.tracker_task(task_id)?;
         let now = crate::store::now_rfc3339();
-        let event = TaskEvent::new(&task.id, actor.clone(), kind, payload, &now);
+        let event = TaskEvent::new(task_id, actor.clone(), kind, payload, &now);
         self.tracker_store()?
-            .save_tracker_task_activity(&task, &[], &[event])
+            .append_tracker_task_event(&event)
             .stored()?;
-        self.note_tasks_changed(&project_id, &task.id);
+        self.note_tasks_changed(&project_id, task_id);
         Ok(())
     }
 

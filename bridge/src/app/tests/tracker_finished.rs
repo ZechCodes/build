@@ -427,8 +427,21 @@ fn a_stale_write_after_finishing_does_not_restore_its_trackers() {
         json!({"added": ["later"], "removed": []}),
         &now,
     );
+    assert!(matches!(
+        store.save_review_task_activity(
+            &stale,
+            &[],
+            std::slice::from_ref(&labelled),
+            &Actor::User,
+            None,
+            &now,
+        ),
+        Err(crate::store::StoreError::TaskRowChanged { .. })
+    ));
+    let mut fresh = store.load_tracker_task(&id).unwrap().unwrap();
+    fresh.labels.clone_from(&stale.labels);
     let (saved, _) = store
-        .save_review_task_activity(&stale, &[], &[labelled], &Actor::User, None, &now)
+        .save_review_task_activity(&fresh, &[], &[labelled], &Actor::User, None, &now)
         .unwrap();
     assert_eq!(saved.status, "done");
     assert!(saved.trackers.is_empty(), "restored: {:?}", saved.trackers);
@@ -439,9 +452,7 @@ fn a_stale_write_after_finishing_does_not_restore_its_trackers() {
         "the edit still lands"
     );
 
-    // A stale write that tracks on purpose still adds that one.
-    let mut tracking = stale.clone();
-    tracking.track("agent-later").unwrap();
+    stale.track("agent-later").unwrap();
     let tracked = crate::tracker::TaskEvent::new(
         &id,
         Actor::User,
@@ -449,10 +460,26 @@ fn a_stale_write_after_finishing_does_not_restore_its_trackers() {
         json!({"agent_id": "agent-later"}),
         &now,
     );
-    let (saved, _) = store
+    assert!(matches!(
+        store.save_review_task_activity(
+            &stale,
+            &[],
+            std::slice::from_ref(&tracked),
+            &Actor::User,
+            None,
+            &now,
+        ),
+        Err(crate::store::StoreError::TaskRowChanged { .. })
+    ));
+    let mut tracking = store.load_tracker_task(&id).unwrap().unwrap();
+    tracking.track("agent-later").unwrap();
+    store
         .save_review_task_activity(&tracking, &[], &[tracked], &Actor::User, None, &now)
         .unwrap();
-    assert_eq!(saved.trackers, vec!["agent-later".to_string()]);
+    let saved = store.load_tracker_task(&id).unwrap().unwrap();
+    assert_eq!(saved.status, "done");
+    assert_eq!(saved.labels, ["later"]);
+    assert_eq!(saved.trackers, ["agent-later"]);
     assert!(!saved.is_tracked_by(&watcher.1));
 }
 

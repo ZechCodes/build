@@ -905,6 +905,7 @@ fn deferred_reviewer_resolution_recomputes_status_and_returns_lifecycle_events()
             Some(serde_json::json!({"target":"resolved-reviewer"})),
         )
         .unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.assignee = Some(crate::tracker::Assignee::Agent {
         agent_id: "resolved-reviewer".into(),
     });

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskStallFact {
     pub id: String,
+    pub row_version: crate::tracker::TaskRowVersion,
     pub number: u64,
     pub title: String,
     pub status: String,
@@ -132,7 +133,8 @@ SELECT t.id, t.number, substr(json_extract(t.record, '$.title'), 1, 1024), t.sta
     (SELECT MAX(task_summary_message_millis(CASE WHEN p.state='closed'
         THEN json_extract(p.record, '$.closed_at') ELSE json_extract(p.record, '$.done_at') END))
      FROM tracker_task_dependencies d CROSS JOIN tracker_tasks p ON p.id=d.waiting_on_task_id
-     WHERE d.task_id=t.id AND (p.state='closed' OR p.status='done'))
+     WHERE d.task_id=t.id AND (p.state='closed' OR p.status='done')),
+    t.row_version
 FROM open_tasks o JOIN tracker_tasks t ON t.id=o.id
 ORDER BY t.number"#;
 
@@ -153,6 +155,7 @@ fn facts(conn: &Connection, project: &str) -> Result<Vec<TaskStallFact>, StoreEr
         let observations: [Option<i64>; 4] = [row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?];
         let last_activity_ms = observations.into_iter().flatten().max().unwrap_or(i64::MAX);
         facts.push(TaskStallFact {
+            row_version: row.get(12).map(crate::tracker::TaskRowVersion)?,
             number: row.get::<_, i64>(1)? as u64,
             title: row.get(2)?,
             status: row.get(3)?,

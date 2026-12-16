@@ -131,7 +131,6 @@ impl Store {
                 write.expected_review_version,
                 write.now,
             )?;
-            let task = require_task(tx, &task.id)?;
             let acceptance = if request.is_some() {
                 Some(TaskSecretAcceptance {
                     task_id: task.id.clone(),
@@ -219,6 +218,7 @@ pub(in crate::store) fn save_activity_in_tx(
     expected_review_version: Option<u64>,
     now: &str,
 ) -> Result<(Task, Vec<TaskEvent>), StoreError> {
+    check_task_row_version(tx, task)?;
     let before = require_task(tx, &task.id)?;
     guard_terminal_comments(&before, comments)?;
     let mut task = preserve_unmoved_lifecycle(&before, task, events);
@@ -268,12 +268,7 @@ pub(in crate::store) fn save_activity_in_tx(
     let readiness_changed = before.is_finished() != saved.is_finished();
     append_activity_with_dependency_causes(tx, comments, events, readiness_changed)?;
     append_activity_with_dependency_causes(tx, &[], &additional, readiness_changed)?;
-    let saved = if before.stalled.is_some() || saved.stalled.is_some() || before.is_finished() {
-        require_task(tx, &saved.id)?
-    } else {
-        saved
-    };
-    Ok((saved, additional))
+    Ok((require_task(tx, &saved.id)?, additional))
 }
 
 fn preserve_unmoved_lifecycle(current: &Task, task: &Task, events: &[TaskEvent]) -> Task {

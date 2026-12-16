@@ -425,9 +425,11 @@ fn a_task_reloads_exactly_as_it_was_written() {
 
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();
+    let stored = reopened.load_tracker_task(&task.id).unwrap().unwrap();
+    assert_ne!(stored.row_version, task.row_version);
     assert_eq!(
-        reopened.load_tracker_task(&task.id).unwrap().unwrap(),
-        task,
+        serde_json::to_value(stored).unwrap(),
+        serde_json::to_value(task).unwrap(),
         "a restart reads back what was written"
     );
 }

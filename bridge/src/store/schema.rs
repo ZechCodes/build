@@ -719,3 +719,30 @@ pub(super) const HOISTED_ITEM_COLUMNS: [(i64, &str); 5] = [
     (5, "activity"),
     (7, "handoff"),
 ];
+
+/// An additive migration at the current format floor. Previous binaries can
+/// still insert explicit columns and the trigger versions their updates too.
+pub(super) fn ensure_tracker_task_row_version(
+    conn: &mut rusqlite::Connection,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let has_version: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tracker_tasks') WHERE name='row_version')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_version {
+        tx.execute_batch(
+            "ALTER TABLE tracker_tasks ADD COLUMN row_version INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS tracker_task_row_version
+         AFTER UPDATE OF id, project_key, number, state, status, created_at, updated_at, record
+         ON tracker_tasks
+         BEGIN
+             UPDATE tracker_tasks SET row_version = row_version + 1 WHERE id = NEW.id;
+         END;",
+    )?;
+    tx.commit()
+}

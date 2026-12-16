@@ -304,6 +304,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "operations/delivery_status.rs::write_status -> thread_items",
         "retention.rs::prune_conversation_batch -> thread_items",
         "reviews.rs::write_header -> reviews",
+        "schema.rs::ensure_tracker_task_row_version -> tracker_tasks", // Trigger updates only the private row version.
         "secrets/schema_task.rs::rebuild -> <dynamic>", // Startup only: copies private vault tables before the store is published.
         "task_rename.rs::rewrite_table -> <dynamic>",
         "task_stalls.rs::save_agent_stall_activity -> agents", // Private stall clock only; the status observer owns publication.
@@ -311,7 +312,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "task_summaries.rs::reset_table -> <dynamic>",
         "terminal_attention.rs::save_terminal_interaction -> attention",
         "tracker.rs::append_activity_with_dependency_causes -> tracker_comments",
-        "tracker.rs::append_activity_with_dependency_causes -> tracker_events",
+        "tracker.rs::append_event -> tracker_events",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> <dynamic>",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> reviews",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_comments",
@@ -419,8 +420,9 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ),
         (
             "tracker.rs::append_activity_with_dependency_causes",
-            &["on_comment_inserted", "history_append"][..],
+            &["on_comment_inserted", "history_append", "append_event"][..],
         ),
+        ("tracker.rs::append_event", &["history_append"][..]),
         (
             "tracker/terminal_migration.rs::repair",
             &["touch_task", "clear_finished_asks", "task_refresh"][..],

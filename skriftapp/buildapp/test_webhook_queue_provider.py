@@ -235,6 +235,7 @@ async def test_a_key_an_old_replica_makes_after_a_rotating_replica_started_is_wr
     restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
     rotating = app_on(maker)
     await open_existing_key(rotating)  # it starts before first use: nothing is stored
+    await rotation_checks(rotating, 1)  # nor at a check made before the key is
     restart_with(monkeypatch, APP_SECRET)  # a replica still on the old secret takes the first call
     before = await witness(maker)
     await a_retained_receipt(maker)

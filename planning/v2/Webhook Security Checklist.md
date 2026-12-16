@@ -203,8 +203,10 @@ is what a restart cannot check.
    replica on the old secret made without a wrap under the new one: webhook
    work then answers 503 until the previous secret is supplied again; the
    key is not lost and no second key is made. While the rotation secret
-   stays set, each replica reads the key tables once a minute and, on a
-   deployment that has never made a key, logs one line a minute.
+   stays set, each replica reads the key tables once a minute. On a
+   deployment that has never made a key it logs one line a minute, and a
+   replica whose check is refused logs that refusal once a minute until the
+   cause is fixed.
 7. **Downgrade.** Downgrading migration `c3a9f1e47b62` refuses to run while
    the key tables hold a row and the queue holds a call, because dropping
    the key would orphan those fingerprints. Once the queue holds no call the

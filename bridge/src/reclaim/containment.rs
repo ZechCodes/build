@@ -30,6 +30,13 @@ impl FileId {
     }
 }
 
+fn cleanup_marker(identity: FileId) -> OsString {
+    OsString::from(format!(
+        ".build-workspace-removing-{:x}-{:x}",
+        identity.device, identity.inode
+    ))
+}
+
 /// The storage directory the registry was configured to own. Its inode is
 /// captured as soon as it exists, including when a new registry creates it.
 #[derive(Clone, Debug)]
@@ -57,6 +64,27 @@ impl StorageAnchor {
             if metadata.is_dir() {
                 let _ = self.identity.set(FileId::of(&metadata));
             }
+        }
+    }
+
+    /// Whether removal started on the managed workspace containing this
+    /// physical path. The marker lives beside the root, past the tree walk,
+    /// and identifies the directory by its inode even across a restart.
+    pub(crate) fn checkout_cleanup_started(&self, path: &Path) -> bool {
+        let Ok(relative) = path.strip_prefix(&self.canonical) else {
+            return false;
+        };
+        let mut parts = relative.iter();
+        let Some((project, workspace)) = parts.next().zip(parts.next()) else {
+            return false;
+        };
+        let parent = self.canonical.join(project);
+        let Ok(root) = std::fs::symlink_metadata(parent.join(workspace)) else {
+            return false;
+        };
+        match std::fs::symlink_metadata(parent.join(cleanup_marker(FileId::of(&root)))) {
+            Ok(_) => true,
+            Err(error) => error.kind() != io::ErrorKind::NotFound,
         }
     }
 
@@ -388,6 +416,22 @@ impl ValidatedBoundary {
             freed += bytes;
         }
         freed
+    }
+
+    /// Persist the delivery hold before the first destructive step. A
+    /// retry can reopen the same marker through the pinned project directory.
+    pub(crate) fn mark_cleanup_started(&self) -> io::Result<()> {
+        self.ensure_current()?;
+        let marker = cleanup_marker(file_id(self.root.as_raw_fd())?);
+        child_directory(self.project.as_raw_fd(), &marker, true)?;
+        std::fs::File::from(self.project.try_clone()?).sync_all()
+    }
+
+    /// Release the marker after complete cleanup. The open descriptor still
+    /// identifies the removed directory even if its former name is reused.
+    pub(crate) fn clear_cleanup_marker(&self) -> io::Result<()> {
+        let marker = cleanup_marker(file_id(self.root.as_raw_fd())?);
+        unlink_child(self.project.as_raw_fd(), &marker, true)
     }
 
     /// Remove the tree while leaving its manifest discoverable if cleanup

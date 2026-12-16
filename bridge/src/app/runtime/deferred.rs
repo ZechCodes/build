@@ -150,15 +150,6 @@ pub(in crate::app) struct DeferredDone {
     filesystem: Option<FilesystemLease>,
 }
 
-impl DeferredDone {
-    /// A worker can fail while a checkout is still usable. If it removed the
-    /// files and the later store settlement fails, keep the queued turns.
-    pub(in crate::app) fn failed_checkout_removal(&self) -> bool {
-        matches!(&self.outcome, DeferredOutcome::Git { git, result }
-            if result.is_err() && git.call.checkout_removal_root().is_some())
-    }
-}
-
 #[cfg(test)]
 impl DeferredDone {
     /// Answer something else than the implementation did — how a test stands
@@ -828,12 +819,22 @@ impl AppState {
 
     /// Write back what the lock-free git work found, and stamp the verb that
     /// deferred it — the second half of [`AppState::dispatch_deferring`].
+    #[cfg(test)]
     pub(in crate::app) fn apply_deferred(
         &mut self,
         method: &str,
         params: &Value,
         done: DeferredDone,
     ) -> Result<Value, String> {
+        self.apply_deferred_with_delivery(method, params, done).0
+    }
+
+    fn apply_deferred_with_delivery(
+        &mut self,
+        method: &str,
+        params: &Value,
+        done: DeferredDone,
+    ) -> (Result<Value, String>, bool) {
         drop(done.filesystem);
         if match &done.outcome {
             DeferredOutcome::Lifecycle(_) => true,
@@ -859,13 +860,7 @@ impl AppState {
             DeferredOutcome::Watch(_) => false,
         };
         let queued_before = self.delivery_queue.checkpoint();
-        let applied = match done {
-            DeferredOutcome::Lifecycle(outcome) => self.apply_lifecycle(*outcome),
-            DeferredOutcome::Git { git, result } => self.apply_git(&git, result),
-            // A read writes nothing back: its answer is the whole result.
-            DeferredOutcome::Read(result) => result,
-            DeferredOutcome::Watch(reply) => Ok(reply),
-        };
+        let (applied, wake_delivery) = self.settle_deferred_outcome(done);
         match &applied {
             Ok(result) => {
                 if self.deferred_work.is_none() {
@@ -892,12 +887,26 @@ impl AppState {
         // its verb — and reads as `internal` to the client.
         if applied.is_ok() && self.deferred_work.is_some() {
             self.deferred_result_check = check;
-            return applied;
+            return (applied, wake_delivery);
         }
-        Self::checked_reply(method, check, applied)
+        (Self::checked_reply(method, check, applied), wake_delivery)
     }
 
-    /// [`AppState::apply_deferred`], and whatever the write-back handed on.
+    fn settle_deferred_outcome(&mut self, done: DeferredOutcome) -> (Result<Value, String>, bool) {
+        match done {
+            DeferredOutcome::Lifecycle(outcome) => (self.apply_lifecycle(*outcome), false),
+            DeferredOutcome::Git { git, result } => {
+                let answer = self.apply_git(&git, result);
+                let wake = answer.is_err() && git.call.wake_delivery_after_refusal(self);
+                (answer, wake)
+            }
+            // A read writes nothing back: its answer is the whole result.
+            DeferredOutcome::Read(result) => (result, false),
+            DeferredOutcome::Watch(reply) => (Ok(reply), false),
+        }
+    }
+
+    /// Settle this stage and take whatever work it handed on.
     ///
     /// A verb can take more than one trip off the lock: `workspace.reclaim`
     /// measures Git off it, decides under it, and only then hands the removal
@@ -909,18 +918,29 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> DeferredNext {
-        let applied = self.apply_deferred(method, params, done);
+        self.apply_deferred_stage_with_delivery(method, params, done)
+            .0
+    }
+
+    pub(in crate::app) fn apply_deferred_stage_with_delivery(
+        &mut self,
+        method: &str,
+        params: &Value,
+        done: DeferredDone,
+    ) -> (DeferredNext, bool) {
+        let (applied, wake_delivery) = self.apply_deferred_with_delivery(method, params, done);
         if applied.is_err() {
             // A refused write-back hands nothing on.
             self.deferred_work = None;
             self.deferred_result_check = None;
             self.settle_device_lifecycle();
-            return DeferredNext::Answered(applied);
+            return (DeferredNext::Answered(applied), wake_delivery);
         }
-        match self.take_deferred() {
+        let next = match self.take_deferred() {
             Some(next) => DeferredNext::Again(next),
             None => DeferredNext::Answered(applied),
-        }
+        };
+        (next, wake_delivery)
     }
 
     /// Hold a deferred reply to the result type its verb declares. Runs in

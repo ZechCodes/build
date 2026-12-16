@@ -227,6 +227,11 @@ pub(in crate::app) trait DeferredGitWork: Send {
     }
 
     fn run(&self, params: &Value) -> Result<Value, String>;
+
+    /// A refused settlement released a checkout that can receive queued turns.
+    fn wake_delivery_after_refusal(&self, _app: &AppState) -> bool {
+        false
+    }
     fn invalidate(&self, app: &mut AppState);
 
     fn settle(&self, _app: &mut AppState, result: Value) -> Result<Value, String> {

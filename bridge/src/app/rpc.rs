@@ -609,17 +609,18 @@ fn routed(
             #[cfg(test)]
             timer.mark_request("external_start");
             let done = deferred.run();
-            let failed_checkout_removal = done.failed_checkout_removal();
             #[cfg(test)]
             timer.mark_request("external_end");
             #[cfg(test)]
             timer.mark_request("apply_start");
-            let applied = timer.lock(state).apply_deferred_stage(method, params, done);
+            let (applied, wake_delivery) = timer
+                .lock(state)
+                .apply_deferred_stage_with_delivery(method, params, done);
             #[cfg(test)]
             timer.mark_request("apply_end");
             match applied {
                 DeferredNext::Answered(answer) => {
-                    break (answer.map_err(ApiError::classify), failed_checkout_removal);
+                    break (answer.map_err(ApiError::classify), wake_delivery);
                 }
                 DeferredNext::Again(next) => deferred = next,
             }

@@ -644,7 +644,7 @@ pub(in crate::app) fn open_agent_session(
     let ReservedSpawn { plan, holding } = reserved;
     let owner = &holding.owner;
     let agent_id = &holding.agent_id;
-    let context = {
+    let (context, storage) = {
         let app = state.lock_spawn(timer, key, owner, agent_id, |_| true);
         if !spawn_target_exists(
             &app,
@@ -658,18 +658,21 @@ pub(in crate::app) fn open_agent_session(
             holding.abandon(state, (), timer);
             return Ok(None);
         }
-        if crate::router::is_router_agent(agent_id) {
+        let context = if crate::router::is_router_agent(agent_id) {
             Ok(None)
         } else {
             agent_recovery_context(&app, owner, agent_id).map(Some)
-        }
+        };
+        (context, app.workspaces.storage_anchor())
     };
     let choice = plan.model_choice.clone();
     let recovery_context = match context {
         Ok(context) => context,
         Err(error) => return Err(holding.abandon(state, StartFailure::Failed(error), timer)),
     };
-    if !crate::router::is_router_agent(agent_id) && !plan.root.is_dir() {
+    if !crate::router::is_router_agent(agent_id)
+        && (!plan.root.is_dir() || storage.checkout_cleanup_started(&key.root))
+    {
         // Filesystem removal can finish even when the owner's durable delete
         // fails. Keep its turn available for recovery without recreating files.
         let deferred = StartFailure::Deferred("Agent checkout is unavailable".into());

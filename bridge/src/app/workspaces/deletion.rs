@@ -23,6 +23,7 @@ use crate::reclaim::containment::WorkspaceBoundary;
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{ManifestPublication, TopologyRevision, Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,7 @@ pub(super) struct DeleteWorkspaceFiles {
     /// The workspace as it stood when the removal was decided.
     workspace: Workspace,
     removal: Removal,
+    cleanup_started: Cell<bool>,
     _manifest_publications: Vec<ManifestPublication>,
 }
 
@@ -154,6 +156,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             std::time::Duration::from_secs(24 * 60 * 60),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
+        guard.mark_cleanup_started().map_err(|error| {
+            format!(
+                "Workspace cleanup could not mark {}: {error}. Retry the deletion",
+                self.root.display()
+            )
+        })?;
+        self.cleanup_started.set(true);
         guard
             .remove_contents_preserving_manifest(&budget)
             .map_err(|error| {
@@ -202,7 +211,21 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 self.root.display()
             )
         })?;
+        if let Err(error) = guard.clear_cleanup_marker() {
+            eprintln!(
+                "clear workspace cleanup marker at {}: {error}",
+                self.root.display()
+            );
+        }
         Ok(self.take_branches(finished))
+    }
+
+    fn wake_delivery_after_refusal(&self, app: &AppState) -> bool {
+        !self.cleanup_started.get()
+            && !app
+                .workspaces
+                .storage_anchor()
+                .checkout_cleanup_started(self.boundary.expected_root())
     }
 
     /// A partial removal is still a move: the in-memory index has to agree
@@ -469,6 +492,7 @@ impl AppState {
                 physical_aliases: RemovalAliases::capture(self, &workspace.id, &root),
                 workspace: workspace.clone(),
                 removal,
+                cleanup_started: Cell::new(false),
                 _manifest_publications: manifest_publications,
             }),
             params: params.clone(),

@@ -74,6 +74,10 @@ impl DeferredGitWork for MeasureBeforeReclaim {
 
     fn invalidate(&self, _: &mut AppState) {}
 
+    fn wake_delivery_after_refusal(&self, app: &AppState) -> bool {
+        self.claim.reservation(app).is_none()
+    }
+
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
         let mut measured = self
             .measured
@@ -117,7 +121,7 @@ impl ReclaimClaim {
             invalidates: false,
             registry_change: true,
             #[cfg(test)]
-            gate: None,
+            gate: app.reclaim_probe_gate.clone(),
         })));
     }
 

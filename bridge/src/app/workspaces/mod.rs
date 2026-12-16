@@ -489,6 +489,7 @@ impl AppState {
             }));
         }
 
+        self.refuse_conversation_in_removing_checkout(&workspace.root)?;
         let model_choice = model_choice_from(params, self.default_harness)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let active = crate::orchestrator::ActiveRun::workspace_conversation(
@@ -509,6 +510,24 @@ impl AppState {
             "entity_id": run_id,
             "run_id": run_id,
         }))
+    }
+
+    fn refuse_conversation_in_removing_checkout(&self, root: &Path) -> Result<(), String> {
+        if self.checkout_removal_blocks_writers(root) {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        // Cached workspace observations can predate an adopted alias retarget.
+        let physical = std::fs::canonicalize(root)
+            .map_err(|error| format!("workspace is unavailable: {error}"))?;
+        if self.checkout_removal_blocks_writers(&physical)
+            || self
+                .workspaces
+                .storage_anchor()
+                .checkout_cleanup_started(&physical)
+        {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        Ok(())
     }
 
     pub(crate) fn workspace_list(&mut self, params: &Value) -> Result<Value, String> {

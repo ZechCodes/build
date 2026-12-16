@@ -177,6 +177,229 @@ fn reclaim_holds_late_agent_turns_and_wakes_them_after_failed_removal() {
 }
 
 #[test]
+fn initial_reclaim_probe_refusal_wakes_a_held_post() {
+    reclaim_probe_refusal_wakes_a_held_post(false);
+}
+
+#[test]
+fn final_reclaim_probe_refusal_wakes_a_held_post() {
+    reclaim_probe_refusal_wakes_a_held_post(true);
+}
+
+fn reclaim_probe_refusal_wakes_a_held_post(final_probe: bool) {
+    let (_tmp, state, project, workspace, task) = linked_workspace();
+    finish(&state, &task);
+    let agent = agent_in(&state, &workspace);
+    let (root, checkout) = root_and_checkout(&state, &workspace);
+    let (gate, paused) = crate::app::OffLockGate::new();
+    let opened = observe_agent_open(&mut state.lock().unwrap());
+    let other_task = {
+        let mut app = state.lock().unwrap();
+        app.reclaim_probe_gate = Some(gate);
+        super::super::tracker::filed(&mut app, &project, "New work")["id"].clone()
+    };
+    let reclaiming = frame_on_a_thread(
+        &state,
+        "paused-reclaim-probe",
+        "workspace.reclaim",
+        json!({"workspace_id": workspace}),
+    );
+    paused.wait_for_arrival();
+    if final_probe {
+        paused.release();
+        paused.wait_for_arrival();
+    }
+    post_during_removal(&state, &agent);
+    assert!(opened.try_recv().is_err());
+    let linked = link_task(
+        &mut state.lock().unwrap(),
+        json!({"task_id": other_task, "workspace_id": workspace}),
+    );
+    assert_eq!(linked["ok"], true, "{linked:?}");
+    paused.release();
+
+    let refusal = reclaiming.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(refusal["ok"], false, "{refusal:?}");
+    assert_eq!(
+        refusal["error"],
+        "Build cannot reclaim quiet yet: a task linked to it is not Done.",
+    );
+    assert!(checkout.join("README.md").is_file());
+    assert!(opened
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the refused probe wakes the post without another drain")
+        .starts_with(&root),);
+}
+
+#[test]
+fn partial_checkout_removal_keeps_turns_out_of_the_surviving_root() {
+    let (tmp, state, _, workspace, _) = linked_workspace();
+    let agent = agent_in(&state, &workspace);
+    let (root, checkout) = root_and_checkout(&state, &workspace);
+    let source = state
+        .lock()
+        .unwrap()
+        .workspaces
+        .get(&workspace)
+        .unwrap()
+        .directories[0]
+        .source_path
+        .clone();
+    // libgit2 refuses to prune a locked registration after the files are gone.
+    git_in(&source, &["worktree", "lock", checkout.to_str().unwrap()]);
+    let opened = observe_agent_open(&mut state.lock().unwrap());
+    let (gate, paused) = crate::app::OffLockGate::new();
+    state.lock().unwrap().off_lock_gate = Some(gate);
+    let deleting = frame_on_a_thread(
+        &state,
+        "partial-removal",
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    paused.wait_for_arrival();
+    post_during_removal(&state, &agent);
+    paused.release();
+
+    let failure = deleting.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(failure["ok"], false, "{failure:?}");
+    assert!(root.join(crate::workspace::MANIFEST_FILE).is_file());
+    assert!(!checkout.exists(), "the worktree must already be gone");
+    assert!(
+        opened.try_recv().is_err(),
+        "the failed removal woke a damaged checkout"
+    );
+    assert!(!root.join(".build").exists(), "the checkout was scaffolded");
+    crate::app::DeliveryRunner::drain(
+        &state,
+        &crate::timing::FrameClock::new().frame("test.drain"),
+    );
+    assert!(
+        opened.try_recv().is_err(),
+        "a later drain woke a damaged checkout"
+    );
+    assert!(!root.join(".build").exists(), "the checkout was scaffolded");
+    assert_eq!(retained_turns(&state.lock().unwrap(), &agent.0), 1);
+    drop(state);
+
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut reopened = super::super::project_agent::rooted(&state_root)
+        .with_config(state_root.join("config.json"))
+        .unwrap()
+        .with_task_store(state_root.join("store"))
+        .unwrap();
+    assert_eq!(reopened.entity_agent_root(&agent.0).unwrap(), root);
+    assert_eq!(retained_turns(&reopened, &agent.0), 1);
+    let opened = observe_agent_open(&mut reopened);
+    let reopened = reopened.shared();
+    crate::app::DeliveryRunner::drain(
+        &reopened,
+        &crate::timing::FrameClock::new().frame("test.restart_drain"),
+    );
+    assert_eq!(retained_turns(&reopened.lock().unwrap(), &agent.0), 1);
+    assert!(
+        opened.try_recv().is_err(),
+        "restart woke a damaged checkout"
+    );
+    assert!(
+        !root.join(".build").exists(),
+        "restart scaffolded a damaged checkout"
+    );
+
+    let marker = std::fs::read_dir(root.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".build-workspace-removing-")
+        })
+        .expect("the cleanup marker survives in the workspace parent");
+    git_in(&source, &["worktree", "unlock", checkout.to_str().unwrap()]);
+    let removed = routed(
+        &reopened,
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    assert_eq!(removed["ok"], true, "{removed:?}");
+    assert!(!root.exists());
+    assert!(!marker.exists(), "cleanup retry left the marker behind");
+    let app = reopened.lock().unwrap();
+    assert!(!app.runs.contains_key(&agent.0));
+    assert_eq!(retained_turns(&app, &agent.0), 0);
+}
+
+#[test]
+fn removing_checkout_refuses_conversation_creation_through_its_alias() {
+    let (tmp, state, project, workspace, _) = linked_workspace();
+    let (root, _) = root_and_checkout(&state, &workspace);
+    let alias_path = tmp.path().join("conversation-alias");
+    std::os::unix::fs::symlink(&root, &alias_path).unwrap();
+    let (gate, paused) = crate::app::OffLockGate::new();
+    let store = {
+        let mut app = state.lock().unwrap();
+        let alias = crate::workspace::WorkspaceRegistry::prepare_root_adoption(
+            app.workspaces.root(),
+            &project,
+            "conversation-alias".into(),
+            "Conversation alias".into(),
+            alias_path.clone(),
+            "source-1".into(),
+            false,
+        );
+        app.workspaces.install_prepared_root_adoption(alias);
+        app.record_snapshot_root_observation(&alias_path, &root);
+        app.off_lock_gate = Some(gate);
+        assert!(app.runs.is_empty());
+        app.require_store().unwrap().clone()
+    };
+    let deleting = frame_on_a_thread(
+        &state,
+        "remove-without-owner",
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    paused.wait_for_arrival();
+    let conversations = ["conversation-alias", workspace.as_str()].map(|id| {
+        routed(
+            &state,
+            "workspace.ensure_conversation",
+            json!({"workspace_id": id}),
+        )
+    });
+    paused.release();
+    let deleted = deleting.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(deleted["ok"], true, "{deleted:?}");
+    assert!(!root.exists());
+    assert!(state.lock().unwrap().runs.is_empty(), "{conversations:?}");
+    assert!(
+        store.load_all_runs().unwrap().is_empty(),
+        "{conversations:?}"
+    );
+    for conversation in conversations {
+        assert_eq!(conversation["error_code"], "busy", "{conversation:?}");
+    }
+}
+
+fn observe_agent_open(app: &mut AppState) -> std::sync::mpsc::Receiver<std::path::PathBuf> {
+    let (signal, opened) = std::sync::mpsc::channel();
+    app.session_locator_factory = Arc::new(move |cwd, _| {
+        signal.send(cwd.to_path_buf()).ok();
+        None
+    });
+    opened
+}
+
+fn post_during_removal(state: &Arc<AppMutex>, agent: &(String, String)) {
+    let post = routed(
+        state,
+        "thread.post",
+        json!({"entity_id": agent.0, "agent_id": agent.1, "body": "Hold this turn", "operation_id": "removal-post"}),
+    );
+    assert_eq!(post["ok"], true, "{post:?}");
+}
+
+#[test]
 fn silent_start_holds_reclaim_and_delete_before_the_agent_tab_exists() {
     use super::super::runtime::frame_locks::spawns_parked_at;
 
@@ -257,7 +480,7 @@ fn assert_checkout_removal_refused(state: &Arc<AppMutex>, workspace: &str) {
 
 #[test]
 fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
-    let (_tmp, state, project, workspace, _) = linked_workspace();
+    let (tmp, state, project, workspace, _) = linked_workspace();
     let first_run = agent_in(&state, &workspace).0;
     let (root, _) = root_and_checkout(&state, &workspace);
     let (store, deleted_run) = {
@@ -286,13 +509,27 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
             app.delivery_queue.enqueue(pending);
             app.delivery_queue.enqueue_after_settle_window(settling);
         }
-        let plan = app.orch_for(&project).unwrap().create_plan(
+        let mut plan = app.orch_for(&project).unwrap().create_plan(
             crate::plan::PlanId::new(deleted_run.clone()),
             "Keep this same-ID plan",
             "main",
             Default::default(),
         );
+        let plan_checkout = tmp.path().join("plan-checkout");
+        std::fs::create_dir(&plan_checkout).unwrap();
+        let plan_agent = plan.agents.primary().unwrap();
+        let mut plan_turn = turn_at(
+            &plan_checkout,
+            &(deleted_run.clone(), plan_agent.id.clone()),
+        );
+        plan_turn.conversation_id = plan_agent.conversation_id().to_owned();
+        plan_turn.operation_id = Some("same-id-plan-turn".into());
+        plan.workspace = Some(crate::orchestrator::PlanWorkspace {
+            checkout: plan_checkout,
+            docs_dir: tmp.path().join("plan-docs"),
+        });
         app.finish_plan_mutation(deleted_run.clone(), plan).unwrap();
+        app.delivery_queue.enqueue_after_settle_window(plan_turn);
         (app.require_store().unwrap().clone(), deleted_run)
     };
     store.writer_for_test().execute_batch(
@@ -339,6 +576,9 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
         );
         app.delivery_queue.lapse_settle_windows();
         assert_eq!(retained_turns(&app, survivor), 2);
+        assert!(app.delivery_queue.drain_candidates().any(|turn| {
+            turn.owner == deleted_run && turn.operation_id.as_deref() == Some("same-id-plan-turn")
+        }));
         app.session_locator_factory = Arc::new(move |cwd, _| {
             signal.send(cwd.to_path_buf()).ok();
             None
@@ -349,7 +589,7 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
         &crate::timing::FrameClock::new().frame("test.drain"),
     );
     assert!(
-        opened.try_recv().is_err(),
+        opened.try_iter().all(|path| !path.starts_with(&root)),
         "the wake entered a removed checkout"
     );
     assert!(!root.exists());

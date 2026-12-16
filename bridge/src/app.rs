@@ -438,6 +438,8 @@ pub struct AppState {
     #[cfg(test)]
     off_lock_gate: Option<OffLockGate>,
     #[cfg(test)]
+    reclaim_probe_gate: Option<OffLockGate>,
+    #[cfg(test)]
     deletion_cleanup_gate: Option<OffLockGate>,
     #[cfg(test)]
     deletion_reconciliation_gate: Option<OffLockGate>,
@@ -952,6 +954,8 @@ impl AppState {
             diff_compute_observer: None,
             #[cfg(test)]
             off_lock_gate: None,
+            #[cfg(test)]
+            reclaim_probe_gate: None,
             #[cfg(test)]
             deletion_cleanup_gate: None,
             #[cfg(test)]

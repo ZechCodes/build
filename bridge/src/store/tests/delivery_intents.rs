@@ -211,6 +211,16 @@ fn delivery_receipt_recovery_keeps_reblocked_task_column_and_timeline() {
     store
         .accept_thread_post("owner-delivery", &plan.agents, &receipt)
         .unwrap();
+    assert!(store
+        .transition_operation(
+            &intent.operation_id,
+            receipt.status,
+            crate::operation::OperationStatus::Delivered,
+            None,
+        )
+        .unwrap());
+    let accepted = store.operation(&intent.operation_id).unwrap().unwrap();
+    assert!(accepted.delivery.is_none());
     let blocker = store
         .create_tracker_task(
             Task::drafted(PROJECT, "reopened blocker", Actor::User, NOW),
@@ -242,14 +252,36 @@ fn delivery_receipt_recovery_keeps_reblocked_task_column_and_timeline() {
         NOW,
     );
     assert!(store
-        .settle_delivery_intent(&intent.id, intent.generation, &task, &[moved, dispatched])
+        .settle_delivery_intent(
+            &intent.id,
+            intent.generation,
+            &task,
+            &[moved, dispatched.clone()],
+        )
         .unwrap());
+    assert!(!store
+        .settle_delivery_intent(&intent.id, intent.generation, &task, &[dispatched])
+        .unwrap());
+    assert_eq!(
+        store.operation(&intent.operation_id).unwrap(),
+        Some(accepted)
+    );
     assert_eq!(
         store.load_tracker_task(&task.id).unwrap().unwrap().status,
         before
     );
     let timeline = store.load_tracker_timeline(&task.id).unwrap();
     assert!(!timeline.iter().any(|entry| matches!(entry, crate::tracker::TimelineEntry::Event(event) if event.kind == TaskEventKind::Moved && event.payload["to"] == "in_progress")), "receipt recovery cannot record a column move it refused");
+    assert_eq!(
+        timeline
+            .iter()
+            .filter(
+                |entry| matches!(entry, crate::tracker::TimelineEntry::Event(event)
+                if event.kind == TaskEventKind::Dispatched)
+            )
+            .count(),
+        1
+    );
     assert!(store.delivery_intents_ready(1).unwrap().is_empty());
 }
 
@@ -684,4 +716,115 @@ fn delivery_failure_rechecks_a_blocker_that_arrived_after_authorization() {
                 if event.kind == TaskEventKind::DispatchFailed
         )));
     assert!(store.delivery_notices_ready(20).unwrap().is_empty());
+}
+
+#[test]
+fn a_saved_delivery_receipt_can_settle_while_the_same_intent_has_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let (task, intent) = assignment(&store);
+    store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap();
+    let (plan, receipt) = freeze_post(&store, &task, &intent, "owner-racing-failure");
+    store
+        .accept_thread_post("owner-racing-failure", &plan.agents, &receipt)
+        .unwrap();
+
+    let blocker = store
+        .create_tracker_task(
+            Task::drafted(PROJECT, "Blocker after the receipt", Actor::User, NOW),
+            &[],
+        )
+        .unwrap();
+    store
+        .edit_waiting_on(PROJECT, &task.id, &[blocker.id], &[], &Actor::User, NOW)
+        .unwrap();
+    store
+        .fail_delivery_intent(&intent.id, intent.generation, "worker interrupted")
+        .unwrap();
+    assert_eq!(
+        store
+            .load_delivery_intent(&intent.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        "failed"
+    );
+
+    let current = store.load_tracker_task(&task.id).unwrap().unwrap();
+    let dispatched = TaskEvent::new(
+        &task.id,
+        Actor::Build,
+        TaskEventKind::Dispatched,
+        json!({"operation_id": intent.operation_id}),
+        NOW,
+    );
+    assert!(store
+        .settle_delivery_intent(
+            &intent.id,
+            intent.generation,
+            &current,
+            std::slice::from_ref(&dispatched),
+        )
+        .unwrap());
+    assert!(store.retry_delivery_intent(&intent.id).is_err());
+    store
+        .fail_delivery_intent(&intent.id, intent.generation, "another old failure")
+        .unwrap();
+    assert!(!store
+        .settle_delivery_intent(&intent.id, intent.generation, &current, &[dispatched])
+        .unwrap());
+    let settled = store.load_delivery_intent(&intent.id).unwrap().unwrap();
+    assert_eq!(settled.state, "delivered");
+    assert!(settled.error.is_none());
+    assert_eq!(
+        store.operation(&intent.operation_id).unwrap(),
+        Some(receipt)
+    );
+    assert_eq!(
+        store
+            .load_tracker_timeline(&task.id)
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                matches!(entry, crate::tracker::TimelineEntry::Event(event)
+            if event.kind == TaskEventKind::Dispatched)
+            })
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn frozen_delivery_cannot_settle_before_the_receipt_is_durable() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let (task, intent) = assignment(&store);
+    store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap();
+    freeze_post(&store, &task, &intent, "owner-no-receipt");
+    let event = TaskEvent::new(
+        &task.id,
+        Actor::Build,
+        TaskEventKind::Dispatched,
+        json!({"operation_id": intent.operation_id}),
+        NOW,
+    );
+
+    assert!(store
+        .settle_delivery_intent(&intent.id, intent.generation, &task, &[event])
+        .is_err());
+    let saved = store.load_delivery_intent(&intent.id).unwrap().unwrap();
+    assert_eq!(saved.state, "provisioning");
+    assert!(store.operation(&intent.operation_id).unwrap().is_none());
+    assert!(!store
+        .load_tracker_timeline(&task.id)
+        .unwrap()
+        .iter()
+        .any(|entry| {
+            matches!(entry, crate::tracker::TimelineEntry::Event(event)
+                if event.kind == TaskEventKind::Dispatched)
+        }));
 }

@@ -247,6 +247,16 @@ fn completion_fence_rejects_pre_reset_receipt_reconstruction() {
     task.app
         .record_native_operation_seen(&task.entity_id, &task.agent_id, &operation)
         .unwrap();
+    task.app.begin_task_completion_turn(&task.agent_id);
+    assert!(!task
+        .app
+        .task_completion_authority
+        .contains_key(&task.agent_id));
+    assert!(!task
+        .app
+        .pending_task_completion_authority
+        .contains_key(&task.agent_id));
+    assert!(!task.app.dispatched_task.contains_key(&task.agent_id));
     task.assert_complete_leaves_task("in_progress");
     task.call(
         "tasks.assign",

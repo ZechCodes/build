@@ -1725,3 +1725,130 @@ fn review4_review_approval_gap() {
     app.scan_task_custody_at(now + 15 * MINUTE);
     assert_eq!(count(app), 2);
 }
+
+#[test]
+fn custody_waits_for_the_status_standin_and_keeps_both_changes() {
+    use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let task = task(&app, &project, "Task without a holder");
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&task.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let (clock, chain) = {
+        let app = state.lock().unwrap();
+        app.initialize_read_context();
+        let chain = app
+            .resolve_scope_owner(Some(&ScopeKey::Run(owner.clone())), Some(&coordinator))
+            .unwrap();
+        (app.frame_clock.clone(), chain)
+    };
+    let keys = ScopeSet::builder()
+        .exclusive(&chain, ScopeLevel::Record)
+        .exclusive(&chain, ScopeLevel::Conversation)
+        .exclusive(&chain, ScopeLevel::Agent)
+        .build();
+    let grant = state
+        .scopes()
+        .reserve("tests.custody.status", keys, None)
+        .unwrap();
+
+    // This stand-in holds the exact record while saving a working clock.
+    // Rebase onto #8's real status writer once its detached save is available.
+    std::thread::scope(|workers| {
+        let (waiting, ready) = mpsc::channel();
+        let notice_state = &state;
+        let notice_facts = &facts;
+        let notice = workers.spawn(move || {
+            assert!(matches!(
+                notice_state.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ));
+            waiting.send(()).unwrap();
+            notice_state
+                .lock()
+                .unwrap()
+                .settle_custody_for_test(notice_facts, now)
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let timer = clock.frame("tests.custody.status");
+        let mut app = timer.lock_reserved(&state, grant);
+        let mut run = app.take_run(&owner).unwrap();
+        run.agents.by_id_mut(&coordinator).unwrap().working_since = Some(AT.into());
+        app.finish_run_mutation(owner.clone(), run).unwrap();
+        drop(app);
+        assert!(notice.join().unwrap().unwrap());
+    });
+
+    let app = state.lock().unwrap();
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    let live = app
+        .entity_agents(&owner)
+        .unwrap()
+        .by_id(&coordinator)
+        .unwrap();
+    assert_eq!(live.working_since.as_deref(), Some(AT));
+    let committed = app.committed_run_snapshot(&owner).unwrap();
+    let saved = committed
+        .agents
+        .iter()
+        .find(|agent| agent.id == coordinator)
+        .unwrap();
+    assert_eq!(saved.working_since.as_deref(), Some(AT));
+    assert!(saved
+        .thread
+        .items
+        .iter()
+        .any(|item| matches!(item, ThreadItem::Message(message)
+        if message.body.ends_with(crate::templates::CUSTODY_MESSAGE_FOOTER))));
+    let receipt = store
+        .custody_page(&task.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap()
+        .receipt
+        .unwrap();
+    assert_eq!(receipt.count, 1);
+}
+
+#[test]
+fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let task = task(&app, &project, "Retry custody");
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&task.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    store.fail_next_write();
+    assert!(app.settle_custody_for_test(&facts, now).is_err());
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+    assert!(store.custody_page(&task.project_path, "").unwrap()[0]
+        .receipt
+        .is_none());
+
+    assert!(app.settle_custody_for_test(&facts, now).unwrap());
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    assert_eq!(
+        store.custody_page(&task.project_path, "").unwrap()[0]
+            .receipt
+            .as_ref()
+            .unwrap()
+            .count,
+        1
+    );
+}

@@ -232,6 +232,8 @@ fn pending_assignment_transitions(app: &mut AppState, project: &str) -> Task {
     assert_eq!(choices(app, project, "assignee"), vec![json!("none")]);
     assert!(selected(app, project, "assignee", json!("any")).is_empty());
     assert!(selected(app, project, "assignee", exact.clone()).is_empty());
+    let store = app.tracker_store().unwrap();
+    let pending = store.load_tracker_task(&pending.id).unwrap().unwrap();
     arm_pending(app, &pending);
     assert_eq!(choices(app, project, "assignee"), vec![json!("any")]);
 

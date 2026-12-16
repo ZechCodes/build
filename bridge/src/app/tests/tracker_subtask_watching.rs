@@ -128,11 +128,22 @@ fn retrying_a_sub_tasks_delivery_with_notify_user_watches_the_ask() {
         .as_str()
         .unwrap()
         .to_string();
+    let moved = tree.state.handle(req(
+        "tasks.update",
+        json!({ "task_id": blocker["id"], "status": "done" }),
+    ));
+    assert_eq!(moved["ok"], true, "{moved}");
     let store = tree.state.tracker_store().unwrap();
+    store.reconcile_waiting_on(100).unwrap();
     let saved = store.load_delivery_intent(&intent).unwrap().unwrap();
-    store
+    assert!(store
         .fail_delivery_intent(&intent, saved.generation, "injected failure")
-        .unwrap();
+        .unwrap());
+    let reopened = tree.state.handle(req(
+        "tasks.update",
+        json!({ "task_id": blocker["id"], "status": "ready" }),
+    ));
+    assert_eq!(reopened["ok"], true, "{reopened}");
     assert!(!watched(&mut tree.state, &tree.ask));
 
     let retried = mcp(

@@ -55,6 +55,31 @@ pub(in crate::app) struct ReadService {
 }
 
 impl ReadContext {
+    /// Discover from one published revision. A collision, retired sibling
+    /// with the same bare ID or inconsistent binding requires Device.
+    pub(in crate::app) fn delivery_owners(
+        &self,
+        owner: &str,
+        agent: Option<&str>,
+    ) -> Option<Vec<OwnerChain>> {
+        self.addresses
+            .conversation_members(owner, agent)?
+            .into_iter()
+            .map(|(record, id, binding)| {
+                let sibling = match &record {
+                    ScopeKey::Plan(key) => ScopeKey::Run(key.clone()),
+                    ScopeKey::Run(key) => ScopeKey::Plan(key.clone()),
+                    _ => return None,
+                };
+                let chain = self.resolve_scope_owner(None, Some(id)).ok()?;
+                (!self.scope_owners.contains(&sibling)
+                    && chain.record.as_ref() == Some(&record)
+                    && chain.conversation.as_deref() == Some(binding))
+                .then_some(chain)
+            })
+            .collect()
+    }
+
     /// Callers that already loaded the published read context can resolve a
     /// scope directly. They can resolve again from the latest context after
     /// waiting for admission to detect project, workspace or binding changes.

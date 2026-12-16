@@ -324,6 +324,7 @@ fn query_projection_backfill_reopen_and_write_costs() {
         .unwrap();
     task.watched = true;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     drop(store);
     let connection = Connection::open(root.path().join("build.db")).unwrap();
     // A changed installed definition deliberately exercises supported repair,
@@ -342,16 +343,15 @@ fn query_projection_backfill_reopen_and_write_costs() {
         storage(root.path())
     );
     drop(store);
-    let task_id = task.id;
     for cycle in 0..3 {
         let store = observe("completed_reopen", || Store::new(root.path()).unwrap());
+        let task_id = task.id.clone();
         let load_task = || store.load_tracker_task(&task_id).unwrap().unwrap();
         for sample in 0..3 {
             println!(
                 "query_cost cycle={cycle} sample={sample} first_after_reopen={}",
                 sample == 0
             );
-            let mut task = load_task();
             task.title = format!("changed {cycle}/{sample}");
             observe("ordinary_metadata_write", || {
                 store.save_tracker_task_activity(&task, &[], &[]).unwrap()
@@ -380,6 +380,7 @@ fn query_projection_backfill_reopen_and_write_costs() {
             assert_eq!(loaded.read_through, task.read_through);
             assert_eq!(loaded.links.workspace_ids, task.links.workspace_ids);
             assert_eq!(loaded.trackers, task.trackers);
+            task = loaded;
         }
         println!(
             "query_cost cycle={cycle} storage_bytes={}",

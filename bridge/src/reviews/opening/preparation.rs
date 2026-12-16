@@ -171,13 +171,10 @@ fn prepare_directory(
     opening: &mut ReviewOpening,
     index: usize,
 ) -> Result<(), String> {
-    hooks.check_workspace(&request.workspace)?;
+    let source = opening.bindings[index].source_repository.clone();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let source_lock = checked_source_lock(request, hooks, &source, deadline)?;
     let binding = &opening.bindings[index];
-    let (_source_lock, _) = crate::source_sync::SyncLock::acquire(
-        &binding.source_repository,
-        std::time::Duration::from_secs(30),
-    )
-    .ok_or("busy: source repository is being synchronized")?;
     let receiver = receivers::plan_receiver(&binding.source_repository, &request.receiver_root)?;
     if receiver.path != binding.receiving_repository
         || receiver.repository_id != binding.repository_id
@@ -197,7 +194,9 @@ fn prepare_directory(
     )?;
     hooks.checkpoint(OpeningStep::BranchCreated)?;
     save(store, opening)?;
-    hooks.check_workspace(&request.workspace)?;
+    drop(source_lock);
+
+    let source_lock = checked_source_lock(request, hooks, &source, deadline)?;
     git::validate_current(
         &opening.bindings[index],
         ReviewPreparationState::BranchCreated,
@@ -206,7 +205,9 @@ fn prepare_directory(
     opening.bindings[index].preparation = ReviewPreparationState::RemoteConfigured;
     hooks.checkpoint(OpeningStep::RemoteConfigured)?;
     save(store, opening)?;
-    hooks.check_workspace(&request.workspace)?;
+    drop(source_lock);
+
+    let _source_lock = checked_source_lock(request, hooks, &source, deadline)?;
     git::validate_current(
         &opening.bindings[index],
         ReviewPreparationState::RemoteConfigured,
@@ -219,6 +220,21 @@ fn prepare_directory(
     opening.bindings[index].recovery = None;
     hooks.checkpoint(OpeningStep::RefReceived)?;
     save(store, opening)
+}
+
+fn checked_source_lock(
+    request: &OpenReviewRequest,
+    hooks: &dyn OpeningHooks,
+    source: &std::path::Path,
+    deadline: std::time::Instant,
+) -> Result<crate::source_sync::SyncLock, String> {
+    hooks.check_workspace(&request.workspace)?;
+    crate::source_sync::SyncLock::acquire(
+        source,
+        deadline.saturating_duration_since(std::time::Instant::now()),
+    )
+    .map(|(lock, _)| lock)
+    .ok_or_else(|| "busy: source repository is being synchronized".into())
 }
 
 fn capture_initial(

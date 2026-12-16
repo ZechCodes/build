@@ -452,10 +452,16 @@ cannot take a turn, so it holds up no other opening, and it keeps its place:
 when that call ends, it goes before every call that arrived after it. A call
 that could take a turn but for the bridge's two or for bulk room holds up
 every later call, even a smaller one that would fit sooner, and a call that
-arrives is behind every call in the line. A call waits at most five seconds
-(`LARGE_CALL_WAIT`), and takes no turn after them: one that frees as the wait
-runs out goes to the next call. At most four calls wait on one opening and
-sixteen on the bridge, and a call past either cap is refused at once.
+arrives is behind every call in the line. A turn can end while another call is
+looking for one, so a call reads the line last, with the whole turn in hand,
+and keeps the turn only if no call ahead could take one at that moment. An
+ending turn gives its opening back first, so the call waiting behind it is
+next before the rest of the turn is free. A call waits at most five seconds
+(`LARGE_CALL_WAIT`). The clock is read with the turn in hand too, and a turn
+held only after the five seconds is given back: one that frees as the wait
+runs out, or that a late look finds, goes to the next call. At most four calls
+wait on one opening and sixteen on the bridge, and a call past either cap is
+refused at once.
 
 A call that is waiting when its client is seen to disconnect leaves the line
 without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)
@@ -1251,12 +1257,13 @@ the verifier's, writes one bridge log line
 (`http/runtime/admission.rs`):
 `http_admission_refused method=<method> limit=<limit> waited_ms=<n>`. The
 method is the RPC method, such as `thread.attach`. For a large call whose wait
-ran out, the limit is what was in its way when it gave up:
-`session_large_call` when its own opening had a large call running or waiting
-ahead of it, `bridge_large_calls` when two were running on the bridge or an
-earlier call of another opening was still waiting for its turn, and
-`bulk_bytes` when it was next and the running call left too little of the bulk
-pool. The limit is `session_waiters` or `bridge_waiters` for a call refused
+ran out, the limit is the one it last found in its way:
+`session_large_call` when its own opening had a large call running,
+`bridge_large_calls` when two were running on the bridge, and `bulk_bytes`
+when the running call left too little of the bulk pool. A call that found all
+three free and an earlier call still waiting for its turn names that call:
+`session_large_call` for one on its own opening, `bridge_large_calls` for one
+on another. The limit is `session_waiters` or `bridge_waiters` for a call refused
 because too many were waiting, and `session_bytes`, `family_bytes` or
 `total_bytes` for a byte pool. A verifier refusal has `method=-` and
 `limit=authorization`. The first refusal of a method at a limit is written at

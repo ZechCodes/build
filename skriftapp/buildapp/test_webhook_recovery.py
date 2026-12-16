@@ -209,8 +209,8 @@ async def test_a_sender_retry_through_another_replica_after_rotation_is_a_duplic
 async def test_a_replica_with_another_fingerprint_key_cannot_recognise_a_retry(
     replicas,
 ):
-    """Why the key must be one stable deployed file: a replica keyed differently
-    (a regenerated or lost key) stores the same retry as a second call."""
+    """Why the app keeps one key and never makes a second: a replica keyed
+    differently (a regenerated or lost key) stores the same retry as a second call."""
     first, second = replicas
     here = queue_over(first, FakeClock())
     elsewhere = WebhookQueue(second, bytes(32), clock=FakeClock())

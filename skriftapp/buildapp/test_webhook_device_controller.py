@@ -2,7 +2,6 @@
 identity key (``Authorization: Build-Device <jws>``) and bound to its method, path
 and body; secrets shown once; rotate and delete retry-safe by operation id."""
 
-import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -13,7 +12,7 @@ import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from litestar.di import Provide
 from litestar.testing import AsyncTestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from buildapp.db_test_support import (
     asgi_app,
@@ -35,8 +34,20 @@ from buildapp.webhook_intake_controller import (
     WebhookIntakeController,
 )
 from buildapp.webhook_intake import WebhookIntake
+from buildapp.webhook_key_models import HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    SYNTHETIC,
+    FailingKeyStore,
+    an_error_calls_it_unexpected,
+    markers,
+    quotes,
+    replica,
+    type_name,
+    unexpected_failures,
+    wraps,
+)
 from buildapp.webhook_models import HostedWebhookHook
-from buildapp.webhook_queue_provider import KEY_FILE_ENV
 from buildapp.webhook_queue_test_support import APPS_BY_STATE_KEY, FakeClock, queue_over
 from buildapp.webhook_recipient_keys import RecipientKeys
 
@@ -416,14 +427,91 @@ def test_routes_live_under_the_signed_audience():
 
 
 @pytest.mark.parametrize("app_over", APPS_BY_STATE_KEY)
-async def test_management_services_use_their_own_apps_maker(tmp_path, monkeypatch, app_over):
-    key_file = tmp_path / "fingerprint.key"
-    key_file.write_bytes(base64.b64encode(bytes(range(32))))
-    monkeypatch.setenv(KEY_FILE_ENV, str(key_file))
+async def test_management_services_use_their_own_apps_maker(app_secret, app_over):
     makers = [in_memory_session_maker(), in_memory_session_maker()]
     for maker in makers:
+        await create_skrift_tables(engine_for(maker))
         services = Services(app_over(maker))
         assert services.keys._sessions is maker
         assert services.lifecycle._sessions is maker
-        assert services.queue._sessions is maker
-        assert services.history._sessions is maker  # both signed history routes
+        assert (await services.queue())._sessions is maker
+        assert (await services.history())._sessions is maker  # both signed history routes
+
+
+# A key that cannot be opened
+
+
+@pytest_asyncio.fixture
+async def cold_bridge(sessions, monkeypatch, app_secret):
+    """A paired device over a replica that has opened no key yet. Started in setup:
+    app startup reconfigures logging, which would drop caplog's handler if it ran
+    inside the test body."""
+    monkeypatch.setattr(
+        WebhookDeviceController,
+        "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    app = asgi_app([WebhookDeviceController], session_maker=sessions)
+    async with AsyncTestClient(app=app) as client:
+        yield Bridge(client, await signing_device(sessions))
+
+
+async def test_a_lost_key_refuses_hook_management_and_is_never_replaced(
+    cold_bridge, sessions, caplog
+):
+    key = await replica(sessions).key()
+    async with sessions.begin() as db:
+        await db.execute(delete(HostedWebhookKeyWrap))
+    with caplog.at_level(logging.DEBUG):
+        for request in (("GET", "/hooks"), ("POST", "/hooks", HOOK)):
+            reply = await cold_bridge.call(*request)
+            assert reply.status_code == 503
+            assert reply.json() == {"error": "webhooks_unavailable"}
+    assert "its wrapped key is missing" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET)
+    assert await hook_rows(sessions) == []
+    assert len(await markers(sessions)) == 1 and await wraps(sessions) == []
+
+
+async def test_a_lost_key_leaves_credential_rotation_and_deletion_working(
+    cold_bridge, sessions
+):
+    """Only the routes that read or write the queue need the key. A hook's credential
+    can still be rotated, and the hook deleted, while the key cannot be opened."""
+    await cold_bridge.call(
+        "POST",
+        "/recipient-keys",
+        cold_bridge.key_registration(1, X25519PrivateKey.generate()),
+    )
+    hook = (await cold_bridge.call("POST", "/hooks", HOOK)).json()
+    async with sessions.begin() as db:
+        await db.execute(delete(HostedWebhookKeyWrap))
+    assert (await cold_bridge.call("GET", "/hooks")).status_code == 503
+    tail = f"/hooks/{hook['hook_id']}"
+    rotated = await cold_bridge.call(
+        "POST", f"{tail}/rotate", {"mode": "immediate", "operation_id": "op-1"}
+    )
+    assert rotated.status_code == 200 and rotated.json()["key_version"] == 2
+    deleted = await cold_bridge.call(
+        "POST", f"{tail}/delete", {"expected_pending": 0, "operation_id": "del-1"}
+    )
+    assert deleted.status_code == 200 and deleted.json()["replayed"] is False
+    [row] = await hook_rows(sessions)
+    assert row.deleted_at is not None
+    assert len(await markers(sessions)) == 1 and await wraps(sessions) == []
+
+
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+async def test_an_unexpected_failure_refuses_hook_management_and_its_text_goes_nowhere(
+    cold_bridge, sessions, caplog, failure
+):
+    cold_bridge.client.app.state.webhook_key_store = FailingKeyStore(failure)
+    with caplog.at_level(logging.DEBUG):
+        for request in (("GET", "/hooks"), ("POST", "/hooks", HOOK)):
+            reply = await cold_bridge.call(*request)
+            assert reply.status_code == 503
+            assert reply.json() == {"error": "webhooks_unavailable"}
+            assert not quotes(reply.text + str(reply.headers), SYNTHETIC)
+    assert an_error_calls_it_unexpected(caplog.records, "webhook management unavailable", failure)
+    assert not quotes(caplog.text, SYNTHETIC)
+    assert await hook_rows(sessions) == [] and await markers(sessions) == []

@@ -15,7 +15,7 @@ from litestar import Controller, Request, Response, post
 from buildapp.webhook_crypto import MAX_BODY_BYTES
 from buildapp.webhook_intake import BodyTooLarge, InvalidCall, RateLimited, WebhookIntake
 from buildapp.webhook_queue import IdempotencyConflict, InvalidSeal, NotAccepting, QueueFull
-from buildapp.webhook_queue_provider import webhook_queue_for_app
+from buildapp.webhook_queue_provider import said_of, webhook_queue_for_app
 from buildapp.webhook_recipient_keys import NoRecipientKey
 
 INTAKE_PATH = "/api/webhooks/calls"
@@ -50,21 +50,26 @@ REFUSALS = {
 }
 
 
-def webhook_intake_for_app(app) -> WebhookIntake:
-    """Built once per app and kept on ``app.state.webhook_intake`` (tests may preset it).
-    Without a valid fingerprint key it raises, closing intake only."""
-    intake = getattr(app.state, "webhook_intake", None)
-    if intake is None:
-        intake = WebhookIntake(webhook_queue_for_app(app))
-        app.state.webhook_intake = intake
-    return intake
+async def webhook_intake_for_app(app) -> WebhookIntake:
+    """The app's intake over its queue, rebuilt only when the queue is. Tests may preset
+    ``app.state.webhook_intake``. Without a usable fingerprint key it raises, closing
+    intake only."""
+    preset = getattr(app.state, "webhook_intake", None)
+    if preset is not None:
+        return preset
+    queue = await webhook_queue_for_app(app)
+    built = getattr(app.state, "webhook_built_intake", None)
+    if built is None or built.queue is not queue:
+        built = WebhookIntake(queue)
+        app.state.webhook_built_intake = built
+    return built
 
 
-def _intake(request: Request) -> WebhookIntake:
+async def _intake(request: Request) -> WebhookIntake:
     try:
-        return webhook_intake_for_app(request.app)
-    except ValueError as error:  # the message names the setting, never the path or key
-        logger.error("webhook intake unavailable: %s", error)
+        return await webhook_intake_for_app(request.app)
+    except Exception as error:  # noqa: BLE001 - whatever failed, intake alone closes and its text stays unsaid
+        logger.error("webhook intake unavailable: %s", said_of(error))
         raise Refusal(503, "intake_unavailable") from None
 
 
@@ -117,7 +122,7 @@ async def _receive(request: Request) -> Response:
     headers = _raw_headers(request)
     token = _token(headers)
     body = await _bounded_body(request, headers)
-    intake = _intake(request)
+    intake = await _intake(request)
     try:
         receipt = await intake.receive(token, body, _forwardable(headers))
     except tuple(REFUSALS) as error:

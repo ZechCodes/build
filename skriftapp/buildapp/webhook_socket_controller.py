@@ -7,7 +7,8 @@ the device row it authenticated against (id, epoch and creation time) and served
 ``DeliverySession``; anything else closes 4401.
 
 On startup of an app serving the socket this module also starts the scheduled sweep and, on PostgreSQL, the
-cross-replica wake listener; both stop on shutdown.
+cross-replica wake listener. An app given a rotation secret also checks the stored fingerprint key every
+minute, so the rotation does not wait on a webhook call. All of them stop on shutdown.
 """
 
 from __future__ import annotations
@@ -28,8 +29,15 @@ from skrift.hooks import APP_SHUTDOWN, APP_STARTUP, action
 from buildapp import bridge_http_auth as auth
 from buildapp.clock import utc_now
 from buildapp.email_message import provide_public_base_url
-from buildapp.webhook_queue import DeviceActor
-from buildapp.webhook_queue_provider import app_session_maker, webhook_queue_for_app
+from buildapp.webhook_queue import DeviceActor, WebhookQueue
+from buildapp.webhook_queue_provider import (
+    app_session_maker,
+    open_existing_key,
+    recheck_key_during_rotation,
+    rotating,
+    said_of,
+    webhook_queue_for_app,
+)
 from buildapp.webhook_socket_session import ChannelClosed, DeliverySession
 from buildapp.webhook_socket_wakeups import listen_for_deliveries, registry
 from buildapp.webhook_sweep import run_sweeps, sweep_once
@@ -43,6 +51,7 @@ AUTH_TIMEOUT = 10.0
 MAX_INBOUND_BYTES = 32 * 1024
 CLOSE_UNAUTHORIZED = 4401
 CLOSE_TOO_BIG = 1009
+CLOSE_TRY_AGAIN_LATER = 1013
 SOCKET_PATH = "/api/devices/{device_id:uuid}/webhook-socket"
 
 
@@ -137,12 +146,23 @@ class WebhookSocketController(Controller):
             if actor is None:
                 await channel.close(CLOSE_UNAUTHORIZED)
                 return
+            queue = await _queue(socket.app, channel)
+            if queue is None:
+                return
             with registry.subscribe(device_id) as wake:
-                await DeliverySession(
-                    webhook_queue_for_app(socket.app), actor, channel, wake=wake
-                ).run()
+                await DeliverySession(queue, actor, channel, wake=wake).run()
         except ChannelClosed:
             return
+
+
+async def _queue(app, channel: SocketChannel) -> WebhookQueue | None:
+    """The app's queue, or ``None`` after closing a socket it cannot serve yet."""
+    try:
+        return await webhook_queue_for_app(app)
+    except Exception as error:  # noqa: BLE001 - whatever failed, the socket closes to try later and its text stays unsaid
+        logger.error("webhook socket unavailable: %s", said_of(error))
+        await channel.close(CLOSE_TRY_AGAIN_LATER)
+        return None
 
 
 # Background work for the life of the app
@@ -157,6 +177,7 @@ def _serves_socket(app) -> bool:
 async def start_background(app) -> None:
     if not _serves_socket(app):
         return
+    await open_existing_key(app)
     sessions = app_session_maker(app)
     engine = sessions.kw["bind"]
     app.state.webhook_socket_tasks = [
@@ -166,6 +187,10 @@ async def start_background(app) -> None:
         ),
         asyncio.create_task(listen_for_deliveries(engine), name="webhook-wakes"),
     ]
+    if rotating(app):
+        app.state.webhook_socket_tasks.append(
+            asyncio.create_task(recheck_key_during_rotation(app), name="webhook-key-rotation")
+        )
 
 
 @action(APP_SHUTDOWN)

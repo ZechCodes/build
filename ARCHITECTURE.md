@@ -1830,24 +1830,93 @@ only. Hosted and bridge crashes at each step land in
 [`planning/v2/Webhook Security Checklist.md`](<planning/v2/Webhook Security Checklist.md>),
 which lists the tests that cover them.
 
-**Fingerprint key (rollout prerequisite).** `WEBHOOK_FINGERPRINT_KEY_FILE`
-names a file holding a base64-encoded 32-byte key
-(`webhook_queue_provider.py`). It keys the sender-key and content MACs that
-recognise retries, so every replica and every restart must read the same
-key for the whole 30-day retention; it is independent of hook credentials,
-which rotate without touching it. Deploy it as a dedicated, file-mounted
-secret, never generated at startup: a missing or invalid file answers
-intake with 503 `intake_unavailable` and the device's HTTP routes with 503
-`webhooks_unavailable` while the rest of the app works (the delivery
-socket does not yet answer this case cleanly: an open risk on #1511).
-The sweep uses only the database and continues when the key is missing.
-The queue is built only from a key that loaded, so restoring the file
-resumes intake on the next request without a restart. Back it up with
-the other deployment secrets. If it is lost, install a new key: nothing is
-decrypted with it, but retries of calls received under the old key within
-30 days are stored a second time, and the key holder could confirm a guessed
-body against the `content_mac` of a stored row, so a leaked key is replaced
-the same way.
+**Fingerprint key.** A 32-byte key keys the sender-key and content MACs
+that recognise retries, and signs history cursors, so every replica and
+every restart must use the same key for the whole 30-day retention. It is
+independent of hook credentials, which rotate without touching it. The app
+makes and keeps it (`webhook_fingerprint_key.py`); there is no deployment
+step.
+
+- *First use.* When webhook work first needs the key and none exists, the
+  app generates it and commits it with an "initialised" marker
+  (`hosted_webhook_key_marker`) in one transaction. Unique constraints settle
+  replicas that start together: one commit wins, the others read its row.
+  Empty tables alone are not first use: a key is generated only by a process
+  that has opened no key, over a queue that holds no call, with no key file
+  mounted. The marker, the wraps and whether the queue holds a call are read
+  in one statement.
+- *Wrapped.* The key is stored only wrapped (`hosted_webhook_key_wraps`):
+  AES-256-GCM under HKDF-SHA-256 of the app secret (`SECRET_KEY`) with a
+  versioned label, a random nonce per wrap, and the build channel, queue,
+  key id and wrap version as authenticated data. Each wrap also records an
+  HKDF-derived id of the app secret that made it, which reveals nothing
+  about the secret and tells a wrong secret apart from damage. Installations
+  that share a channel and an app secret are not separated by the wrap.
+- *Never a second key while the first is in use.* A marker without a wrap,
+  a wrap without its marker, a wrap a configured secret made that fails
+  authentication, an app secret that matches no wrap, key rows gone from
+  under a queue that holds calls or a process that has opened a key, and a
+  stored key other than the one the running process opened each raise
+  `KeyUnavailable`. Intake answers 503 `intake_unavailable`, the device's
+  HTTP routes that need the queue (listing hooks, registering a hook and
+  call history) 503 `webhooks_unavailable`, and a new delivery socket closes
+  with 1013, while the rest of the app works, credential rotation and hook
+  deletion included; the error log says which case it is, and names any
+  other failure by its type alone (`webhook_queue_provider.said_of`). A socket that is already connected
+  keeps its queue until it reconnects. The sweep uses only the database and
+  continues. The stored rows and the mount are read on every call and
+  unwrapped only when they change, so a running replica closes and recovers
+  with its rows without a restart. The app secrets are read once, when the
+  store is built (`key_store_for_app`), so a corrected secret needs a
+  restart. A running process remembers the stored key from the moment it
+  opens it, and that key never changes under it. A process that has just
+  started remembers nothing: it accepts any complete, consistent rows its
+  app secret opens, and cannot tell whether they belong to the calls the
+  queue holds.
+- *The mounted file.* Earlier deployments mounted the key at
+  `WEBHOOK_FINGERPRINT_KEY_FILE`. A valid mounted key is imported unchanged
+  when no key is stored, at startup or on first use, and the mount is
+  optional afterwards. A file that is present but invalid, oversized, or
+  that differs from the stored key closes webhook work on the replica that
+  sees it; only a setting that names no file counts as no mount. The
+  refusal for a differing file says what the rows record (how the stored key
+  came to be, and whether the oldest held call's time is before, the same
+  millisecond as, or not before the key's) and never which key to keep. A
+  process that has seen the two differ never imports the mounted key.
+- *Rotating the app secret.* The app takes `SECRET_KEY` and, during a
+  rotation, `WEBHOOK_ROTATION_SECRET_KEY` (the secret being replaced). It
+  opens the key with whichever has a wrap and writes a wrap of the same key
+  for `SECRET_KEY` only, keeping the wrap it began from and removing older
+  ones. A key first made or imported while both are set is committed with a
+  wrap under each, `SECRET_KEY`'s the newer, so both sides of the rollout
+  and a rollback open it. A wrap newer than that one is never displaced: the rotation is
+  refused before anything is written. While the rotation secret is set, each
+  replica checks the stored key at startup and every minute after, with no
+  webhook call: it writes `SECRET_KEY`'s wrap if a key is stored, logs that
+  none is stored otherwise, and never generates a key. With one app secret the
+  key is read at startup and on webhook calls only. A rotation without the
+  other secret
+  matches no wrap and closes webhook work; it never makes a key. Rotation
+  does not revoke access: the key is unchanged, and an old secret with a
+  backup from its time still recovers it. The procedure is in
+  `deploy/k8s/dev/README.md`.
+- *Restore and loss.* A restored database brings its key back and needs the
+  app secret it was written with; records written after the backup are lost,
+  so retries of calls accepted after it can be stored a second time. The
+  marker lives in the same database, so a freshly started process over a
+  database with no key rows and no calls (a fresh one, or a snapshot from
+  before first use) gets a new key. Retries of calls received under the old
+  key within 30 days are then stored a second time, and outstanding history
+  cursors stop working. Downgrading the key's migration is refused while
+  the queue holds calls under a stored key.
+- *Who holds it.* Anything with both the app secret and database access can
+  unwrap the key: the app, the migration Job, and whoever can read the
+  `build-app` Secret and reach the database. A key holder could tell a
+  hook's retries apart from new calls and confirm a guessed body against the
+  `content_mac` of a stored row. Payloads stay sealed to the device.
+
+The log names what happened and which wrap versions exist, never the key,
+an app secret or a stored value.
 
 **What hosted storage, logs and history see.** Envelopes (until the device
 stores them), the hook's label, project and target agent ids, body size,

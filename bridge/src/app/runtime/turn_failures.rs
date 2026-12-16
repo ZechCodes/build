@@ -1,6 +1,7 @@
 //! Provider failures use the ordinary report channel, with notices for work
 //! the failed agent can no longer hand back itself.
 
+use crate::app::transactions::AgentWrite;
 use crate::app::{sha256_hex, AppState};
 use crate::mcp::{DoneReport, DoneStatus};
 use crate::operation::OperationReceipt;
@@ -44,6 +45,17 @@ impl FailureNoticeLedger {
 }
 
 impl AppState {
+    pub(in crate::app) fn record_consumed_failure_operation(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        operation_id: &str,
+    ) {
+        AgentWrite::inline(self).record_consumed_failure_operation(owner, agent_id, operation_id)
+    }
+}
+
+impl AgentWrite<'_> {
     /// Both Sent and ownership-checked Seen pass this door. Older cumulative
     /// receipts cannot replace a newer operation in the same generation.
     pub(in crate::app) fn record_consumed_failure_operation(
@@ -90,7 +102,9 @@ impl AppState {
             );
         }
     }
+}
 
+impl AppState {
     pub(in crate::app) fn record_agent_turn_failure(
         &mut self,
         owner: &str,

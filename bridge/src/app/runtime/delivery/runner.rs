@@ -6,6 +6,7 @@ mod tests;
 
 use super::compaction::{send_compaction, CompactionSend};
 use crate::app::runtime::agents::scoped::{drain, spawn::device};
+use crate::app::transactions::AgentWrite;
 use crate::app::{
     deliver, AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, PendingTurns,
     AGENT_START_DECLINED_SESSION_OVER,
@@ -253,7 +254,8 @@ impl DeliveryRunner {
         let mut completed_delivery_freed_capacity = false;
         while let Some((turn, mark)) = turns.next_turn() {
             if let Some(operation_id) = turn.operation_id.as_deref() {
-                let mut app = drain::lock_turn(state, &timer, &turn);
+                let guard = drain::lock_turn(state, &timer, &turn);
+                let mut app = AgentWrite::reserved(state, &timer, guard);
                 let claimed = app.transition_delivery_operation(
                     operation_id,
                     OperationStatus::Queued,
@@ -281,7 +283,8 @@ impl DeliveryRunner {
                 !waiting_for_turn_end && !matches!(&delivered, Ok(DeliveryOutcome::Deferred));
             #[cfg(test)]
             settlement_probe::before_settlement(state, turn.operation_id.as_deref());
-            let mut s = drain::lock_settlement(state, &timer, &turn, &delivered);
+            let guard = drain::lock_settlement(state, &timer, &turn, &delivered);
+            let mut s = AgentWrite::reserved(state, &timer, guard);
             if let Some(operation_id) = turn.operation_id.as_deref() {
                 let next = match &delivered {
                     Ok(DeliveryOutcome::Deferred | DeliveryOutcome::WaitingForTurnEnd) => {

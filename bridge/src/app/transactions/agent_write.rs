@@ -83,12 +83,13 @@ impl<'a> AgentWrite<'a> {
     pub(in crate::app) fn edit_roster<T>(
         &mut self,
         owner: &str,
+        agent_id: &str,
         edit: impl FnOnce(&mut AgentRoster) -> Result<T, String>,
     ) -> Result<T, String> {
         if self.uses_candidate() {
             let mut roster = self.roster_copy(owner)?;
             let result = edit(&mut roster);
-            let saved = self.save_roster(owner, roster, None);
+            let saved = self.save_roster(owner, agent_id, roster, None);
             return result.and_then(|value| saved.map(|()| value));
         }
         let (result, saved) = if self.plans.contains_key(owner) {
@@ -126,10 +127,14 @@ impl<'a> AgentWrite<'a> {
     pub(in crate::app) fn save_roster(
         &mut self,
         owner: &str,
+        agent_id: &str,
         agents: AgentRoster,
         acceptance: Option<&PendingOperationAcceptance>,
     ) -> Result<(), String> {
-        self.commit_candidate(Candidate::prepare(self, owner, agents, false)?, acceptance)
+        self.commit_candidate(
+            Candidate::prepare(self, owner, agent_id, agents, false)?,
+            acceptance,
+        )
     }
 
     /// A parked reply or an alias needs a second durable update. The first
@@ -138,9 +143,11 @@ impl<'a> AgentWrite<'a> {
     pub(in crate::app) fn save_followup(
         &mut self,
         owner: &str,
+        agent_id: &str,
         resume: bool,
     ) -> Result<(), String> {
-        let candidate = Candidate::prepare(self, owner, self.roster_copy(owner)?, resume)?;
+        let candidate =
+            Candidate::prepare(self, owner, agent_id, self.roster_copy(owner)?, resume)?;
         self.commit_candidate(candidate, None)
     }
 
@@ -222,6 +229,7 @@ enum Record {
 struct Candidate {
     owner: String,
     key: ScopeKey,
+    agent_id: String,
     state: String,
     now: String,
     record: Record,
@@ -232,6 +240,7 @@ impl Candidate {
     fn prepare(
         app: &AppState,
         owner: &str,
+        agent_id: &str,
         agents: AgentRoster,
         resume: bool,
     ) -> Result<Self, String> {
@@ -269,6 +278,7 @@ impl Candidate {
         };
         Ok(Self {
             owner: owner.into(),
+            agent_id: agent_id.into(),
             key,
             state,
             now,
@@ -283,6 +293,19 @@ impl Candidate {
         }
         app.assert_record_scope(|| self.key.clone());
         let old = app.entity_agents(&self.owner)?;
+        let addressed = old
+            .by_id(&self.agent_id)
+            .ok_or("missing agent during agent write")?;
+        let grant = app.reservation();
+        if !grant.covers(
+            &ScopeKey::Agent(self.agent_id.clone()),
+            ScopeMode::Exclusive,
+        ) || !grant.covers(
+            &ScopeKey::Conversation(addressed.conversation_id().into()),
+            ScopeMode::Exclusive,
+        ) {
+            return Err("agent write is missing its agent or conversation reservation".into());
+        }
         let project = match &self.record {
             Record::Plan(plan) => &plan.project_path,
             Record::Run(run) => &run.project_path,

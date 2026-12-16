@@ -399,7 +399,7 @@ impl AgentWrite<'_> {
         if !self.plans.contains_key(owner) && !self.runs.contains_key(owner) {
             return Ok(());
         }
-        self.edit_roster(owner, |roster| {
+        self.edit_roster(owner, agent_id, |roster| {
             if let Some(agent) = roster.by_id_mut(agent_id) {
                 edit(agent);
             }
@@ -1204,10 +1204,14 @@ impl AgentWrite<'_> {
     ) -> Result<T, String> {
         let address = self.resolve_conversation_address(entity_id, Some(agent_id))?;
         self.guard_conversation_reservation(&address)?;
-        self.edit_roster(&address.conversation_entity_id, |agents| {
-            let agent = agents.resolve_mut(Some(&address.conversation_id))?;
-            edit(&mut agent.thread, address.artifact)
-        })
+        self.edit_roster(
+            &address.conversation_entity_id,
+            &address.conversation_id,
+            |agents| {
+                let agent = agents.resolve_mut(Some(&address.conversation_id))?;
+                edit(&mut agent.thread, address.artifact)
+            },
+        )
     }
 }
 

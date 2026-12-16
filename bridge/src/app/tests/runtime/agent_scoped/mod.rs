@@ -134,13 +134,22 @@ fn unrelated_activity_publishes_during_save_and_survives_later_install() {
         serde_json::to_string(&snapshot.history(&agent).unwrap().render(&json!({}))).unwrap()
     };
     let before = history(A);
+    let samples = fixture.state.lock().unwrap().frame_clock.capture_phases();
     let first = fixture.activity(0, "first narration");
     let second = fixture.activity(1, "second narration");
     let blocked = during_save(first, second, || {
         assert!(history(B).contains("second narration"));
         assert_eq!(history(A), before);
     });
-    assert!(!blocked, "independent activity queued during persistence");
+    // A witness distinguishes actual contention from bookkeeping, whose
+    // duration is included in each frame's scope wait even on a free key.
+    let waits = &samples.snapshot()["agent.activity"]["frame.scope_wait"];
+    assert_eq!(waits["count"], 2, "{waits}");
+    assert!(
+        !blocked,
+        "independent activity queued during persistence: {waits}"
+    );
+    eprintln!("two independent activity frames, zero waits on another owner, scope_wait={waits}");
     for (owner, summary) in [(A, "first narration"), (B, "second narration")] {
         assert!(fixture.durable(owner).contains(summary));
         assert!(history(owner).contains(summary));
@@ -314,24 +323,118 @@ fn pending_registry_reconciliation_keeps_the_post_on_device() {
     let fixture = Fixture::new();
     let state = Arc::clone(&fixture.state);
     let handler = AppState::handler(Arc::clone(&state));
-    state.lock().unwrap().device_lifecycle_dirty.set(true);
+    let store = {
+        let app = state.lock().unwrap();
+        app.mark_device_lifecycle_dirty().unwrap();
+        app.require_store().unwrap().clone()
+    };
+    let generation = || store.writer().device_registry_generation().unwrap();
+    assert!(generation().is_some());
+    for (owner, id, expect_sibling) in [
+        (A, "operation-registry", false),
+        (B, "operation-clean", true),
+    ] {
+        let (signal, seen) = mpsc::channel();
+        let peer = Arc::clone(&state);
+        save_probe::on_next_save(move || {
+            let free = std::thread::spawn(move || peer.try_project_read("proj-1").is_ok())
+                .join()
+                .unwrap();
+            signal.send(free).unwrap();
+        });
+        let answer = handler.call(
+            SessionSender::detached("registry"),
+            req(
+                "thread.post",
+                json!({"entity_id":owner,"body":"registry","operation_id":id}),
+            ),
+        );
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(seen.recv_timeout(WATCHDOG).unwrap(), expect_sibling, "{id}");
+        assert!(generation().is_none());
+        assert!(!state.lock().unwrap().device_lifecycle_dirty.get());
+    }
+}
+
+#[test]
+fn reserved_post_refuses_a_missing_agent_key_before_sql() {
+    use crate::app::scopes::{ScopeLevel, ScopeSet};
+    let fixture = Fixture::new();
+    let state = &*fixture.state;
+    let agent = crate::agent::derived_agent_id(A);
+    let owner = state
+        .lock()
+        .unwrap()
+        .resolve_scope_owner(None, Some(&agent))
+        .unwrap();
+    let missing_agent = ScopeSet::builder()
+        .exclusive(&owner, ScopeLevel::Record)
+        .exclusive(&owner, ScopeLevel::Conversation)
+        .build();
+    let timer = FrameClock::new().frame("thread.post");
+    let grant = state
+        .scopes()
+        .reserve(timer.family(), missing_agent, None)
+        .unwrap();
+    let app = timer.lock_reserved(state, grant);
+    let route = crate::app::runtime::agents::scoped::route("thread.post").unwrap();
+    let id = "operation-without-agent";
+    let (answer, _) = route(
+        state,
+        &timer,
+        app,
+        "thread.post",
+        &json!({"entity_id": A,"agent_id":agent,"body":"incomplete","operation_id":id}),
+        &SessionSender::detached("incomplete"),
+    );
+    assert!(answer.is_err(), "{answer:?}");
+    let app = state.lock().unwrap();
+    assert!(app.operation_receipt(id).unwrap().is_none());
+    assert!(app.delivery_queue.is_idle());
+}
+
+fn expect_unlocked_lookup(state: &Arc<AppMutex>) -> mpsc::Receiver<bool> {
     let (signal, seen) = mpsc::channel();
-    save_probe::on_next_save(move || {
-        let exclusive = std::thread::spawn(move || state.try_project_read("proj-1").is_err())
+    let other = Arc::clone(state);
+    save_probe::on_lookup(move || {
+        let free = std::thread::spawn(move || other.try_project_read("proj-1").is_ok())
             .join()
             .unwrap();
-        signal.send(exclusive).unwrap();
+        signal.send(free).unwrap();
     });
-    let answer = handler.call(
-        SessionSender::detached("registry"),
-        req(
-            "thread.post",
-            json!({"entity_id":A,"body":"registry","operation_id":"operation-registry"}),
-        ),
-    );
-    assert_eq!(answer["ok"], true, "{answer}");
+    seen
+}
+
+#[test]
+fn delivery_operation_claim_unlocks_for_sql() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    scoped_post(state, "operation-claim").unwrap();
+    let seen = expect_unlocked_lookup(state);
+    crate::app::DeliveryRunner::drain(state, &FrameClock::new().frame("agent.deliver"));
     assert!(
         seen.recv_timeout(WATCHDOG).unwrap(),
-        "device-wide registry settlement requires Device"
+        "claimed with the mutex held"
+    );
+}
+
+#[test]
+fn consumed_operation_read_unlocks_for_sql() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let agent = crate::agent::derived_agent_id(A);
+    let id = "operation-consumed";
+    scoped_post(state, id).unwrap();
+    let timer = FrameClock::new().frame("agent.deliver");
+    let mut writer = crate::app::transactions::AgentWrite::reserved(
+        state,
+        &timer,
+        state.lock_agent(&timer, A, &agent),
+    );
+    let seen = expect_unlocked_lookup(state);
+    writer.record_consumed_failure_operation(A, &agent, id);
+    assert!(
+        seen.recv_timeout(WATCHDOG).unwrap(),
+        "read with the mutex held"
     );
 }

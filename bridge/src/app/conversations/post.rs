@@ -549,7 +549,7 @@ impl AgentWrite<'_> {
         )?;
         let followup = (self.uses_candidate()
             && (resume || address.conversation_entity_id != entity_id))
-            .then(|| self.save_followup(&entity_id, resume));
+            .then(|| self.save_followup(&entity_id, &address.agent_id, resume));
         Ok(Posted::Committed(Box::new(CommittedPost {
             followup,
             address,
@@ -720,18 +720,19 @@ impl AgentWrite<'_> {
             delivery,
             local_refusal,
         )?;
-        self.persist_post(owner, roster, acceptance.as_ref())?;
+        self.persist_post(address, roster, acceptance.as_ref())?;
         Ok((sequence, acceptance.map(|accepted| accepted.receipt)))
     }
 
     fn persist_post(
         &mut self,
-        owner: &str,
+        address: &ConversationAddress,
         roster: crate::agent::AgentRoster,
         acceptance: Option<&PendingOperationAcceptance>,
     ) -> Result<(), String> {
+        let owner = address.conversation_entity_id.as_str();
         if self.uses_candidate() {
-            return self.save_roster(owner, roster, acceptance);
+            return self.save_roster(owner, &address.conversation_id, roster, acceptance);
         }
         let (old, result) = if self.plans.contains_key(owner) {
             let mut active = self.take_plan(owner)?;
@@ -897,14 +898,36 @@ impl AppState {
         next: OperationStatus,
         execution_error: Option<&str>,
     ) -> Result<bool, String> {
-        let changed = match self.store.as_ref() {
-            Some(store) => store
-                .transition_operation(operation_id, expected, next, execution_error)
-                .map_err(|error| format!("operation store: {error}"))?,
-            None => self
-                .operation_ledger
-                .cached_has_status(operation_id, expected),
-        };
+        AgentWrite::inline(self).transition_delivery_operation(
+            operation_id,
+            expected,
+            next,
+            execution_error,
+        )
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(in crate::app) fn transition_delivery_operation(
+        &mut self,
+        operation_id: &str,
+        expected: OperationStatus,
+        next: OperationStatus,
+        execution_error: Option<&str>,
+    ) -> Result<bool, String> {
+        let changed = self
+            .with_store(|store| {
+                #[cfg(test)]
+                crate::app::transactions::save_probe::before_lookup();
+                store
+                    .transition_operation(operation_id, expected, next, execution_error)
+                    .map_err(|error| format!("operation store: {error}"))
+            })
+            .transpose()?
+            .unwrap_or_else(|| {
+                self.operation_ledger
+                    .cached_has_status(operation_id, expected)
+            });
         if changed {
             // Store success is authoritative. This update is unconditional with
             // respect to stale cached status and absent cache is not a failure.
@@ -933,6 +956,9 @@ impl AppState {
         }
         Ok(changed)
     }
+}
+
+impl AppState {
     pub(in crate::app) fn settle_accepted_operation_error(
         &mut self,
         receipt: &OperationReceipt,

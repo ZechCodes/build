@@ -1,10 +1,12 @@
 //! Native harness receipts update the same durable messages as conversation reads.
 
 use super::AppState;
+use crate::app::scopes::{self, ScopeKey};
+use crate::app::transactions::AgentWrite;
 use crate::operation::OperationReceipt;
 use crate::thread::MessageDeliveryStatus;
 
-impl AppState {
+impl AgentWrite<'_> {
     pub(in crate::app) fn record_native_delivery_receipt(
         &mut self,
         entity_id: &str,
@@ -42,17 +44,14 @@ impl AppState {
         }
         self.update_operation_messages(&receipt, status)
     }
-    /// Apply a transport observation to exactly the messages accepted by this
-    /// operation, including messages outside the resident conversation window.
-    pub(in crate::app) fn record_operation_delivery_status(
-        &mut self,
-        operation_id: &str,
-        status: MessageDeliveryStatus,
-    ) -> Result<(), String> {
-        let receipt = self
-            .operation_receipt(operation_id)?
-            .ok_or_else(|| format!("unknown operation_id: {operation_id}"))?;
-        self.update_operation_messages(&receipt, status)
+
+    /// The SQL status transaction already committed this exact generation.
+    /// Publish that delta to every alias before persisting the roster copy.
+    pub(super) fn apply_delivery_items(&mut self, committed: &crate::store::CommittedThreadItems) {
+        if scopes::is_entered() {
+            scopes::assert_exclusive(&ScopeKey::Conversation(committed.conversation_id.clone()));
+        }
+        self.apply_committed_thread_items(committed);
     }
 
     fn update_operation_messages(
@@ -69,9 +68,7 @@ impl AppState {
             return Err("operation conversation binding changed".into());
         }
         let sequence = self
-            .store
-            .as_ref()
-            .map(|store| {
+            .with_store(|store| {
                 store
                     .set_delivery_status(
                         &receipt.conversation_id,
@@ -84,7 +81,7 @@ impl AppState {
             })
             .transpose()?;
         if let Some(committed) = &sequence {
-            self.apply_committed_thread_items(committed);
+            self.apply_delivery_items(committed);
         }
         self.edit_agent_conversation(delivery_owner, delivery_agent, |thread, _| {
             thread.set_operation_delivery_status(
@@ -99,6 +96,31 @@ impl AppState {
             Ok(serde_json::Value::Null)
         })?;
         Ok(())
+    }
+}
+
+impl AppState {
+    pub(in crate::app) fn record_native_delivery_receipt(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        token: &str,
+        status: MessageDeliveryStatus,
+    ) -> Result<(), String> {
+        AgentWrite::inline(self).record_native_delivery_receipt(entity_id, agent_id, token, status)
+    }
+
+    /// Apply a transport observation to exactly the messages accepted by this
+    /// operation, including messages outside the resident conversation window.
+    pub(in crate::app) fn record_operation_delivery_status(
+        &mut self,
+        operation_id: &str,
+        status: MessageDeliveryStatus,
+    ) -> Result<(), String> {
+        let receipt = self
+            .operation_receipt(operation_id)?
+            .ok_or_else(|| format!("unknown operation_id: {operation_id}"))?;
+        AgentWrite::inline(self).update_operation_messages(&receipt, status)
     }
 
     /// The pump checks the captured conversation binding. Operation ownership

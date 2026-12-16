@@ -538,6 +538,80 @@ fn a_plan_receipt_attaches_only_to_its_operations_turn() {
 }
 
 #[test]
+fn a_reserved_drain_tickets_only_covered_turns_and_preserves_sibling_wakes() {
+    use crate::agent::{derived_agent_id, AgentRoster};
+    use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeSet};
+    use crate::app::{AppMutex, AppState};
+    use crate::orchestrator::ActiveRun;
+    use crate::run::RunId;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = AppState::new(
+        root.path().to_owned(),
+        root.path().join("worktrees"),
+        "main",
+        true,
+        "unused.sock",
+    );
+    for owner in ["mine", "sibling", "waiting"] {
+        let mut run = ActiveRun::workspace_conversation(
+            RunId::new(owner),
+            owner.into(),
+            root.path().into(),
+            Default::default(),
+        );
+        run.agents = AgentRoster::with_first(owner, Default::default(), "");
+        app.runs.insert(owner.into(), run);
+        app.projects.bind_entity(owner.into(), "proj-1".into());
+        let agent = derived_agent_id(owner);
+        let mut pending = turn(owner, &agent, false, false);
+        pending.conversation_id = agent;
+        pending.root = AppState::canonical_root(root.path());
+        if owner == "waiting" {
+            app.delivery_queue.enqueue_after_settle_window(pending);
+        } else {
+            app.delivery_queue.enqueue(pending);
+        }
+    }
+    app.delivery_queue.lapse_settle_windows();
+    app.initialize_snapshot_projection();
+    app.initialize_read_context();
+    let mine = app
+        .resolve_scope_owner(
+            Some(&ScopeKey::Run("mine".into())),
+            Some(&derived_agent_id("mine")),
+        )
+        .unwrap();
+    let set = ScopeSet::builder()
+        .exclusive(&mine, ScopeLevel::Record)
+        .exclusive(&mine, ScopeLevel::Conversation)
+        .exclusive(&mine, ScopeLevel::Agent)
+        .build();
+    let clock = Arc::clone(&app.frame_clock);
+    let state = AppMutex::new(app);
+    let grant = state.scopes().reserve("drain", set, None).unwrap();
+    let timer = clock.frame("agent.deliver");
+    let mut app = timer.lock_reserved(&state, grant);
+    let mut turns = app.take_pending_turns();
+    let (mine, ticket) = turns.next_turn().unwrap();
+    assert_eq!(mine.owner, "mine");
+    assert!(turns.is_empty());
+    assert!(app.delivery_queue.agent_in_flight(&mine.tab_key()));
+    ticket.settle(&mut app);
+    drop(app);
+
+    let mut app = timer.lock(&state);
+    let mut turns = app.take_pending_turns();
+    for owner in ["sibling", "waiting"] {
+        let (turn, ticket) = turns.next_turn().unwrap();
+        assert_eq!(turn.owner, owner);
+        ticket.settle(&mut app);
+    }
+    assert!(turns.is_empty());
+    assert!(app.delivery_queue.is_idle());
+}
+
+#[test]
 fn discovery_skips_riders_without_carriers_and_agents_already_in_flight() {
     let mut queue = DeliveryQueue::default();
     let busy = catch_up("owner", "busy");

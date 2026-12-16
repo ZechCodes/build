@@ -301,6 +301,21 @@ impl AppState {
         }
     }
 
+    /// Detached saves leave their previous roster visible throughout SQL.
+    /// Project only once the new roster is installed, against the latest
+    /// committed peers and the current observation receipts.
+    pub(in crate::app) fn prepare_committed_agent_projection(
+        &self,
+        owner: &str,
+    ) -> Option<SnapshotDelta> {
+        let _publication = self
+            .frame_clock
+            .publication_phase(crate::timing::PublicationPhase::Prepare);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("finisher.snapshot");
+        self.prepare_owner_snapshot_projection(owner)
+    }
+
     pub(in crate::app) fn prepare_owner_snapshot_projection(
         &self,
         owner: &str,

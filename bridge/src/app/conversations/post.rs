@@ -6,6 +6,7 @@ use super::inputs::{
 use super::operation_ledger::PendingOperationAcceptance;
 use super::read::thread_detail;
 use super::{AppState, ConversationAddress};
+use crate::app::transactions::AgentWrite;
 use crate::app::{
     named_agent_id, plan_state_str, require_str, run_state_str, ImplementationTarget,
     PendingAgentTurn, PlanDraftingStarted, TurnText,
@@ -66,6 +67,7 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
     /// `thread.post`, asked for by an agent rather than by the human.
     ///
     /// The same write, with two things added: the message wears the sender, so
@@ -76,9 +78,7 @@ impl AppState {
         params: &Value,
         requester: OperationRequester,
     ) -> Result<Value, String> {
-        let sender = self.sender_identity(&requester.entity_id, &requester.agent_id);
-        let params = self.current_thread_params(params)?;
-        self.post_to_thread(&params, PostOrigin::asked_by(requester, sender))
+        AgentWrite::inline(self).thread_post_from_agent(params, requester)
     }
 
     /// `thread.post`, sent by the webhook inbox for one hook's call. The
@@ -115,6 +115,41 @@ impl AppState {
     }
 
     fn post_to_thread(&mut self, params: &Value, origin: PostOrigin) -> Result<Value, String> {
+        let posted = AgentWrite::inline(self).prepare_post(params, origin)?;
+        self.accept_post(params, posted)
+    }
+}
+
+/// Stamps, deliveries and the response are produced only after the SQL
+/// result is known. A retry already has its complete answer.
+enum Posted {
+    Answer(Value),
+    Committed(Box<CommittedPost>),
+}
+
+struct CommittedPost {
+    followup: Option<Result<(), String>>,
+    address: ConversationAddress,
+    is_the_user: bool,
+    resume: bool,
+    legacy_delivery: Option<DeliveryIntent>,
+    posted_sequence: Option<u64>,
+    receipt: Option<OperationReceipt>,
+}
+
+impl AgentWrite<'_> {
+    pub(in crate::app) fn thread_post_from_agent(
+        &mut self,
+        params: &Value,
+        requester: OperationRequester,
+    ) -> Result<Value, String> {
+        let sender = self.sender_identity(&requester.entity_id, &requester.agent_id);
+        let params = self.current_thread_params(params)?;
+        let posted = self.prepare_post(&params, PostOrigin::asked_by(requester, sender))?;
+        self.accept_post(&params, posted)
+    }
+
+    fn prepare_post(&mut self, params: &Value, origin: PostOrigin) -> Result<Posted, String> {
         let normalized_params = normalize_post_viewing_contexts(params)?;
         let params = &normalized_params;
         super::secrets::require_secret_user(params, &origin)?;
@@ -142,7 +177,7 @@ impl AppState {
         if let Some(retry) =
             self.retry_thread_post(params, origin.operation_id.as_deref(), &address)?
         {
-            return Ok(retry);
+            return Ok(Posted::Answer(retry));
         }
         if let Some(expected) = optional_choice_revision(params)? {
             let current = self
@@ -167,16 +202,33 @@ impl AppState {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if self.plans.contains_key(&entity_id) {
-            return self.thread_post_plan(params, address, origin.operation_id, choice, interrupt);
+            return self
+                .thread_post_plan(params, address, origin.operation_id, choice, interrupt)
+                .map(Posted::Answer);
         }
         if self.runs.contains_key(&entity_id) {
             return self.thread_post_run(params, address, origin, choice, interrupt);
         }
         Err("unknown conversation owner".to_string())
     }
+}
 
-    pub(in crate::app) fn retry_thread_post(
-        &self,
+impl AgentWrite<'_> {
+    pub(in crate::app) fn operation_receipt(
+        &mut self,
+        id: &str,
+    ) -> Result<Option<OperationReceipt>, String> {
+        self.with_store(|store| {
+            #[cfg(test)]
+            crate::app::transactions::save_probe::before_lookup();
+            store
+                .operation(id)
+                .map_err(|error| format!("operation store: {error}"))
+        })
+        .unwrap_or_else(|| Ok(self.operation_ledger.cached(id).cloned()))
+    }
+    fn retry_thread_post(
+        &mut self,
         params: &Value,
         operation_id: Option<&str>,
         address: &ConversationAddress,
@@ -202,7 +254,9 @@ impl AppState {
         }
         Ok(Some(post_operation_value(&receipt)))
     }
+}
 
+impl AppState {
     pub(in crate::app) fn thread_post_plan(
         &mut self,
         params: &Value,
@@ -410,15 +464,17 @@ impl AppState {
         }
         Ok(with_post_receipt(view, posted_sequence, receipt.as_ref()))
     }
+}
 
-    pub(in crate::app) fn thread_post_run(
+impl AgentWrite<'_> {
+    fn thread_post_run(
         &mut self,
         params: &Value,
         address: ConversationAddress,
         origin: PostOrigin,
         choice: Option<crate::thread::OptionChoice>,
         interrupt: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<Posted, String> {
         let entity_id = address.entity_id.clone();
         let active = self.runs.get(&entity_id).ok_or("unknown run_id")?;
         if active.run.state.is_terminal() {
@@ -454,14 +510,9 @@ impl AppState {
                 crate::harness::unsupported_slash_command(provider, &messages[0].body)
             {
                 let error = format!("`{command}` isn't supported on Codex agents yet, so it wasn't sent. Use a Claude agent, or write out what you want.");
-                return self.refuse_local_command(
-                    params,
-                    address,
-                    origin,
-                    messages,
-                    attachments,
-                    error,
-                );
+                return self
+                    .refuse_local_command(params, address, origin, messages, attachments, error)
+                    .map(Posted::Answer);
             }
         }
         let is_the_user = origin.is_the_user();
@@ -496,6 +547,44 @@ impl AppState {
             Some(delivery),
             None,
         )?;
+        let followup = (self.uses_candidate()
+            && (resume || address.conversation_entity_id != entity_id))
+            .then(|| self.save_followup(&entity_id, resume));
+        Ok(Posted::Committed(Box::new(CommittedPost {
+            followup,
+            address,
+            is_the_user,
+            resume,
+            legacy_delivery,
+            posted_sequence,
+            receipt,
+        })))
+    }
+}
+
+impl AppState {
+    fn accept_post(&mut self, params: &Value, posted: Posted) -> Result<Value, String> {
+        match posted {
+            Posted::Answer(answer) => Ok(answer),
+            Posted::Committed(committed) => self.finish_addressed_post(params, *committed),
+        }
+    }
+
+    fn finish_addressed_post(
+        &mut self,
+        params: &Value,
+        committed: CommittedPost,
+    ) -> Result<Value, String> {
+        let CommittedPost {
+            followup,
+            address,
+            is_the_user,
+            resume,
+            legacy_delivery,
+            posted_sequence,
+            receipt,
+        } = committed;
+        let entity_id = address.entity_id.clone();
         // Only the human's own words are the human being here. One agent
         // handing work to another must not move the inbox anchor under the
         // reader — the same rule a dispatch an agent made follows.
@@ -513,22 +602,24 @@ impl AppState {
         } else if let Some(delivery) = legacy_delivery {
             self.queue_message_delivery(&delivery, None);
         }
-        if !resume && address.conversation_entity_id == entity_id {
-            // The append already committed this owner; return its current view.
-            let active = self.runs.get(&entity_id).ok_or("unknown run_id")?;
-            let view = self.run_view(
-                &entity_id,
-                active,
-                thread_detail(params),
-                crate::app::DigestScope::Detail,
-            );
-            return Ok(with_post_receipt(view, posted_sequence, receipt.as_ref()));
-        }
-        let mut active = self.take_run(&entity_id)?;
-        if resume {
-            active.run.apply(RunEvent::Reply).expect("parked run reply");
-        }
-        let (view, persisted) = self.answer_run_mutation(entity_id, active, thread_detail(params));
+        let persisted = match followup {
+            Some(result) => result,
+            None if resume || address.conversation_entity_id != entity_id => {
+                let mut active = self.take_run(&entity_id)?;
+                if resume {
+                    active.run.apply(RunEvent::Reply).expect("parked run reply");
+                }
+                self.finish_run_mutation(entity_id.clone(), active)
+            }
+            None => Ok(()),
+        };
+        let active = self.runs.get(&entity_id).ok_or("unknown run_id")?;
+        let view = self.run_view(
+            &entity_id,
+            active,
+            thread_detail(params),
+            crate::app::DigestScope::Detail,
+        );
         if let Err(error) = persisted {
             if let Some(receipt) = receipt.as_ref() {
                 return Ok(with_operation_error(
@@ -540,7 +631,9 @@ impl AppState {
         }
         Ok(with_post_receipt(view, posted_sequence, receipt.as_ref()))
     }
+}
 
+impl AgentWrite<'_> {
     fn refuse_local_command(
         &mut self,
         params: &Value,
@@ -593,141 +686,32 @@ impl AppState {
         mut delivery: Option<DeliveryIntent>,
         local_refusal: Option<&str>,
     ) -> Result<(Option<u64>, Option<OperationReceipt>), String> {
-        if self.plans.contains_key(&address.conversation_entity_id) {
-            let mut active = self.take_plan(&address.conversation_entity_id)?;
-            let previous_thread = active
-                .agents
-                .resolve(Some(&address.conversation_id))?
-                .thread
-                .clone();
-            let working = previous_thread.conversation_is_working();
-            let (sequence, mut payload) = append_operation_reviewer_messages(
-                &mut active
-                    .agents
-                    .resolve_mut(Some(&address.conversation_id))?
-                    .thread,
-                messages,
-                attachments,
-                choice,
-                origin.operation_id.as_deref(),
-            );
-            if let Err(error) = super::secrets::attach_post_metadata(
-                &mut active
-                    .agents
-                    .resolve_mut(Some(&address.conversation_id))?
-                    .thread,
-                &mut payload,
-                &origin,
-                self.secret_environment(),
-            ) {
-                if let Ok(agent) = active.agents.resolve_mut(Some(&address.conversation_id)) {
-                    agent.thread = previous_thread;
-                }
-                self.plans
-                    .insert(address.conversation_entity_id.clone(), active);
-                return Err(error);
-            }
-            if let Some(error) = local_refusal {
-                active
-                    .agents
-                    .resolve_mut(Some(&address.conversation_id))?
-                    .thread
-                    .post_local_refusal(
-                        origin.operation_id.as_deref().expect("refusal operation"),
-                        sequence.expect("refusal message"),
-                        error,
-                        working,
-                        &crate::store::now_rfc3339(),
-                    );
-            }
-            if let Some(delivery) = delivery.as_mut() {
-                delivery.payload = payload;
-            }
-            let acceptance = match Self::stage_post_acceptance(
-                params,
-                origin,
-                address,
-                choice_revision,
-                sequence,
-                delivery,
-                local_refusal,
-            ) {
-                Ok(receipt) => receipt,
-                Err(error) => {
-                    if let Ok(agent) = active.agents.resolve_mut(Some(&address.conversation_id)) {
-                        agent.thread = previous_thread;
-                    }
-                    self.plans
-                        .insert(address.conversation_entity_id.clone(), active);
-                    return Err(error);
-                }
-            };
-            if let Err(error) = self.finish_plan_post(
-                address.conversation_entity_id.clone(),
-                active,
-                acceptance.as_ref(),
-            ) {
-                self.plans
-                    .get_mut(&address.conversation_entity_id)
-                    .expect("failed finish still restores the plan")
-                    .agents
-                    .resolve_mut(Some(&address.conversation_id))?
-                    .thread = previous_thread;
-                return Err(error);
-            }
-            return Ok((sequence, acceptance.map(|accepted| accepted.receipt)));
-        }
-        let mut active = self.take_run(&address.conversation_entity_id)?;
-        let previous_thread = active
-            .agents
-            .resolve(Some(&address.conversation_id))?
-            .thread
-            .clone();
-        let working = previous_thread.conversation_is_working();
+        let owner = &address.conversation_entity_id;
+        let environment = self.secret_environment();
+        let mut roster = self.roster_copy(owner)?;
+        let thread = &mut roster.resolve_mut(Some(&address.conversation_id))?.thread;
+        let working = thread.conversation_is_working();
         let (sequence, mut payload) = append_operation_reviewer_messages(
-            &mut active
-                .agents
-                .resolve_mut(Some(&address.conversation_id))?
-                .thread,
+            thread,
             messages,
             attachments,
             choice,
             origin.operation_id.as_deref(),
         );
-        if let Err(error) = super::secrets::attach_post_metadata(
-            &mut active
-                .agents
-                .resolve_mut(Some(&address.conversation_id))?
-                .thread,
-            &mut payload,
-            &origin,
-            self.secret_environment(),
-        ) {
-            if let Ok(agent) = active.agents.resolve_mut(Some(&address.conversation_id)) {
-                agent.thread = previous_thread;
-            }
-            self.runs
-                .insert(address.conversation_entity_id.clone(), active);
-            return Err(error);
-        }
+        super::secrets::attach_post_metadata(thread, &mut payload, &origin, environment)?;
         if let Some(error) = local_refusal {
-            active
-                .agents
-                .resolve_mut(Some(&address.conversation_id))?
-                .thread
-                .post_local_refusal(
-                    origin.operation_id.as_deref().expect("refusal operation"),
-                    sequence.expect("refusal message"),
-                    error,
-                    working,
-                    &crate::store::now_rfc3339(),
-                );
+            thread.post_local_refusal(
+                origin.operation_id.as_deref().expect("refusal operation"),
+                sequence.expect("refusal message"),
+                error,
+                working,
+                &crate::store::now_rfc3339(),
+            );
         }
-
         if let Some(delivery) = delivery.as_mut() {
             delivery.payload = payload;
         }
-        let acceptance = match Self::stage_post_acceptance(
+        let acceptance = AppState::stage_post_acceptance(
             params,
             origin,
             address,
@@ -735,33 +719,41 @@ impl AppState {
             sequence,
             delivery,
             local_refusal,
-        ) {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                if let Ok(agent) = active.agents.resolve_mut(Some(&address.conversation_id)) {
-                    agent.thread = previous_thread;
-                }
-                self.runs
-                    .insert(address.conversation_entity_id.clone(), active);
-                return Err(error);
-            }
-        };
-        if let Err(error) = self.finish_run_post(
-            address.conversation_entity_id.clone(),
-            active,
-            acceptance.as_ref(),
-        ) {
-            self.runs
-                .get_mut(&address.conversation_entity_id)
-                .expect("failed finish still restores the run")
-                .agents
-                .resolve_mut(Some(&address.conversation_id))?
-                .thread = previous_thread;
-            return Err(error);
-        }
+        )?;
+        self.persist_post(owner, roster, acceptance.as_ref())?;
         Ok((sequence, acceptance.map(|accepted| accepted.receipt)))
     }
 
+    fn persist_post(
+        &mut self,
+        owner: &str,
+        roster: crate::agent::AgentRoster,
+        acceptance: Option<&PendingOperationAcceptance>,
+    ) -> Result<(), String> {
+        if self.uses_candidate() {
+            return self.save_roster(owner, roster, acceptance);
+        }
+        let (old, result) = if self.plans.contains_key(owner) {
+            let mut active = self.take_plan(owner)?;
+            let old = std::mem::replace(&mut active.agents, roster);
+            (old, self.finish_plan_post(owner.into(), active, acceptance))
+        } else {
+            let mut active = self.take_run(owner)?;
+            let old = std::mem::replace(&mut active.agents, roster);
+            (old, self.finish_run_post(owner.into(), active, acceptance))
+        };
+        if result.is_err() {
+            if let Some(plan) = self.plans.get_mut(owner) {
+                plan.agents = old;
+            } else if let Some(run) = self.runs.get_mut(owner) {
+                run.agents = old;
+            }
+        }
+        result
+    }
+}
+
+impl AppState {
     pub(in crate::app) fn stage_post_acceptance(
         params: &Value,
         origin: PostOrigin,
@@ -816,7 +808,7 @@ impl AppState {
         receipt: Option<&OperationReceipt>,
     ) {
         let operation_id = receipt.map(|receipt| receipt.operation_id.clone());
-        let root = Self::canonical_root(&delivery.root);
+        let root = self.snapshot_root(&delivery.root);
         // A queued legacy turn snapshots pending messages just before sending.
         // An in-flight turn already froze its input, so a later post needs its
         // own follow-up even while the same session is still opening/writing.
@@ -963,5 +955,36 @@ impl AppState {
                 settled
             });
         with_operation_error(post_operation_value(&settled), error)
+    }
+}
+
+/// Use the same v1 parser, error refinement and reply check as the ordinary
+/// handler. Only plain, already-addressed run posts can enter this route.
+/// Nothing is enqueued by preparation. The queue and attention scopes belong
+/// entirely to the final hold, including any replay or parked-run reply.
+impl AgentWrite<'_> {
+    pub(in crate::app) fn post_reserved(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, crate::api::ApiError> {
+        use crate::api::v1::{
+            self,
+            thread::{refine, PostReceipt, ThreadPostParams},
+        };
+        let wire = v1::normalize_as::<ThreadPostParams>(params)?;
+        let prepared = self.prepare_post(&wire, PostOrigin::default());
+        self.with_rpc_post_attention(THREAD_POST_METHOD, |app| {
+            let mark = app.delivery_queue.checkpoint();
+            app.device_lifecycle_holds += 1;
+            let outcome = prepared.and_then(|post| app.accept_post(&wire, post));
+            app.device_lifecycle_holds -= 1;
+            if outcome.is_err() {
+                app.delivery_queue.refuse_since(mark);
+            }
+            app.settle_device_lifecycle();
+            let answer = v1::answer::<PostReceipt>(outcome).map_err(refine)?;
+            app.stamp_interaction_for(THREAD_POST_METHOD, params);
+            serde_json::to_value(answer).map_err(|e| crate::api::ApiError::internal(e.to_string()))
+        })
     }
 }

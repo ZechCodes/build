@@ -355,7 +355,7 @@ impl AppState {
             scopes::assert_exclusive(&ScopeKey::Conversation(conversation.into()));
             for agent in agents {
                 scopes::assert_exclusive(&ScopeKey::Agent(agent.id.clone()));
-                self.assert_reset_record_scope(&agent.owner_id);
+                self.assert_owner_record_scope(&agent.owner_id);
             }
         }
     }

@@ -652,8 +652,7 @@ fn post_metadata_failure_restores_the_taken_run() {
     )
     .unwrap();
     f.app.session_registry.set_secret_device("");
-    let error = f
-        .app
+    let error = crate::app::transactions::AgentWrite::inline(&mut f.app)
         .append_addressed_post(
             &params,
             &address,
@@ -716,8 +715,7 @@ fn post_metadata_failure_restores_the_taken_plan() {
     )
     .unwrap();
     f.app.session_registry.set_secret_device("");
-    let error = f
-        .app
+    let error = crate::app::transactions::AgentWrite::inline(&mut f.app)
         .append_addressed_post(
             &params,
             &address,
@@ -748,8 +746,7 @@ fn post_acceptance_failure_restores_the_taken_run() {
         .unwrap()
         .choice_revision;
     let previous_thread = f.app.runs[&f.owner].agents.sole_thread().clone();
-    let error = f
-        .app
+    let error = crate::app::transactions::AgentWrite::inline(&mut f.app)
         .append_addressed_post(
             &params,
             &address,
@@ -798,8 +795,7 @@ fn post_acceptance_failure_restores_the_taken_plan() {
         .unwrap()
         .choice_revision;
     let previous_thread = f.app.plans[&plan].agents.sole_thread().clone();
-    let error = f
-        .app
+    let error = crate::app::transactions::AgentWrite::inline(&mut f.app)
         .append_addressed_post(
             &params,
             &address,

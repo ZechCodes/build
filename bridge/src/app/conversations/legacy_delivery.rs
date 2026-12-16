@@ -1,6 +1,7 @@
 //! Native delivery for reviewer messages posted through the legacy API.
 
 use super::{AppState, ConversationAddress};
+use crate::app::transactions::AgentWrite;
 use crate::operation::OperationPayload;
 use crate::thread::{MessageDeliveryStatus, Thread, ThreadItem, ThreadMessage};
 
@@ -14,6 +15,33 @@ pub(in crate::app) struct FrozenLegacyDelivery {
 }
 
 impl FrozenLegacyDelivery {
+    fn capture(
+        address: ConversationAddress,
+        thread: &Thread,
+        messages: Vec<ThreadMessage>,
+    ) -> Option<Self> {
+        Some(Self {
+            address,
+            thread_id: thread.id.clone(),
+            generation_revision: thread.generation_revision,
+            payload: OperationPayload {
+                start_sequence: messages.first()?.sequence,
+                end_sequence: messages.last()?.sequence,
+                messages,
+                prior_context: String::new(),
+                tells_sender_context: false,
+                secret_environment: None,
+            },
+        })
+    }
+
+    pub(in crate::app) fn has_attachments(&self) -> bool {
+        self.payload
+            .messages
+            .iter()
+            .any(|message| !message.attachments.is_empty())
+    }
+
     fn is_current(&self, app: &AppState, owner: &str, agent: &str) -> bool {
         let Ok(address) = app.resolve_conversation_address(owner, Some(agent)) else {
             return false;
@@ -36,6 +64,27 @@ impl FrozenLegacyDelivery {
             }
         }
     }
+}
+
+fn resident_messages(thread: &Thread) -> Option<Vec<ThreadMessage>> {
+    (thread.total_item_count() == thread.items.len() as u64).then(|| {
+        thread
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ThreadItem::Message(message) if message.awaits_legacy_delivery() => {
+                    Some(message.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn stored_messages(store: &crate::store::Store, id: &str) -> Result<Vec<ThreadMessage>, String> {
+    store
+        .waiting_legacy_messages(id)
+        .map_err(|error| format!("conversation store: {error}"))
 }
 
 impl AppState {
@@ -105,13 +154,13 @@ impl AppState {
         owner_id: &str,
         agent_id: &str,
     ) -> Result<Option<OperationPayload>, String> {
-        let address = self.resolve_conversation_address(owner_id, Some(agent_id))?;
-        let thread = self.conversation_at(&address)?;
-        self.legacy_payload_at(owner_id, thread)
+        Ok(self
+            .freeze_legacy_delivery(owner_id, agent_id)?
+            .map(|frozen| frozen.payload))
     }
 
-    /// Capture the canonical generation with the pending input while the app
-    /// is held. Every handoff callback retains this same admission identity.
+    /// The full handoff also resolves the reader's attachment root. Use this
+    /// under Device once an attachment was discovered in the pending input.
     pub(in crate::app) fn freeze_legacy_delivery(
         &self,
         owner_id: &str,
@@ -119,62 +168,51 @@ impl AppState {
     ) -> Result<Option<FrozenLegacyDelivery>, String> {
         let address = self.resolve_conversation_address(owner_id, Some(agent_id))?;
         let thread = self.conversation_at(&address)?;
-        Ok(self
-            .legacy_payload_at(owner_id, thread)?
-            .map(|payload| FrozenLegacyDelivery {
-                address,
-                thread_id: thread.id.clone(),
-                generation_revision: thread.generation_revision,
-                payload,
-            }))
-    }
-
-    fn legacy_payload_at(
-        &self,
-        owner_id: &str,
-        thread: &Thread,
-    ) -> Result<Option<OperationPayload>, String> {
-        let messages = self.waiting_legacy_messages(thread)?;
-        let Some(first) = messages.first() else {
-            return Ok(None);
+        let messages = match resident_messages(thread) {
+            Some(messages) => messages,
+            None => stored_messages(self.history_store()?, &thread.agent.id)?,
         };
-        let start_sequence = first.sequence;
-        let end_sequence = messages
-            .last()
-            .expect("a first legacy message implies a last message")
-            .sequence;
-        Ok(Some(self.payload_for_reader(
-            owner_id,
-            OperationPayload {
-                start_sequence,
-                end_sequence,
-                messages,
-                prior_context: String::new(),
-                tells_sender_context: false,
-                secret_environment: None,
-            },
-        )))
+        Ok(
+            FrozenLegacyDelivery::capture(address, thread, messages).map(|mut frozen| {
+                frozen.payload = self.payload_for_reader(owner_id, frozen.payload);
+                frozen
+            }),
+        )
     }
 
-    /// Every message a legacy delivery still owes, from the whole
-    /// conversation: off the resident tail when that is all of it, and
-    /// otherwise asked of the store, which decodes only what waits.
-    fn waiting_legacy_messages(&self, thread: &Thread) -> Result<Vec<ThreadMessage>, String> {
-        if thread.total_item_count() == thread.items.len() as u64 {
-            return Ok(thread
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    ThreadItem::Message(message) if message.awaits_legacy_delivery() => {
-                        Some(message.clone())
-                    }
-                    _ => None,
-                })
-                .collect());
-        }
-        self.history_store()?
-            .waiting_legacy_messages(&thread.agent.id)
-            .map_err(|error| format!("conversation store: {error}"))
+    #[cfg(test)]
+    pub(in crate::app) fn record_legacy_delivery_status(
+        &mut self,
+        owner_id: &str,
+        agent_id: &str,
+        frozen: &FrozenLegacyDelivery,
+        status: MessageDeliveryStatus,
+    ) -> Result<(), String> {
+        AgentWrite::inline(self).record_legacy_delivery_status(owner_id, agent_id, frozen, status)
+    }
+}
+
+impl AgentWrite<'_> {
+    /// Freeze exactly the pending input, without resolving attachment paths.
+    /// A bounded tail needs a store read. The same reservation protects the
+    /// canonical binding and generation while the mutex is released.
+    pub(in crate::app) fn freeze_legacy_input(
+        &mut self,
+        owner_id: &str,
+        agent_id: &str,
+    ) -> Result<Option<FrozenLegacyDelivery>, String> {
+        let address = self.resolve_conversation_address(owner_id, Some(agent_id))?;
+        let thread = self.conversation_at(&address)?;
+        let messages = match resident_messages(thread) {
+            Some(messages) => messages,
+            None => {
+                let id = thread.agent.id.clone();
+                self.with_store(|store| stored_messages(store, &id))
+                    .ok_or("this conversation's history is not stored")??
+            }
+        };
+        let thread = self.conversation_at(&address)?;
+        Ok(FrozenLegacyDelivery::capture(address, thread, messages))
     }
 
     /// Record one provider transition for the frozen sparse message set,
@@ -191,21 +229,21 @@ impl AppState {
             return Ok(());
         }
         let payload = &frozen.payload;
-        let committed = match &self.store {
-            Some(store) => {
-                let committed = store
-                    .set_frozen_legacy_delivery_status(
-                        &frozen.address.conversation_id,
-                        &frozen.thread_id,
-                        frozen.generation_revision,
-                        &payload.messages,
-                        status,
-                    )
-                    .map_err(|error| format!("legacy message store: {error}"))?;
+        let committed = match self.with_store(|store| {
+            store.set_frozen_legacy_delivery_status(
+                &frozen.address.conversation_id,
+                &frozen.thread_id,
+                frozen.generation_revision,
+                &payload.messages,
+                status,
+            )
+        }) {
+            Some(result) => {
+                let committed = result.map_err(|error| format!("legacy message store: {error}"))?;
                 let Some(committed) = committed else {
                     return Ok(());
                 };
-                self.apply_committed_thread_items(&committed);
+                self.apply_delivery_items(&committed);
                 Some(committed)
             }
             None => None,
@@ -219,7 +257,9 @@ impl AppState {
         })?;
         Ok(())
     }
+}
 
+impl AppState {
     fn record_legacy_delivery_range(
         &mut self,
         owner_id: &str,

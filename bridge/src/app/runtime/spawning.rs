@@ -1,6 +1,8 @@
+use super::agents::scoped::spawn;
+use crate::app::transactions::AgentWrite;
 use crate::app::{
     spawn_tab_pumps, AgentSpawnRequest, AppMutex, AppState, McpTokenLease, SpawnAvailability,
-    SpawnClaimToken, Tab, TabKey, TabRole, NO_TERMINAL_LEFT, SPAWN_NEVER_OPENED,
+    SpawnClaimToken, Tab, TabKey, NO_TERMINAL_LEFT, SPAWN_NEVER_OPENED,
 };
 use crate::delivery::{AgentSpawnPlan, ReadyToSpawn, StartFailure};
 #[cfg(test)]
@@ -48,7 +50,6 @@ pub(in crate::app) enum SpawnDecision {
 /// What the lock-held half of a spawn hands to the lock-free half.
 pub(in crate::app) struct ReservedSpawn {
     pub(in crate::app) plan: AgentSpawnPlan,
-    pub(in crate::app) role: TabRole,
     pub(in crate::app) holding: SpawnHolding,
 }
 
@@ -57,6 +58,9 @@ pub(in crate::app) struct ReservedSpawn {
 /// Three things the registry gave up when the reservation was taken, and all
 /// three go back together if the spawn never opens.
 pub(in crate::app) struct SpawnHolding {
+    // Retain the address for cancellation even after the launch plan is consumed.
+    owner: String,
+    agent_id: String,
     pub(in crate::app) claim: SpawnClaim,
     /// The grid of the dead session this spawn replaces, kept for the session
     /// about to paint it.
@@ -90,7 +94,8 @@ impl SpawnHolding {
         if let Some(screen) = &self.carried {
             screen.close(SPAWN_NEVER_OPENED);
         }
-        let mut s = timer.lock(state);
+        let mut s = state.lock_agent(timer, &self.owner, &self.agent_id);
+        spawn::assert_agent(&self.agent_id);
         s.session_registry
             .revoke_mcp_token_if_current(&self.token_lease);
         self.claim.settle(&mut s);
@@ -179,7 +184,7 @@ impl Drop for SpawnClaim {
 
 /// How long a caller that lost the spawn race waits for the winner's tab before
 /// giving up. Comfortably past a harness's own readiness grace, because the
-/// winner holds the reservation across it.
+/// winner holds the registry claim across it.
 pub(in crate::app) const AGENT_SPAWN_WAIT: Duration = Duration::from_secs(30);
 
 /// Find-or-create the one agent tab rooted at `root`.
@@ -189,8 +194,8 @@ pub(in crate::app) const AGENT_SPAWN_WAIT: Duration = Duration::from_secs(30);
 /// reservation. **Open** does the disk work and starts the child with the lock
 /// released. **Publish** puts the tab in the registry.
 ///
-/// Idempotent per root: the find half and the in-flight reservation are taken
-/// under the SAME lock acquisition, so two concurrent callers produce one
+/// Idempotent per root: the final identity check and claim insertion share
+/// one lock acquisition, so two concurrent callers produce one
 /// harness — two agents in one worktree would both report `done` for the same
 /// owner, and the second report is an illegal transition that lands on the
 /// thread as a bogus failure. A tab whose process has died is replaced (a dead
@@ -240,41 +245,118 @@ pub(in crate::app) fn claim_agent_spawn(
     timer: &FrameTimer,
 ) -> Result<SpawnDecision, StartFailure> {
     let deadline = std::time::Instant::now() + AGENT_SPAWN_WAIT;
-    let mut app = timer.lock(state);
-    if let Some(decision) = claim_available_spawn(&mut app, key, request)? {
-        return Ok(decision);
+    let app = state.lock_spawn(timer, key, request.owner, request.agent_id, |_| true);
+    match claim_available_spawn(state, app, key, request, timer)? {
+        SpawnAdmission::Ready(decision) => Ok(decision),
+        SpawnAdmission::Waiting(app) => {
+            wait_for_spawn_claim(state, app, key, request, deadline, timer)
+        }
     }
-    wait_for_spawn_claim(app, key, request, deadline, timer)
 }
 
-fn claim_available_spawn(
-    app: &mut AppState,
+enum SpawnAdmission<'a> {
+    Ready(SpawnDecision),
+    Waiting(LockedFor<'a, AppState>),
+}
+
+fn claim_available_spawn<'a>(
+    state: &'a AppMutex,
+    mut app: LockedFor<'a, AppState>,
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
-) -> Result<Option<SpawnDecision>, StartFailure> {
-    app.refuse_archived_entity(request.owner)
-        .map_err(StartFailure::Deferred)?;
-    app.refuse_run_recovery(request.owner)
-        .map_err(StartFailure::Deferred)?;
-    if !app.agent_target_exists(
-        request.owner,
-        request.agent_id,
-        request.conversation_id,
-        &key.root,
-    ) {
-        return Ok(Some(SpawnDecision::NoSession));
+    timer: &'a FrameTimer,
+) -> Result<SpawnAdmission<'a>, StartFailure> {
+    let mut checked = None;
+    loop {
+        app.refuse_archived_entity(request.owner)
+            .map_err(StartFailure::Deferred)?;
+        app.refuse_run_recovery(request.owner)
+            .map_err(StartFailure::Deferred)?;
+        let scoped = !spawn::device(&app);
+        if !spawn_target_exists(
+            &app,
+            scoped,
+            key,
+            request.owner,
+            request.agent_id,
+            request.conversation_id,
+        ) {
+            return Ok(SpawnAdmission::Ready(SpawnDecision::NoSession));
+        }
+        let claimed = match app.session_registry.spawn_availability(
+            key,
+            request.owner,
+            request.agent_id,
+            request.force_fresh,
+        ) {
+            SpawnAvailability::Live(wire_id) => {
+                let (current, process) = app
+                    .session_registry
+                    .agent_snapshot(key)
+                    .expect("live agent tab")
+                    .spawn_probe();
+                let Some((_, live)) = checked.take().filter(|(previous, _)| *previous == current)
+                else {
+                    // Reading a PTY's exit code can wait for the reaper. Drop
+                    // both locks, then revalidate the target and the process.
+                    drop(app);
+                    let live =
+                        !matches!(process.status(), crate::harness::AgentStatus::Ended { .. });
+                    drop(process);
+                    checked = Some((current, live));
+                    app = if live {
+                        state.lock_spawn(timer, key, request.owner, request.agent_id, |_| true)
+                    } else {
+                        timer.lock(state)
+                    };
+                    continue;
+                };
+                if live {
+                    return Ok(SpawnAdmission::Ready(SpawnDecision::Live(wire_id)));
+                }
+                app.session_registry.claim_is_held(key)
+            }
+            SpawnAvailability::Claimed => true,
+            SpawnAvailability::Available => false,
+        };
+        if claimed {
+            if !scoped {
+                return Ok(SpawnAdmission::Waiting(app));
+            }
+        } else if !scoped
+            || !app
+                .session_registry
+                .spawn_may_retire_tabs(key, request.owner)
+        {
+            let mut app = AgentWrite::guarded(state, timer, app);
+            let reserved = reserve_agent_spawn_in(&mut app, key, request, scoped)
+                .map_err(StartFailure::Failed)?;
+            return Ok(SpawnAdmission::Ready(SpawnDecision::Reserved(Box::new(
+                reserved,
+            ))));
+        }
+        // Cleanup can cross owners. The foundation's condvar also requires
+        // Device on entry and on every wake. Resolve the predicate afresh
+        // after dropping the narrow grant, so a settlement here cannot be lost.
+        drop(app);
+        app = timer.lock(state);
     }
-    match app.session_registry.spawn_availability(
-        key,
-        request.owner,
-        request.agent_id,
-        request.force_fresh,
-    ) {
-        SpawnAvailability::Live(wire_id) => Ok(Some(SpawnDecision::Live(wire_id))),
-        SpawnAvailability::Available => reserve_agent_spawn(app, key, request)
-            .map(|reserved| Some(SpawnDecision::Reserved(Box::new(reserved))))
-            .map_err(StartFailure::Failed),
-        SpawnAvailability::Claimed => Ok(None),
+}
+
+// A narrow lock_spawn already probed this checkout and confirmed its raw
+// and canonical path under the current guard. Device includes router sessions.
+fn spawn_target_exists(
+    app: &AppState,
+    scoped: bool,
+    key: &TabKey,
+    owner: &str,
+    agent_id: &str,
+    conversation_id: &str,
+) -> bool {
+    if scoped {
+        app.agent_binding_exists(owner, agent_id, conversation_id)
+    } else {
+        app.agent_target_exists(owner, agent_id, conversation_id, &key.root)
     }
 }
 
@@ -282,12 +364,13 @@ fn claim_available_spawn(
 /// Drop the app guard before flushing any captured release samples.
 #[cold]
 #[inline(never)]
-fn wait_for_spawn_claim(
-    app: LockedFor<'_, AppState>,
+fn wait_for_spawn_claim<'a>(
+    state: &'a AppMutex,
+    app: LockedFor<'a, AppState>,
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
     deadline: std::time::Instant,
-    timer: &FrameTimer,
+    timer: &'a FrameTimer,
 ) -> Result<SpawnDecision, StartFailure> {
     // The scratch slots are initialized individually only when a hold is logged.
     let mut releases =
@@ -307,10 +390,20 @@ fn wait_for_spawn_claim(
         app = app.wait_until(&finished, left, &mut log, |state| {
             !state.session_registry.claim_is_held(key)
         });
-        if let Some(decision) = claim_available_spawn(&mut app, key, request)? {
-            return Ok(decision);
+        match claim_available_spawn(state, app, key, request, timer)? {
+            SpawnAdmission::Ready(decision) => return Ok(decision),
+            SpawnAdmission::Waiting(waiting) => app = waiting,
         }
     }
+}
+
+#[cfg(test)]
+pub(in crate::app) fn reserve_agent_spawn(
+    s: &mut AppState,
+    key: &TabKey,
+    request: &AgentSpawnRequest<'_>,
+) -> Result<ReservedSpawn, String> {
+    reserve_agent_spawn_in(&mut AgentWrite::inline(s), key, request, false)
 }
 
 /// Take the spawn reservation and read everything the disk work will need.
@@ -326,24 +419,28 @@ fn wait_for_spawn_claim(
 /// would bypass it, leaving browsers on a grid no registry can reach and a
 /// token no child holds. So the only failure arm here fails before anything is
 /// taken.
-pub(in crate::app) fn reserve_agent_spawn(
-    s: &mut AppState,
+fn reserve_agent_spawn_in(
+    s: &mut AgentWrite<'_>,
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
+    scoped: bool,
 ) -> Result<ReservedSpawn, String> {
     let owner = request.owner;
     let agent_id = request.agent_id;
     let conversation_id = request.conversation_id;
     let model_choice = request.model_choice;
     let force_fresh = request.force_fresh;
-    if !s.agent_target_exists(owner, agent_id, conversation_id, &key.root) {
+    if !spawn_target_exists(s, scoped, key, owner, agent_id, conversation_id) {
         return Err(format!("agent {agent_id} is no longer attached to {owner}"));
     }
     // A project whose folder was away is loaded again the moment it is back.
     s.revive_parked_projects();
     s.refuse_archived_entity(owner)?;
     s.refuse_run_recovery(owner)?;
-    s.refuse_worker_without_sources(owner, agent_id)?;
+    if !scoped {
+        // Project scratch owners also depend on a live source folder.
+        s.refuse_worker_without_sources(owner, agent_id)?;
+    }
     s.refuse_worker_during_source_move(owner, agent_id)?;
     // A router session belongs to no project — deciding which one
     // the capture belongs to is its job. Any project's
@@ -380,6 +477,66 @@ pub(in crate::app) fn reserve_agent_spawn(
         )
     };
     let issuer = s.live_mcp_issuer(owner, agent_id)?;
+    spawn::assert_agent(agent_id);
+    let carried = if scoped {
+        None
+    } else {
+        retire_spawn_predecessors(s, key, owner)
+    };
+    let secret_launch = s.mint_secret_launch(&issuer, &project_id);
+    let session_token = uuid::Uuid::new_v4().to_string();
+    // Before the child exists, because the child dials the done socket as soon
+    // as it is up and an unregistered token is an unauthorized report.
+    let session_token_lease =
+        s.session_registry
+            .install_mcp_token(agent_id.to_string(), session_token.clone(), issuer);
+    let recorded_resume_id = (!force_fresh)
+        .then(|| {
+            if scoped {
+                s.resumable_session_id_in(owner, agent_id, &key.root, model_choice.provider, || {
+                    key.root.clone()
+                })
+            } else {
+                s.resumable_session_id(owner, agent_id, &key.root, model_choice.provider)
+            }
+        })
+        .flatten();
+    if (force_fresh || recorded_resume_id.is_none())
+        && s.recorded_resume_id(owner, agent_id).is_some()
+    {
+        s.record_agent_resume_id(owner, agent_id, None);
+    }
+    Ok(ReservedSpawn {
+        plan: AgentSpawnPlan {
+            launch,
+            root: key.root.clone(),
+            cwd: if scoped {
+                key.root.clone()
+            } else {
+                s.agent_process_cwd(owner, &key.root)
+            },
+            agent_id: agent_id.to_string(),
+            model_choice: model_choice.clone(),
+            recorded_resume_id,
+            probes: s.session_probes(),
+            session_token: session_token.clone(),
+            secret_launch,
+            mcp_surface: s.agent_mcp_surface(owner, agent_id),
+            cli_readings: Arc::clone(&s.cli_readings),
+        },
+        holding: SpawnHolding {
+            owner: owner.to_string(),
+            agent_id: agent_id.to_string(),
+            claim: SpawnClaim::take(s, key),
+            carried,
+            token_lease: session_token_lease,
+        },
+    })
+}
+
+/// A replacement can also retire an agent of a previous checkout owner.
+/// This operation and its session-end saves require Device.
+fn retire_spawn_predecessors(s: &mut AppState, key: &TabKey, owner: &str) -> Option<ScreenHandle> {
     let replaced = s
         .session_registry
         .agent_snapshot(key)
@@ -425,46 +582,7 @@ pub(in crate::app) fn reserve_agent_spawn(
             s.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
         }
     }
-    let secret_launch = s.mint_secret_launch(&issuer, &project_id);
-    let session_token = uuid::Uuid::new_v4().to_string();
-    // Before the child exists, because the child dials the done socket as soon
-    // as it is up and an unregistered token is an unauthorized report.
-    let session_token_lease =
-        s.session_registry
-            .install_mcp_token(agent_id.to_string(), session_token.clone(), issuer);
-    let recorded_resume_id = (!force_fresh)
-        .then(|| s.resumable_session_id(owner, agent_id, &key.root, model_choice.provider))
-        .flatten();
-    if (force_fresh || recorded_resume_id.is_none())
-        && s.recorded_resume_id(owner, agent_id).is_some()
-    {
-        s.record_agent_resume_id(owner, agent_id, None);
-    }
-    Ok(ReservedSpawn {
-        plan: AgentSpawnPlan {
-            launch,
-            root: key.root.clone(),
-            cwd: s.agent_process_cwd(owner, &key.root),
-            agent_id: agent_id.to_string(),
-            model_choice: model_choice.clone(),
-            recorded_resume_id,
-            probes: s.session_probes(),
-            session_token: session_token.clone(),
-            secret_launch,
-            mcp_surface: s.agent_mcp_surface(owner, agent_id),
-            cli_readings: Arc::clone(&s.cli_readings),
-        },
-        role: TabRole::Agent {
-            owner: owner.to_string(),
-            agent_id: agent_id.to_string(),
-            provider: model_choice.provider,
-        },
-        holding: SpawnHolding {
-            claim: SpawnClaim::take(s, key),
-            carried,
-            token_lease: session_token_lease,
-        },
-    })
+    carried
 }
 
 /// Open the child, with the app mutex RELEASED.
@@ -518,37 +636,30 @@ pub(in crate::app) fn open_agent_session(
     conversation_id: &str,
     timer: &FrameTimer,
 ) -> Result<Option<OpenedSession>, StartFailure> {
-    let ReservedSpawn {
-        plan,
-        role,
-        holding,
-    } = reserved;
-    let session_is_over = match &role {
-        TabRole::Agent {
-            owner, agent_id, ..
-        } => !timer
-            .lock(state)
-            .agent_target_exists(owner, agent_id, conversation_id, &key.root),
-        TabRole::Shell => false,
-    };
-    if session_is_over {
-        holding.abandon(state, String::new(), timer);
-        return Ok(None);
-    }
-    let choice = plan.model_choice.clone();
-    let context = match &role {
-        TabRole::Agent {
-            owner, agent_id, ..
-        } => {
-            if crate::router::is_router_agent(agent_id) {
-                Ok(None)
-            } else {
-                let app = timer.lock(state);
-                agent_recovery_context(&app, owner, agent_id).map(Some)
-            }
+    let ReservedSpawn { plan, holding } = reserved;
+    let owner = &holding.owner;
+    let agent_id = &holding.agent_id;
+    let context = {
+        let app = state.lock_spawn(timer, key, owner, agent_id, |_| true);
+        if !spawn_target_exists(
+            &app,
+            !spawn::device(&app),
+            key,
+            owner,
+            agent_id,
+            conversation_id,
+        ) {
+            drop(app);
+            holding.abandon(state, (), timer);
+            return Ok(None);
         }
-        TabRole::Shell => Ok(None),
+        if crate::router::is_router_agent(agent_id) {
+            Ok(None)
+        } else {
+            agent_recovery_context(&app, owner, agent_id).map(Some)
+        }
     };
+    let choice = plan.model_choice.clone();
     let recovery_context = match context {
         Ok(context) => context,
         Err(error) => return Err(holding.abandon(state, StartFailure::Failed(error), timer)),
@@ -564,12 +675,6 @@ pub(in crate::app) fn open_agent_session(
             resume_session_id,
             recorded_name_is_gone,
         } = ready;
-        let TabRole::Agent {
-            owner, agent_id, ..
-        } = role
-        else {
-            unreachable!("an agent reservation always names an agent")
-        };
         let mut request = agent_open_request(
             PreparedAgentLaunch {
                 compaction_policy,
@@ -582,7 +687,7 @@ pub(in crate::app) fn open_agent_session(
             locator,
         );
         request.recovery_context = recovery_context;
-        Tab::spawn_agent_keyed(owner, agent_id, key.root.clone(), request)
+        Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)
             .map(|(tab, output)| (tab, output, recorded_name_is_gone))
             .map_err(StartFailure::Failed)
     });
@@ -656,7 +761,28 @@ pub(in crate::app) fn publish_agent_tab(
     let inherited;
     let stranded;
     {
-        let mut s = timer.lock(state);
+        let (reported_model, reported_effort) = tab.session.active_choice();
+        let has_reported_model = reported_model.is_some();
+        let running = reported_model.or_else(|| model_choice.model.clone());
+        let running_effort = if has_reported_model {
+            reported_effort
+        } else {
+            reported_effort.or_else(|| model_choice.effort.clone())
+        };
+        // Forgetting a failed resume and changing the runtime model each
+        // need additional saves. Keep those and checkout-wide client handoff
+        // on the legacy path. An ordinary open only writes its lineage.
+        let guard = state.lock_spawn(timer, key, &owner, &agent_id, |app| {
+            !recorded_name_is_gone
+                && !app.session_registry.has_other_waiting_screen(key)
+                && app.recorded_active_model(&owner, &agent_id) == running
+                && app.recorded_active_effort(&owner, &agent_id) == running_effort
+        });
+        // Keep registration, the lineage save and the instance install
+        // atomic for registry readers. No tab without an instance escapes.
+        let scoped = !spawn::device(&guard);
+        let mut s = AgentWrite::guarded(state, timer, guard);
+        spawn::assert_agent(&agent_id);
         let policy_current = tab
             .session
             .compaction_launch_identity()
@@ -682,19 +808,11 @@ pub(in crate::app) fn publish_agent_tab(
             s.forget_agent_context(&owner, &agent_id);
         }
         inherited = inherit_waiting_clients(&mut s, key, &tab);
-        let (reported_model, reported_effort) = tab.session.active_choice();
-        let has_reported_model = reported_model.is_some();
-        let running = reported_model.or_else(|| model_choice.model.clone());
-        let running_effort = if has_reported_model {
-            reported_effort
-        } else {
-            reported_effort.or_else(|| model_choice.effort.clone())
-        };
         let project = s.project_of(&owner).ok();
         s.session_registry.insert_opened(key.clone(), tab, project);
         claim.settle(&mut s);
         s.record_agent_runtime_choice(&owner, &agent_id, running, running_effort);
-        stranded = !s.agent_target_exists(&owner, &agent_id, conversation_id, &key.root);
+        stranded = !spawn_target_exists(&s, scoped, key, &owner, &agent_id, conversation_id);
         if stranded {
             s.retire_tab(key, "closed");
         } else {
@@ -900,3 +1018,6 @@ mod tests {
         assert_eq!(allocations, 0);
     }
 }
+
+#[cfg(test)]
+mod claim_tests;

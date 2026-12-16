@@ -61,16 +61,17 @@ impl Fixture {
 #[test]
 fn activity_admission_is_timed_and_named() {
     let fixture = Fixture::new();
+    assert!(fixture.report("warm provider identity"));
     let samples = fixture.clock.capture_phases();
     assert!(fixture.report("observed activity"));
     let captured = samples.snapshot();
     assert_eq!(
-        captured["agent.activity"]["entered.lock"]["count"], 1,
-        "activity admission must join frame timing: {captured}"
+        captured["agent.activity"]["entered.lock"]["count"], 2,
+        "activity admission and installation must join frame timing: {captured}"
     );
     assert_eq!(
         fixture.clock.stats()["methods"]["agent.activity"]["served"],
-        1
+        2
     );
 }
 

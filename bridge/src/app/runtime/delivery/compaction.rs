@@ -7,6 +7,8 @@
 //! the queue and travels on the drain the session's return to waiting sets
 //! off, so it lands on the compacted context.
 
+use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
+use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState, PendingAgentTurn, Spawned};
 use crate::harness::{harness_for, AgentSession, Turn};
 use crate::models::ModelChoice;
@@ -42,6 +44,51 @@ pub(in crate::app) struct CompactionSend {
 
 const BLOCKED_COMPACTION: &str = "Automatic compaction unavailable: ";
 
+/// A blocked compaction can fail a task and wake a different conversation.
+/// Recheck the policy under Device before reporting such a failure.
+pub(super) fn refuse_blocked_compaction(
+    state: &AppMutex,
+    turn: &PendingAgentTurn,
+    timer: &FrameTimer,
+) -> Option<String> {
+    let mut app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
+    if !device(&app) {
+        let session = app.session_for_turn(turn)?;
+        if !session
+            .admitted_compaction_policy()?
+            .capabilities
+            .between_turn_compact
+            || app.has_managed_compaction_failure(&turn.owner, &turn.agent_id)
+        {
+            drop(app);
+            app = timer.lock(state);
+        }
+    }
+    app.refuse_blocked_compaction(turn)
+}
+
+/// Polling a terminal can wait for its process. Keep the session and the
+/// exact inputs to that decision, then check them again before withdrawing.
+struct CompactionCandidate {
+    session: Arc<dyn AgentSession>,
+    instructions: Option<String>,
+    context: Option<u64>,
+}
+
+impl CompactionCandidate {
+    fn due(&self, spawned: Spawned) -> bool {
+        self.instructions.is_some()
+            || (spawned == Spawned::Warm && self.session.automatic_compaction_due(self.context))
+            || managed_resume_compaction_due(self.session.as_ref(), self.context)
+    }
+
+    fn still_matches(&self, current: &Self) -> bool {
+        Arc::ptr_eq(&self.session, &current.session)
+            && self.instructions == current.instructions
+            && self.context == current.context
+    }
+}
+
 impl AppState {
     /// A managed command disable only blocks input once the fallback threshold
     /// is reached. Keep one durable failure on this agent's conversation so a
@@ -59,6 +106,7 @@ impl AppState {
         if policy.capabilities.between_turn_compact
             || !policy.automatic_due(agent.last_context_tokens)
         {
+            assert_agent(&turn.agent_id);
             self.clear_managed_compaction_failure(&turn.owner, &turn.agent_id);
             return None;
         }
@@ -101,12 +149,12 @@ impl AppState {
         spawned: Spawned,
         prompt: &str,
     ) -> bool {
-        self.compaction_before(turn, spawned, prompt).is_some()
+        self.compaction_before(turn, spawned, prompt)
+            .is_some_and(|candidate| candidate.due(spawned))
     }
 
-    /// The compaction `turn` should wait for, with the focus it carries:
-    /// `Some(Some(..))` for one an agent asked for, `Some(None)` for an
-    /// automatic one, `None` for none.
+    /// The session and context to check before this turn. A requested
+    /// compaction carries instructions even if the automatic one is not due.
     ///
     /// Warm sessions use their observed policy. A cold Claude managed fallback
     /// also acts on saved context using its captured admission policy: native
@@ -134,7 +182,7 @@ impl AppState {
         turn: &PendingAgentTurn,
         spawned: Spawned,
         prompt: &str,
-    ) -> Option<Option<String>> {
+    ) -> Option<CompactionCandidate> {
         let eligible = !turn.interrupt
             && harness_for(turn.model_choice.provider).compacts_on_command()
             && !is_compaction(prompt);
@@ -143,16 +191,18 @@ impl AppState {
             .ok()?
             .by_id(&turn.agent_id)
             .filter(|agent| eligible && agent.working_since.is_none())?;
-        let session = self.session_for_turn(turn)?;
-        if spawned == Spawned::Warm {
-            if let Some(instructions) = self.compactions.ready(&turn.owner, &turn.agent_id) {
-                return Some(Some(instructions.to_string()));
-            }
-            if session.automatic_compaction_due(agent.last_context_tokens) {
-                return Some(None);
-            }
-        }
-        managed_resume_compaction_due(session.as_ref(), agent.last_context_tokens).then_some(None)
+        let instructions = if spawned == Spawned::Warm {
+            self.compactions
+                .ready(&turn.owner, &turn.agent_id)
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        Some(CompactionCandidate {
+            session: self.session_for_turn(turn)?,
+            instructions,
+            context: agent.last_context_tokens,
+        })
     }
 
     /// The live session of exactly the agent and conversation `turn` names.
@@ -174,11 +224,20 @@ impl AppState {
         turn: &PendingAgentTurn,
         spawned: Spawned,
         prompt: &str,
+        observed: CompactionCandidate,
     ) -> Option<CompactionSend> {
-        let instructions = self.compaction_before(turn, spawned, prompt)?;
-        let session = self.session_for_turn(turn)?;
+        let current = self.compaction_before(turn, spawned, prompt)?;
+        if !observed.still_matches(&current) {
+            return None;
+        }
+        let CompactionCandidate {
+            instructions,
+            session,
+            ..
+        } = current;
         let maintenance = instructions.is_none() && self.compaction_precedes_only_maintenance(turn);
         if instructions.is_some() {
+            assert_agent(&turn.agent_id);
             self.compactions.withdraw(&turn.owner, &turn.agent_id);
         }
         Some(CompactionSend {
@@ -210,11 +269,10 @@ impl AppState {
     /// What Build knows as `command` goes to the session: the sequence its
     /// row will follow, the focus the harness will keep, and the context the
     /// agent's last turn left.
-    fn compaction_about_to_send(&mut self, send: &CompactionSend, command: &str) -> SentCompaction {
+    fn compaction_about_to_send(&self, send: &CompactionSend, command: &str) -> SentCompaction {
         let sent_after = self
-            .edit_agent_conversation(&send.owner, &send.agent_id, |thread, _| {
-                Ok(thread.last_sequence())
-            })
+            .agent_conversation(&send.owner, Some(&send.agent_id))
+            .map(|thread| thread.last_sequence())
             .unwrap_or_default();
         let context_before = self
             .entity_agents(&send.owner)
@@ -233,7 +291,9 @@ impl AppState {
             },
         }
     }
+}
 
+impl AgentWrite<'_> {
     /// Stamp the compaction last sent to this agent, if it has not been
     /// measured yet, with `context_after` — the first context reported since
     /// — onto the row it produced.
@@ -243,6 +303,7 @@ impl AppState {
         agent_id: &str,
         context_after: u64,
     ) {
+        assert_agent(agent_id);
         let Some(sent) = self.compactions.take_sent(owner, agent_id) else {
             return;
         };
@@ -292,9 +353,20 @@ pub(in crate::app) fn compact_before_turn(
     prompt: &str,
     timer: &FrameTimer,
 ) -> bool {
-    let send = timer
-        .lock(state)
-        .take_compaction_before(turn, spawned, prompt);
+    let candidate = state
+        .lock_agent(timer, &turn.owner, &turn.agent_id)
+        .compaction_before(turn, spawned, prompt);
+    let Some(candidate) = candidate.filter(|candidate| candidate.due(spawned)) else {
+        return false;
+    };
+    let send = {
+        let mut app = if turn.is_stall_maintenance() {
+            timer.lock(state)
+        } else {
+            state.lock_agent(timer, &turn.owner, &turn.agent_id)
+        };
+        app.take_compaction_before(turn, spawned, prompt, candidate)
+    };
     send.is_some_and(|send| send_compaction(state, timer, &send))
 }
 
@@ -305,7 +377,7 @@ pub(in crate::app) fn compact_before_turn(
 /// and the pump records only a context it has not recorded before, so the
 /// stale reading later snapshots still carry cannot ask for a second one.
 /// What Build knew as it sent it waits in the ledger for the next context,
-/// which [`AppState::stamp_sent_compaction`] writes onto its row. A session
+/// which [`AgentWrite::stamp_sent_compaction`] writes onto its row. A session
 /// that refuses the command is logged and nothing is recorded; its reading is
 /// kept for the next turn.
 pub(in crate::app) fn send_compaction(
@@ -316,11 +388,16 @@ pub(in crate::app) fn send_compaction(
     let command =
         harness_for(send.model_choice.provider).compaction_command(send.instructions.as_deref());
     let sent = {
-        let mut app = timer.lock(state);
+        let mut app = if send.maintenance {
+            timer.lock(state)
+        } else {
+            state.lock_agent(timer, &send.owner, &send.agent_id)
+        };
         if !app.compaction_generation_is_current(send) {
             return false;
         }
         if send.maintenance {
+            assert_agent(&send.agent_id);
             app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
         }
         app.compaction_about_to_send(send, &command)
@@ -334,10 +411,13 @@ pub(in crate::app) fn send_compaction(
         eprintln!("compact {}/{}: {refused}", send.owner, send.agent_id);
         return false;
     }
-    let mut app = timer.lock(state);
+    let record_start =
+        send.session.terminal().is_some() && !send.session.observes_compaction_start();
+    let app = state.lock_agent(timer, &send.owner, &send.agent_id);
     if !app.compaction_generation_is_current(send) {
         return false;
     }
+    let mut app = AgentWrite::reserved(state, timer, app);
     if !send.maintenance {
         app.record_work_after_stall_maintenance(
             &send.owner,
@@ -345,7 +425,7 @@ pub(in crate::app) fn send_compaction(
             &crate::store::now_rfc3339(),
         );
     }
-    if send.session.terminal().is_some() && !send.session.observes_compaction_start() {
+    if record_start {
         app.record_agent_activity(
             &send.owner,
             &send.agent_id,
@@ -354,6 +434,7 @@ pub(in crate::app) fn send_compaction(
         );
     }
     app.forget_agent_context(&send.owner, &send.agent_id);
+    assert_agent(&send.agent_id);
     app.compactions.sent(&send.owner, &send.agent_id, sent);
     true
 }

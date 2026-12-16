@@ -24,9 +24,9 @@ impl AppState {
         Some((roster.by_id_mut(agent_id)?, self.store.as_ref()))
     }
 
-    /// The committed reset also patches checkpoints, even for a borrowed
-    /// record. Plan and run IDs can coincide, so check each typed key.
-    pub(in crate::app) fn assert_reset_record_scope(&self, owner: &str) {
+    /// An owner can be present only in the checkpoints while its live
+    /// record is borrowed. Plan and run IDs can coincide, so check both.
+    pub(in crate::app) fn assert_owner_record_scope(&self, owner: &str) {
         if !cfg!(any(debug_assertions, test)) {
             return;
         }
@@ -40,7 +40,7 @@ impl AppState {
 
     pub(in crate::app) fn replace_reset_agent_record(&mut self, agent: Agent) {
         let owner = &agent.owner_id;
-        self.assert_reset_record_scope(owner);
+        self.assert_owner_record_scope(owner);
         let (roster, summary, error) = if let Some(run) = self.runs.get_mut(owner) {
             (&mut run.agents, &mut run.last_summary, &mut run.last_error)
         } else {

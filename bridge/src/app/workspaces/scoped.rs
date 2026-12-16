@@ -10,3 +10,7 @@ pub(in crate::app) fn scope(
 ) -> Option<ScopeSet> {
     None
 }
+
+pub(in crate::app) fn route(_method: &str) -> Option<crate::app::rpc::ReservedRoute> {
+    None
+}

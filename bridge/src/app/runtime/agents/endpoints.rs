@@ -1,4 +1,5 @@
 use crate::app::runtime::terminals::{terminal_scope_root, TerminalAttachError};
+use crate::app::transactions::AgentWrite;
 use crate::app::{
     agent_tab_id, attach_to_tab, attach_view, optional_nonempty_string, require_str,
     AddressedSession, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic, PendingAgentTurn,
@@ -1523,6 +1524,18 @@ impl AppState {
             .collect()
     }
 
+    pub(in crate::app) fn note_self_report(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        instance: &SessionInstance,
+        report: SelfReport,
+    ) {
+        AgentWrite::inline(self).note_self_report(owner, agent_id, instance, report)
+    }
+}
+
+impl AgentWrite<'_> {
     /// Write down what a session said about itself.
     ///
     /// Compared before it is written, so a session that names its conversation

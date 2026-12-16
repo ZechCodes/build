@@ -5,6 +5,8 @@ use crate::orchestrator::{ActivePlan, ActiveRun};
 use crate::store::{now_rfc3339, PersistedPlan, PersistedRun, Store};
 use crate::thread::ThreadDetail;
 
+mod agent_write;
+pub(in crate::app) use agent_write::AgentWrite;
 mod committed;
 pub(super) mod direct;
 mod notices;
@@ -221,6 +223,16 @@ impl AppState {
     }
 
     fn run_record(&self, run_id: &str, active: &ActiveRun, clock: EntityClock) -> PersistedRun {
+        self.run_record_with_branch(run_id, active, clock, active.worktree.branch())
+    }
+
+    fn run_record_with_branch(
+        &self,
+        run_id: &str,
+        active: &ActiveRun,
+        clock: EntityClock,
+        branch: String,
+    ) -> PersistedRun {
         let now = now_rfc3339();
         let created_at = clock.created_at.unwrap_or_else(|| now.clone());
         let updated_at = clock.updated_at.unwrap_or(now);
@@ -232,7 +244,7 @@ impl AppState {
             project_path,
             base_branch: active.worktree.base_branch.clone(),
             state: active.run.state,
-            branch: active.worktree.branch(),
+            branch,
             worktree_name: active.worktree.name.clone(),
             worktree_path: active.worktree.path.display().to_string(),
             base_sha: active.base_sha.clone(),

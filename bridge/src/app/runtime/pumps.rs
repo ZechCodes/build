@@ -1,3 +1,6 @@
+use super::agents::records::record_activity_in;
+use super::agents::scoped::spawn::{assert_agent, device};
+use crate::app::transactions::AgentWrite;
 use crate::app::{
     off_the_workers, record_activity, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic,
     PumpWake, SelfReport, TabKey, TabPumps, TabRole, AGENT_DELIVERY_METHOD,
@@ -6,7 +9,7 @@ use crate::app::{
 use crate::harness::{AgentSession, AgentStatus};
 use crate::screen::{ScreenHandle, TERM_FLUSH_MS};
 use crate::thread::SessionInstance;
-use crate::timing::LoggedAppLock;
+use crate::timing::{FrameTimer, LockedFor, LoggedAppLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -132,7 +135,51 @@ struct StatusPump {
     recorded_limit: super::usage_limits::UsageObservation,
 }
 
+/// Decide whether this report also needs device-wide recovery before the
+/// first write. The caller fences the session under the final admission.
+fn lock_for_report<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    instance: &SessionInstance,
+    needs_device: impl FnOnce(&AppState) -> bool,
+) -> LockedFor<'a, AppState> {
+    let app = state.lock_agent(timer, &instance.entity_id, &instance.agent_id);
+    if !device(&app) && needs_device(&app) {
+        drop(app);
+        timer.lock(state)
+    } else {
+        app
+    }
+}
+
 impl StatusPump {
+    /// A new limit belongs to the device. A successful response can also
+    /// resume other agents. Check for that debt before changing any state.
+    fn status_write<'a>(
+        &self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        snapshot: &crate::harness::SessionStatusSnapshot,
+    ) -> AgentWrite<'a> {
+        let guard = if snapshot.usage_limit.is_some() {
+            timer.lock(state)
+        } else {
+            let instance = &self.instance;
+            lock_for_report(state, timer, instance, |app| {
+                (self.recorded_limit.succeeded(snapshot) && !app.usage_limits.is_empty())
+                    // A new Working interval can promote a consumed task dispatch.
+                    || (snapshot.status == AgentStatus::Working
+                        && app.pending_task_completion_authority.contains_key(&instance.agent_id))
+                    || (new_success(snapshot, self.recorded_completed_success_count)
+                        && app.has_managed_compaction_failure(
+                            &instance.entity_id,
+                            &instance.agent_id,
+                        ))
+            })
+        };
+        AgentWrite::reserved(state, timer, guard)
+    }
+
     /// Write one snapshot down, and drain if it freed a turn that was waiting.
     /// Whether to go on watching: not once the session has ended, or the tab
     /// has passed to another session.
@@ -142,19 +189,12 @@ impl StatusPump {
         };
         let status_timer = self.frame_clock.frame("agent.poll_status");
         let (ended, retry_deferred, clock) = {
-            #[cfg(test)]
-            let mut timing = status_timing::GuardSpan::start();
-            let mut app_guard = status_timer.lock(&state);
-            let app: &mut AppState = &mut app_guard;
-            #[cfg(test)]
-            if let Some(timing) = timing.as_mut() {
-                timing.acquired();
-            }
+            let mut app = self.status_write(&state, &status_timer, snapshot);
             let Some(session) = self.session.upgrade() else {
                 return false;
             };
             let instance = &self.instance;
-            if !still_pumping_instance(app, &self.key, &session, instance) {
+            if !still_pumping_instance(&app, &self.key, &session, instance) {
                 return false;
             }
             // The stream can close while an observed Working snapshot waits
@@ -168,7 +208,7 @@ impl StatusPump {
             let carried_clock = Self::carried_working_clock(
                 &mut self.carries_restart_clock,
                 instance,
-                app,
+                &app,
                 snapshot,
             );
             let refresh_metadata = app.record_agent_status_snapshot_for_pump(
@@ -196,9 +236,9 @@ impl StatusPump {
                 self.recorded_context = None;
                 self.recorded_context_reset_count = snapshot.context_reset_count;
             }
-            record_new_turn_context(app, instance, snapshot, &mut self.recorded_context);
+            record_new_turn_context(&mut app, instance, snapshot, &mut self.recorded_context);
             record_compaction_recovery(
-                app,
+                &mut app,
                 instance,
                 snapshot,
                 session
@@ -224,9 +264,9 @@ impl StatusPump {
                 || match snapshot.status {
                     // ADK can keep reporting Working after the parent turn closes.
                     AgentStatus::Working => {
-                        turn_ended && has_queued_delivery(app, owner, &instance.agent_id)
+                        turn_ended && has_queued_delivery(&app, owner, &instance.agent_id)
                     }
-                    _ => something_waits_for_the_turn(app, owner, &instance.agent_id),
+                    _ => something_waits_for_the_turn(&mut app, owner, &instance.agent_id),
                 };
             #[cfg(test)]
             status_publication_probe::before_final_publication();
@@ -239,6 +279,8 @@ impl StatusPump {
             }
             (ended, retry_deferred, Arc::clone(&app.frame_clock))
         };
+        #[cfg(test)]
+        status_timing::record(&status_timer);
         drop(status_timer);
         if retry_deferred {
             let timer = clock.frame(AGENT_DELIVERY_METHOD);
@@ -291,6 +333,7 @@ fn record_compaction_recovery(
     completed_success_count: &mut u64,
 ) {
     if completed_success(snapshot, completed_success_count) {
+        assert_agent(&instance.agent_id);
         app.clear_managed_compaction_failure_after_turn(
             &instance.entity_id,
             &instance.agent_id,
@@ -302,13 +345,18 @@ fn record_compaction_recovery(
 
 /// A completed parent turn may still have background work. Clear only after
 /// the successful terminal result settles to Waiting, never for partial output.
+fn new_success(snapshot: &crate::harness::SessionStatusSnapshot, recorded: u64) -> bool {
+    snapshot.status == AgentStatus::Waiting
+        && snapshot.successful_turn_count > recorded
+        && snapshot.usage_limit.is_none()
+}
+
 fn completed_success(snapshot: &crate::harness::SessionStatusSnapshot, recorded: &mut u64) -> bool {
-    if snapshot.status != AgentStatus::Waiting {
-        return false;
+    let succeeded = new_success(snapshot, *recorded);
+    if snapshot.status == AgentStatus::Waiting {
+        *recorded = snapshot.successful_turn_count;
     }
-    let succeeded = snapshot.successful_turn_count > *recorded;
-    *recorded = snapshot.successful_turn_count;
-    succeeded && snapshot.usage_limit.is_none()
+    succeeded
 }
 
 #[cfg(test)]
@@ -343,6 +391,7 @@ fn compaction_recovery_keeps_a_successful_turn_until_normal_turn_completion() {
 /// Whether an agent whose turn just ended has something waiting for it: a
 /// queued turn, or a compaction it asked for mid-turn, which is ready now.
 fn something_waits_for_the_turn(app: &mut AppState, owner: &str, agent_id: &str) -> bool {
+    assert_agent(agent_id);
     let compaction_ready = app.compactions.turn_ended(owner, agent_id);
     compaction_ready || has_queued_delivery(app, owner, agent_id)
 }
@@ -361,7 +410,7 @@ fn has_queued_delivery(app: &AppState, owner: &str, agent_id: &str) -> bool {
 /// the snapshots that follow still carry the reading from before it until the
 /// harness reports a new one, and writing that back would ask again.
 fn record_new_turn_context(
-    app: &mut AppState,
+    app: &mut AgentWrite<'_>,
     instance: &SessionInstance,
     snapshot: &crate::harness::SessionStatusSnapshot,
     recorded: &mut Option<crate::harness::TurnContext>,
@@ -722,7 +771,7 @@ impl ActivityPump {
             return false;
         };
         let timer = self.frame_clock.frame("agent.activity_surfaces");
-        let mut state = timer.lock(&state);
+        let mut state = state.lock_agent(&timer, &self.instance.entity_id, &self.instance.agent_id);
         if !still_pumping_instance(&state, &self.key, &session, &self.instance) {
             return false;
         }
@@ -778,30 +827,43 @@ impl ActivityPump {
             return false;
         };
         let said = SelfReport::read(&session);
-        let mut s = timer.lock(&state);
+        let owner = &instance.entity_id;
+        let agent = &instance.agent_id;
+        // Failure reports reconcile receipts and may notify another agent
+        // or task. They retain device-wide admission through publication.
+        let turn_failed = matches!(
+            report.activity,
+            crate::harness::AgentActivity::TurnFailed { .. }
+        );
+        let guard = if turn_failed {
+            timer.lock(&state)
+        } else {
+            lock_for_report(&state, timer, instance, |app| {
+                matches!(
+                    report.activity,
+                    crate::harness::AgentActivity::Compaction { completed: true }
+                ) && app.has_managed_compaction_failure(owner, agent)
+            })
+        };
+        let mut s = AgentWrite::reserved(&state, timer, guard);
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return false;
         }
         // A newer turn can be consumed while this report waits for admission.
         // Reconcile its bounded receipt only after locking and session fencing.
-        let operations = failure_receipt_operations(&session, report);
-        for operation in operations {
-            if let Err(error) =
-                s.record_native_operation_seen(&instance.entity_id, &instance.agent_id, &operation)
-            {
+        for operation in failure_receipt_operations(&session, report) {
+            if let Err(error) = s.record_native_operation_seen(owner, agent, &operation) {
                 eprintln!("provider failure receipt {operation}: {error}");
             }
         }
-        s.note_self_report(&instance.entity_id, &instance.agent_id, instance, said);
-        let published_owner = record_activity(
-            &mut s,
-            &self.key,
-            &instance.entity_id,
-            &instance.agent_id,
-            report,
-        );
+        s.note_self_report(owner, agent, instance, said);
+        let published_owner = if turn_failed {
+            record_activity(&mut s, &self.key, owner, agent, report)
+        } else {
+            record_activity_in(&mut s, &self.key, owner, agent, report)
+        };
         if !published_owner {
-            s.publish_owner_snapshot_projection(&instance.entity_id);
+            s.publish_owner_snapshot_projection(owner);
         }
         drop(s);
         true

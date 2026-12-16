@@ -522,6 +522,49 @@ fn session_scoped(
     Some(outcome.map_err(|error| scoped_session_refusal(method, params, error)))
 }
 
+/// A layer can give the mutex back during persistence while retaining the
+/// dispatch grant. Hand any deferred job back before running it.
+pub(in crate::app) type ReservedRoute =
+    for<'a> fn(
+        &'a AppMutex,
+        &'a FrameTimer,
+        crate::timing::LockedFor<'a, AppState>,
+        &str,
+        &Value,
+        &SessionSender,
+    ) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>);
+
+fn reserved_route(method: &str) -> Option<ReservedRoute> {
+    use crate::app::{runtime::agents, tracker, workspaces};
+    agents::scoped::route(method)
+        .or_else(|| tracker::scoped::route(method))
+        .or_else(|| workspaces::scoped::route(method))
+}
+
+/// A previous registry write can leave reconciliation for the next
+/// dispatcher. That work scans the entire device, even on a local verb.
+/// Re-enter before any authorization checks or mutation, never upgrade.
+fn route_guard<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    method: &str,
+    params: &Value,
+) -> Result<crate::timing::LockedFor<'a, AppState>, ApiError> {
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+    let app = state
+        .dispatch_lock(timer, method, params, None)
+        .map_err(ApiError::busy)?;
+    if app.device_lifecycle_dirty.get()
+        && !app
+            .reservation()
+            .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+    {
+        drop(app);
+        return Ok(timer.lock(state));
+    }
+    Ok(app)
+}
+
 /// Everything else: `route` (v1 first, legacy second) under a short-held lock,
 /// with the git work it defers run with the mutex released.
 fn routed(
@@ -538,9 +581,7 @@ fn routed(
     #[cfg(test)]
     timer.mark_request("dispatch_start");
     let (dispatched, deferred) = {
-        let mut app = state
-            .dispatch_lock(timer, method, params, None)
-            .map_err(ApiError::busy)?;
+        let mut app = route_guard(state, timer, method, params)?;
         if !context.method_is_live(method) {
             return Err(ApiError::unavailable("request authorization has ended"));
         }
@@ -552,7 +593,10 @@ fn routed(
         // Archive admission precedes deferred-work/queue capture, under the
         // dispatch guard already held by this route rather than a new entry.
         app.guard_archived_rpc(method, params)?;
-        app.dispatch_deferring_with_context(method, params, Some(context))
+        match reserved_route(method) {
+            Some(route) => route(state, timer, app, method, params, context),
+            None => app.dispatch_deferring_with_context(method, params, Some(context)),
+        }
     };
     #[cfg(test)]
     timer.mark_request("dispatch_end");

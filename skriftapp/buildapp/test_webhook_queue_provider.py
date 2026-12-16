@@ -273,6 +273,7 @@ async def test_a_check_that_finds_the_key_does_not_say_none_is_stored(monkeypatc
     await witness(maker)
     restart_with(monkeypatch, OTHER_APP_SECRET, rotation=APP_SECRET)
     app = app_on(maker)
+    caplog.clear()  # the replica that made the key said it was ready too
     with caplog.at_level(logging.INFO):
         await open_existing_key(app)
         await rotation_checks(app, 2)

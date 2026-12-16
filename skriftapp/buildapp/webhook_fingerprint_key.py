@@ -424,6 +424,12 @@ class FingerprintKeyStore:
         self._said_ready: tuple[StoredKey, bool] | None = None
         self._roots = tuple(zip(SECRET_NAMES, (AppSecret(secret) for secret in app_secrets)))
 
+    @property
+    def rotating(self) -> bool:
+        """Whether this process was given a second app secret: the one being rotated
+        away from, beside ``SECRET_KEY``."""
+        return len(self._roots) > 1
+
     async def key(self) -> bytes:
         """The key. One is made now only on first use: by a process that has used no
         key, over a queue that holds no call."""

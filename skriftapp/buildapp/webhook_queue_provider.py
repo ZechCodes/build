@@ -15,9 +15,11 @@ no log and no reply.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import os
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from advanced_alchemy.extensions.litestar import SQLAlchemyPlugin
@@ -28,6 +30,9 @@ from buildapp.webhook_fingerprint_key import ROTATION_SECRET_ENV, FingerprintKey
 from buildapp.webhook_queue import WebhookQueue
 
 logger = logging.getLogger(__name__)
+
+# How long a replica given a rotation secret waits between its checks of the stored key.
+ROTATION_CHECK_EVERY = 60.0
 
 
 @dataclass(frozen=True)
@@ -83,16 +88,43 @@ def key_store_for_app(app) -> FingerprintKeyStore:
     return store
 
 
-async def open_existing_key(app) -> None:
-    """At startup, open the key if one exists: a rotation's second wrap is then written,
-    and the wrap versions logged, before any webhook call arrives. This makes no key and
-    never stops startup; what it could not do is logged and found again on first use."""
+async def open_existing_key(app, when: str = "at startup") -> None:
+    """Open the key if one exists: a rotation's second wrap is then written, and the
+    wrap versions logged, with no webhook call. This makes no key and never raises;
+    what it could not do is logged and found again on first use. A replica given a
+    rotation secret also says when it found no key, since a rotation waits on that."""
     try:
-        await key_store_for_app(app).existing_key()
+        store = key_store_for_app(app)
+        found = await store.existing_key()
     except KeyUnavailable as error:
-        logger.error("webhook fingerprint key unavailable at startup: %s", said_of(error))
+        logger.error("webhook fingerprint key unavailable %s: %s", when, said_of(error))
     except Exception as error:  # noqa: BLE001 - e.g. a database not yet migrated; its text is not ours to repeat
-        logger.error("webhook fingerprint key not checked at startup: %s", said_of(error))
+        logger.error("webhook fingerprint key not checked %s: %s", when, said_of(error))
+    else:
+        if found is None and store.rotating:
+            logger.info("webhook fingerprint key: none stored %s; this rotation has no key to wrap yet", when)
+
+
+def rotating(app) -> bool:
+    """Whether ``app`` was given a rotation secret beside ``SECRET_KEY``. An app whose
+    key store cannot be built is not: its startup check has said why."""
+    try:
+        return key_store_for_app(app).rotating
+    except Exception:  # noqa: BLE001 - e.g. no app secret at all
+        return False
+
+
+async def recheck_key_during_rotation(
+    app, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+) -> None:
+    """Every minute until cancelled, do again what startup did. A replica that started
+    before the key was made cannot count on a webhook call to bring it back to the
+    store: a replica still on the old secret may make the key and take every call
+    until it stops. So a replica given a rotation secret returns on its own, and
+    ``SECRET_KEY`` has its wrap before the other secret is taken away."""
+    while True:
+        await sleep(ROTATION_CHECK_EVERY)
+        await open_existing_key(app, "at a rotation check")
 
 
 async def webhook_queue_for_app(app) -> WebhookQueue:

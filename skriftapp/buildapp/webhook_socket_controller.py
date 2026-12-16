@@ -7,7 +7,8 @@ the device row it authenticated against (id, epoch and creation time) and served
 ``DeliverySession``; anything else closes 4401.
 
 On startup of an app serving the socket this module also starts the scheduled sweep and, on PostgreSQL, the
-cross-replica wake listener; both stop on shutdown.
+cross-replica wake listener. An app given a rotation secret also checks the stored fingerprint key every
+minute, so the rotation does not wait on a webhook call. All of them stop on shutdown.
 """
 
 from __future__ import annotations
@@ -29,7 +30,14 @@ from buildapp import bridge_http_auth as auth
 from buildapp.clock import utc_now
 from buildapp.email_message import provide_public_base_url
 from buildapp.webhook_queue import DeviceActor, WebhookQueue
-from buildapp.webhook_queue_provider import app_session_maker, open_existing_key, said_of, webhook_queue_for_app
+from buildapp.webhook_queue_provider import (
+    app_session_maker,
+    open_existing_key,
+    recheck_key_during_rotation,
+    rotating,
+    said_of,
+    webhook_queue_for_app,
+)
 from buildapp.webhook_socket_session import ChannelClosed, DeliverySession
 from buildapp.webhook_socket_wakeups import listen_for_deliveries, registry
 from buildapp.webhook_sweep import run_sweeps, sweep_once
@@ -179,6 +187,10 @@ async def start_background(app) -> None:
         ),
         asyncio.create_task(listen_for_deliveries(engine), name="webhook-wakes"),
     ]
+    if rotating(app):
+        app.state.webhook_socket_tasks.append(
+            asyncio.create_task(recheck_key_during_rotation(app), name="webhook-key-rotation")
+        )
 
 
 @action(APP_SHUTDOWN)

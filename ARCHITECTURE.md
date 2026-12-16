@@ -788,9 +788,11 @@ applies and MCP frames use bounded `app.off_lock_job.apply.*` and
 
 A spawn waiter gives up Device while the predicate is still protected,
 then waits on the condition variable. The implicit wake guard is immediately
-released, including on timeout. The waiter reserves Device again, locks
-state and rechecks the predicate against the original deadline. Delivery
-logs report the condition-variable interval as `spawn_wait_ms`.
+released, including on timeout. The `spawn_wait_ms` interval ends with that
+release. The waiter then reserves Device again, recording a fresh `scope_wait`.
+The next hold starts when the waiter acquires the reserved mutex. It rechecks
+the predicate against the original deadline.
+
 Queue time starts at carrier intake and includes per-wire
 admission, dispatch and blocking-pool scheduling. Delivery batches measure
 their queue time from before submission to the blocking pool. A fold keeps the
@@ -807,9 +809,12 @@ waits and holds from those frame sums; `lock_holder` and `lock_holder_age_ms`
 identify the observed named holder and its age when a waiter arrives. An
 individual hold longer than 100 ms emits `app_lock_hold=<callsite>/<held_ms>`
 after unlocking. The appended `cpu_ms` measures the holding thread over that
-same acquisition (`unavailable` if sampling fails). Wall time in excess of CPU
-includes both blocking and time descheduled. Deferred jobs append a fixed
-`job_kind` and `settlement=apply` or `settlement=abandon`. This covers named
+same acquisition (`unavailable` if sampling fails). Both clocks start after
+scope admission and mutex acquisition. Wall time in excess of CPU includes
+both blocking and time descheduled. Deferred jobs retain the
+`app.off_lock_job.apply.<family>` label and append a fixed `job_kind` and
+`settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
+`run_stat`, `workspace_summary` and `external_scan` by kind. This covers named
 frames and labelled raw guards. A hold ending at a condition
 variable wait carries its recorded `released_at` timestamp when logged after
 the waiter next drops the guard. Each holder sample describes one hold even
@@ -1158,14 +1163,24 @@ capture and lifecycle writes such as manifest updates and scratch repair
 still need AppState while the individual owners migrate.
 
 Each completed tick logs one `snapshot.maintenance.install` line after unlocking,
-even for short holds. The `capture`, `install` and `publish` wall and thread CPU
+even for short holds. Its timestamp marks tick completion, after any publication.
+The worker runs ticks serially at a ten-second interval and can catch up after
+a stall. The `capture`, `install` and `publish` wall and thread CPU
 totals exclude queueing, observation loads and off-lock assembly. The `apply`,
 `metadata` and `projection` fields break down install. The `checks`, `swap`,
-`drop` and `receipts` fields break down publication across all attempts, including
-version checks on retries. The swap includes building the next root and any
-cleanup inside the atomic operation. The drop measures reference and delta
-release by this thread. An ineligible candidate dropped after unlock has a
-separate `off_lock_drop` field. Full and incremental candidates are accepted
+`drop` and `receipts` fields break down publication. The swap includes building
+the next root and any cleanup inside the atomic operation. The drop measures reference and delta
+release by this thread. Retries of the main root swap accumulate in `checks`,
+`swap` and `drop` with shared phase boundaries. On acceptance, `receipts`
+includes `publish_scope_observations()` before notices. That work can rebuild
+scope metadata and retry a separate read-context update.
+
+For each clock, the install and publish totals already include their respective
+subphases. Subtracting the subphase sum leaves the time between acquisition
+and the first phase, and between the final phase and release. A deschedule
+in either gap can increase the wall total alone. The separate `off_lock_drop`
+field measures disposal of an ineligible candidate after unlock, outside
+the publish total. Full and incremental candidates are accepted
 or rejected. A tick that could not capture a candidate reports
 `mode=none outcome=skipped`.
 

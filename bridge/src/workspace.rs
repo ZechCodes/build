@@ -32,6 +32,8 @@ pub(crate) use file_reopen::FileReopen;
 mod changes_tests;
 mod naming;
 mod reservation;
+mod topology;
+pub(crate) use topology::{TopologyRegistration, TopologyRevision};
 
 pub const LOCKED_REFUSAL: &str = "Workspace is locked. Unlock it to delete it.";
 
@@ -165,6 +167,7 @@ pub struct WorkspaceRegistry {
     root: PathBuf,
     storage_anchor: crate::reclaim::containment::StorageAnchor,
     workspaces: WorkspaceRows,
+    topology: HashMap<String, TopologyRegistration>,
     latest_probe: u64,
     git_mutations: HashMap<PathBuf, u64>,
     /// Once per process across the workspace's agents; restart asks again if
@@ -180,6 +183,7 @@ impl WorkspaceRegistry {
             storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
             root,
             workspaces: WorkspaceRows::new(),
+            topology: HashMap::new(),
             latest_probe: 0,
             git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
@@ -203,6 +207,7 @@ impl WorkspaceRegistry {
             storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
             root,
             workspaces: WorkspaceRows::new(),
+            topology: HashMap::new(),
             latest_probe: 0,
             git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
@@ -285,6 +290,8 @@ impl WorkspaceRegistry {
             let workspace = Arc::make_mut(workspace);
             workspace.status = WorkspaceStatus::Failed;
             self.observation_changes.mark(workspace.id.clone());
+            self.topology
+                .insert(workspace.id.clone(), TopologyRegistration::default());
             for directory in workspace
                 .directories
                 .iter_mut()
@@ -414,6 +421,7 @@ impl WorkspaceRegistry {
     pub(crate) fn forget_memory(&mut self, id: &str) {
         self.name_requests.remove(id);
         if self.workspaces.remove(id).is_some() {
+            self.topology.remove(id);
             self.observation_changes.mark(id.to_string());
         }
     }
@@ -435,6 +443,7 @@ impl WorkspaceRegistry {
     /// The checkout's lock marker belongs to the existing checkout and survives.
     pub(crate) fn remove_staged_adoption(&mut self, id: &str) {
         if self.workspaces.remove(id).is_some() {
+            self.topology.remove(id);
             self.observation_changes.mark(id.to_string());
         }
     }
@@ -449,6 +458,10 @@ impl WorkspaceRegistry {
 
     pub fn get(&self, id: &str) -> Option<&Workspace> {
         self.workspaces.get(id).map(Arc::as_ref)
+    }
+
+    pub(crate) fn topology_revision(&self, id: &str) -> Option<TopologyRevision> {
+        self.topology.get(id).map(TopologyRegistration::revision)
     }
 
     pub fn record_git_repository(

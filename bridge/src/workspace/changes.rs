@@ -8,6 +8,7 @@ pub(super) struct WorkspaceMutation<'a> {
     before: Workspace,
     current: &'a mut Workspace,
     changes: &'a ChangeKeys,
+    topology: &'a mut HashMap<String, TopologyRegistration>,
 }
 
 impl Deref for WorkspaceMutation<'_> {
@@ -30,6 +31,8 @@ impl Drop for WorkspaceMutation<'_> {
         // that retain real checkpoint/physical changes keep their old semantics.
         if self.before != *self.current {
             self.changes.mark(self.id.clone());
+            self.topology
+                .insert(self.id.clone(), TopologyRegistration::default());
         }
     }
 }
@@ -53,6 +56,7 @@ impl WorkspaceRegistry {
             before: current.clone(),
             current,
             changes: &self.observation_changes,
+            topology: &mut self.topology,
         })
     }
 
@@ -66,6 +70,8 @@ impl WorkspaceRegistry {
         }
         if self.workspaces.get(&workspace.id) != Some(&workspace) {
             self.observation_changes.mark(workspace.id.clone());
+            self.topology
+                .insert(workspace.id.clone(), TopologyRegistration::default());
             self.workspaces.insert(workspace.id.clone(), workspace);
         }
     }
@@ -86,6 +92,8 @@ impl WorkspaceRegistry {
                 Some(old) if *old == workspace => old,
                 _ => {
                     self.observation_changes.mark(id.clone());
+                    self.topology
+                        .insert(id.clone(), TopologyRegistration::default());
                     Arc::new(workspace)
                 }
             };
@@ -93,11 +101,14 @@ impl WorkspaceRegistry {
         }
         for (id, mut workspace) in previous {
             if workspace.managed {
+                self.topology.remove(&id);
                 self.observation_changes.mark(id);
             } else {
                 if refresh_legacy && refresh_adopted_record(Arc::make_mut(&mut workspace), &legacy)
                 {
                     self.observation_changes.mark(id.clone());
+                    self.topology
+                        .insert(id.clone(), TopologyRegistration::default());
                 }
                 rows.insert(id, workspace);
             }

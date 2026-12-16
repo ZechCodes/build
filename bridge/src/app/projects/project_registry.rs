@@ -1,4 +1,5 @@
 mod environment_edits;
+mod topology;
 
 use super::{next_source_number, Project, ProjectSource};
 use crate::app::environments::Environment;
@@ -223,6 +224,7 @@ pub(in crate::app) struct ProjectRegistry {
     next_environment: u64,
     observation_projects: crate::observation_changes::ChangeKeys,
     observation_bindings: crate::observation_changes::ChangeKeys,
+    source_topology: topology::SourceTopology,
     entity_project: HashMap<String, String>,
     entity_project_path: HashMap<String, String>,
     next_project: u64,
@@ -411,6 +413,7 @@ impl ProjectRegistry {
             next_environment: 1,
             observation_projects: Default::default(),
             observation_bindings: Default::default(),
+            source_topology: Default::default(),
             entity_project: HashMap::new(),
             entity_project_path: HashMap::new(),
             next_project: 1,
@@ -461,6 +464,7 @@ impl ProjectRegistry {
     }
 
     pub(in crate::app) fn remove(&mut self, project_id: &str) {
+        self.source_topology.forget_project(project_id);
         self.observation_projects.mark(project_id);
         self.projects.retain(|project| project.id != project_id);
         let entities: Vec<_> = self
@@ -795,6 +799,7 @@ impl ProjectRegistry {
     pub(in crate::app) fn clear(&mut self) {
         for project in &self.projects {
             self.observation_projects.mark(&project.id);
+            self.source_topology.forget_project(&project.id);
         }
         self.projects.clear();
     }
@@ -888,11 +893,11 @@ impl ProjectRegistry {
             .environment(&candidate.project.environment_id)
             .is_none()
         {
-            self.environments
-                .push(Self::environment_for_project(&candidate.project));
+            self.publish_creation_environment(Self::environment_for_project(&candidate.project));
             self.next_environment += 1;
         }
         candidate.project.registration_generation = next_registration_generation();
+        self.source_topology.publish_project(&candidate.project);
         self.projects.push(candidate.project);
         self.reserve_ids_through(number + 1);
         id
@@ -1011,6 +1016,7 @@ impl ProjectRegistry {
             } else {
                 self.environments.push(environment);
             }
+            self.publish_environment_topology(id);
         }
     }
 
@@ -1119,6 +1125,7 @@ impl ProjectRegistry {
             }
             project.next_source = environment.next_source;
         }
+        self.publish_environment_topology(environment_id);
     }
 
     pub(super) fn restore_project_metadata(&mut self, id: &str, entry: &serde_json::Value) -> bool {
@@ -1408,9 +1415,12 @@ impl ProjectRegistry {
 impl ProjectRegistry {
     pub(in crate::app) fn publish_creation_environment(&mut self, environment: Environment) {
         assert!(self.environment(&environment.id).is_none());
+        let id = environment.id.clone();
         self.environments.push(environment);
+        self.publish_environment_topology(&id);
     }
     pub(in crate::app) fn remove_unused_environment(&mut self, id: &str) {
+        self.source_topology.forget_environment(id);
         self.environments.retain(|e| e.id != id);
     }
     pub(in crate::app) fn allocate_environment_source_ids(

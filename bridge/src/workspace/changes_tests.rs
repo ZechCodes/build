@@ -41,10 +41,12 @@ fn workspace_changes_keep_scoped_revisions_and_ignore_failed_or_identical_saves(
     let mut registry = WorkspaceRegistry::empty(temp.path().join("workspaces"));
     let first = managed(&mut registry, "first");
     let second = managed(&mut registry, "second");
+    let topology = registry.topology_revision(&first.id).unwrap();
     acknowledge(&registry);
     registry.rename(&first.id, "first").unwrap();
     registry.set_locked(&second.id, false).unwrap();
     assert!(keys(&registry).is_empty());
+    assert!(topology.is_current());
 
     let manifest = first.root.join(MANIFEST_FILE);
     let backup = first.root.join("manifest-backup");
@@ -53,10 +55,12 @@ fn workspace_changes_keep_scoped_revisions_and_ignore_failed_or_identical_saves(
     assert!(registry.rename(&first.id, "unsaved").is_err());
     assert_eq!(registry.get(&first.id).unwrap(), &first);
     assert!(keys(&registry).is_empty());
+    assert!(topology.is_current());
     fs::remove_dir(&manifest).unwrap();
     fs::rename(&backup, &manifest).unwrap();
 
     registry.rename(&first.id, "saved").unwrap();
+    assert!(!topology.is_current());
     let captured = registry.observation_changes().snapshot();
     registry.rename(&first.id, "newer saved").unwrap();
     registry.observation_changes().acknowledge(&captured);
@@ -65,6 +69,51 @@ fn workspace_changes_keep_scoped_revisions_and_ignore_failed_or_identical_saves(
     assert!(newer[0].1 > captured[0].1);
     registry.observation_changes().acknowledge(&newer);
     assert!(keys(&registry).is_empty());
+}
+
+#[test]
+fn workspace_topology_revision_detects_root_moved_away_and_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut registry = WorkspaceRegistry::empty(temp.path().join("workspaces"));
+    let workspace = managed(&mut registry, "moving");
+    let sibling = managed(&mut registry, "sibling");
+    let captured = registry.topology_revision(&workspace.id).unwrap();
+    let sibling_revision = registry.topology_revision(&sibling.id).unwrap();
+
+    let mut moved = workspace.clone();
+    moved.root = moved.root.with_extension("moved");
+    registry.install_workspace(moved);
+    registry.install_workspace(workspace.clone());
+
+    assert_eq!(registry.get(&workspace.id), Some(&workspace));
+    assert!(!captured.is_current());
+    assert_ne!(registry.topology_revision(&workspace.id), Some(captured));
+    assert!(sibling_revision.is_current());
+}
+
+#[test]
+fn workspace_topology_revision_detects_same_identity_deleted_and_recreated() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut registry = WorkspaceRegistry::empty(temp.path().join("workspaces"));
+    let root = temp.path().join("adopted");
+    fs::create_dir(&root).unwrap();
+    let workspace = registry.adopt_root(
+        "project",
+        "adopted".into(),
+        "adopted".into(),
+        root,
+        "source".into(),
+        false,
+    );
+    let captured = registry.topology_revision(&workspace.id).unwrap();
+    registry.forget_memory(&workspace.id);
+    assert!(registry.topology_revision(&workspace.id).is_none());
+    assert!(!captured.is_current());
+
+    registry.install_prepared_root_adoption(workspace.clone());
+
+    assert_eq!(registry.get(&workspace.id), Some(&workspace));
+    assert_ne!(registry.topology_revision(&workspace.id), Some(captured));
 }
 
 #[test]

@@ -22,7 +22,10 @@ impl AppState {
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
     ) -> Result<ProjectSnapshotRefresh, String> {
         let mut configuration = ProjectConfiguration::capture(&self.projects, id);
-        let result = change(&mut self.projects).map(|()| self.capture_project_snapshot_refresh());
+        let result = self
+            .projects
+            .without_source_topology_publication(change)
+            .map(|()| self.capture_project_snapshot_refresh());
         configuration.swap(&mut self.projects, id);
         result
     }
@@ -55,15 +58,19 @@ impl AppState {
         let mut configuration = ProjectConfiguration::capture(&self.projects, id);
         let previous = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         let mut observation = self.capture_configuration_observations();
-        let changed = change(&mut self.projects).and_then(|()| {
-            self.validate_secret_project(self.projects.get(id).expect("staged project"))
-        });
+        let changed = self
+            .projects
+            .without_source_topology_publication(change)
+            .and_then(|()| {
+                self.validate_secret_project(self.projects.get(id).expect("staged project"))
+            });
         if let Err(error) = changed {
             configuration.swap(&mut self.projects, id);
             self.swap_configuration_observations(&mut observation);
             return Err(error);
         }
-        self.projects.reconcile_project_sources(id);
+        self.projects
+            .without_source_topology_publication(|projects| projects.reconcile_project_sources(id));
         if let Some(observed) = &observed {
             self.install_project_snapshot_refresh(observed.clone());
         }
@@ -90,10 +97,50 @@ impl AppState {
             }
         }
         configuration.swap(&mut self.projects, id);
+        configuration.publish_source_topology_changes(&mut self.projects);
         self.swap_configuration_observations(&mut observation);
         if let Some(projection) = projection {
             self.publish_prepared_snapshot_projection(projection);
         }
         Ok(row)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn failed_project_configuration_preserves_live_source_topology_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let away = root.path().join("away");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&away).unwrap();
+    let mut app = AppState::new_unrooted(root.path().join("worktrees"), "main", true, "unused");
+    let id = app.add_project(home, "main".into());
+    let mut sources = app.projects.get(&id).unwrap().sources.clone();
+    let captured = app
+        .projects
+        .source_topology_revision(&id, "source-1")
+        .unwrap();
+
+    app.config_path = Some(root.path().join("config.json"));
+    app.config_persist_failure = Some(crate::app::ConfigPersistStep::Write);
+    sources[0].path = away;
+    let rejected = app.commit_project_configuration(&id, |projects| {
+        assert!(projects.set_sources(&id, sources.clone()));
+        Ok(())
+    });
+    assert!(rejected.is_err());
+    assert_eq!(
+        app.projects.source_topology_revision(&id, "source-1"),
+        Some(captured.clone())
+    );
+    assert!(captured.is_current());
+
+    app.config_persist_failure = None;
+    app.commit_project_configuration(&id, |projects| {
+        assert!(projects.set_sources(&id, sources));
+        Ok(())
+    })
+    .unwrap();
+    assert!(!captured.is_current());
 }

@@ -50,8 +50,8 @@ pub(in crate::app) struct ProjectObservation {
 
 pub(in crate::app) struct ProjectSnapshotRefresh {
     version: u64,
-    rows: Vec<ProjectListRow>,
-    environments: Vec<environments::EnvironmentSnapshotRow>,
+    pub(in crate::app) rows: Vec<ProjectListRow>,
+    pub(in crate::app) environments: Vec<environments::EnvironmentSnapshotRow>,
     claims: Vec<crate::app::projects::ProjectSource>,
 }
 

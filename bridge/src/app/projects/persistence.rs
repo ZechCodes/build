@@ -23,10 +23,15 @@ impl AppState {
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
     ) -> Result<ProjectSnapshotRefresh, String> {
         let mut configuration = ProjectConfiguration::capture(&self.projects, id, project_only);
-        let result = self
-            .projects
-            .without_source_topology_publication(change)
-            .map(|()| self.capture_project_snapshot_refresh());
+        let result = self.projects.without_source_topology_publication(change);
+        let result = result.map(|()| {
+            let mut refresh = self.capture_project_snapshot_refresh();
+            if project_only {
+                refresh.rows.retain(|row| row.project_id == id);
+                refresh.environments.clear();
+            }
+            refresh
+        });
         configuration.swap(&mut self.projects, id);
         result
     }
@@ -128,6 +133,46 @@ impl AppState {
         }
         Ok(row)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn project_owned_source_refresh_captures_only_the_edited_project() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let config_path = root.path().join("config.json");
+    let config = serde_json::json!({
+        "environments": [{
+            "id": "env-1", "name": "shared", "next_source": 2,
+            "sources": [{"id": "source-1", "name": "home", "mount": "home", "path": home}]
+        }],
+        "projects": [
+            {"id": "proj-1", "environment_id": "env-1", "project_key": "project:first", "path": home, "name": "first"},
+            {"id": "proj-2", "environment_id": "env-1", "project_key": "project:second", "path": home, "name": "second"}
+        ]
+    });
+    std::fs::write(&config_path, config.to_string()).unwrap();
+    let mut app = AppState::new_unrooted(root.path().join("worktrees"), "main", true, "unused")
+        .with_config(config_path)
+        .unwrap();
+
+    let refresh = app
+        .capture_prospective_project_refresh("proj-1", true, |_| Ok(()))
+        .unwrap();
+    let projects: Vec<_> = refresh
+        .rows
+        .iter()
+        .map(|row| row.project_id.as_str())
+        .collect();
+    assert_eq!(projects, ["proj-1"]);
+    assert!(refresh.environments.is_empty());
+
+    let shared = app
+        .capture_prospective_project_refresh("proj-1", false, |_| Ok(()))
+        .unwrap();
+    assert_eq!(shared.rows.len(), 2);
+    assert_eq!(shared.environments.len(), 1);
 }
 
 #[cfg(test)]

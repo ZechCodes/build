@@ -472,14 +472,9 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
             return Err(super::MOVED_GIT_SOURCE.into());
         }
         let project_source = match &self.captured {
-            SourceUpdateScope::Project {
-                source,
-                project_only,
-            } => Some((
-                source.project_id.clone(),
-                source.source_id.clone(),
-                *project_only,
-            )),
+            SourceUpdateScope::Project { source, .. } => {
+                Some((source.project_id.clone(), source.source_id.clone()))
+            }
             SourceUpdateScope::Environment { .. } => None,
         };
         if let Some(clock) = self.origin_clock {
@@ -489,12 +484,11 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
         }
         let performed = self.mutation.perform();
         let configuration_observed = self.configuration_probe.zip(project_source).and_then(
-            |((refresh, clock), (project, source, project_only))| {
+            |((refresh, clock), (project, source))| {
                 performed.as_ref().ok().map(|performed| {
                     refresh.render_updated_source(
                         &project,
                         &source,
-                        project_only,
                         &performed.output,
                         clock.next_version(),
                     )

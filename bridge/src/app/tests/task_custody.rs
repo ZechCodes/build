@@ -1859,7 +1859,7 @@ fn cold_custody_reuses_a_coordinator_created_while_device_admission_waits() {
     use std::time::Duration;
 
     let temp = tempfile::tempdir().unwrap();
-    let (_repo, mut app, project) = tracked(temp.path());
+    let (_repo, app, project) = tracked(temp.path());
     let work = task(&app, &project, "Cold custody");
     app.note_tasks_changed(&project, &work.id);
     let store = app.tracker_store().unwrap().clone();
@@ -1919,6 +1919,8 @@ fn cold_custody_reuses_a_coordinator_created_while_device_admission_waits() {
         .receipt
         .unwrap();
     assert_eq!(receipt.count, 1);
+    let episode: serde_json::Value = serde_json::from_str(&receipt.episode).unwrap();
+    assert_eq!(episode[1], agent);
 }
 
 #[test]

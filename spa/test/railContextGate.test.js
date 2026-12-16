@@ -346,6 +346,75 @@ describe("a message from the conversation host", () => {
   });
 });
 
+// The reader chose the project's conversation and then walked to one of the
+// project's workspaces. The host keeps the conversation (#1667), so no route
+// says where it was reached from: the page the reader stands on does.
+describe("the project's conversation shown over a workspace's page", () => {
+  const ON_WORKSPACE = { ...HERE, workspaceId: WORKSPACE_ID };
+
+  it("says which workspace the reader stands on", async () => {
+    standing = ON_WORKSPACE;
+    await mountProjectRail();
+
+    await send("merge this workspace");
+
+    expect(lastPost().viewing_context).toEqual({ version: 1, items: [STAMP, FILE] });
+    expect(trayChips()[0]).toBe("from wire-facade");
+  });
+
+  it("follows the page: the workspace it turned to, and none once it turns away", async () => {
+    await mountProjectRail();
+    await pageMovesTo(ON_WORKSPACE);
+    expect(trayChips()[0]).toBe("from wire-facade");
+
+    await send("merge this workspace");
+    expect(lastPost().viewing_context).toEqual({ version: 1, items: [STAMP, FILE] });
+
+    await pageMovesTo(HERE);
+    await send("and now?");
+    expect(lastPost().viewing_context).toEqual({ version: 1, items: [FILE] });
+  });
+
+  it("decides as the message leaves, with no word from the host", async () => {
+    standing = ON_WORKSPACE;
+    await mountProjectRail();
+    standing = HERE;
+
+    await send("which workspace?");
+
+    expect(lastPost().viewing_context).toEqual({ version: 1, items: [FILE] });
+  });
+
+  it("names no workspace of another project or another machine", async () => {
+    standing = { ...OTHER_PROJECT, workspaceId: WORKSPACE_ID };
+    await mountProjectRail();
+    await send("which workspace?");
+    expect(lastPost()).not.toHaveProperty("viewing_context");
+
+    await pageMovesTo({ ...OTHER_MACHINE, workspaceId: WORKSPACE_ID });
+    await send("and now?");
+    expect(lastPost()).not.toHaveProperty("viewing_context");
+  });
+
+  it("goes by the workspace's id until its name is on disk", async () => {
+    standing = { ...HERE, workspaceId: "ws-unlisted" };
+    await mountProjectRail();
+
+    await send("which workspace?");
+
+    expect(lastPost().viewing_context.items[0]).toEqual({ kind: "workspace", workspace_id: "ws-unlisted", name: "ws-unlisted" });
+  });
+
+  it("leaves a workspace's own conversation as it is over another workspace's page", async () => {
+    standing = { ...HERE, workspaceId: "ws-other" };
+    await mountWorkspaceRail();
+
+    await send("what is running here?");
+
+    expect(lastPost().viewing_context).toEqual({ version: 1, items: [FILE] });
+  });
+});
+
 describe("the composer's tray in the conversation host", () => {
   it("offers the page's context to the page's project", async () => {
     await mountProjectRail();

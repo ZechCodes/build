@@ -425,6 +425,43 @@ const contextShareFor = (context, conversationProjectId) => (context.standingPla
   )
   : null);
 
+/** The workspace whose page a hosted project conversation is shown over. The
+ *  reader chose the project's conversation and walked on to one of its
+ *  workspaces: the host keeps the conversation (#1667), no route says where it
+ *  was reached from, and "this workspace" still has to mean something to the
+ *  agent. Null on the conversation's own page, where the route says it, and
+ *  wherever the page is not this conversation's to hear about. */
+const shownOverWorkspaceId = (context, share) => (
+  context.kind === "project" && !standsOnOwnPage(context) && share?.().shared
+    ? context.standingPlace()?.workspaceId || null
+    : null);
+
+/** That workspace as a message wears it. Asked as each message leaves, so the
+ *  id is always the page's; the name is learned from the cache and held only
+ *  for the workspace it was read for. */
+function pageWorkspaceStamps(context, share, readName) {
+  let named = null;
+  const id = () => shownOverWorkspaceId(context, share);
+  const stampOf = (workspaceId, name) => workspaceStamp({ kind: "workspace", workspaceId }, name);
+  return {
+    id,
+    stamp() {
+      const workspaceId = id();
+      if (!workspaceId) return null;
+      return named?.workspace_id === workspaceId ? named : stampOf(workspaceId);
+    },
+    /** Resolves true once a name the stamp did not have is in it. */
+    async learn() {
+      const workspaceId = id();
+      if (!workspaceId || named?.workspace_id === workspaceId) return false;
+      const name = await readName(workspaceId);
+      if (!name || id() !== workspaceId) return false;
+      named = stampOf(workspaceId, name);
+      return true;
+    },
+  };
+}
+
 function withEnvironmentSecretScope(scopes, environmentId) {
   if (!environmentId) return scopes;
   return [...scopes.map(scope => ({ ...scope, environmentId })), { environmentId }];
@@ -1246,14 +1283,28 @@ function mountRailOnContext(host, context, swap) {
   // Whether this conversation may hear what the page shows (#1661), and what
   // the tray was last told of it: the page can turn under an open conversation.
   const contextShare = contextShareFor(context, () => entity.projectId || projectOfRail(context, projectId));
-  const shareMark = () => JSON.stringify([contextShare?.() ?? null, standsOnOwnPage(context)]);
+  const pageWorkspace = pageWorkspaceStamps(context, contextShare, async (workspaceId) => {
+    const listed = await readCached(cacheScope.address({ entityId: "", kind: "workspaces" }));
+    return listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === workspaceId)?.name;
+  });
+  /** Where the reader stands, as a message says it: the workspace the route
+   *  reached this conversation from, or the one whose page it is shown over. */
+  const whereStamp = () => standingStamp(context, fromWorkspace) || pageWorkspace.stamp();
+  const restamp = () => composerViewingContext.retarget(whereStamp());
+  const namePageWorkspace = () => pageWorkspace.learn()
+    .then((named) => { if (named && !disposed) restamp(); }, () => {});
+  const shareMark = () => JSON.stringify([contextShare?.() ?? null, standsOnOwnPage(context), pageWorkspace.id()]);
   let shareWas = shareMark();
   const syncContextShare = () => {
     const mark = shareMark();
     if (mark === shareWas) return;
     shareWas = mark;
-    composerViewingContext.retarget(standingStamp(context, fromWorkspace));
+    restamp();
+    namePageWorkspace();
   };
+  // A conversation can be mounted already over a workspace's page.
+  restamp();
+  namePageWorkspace();
   // Which chat overview is open (#117): the project's, with every workspace in
   // it, or one workspace's. It opens as the page's own and moves only when the
   // reader moves it; the choice is cached per page so a remount — a swap to the
@@ -2120,7 +2171,7 @@ function mountRailOnContext(host, context, swap) {
     if (!standing() || captured !== alongside) return;
     const row = listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === captured.workspaceId);
     fromWorkspace = workspaceStamp(captured, row?.name);
-    composerViewingContext.retarget(standingStamp(context, fromWorkspace));
+    restamp();
   };
 
   const refreshAlongside = async () => {
@@ -4544,7 +4595,7 @@ function mountRailOnContext(host, context, swap) {
    *  message as it is — a workspace's own agents are already in it, and the
    *  project's own page stands in none. */
   const stamped = (message) => {
-    const stamp = standingStamp(context, fromWorkspace);
+    const stamp = whereStamp();
     return stamp ? { ...message, viewing_context: { version: 1, items: [stamp] } } : message;
   };
 
@@ -5006,7 +5057,8 @@ function mountRailOnContext(host, context, swap) {
     pageView = chatRepository.railView(context.pageKey || key);
     pageView.chooseKind(selectedKind);
     fromWorkspace = context.fromWorkspace;
-    composerViewingContext.retarget(standingStamp(context, fromWorkspace));
+    restamp();
+    namePageWorkspace();
     panelVisible = hosted || next.agentView !== "closed";
     unwatchAlongsideRow?.();
     unwatchAlongsideRow = null;

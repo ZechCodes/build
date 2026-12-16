@@ -694,11 +694,12 @@ function adoptingSupplier(descriptor) {
   return { adopting: () => (chatIsOnPage() && page.late.adopting?.()) || null };
 }
 
-/** The device and project the page stands on, for what a conversation may be
- *  told about what the reader is looking at (core/chatContextGate.js). */
+/** The device and project the page stands on, and the workspace where the page
+ *  is one's, for what a conversation may be told about what the reader is
+ *  looking at (core/contextShare.js). */
 function pagePlace() {
-  const { deviceId = null, projectId = null } = App.route || {};
-  return projectId ? { deviceId, projectId } : null;
+  const { deviceId = null, projectId = null, workspaceId = null } = App.route || {};
+  return projectId ? { deviceId, projectId, workspaceId } : null;
 }
 
 /**

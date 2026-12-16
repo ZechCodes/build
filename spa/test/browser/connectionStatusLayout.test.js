@@ -27,9 +27,9 @@ beforeAll(async () => {
 afterAll(async () => session?.close());
 
 async function openRing(page, basePath, { mode, entitled = false, styles = "" }) {
-  await mountLayout(page, '<div id="shell"><section id="view"><div id="connection-status" hidden></div></section></div>', {
-    basePath, styles,
-  });
+  // The ring stands where the product stands it: in the foot of the view column.
+  await mountLayout(page, `<div id="shell"><div id="view">
+    <div id="status-tools"><div id="connection-status" hidden></div></div></div></div>`, { basePath, styles });
   await loadBrowserModules(page, {
     app: "src/appState.js", ring: "src/connectionStatus.js", http: "src/core/httpConnections.js",
   }, basePath);
@@ -38,7 +38,6 @@ async function openRing(page, basePath, { mode, entitled = false, styles = "" })
     const accountId = "10000000-0000-4000-8000-000000000061";
     const origin = "https://127.0.0.1:8443";
     document.head.insertAdjacentHTML("beforeend", `<meta name="build-account-id" content="${accountId}">`);
-    document.body.classList.add("inbox-collapsed");
     app.App.deviceTransportPolicy = { accountId, policyAware: true, tunnelAccess: entitled };
     app.App.devices = [{ id: "dev", name: "Development laptop", transport: {
       source: entitled ? "hosted" : "personal", rtc_allowed: !entitled, reason: null, origin,
@@ -79,7 +78,7 @@ async function expectVisibleLabel(page) {
 it.each([
   { width: 320, corner: "bottom-right", styles: "" },
   { width: 1280, corner: "bottom-right", styles: "" },
-  { width: 320, corner: "top-left", styles: "#connection-status { inset:0 auto auto 0; }" },
+  { width: 320, corner: "top-left", styles: "#status-tools { inset:0 auto auto 0; }" },
 ])("keeps the full HTTPS fallback label visible at $width px in the $corner corner", async ({ width, corner, styles }) => {
   await session.withPage(async ({ page, basePath }) => {
     await openRing(page, basePath, { mode: "webrtc", styles });

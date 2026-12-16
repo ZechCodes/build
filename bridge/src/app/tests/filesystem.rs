@@ -1433,9 +1433,14 @@ fn orphaned_upload_file(root: &std::path::Path) -> PathBuf {
     path
 }
 
+/// No bridge can tell staging its own crashed upload left from a peer
+/// bridge's live upload on a root they share, so a bridge that starts removes
+/// none of it: not as its state starts, not while it serves, and not from the
+/// idle reaper, which knows only the uploads this process began.
 #[test]
-fn fs_upload_startup_sweep_cleans_known_project_and_workspace_sources() {
-    let (_dir, mut state, project_id, repo, plain) = project_files_fixture();
+fn a_started_bridge_leaves_upload_staging_it_did_not_create() {
+    use std::time::{Duration, Instant};
+    let (_dir, mut app, project_id, repo, plain) = project_files_fixture();
     let nested = plain.join("assets");
     std::fs::create_dir(&nested).unwrap();
     let sources = [crate::workspace::WorkspaceSource {
@@ -1446,7 +1451,7 @@ fn fs_upload_startup_sweep_cleans_known_project_and_workspace_sources() {
         is_git: false,
         base_branch: "main".into(),
     }];
-    let workspace = state
+    let workspace = app
         .workspaces
         .begin(&project_id, "uploads", &sources)
         .unwrap();
@@ -1457,66 +1462,34 @@ fn fs_upload_startup_sweep_cleans_known_project_and_workspace_sources() {
         orphaned_upload_file(&nested),
         orphaned_upload_file(&output),
     ];
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
     let sender = SessionSender::detached("uploader");
-    let active = upload_call(
-        &mut state,
-        &sender,
-        "fs.uploadBegin",
-        json!({
-            "project_id": project_id, "source_id": "source-2", "parent": "assets", "name": "active.bin", "size": 1,
-        }),
-    );
-    assert_eq!(active["ok"], true, "{active:?}");
-    let id = active["result"]["upload_id"].as_str().unwrap();
-    let active_temp = nested.join(format!(".build-upload-{id}.part"));
-    assert_eq!(state.sweep_stale_uploads(), 3);
-    for path in orphans {
-        assert!(!path.exists(), "{path:?}");
+    let scope = json!({ "project_id": project_id, "source_id": "source-2", "parent": "assets" });
+    let mut begin = scope.clone();
+    begin["name"] = json!("own.bin");
+    begin["size"] = json!(1);
+    let begun = handler.call(sender.clone(), req("fs.uploadBegin", begin));
+    assert_eq!(begun["ok"], true, "{begun}");
+    let id = begun["result"]["upload_id"].as_str().unwrap();
+    let own = nested.join(format!(".build-upload-{id}.part"));
+    assert!(own.exists());
+    let aborted = handler.call(sender, req("fs.uploadAbort", json!({ "upload_id": id })));
+    assert_eq!(aborted["ok"], true, "{aborted}");
+    assert!(!own.exists(), "the bridge kept its own aborted staging");
+    let late = Instant::now() + Duration::from_secs(601);
+    assert_eq!(state.lock().unwrap().reap_idle_uploads_at(late), 0);
+    for orphan in &orphans {
+        assert_eq!(
+            std::fs::read(orphan).unwrap(),
+            b"unfinished upload",
+            "{orphan:?}"
+        );
     }
-    assert!(active_temp.exists());
-    assert_eq!(upload_bytes(&mut state, &sender, id, 0, &[1])["ok"], true);
-    assert_eq!(state.sweep_stale_uploads(), 0, "a second pass is harmless");
 }
 
 #[test]
-fn fs_upload_startup_sweep_preserves_links_git_and_unrelated_names() {
-    let (dir, repo) = init_repo();
-    let state = qa_state(&repo, dir.path());
-    let outside = tempfile::tempdir().unwrap();
-    let outside_file = orphaned_upload_file(outside.path());
-    std::os::unix::fs::symlink(outside.path(), repo.join("linked")).unwrap();
-    let leaf = repo.join(format!(".build-upload-{}.part", uuid::Uuid::new_v4()));
-    std::os::unix::fs::symlink(&outside_file, &leaf).unwrap();
-    let git_file = orphaned_upload_file(&repo.join(".git"));
-    let upper_git = repo.join(".GIT");
-    std::fs::create_dir_all(&upper_git).unwrap();
-    let upper_git_file = orphaned_upload_file(&upper_git);
-    let malformed = repo.join(".build-upload-user-file.part");
-    std::fs::write(&malformed, b"keep").unwrap();
-    let public = orphaned_upload_file(&repo);
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let directory = repo.join(format!(".build-upload-{}.part", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&directory).unwrap();
-    assert_eq!(state.sweep_stale_uploads(), 0);
-    for path in [
-        &outside_file,
-        &git_file,
-        &upper_git_file,
-        &malformed,
-        &public,
-        &directory,
-    ] {
-        assert!(path.exists(), "{path:?}");
-    }
-    assert!(std::fs::symlink_metadata(&leaf)
-        .unwrap()
-        .file_type()
-        .is_symlink());
-}
-
-#[test]
-fn fs_upload_startup_sweep_reserves_staging_names_for_internal_files() {
+fn fs_upload_reserves_staging_names_for_internal_files() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());
     let sender = SessionSender::detached("uploader");

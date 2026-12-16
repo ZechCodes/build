@@ -872,10 +872,9 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // agent can create work in state that might be discarded. The local health
     // beat still proves the daemon initialized and its app lock is responsive.
     wait_for_update_probation(&runtime.config).await;
-    sweep_startup_artifacts(
-        app.clone(),
-        build_bridge::harness::secret_profile_registry_root(&runtime.harness_context.state_root),
-    )
+    sweep_startup_secret_profiles(build_bridge::harness::secret_profile_registry_root(
+        &runtime.harness_context.state_root,
+    ))
     .await;
     // The relay socket redials on the liveness runtime while RTC is allowed. The main thread waits for the signal that ends the
     // daemon; the socket task is aborted then, which is the socket generation
@@ -1150,17 +1149,6 @@ async fn sweep_startup_secret_profiles(registry_root: std::path::PathBuf) {
             std::io::stderr().lock(),
             "secret profile cleanup unavailable"
         );
-    }
-}
-
-/// Transient artifact cleanup runs before agents resume, outside runtime workers.
-async fn sweep_startup_artifacts(app: Arc<AppMutex>, registry_root: std::path::PathBuf) {
-    sweep_startup_secret_profiles(registry_root).await;
-    let removed = tokio::task::spawn_blocking(move || app.lock().unwrap().sweep_stale_uploads())
-        .await
-        .expect("startup upload cleanup completed");
-    if removed > 0 {
-        eprintln!("Removed {removed} orphaned upload staging files");
     }
 }
 
@@ -1704,6 +1692,31 @@ mod tests {
         assert_eq!(
             values["BRIDGE_MCP_SOCKET"],
             "/home/dev/.build/worktrees/build-bridge-mcp.sock"
+        );
+    }
+
+    /// Startup cleanup once walked every project tree for upload staging with
+    /// the app lock held, and client frames waited 53 s behind it (#27). What
+    /// runs between update probation and the relay dial is handed no app
+    /// state, so it has no app lock to take.
+    #[test]
+    fn startup_cleanup_before_the_relay_dial_is_handed_no_app_state() {
+        let source = include_str!("main.rs");
+        let daemon = &source[source.find("async fn run_daemon(").unwrap()..];
+        let probation = daemon.find("wait_for_update_probation(").unwrap();
+        let dial = daemon.find("liveness.spawn(relay_forever(").unwrap();
+        let cleanup: Vec<&str> = daemon[probation..dial]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        let cleanup = cleanup.join("\n");
+        assert!(
+            !cleanup.contains("app"),
+            "startup cleanup is handed the app:\n{cleanup}"
+        );
+        assert!(
+            cleanup.contains("sweep_startup_secret_profiles("),
+            "the startup cleanup is not between probation and the relay dial:\n{cleanup}"
         );
     }
 

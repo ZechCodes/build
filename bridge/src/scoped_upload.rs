@@ -1,10 +1,7 @@
 //! New entries published relative to a fenced, no-follow directory descriptor.
 
-mod sweep;
-pub(crate) use sweep::remove_stale_uploads;
-
 use crate::api::ApiError;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -20,7 +17,7 @@ pub(crate) struct Destination {
 impl Destination {
     pub(crate) fn open(root: &Path, parent: &str, name: &str) -> Result<Self, ApiError> {
         let name = plain_component(name)?;
-        if sweep::staging_id(&name).is_some() {
+        if staging_id(&name).is_some() {
             return Err(ApiError::invalid_params(
                 "name is reserved for upload staging",
             ));
@@ -349,6 +346,16 @@ fn entry_matches(directory: &File, name: &CString, file: &File) -> bool {
     entry.st_mode & libc::S_IFMT == libc::S_IFREG
         && entry.st_dev == opened.st_dev
         && entry.st_ino == opened.st_ino
+}
+
+/// The upload id of a name in the staging namespace,
+/// `.build-upload-<UUIDv4>.part` in any case. The namespace is reserved: no
+/// user destination may take such a name.
+fn staging_id(name: &CStr) -> Option<uuid::Uuid> {
+    let name = name.to_str().ok()?.to_ascii_lowercase();
+    let id = name.strip_prefix(".build-upload-")?.strip_suffix(".part")?;
+    let uuid = uuid::Uuid::parse_str(id).ok()?;
+    (uuid.get_version_num() == 4 && uuid.to_string() == id).then_some(uuid)
 }
 
 fn plain_component(component: &str) -> Result<CString, ApiError> {

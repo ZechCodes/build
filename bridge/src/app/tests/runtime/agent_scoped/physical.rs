@@ -125,14 +125,23 @@ fn check_recovery(replace: bool) {
     } else {
         fixture.redirect();
     }
-    let retry = PendingAgentTurn::for_delivery_operation(&receipt).unwrap();
-    assert_eq!(retry.root, fixture.turn.root);
     let state = &fixture.state;
-    let result = crate::app::deliver(state, &retry, &a_frame(state));
+    {
+        let mut app = state.lock().unwrap();
+        app.delivery_queue.clear_queued();
+        app.restore_operations(vec![receipt]);
+        let retry = app
+            .delivery_queue
+            .queued()
+            .find(|turn| turn.operation_id.as_deref() == Some("retarget-on-restart"))
+            .expect("restore the queued post");
+        assert_eq!(retry.root, fixture.turn.root);
+    }
+    DeliveryRunner::drain(state, &a_frame(state));
     assert!(fixture.log.turns().is_empty());
     assert!(launches.lock().unwrap().is_empty());
     assert_eq!(state.lock().unwrap().session_registry.test_counts().tabs, 1);
-    assert!(matches!(result, Ok(DeliveryOutcome::Delivered(None))));
+    assert!(state.lock().unwrap().delivery_queue.is_idle());
 }
 
 /// Change the link in the unlocked poll, after preflight has read the

@@ -173,7 +173,7 @@ fn lock_writeback<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,
     turn: &PendingAgentTurn,
-    support: TurnReceiptSupport,
+    sent_operation: Option<&str>,
 ) -> (AgentWrite<'a>, bool) {
     let guard = state.lock_agent(timer, &turn.owner, &turn.agent_id);
     let may_consume_task = device(&guard);
@@ -181,11 +181,10 @@ fn lock_writeback<'a>(
     if may_consume_task {
         return (app, true);
     }
-    let task_receipt = support == TurnReceiptSupport::Sent
-        && turn.operation_id.as_deref().is_some_and(|id| {
-            app.with_store(|store| !matches!(store.delivery_intent_for_operation(id), Ok(None)))
-                .unwrap_or(false)
-        });
+    let task_receipt = sent_operation.is_some_and(|id| {
+        app.with_store(|store| !matches!(store.delivery_intent_for_operation(id), Ok(None)))
+            .unwrap_or(false)
+    });
     if !task_receipt
         && !app
             .pending_task_completion_authority
@@ -671,14 +670,14 @@ pub(in crate::app) fn deliver(
         instance.as_ref(),
         &native_turn.text,
     );
-    // The quiescence clock restarts here: whatever the agent was silent about
-    // before, it now has something to answer for. A tab that closed while the
-    // turn was in flight has no clock left to restart — and the turn still
-    // travelled, so that is not a delivery failure to report.
+    // Keep the time of handoff even if recording the receipt takes a while.
     let now = now_rfc3339();
     let support = session.turn_receipt_support();
-    let status = instance.as_ref().map(|_| session.status());
-    let (mut app, may_consume_task) = lock_writeback(state, timer, turn, support);
+    let sent_operation = turn
+        .operation_id
+        .as_deref()
+        .filter(|_| support == TurnReceiptSupport::Sent);
+    let (mut app, may_consume_task) = lock_writeback(state, timer, turn, sent_operation);
     if let Some(payload) = legacy_payload
         .as_ref()
         .filter(|_| support == TurnReceiptSupport::Sent)
@@ -693,20 +692,26 @@ pub(in crate::app) fn deliver(
         }
     }
     record_sent_operation_delivery(&mut app, turn, support, may_consume_task);
-    assert_agent(agent_id);
-    if instance
-        .as_ref()
-        .zip(status)
-        .is_some_and(|(instance, status)| {
-            app.session_registry.mark_delivered_if_current(
+    let delivered = DeliveryOutcome::Delivered(Some((wire_id, spawned)));
+    if let Some(instance) = instance.as_ref() {
+        // A process can exit during receipt SQL while EOF is still queued.
+        // Poll outside admission, then fence both the binding and the exact
+        // session before restarting the clock. The turn was already sent.
+        drop(app);
+        let status = session.status();
+        let (mut app, _) = lock_writeback(state, timer, turn, None);
+        assert_agent(agent_id);
+        if !app.agent_binding_exists(owner, agent_id, &turn.conversation_id)
+            || !app.session_registry.mark_delivered_if_current(
                 &key,
                 &session,
                 instance,
                 status,
                 std::time::Instant::now(),
             )
-        })
-    {
+        {
+            return Ok(delivered);
+        }
         let was_working = app
             .entity_agents(owner)
             .ok()
@@ -723,7 +728,8 @@ pub(in crate::app) fn deliver(
                 app.observe_working_state(owner, true, &now);
             }
         }
-    } else if instance.is_none() && crate::router::is_router_agent(agent_id) {
+    } else if crate::router::is_router_agent(agent_id) {
+        assert_agent(agent_id);
         app.session_registry.mark_router_delivered_if_current(
             &key,
             &session,
@@ -732,7 +738,7 @@ pub(in crate::app) fn deliver(
             std::time::Instant::now(),
         );
     }
-    Ok(DeliveryOutcome::Delivered(Some((wire_id, spawned))))
+    Ok(delivered)
 }
 
 fn record_sent_operation_delivery(

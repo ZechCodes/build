@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
-import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+import { clearFlowPage, flowTerminalShim, mountProjectFlow, openFlowOverview, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 
 const session = await useLayoutSession([deviceShim, flowTerminalShim],
   chatOverviewModuleGroups(projectFlowModules).map(Object.values));
@@ -181,7 +181,6 @@ it("saves the canonical project name on the routed device and restores focus fro
         return call(deviceId, method, params);
       };
       await window.__flowGreet();
-      document.body.insertAdjacentHTML("beforeend", '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>');
     });
     await page.getByLabel("Project name").fill("  Renamed Build  ");
     await page.getByRole("button", { name: "Save name" }).click();
@@ -205,12 +204,12 @@ it("returns with browser Back to an anchored project task in the same project sh
     const task = "#/device/flow-device/project/p/tasks/task-7/c/comment-2";
     await seedSettings(page, basePath, task);
     await page.evaluate(hash => {
-      window.__settingsShell = document.querySelector(".rail-strip");
+      window.__settingsShell = document.querySelector("#rail-panel");
       document.querySelector("#toolbar").insertAdjacentHTML("beforeend", `<a id="settings-trigger" href="${hash}/general">Open project settings</a>`);
     }, settings);
     await page.getByRole("link", { name: "Open project settings" }).click();
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
-    expect(await page.evaluate(() => window.__settingsShell === document.querySelector(".rail-strip"))).toBe(true);
+    expect(await page.evaluate(() => window.__settingsShell !== null && window.__settingsShell === document.querySelector("#rail-panel"))).toBe(true);
     await page.goBack();
     await page.waitForFunction(() => document.activeElement?.id === "settings-trigger");
     expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
@@ -226,21 +225,20 @@ it.each([
 ])("opens routed settings from the project cog at $width px and returns to the exact caller", async ({ width, caller }) => {
   await session.withPage(async ({ page, basePath }) => {
     await seedSettings(page, basePath, caller);
-    await page.locator('[data-agent="project-pin"]').waitFor();
     const composer = page.locator(".thread-composer textarea");
+    await composer.waitFor();
     if (width === 1280) {
       await composer.fill("A chat draft about Docs");
       await composer.evaluate(node => { window.__settingsComposer = node; });
     }
     await page.evaluate(() => {
-      document.body.insertAdjacentHTML("beforeend", '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>');
-      window.__settingsRail = document.querySelector(".rail-strip");
+      window.__settingsRail = document.querySelector("#rail-panel");
     });
     const cog = page.getByRole("button", { name: "Project settings", exact: true });
     if (width < 760) {
-      // The task link explicitly selects the worker, so close its chat card
-      // before tapping the project controls underneath it.
-      await page.locator('[data-agent="project-sibling"][aria-expanded="true"]').tap();
+      // The task link explicitly selects the worker, so put its floating
+      // panel away before tapping the project controls underneath it.
+      await clearFlowPage(page);
       await cog.tap();
     } else {
       await cog.focus();
@@ -249,7 +247,7 @@ it.each([
     expect(await page.evaluate(() => location.hash)).toBe(settings);
     expect(await page.locator("#scrim").evaluate(node => node.classList.contains("show"))).toBe(false);
     await page.getByRole("navigation", { name: "Project breadcrumb" }).getByRole("link", { name: "Cached Build" }).waitFor();
-    expect(await page.evaluate(() => window.__settingsRail === document.querySelector(".rail-strip"))).toBe(true);
+    expect(await page.evaluate(() => window.__settingsRail !== null && window.__settingsRail === document.querySelector("#rail-panel"))).toBe(true);
 
     await page.goBack();
     await page.waitForFunction(hash => location.hash === hash, caller);
@@ -289,7 +287,6 @@ async function openCallerPanel(page, basePath, hash) {
     }
     app.App.devices = app.App.devices.map(device => ({ ...device, status: "online" }));
     await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
-    document.body.insertAdjacentHTML("beforeend", '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>');
     await app.go(router.routeFromHash(hash));
   }, hash);
 }
@@ -354,24 +351,23 @@ it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, wi
     }, { width, height: 800, hasTouch: width < 760 });
   }, 30_000);
 
-it("keeps the dismissed agents overview closed when returning from settings at 900 px", async () => {
+it("keeps the dismissed Agents overview put away when returning from settings at 900 px", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const caller = "#/device/flow-device/project/p/files?agent=project-pin";
     await seedSettings(page, basePath, caller);
-    const coordinator = page.locator('[data-agent="project-pin"]');
-    await expect.poll(() => coordinator.getAttribute("aria-expanded")).toBe("true");
+    await page.locator(".thread-composer textarea").waitFor();
+    await clearFlowPage(page);
     await page.getByRole("button", { name: "Project settings", exact: true }).click();
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
-    const overview = page.locator('[data-bubble="overview"]');
-    await overview.click();
-    await expect.poll(() => overview.getAttribute("aria-expanded")).toBe("true");
-    await overview.click();
-    await expect.poll(() => overview.getAttribute("aria-expanded")).toBe("false");
+    await openFlowOverview(page);
+    await clearFlowPage(page);
     await page.locator("[data-settings-return]").click();
     await page.waitForFunction(() => window.__layoutModules.app.App.route.tab === "files");
     expect(await page.evaluate(() => window.__layoutModules.app.App.route.agentView)).toBe("overview");
-    await expect.poll(() => overview.getAttribute("aria-expanded")).toBe("false");
-    expect(await overview.evaluate(node => node.classList.contains("active"))).toBe(true);
+    expect(await page.evaluate(() => document.body.classList.contains("panel-open"))).toBe(false);
+    // Put away, not lost: the toolbar's inbox button shows the same overview.
+    await page.locator("#inbox-open").click();
+    await page.locator(".rail-overview-list").waitFor();
   }, { width: 900, height: 800 });
 }, 30_000);
 

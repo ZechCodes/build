@@ -3516,9 +3516,10 @@ queued when removal owns that source.
 Deferred filesystem work carries its checkout paths from admission to
 settlement. Workspace lifecycle checks match overlapping roots, including
 aliases across projects. Work with unresolved ownership keeps its device-wide
-lease. Source edits discover and recheck their member projects at admission
-and settlement. An inherited move keeps the source-move fences for every
-member between those sections.
+lease. Source edit admission checks worker and queue state, and settlement
+can reconcile the device registry. Both sections take exclusive Device while
+the Git and configuration probes run outside the reservation. An inherited
+edit keeps the source-move fences for every member through the off-lock work.
 
 Diff refresh publishes changed run stats from a snapshot assembled outside
 the app guard. A newer snapshot can invalidate the assembled update. Two

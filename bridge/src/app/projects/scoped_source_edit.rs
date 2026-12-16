@@ -1,8 +1,9 @@
-//! Source requests claim their live owner after routed dispatch has released Device.
+//! Source requests reenter the app for admission and settlement on either side of off-lock work.
 use crate::api::ApiError;
 use crate::app::rpc::{allowed_during_project_deletion, PROJECT_DELETION_IN_PROGRESS};
 use crate::app::runtime::deferred::DeferredNext;
-use crate::app::scopes::{OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
+#[cfg(test)]
+use crate::app::scopes::Reservation;
 use crate::app::{AppMutex, AppState, DeferredWork};
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
@@ -38,49 +39,6 @@ impl SourceEditOperation {
             Self::EnvironmentSync => app.environment_sync_source_claimed(params),
         }
     }
-
-    fn project_ids(self, app: &AppState, params: &Value) -> Vec<String> {
-        if params["remote"].is_string() {
-            // A remote change can rewire an independent workspace repository
-            // or a shared source reached from another project.
-            return Vec::new();
-        }
-        if matches!(self, Self::ProjectUpdate) {
-            return project_source_owner(app, params).into_iter().collect();
-        }
-        if matches!(self, Self::ProjectSync) {
-            return params["project_id"]
-                .as_str()
-                .and_then(|id| app.projects.get(id))
-                .map(|project| project.id.clone())
-                .into_iter()
-                .collect();
-        }
-        params["environment_id"]
-            .as_str()
-            .map(|id| app.environment_project_ids(id))
-            .unwrap_or_default()
-    }
-}
-
-fn project_source_owner(app: &AppState, params: &Value) -> Option<String> {
-    let project = params["project_id"].as_str()?;
-    let source = params["source_id"].as_str()?;
-    app.projects
-        .owns_added_source(project, source)
-        .then(|| project.to_owned())
-}
-
-fn project_scope(projects: &[String]) -> ScopeSet {
-    if projects.is_empty() {
-        return ScopeSet::legacy_exclusive();
-    }
-    projects
-        .iter()
-        .fold(ScopeSet::builder(), |scope, id| {
-            scope.exclusive(&OwnerChain::project(id), ScopeLevel::Project)
-        })
-        .build()
 }
 
 fn source_admission_error(message: String) -> String {
@@ -96,55 +54,19 @@ fn source_admission_error(message: String) -> String {
 struct DeferredSourceEdit {
     operation: SourceEditOperation,
     params: Value,
-    projects: Vec<String>,
 }
 
 impl DeferredSourceEdit {
-    fn lock<'a>(
-        &self,
-        state: &'a AppMutex,
-        timer: &'a FrameTimer,
-    ) -> Result<LockedFor<'a, AppState>, String> {
-        let mut grant = state
-            .scopes()
-            .reserve(timer.family(), project_scope(&self.projects), None)
-            .expect("unbounded source edit reservation");
-        for attempt in 0..3 {
-            let guard = timer.lock_reserved(state, grant);
-            if guard
-                .reservation()
-                .covers(&ScopeKey::Device, ScopeMode::Exclusive)
-            {
-                return Ok(guard);
-            }
-            let mut current = self.operation.project_ids(&guard, &self.params);
-            if current.is_empty() {
-                drop(guard);
-                return Ok(timer.lock(state));
-            }
-            if current.iter().all(|id| {
-                guard
-                    .reservation()
-                    .covers(&ScopeKey::Project(id.clone()), ScopeMode::Exclusive)
-            }) {
-                return Ok(guard);
-            }
-            if attempt == 2 {
-                break;
-            }
-            // A settle still owns the fences it set for the former members.
-            current.extend(self.projects.iter().cloned());
-            grant = Reservation::from(guard)
-                .recompute(state.scopes(), project_scope(&current), None)
-                .expect("unbounded source edit reservation");
-        }
-        Err("source project membership changed during admission; retry the edit".into())
+    // Admission checks worker and queue state. Settlement also reconciles the
+    // device registry. Both sections need Device while those paths are shared.
+    fn lock<'a>(state: &'a AppMutex, timer: &'a FrameTimer) -> LockedFor<'a, AppState> {
+        timer.lock(state)
     }
 
-    fn run(mut self, state: &AppMutex, timer: &FrameTimer) -> Result<Value, String> {
+    fn run(self, state: &AppMutex, timer: &FrameTimer) -> Result<Value, String> {
         let method = self.operation.method();
         let (admitted, next) = {
-            let mut app = self.lock(state, timer)?;
+            let mut app = Self::lock(state, timer);
             if app.project_deletion_in_progress && !allowed_during_project_deletion(method) {
                 return Err(super::archive_error_string(ApiError::unavailable(
                     PROJECT_DELETION_IN_PROGRESS,
@@ -152,7 +74,6 @@ impl DeferredSourceEdit {
             }
             app.guard_archived_rpc(method, &self.params)
                 .map_err(super::archive_error_string)?;
-            self.projects = self.operation.project_ids(&app, &self.params);
             app.device_lifecycle_holds += 1;
             let result = self
                 .operation
@@ -168,11 +89,7 @@ impl DeferredSourceEdit {
         };
         loop {
             let done = work.run();
-            // A claim already exists. If ownership keeps changing, Device
-            // covers cleanup while the job's topology validation refuses it.
-            let mut app = self
-                .lock(state, timer)
-                .unwrap_or_else(|_| timer.lock(state));
+            let mut app = Self::lock(state, timer);
             // Outer dispatch stamps activity and checks the result once.
             match app.apply_deferred_stage("", &self.params, done) {
                 DeferredNext::Answered(answer) => return answer,
@@ -193,7 +110,6 @@ impl AppState {
         let edit = DeferredSourceEdit {
             operation,
             params: params.clone(),
-            projects: operation.project_ids(self, params),
         };
         self.deferred_work = Some(DeferredWork::SourceEdit(Box::new(move || {
             let state = state.upgrade().ok_or("bridge is shutting down")?;
@@ -214,15 +130,8 @@ impl AppState {
 pub(in crate::app) fn reserve_source_edit_for_test(
     state: &AppMutex,
     operation: SourceEditOperation,
-    params: &Value,
 ) -> Reservation {
-    let projects = operation.project_ids(&state.lock().unwrap(), params);
-    let edit = DeferredSourceEdit {
-        operation,
-        params: params.clone(),
-        projects,
-    };
     let clock = crate::timing::FrameClock::new();
     let timer = clock.frame(operation.method());
-    Reservation::from(edit.lock(state, &timer).unwrap())
+    Reservation::from(DeferredSourceEdit::lock(state, &timer))
 }

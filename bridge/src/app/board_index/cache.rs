@@ -61,22 +61,84 @@ pub(in crate::app) enum CacheEffect {
     BoardChanged,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum ScanResult {
+    Unchanged,
+    AgeOnly,
+    Material,
+}
+
+impl ScanResult {
+    // Both callers discard the old row. Normalize only its sampled age so
+    // derived equality still checks every other field, including future ones.
+    fn replaced_row(old: &mut ExternalWorktree, new: &ExternalWorktree) -> Self {
+        let same_age = old.head_age_seconds == new.head_age_seconds;
+        old.head_age_seconds = new.head_age_seconds;
+        if old != new {
+            Self::Material
+        } else if same_age {
+            Self::Unchanged
+        } else {
+            Self::AgeOnly
+        }
+    }
+
+    fn replaced_scan(old: &mut [ExternalWorktree], new: &[ExternalWorktree]) -> Self {
+        if old.len() != new.len() {
+            return Self::Material;
+        }
+        let mut result = Self::Unchanged;
+        for (old, new) in old.iter_mut().zip(new) {
+            match Self::replaced_row(old, new) {
+                Self::Material => return Self::Material,
+                Self::AgeOnly => result = Self::AgeOnly,
+                Self::Unchanged => {}
+            }
+        }
+        result
+    }
+}
+
 pub(in crate::app) enum CachePublication {
-    Settled(Vec<CacheEffect>),
+    Settled {
+        effects: Vec<CacheEffect>,
+        scan_result: Option<ScanResult>,
+    },
     RunStatChanged(PendingRunStat),
+}
+
+impl CachePublication {
+    fn settled(effects: Vec<CacheEffect>) -> Self {
+        Self::Settled {
+            effects,
+            scan_result: None,
+        }
+    }
+
+    fn scan(result: ScanResult) -> Self {
+        let effects = if result == ScanResult::Material {
+            vec![CacheEffect::BoardChanged]
+        } else {
+            Vec::new()
+        };
+        Self::Settled {
+            effects,
+            scan_result: Some(result),
+        }
+    }
 }
 
 #[cfg(test)]
 impl CachePublication {
     pub(in crate::app) fn is_empty(&self) -> bool {
-        matches!(self, Self::Settled(effects) if effects.is_empty())
+        matches!(self, Self::Settled { effects, .. } if effects.is_empty())
     }
 }
 
 #[cfg(test)]
 impl PartialEq<Vec<CacheEffect>> for CachePublication {
     fn eq(&self, effects: &Vec<CacheEffect>) -> bool {
-        matches!(self, Self::Settled(actual) if actual == effects)
+        matches!(self, Self::Settled { effects: actual, .. } if actual == effects)
     }
 }
 
@@ -84,7 +146,14 @@ impl PartialEq<Vec<CacheEffect>> for CachePublication {
 impl std::fmt::Debug for CachePublication {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Settled(effects) => formatter.debug_tuple("Settled").field(effects).finish(),
+            Self::Settled {
+                effects,
+                scan_result,
+            } => formatter
+                .debug_struct("Settled")
+                .field("effects", effects)
+                .field("scan_result", scan_result)
+                .finish(),
             Self::RunStatChanged(_) => formatter.write_str("RunStatChanged(..)"),
         }
     }
@@ -255,14 +324,11 @@ impl DiffCache {
         let claimed = self.diff_refreshes_in_flight.remove(&key);
         let superseded = self.diff_refreshes_superseded.remove(&key);
         if !claimed || superseded {
-            return CachePublication::Settled(Vec::new());
+            return CachePublication::settled(Vec::new());
         }
         match entry {
-            Some(DiffCacheEntry::RunStat { run_id, stat }) => {
-                self.prepare_run_stat(run_id, stat, now)
-            }
-            Some(entry) => CachePublication::Settled(self.store_entry_for_adapter(entry, now)),
-            None => CachePublication::Settled(Vec::new()),
+            Some(entry) => self.store_entry_for_adapter(entry, now),
+            None => CachePublication::settled(Vec::new()),
         }
     }
 
@@ -289,7 +355,7 @@ impl DiffCache {
         if let Some(previous) = self.run_stat_cache.get_mut(&run_id) {
             if previous.value == stat {
                 previous.computed_at = now;
-                return CachePublication::Settled(Vec::new());
+                return CachePublication::settled(Vec::new());
             }
             CachePublication::RunStatChanged(PendingRunStat {
                 run_id,
@@ -298,7 +364,7 @@ impl DiffCache {
                 files_changed_at: now_rfc3339(),
             })
         } else {
-            CachePublication::Settled(self.store_run_stat_for_adapter(run_id, stat, now))
+            CachePublication::settled(self.store_run_stat_for_adapter(run_id, stat, now))
         }
     }
 
@@ -351,11 +417,9 @@ impl DiffCache {
         &mut self,
         entry: DiffCacheEntry,
         now: Instant,
-    ) -> Vec<CacheEffect> {
+    ) -> CachePublication {
         match entry {
-            DiffCacheEntry::RunStat { run_id, stat } => {
-                self.store_run_stat_for_adapter(run_id, stat, now)
-            }
+            DiffCacheEntry::RunStat { run_id, stat } => self.prepare_run_stat(run_id, stat, now),
             DiffCacheEntry::ExternalScan {
                 project_id,
                 worktrees,
@@ -369,7 +433,7 @@ impl DiffCache {
                 summary,
             } => {
                 if self.workspace_summary_membership.get(&workspace_id) != Some(&repositories) {
-                    return Vec::new();
+                    return CachePublication::settled(Vec::new());
                 }
                 let changed = self.workspace_summary_cache.get(&workspace_id).is_none_or(
                     |(_, previous_repositories, previous)| {
@@ -378,11 +442,11 @@ impl DiffCache {
                 );
                 self.workspace_summary_cache
                     .insert(workspace_id, (now, repositories, summary));
-                if changed {
+                CachePublication::settled(if changed {
                     vec![CacheEffect::BoardChanged]
                 } else {
                     Vec::new()
-                }
+                })
             }
         }
     }
@@ -414,49 +478,45 @@ impl DiffCache {
         project_id: &str,
         worktrees: Vec<ExternalWorktree>,
         now: Instant,
-    ) -> Vec<CacheEffect> {
+    ) -> CachePublication {
         self.observation_projects.mark(project_id);
         let Some(project) = self.project_cache.get_mut(project_id) else {
-            return Vec::new();
+            return CachePublication::settled(Vec::new());
         };
-        let changed = project
-            .external_scan
-            .as_ref()
-            .is_none_or(|cache| cache.worktrees != worktrees);
-        let changed_at = if changed {
-            now
-        } else {
-            project
-                .external_scan
-                .as_ref()
-                .expect("unchanged scan")
-                .changed_at
+        let (result, changed_at) = match (
+            &mut project.external_scan,
+            project.external_scan_failed_at.take(),
+        ) {
+            (Some(previous), None) => {
+                let result = ScanResult::replaced_scan(&mut previous.worktrees, &worktrees);
+                let changed_at = if result == ScanResult::Material {
+                    now
+                } else {
+                    previous.changed_at
+                };
+                (result, changed_at)
+            }
+            // First readable scan or recovery, even if the retained rows match.
+            _ => (ScanResult::Material, now),
         };
         project.external_scan = Some(ExternalScanCache {
             scanned_at: now,
             changed_at,
             worktrees,
         });
-        project.external_scan_failed_at = None;
-        if changed {
-            vec![CacheEffect::BoardChanged]
-        } else {
-            Vec::new()
-        }
+        CachePublication::scan(result)
     }
 
-    fn store_scan_failure(&mut self, project_id: &str, now: Instant) -> Vec<CacheEffect> {
+    fn store_scan_failure(&mut self, project_id: &str, now: Instant) -> CachePublication {
         self.observation_projects.mark(project_id);
         let Some(project) = self.project_cache.get_mut(project_id) else {
-            return Vec::new();
+            return CachePublication::settled(Vec::new());
         };
-        let settling = project.external_scan_failed_at.is_none();
-        project.external_scan_failed_at = Some(now);
-        if settling {
-            vec![CacheEffect::BoardChanged]
+        CachePublication::scan(if project.external_scan_failed_at.replace(now).is_none() {
+            ScanResult::Material
         } else {
-            Vec::new()
-        }
+            ScanResult::Unchanged
+        })
     }
 
     pub(in crate::app) fn invalidate_run_stat(&mut self, run_id: &str) {
@@ -483,12 +543,14 @@ impl DiffCache {
         else {
             return Vec::new();
         };
-        let replaced = scan
+        let changed = scan
             .worktrees
             .iter()
             .position(|known| known.path == worktree.path)
-            .map(|index| scan.worktrees.remove(index));
-        let changed = replaced.as_ref() != Some(&worktree);
+            .is_none_or(|index| {
+                let mut old = scan.worktrees.remove(index);
+                ScanResult::replaced_row(&mut old, &worktree) == ScanResult::Material
+            });
         scan.worktrees.push(worktree);
         crate::worktree::sort_checkouts(&mut scan.worktrees);
         if !changed {

@@ -21,7 +21,7 @@ pub(in crate::app) use attention::AttentionIndex;
 pub(in crate::app) use attention::EntityClock;
 pub(in crate::app) use cache::{
     CacheEffect, CachePublication, DiffCache, DiffCacheEntry, DiffCacheKey, ExternalScanCache,
-    RefreshClaim,
+    RefreshClaim, ScanResult,
 };
 
 /// Board-owned indexes and caches. Callers supply already-resolved domain facts;

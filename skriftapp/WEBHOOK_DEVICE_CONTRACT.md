@@ -144,7 +144,7 @@ no acceptance seals to it afterwards.
 | 409 | `pending_changed` | Delete refused; `pending` holds the actual count. |
 | 409 | `cursor_conflict` | The cursor was not issued for this read, scope and pairing. |
 | 413 | `request_too_large` | Body over 64 KiB. |
-| 503 | `webhooks_unavailable` | The server cannot build its queue: its fingerprint key is lost, altered, not openable with the app secret or in conflict with a mounted key file, or the queue failed to build for another reason. |
+| 503 | `webhooks_unavailable` | The server cannot build its queue: its fingerprint key is lost, altered, not openable with the app secret or in conflict with a mounted key file, or the queue failed to build for another reason. Only the routes that read or write the queue return it: listing hooks, registering a hook and call history. Credential rotation, hook deletion and the recipient-key routes do not need the queue. |
 
 ## Wake
 

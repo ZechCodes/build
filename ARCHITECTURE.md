@@ -1842,7 +1842,7 @@ step.
   (`hosted_webhook_key_marker`) in one transaction. Unique constraints settle
   replicas that start together: one commit wins, the others read its row.
   Empty tables alone are not first use: a key is generated only by a process
-  that has used no key, over a queue that holds no call, with no key file
+  that has opened no key, over a queue that holds no call, with no key file
   mounted. The marker, the wraps and whether the queue holds a call are read
   in one statement.
 - *Wrapped.* The key is stored only wrapped (`hosted_webhook_key_wraps`):
@@ -1855,31 +1855,41 @@ step.
 - *Never a second key while the first is in use.* A marker without a wrap,
   a wrap without its marker, a wrap a configured secret made that fails
   authentication, an app secret that matches no wrap, key rows gone from
-  under a queue that holds calls or a process that has used a key, and a
-  stored key other than the one the running process has used each raise
+  under a queue that holds calls or a process that has opened a key, and a
+  stored key other than the one the running process opened each raise
   `KeyUnavailable`. Intake answers 503 `intake_unavailable`, the device's
-  HTTP routes 503 `webhooks_unavailable`, and a new delivery socket closes
-  with 1013, while the rest of the app works; the error log says which case
-  it is, and names any other failure by its type alone
-  (`webhook_queue_provider.said_of`). A socket that is already connected
+  HTTP routes that need the queue (listing hooks, registering a hook and
+  call history) 503 `webhooks_unavailable`, and a new delivery socket closes
+  with 1013, while the rest of the app works, credential rotation and hook
+  deletion included; the error log says which case it is, and names any
+  other failure by its type alone (`webhook_queue_provider.said_of`). A socket that is already connected
   keeps its queue until it reconnects. The sweep uses only the database and
   continues. The stored rows and the mount are read on every call and
   unwrapped only when they change, so a running replica closes and recovers
-  with its rows without a restart. Its key never changes under it: only a
-  restart takes up a different stored key.
+  with its rows without a restart. The app secrets are read once, when the
+  store is built (`key_store_for_app`), so a corrected secret needs a
+  restart. A running process remembers the stored key from the moment it
+  opens it, and that key never changes under it. A process that has just
+  started remembers nothing: it accepts any complete, consistent rows its
+  app secret opens, and cannot tell whether they belong to the calls the
+  queue holds.
 - *The mounted file.* Earlier deployments mounted the key at
   `WEBHOOK_FINGERPRINT_KEY_FILE`. A valid mounted key is imported unchanged
   when no key is stored, at startup or on first use, and the mount is
   optional afterwards. A file that is present but invalid, oversized, or
   that differs from the stored key closes webhook work on the replica that
   sees it; only a setting that names no file counts as no mount. The
-  refusal for a differing file says what the stored times show about which
-  key can match the calls the queue holds.
+  refusal for a differing file says what the rows record (how the stored key
+  came to be, and whether the oldest held call's time is before, the same
+  millisecond as, or not before the key's) and never which key to keep. A
+  process that has seen the two differ never imports the mounted key.
 - *Rotating the app secret.* The app takes `SECRET_KEY` and, during a
   rotation, `WEBHOOK_ROTATION_SECRET_KEY` (the secret being replaced). It
   opens the key with whichever has a wrap and writes a wrap of the same key
   for `SECRET_KEY` only, keeping the wrap it began from and removing older
-  ones. A wrap newer than that one is never displaced: the rotation is
+  ones. A key first made or imported while both are set is committed with a
+  wrap under each, `SECRET_KEY`'s the newer, so both sides of the rollout
+  and a rollback open it. A wrap newer than that one is never displaced: the rotation is
   refused before anything is written. A rotation without the other secret
   matches no wrap and closes webhook work; it never makes a key. Rotation
   does not revoke access: the key is unchanged, and an old secret with a

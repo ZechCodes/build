@@ -341,7 +341,9 @@ impl Store {
 
     /// Boot-owned admission projection, before AppState is shared. Task keys
     /// cannot move between projects; live publications append new identities.
-    pub(crate) fn task_admission_snapshot(&self) -> Result<HashMap<String, String>, StoreError> {
+    pub(crate) fn task_admission_snapshot(
+        &self,
+    ) -> Result<imbl::HashMap<String, String>, StoreError> {
         let connection = self.connection();
         let mut statement = connection.prepare("SELECT id,project_key FROM tracker_tasks")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;

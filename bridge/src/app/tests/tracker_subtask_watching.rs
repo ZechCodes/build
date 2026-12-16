@@ -148,7 +148,7 @@ fn retrying_a_sub_tasks_delivery_with_notify_user_watches_the_ask() {
     };
     // Make the intent ready without running the app delivery pump.
     change_blocker("done");
-    store.reconcile_waiting_on(100).unwrap();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
     let saved = store.load_delivery_intent(&intent).unwrap().unwrap();
     assert!(
         store

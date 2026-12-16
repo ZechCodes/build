@@ -312,7 +312,7 @@ pub struct AppState {
     deletion_config_write: bool,
     /// Immutable task ownership for admission; seeded before sharing, published
     /// with committed task observations. Never consult SQLite from a guard.
-    task_admission_keys: std::cell::RefCell<HashMap<String, String>>,
+    task_admission_keys: std::cell::RefCell<imbl::HashMap<String, String>>,
     read_context: read_context::ReadContextSlot,
     committed_entities: transactions::CommittedEntities,
     read_view: read_view::ReadViewSlot,

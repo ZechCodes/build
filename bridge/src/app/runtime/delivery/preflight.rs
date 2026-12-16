@@ -731,7 +731,9 @@ pub(in crate::app) fn deliver(
     if let Some(instance) = instance.as_ref() {
         // A process can exit during receipt SQL while EOF is still queued.
         // Poll outside admission, then fence both the binding and the exact
-        // session before restarting the clock. The turn was already sent.
+        // session before restarting the clock. A completion can also arrive
+        // on that same agent without changing either binding or session.
+        let stops = app.delivery_queue.clock_stops(&key);
         drop(app);
         let status = session.status();
         let (mut app, _) = lock_writeback(state, timer, turn, None);
@@ -744,6 +746,7 @@ pub(in crate::app) fn deliver(
                 status,
                 std::time::Instant::now(),
             )
+            || app.delivery_queue.clock_stops(&key) != stops
         {
             return Ok(delivered);
         }

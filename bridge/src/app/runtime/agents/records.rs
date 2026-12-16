@@ -847,6 +847,11 @@ impl AgentWrite<'_> {
         agent_id: &str,
         working_since: Option<String>,
     ) {
+        // An explicit stop matters to pending delivery polls even when the
+        // durable clock is already empty and no roster edit is necessary.
+        if working_since.is_none() {
+            self.delivery_queue.note_clock_stop(agent_id);
+        }
         let maintenance = self
             .session_registry
             .stall_nudge_only(owner, agent_id, None);

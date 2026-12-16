@@ -31,9 +31,17 @@ pub(in crate::app) struct DeliveryQueue {
     agents_in_flight: HashMap<TabKey, usize>,
     /// Includes silent starts: reset must not pass a drained start that has
     /// not yet acquired its process-spawn claim.
-    executions_in_flight: HashMap<TabKey, DeliveryCompletion>,
+    executions_in_flight: HashMap<TabKey, Executions>,
     regular_wakes_in_flight: HashMap<TabKey, usize>,
     resumes_in_flight: HashMap<TabKey, usize>,
+}
+
+#[derive(Default)]
+struct Executions {
+    completion: DeliveryCompletion,
+    /// A final report can arrive before the first clock starts. Both sides
+    /// of the status poll would then see an empty clock.
+    clock_stops: u64,
 }
 
 /// A snapshot of an agent's accepted executions. Reset waits for their final
@@ -280,6 +288,7 @@ impl DeliveryQueue {
         self.executions_in_flight
             .entry(ticket.execution.clone())
             .or_default()
+            .completion
             .start();
         *self
             .owners_in_flight
@@ -307,7 +316,7 @@ impl DeliveryQueue {
         if self
             .executions_in_flight
             .get(&ticket.execution)
-            .is_some_and(DeliveryCompletion::settle)
+            .is_some_and(|active| active.completion.settle())
         {
             self.executions_in_flight.remove(&ticket.execution);
         }
@@ -385,7 +394,27 @@ impl DeliveryQueue {
     }
 
     pub(in crate::app) fn execution_completion(&self, key: &TabKey) -> Option<DeliveryCompletion> {
-        self.executions_in_flight.get(key).cloned()
+        self.executions_in_flight
+            .get(key)
+            .map(|active| active.completion.clone())
+    }
+
+    pub(in crate::app) fn clock_stops(&self, key: &TabKey) -> Option<u64> {
+        self.executions_in_flight
+            .get(key)
+            .map(|active| active.clock_stops)
+    }
+
+    /// The clock belongs to the agent even if its checkout was redirected.
+    /// Invalidate every outstanding poll for it. The last ticket removes
+    /// the counter so no history survives execution settlement.
+    pub(in crate::app) fn note_clock_stop(&mut self, agent_id: &str) {
+        let tab_id = crate::app::agent_tab_id(agent_id);
+        for (key, active) in &mut self.executions_in_flight {
+            if key.tab_id == tab_id {
+                active.clock_stops += 1;
+            }
+        }
     }
 
     pub(in crate::app) fn has_in_flight_at_root(&self, root: &std::path::Path) -> bool {

@@ -1,29 +1,25 @@
 // Capture the agent conversation's head, transcript and composer (#1664) with
-// the production rail over cached fixture data: no device session, no bridge.
+// the production conversation host over cached fixture data: no device session, no bridge.
 // Run from spa/: node test/browser/captureAgentConversation.mjs [directory]
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
+import { agentHeaderModules } from "./agentHeaderSeed.mjs";
 import { mountNavigationBreadcrumbs, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 
 const directory = process.argv[2] || "/tmp/build-agent-conversation-1664";
 await mkdir(directory, { recursive: true });
 
-/** Runs in the page. `layout` is what the shell's `headerLayout()` would say,
- *  or null for a rail no conversation host has mounted. */
-async function seedConversation({ layout, kind }) {
+async function seedConversation(kind) {
   Object.assign(window.__layoutModules, window.__headerNavigation);
-  const { rail, cache, inbox } = window.__layoutModules;
-  await inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: false });
+  const { app, shell, contexts, cache } = window.__layoutModules;
   const deviceId = "nav-device";
   const entityId = kind === "workspace" ? "current" : "build";
   const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-  if (kind === "workspace") {
-    const address = { deviceId, entityId: "", kind: "workspaces" };
-    const workspaces = (await cache.readCached(address)).value;
-    await cache.writeCached(address, workspaces.map((workspace) => workspace.id === "current"
-      ? { ...workspace, entity_id: entityId } : workspace));
-  }
+  const address = { deviceId, entityId: "", kind: kind === "workspace" ? "workspaces" : "projects" };
+  const owners = (await cache.readCached(address)).value;
+  await cache.writeCached(address, owners.map(owner => owner.id === entityId
+    ? { ...owner, entity_id: entityId, project_id: "build" } : owner));
   await cache.writeCached({ deviceId, entityId, kind: "row" }, {
     kind, entity_id: entityId, project_id: "build", workspace_id: kind === "workspace" ? "current" : null, agents: [{
       id: "header-agent", ordinal: 1, provider: "claude_adk", state: "live",
@@ -46,30 +42,25 @@ async function seedConversation({ layout, kind }) {
     message(8, "agent", "Two readers do: the export job and the weekly digest. Neither writes to it.", 11),
     message(9, "agent", "I can move both to `care_row_id` in one change. The digest has a snapshot test that will need a new fixture.", 3),
   ] });
-  window.__headerRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
-    kind, deviceId, projectId: "build", entityId, projectName: "Build",
-    workspaceId: kind === "workspace" ? "current" : null,
-    openAgentId: "header-agent", panelOpen: true,
-    ...(layout ? { headerLayout: () => layout } : null),
-    call: async (method) => method === "models.list" ? { providers: [] } : { items: [] },
-  });
+  contexts.knownDeviceContext(deviceId);
+  shell.standShell({ ...app.App.route, agent: "header-agent" });
 }
 
 const session = await openLayoutSession({ plugins: [navigationAppShim] });
 try {
   for (const { width, layout, kind, name } of [
-    { width: 1280, layout: "two-column", kind: "project", name: "compact-project" },
-    { width: 1280, layout: "two-column", kind: "workspace", name: "compact-workspace" },
-    { width: 1280, layout: "single", kind: "workspace", name: "single-workspace" },
-    { width: 390, layout: "single", kind: "project", name: "single-phone" },
-    { width: 1280, layout: null, kind: "workspace", name: "page-rail" },
+    { width: 1280, layout: "two", kind: "project", name: "compact-project" },
+    { width: 1280, layout: "two", kind: "workspace", name: "compact-workspace" },
+    { width: 1280, layout: "one", kind: "workspace", name: "single-workspace" },
+    { width: 390, layout: "one", kind: "project", name: "single-phone" },
+    { width: 1280, layout: "workspace", kind: "workspace", name: "floating-workspace" },
   ]) {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await mountNavigationBreadcrumbs(page, basePath, { theme: "light", kind, inboxHeader: true });
+      await mountNavigationBreadcrumbs(page, basePath, { theme: "light", kind, layout, inboxHeader: true });
       await page.evaluate(() => { window.__headerNavigation = window.__layoutModules; });
-      await loadBrowserModules(page, { rail: "src/core/agentRail.js" }, basePath);
-      await page.evaluate(seedConversation, { layout, kind });
+      await loadBrowserModules(page, agentHeaderModules, basePath);
+      await page.evaluate(seedConversation, kind);
       await page.waitForSelector('.rail-head [data-harness-icon="claude_adk"]');
       await page.waitForFunction(() => document.querySelector(".rail-who-work")?.textContent === "Care reconciliation rules");
       await page.evaluate(() => document.fonts.ready);

@@ -544,7 +544,7 @@ fn reserved_route(method: &str) -> Option<ReservedRoute> {
 /// A previous registry write can leave reconciliation for the next
 /// dispatcher. That work scans the entire device, even on a local verb.
 /// Re-enter before any authorization checks or mutation, never upgrade.
-fn route_guard<'a>(
+pub(super) fn route_guard<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,
     method: &str,

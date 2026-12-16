@@ -74,12 +74,53 @@ fn dismissing_an_ask_does_not_publish_its_dependency_peer() {
         .unwrap();
     let comment = add_pending_ask(store, &task);
 
-    let publication = store.dismiss_task_ask(&task.id, &comment).unwrap().unwrap();
+    let publication = store
+        .dismiss_task_ask(&task.project_path, &task.id, &comment)
+        .unwrap()
+        .unwrap();
 
     assert_eq!(publication.current.task.id, task.id);
     assert!(publication.current.ask_resolution.is_some());
     assert!(publication.related.is_empty());
     assert!(!ask_pending(store, &comment));
+}
+
+#[test]
+fn dismiss_ask_grants_the_published_task_scope_and_falls_back_on_cold_start() {
+    use super::{tracker, AppState};
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let task = tracker::filed(&mut app, &project, "Task with a question");
+    let id = task["id"].as_str().unwrap();
+    let params = json!({
+        "task_id": id.replacen("task-", "issue-", 1),
+        "comment_id": crate::tracker::new_comment_id()
+    });
+    let clock = app.frame_clock.clone();
+    let state = app.shared();
+    let timer = clock.frame("tasks.dismiss_ask");
+
+    let cold = crate::app::rpc::route_guard(&state, &timer, "tasks.dismiss_ask", &params).unwrap();
+    assert!(cold
+        .reservation()
+        .covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    drop(cold);
+
+    let _handler = AppState::handler(state.clone());
+    let warm = crate::app::rpc::route_guard(&state, &timer, "tasks.dismiss_ask", &params).unwrap();
+    let grant = warm.reservation();
+    assert!(grant.covers(&ScopeKey::Task(id.into()), ScopeMode::Exclusive));
+    assert!(!grant.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    assert!(grant.covers(&ScopeKey::Project(project), ScopeMode::Shared));
+    drop(warm);
+
+    state.lock().unwrap().mark_device_lifecycle_dirty().unwrap();
+    let dirty = crate::app::rpc::route_guard(&state, &timer, "tasks.dismiss_ask", &params).unwrap();
+    assert!(dirty
+        .reservation()
+        .covers(&ScopeKey::Device, ScopeMode::Exclusive));
 }
 
 #[test]

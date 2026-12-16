@@ -498,6 +498,15 @@ impl AppState {
         publication: &crate::store::TrackerTaskPublication,
     ) {
         let counts_changed = self.refresh_project_list_counts(project);
+        self.publish_observed_task_rows(project, publication);
+        self.note_project_list_counts(counts_changed);
+    }
+
+    fn publish_observed_task_rows(
+        &self,
+        project: &str,
+        publication: &crate::store::TrackerTaskPublication,
+    ) {
         let observations = std::iter::once(&publication.current).chain(publication.related.iter());
         self.note_task_admission_keys(observations.clone().map(|observation| {
             (
@@ -525,7 +534,6 @@ impl AppState {
             self.publish_task_snapshot_projection();
         }
         self.changes.note_tasks(project, &changed);
-        self.note_project_list_counts(counts_changed);
     }
 
     /// Deliver side effects only after the task and its activity are durable.

@@ -8,7 +8,7 @@
 use super::TaskWrite;
 use crate::api::ApiError;
 use crate::app::{require_str, AppState};
-use crate::store::StoreError;
+use crate::store::{StoreError, TrackerTaskPublication};
 use crate::tracker::{Actor, Task, TaskEventKind};
 use serde_json::{json, Value};
 
@@ -124,19 +124,31 @@ impl AppState {
         let observation = self
             .tracker_store()
             .map_err(ApiError::classify)?
-            .dismiss_task_ask(task_id, comment_id)
+            .dismiss_task_ask(&task.project_path, task_id, comment_id)
             .map_err(dismiss_ask_error)?;
+        self.finish_ask_dismissal(&project_id, task, comment_id, observation)
+    }
+
+    pub(super) fn finish_ask_dismissal(
+        &self,
+        project_id: &str,
+        task: Task,
+        comment_id: &str,
+        observation: Option<TrackerTaskPublication>,
+    ) -> Result<Value, ApiError> {
         let task = match observation {
             Some(publication) => {
-                self.note_observed_tasks_changed(&project_id, &publication);
+                // Resolving an ask changes attention, while project counts
+                // depend only on task existence and open status.
+                self.publish_observed_task_rows(project_id, &publication);
                 if let Some(parent) = &publication.current.task.links.parent_task_id {
                     self.changes
-                        .note_tasks(&project_id, std::slice::from_ref(parent));
+                        .note_tasks(project_id, std::slice::from_ref(parent));
                 }
-                self.observed_task_json(&project_id, &publication.current)
+                self.observed_task_json(project_id, &publication.current)
             }
             None => self
-                .task_json_with_live_identities(&project_id, &task)
+                .task_json_with_live_identities(project_id, &task)
                 .map_err(ApiError::classify)?,
         };
         Ok(json!({ "task": task, "comment_id": comment_id }))
@@ -170,7 +182,7 @@ impl AppState {
     }
 }
 
-fn dismiss_ask_error(error: StoreError) -> ApiError {
+pub(super) fn dismiss_ask_error(error: StoreError) -> ApiError {
     match error {
         StoreError::TaskSummaryInvalid(_) => ApiError::not_found("Unknown task ask comment"),
         error => ApiError::classify(error.to_string()),

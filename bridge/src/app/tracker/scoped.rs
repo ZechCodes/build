@@ -1,16 +1,101 @@
-//! Return a complete claim only for verbs owned by this layer.
-use crate::app::{mcp::McpConversationGeneration, read_context::ReadContext, scopes::ScopeSet};
+//! Admission for tracker verbs that can identify all owners before dispatch.
+use super::tracking::dismiss_ask_error;
+use crate::api::{v1::tasks::TasksDismissAskParams, ApiError};
+use crate::app::scopes::{
+    ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
+};
+use crate::app::session_summaries::{now_ms, persist_activity};
+use crate::app::{mcp::McpConversationGeneration, read_context::ReadContext, AppMutex, AppState};
+use crate::execution::CallContext;
+use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
+const DISMISS_ASK: &str = "tasks.dismiss_ask";
+
 pub(in crate::app) fn scope(
-    _context: &ReadContext,
-    _verb: &str,
-    _params: &Value,
-    _caller: Option<&McpConversationGeneration>,
+    context: &ReadContext,
+    verb: &str,
+    params: &Value,
+    caller: Option<&McpConversationGeneration>,
 ) -> Option<ScopeSet> {
-    None
+    if caller.is_some() || verb != DISMISS_ASK {
+        return None;
+    }
+    let request: TasksDismissAskParams = serde_json::from_value(params.clone()).ok()?;
+    let key = ScopeKey::Task(request.task_id);
+    let owner = context.resolve_scope_owner(Some(&key), None).ok()?;
+    Some(
+        ScopeSet::builder()
+            .exclusive(&owner, ScopeLevel::Task)
+            .build(),
+    )
 }
 
-pub(in crate::app) fn route(_method: &str) -> Option<crate::app::rpc::ReservedRoute> {
-    None
+pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
+    (method == DISMISS_ASK).then_some(dismiss_ask)
+}
+
+fn dismiss_ask<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    mut app: LockedFor<'a, AppState>,
+    method: &str,
+    params: &Value,
+    context: &CallContext,
+) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>) {
+    if app
+        .reservation()
+        .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+    {
+        return app.dispatch_deferring_with_context(method, params, Some(context));
+    }
+    (dismiss_ask_reserved(state, timer, app, params), None)
+}
+
+fn dismiss_ask_reserved<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    app: LockedFor<'a, AppState>,
+    params: &Value,
+) -> Result<Value, ApiError> {
+    let request: TasksDismissAskParams = serde_json::from_value(params.clone())
+        .map_err(|error| ApiError::invalid_params(error.to_string()))?;
+    let (project_id, project_key) = dismissal_project(&app, &request.task_id)?;
+    let store = app.tracker_store().map_err(ApiError::classify)?.clone();
+
+    // Keep the task grant across the transaction and projection. The worker
+    // has no app guard while it waits for SQLite.
+    let active = ActiveReservation::enter(Reservation::from(app));
+    let task = store
+        .load_tracker_task(&request.task_id)
+        .map_err(dismiss_ask_error)?
+        .ok_or_else(|| ApiError::not_found(format!("unknown task_id: {}", request.task_id)))?;
+    let publication = store
+        .dismiss_task_ask(&project_key, &request.task_id, &request.comment_id)
+        .map_err(dismiss_ask_error)?;
+
+    let app = timer.lock_reserved(state, active.leave());
+    let reply = app.finish_ask_dismissal(&project_id, task, &request.comment_id, publication)?;
+    let activity = app.observe_user_activity(now_ms());
+    drop(app);
+    persist_activity(Some(&store), activity);
+    Ok(reply)
+}
+
+fn dismissal_project(
+    app: &LockedFor<'_, AppState>,
+    task_id: &str,
+) -> Result<(String, String), ApiError> {
+    let changed = || ApiError::busy("task ownership changed during admission");
+    let keys = app.task_admission_keys.borrow();
+    let project_key = keys.get(task_id).ok_or_else(changed)?;
+    let project = app.project_by_key(project_key).ok_or_else(changed)?;
+    let grant = app.reservation();
+    if !grant.covers(&ScopeKey::Task(task_id.to_owned()), ScopeMode::Exclusive)
+        || !grant.covers(&ScopeKey::Project(project.id.clone()), ScopeMode::Shared)
+    {
+        return Err(changed());
+    }
+    app.refuse_archived_project(&project.id)?;
+    Ok((project.id.clone(), project_key.clone()))
 }

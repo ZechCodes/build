@@ -109,6 +109,7 @@ impl Store {
 
     pub(crate) fn dismiss_task_ask(
         &self,
+        project_key: &str,
         task_id: &str,
         comment_id: &str,
     ) -> Result<Option<TrackerTaskPublication>, StoreError> {
@@ -118,7 +119,10 @@ impl Store {
         }
         self.in_transaction(|tx| {
             let read = ReadTransaction::new(tx);
-            let task = read.load_tracker_task(task_id)?.ok_or_else(unknown_ask)?;
+            let task = read
+                .load_tracker_task(task_id)?
+                .filter(|task| task.project_path == project_key)
+                .ok_or_else(|| StoreError::TaskEditRejected(format!("unknown task_id: {task_id}")))?;
             let ask = read.load_tracker_comment(comment_id)?.filter(|comment| {
                 comment.task_id == task_id && comment.mentions_user && matches!(comment.author, Actor::Agent { .. })
             }).ok_or_else(unknown_ask)?;

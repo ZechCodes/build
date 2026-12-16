@@ -769,7 +769,9 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
             );
         }
     }
-    store.dismiss_task_ask(&pending.id, &ask_ids[1]).unwrap();
+    store
+        .dismiss_task_ask(&pending.project_path, &pending.id, &ask_ids[1])
+        .unwrap();
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();
     assert!(

@@ -130,7 +130,9 @@ fn an_asking_comment_on_a_child_moves_the_parents_asks() {
         .unwrap();
     assert_eq!(counts(&store, &parent)["asks_open"], 1);
 
-    store.dismiss_task_ask(&kid.id, &note.id).unwrap();
+    store
+        .dismiss_task_ask(&kid.project_path, &kid.id, &note.id)
+        .unwrap();
     assert_eq!(counts(&store, &parent)["asks_open"], 1);
     assert!(
         store
@@ -139,7 +141,9 @@ fn an_asking_comment_on_a_child_moves_the_parents_asks() {
             .unwrap()
             .ask_pending
     );
-    store.dismiss_task_ask(&kid.id, &another.id).unwrap();
+    store
+        .dismiss_task_ask(&kid.project_path, &kid.id, &another.id)
+        .unwrap();
     assert_eq!(counts(&store, &parent)["asks_open"], 0);
 }
 

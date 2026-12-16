@@ -185,4 +185,10 @@ body.layout-still :is(#shell, #side-panel, #inbox-rail, #conversation-host, .too
   transition:none !important; }
 @media (prefers-reduced-motion: reduce) {
   #shell, #side-panel, #inbox-rail, #conversation-host { transition:none !important; }
+  /* The page's own rule gives every part a .01ms transition, `visibility`
+     with the rest, and a part that transitions it hands the change to its
+     children a frame late. A face would arrive one level of its tree at a
+     time and leave its deepest parts behind for as many frames, so nothing
+     inside the panel transitions at all. */
+  #side-panel *, #side-panel *::before, #side-panel *::after { transition:none !important; }
 }

@@ -40,6 +40,11 @@ function installPanelProbe() {
     pane,
     /** Every running effect on a part the layout moves. */
     moving: () => Object.keys(PANES).reduce((count, name) => count + element(name).getAnimations().length, 0),
+    /** Parts inside the panel still on their way to being seen or unseen. A
+     * part that transitions `visibility` hands the change to its children a
+     * frame late, so one of these is a face that arrives a level at a time. */
+    trailing: () => element("panel").getAnimations({ subtree: true })
+      .filter((effect) => effect.transitionProperty === "visibility").length,
     read: () => ({ face: document.body.dataset.panelFace, layout: document.body.dataset.layout,
       open: document.body.classList.contains("panel-open"), list: pane("list"), detail: pane("detail"), panel: pane("panel"),
       viewLeft: document.querySelector("#view").getBoundingClientRect().left }),
@@ -230,21 +235,29 @@ it("settles every panel change in its own frame under reduced motion, against th
     const opened = await page.evaluate((key) => {
       const probe = window.__panelProbe;
       probe.chatRow(key).click();
-      return { ...probe.read(), moving: probe.moving() };
+      return { ...probe.read(), moving: probe.moving(), trailing: probe.trailing(),
+        row: getComputedStyle(probe.chatRow(key)).visibility };
     }, sidePanelChatKey());
     expect(opened.face).toBe("detail");
     expect(opened.moving).toBe(0);
+    // The page-wide rule reaches every part inside the faces too: none of them
+    // may take a frame of its own to follow its face in or out of sight.
+    expect([opened.trailing, opened.row]).toEqual([0, "hidden"]);
     expect(opened.list).toMatchObject({ visibility: "hidden", inert: true });
     expect(opened.detail).toMatchObject({ x: 0, opacity: 1, visibility: "visible", inert: false });
 
     await page.locator("#conversation-host [data-chat-back]").waitFor({ state: "visible" });
     const closed = await page.evaluate(() => {
       const probe = window.__panelProbe;
-      document.querySelector("#conversation-host [data-chat-back]").click();
-      return { ...probe.read(), moving: probe.moving() };
+      const back = document.querySelector("#conversation-host [data-chat-back]");
+      const key = document.querySelector("#inbox-list .conversation-row").dataset.key;
+      back.click();
+      return { ...probe.read(), moving: probe.moving(), trailing: probe.trailing(),
+        back: getComputedStyle(back).visibility, row: getComputedStyle(probe.chatRow(key)).visibility };
     });
     expect(closed.face).toBe("list");
     expect(closed.moving).toBe(0);
+    expect([closed.trailing, closed.back, closed.row]).toEqual([0, "hidden", "visible"]);
     expect(closed.detail).toMatchObject({ visibility: "hidden", inert: true });
     expect(closed.list).toMatchObject({ x: 0, opacity: 1, visibility: "visible", inert: false });
 
@@ -257,9 +270,9 @@ it("settles every panel change in its own frame under reduced motion, against th
       const changed = await choice.evaluate((item) => {
         const probe = window.__panelProbe;
         item.click();
-        return { ...probe.read(), moving: probe.moving() };
+        return { ...probe.read(), moving: probe.moving(), trailing: probe.trailing() };
       });
-      expect([label, changed.layout, changed.moving]).toEqual([label, layout, 0]);
+      expect([label, changed.layout, changed.moving, changed.trailing]).toEqual([label, layout, 0, 0]);
       await frames(page);
       const after = await page.evaluate(() => window.__panelProbe.read());
       expect([label, after.viewLeft]).toEqual([label, changed.viewLeft]);

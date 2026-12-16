@@ -90,3 +90,59 @@ fn app_lock_job_labels_are_fixed_and_distinguish_refresh_inputs() {
         "remove_unregistered_project"
     );
 }
+
+#[test]
+fn external_scan_hold_reports_only_accepted_results_in_the_final_field() {
+    use crate::app::board::cache::{DiffCacheEntry, DiffCacheKey};
+    use crate::git_fixture::{git_in, init_repo};
+
+    let (root, repo) = init_repo();
+    let path = root.path().join("linked");
+    git_in(
+        &repo,
+        &["worktree", "add", path.to_str().unwrap(), "-b", "topic"],
+    );
+    let mut row = crate::worktree::describe_checkout(&path, "main", 0).unwrap();
+    let mut app = AppState::new_unrooted(root.path().join("worktrees"), "main", true, "unused");
+    let project = app.add_project(repo, "main".into());
+    app.clear_external_scan_for_test(&project);
+    let state = AppMutex::new(app);
+    let check = |rows: Option<Vec<ExternalWorktree>>, stale: bool, expected: &str| {
+        let key = DiffCacheKey::ExternalScan(project.clone());
+        let claim = {
+            let mut app = state.lock().unwrap();
+            let claim = app.claim_diff_refresh_for_test(key.clone());
+            if stale {
+                app.board.diff_mut().supersede(&key);
+            }
+            claim
+        };
+        let entry = match rows {
+            Some(worktrees) => DiffCacheEntry::ExternalScan {
+                project_id: project.clone(),
+                worktrees,
+            },
+            None => DiffCacheEntry::ExternalScanUnreadable {
+                project_id: project.clone(),
+            },
+        };
+        let lines = crate::timing::capture_raw_holds_for_test(|| {
+            settle_job::<DiffRefreshJob>(&state, JobKind::ExternalScan, claim, Ok(Some(entry)));
+        });
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let suffix = lines[0]
+            .split_once(" job_kind=external_scan settlement=apply")
+            .unwrap()
+            .1;
+        assert_eq!(suffix, expected);
+    };
+    check(Some(vec![row.clone()]), false, " scan_result=material");
+    check(Some(vec![row.clone()]), false, " scan_result=unchanged");
+    row.head_age_seconds += 1;
+    check(Some(vec![row.clone()]), false, " scan_result=age-only");
+    check(Some(vec![]), true, "");
+    check(Some(vec![row.clone()]), false, " scan_result=unchanged");
+    check(None, false, " scan_result=material");
+    check(None, false, " scan_result=unchanged");
+    check(Some(vec![row]), false, " scan_result=material");
+}

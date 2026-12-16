@@ -372,3 +372,37 @@ fn merge_into_base_refuses_a_primary_checkout_on_another_branch() {
         "the work is on the base branch"
     );
 }
+
+#[test]
+fn discovery_orders_future_commits_by_timestamp_even_when_both_ages_clamp_to_zero() {
+    let (dir, repo) = init_repo();
+    for (name, stamp) in [("a", "2090-01-01T00:00:00Z"), ("b", "2091-01-01T00:00:00Z")] {
+        let path = dir.path().join(name);
+        git_in(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                path.to_str().unwrap(),
+                "-b",
+                name,
+                "main",
+            ],
+        );
+        let status =
+            crate::git_fixture::git_command(&path, &["commit", "--allow-empty", "-m", name])
+                .env("GIT_COMMITTER_DATE", stamp)
+                .status()
+                .unwrap();
+        assert!(status.success());
+    }
+    let found = manager(&dir, &repo)
+        .discover("main", &HashSet::new())
+        .unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        (found[0].head_age_seconds, found[1].head_age_seconds),
+        (0, 0)
+    );
+    assert_eq!([found[0].name.as_str(), found[1].name.as_str()], ["b", "a"]);
+}

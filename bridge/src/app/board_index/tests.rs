@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+mod external_scan;
+
 use super::{
     AttentionIndex, CacheEffect, CachePublication, DiffCache, DiffCacheEntry, DiffCacheKey,
 };
@@ -92,6 +94,10 @@ fn rescanning_an_unchanged_external_checkout_one_second_later_keeps_the_board_qu
         Vec::<CacheEffect>::new(),
         "HEAD aging from 10 to 11 seconds should not change the board"
     );
+    let scan = cache.external_scan_cache(&project).unwrap();
+    assert_eq!(scan.changed_at, start);
+    assert_eq!(scan.scanned_at, start + Duration::from_secs(1));
+    assert_eq!(scan.worktrees[0].head_age_seconds, 11);
 }
 
 #[test]
@@ -148,16 +154,22 @@ fn scan_failure_keeps_readable_data_and_notifies_after_each_success() {
     let success_again = cache
         .claim_refresh(DiffCacheKey::ExternalScan("project-1".to_string()))
         .unwrap();
-    assert!(cache
-        .publish_refresh(
+    let recovery = failed_at + Duration::from_secs(2);
+    assert_eq!(
+        cache.publish_refresh(
             success_again,
             Some(DiffCacheEntry::ExternalScan {
                 project_id: "project-1".to_string(),
                 worktrees: Vec::new(),
             }),
-            failed_at + Duration::from_secs(2),
-        )
-        .is_empty());
+            recovery,
+        ),
+        vec![CacheEffect::BoardChanged]
+    );
+    assert_eq!(
+        cache.external_scan_cache("project-1").unwrap().changed_at,
+        recovery
+    );
 
     let failed_after_success = cache
         .claim_refresh(DiffCacheKey::ExternalScan("project-1".to_string()))

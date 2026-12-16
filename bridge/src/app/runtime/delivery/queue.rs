@@ -363,6 +363,18 @@ impl DeliveryQueue {
         self.executions_in_flight.contains_key(key)
     }
 
+    /// A checkout may change while a ticket is out. Reset and compaction
+    /// must still see every execution of this agent, including silent starts.
+    pub(in crate::app) fn execution_keys_for(
+        &self,
+        agent_id: &str,
+    ) -> impl Iterator<Item = &TabKey> {
+        let tab_id = crate::app::agent_tab_id(agent_id);
+        self.executions_in_flight
+            .keys()
+            .filter(move |key| key.tab_id == tab_id)
+    }
+
     pub(in crate::app) fn agent_is_resuming(&self, key: &TabKey) -> bool {
         self.resumes_in_flight.contains_key(key) || self.agent_has_queued_resume(key)
     }

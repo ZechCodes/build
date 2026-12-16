@@ -101,6 +101,7 @@ fn aggregate_counts_required_later_review_and_asking_children() {
     other.title = "renamed".into();
     store.save_tracker_task_activity(&other, &[], &[]).unwrap();
     assert_eq!(counts(&store, &other)["required"], 1);
+    finished = store.load_tracker_task(&finished.id).unwrap().unwrap();
     finished.links.parent_task_id = None;
     store
         .save_tracker_task_activity(&finished, &[], &[])

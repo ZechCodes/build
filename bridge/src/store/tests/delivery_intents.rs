@@ -457,6 +457,7 @@ fn waiting_creating_assignment(store: &Store) -> (Task, Task, DeliveryIntent) {
             NOW,
         )
         .unwrap();
+    let task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let assigned = TaskEvent::new(
         &task.id,
         Actor::User,
@@ -485,7 +486,11 @@ fn waiting_creating_assignment(store: &Store) -> (Task, Task, DeliveryIntent) {
             },
         )
         .unwrap();
-    (task, blocker, intent)
+    (
+        store.load_tracker_task(&task.id).unwrap().unwrap(),
+        blocker,
+        intent,
+    )
 }
 
 fn assert_waiting_intent_stays_armed(store: &Store, intent: &DeliveryIntent) {
@@ -633,4 +638,50 @@ fn approval_waits_fence_frozen_assignment_at_receipt_admission() {
         .accept_thread_post("owner-approval-fence", &plan.agents, &receipt)
         .unwrap();
     assert!(store.operation(&intent.operation_id).unwrap().is_some());
+}
+
+#[test]
+fn delivery_failure_rechecks_a_blocker_that_arrived_after_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let (task, intent) = assignment(&store);
+    assert!(store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap()
+        .is_some());
+    assert!(store
+        .delivery_intent_is_current(&intent.id, intent.generation)
+        .unwrap());
+
+    let blocker = store
+        .create_tracker_task(
+            Task::drafted(PROJECT, "Late blocker", Actor::User, NOW),
+            &[],
+        )
+        .unwrap();
+    store
+        .edit_waiting_on(PROJECT, &task.id, &[blocker.id], &[], &Actor::User, NOW)
+        .unwrap();
+    assert!(store
+        .delivery_authority_current(&intent.id, intent.generation)
+        .unwrap());
+    assert!(store.operation(&intent.operation_id).unwrap().is_none());
+    store
+        .fail_delivery_intent(&intent.id, intent.generation, "stale worker failure")
+        .unwrap();
+
+    let saved = store.load_delivery_intent(&intent.id).unwrap().unwrap();
+    assert_eq!(saved.generation, intent.generation);
+    assert_eq!(saved.state, "waiting");
+    assert!(saved.error.is_none());
+    assert!(!store
+        .load_tracker_timeline(&task.id)
+        .unwrap()
+        .iter()
+        .any(|entry| matches!(
+            entry,
+            crate::tracker::TimelineEntry::Event(event)
+                if event.kind == TaskEventKind::DispatchFailed
+        )));
+    assert!(store.delivery_notices_ready(20).unwrap().is_empty());
 }

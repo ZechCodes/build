@@ -13,7 +13,16 @@ impl AppState {
     pub(in crate::app) fn pump_waiting_on_changes_for_test(
         state: &Arc<AppMutex>,
     ) -> Result<bool, String> {
-        reconcile_page(&Arc::downgrade(state)).ok_or("state disappeared".to_string())?
+        Self::pump_waiting_on_changes_between_batches_for_test(state, || {})
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn pump_waiting_on_changes_between_batches_for_test(
+        state: &Arc<AppMutex>,
+        between_batches: impl FnOnce(),
+    ) -> Result<bool, String> {
+        reconcile_page(&Arc::downgrade(state), between_batches)
+            .ok_or("state disappeared".to_string())?
     }
 
     /// Graph facts and saved delivery state are read from persistence, including
@@ -131,7 +140,7 @@ impl AppState {
         runtime.spawn(async move {
             loop {
                 let work = weak.clone();
-                match off_the_workers(move || reconcile_page(&work)).await {
+                match off_the_workers(move || reconcile_page(&work, || {})).await {
                     None => return,
                     Some(Ok(true)) => {
                         tokio::task::yield_now().await;
@@ -149,7 +158,10 @@ impl AppState {
     }
 }
 
-fn reconcile_page(weak: &Weak<AppMutex>) -> Option<Result<bool, String>> {
+fn reconcile_page(
+    weak: &Weak<AppMutex>,
+    between_batches: impl FnOnce(),
+) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
     let app = LoggedAppLock::lock(&state, "tasks.waiting_on.reconcile");
     Some((|| {
@@ -157,6 +169,7 @@ fn reconcile_page(weak: &Weak<AppMutex>) -> Option<Result<bool, String>> {
         let page = store
             .reconcile_waiting_on_excluding_projects(100, &app.archived_project_keys())
             .map_err(|e| e.to_string())?;
+        between_batches();
         let changes = store
             .take_waiting_on_changes(100)
             .map_err(|e| e.to_string())?;

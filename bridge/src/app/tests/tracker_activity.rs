@@ -1259,6 +1259,12 @@ fn old_actor_falls_back_to_stored_agent_without_live_roster() {
         .unwrap()
         .save_tracker_task_activity(&old, &[], &[])
         .unwrap();
+    let old = state
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&id)
+        .unwrap()
+        .unwrap();
     state.runs.remove(&entity_id);
     let answer = state.handle(req("tasks.get", json!({ "task_id": id })));
     let identity = &answer["result"]["task"]["identities"][&agent_id];

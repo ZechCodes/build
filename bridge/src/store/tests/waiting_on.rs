@@ -465,6 +465,7 @@ fn waiting_on_pending_fan_in_retains_close_cause_after_rename() {
             .unwrap();
         causes.push(event.id);
     }
+    c = store.load_tracker_task(&c.id).unwrap().unwrap();
     c.title = "renamed after close".into();
     store.save_tracker_task_activity(&c, &[], &[]).unwrap();
     drain(&store);
@@ -610,6 +611,7 @@ fn queue_lifecycle(
     state: TaskState,
     kind: TaskEventKind,
 ) -> TaskEvent {
+    *task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let event = TaskEvent::new(&task.id, Actor::User, kind, serde_json::json!({}), NOW);
     task.status = status.into();
     task.state = state;
@@ -634,6 +636,7 @@ fn waiting_on_dependent_edits_invalidate_reverse_blocks() {
         add(&store, &a, std::slice::from_ref(&b.id));
         store.take_waiting_on_changes(100).unwrap();
         let before = store.waiting_on_blocks(PROJECT, &b.id, 100, None).unwrap();
+        a = store.load_tracker_task(&a.id).unwrap().unwrap();
         a.title = title.into();
         a.status = status.into();
         a.state = state;

@@ -220,6 +220,7 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
     }
     // Somebody holds the reopened prerequisite, so the assigned task's wait
     // is a recorded wait (#1571 covers the prerequisite nobody holds).
+    let mut prerequisite = store.load_tracker_task(&prerequisite.id).unwrap().unwrap();
     prerequisite.status = "backlog".into();
     prerequisite.assignee = Some(Assignee::User);
     store
@@ -390,6 +391,7 @@ fn custody_uses_the_work_task_for_a_review_without_an_agent_author() {
     store.save_tracker_task_activity(&work, &[], &[]).unwrap();
     let now = crate::agent::now_ms() as i64 + 6 * MINUTE;
     app.scan_task_custody_at(now);
+    work = store.load_tracker_task(&work.id).unwrap().unwrap();
     work.assignee = Some(Assignee::Agent { agent_id: holder });
     store.save_tracker_task_activity(&work, &[], &[]).unwrap();
     app.scan_task_custody_at(now);
@@ -591,6 +593,7 @@ fn custody_rechecks_the_card_before_appending_a_notice() {
     assert!(error.contains("task custody changed"), "{error}");
     assert!(notices(&app, &owner, &coordinator).is_empty());
 
+    let mut work = store.load_tracker_task(&work.id).unwrap().unwrap();
     work.assignee = Some(crate::tracker::Assignee::Agent {
         agent_id: "retired-test-agent".into(),
     });
@@ -1525,7 +1528,7 @@ fn round3_lower_number_joins() {
             agent_id: "builder-test-agent".into(),
         });
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
-        task
+        store.load_tracker_task(&task.id).unwrap().unwrap()
     };
     let mut passing = held("Passing");
     let who = passing.assignee.take();
@@ -1537,6 +1540,7 @@ fn round3_lower_number_joins() {
     app.scan_task_custody_at(now);
     assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
 
+    passing = store.load_tracker_task(&passing.id).unwrap().unwrap();
     passing.assignee = who;
     store
         .save_tracker_task_activity(&passing, &[], &[])

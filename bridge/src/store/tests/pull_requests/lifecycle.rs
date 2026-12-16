@@ -507,8 +507,14 @@ fn stale_ordinary_comment_preserves_concurrent_merge_and_tracker_closure() {
     let before = store.load_tracker_task(&review.task_id).unwrap().unwrap();
     let mut comment = opinion(&review.task_id, Actor::User, ReviewVerdict::Approve);
     comment.opinion = None;
+    let timeline = store.load_tracker_timeline(&stale.id).unwrap();
+    assert!(matches!(
+        store.save_tracker_task_activity(&stale, std::slice::from_ref(&comment), &[]),
+        Err(StoreError::TaskRowChanged { .. })
+    ));
+    assert_eq!(store.load_tracker_timeline(&stale.id).unwrap(), timeline);
     let error = store
-        .save_tracker_task_activity(&stale, std::slice::from_ref(&comment), &[])
+        .save_tracker_task_activity(&before, std::slice::from_ref(&comment), &[])
         .unwrap_err();
     assert!(matches!(error, StoreError::TaskTerminal(_)));
     assert!(store.load_tracker_comment(&comment.id).unwrap().is_none());
@@ -820,6 +826,7 @@ fn assigning_prior_advisory_approver_enqueues_approval_batch_exactly_once() {
         .load_review_verdict_delivery(&approval.id)
         .unwrap()
         .is_none());
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.assignee = Some(crate::tracker::Assignee::Agent {
         agent_id: "prior-approver".into(),
     });
@@ -833,6 +840,7 @@ fn assigning_prior_advisory_approver_enqueues_approval_batch_exactly_once() {
     assert_eq!(delivery.batch.len(), 1);
     assert_eq!(delivery.batch[0].comment_id, note.id);
     assert_eq!(delivery.batch[0].anchor.line, 12);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     save_assignment(&store, &task);
     assert_eq!(
         store.pending_review_verdict_deliveries(100).unwrap().len(),

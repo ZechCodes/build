@@ -51,6 +51,7 @@ fn query_projection_counts_memberships_and_generation_follow_transaction() {
         store.task_counts("/query", &[]).unwrap()[0].watched_unread_total,
         0
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.status = "done".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_eq!(

@@ -47,6 +47,7 @@ fn canonical_create_edit_and_unchanged_save_publish_once_per_commit() {
     task.title = "two".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_eq!(events(&store).len(), 2);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.body = "a body edit with the same timestamp".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_eq!(
@@ -307,6 +308,7 @@ fn task_state_status_assignment_labels_and_read_watch_dismiss_writers_publish() 
         |t| t.trackers = vec!["synthetic-tracker".into()],
     ];
     for (n, mutate) in mutations.into_iter().enumerate() {
+        task = store.load_tracker_task(&task.id).unwrap().unwrap();
         mutate(&mut task);
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
         assert_eq!(task_event_count(&store), n + 2, "producer case {n}");

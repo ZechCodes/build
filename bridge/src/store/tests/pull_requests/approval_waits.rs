@@ -83,8 +83,9 @@ fn opinion(
         "created_at":NOW,"opinion":{"snapshot_id":snapshot_id,"verdict":verdict}
     }))
     .unwrap();
+    let current = store.load_tracker_task(&review.id).unwrap().unwrap();
     store
-        .save_tracker_task_activity(review, &[comment], &[])
+        .save_tracker_task_activity(&current, &[comment], &[])
         .unwrap();
 }
 

@@ -219,6 +219,12 @@ fn marker_byte_domain_refusals_are_project_wide_nonretryable_and_read_only() {
     let invalid = format!("{}x", "é".repeat(64));
     assert_eq!(invalid.len(), 129);
     for field in ["read_through", "watch_started_after", "dismissed_through"] {
+        oldest = app
+            .tracker_store()
+            .unwrap()
+            .load_tracker_task(&oldest.id)
+            .unwrap()
+            .unwrap();
         oldest.read_through = None;
         oldest.watch_started_after = None;
         oldest.dismissed_through = None;
@@ -246,6 +252,12 @@ fn marker_byte_domain_refusals_are_project_wide_nonretryable_and_read_only() {
         );
         let page = selected(&mut app, &project, json!({"order":"number","limit":1}));
         assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
+        oldest = app
+            .tracker_store()
+            .unwrap()
+            .load_tracker_task(&oldest.id)
+            .unwrap()
+            .unwrap();
         oldest.read_through = Some(valid.clone());
         oldest.watch_started_after = Some(valid.clone());
         oldest.dismissed_through = Some(valid.clone());
@@ -295,6 +307,12 @@ fn watch_floor_missing_and_explicit_empty_remain_distinct_in_actual_counts() {
         .save_tracker_task_activity(&task, &[before, after], &[watched])
         .unwrap();
     for (floor, want) in [(None, 1), (Some(String::new()), 2), (None, 1)] {
+        task = app
+            .tracker_store()
+            .unwrap()
+            .load_tracker_task(&task.id)
+            .unwrap()
+            .unwrap();
         task.watch_started_after = floor;
         app.tracker_store()
             .unwrap()

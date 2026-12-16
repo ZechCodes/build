@@ -330,3 +330,36 @@ fn closed_partial_plan_can_publish_saved_success_without_merging_missing_sources
         .workspace_review_publication_pending(&f.review().workspace_id)
         .unwrap());
 }
+
+#[test]
+fn merge_progress_callbacks_run_outside_the_source_lock() {
+    use crate::source_sync::SyncLock;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    fixture.commit("progress.txt");
+    fixture.push();
+    fixture.sync();
+
+    let progress = Cell::new(0);
+    merge_observed(
+        &fixture.store,
+        &job(&fixture),
+        &|| {
+            assert!(
+                SyncLock::acquire(&fixture.source, Duration::ZERO).is_some(),
+                "the progress callback may acquire the app mutex"
+            );
+            progress.set(progress.get() + 1);
+        },
+        &|checkpoint| {
+            if matches!(checkpoint, MergeCheckpoint::BeforeGit) {
+                assert!(SyncLock::acquire(&fixture.source, Duration::ZERO).is_none());
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(progress.get() >= 2);
+}

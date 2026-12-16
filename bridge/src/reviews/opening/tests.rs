@@ -779,3 +779,32 @@ fn opening_drop_unlocks_while_a_forked_child_retains_the_fd() {
     );
     file.unlock().unwrap();
 }
+
+#[test]
+fn workspace_checks_in_review_opening_run_outside_the_source_lock() {
+    struct CheckSource;
+
+    impl OpeningHooks for CheckSource {
+        fn check_workspace(&self, workspace: &Workspace) -> Result<(), String> {
+            let source = &workspace.directories[0].source_path;
+            assert!(
+                crate::source_sync::SyncLock::acquire(source, std::time::Duration::ZERO).is_some(),
+                "the workspace callback may acquire the app mutex"
+            );
+            Ok(())
+        }
+
+        fn workspace_changed(&self, _: &Workspace) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn dispatch_reviewer(&self, _: &Task, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let (home, source) = init_repo();
+    let store = Store::new(home.path().join("db")).unwrap();
+    let asked = request(home.path(), &source);
+    open(&store, &asked, &CheckSource).unwrap();
+}

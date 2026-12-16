@@ -207,6 +207,12 @@ fn pending_assignment_transitions(app: &mut AppState, project: &str) -> Task {
         selected(app, project, "assignee", exact.clone()),
         BTreeSet::from([pending.id.clone()])
     );
+    pending = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&pending.id)
+        .unwrap()
+        .unwrap();
     pending.assignee = None;
     app.tracker_store()
         .unwrap()

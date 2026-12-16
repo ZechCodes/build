@@ -85,7 +85,8 @@ impl CompactionCandidate {
     fn still_matches(&self, current: &Self) -> bool {
         Arc::ptr_eq(&self.session, &current.session)
             && self.instructions == current.instructions
-            && self.context == current.context
+            // An explicit request takes precedence at any context size.
+            && (self.instructions.is_some() || self.context == current.context)
     }
 }
 
@@ -222,14 +223,13 @@ impl AppState {
     fn take_compaction_before(
         &mut self,
         turn: &PendingAgentTurn,
-        spawned: Spawned,
-        prompt: &str,
-        observed: CompactionCandidate,
+        current: CompactionCandidate,
     ) -> Option<CompactionSend> {
-        let current = self.compaction_before(turn, spawned, prompt)?;
-        if !observed.still_matches(&current) {
-            return None;
-        }
+        let thread_id = self
+            .agent_conversation(&turn.owner, Some(&turn.agent_id))
+            .ok()?
+            .id
+            .clone();
         let CompactionCandidate {
             instructions,
             session,
@@ -241,11 +241,7 @@ impl AppState {
             self.compactions.withdraw(&turn.owner, &turn.agent_id);
         }
         Some(CompactionSend {
-            thread_id: self
-                .agent_conversation(&turn.owner, Some(&turn.agent_id))
-                .ok()?
-                .id
-                .clone(),
+            thread_id,
             owner: turn.owner.clone(),
             agent_id: turn.agent_id.clone(),
             model_choice: turn.model_choice.clone(),
@@ -353,19 +349,39 @@ pub(in crate::app) fn compact_before_turn(
     prompt: &str,
     timer: &FrameTimer,
 ) -> bool {
-    let candidate = state
+    let Some(mut observed) = state
         .lock_agent(timer, &turn.owner, &turn.agent_id)
-        .compaction_before(turn, spawned, prompt);
-    let Some(candidate) = candidate.filter(|candidate| candidate.due(spawned)) else {
+        .compaction_before(turn, spawned, prompt)
+    else {
         return false;
     };
-    let send = {
-        let mut app = if turn.is_stall_maintenance() {
-            timer.lock(state)
+    // A new reading or explicit request can arrive while polling the session.
+    // Recheck both answers. A stale poll doesn't trigger another drain, so
+    // retry it here before deciding whether to defer the waiting prompt.
+    let send = loop {
+        let due = observed.due(spawned);
+        let mut app = if due {
+            state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |_| {
+                !turn.is_stall_maintenance()
+            })
         } else {
             state.lock_agent(timer, &turn.owner, &turn.agent_id)
         };
-        app.take_compaction_before(turn, spawned, prompt, candidate)
+        if due && !super::preflight::current_target(&app, turn) {
+            return false;
+        }
+        let Some(current) = app.compaction_before(turn, spawned, prompt) else {
+            return false;
+        };
+        if !observed.still_matches(&current) {
+            drop(app);
+            observed = current;
+            continue;
+        }
+        if !due {
+            return false;
+        }
+        break app.take_compaction_before(turn, current);
     };
     send.is_some_and(|send| send_compaction(state, timer, &send))
 }

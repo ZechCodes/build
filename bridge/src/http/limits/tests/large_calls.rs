@@ -67,6 +67,11 @@ fn nothing_is_held(budget: &BufferBudget, openings: &[OpeningBudget]) {
     }
 }
 
+/// Runs `act` in the middle of this thread's next look for a turn.
+fn in_the_next_look(act: impl FnOnce() + 'static) {
+    MID_LOOK.with(|next| *next.borrow_mut() = Some(Box::new(act)));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_large_call_waits_for_the_one_ahead_on_its_opening() {
     let budget = BufferBudget::default();
@@ -253,6 +258,51 @@ async fn a_turn_wakes_the_line_once_all_it_held_is_back() {
     assert_eq!(*at_wake.held.lock().unwrap(), [[0, 0, 0]]);
 }
 
+/// Ending a turn takes no lock, so one can end in the middle of another
+/// call's look. Two writes run and an older call waits behind the first.
+/// That turn ends after a newer call has read the line, before it takes the
+/// bridge's permit. What came back is the older call's, not the newer one's.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ends_during_a_newer_calls_look_is_the_older_calls() {
+    let budget = BufferBudget::default();
+    let [a, b, c] = openings();
+    let a_running = admit(&budget, WRITE, &a).await.unwrap();
+    let b_running = admit(&budget, WRITE, &b).await.unwrap();
+    let mut older = admit(&budget, WRITE, &a);
+    assert!(waits(&mut older));
+    in_the_next_look(move || drop(a_running));
+    let mut newer = admit(&budget, WRITE, &c);
+    assert!(
+        waits(&mut newer),
+        "newer call used the turn just returned by A"
+    );
+    drop(admitted_now(&mut older));
+    drop(admitted_now(&mut newer));
+    drop((older, newer, b_running));
+    nothing_is_held(&budget, &[a, b, c]);
+}
+
+/// The opening's permit is the first thing an ending turn gives back. From
+/// then on the call that waited behind it counts as next, so a call looking
+/// at that moment finds it ahead before it can take what follows.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_ends_gives_its_opening_back_first() {
+    let budget = Arc::new(BufferBudget::default());
+    let [opening] = openings();
+    let running = admit(&budget, WRITE, &opening).await.unwrap();
+    let at_wake = Arc::new(HeldAtWake {
+        budget: budget.clone(),
+        held: Mutex::default(),
+    });
+    let waker = Waker::from(at_wake.clone());
+    // Woken from inside the release of the opening's permit.
+    let mut on_opening = Box::pin(opening.large_calls.clone().acquire_owned());
+    let polled = on_opening.as_mut().poll(&mut Context::from_waker(&waker));
+    assert!(polled.is_pending());
+    drop(running);
+    assert_eq!(*at_wake.held.lock().unwrap(), [[0, WRITE.0 + WRITE.1, 1]]);
+}
+
 /// The turn frees after the wait has run out, before the timer's wake is
 /// acted on: the call is refused all the same.
 #[tokio::test(start_paused = true)]
@@ -264,6 +314,21 @@ async fn a_turn_that_frees_after_the_wait_ran_out_is_not_taken() {
     assert!(waits(&mut waiting));
     tokio::time::advance(LARGE_CALL_WAIT + Duration::from_secs(1)).await;
     drop(running);
+    assert_eq!(refusal(waiting.await).limit, Limit::OpeningLargeCall);
+    nothing_is_held(&budget, &[opening]);
+}
+
+/// The wait runs out in the middle of the look that finds the turn free.
+/// Real time: that look is held up for longer than the whole wait.
+#[tokio::test]
+async fn a_turn_found_after_the_wait_ran_out_is_given_back() {
+    let budget = BufferBudget::waiting(Duration::from_millis(150));
+    let [opening] = openings();
+    let running = admit(&budget, ATTACH, &opening).await.unwrap();
+    let mut waiting = admit(&budget, ATTACH, &opening);
+    assert!(waits(&mut waiting));
+    drop(running);
+    in_the_next_look(|| std::thread::sleep(Duration::from_millis(200)));
     assert_eq!(refusal(waiting.await).limit, Limit::OpeningLargeCall);
     nothing_is_held(&budget, &[opening]);
 }

@@ -197,8 +197,13 @@ pub struct BufferReservation {
 /// bytes of the bulk pool. No call waits on these semaphores. `take_turn`
 /// takes all three under the line's lock, or none.
 struct Turn {
-    // Fields drop in order: the permits are back before the line is told.
-    _held: [OwnedSemaphorePermit; 3],
+    // Fields drop in order, and the order is relied on. The opening's permit
+    // is back first: from then on the call waiting behind it counts as next,
+    // so no newer call can take what this turn returns after it. The line is
+    // told last, when everything is back.
+    _on_opening: OwnedSemaphorePermit,
+    _on_bridge: OwnedSemaphorePermit,
+    _bulk: OwnedSemaphorePermit,
     _ended: TurnEnded,
 }
 
@@ -407,6 +412,11 @@ impl BufferBudget {
     /// the call's place in the line; a call with none is behind the whole
     /// line. Turns are taken only here, under the line's lock, so no call
     /// sees the part of a turn that another one tried and gave back.
+    ///
+    /// Ending a turn takes no lock, so one can end during this look. Under
+    /// the lock permits only come back, so the line is read last, with the
+    /// whole turn in hand: the turn is kept only if, at that moment, no call
+    /// ahead could take one.
     fn take_turn(
         &self,
         arrival: Option<u64>,
@@ -415,19 +425,25 @@ impl BufferBudget {
     ) -> Result<Turn, Limit> {
         let waiting = self.line.waiting.lock().unwrap();
         let on_opening = acquire(&opening.large_calls, 1).map_err(|_| Limit::OpeningLargeCall)?;
-        waiting.ahead_of(arrival, opening)?;
+        #[cfg(test)]
+        mid_look();
         let on_bridge = acquire(&self.large_calls, 1).map_err(|_| Limit::BridgeLargeCalls)?;
         let bulk = acquire(&self.bulk_bytes, total).map_err(|_| Limit::BulkBytes)?;
+        waiting.ahead_of(arrival, opening)?;
         Ok(Turn {
-            _held: [on_opening, on_bridge, bulk],
+            _on_opening: on_opening,
+            _on_bridge: on_bridge,
+            _bulk: bulk,
             _ended: TurnEnded(self.line.clone()),
         })
     }
 
     /// The same turn, waited for in the line. `in_the_way` is the limit the
-    /// call met when it arrived. No turn is taken once `deadline` has come,
-    /// even one that frees before the timer's wake is acted on. Dropping
-    /// this future gives up the call's place, which is all it holds.
+    /// call met when it arrived. The clock is read with the turn in hand, so
+    /// a turn is kept only if `deadline` had not come while the call held
+    /// it: one that frees as the wait runs out, or is found by a look that
+    /// ends too late, is given back. Dropping this future gives up the
+    /// call's place, which is all it holds.
     async fn turn_in_line(
         &self,
         deadline: Instant,
@@ -437,17 +453,19 @@ impl BufferBudget {
     ) -> Result<Turn, Limit> {
         let _room = self.room_to_wait(opening)?;
         let place = self.line.join(opening);
-        while Instant::now() < deadline {
+        loop {
             // Created before the look, so a change between the look and the
             // wait is not missed.
             let changed = self.line.changed.notified();
             match self.take_turn(Some(place.arrival), total, opening) {
-                Ok(turn) => return Ok(turn),
+                Ok(turn) if Instant::now() < deadline => return Ok(turn),
+                Ok(_too_late) => return Err(in_the_way),
                 Err(limit) => in_the_way = limit,
             }
-            let _ = tokio::time::timeout_at(deadline, changed).await;
+            if tokio::time::timeout_at(deadline, changed).await.is_err() {
+                return Err(in_the_way);
+            }
         }
-        Err(in_the_way)
     }
 
     /// Refuses the call that would make too many wait.
@@ -561,6 +579,22 @@ fn acquire(
         .clone()
         .try_acquire_many_owned(count)
         .map_err(|_| QuotaExceeded)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's one act in the middle of this thread's next look for a turn:
+    /// after the opening's permit is taken, before anything of the bridge's.
+    static MID_LOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn mid_look() {
+    let act = MID_LOOK.with(|act| act.borrow_mut().take());
+    if let Some(act) = act {
+        act();
+    }
 }
 
 #[cfg(test)]

@@ -342,17 +342,21 @@ fn query_projection_backfill_reopen_and_write_costs() {
         storage(root.path())
     );
     drop(store);
+    let task_id = task.id;
     for cycle in 0..3 {
         let store = observe("completed_reopen", || Store::new(root.path()).unwrap());
+        let load_task = || store.load_tracker_task(&task_id).unwrap().unwrap();
         for sample in 0..3 {
             println!(
                 "query_cost cycle={cycle} sample={sample} first_after_reopen={}",
                 sample == 0
             );
+            let mut task = load_task();
             task.title = format!("changed {cycle}/{sample}");
             observe("ordinary_metadata_write", || {
                 store.save_tracker_task_activity(&task, &[], &[]).unwrap()
             });
+            task = load_task();
             let id = format!("tc-{:026}", cycle * 3 + sample);
             let note: TaskComment = serde_json::from_value(json!({"id":id,"task_id":task.id,"author":{"kind":"agent","agent_id":"agent-cost"},"body":"new activity","created_at":"2026-10-01T01:00:00Z"})).unwrap();
             observe("history_append", || {
@@ -360,16 +364,18 @@ fn query_projection_backfill_reopen_and_write_costs() {
                     .save_tracker_task_activity(&task, &[note], &[])
                     .unwrap()
             });
+            task = load_task();
             task.read_through = Some(id);
             observe("read_mark_write", || {
                 store.save_tracker_task_activity(&task, &[], &[]).unwrap()
             });
+            task = load_task();
             task.links.workspace_ids = vec![format!("workspace-{cycle}-{sample}")];
             task.trackers = vec![format!("agent-{cycle}-{sample}")];
             observe("relation_write", || {
                 store.save_tracker_task_activity(&task, &[], &[]).unwrap()
             });
-            let loaded = store.load_tracker_task(&task.id).unwrap().unwrap();
+            let loaded = load_task();
             assert_eq!(loaded.title, task.title);
             assert_eq!(loaded.read_through, task.read_through);
             assert_eq!(loaded.links.workspace_ids, task.links.workspace_ids);

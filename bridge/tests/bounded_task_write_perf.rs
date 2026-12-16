@@ -374,7 +374,8 @@ impl MetadataFixture {
         )
     }
 
-    fn write(&mut self, phase: &str, cycle: usize, save: impl FnOnce(&Task, &TaskComment)) {
+    fn write(&mut self, phase: &str, cycle: usize, store: &Store) {
+        self.task = store.load_tracker_task(&self.task.id).unwrap().unwrap();
         let sample = self.sample;
         self.task.title = format!("Actual metadata change {sample:03}");
         self.task.labels = vec![format!("metadata-{sample:03}")];
@@ -384,7 +385,9 @@ impl MetadataFixture {
         let note = comment(&self.task, 300_000 + sample, "a note".into());
         let started = Instant::now();
         let cpu = thread_cpu_micros();
-        save(&self.task, &note);
+        store
+            .save_tracker_task_activity(&self.task, std::slice::from_ref(&note), &[])
+            .unwrap();
         let elapsed = started.elapsed();
         let cpu_us = thread_cpu_micros() - cpu;
         println!(
@@ -407,13 +410,8 @@ impl MetadataFixture {
 
 fn store_metadata_series(huge: bool, prefix: &'static str) {
     let (mut fixture, store) = MetadataFixture::new(huge, prefix);
-    let save = |task: &Task, note: &TaskComment| {
-        store
-            .save_tracker_task_activity(task, std::slice::from_ref(note), &[])
-            .unwrap();
-    };
     for sample in 0..5 {
-        fixture.write(if sample == 0 { "first" } else { "warm" }, 0, save);
+        fixture.write(if sample == 0 { "first" } else { "warm" }, 0, &store);
     }
     for cycle in 0..5 {
         // Independent DDL invalidates the real Store writer's cached bytecode.
@@ -441,7 +439,7 @@ fn store_metadata_series(huge: bool, prefix: &'static str) {
                     "invalidated_warm"
                 },
                 cycle,
-                save,
+                &store,
             );
         }
     }

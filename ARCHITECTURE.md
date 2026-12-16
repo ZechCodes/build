@@ -806,8 +806,11 @@ total/hold keys and slow-frame log formatting remain. Per-acquisition
 waits and holds from those frame sums; `lock_holder` and `lock_holder_age_ms`
 identify the observed named holder and its age when a waiter arrives. An
 individual hold longer than 100 ms emits `app_lock_hold=<callsite>/<held_ms>`
-after unlocking. This covers named frames and labelled raw guards, including
-snapshot maintenance and review merge progress. A hold ending at a condition
+after unlocking. The appended `cpu_ms` measures the holding thread over that
+same acquisition (`unavailable` if sampling fails). Wall time in excess of CPU
+includes both blocking and time descheduled. Deferred jobs append a fixed
+`job_kind` and `settlement=apply` or `settlement=abandon`. This covers named
+frames and labelled raw guards. A hold ending at a condition
 variable wait carries its recorded `released_at` timestamp when logged after
 the waiter next drops the guard. Each holder sample describes one hold even
 when a waiter encounters several. The priority queues' `p95_ms` fields describe
@@ -1153,6 +1156,18 @@ aggregate can win during assembly. Rejection leaves dirty revisions pending.
 Foreground saves retain their synchronous publication boundary. Live row
 capture and lifecycle writes such as manifest updates and scratch repair
 still need AppState while the individual owners migrate.
+
+Each completed tick logs one `snapshot.maintenance.install` line after unlocking,
+even for short holds. The `capture`, `install` and `publish` wall and thread CPU
+totals exclude queueing, observation loads and off-lock assembly. The `apply`,
+`metadata` and `projection` fields break down install. The `checks`, `swap`,
+`drop` and `receipts` fields break down publication across all attempts, including
+version checks on retries. The swap includes building the next root and any
+cleanup inside the atomic operation. The drop measures reference and delta
+release by this thread. An ineligible candidate dropped after unlock has a
+separate `off_lock_drop` field. Full and incremental candidates are accepted
+or rejected. A tick that could not capture a candidate reports
+`mode=none outcome=skipped`.
 
 Maintenance captures each project's task store key and
 publication generation under AppState, then loads counts and watched-task

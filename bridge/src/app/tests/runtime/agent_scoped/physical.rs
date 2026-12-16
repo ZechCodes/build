@@ -110,41 +110,71 @@ fn receipt_recovery_keeps_the_physical_destination_accepted_before_retarget() {
     fixture.redirect();
     let retry = PendingAgentTurn::for_delivery_operation(&receipt).unwrap();
     assert_eq!(retry.root, fixture.turn.root);
+    let state = &fixture.state;
+    let result = crate::app::deliver(state, &retry, &a_frame(state));
+    assert!(fixture.log.turns().is_empty());
+    assert_eq!(state.lock().unwrap().session_registry.test_counts().tabs, 1);
+    assert!(matches!(result, Ok(DeliveryOutcome::Delivered(None))));
 }
 
-#[test]
-fn changed_checkout_prevents_model_switch_interrupt() {
-    let mut fixture = Alias::new(AgentStatus::Working);
-    fixture.turn.interrupt = true;
-    fixture.turn.model_choice.model = Some("different".into());
-    fixture.redirect();
-    let decision = preflight_delivery(&fixture.state, &fixture.turn, &a_frame(&fixture.state));
-    assert!(!fixture.log.interrupted(), "interrupted the old checkout");
-    assert!(matches!(decision, DeliveryPreflight::Declined));
-}
-
-struct RedirectAfterSpawn {
-    alias: PathBuf,
-    other: PathBuf,
+/// Change the link in the unlocked poll, after preflight has read the
+/// session or after the warm spawn has confirmed the original checkout.
+struct CheckoutSession {
+    inner: Arc<dyn AgentSession>,
+    redirect: Option<(PathBuf, PathBuf)>,
+    during_status: bool,
     due: bool,
     checked: AtomicBool,
-    sent: AtomicBool,
 }
 
-impl AgentSession for RedirectAfterSpawn {
-    fn automatic_compaction_due(&self, _: Option<u64>) -> bool {
-        if !self.checked.swap(true, Ordering::SeqCst) {
-            fs::remove_file(&self.alias).unwrap();
-            symlink(&self.other, &self.alias).unwrap();
+impl Alias {
+    fn observe(&self, retarget: bool, due: bool) -> Arc<CheckoutSession> {
+        let mut app = self.state.lock().unwrap();
+        let tab = app
+            .session_registry
+            .test_tab_mut(&self.turn.tab_key())
+            .unwrap();
+        let probe = Arc::new(CheckoutSession {
+            inner: Arc::clone(&tab.session),
+            redirect: retarget.then(|| (self.alias.clone(), self.other.clone())),
+            during_status: self.turn.interrupt,
+            due,
+            checked: AtomicBool::new(false),
+        });
+        tab.session = probe.clone();
+        probe
+    }
+}
+
+impl CheckoutSession {
+    fn check(&self) {
+        if self.checked.swap(true, Ordering::SeqCst) {
+            return;
         }
+        assert!(!crate::app::scopes::is_entered());
+        if let Some((alias, other)) = &self.redirect {
+            fs::remove_file(alias).unwrap();
+            symlink(other, alias).unwrap();
+        }
+    }
+}
+
+impl AgentSession for CheckoutSession {
+    fn automatic_compaction_due(&self, _: Option<u64>) -> bool {
+        self.check();
         self.due
     }
-    fn send_turn(&self, _: &Turn) -> Result<(), HarnessError> {
-        self.sent.store(true, Ordering::SeqCst);
-        Ok(())
+    fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        self.inner.send_turn(turn)
+    }
+    fn interrupt(&self) -> Result<(), HarnessError> {
+        self.inner.interrupt()
     }
     fn status(&self) -> AgentStatus {
-        AgentStatus::Waiting
+        if self.during_status {
+            self.check();
+        }
+        self.inner.status()
     }
     fn quiet_for(&self) -> Duration {
         Duration::ZERO
@@ -154,6 +184,27 @@ impl AgentSession for RedirectAfterSpawn {
     }
     fn end(&self) {}
     fn backdate_last_output(&self, _: Duration) {}
+}
+
+#[test]
+fn changed_checkout_prevents_model_switch_interrupt() {
+    for retarget in [false, true] {
+        let mut fixture = Alias::new(AgentStatus::Working);
+        fixture.turn.interrupt = true;
+        fixture.turn.model_choice.model = Some("different".into());
+        let session = fixture.observe(retarget, false);
+        let decision = preflight_delivery(&fixture.state, &fixture.turn, &a_frame(&fixture.state));
+        assert!(session.checked.load(Ordering::SeqCst));
+        assert_eq!(fixture.log.interrupted(), !retarget, "retarget={retarget}");
+        if retarget {
+            assert!(matches!(decision, DeliveryPreflight::Declined));
+        } else {
+            assert!(matches!(
+                decision,
+                DeliveryPreflight::Proceed { force_fresh: true }
+            ));
+        }
+    }
 }
 
 #[test]
@@ -167,30 +218,22 @@ fn changed_checkout_after_spawn_prevents_automatic_compaction() {
 }
 
 fn check_handoff(due: bool) {
-    let fixture = Alias::new(AgentStatus::Waiting);
-    let session = Arc::new(RedirectAfterSpawn {
-        alias: fixture.alias,
-        other: fixture.other,
-        due,
-        checked: AtomicBool::new(false),
-        sent: AtomicBool::new(false),
-    });
-    let state = &fixture.state;
-    let turn = &fixture.turn;
-    state
-        .lock()
-        .unwrap()
-        .session_registry
-        .test_tab_mut(&turn.tab_key())
-        .unwrap()
-        .session = session.clone();
-    let result = crate::app::deliver(state, turn, &a_frame(state)).unwrap();
-    assert!(session.checked.load(Ordering::SeqCst));
-    assert!(
-        !session.sent.load(Ordering::SeqCst),
-        "sent to stale checkout"
-    );
-    assert!(matches!(result, DeliveryOutcome::Delivered(None)));
+    for retarget in [false, true] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let session = fixture.observe(retarget, due);
+        let state = &fixture.state;
+        let result = crate::app::deliver(state, &fixture.turn, &a_frame(state));
+        assert!(session.checked.load(Ordering::SeqCst));
+        let sent = fixture.log.turns();
+        if retarget {
+            assert!(sent.is_empty(), "sent to stale checkout: {sent:?}");
+            assert!(matches!(result, Ok(DeliveryOutcome::Delivered(None))));
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].contains(if due { "/compact" } else { "warm" }));
+            assert!(result.is_ok());
+        }
+    }
 }
 
 #[tokio::test]

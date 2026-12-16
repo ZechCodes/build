@@ -1095,12 +1095,8 @@ mod idle_monitor_tests {
         let lines = crate::timing::capture_raw_holds_for_test(|| {
             AppState::sweep_idle(&state, Duration::from_secs(600));
         });
-        assert_eq!(
-            lines,
-            [
-                "app_lock_hold=agent.idle_monitor.sweep/125.0",
-                "app_lock_hold=agent.self_report.capture/125.0",
-            ]
-        );
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("app_lock_hold=agent.idle_monitor.sweep/125.0 cpu_ms="));
+        assert!(lines[1].starts_with("app_lock_hold=agent.self_report.capture/125.0 cpu_ms="));
     }
 }

@@ -105,10 +105,11 @@ impl OutputAuthority {
         self.0.write_progress.store(1, Ordering::Relaxed);
     }
 
-    /// Resolves once the client has closed its side of the connection. A
-    /// handler that waits before it reads the request body races its wait
-    /// against this, because Hyper is not reading the socket for it then.
-    /// Never resolves for a connection that could not be watched.
+    /// Resolves once the client is seen to have closed its side of the
+    /// connection. A handler that waits before it reads the request body
+    /// races its wait against this, because Hyper is not reading the socket
+    /// for it then. Never resolves for a connection that could not be
+    /// watched, nor for a close stuck behind unread body (`peer_close`).
     pub(in crate::http) async fn peer_closed(&self) {
         let closed = self.0.peer_close.notified();
         tokio::pin!(closed);

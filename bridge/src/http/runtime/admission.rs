@@ -59,7 +59,8 @@ pub(super) fn unverified(state: &HttpState, error: AuthError) -> Box<axum::respo
     auth_refusal(error).into()
 }
 
-/// A large call may wait here for its turn. Its body has not been read yet.
+/// A large call may wait here for its turn. Its handler has not read the body
+/// yet.
 pub(super) async fn admit(
     state: &HttpState,
     operation: &ResourceOperation,

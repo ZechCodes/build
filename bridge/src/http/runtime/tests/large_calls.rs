@@ -216,6 +216,15 @@ async fn repeated_refusals_at_one_limit_write_one_line() {
     assert_eq!(first.await.unwrap().0, StatusCode::OK);
 }
 
+/// Hyper reads one chunk of a request body ahead of its handler, at most
+/// `MAX_HEADER_BYTES` here, and then leaves the socket alone. A body that fits
+/// in that chunk it reads to the end, and then it sees the client's close
+/// itself. This one does not fit.
+fn body_hyper_cannot_read_ahead() -> serde_json::Value {
+    let content = "A".repeat(3 * crate::http::limits::MAX_HEADER_BYTES);
+    json!({"agent_id": "agent-1", "filename": "shot.png", "content_b64": content})
+}
+
 async fn attach_over_tls(client: reqwest::Client, base: String, session: String) -> StatusCode {
     let sent = client
         .post(format!("{base}{}", ATTACH.1))
@@ -223,7 +232,7 @@ async fn attach_over_tls(client: reqwest::Client, base: String, session: String)
         .header("x-build-session", session)
         .bearer_auth("account-bound-token")
         .timeout(Duration::from_secs(120))
-        .json(&large_body(ATTACH))
+        .json(&body_hyper_cannot_read_ahead())
         .send();
     sent.await.unwrap().status()
 }
@@ -238,8 +247,8 @@ async fn until(what: &str, mut reached: impl FnMut() -> bool) {
     panic!("never happened: {what}");
 }
 
-/// Hyper does not read a connection whose call has not asked for its body, so
-/// only the listener's own watch can tell a waiting call that its client left.
+/// Hyper is not reading the connection of a call that waits with body still
+/// to come, so only the listener's own watch can tell it that its client left.
 #[tokio::test]
 async fn a_waiting_call_whose_client_hangs_up_leaves_the_line_without_a_turn() {
     let dir = tempfile::tempdir().unwrap();

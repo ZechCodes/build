@@ -6,8 +6,9 @@
 //! A large call is one whose body may pass `DEFAULT_BODY_BYTES`. One runs per
 //! opening, two per bridge, and together they stay inside `BULK_BUFFER_BYTES`.
 //! A large call that finds those taken waits its turn, in arrival order, for
-//! at most `LARGE_CALL_WAIT`. It waits before its body is read, so it holds a
-//! socket and no buffer. The byte pools never wait: they refuse at once.
+//! at most `LARGE_CALL_WAIT`. It waits before its handler reads the body, so
+//! it holds a socket and no bytes of any pool. The total, family and opening
+//! byte pools never wait: they refuse at once.
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};

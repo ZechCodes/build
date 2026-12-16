@@ -1,10 +1,16 @@
 //! Notices that a client has closed its connection while nothing reads it.
 //!
-//! Hyper reads the socket only while a handler reads the request body. A
-//! handler that waits before then would learn that its client had hung up
-//! only when it came to read. This is a second registration of the same
-//! socket, on a duplicate descriptor, that asks whether the peer has closed
-//! its side. It never reads.
+//! Hyper reads one chunk of a request body ahead of its handler and then
+//! leaves the socket alone until the handler reads. A handler that waits
+//! before then would learn that its client had hung up only when it came to
+//! read, unless the whole body fit in that chunk. This is a second
+//! registration of the same socket, on a duplicate descriptor, that asks
+//! whether the peer has closed its side. It never reads.
+//!
+//! A close arrives behind every byte the client sent before it, and bytes
+//! past the socket's receive buffer cannot arrive while nothing reads. So a
+//! client that hangs up with more of its body sent than that buffer holds is
+//! not seen here either, only when the body is read.
 use std::convert::Infallible;
 use std::future::pending;
 use std::os::fd::{AsFd, OwnedFd};

@@ -439,16 +439,23 @@ reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. An
 attachment reserves 15,444,652 bytes and an upload chunk 14,046,552, so one of
 either leaves no room for another large call anywhere on the bridge. Only two
 file writes, at 9,852,248 bytes each, run together. A large call that finds
-its turn taken waits for it at admission, before its body is read, so it holds
-a socket and no buffer bytes. Turns come in arrival order: the call at the
-head of the line gets the next turn even when a smaller call behind it would
-fit sooner. A call waits at most five seconds (`LARGE_CALL_WAIT`). At most
-four calls wait on one opening and sixteen on the bridge, and a call past
-either cap is refused at once. The byte pools never wait. A call that is
-waiting when its client disconnects leaves the line without taking a turn.
-The listener watches each accepted socket for the peer's close
-(`http/listener/peer_close.rs`), because Hyper does not read a connection
-while its handler has not asked for the body.
+its turn taken waits for it at admission, before its handler reads the body,
+so it holds a socket and no bytes of any pool. Turns come in arrival order:
+the call at the head of the line gets the next turn even when a smaller call
+behind it would fit sooner. A call waits at most five seconds
+(`LARGE_CALL_WAIT`). At most four calls wait on one opening and sixteen on the
+bridge, and a call past either cap is refused at once. The total, family and
+opening byte pools refuse at once, as they do for every call.
+
+A call that is waiting when its client is seen to disconnect leaves the line
+without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)
+ahead of the handler and then leaves the socket alone, so the listener watches
+each accepted socket for the peer's close itself
+(`http/listener/peer_close.rs`). A close arrives behind everything the client
+sent before it, and nothing past the socket's receive buffer arrives while the
+body is unread. A client that disconnects with more of its body sent than that
+is not seen while its call waits. That call takes a turn if one comes within
+its wait, as a call whose client disconnects after admission does.
 
 An HTTP application binding holds at most eight ordinary logical change
 subscriptions and one reserved `s-thread` subscription. The SPA upserts this

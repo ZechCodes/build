@@ -1,12 +1,15 @@
 //! Paired samples for synchronous work on a single thread. No process CPU,
 //! lock wait or time on another worker belongs to a hold.
 use super::app_lock::app_lock_now;
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ClockSample {
     pub(super) wall: Instant,
-    cpu: Option<Duration>,
+    // Nanoseconds plus one keeps a valid zero distinct from a failed read
+    // in a single word. The bias cancels when the samples are subtracted.
+    cpu: Option<NonZeroU64>,
 }
 
 impl ClockSample {
@@ -32,7 +35,8 @@ impl ClockSample {
             cpu: self
                 .cpu
                 .zip(start.cpu)
-                .and_then(|(end, start)| end.checked_sub(start)),
+                .and_then(|(end, start)| end.get().checked_sub(start.get()))
+                .map(Duration::from_nanos),
         }
     }
 }
@@ -44,7 +48,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-fn thread_cpu() -> Option<Duration> {
+fn thread_cpu() -> Option<NonZeroU64> {
     #[cfg(test)]
     if let Some(clock) = DELAY_CPU_READ.take() {
         clock.advance_ms(25);
@@ -55,7 +59,11 @@ fn thread_cpu() -> Option<Duration> {
     };
     // SAFETY: ts is a writable timespec. The clock measures this calling thread.
     let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-    (result == 0).then(|| Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
+    if result != 0 {
+        return None;
+    }
+    let nanos = Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32).as_nanos();
+    NonZeroU64::new(u64::try_from(nanos).ok()?.checked_add(1)?)
 }
 
 #[derive(Clone, Copy)]
@@ -101,7 +109,10 @@ mod tests {
     #[test]
     fn app_lock_cpu_distinguishes_zero_from_an_unavailable_endpoint() {
         let sample = ClockSample::now();
-        let missing = ClockSample { cpu: None, ..sample };
+        let missing = ClockSample {
+            cpu: None,
+            ..sample
+        };
         assert_eq!(sample.since(sample).cpu_ms(), "0.000");
         assert_eq!(sample.since(missing).cpu_ms(), "unavailable");
         assert_eq!(missing.since(sample).cpu_ms(), "unavailable");

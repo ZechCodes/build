@@ -17,7 +17,6 @@ pub struct LoggedAppLock<'a, T, S: Fn(&str)> {
     guard: Option<ReservedGuard<'a, T>>,
     callsite: &'static str,
     acquired_at: ClockSample,
-    detail: HoldDetail,
     sink: S,
 }
 
@@ -31,9 +30,12 @@ impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
         callsite: &'static str,
         kind: &'static str,
         settlement: &'static str,
-    ) -> Self {
-        let detail = HoldDetail::Job { kind, settlement };
-        Self::lock_with_detail(state, callsite, detail, say_raw_hold)
+    ) -> LoggedAppLock<'a, T, impl Fn(&str)> {
+        // Only a settlement carries these labels. Capture them before
+        // reservation and format them in the post-unlock sink.
+        LoggedAppLock::with_sink(state, callsite, move |line| {
+            say_raw_hold(&format!("{line} job_kind={kind} settlement={settlement}"));
+        })
     }
 }
 
@@ -48,36 +50,17 @@ pub(super) fn say_raw_hold(line: &str) {
 
 impl<'a, T, S: Fn(&str)> LoggedAppLock<'a, T, S> {
     pub(super) fn with_sink(state: &'a ScopedMutex<T>, callsite: &'static str, sink: S) -> Self {
-        Self::lock_with_detail(state, callsite, HoldDetail::Plain, sink)
-    }
-
-    fn lock_with_detail(
-        state: &'a ScopedMutex<T>,
-        callsite: &'static str,
-        detail: HoldDetail,
-        sink: S,
-    ) -> Self {
         let guard = state
             .lock_reserved(state.scopes().legacy(callsite))
             .unwrap();
-        Self::from_guard(guard, callsite, detail, sink)
+        Self::acquired(guard, callsite, sink)
     }
 
     pub(super) fn acquired(guard: ReservedGuard<'a, T>, callsite: &'static str, sink: S) -> Self {
-        Self::from_guard(guard, callsite, HoldDetail::Plain, sink)
-    }
-
-    fn from_guard(
-        guard: ReservedGuard<'a, T>,
-        callsite: &'static str,
-        detail: HoldDetail,
-        sink: S,
-    ) -> Self {
         Self {
             guard: Some(guard),
             callsite,
             acquired_at: ClockSample::now(),
-            detail,
             sink,
         }
     }
@@ -107,7 +90,7 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
         let end = ClockSample::at_release();
         drop(self.guard.take());
         let held = end.since(self.acquired_at);
-        report_app_lock_hold(self.callsite, held, self.detail, &self.sink);
+        report_app_lock_hold(self.callsite, held, None, &self.sink);
         held
     }
 }
@@ -120,32 +103,19 @@ impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum HoldDetail {
-    Plain,
-    ReleasedAt(time::OffsetDateTime),
-    Job {
-        kind: &'static str,
-        settlement: &'static str,
-    },
-}
-
 pub(super) fn report_app_lock_hold(
     callsite: &str,
     held: Elapsed,
-    detail: HoldDetail,
+    released_at: Option<time::OffsetDateTime>,
     sink: impl FnOnce(&str),
 ) {
     if held.wall > LONG_APP_HOLD {
         use std::fmt::Write;
         let mut line = format!("app_lock_hold={callsite}/{:.1}", held.wall_ms());
-        if let HoldDetail::ReleasedAt(at) = detail {
+        if let Some(at) = released_at {
             write!(line, " released_at={}", crate::logline::stamp_at(at)).unwrap();
         }
         write!(line, " cpu_ms={}", held.cpu_ms()).unwrap();
-        if let HoldDetail::Job { kind, settlement } = detail {
-            write!(line, " job_kind={kind} settlement={settlement}").unwrap();
-        }
         sink(&line);
     }
 }

@@ -37,7 +37,7 @@ mod app_lock;
 mod scoped_mutex;
 use crate::app::scopes::Reservation;
 pub(crate) use app_lock::LoggedAppLock;
-use app_lock::{app_lock_now, report_app_lock_hold, HoldDetail, LONG_APP_HOLD};
+use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
 #[cfg(test)]
 pub(crate) use app_lock::{capture_raw_holds_for_test, TestLockClock};
 use scoped_mutex::ReservedGuard;
@@ -806,7 +806,7 @@ impl<'a, T> LockedFor<'a, T> {
         report_app_lock_hold(
             &self.timer.method.method,
             held,
-            HoldDetail::Plain,
+            None,
             self.timer.clock.sink.as_ref(),
         );
         Some(result)
@@ -874,7 +874,7 @@ impl Drop for SpawnWaitLog<'_> {
             report_app_lock_hold(
                 &self.timer.method.method,
                 held,
-                HoldDetail::ReleasedAt(released_at),
+                Some(released_at),
                 sink.as_ref(),
             );
         }
@@ -1324,7 +1324,10 @@ mod tests {
         type Guard = AppGuard<'static, ()>;
         let lock = std::mem::size_of::<std::sync::PoisonError<Guard>>();
         let attempt = std::mem::size_of::<std::sync::TryLockError<Guard>>();
-        assert!(lock < 128 && attempt < 128, "lock={lock}, try_lock={attempt}");
+        assert!(
+            lock < 128 && attempt < 128,
+            "lock={lock}, try_lock={attempt}"
+        );
     }
 
     #[test]

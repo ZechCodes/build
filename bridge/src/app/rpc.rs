@@ -150,6 +150,25 @@ enum RequestAdmission {
     Bypassed,
 }
 
+impl AppMutex {
+    // Startup installs the service before sharing the state. Dereferencing
+    // that immutable handle needs no exclusion from unrelated roster saves.
+    pub(in crate::app) fn update_admission_for(
+        &self,
+        timer: &FrameTimer,
+    ) -> Option<Arc<crate::update::AdmissionGate>> {
+        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+        let read = ScopeSet::builder()
+            .shared(&OwnerChain::default(), ScopeLevel::Device)
+            .build();
+        let grant = self
+            .scopes()
+            .reserve(timer.family(), read, None)
+            .expect("no deadline");
+        timer.lock_reserved(self, grant).update_admission()
+    }
+}
+
 impl RequestAdmission {
     fn enter(state: &Arc<AppMutex>, method: &str, timer: &FrameTimer) -> Result<Self, ApiError> {
         if matches!(method, "ping" | "bridge.stats" | "bridge.update_status") {
@@ -157,7 +176,7 @@ impl RequestAdmission {
         }
         // The service is installed before sharing AppState. A completed lookup
         // finding no service is admitted and must not fetch it again at drain.
-        let gate = timer.lock(state).update_admission();
+        let gate = state.update_admission_for(timer);
         let lease = match gate {
             Some(gate) => Some(
                 gate.try_enter()
@@ -1293,5 +1312,54 @@ mod request_effect_lock_tests {
                 "{method} must not register another shell"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod admission_scopes {
+    use super::*;
+    use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
+    use crate::timing::{install_test_lock_witness, FrameClock};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn post_lookup_contends(keys: ScopeSet) -> bool {
+        let root = tempfile::tempdir().unwrap();
+        let app = AppState::new_unrooted(root.path(), "main", true, "unused").with_update_service(
+            Arc::new(crate::update::UpdateService::disabled(
+                "test".into(),
+                "test".into(),
+            )),
+        );
+        let state = Arc::new(AppMutex::new(app));
+        let grant = state.scopes().reserve("sibling", keys, None).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            install_test_lock_witness(tx);
+            let clock = FrameClock::new();
+            assert!(matches!(
+                RequestAdmission::enter(&state, "thread.post", &clock.frame("thread.post")),
+                Ok(RequestAdmission::Entered(Some(_)))
+            ));
+        });
+        let result = rx.recv_timeout(Duration::from_secs(5));
+        drop(grant);
+        worker.join().unwrap();
+        assert_ne!(result, Err(mpsc::RecvTimeoutError::Timeout));
+        result.is_ok()
+    }
+
+    #[test]
+    fn request_admission_during_a_sibling_save_only_waits_for_device() {
+        let owner = OwnerChain {
+            record: Some(ScopeKey::Run("sibling".into())),
+            ..OwnerChain::project("project")
+        };
+        assert!(post_lookup_contends(ScopeSet::legacy_exclusive()));
+        assert!(!post_lookup_contends(
+            ScopeSet::builder()
+                .exclusive(&owner, ScopeLevel::Record)
+                .build()
+        ));
     }
 }

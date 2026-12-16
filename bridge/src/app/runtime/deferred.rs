@@ -27,6 +27,11 @@ pub(in crate::app) enum JobKind {
 
 impl JobKind {
     fn label(self) -> &'static str {
+        #[cfg(test)]
+        assert!(
+            !crate::app::scopes::is_entered(),
+            "resolve the job label before Device admission"
+        );
         match self {
             Self::RunStat => "run_stat",
             Self::WorkspaceSummary => "workspace_summary",

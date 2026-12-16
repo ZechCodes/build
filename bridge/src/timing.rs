@@ -1318,6 +1318,16 @@ mod tests {
     }
 
     #[test]
+    fn app_lock_errors_stay_below_the_large_error_threshold() {
+        // A poisoned mutex returns the entire guard. Job-only fields must
+        // not enlarge ordinary lock and try_lock results.
+        type Guard = AppGuard<'static, ()>;
+        let lock = std::mem::size_of::<std::sync::PoisonError<Guard>>();
+        let attempt = std::mem::size_of::<std::sync::TryLockError<Guard>>();
+        assert!(lock < 128 && attempt < 128, "lock={lock}, try_lock={attempt}");
+    }
+
+    #[test]
     fn app_lock_release_includes_a_delay_during_the_last_cpu_read() {
         let state = ScopedMutex::new(());
         let time = TestLockClock::start();

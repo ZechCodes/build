@@ -93,3 +93,17 @@ impl Elapsed {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_lock_cpu_distinguishes_zero_from_an_unavailable_endpoint() {
+        let sample = ClockSample::now();
+        let missing = ClockSample { cpu: None, ..sample };
+        assert_eq!(sample.since(sample).cpu_ms(), "0.000");
+        assert_eq!(sample.since(missing).cpu_ms(), "unavailable");
+        assert_eq!(missing.since(sample).cpu_ms(), "unavailable");
+    }
+}

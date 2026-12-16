@@ -37,6 +37,8 @@ impl Hold {
             .filter(|(wall, _)| *wall == start.wall)
             .zip(current)
             .and_then(|((_, before), after)| {
+                #[cfg(test)]
+                SUBTRACTIONS.set(SUBTRACTIONS.get() + 1);
                 Some([
                     after[0].checked_sub(before[0])?,
                     after[1].checked_sub(before[1])?,
@@ -98,6 +100,7 @@ fn thread_usage() -> Option<Counters> {
 
 #[cfg(test)]
 thread_local! {
+    static SUBTRACTIONS: Cell<usize> = const { Cell::new(0) };
     static SAMPLES: Cell<&'static [Option<Counters>]> =
         const { Cell::new(&[]) };
 }
@@ -128,10 +131,14 @@ mod tests {
         ]);
         let guard = timer.lock(&state);
         time.advance_ms(125);
+        SUBTRACTIONS.set(0);
         let guard = guard.wait_until(&Condvar::new(), Duration::ZERO, &mut log, |_| false);
+        assert_eq!(SUBTRACTIONS.get(), 0, "buffer both endpoints until unlock");
         time.advance_ms(150);
         drop(guard);
+        assert_eq!(SUBTRACTIONS.get(), 1, "only the new guard has logged");
         drop(log);
+        assert_eq!(SUBTRACTIONS.get(), 2, "the pre-wait log flushed");
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 2);
         assert!(

@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
+  ...hostedLayoutModule,
 };
 const { withPage } = await useLayoutSession([], [Object.values(modules)]);
 
@@ -39,7 +41,7 @@ async function seedActionLog({ count, earlierRun }) {
   await paint();
   await startFeed();
   mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, panelOpen: true,
+    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method) => method === "models.list" ? { providers: [] } : {},
   });
   window.repaintActionLog = () => {
@@ -89,9 +91,10 @@ function keptState() {
 
 async function mountActionLog(page, basePath, count, earlierRun = false) {
   page.setDefaultTimeout(5000);
-  const shell = shellHtml(page.viewportSize().width === 390 ? "phone" : "desktop").replaceAll("chat-menu-groups", "Action log");
+  const shell = shellHtml().replaceAll("chat-menu-groups", "Action log");
   await mountLayout(page, shell, { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, modules, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedActionLog, { count, earlierRun });
 }
 

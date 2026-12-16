@@ -3,15 +3,12 @@
 // production rail mounted on it with nothing stood in. The capture script
 // draws it (captureChatMenu.mjs); the keyboard check drives it
 // (chatMenuKeyboardLayout.test.js).
+import { hostedLayoutModule, hostedShellHtml, standHostedLayout } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
-export const shellHtml = (label) => `<div id="shell">${label === "desktop" ? '<aside id="inbox-rail"></aside>' : ""}<div id="view">
-  <header id="toolbar">Build / chat-menu-groups</header>
-  <div id="view-body"><nav id="dir-rail"></nav>
-    <main id="root"><h1>chat-menu-groups</h1><p>Changes</p></main>
-    <aside id="agent-rail" aria-label="Agents"></aside>
-  </div><div id="console-region"></div>
-</div></div>`;
+/** The page the chat stands in. The width, not a label, now says whether the
+ *  panel docks or floats (core/layoutModel.js), so every caller gets one page. */
+export const shellHtml = () => hostedShellHtml({ toolbar: "Build / chat-menu-groups", root: "<h1>chat-menu-groups</h1><p>Changes</p>" });
 export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #root h1{font-size:20px;margin:0 0 8px}";
 
 /** Runs in the page: `page.evaluate(seedChatMenu, { theme, bigCounts })`.
@@ -86,7 +83,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
   };
   window.__menuRail = mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "workspace", deviceId, projectId, workspaceId: "menu-workspace", entityId: "menu-run",
-    openAgentId: agent.id, panelOpen: true,
+    openAgentId: agent.id, hosted: true,
     call: async (method, params) => {
       if (method === "conversation.settings") {
         window.__menuSettingsAsked.push(params);
@@ -120,7 +117,7 @@ export const settled = (page) => page.waitForFunction(() => document.getAnimatio
 
 export const chatMenuModuleGroups = [{ app: "src/app.js" }, {
   rail: "src/core/agentRail.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js",
+  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js", ...hostedLayoutModule,
 }];
 
 /** The rail on the page, its menu's controls painted and its motion settled.
@@ -132,6 +129,7 @@ export async function mountChatMenu(page, basePath, label, seed, { preserveDocum
   await page.evaluate(() => { window.__appModule = window.__layoutModules.app; delete window.__layoutModules; });
   await loadBrowserModules(page, menu, basePath);
   await page.evaluate(() => { window.__layoutModules.app = window.__appModule; });
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedChatMenu, seed);
   await page.waitForSelector(".rail-surface-menu .caret", { timeout: 8000 });
   await page.waitForSelector('.rail-surface-menu [role="slider"]', { state: "attached", timeout: 8000 });

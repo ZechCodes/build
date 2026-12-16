@@ -279,9 +279,14 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
     let retry = json!({"workspace_id": failed_cut(&f)});
     let (admitted, removal) = f.dispatch_removal("workspace.delete");
     assert!(admitted.is_ok(), "{admitted:?}");
+    // The shared drain reenters app state to claim the common Git directory.
+    let workspace_rpc = |method, params| {
+        frame_on_a_thread(&f.state, "linked-cut", method, params)
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the workspace RPC must answer")
+    };
 
-    let refused = call(
-        &f.state,
+    let refused = workspace_rpc(
         "workspace.create",
         json!({"project_id": f.sync_project, "name": "Blocked cut", "isolation": "worktree"}),
     );
@@ -294,7 +299,7 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
         before,
         "the refused cut must not fetch"
     );
-    let refused_retry = call(&f.state, "workspace.retry", retry.clone());
+    let refused_retry = workspace_rpc("workspace.retry", retry.clone());
     assert_eq!(
         refused_retry["error_code"], "busy",
         "retry raced repository removal: {refused_retry}"
@@ -306,8 +311,7 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
         "the refused retry must not fetch"
     );
 
-    let other = call(
-        &f.state,
+    let other = workspace_rpc(
         "workspace.create",
         json!({"project_id": independent, "name": "Independent cut", "isolation": "worktree"}),
     );
@@ -316,7 +320,7 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
     assert!(checkout.join("published.txt").is_file());
 
     f.finish_removal("workspace.delete", removal.unwrap());
-    let recovered = call(&f.state, "workspace.retry", retry);
+    let recovered = workspace_rpc("workspace.retry", retry);
     assert_eq!(recovered["ok"], true, "{recovered}");
     assert_eq!(remote_main(&f.sync_path), advanced);
     let checkout = PathBuf::from(

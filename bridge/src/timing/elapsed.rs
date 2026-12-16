@@ -28,7 +28,18 @@ impl ClockSample {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    // Let a single CPU read straddle the long-hold threshold without sleeping.
+    pub(super) static DELAY_CPU_READ: std::cell::Cell<Option<std::sync::Arc<super::TestLockClock>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 fn thread_cpu() -> Option<Duration> {
+    #[cfg(test)]
+    if let Some(clock) = DELAY_CPU_READ.take() {
+        clock.advance_ms(25);
+    }
     let mut ts = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

@@ -1315,6 +1315,64 @@ mod tests {
     }
 
     #[test]
+    fn app_lock_release_includes_a_delay_during_the_last_cpu_read() {
+        let state = ScopedMutex::new(());
+        let time = TestLockClock::start();
+        let guard = LoggedAppLock::with_sink(&state, "probe", |_| {});
+        time.advance_ms(100);
+        elapsed::DELAY_CPU_READ.set(Some(Arc::clone(&time)));
+        assert_eq!(guard.release().wall, Duration::from_millis(125));
+
+        let (clock, lines) = recording_clock();
+        let timer = clock.frame("agent.deliver");
+        let guard = timer.lock(&state);
+        time.advance_ms(100);
+        elapsed::DELAY_CPU_READ.set(Some(Arc::clone(&time)));
+        drop(guard);
+        assert_eq!(timer.spent().held, Duration::from_millis(125));
+
+        let guard = timer.lock(&state);
+        time.advance_ms(100);
+        elapsed::DELAY_CPU_READ.set(Some(Arc::clone(&time)));
+        let reservation = Reservation::from(guard);
+        assert_eq!(timer.spent().held, Duration::from_millis(250));
+        drop(reservation);
+
+        let mut releases = MaybeUninit::<[_; 1]>::uninit();
+        let mut log = SpawnWaitLog::new(&timer, &mut releases);
+        let guard = timer.lock(&state);
+        time.advance_ms(100);
+        elapsed::DELAY_CPU_READ.set(Some(Arc::clone(&time)));
+        let (guard, _) = guard.wait_once(&Condvar::new(), Duration::ZERO, &mut log, OffsetDateTime::now_utc);
+        drop(guard);
+        drop(log);
+        assert_eq!(timer.spent().held, Duration::from_millis(375));
+        assert_eq!(lines.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn app_lock_hold_excludes_queued_device_reservation() {
+        let state = ScopedMutex::new(());
+        let blocker = state.scopes().legacy("blocker");
+        std::thread::scope(|scope| {
+            let (send, receive) = std::sync::mpsc::channel();
+            let state = &state;
+            let waiting = scope.spawn(move || {
+                let time = TestLockClock::start();
+                send.send(Arc::clone(&time)).unwrap();
+                let guard = LoggedAppLock::with_sink(state, "probe", |_| {});
+                time.advance_ms(125);
+                guard.release().wall
+            });
+            let time = receive.recv().unwrap();
+            state.scopes().wait_for_queue_len(1);
+            time.advance_ms(500);
+            drop(blocker);
+            assert_eq!(waiting.join().unwrap(), Duration::from_millis(125));
+        });
+    }
+
+    #[test]
     fn named_app_lock_logs_only_long_holds_after_unlocking() {
         let state = Arc::new(ScopedMutex::new(()));
         let sink_state = Arc::clone(&state);

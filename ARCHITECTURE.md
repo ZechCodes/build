@@ -4363,9 +4363,15 @@ summary and replying. Close commits off the mutex and captures its completed
 task and events in that same transaction. Apply installs the review summary
 before publishing the task and delivering its completion notices once;
 immediate workspace reads after RPC or MCP close see the closed review.
-Merge progress and background review sync load observations
-off the mutex at their existing publication checkpoints, then take the mutex
-to install them. A monotonic observation generation prevents a delayed load
+Each review opening phase checks live workspace placement and pending source
+edits before taking its source Git lock. After admission it compares the
+captured registry generation through a fresh SQLite reader. A generation
+change releases the Git lock and repeats the live check within the original
+acquisition budget.
+
+Merge progress saves each Git step and publishes the observation after releasing
+that source's Git lock. Background review sync also loads observations off
+the app mutex. A monotonic observation generation prevents a delayed load
 from replacing a newer lifecycle observation, even when another review task
 now owns the workspace; installation also rejects a removed workspace.
 A failed observation load preserves the accepted summary for maintenance to

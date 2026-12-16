@@ -4,26 +4,12 @@ use super::AppState;
 use crate::app::off_the_workers;
 use crate::app::AppMutex;
 use crate::changes::BoardLists;
-use crate::timing::LoggedAppLock;
+use crate::timing::{ClockSample, LoggedAppLock};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-struct InstallTimings {
-    apply: Duration,
-    metadata: Duration,
-    projection: Duration,
-}
-
-impl InstallTimings {
-    fn log(&self, sink: impl FnOnce(&str)) {
-        sink(&format!(
-            "snapshot.maintenance.install apply_ms={:.3} metadata_ms={:.3} projection_ms={:.3}",
-            self.apply.as_secs_f64() * 1000.,
-            self.metadata.as_secs_f64() * 1000.,
-            self.projection.as_secs_f64() * 1000.,
-        ));
-    }
-}
+mod timings;
+use timings::{InstallTimings, PublishTimings};
 
 pub(in crate::app) struct MaintenanceInputs {
     board: crate::app::board::BoardRefresh,
@@ -132,13 +118,13 @@ impl AppState {
         &mut self,
         results: MaintenanceResults,
     ) -> (Option<PeriodicProjection>, InstallTimings) {
-        let start = Instant::now();
+        let start = ClockSample::now();
         #[cfg(test)]
         let apply = crate::timing::phase_samples::stage("maintenance.apply");
         MaintenanceInstall(self).apply(results);
         #[cfg(test)]
         drop(apply);
-        let applied = Instant::now();
+        let applied = ClockSample::now();
         // Registry edits and live bindings commit independently of assembly.
         // Conflicting checkout observations require Device until the accepted
         // projection refreshes admission in publish_scope_observations.
@@ -148,7 +134,7 @@ impl AppState {
         self.publish_read_metadata_only();
         #[cfg(test)]
         drop(metadata);
-        let published = Instant::now();
+        let published = ClockSample::now();
         #[cfg(test)]
         let _projection = crate::timing::phase_samples::stage("maintenance.projection");
         let captured = self.capture_periodic_projection();
@@ -156,9 +142,9 @@ impl AppState {
         (
             captured,
             InstallTimings {
-                apply: applied.duration_since(start),
-                metadata: published.duration_since(applied),
-                projection: published.elapsed(),
+                apply: applied.since(start),
+                metadata: published.since(applied),
+                projection: ClockSample::now().since(published),
             },
         )
     }
@@ -173,21 +159,21 @@ impl AppState {
     }
 
     fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) {
-        let inputs =
-            LoggedAppLock::lock(state, "snapshot.maintenance.capture").capture_maintenance_inputs();
+        let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.capture");
+        let inputs = app.capture_maintenance_inputs();
+        let capture = app.release();
         let results = inputs.load();
-        let (captured, timings) = {
-            let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.install");
-            app.timed_install_maintenance_results(results)
+        let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.install");
+        let (captured, timings) = app.timed_install_maintenance_results(results);
+        let install = app.release();
+        let (mode, publish) = match captured {
+            Some(candidate) => (
+                candidate.mode,
+                PublishTimings::publish(state, candidate.assemble()),
+            ),
+            None => ("none", PublishTimings::skipped()),
         };
-        timings.log(sink);
-        if let Some(captured) = captured {
-            let delta = captured.assemble();
-            let app = LoggedAppLock::lock(state, "snapshot.maintenance.publish");
-            if app.can_publish_snapshot_projection() {
-                app.publish_prepared_snapshot_projection(delta);
-            }
-        }
+        sink(&timings.line(mode, capture, install, publish));
     }
 
     pub(in crate::app) fn spawn_snapshot_maintenance(state: &Arc<AppMutex>) {
@@ -281,6 +267,41 @@ mod tests {
         let skipped = short_tick(&state);
         assert!(skipped.contains(" mode=none outcome=skipped"), "{skipped}");
         assert!(skipped.contains(" publish_ms=0.000"), "{skipped}");
+    }
+
+    #[test]
+    fn app_lock_rejected_maintenance_charges_cleanup_at_the_actual_boundary() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(root.path(), "main", true, "unused");
+        app.initialize_snapshot_projection();
+        let captured = || {
+            let _ownership = app.begin_snapshot_ownership();
+            app.capture_periodic_projection().unwrap().assemble()
+        };
+        let stale = captured();
+        let ineligible = captured();
+        app.publish_owner_snapshot_projection("sibling");
+        let winner = app.read_view.load();
+        let state = AppMutex::new(app);
+        let _clock = crate::timing::TestLockClock::stepping(1);
+        let rejected = PublishTimings::publish(&state, stale);
+        assert_eq!(rejected.outcome, "rejected");
+        assert!(!rejected.checks.wall.is_zero());
+        assert!(!rejected.cleanup.wall.is_zero());
+        assert!(rejected.off_lock_drop.wall.is_zero());
+        assert!(rejected.swap.wall.is_zero() && rejected.receipts.wall.is_zero());
+
+        state.lock().unwrap().snapshot_observations.ready = false;
+        let rejected = PublishTimings::publish(&state, ineligible);
+        assert_eq!(rejected.outcome, "rejected");
+        assert!(!rejected.checks.wall.is_zero());
+        assert!(rejected.cleanup.wall.is_zero());
+        assert!(!rejected.off_lock_drop.wall.is_zero());
+        assert!(rejected.swap.wall.is_zero() && rejected.receipts.wall.is_zero());
+        assert!(Arc::ptr_eq(
+            &winner,
+            &state.lock().unwrap().read_view.load()
+        ));
     }
 
     #[test]

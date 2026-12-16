@@ -346,7 +346,15 @@ impl AppState {
         self.prepare_snapshot_histories(delta, None)
     }
 
-    pub(in crate::app) fn publish_prepared_snapshot_projection(&self, mut delta: SnapshotDelta) {
+    pub(in crate::app) fn publish_prepared_snapshot_projection(&self, delta: SnapshotDelta) {
+        self.publish_projection_observed(delta, |_| {});
+    }
+
+    fn publish_projection_observed(
+        &self,
+        mut delta: SnapshotDelta,
+        finished: impl FnMut(super::read_view::DeltaStep),
+    ) -> bool {
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
             publication_clock.publication_phase(crate::timing::PublicationPhase::Install);
@@ -356,7 +364,8 @@ impl AppState {
         let receipts = delta.take_observation_receipts();
         let attention_notices = delta.take_attention_notice_receipts();
         let maintenance_notice = delta.maintenance_notice;
-        if self.read_view.publish_delta(delta) {
+        let accepted = self.read_view.publish_delta_observed(delta, finished);
+        if accepted {
             if let Some(receipts) = receipts {
                 receipts.acknowledge(self);
             }
@@ -367,6 +376,7 @@ impl AppState {
             self.publish_attention_notice_receipts(&attention_notices);
             self.publish_maintenance_notice(maintenance_notice);
         }
+        accepted
     }
 
     pub(in crate::app) fn can_publish_snapshot_projection(&self) -> bool {

@@ -349,6 +349,13 @@ impl SnapshotDelta {
     }
 }
 
+/// Boundaries in one delta publication, including retries after a lost swap.
+pub(super) enum DeltaStep {
+    Checks,
+    Swap,
+    Drop,
+}
+
 #[derive(Clone, Default)]
 pub(in crate::app) struct ReadViewSlot {
     root: Arc<ArcSwap<ReadView>>,
@@ -387,18 +394,38 @@ impl ReadViewSlot {
     /// Publish every owner together or reject the entire stale candidate.
     /// Tombstones retain their versions, so old refreshes cannot resurrect rows.
     pub fn publish_delta(&self, delta: SnapshotDelta) -> bool {
-        loop {
+        self.publish_delta_observed(delta, |_| {})
+    }
+
+    pub(super) fn publish_delta_observed(
+        &self,
+        delta: SnapshotDelta,
+        mut finished: impl FnMut(DeltaStep),
+    ) -> bool {
+        let accepted = loop {
             let previous = self.root.load_full();
-            if !previous.accepts(&delta) {
-                return false;
+            let valid = previous.accepts(&delta);
+            finished(DeltaStep::Checks);
+            if !valid {
+                break false;
             }
             let mut next = (*previous).clone();
             next.apply(&delta);
             let replaced = self.root.compare_and_swap(&previous, Arc::new(next));
-            if Arc::ptr_eq(&previous, &replaced) {
-                return true;
+            let won = Arc::ptr_eq(&previous, &replaced);
+            finished(DeltaStep::Swap);
+            // Release both references in the original order before the next
+            // attempt. The last release can destroy an entire old root.
+            drop(replaced);
+            drop(previous);
+            if won {
+                break true;
             }
-        }
+            finished(DeltaStep::Drop);
+        };
+        drop(delta);
+        finished(DeltaStep::Drop);
+        accepted
     }
 }
 

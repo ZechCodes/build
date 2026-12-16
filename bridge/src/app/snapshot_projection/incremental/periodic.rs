@@ -7,11 +7,14 @@ use crate::app::facts::PushFacts;
 use crate::app::{DigestCaptures, DigestScope, RenderedDigests};
 use crate::run::RunState;
 
-pub(in crate::app) struct PeriodicProjection(Box<dyn FnOnce() -> SnapshotDelta + Send>);
+pub(in crate::app) struct PeriodicProjection {
+    pub(in crate::app::snapshot_projection) mode: &'static str,
+    assemble: Box<dyn FnOnce() -> SnapshotDelta + Send>,
+}
 
 impl PeriodicProjection {
     pub(in crate::app) fn assemble(self) -> SnapshotDelta {
-        self.0()
+        (self.assemble)()
     }
 }
 
@@ -61,7 +64,12 @@ impl AppState {
                 owner,
             ));
         }
-        Some(PeriodicProjection(Box::new(move || {
+        let mode = if changed.is_some() {
+            "incremental"
+        } else {
+            "full"
+        };
+        let assemble = Box::new(move || {
             let digests = captures.render();
             runs(&mut cache, &mut facts, &digests);
             board(&mut cache);
@@ -91,7 +99,8 @@ impl AppState {
             let delta = cache.publish(inputs, delta, &base);
             let facts = facts.with_lists(cache.lists());
             delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache))
-        })))
+        });
+        Some(PeriodicProjection { mode, assemble })
     }
 }
 

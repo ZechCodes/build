@@ -24,6 +24,7 @@ import { taskAttachmentRefusal } from "./taskAttachments.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { mountTaskChatMentions } from "./taskChatMentions.js";
+import { createTaskChatSelection } from "./taskChatSelection.js";
 
 const SEND_FAILED = "Could not send this reply";
 const DRAFT_SAVE_DELAY_MS = 180;
@@ -91,9 +92,10 @@ function submittedReplies(state, reply, onResolved) {
 /**
  * `state` is the mount's: `deviceId`, `projectId`, `taskId`, `callRpc`,
  * `writeOperations`, `disposed`. `refresh()` re-reads the task. `mentions()`
- * answers who the "@" menu can name.
+ * answers who the "@" menu can name. `session` is what the task remembers
+ * between mounts.
  */
-export function mountTaskChatComposer(host, state, { inputId, refresh, mentions }) {
+export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session }) {
   const form = host.querySelector("[data-task-composer]");
   const field = form.querySelector("textarea");
   const send = form.querySelector("[data-task-chat-send]");
@@ -101,6 +103,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions 
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
   const fit = autoGrow(field);
+  const selection = createTaskChatSelection(field, session);
   let consuming = null;
   // The tray and the recovery notice report a change while they mount, before
   // the rest of the box exists. The mount ends with one `sync` for all of it.
@@ -134,6 +137,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions 
     if (field.value !== reply.draft) {
       takeDraftInto(field, reply.draft);
       fit();
+      selection.drawn();
     }
     submitted.resolve();
     field.readOnly = reply.sending;
@@ -289,6 +293,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions 
     focus: () => field.focus({ preventScroll: true }),
     /** The last keystroke is saved on the way out; see `watchUiState`. */
     dispose() {
+      selection.dispose();
       mentionMenu.dispose();
       recovery.dispose();
       saved.dispose();

@@ -10,7 +10,8 @@
 // (core/openingPosition.js); after that a paint only follows a reader who is
 // already at the end, and otherwise puts back the line they were reading
 // (core/paintKeepingPlace.js). Earlier messages arriving above keep the same
-// message under the reader's eye.
+// message under the reader's eye. A reader who left this task for another and
+// came back opens where they were (core/taskChatPlace.js).
 
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { refreshChatTimes } from "./chatPresentation.js";
@@ -22,9 +23,10 @@ import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { taskChatItems } from "./taskChatModel.js";
 import { taskChatItemHtml } from "./taskChatRender.js";
+import { createTaskChatPlace } from "./taskChatPlace.js";
 
 const isReply = (row) => row.matches(".task-chat-message");
-const UNREAD_LINE = "[data-task-chat-unread]";
+const AT_UNREAD_LINE = Object.freeze({ unreadSelector: "[data-task-chat-unread]" });
 const KEYED = Object.freeze({ keyOf: (entry) => entry.key, render: (entry) => entry.html, signatureOf: (entry) => entry.html });
 const READING = followConversation();
 const READING_WITH_EARLIER = followConversation({ olderItemsPrepended: true });
@@ -53,9 +55,9 @@ function taskFiles(state, list) {
  * `state` carries what is painted: `task`, `rows`, `cursor`. `visit` is the
  * read boundary for this visit. `context()` answers the render context.
  * `onSettled()` is told when the transcript has landed and reading can be
- * reported again.
+ * reported again. `session` is what the task remembers between mounts.
  */
-export function createTaskChatTranscript(host, state, { visit, context, shown, onSettled }) {
+export function createTaskChatTranscript(host, state, { visit, context, shown, onSettled, session }) {
   const scroller = host.querySelector("[data-task-chat-scroll]");
   const list = host.querySelector("[data-task-chat-transcript]");
   const empty = host.querySelector("[data-task-chat-empty]");
@@ -67,6 +69,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
   visibilityChanged();
   wireReaderMotion(scroller);
   const opening = createOpeningPosition(() => onSettled(), () => paint());
+  const reading = createTaskChatPlace(scroller, { session, state, visit, landed: () => !opening.waiting() });
 
   function place(repaint, olderItemsPrepended, hasItems) {
     const landing = opening.prepare(scroller, {
@@ -74,7 +77,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     });
     if (landing.opening) {
       paintKeepingPlace(scroller, repaint, {
-        opening: () => true, policy: followConversation({ ...landing, unreadSelector: UNREAD_LINE }),
+        opening: () => true, policy: followConversation({ ...landing, ...reading.opensAt(AT_UNREAD_LINE) }),
       });
     } else {
       paintKeepingPlace(scroller, repaint, {
@@ -113,6 +116,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     landing: () => opening.waiting(),
     dispose() {
       clocks.dispose();
+      reading.dispose(); // while the opening can still say whether it landed
       opening.dispose();
       files.dispose();
     },

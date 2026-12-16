@@ -581,7 +581,9 @@ async function comeBack(over) {
 describe("returning to a task (#1670)", () => {
   const notes = Array.from({ length: 12 }, (_, index) => comment(index + 1, { author: AGENT, body: `Note ${index + 1}.` }));
   const allRead = { read_through: notes.at(-1).id };
-  const layout = { pitch: 24, height: 100 };
+  // The pane shows two and a half messages, so Note 8 at its top edge is well
+  // short of the end: within a few pixels of the end a reader is at the end.
+  const layout = { pitch: 24, height: 60 };
   const pane = () => host.querySelector("[data-task-chat-scroll]");
   const noteElement = (number) => [...host.querySelectorAll(".task-chat-message")]
     .find((element) => element.textContent.includes(`Note ${number}.`));
@@ -629,7 +631,7 @@ describe("returning to a task (#1670)", () => {
 
   beforeEach(async () => {
     layout.pitch = 24;
-    layout.height = 100;
+    layout.height = 60;
     mockScrollingChat();
   });
 
@@ -666,6 +668,46 @@ describe("returning to a task (#1670)", () => {
       await mounted();
       await vi.waitFor(() => expect(topOf(noteElement(8))).toBe(2));
       expect(pane().scrollTop).not.toBe(pixel);
+    });
+
+    const ownReply = comment(13, { body: "Mine, written on the task page." });
+    const readerRestsAtTheEnd = async () => {
+      pane().dispatchEvent(new Event("wheel"));
+      pane().scrollTop = end();
+      pane().dispatchEvent(new Event("scroll"));
+      await new Promise((done) => setTimeout(done, 250));
+    };
+
+    it("follows the end for a reader who left at the end, when the conversation grew with nothing unread", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      await readerRestsAtTheEnd();
+      const leftAt = pane().scrollTop;
+      chat.dispose();
+      await writeRecord(allRead, [...notes, ownReply]);
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await vi.waitFor(() => expect(messages()).toContain("Mine, written on the task page."));
+      await settled();
+      expect(pane().scrollTop).toBe(end());
+      expect(pane().scrollTop).toBeGreaterThan(leftAt);
+    });
+
+    it("still knows a reader was at the end when the pane had collapsed before the chat is taken down", async () => {
+      await mounted();
+      await openedAtTheEnd();
+      await readerRestsAtTheEnd();
+      layout.height = 0; // collapsed: the messages keep their boxes, the pane has no height
+      chat.dispose();
+      layout.height = 60;
+      await writeRecord(allRead, [...notes, ownReply]);
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await vi.waitFor(() => expect(messages()).toContain("Mine, written on the task page."));
+      await settled();
+      expect(pane().scrollTop).toBe(end());
     });
 
     it("opens at Unread when something was said while the reader was away", async () => {
@@ -717,7 +759,7 @@ describe("returning to a task (#1670)", () => {
       await new Promise((done) => setTimeout(done, 250));
       layout.height = 0; // the panel is no longer laid out
       chat.dispose();
-      layout.height = 100;
+      layout.height = 60;
       document.body.innerHTML = '<div id="pane"></div>';
       host = document.querySelector("#pane");
       await mounted();
@@ -768,6 +810,20 @@ describe("returning to a task (#1670)", () => {
       expect(marks().slice(marked)).toEqual([]);
     });
 
+    it("opens at the Unread line when the message it left on is no longer in the conversation", async () => {
+      await mounted();
+      await openedAtUnread();
+      readerScrollsTo(noteElement(8));
+      chat.dispose();
+      await writeRecord({ read_through: notes[1].id }, notes.filter((note) => note !== notes[7]));
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await openedAtUnread();
+      await settled();
+      expect(topOf(host.querySelector("[data-task-chat-unread]"))).toBe(12);
+    });
+
     it("stays at the end for a reader who left at the end, whatever is still marked unread", async () => {
       await mounted();
       await openedAtUnread();
@@ -778,6 +834,29 @@ describe("returning to a task (#1670)", () => {
       await vi.waitFor(() => expect(pane().scrollTop).toBe(end()));
       await settled();
       expect(pane().scrollTop).toBe(end());
+    });
+  });
+
+  describe("a visit that never found where it opens", () => {
+    it("leaves nothing to come back to: the next visit opens at its Unread line", async () => {
+      // The read mark is before the page the cache holds, so the visit waits
+      // for earlier history to learn where Unread goes. It never arrives.
+      await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", {
+        ...record({ read_through: id("tc", 0) }, notes), has_more: true, next_cursor: "earlier",
+      });
+      await mounted();
+      await vi.waitFor(() => expect(noteElement(12)).toBeDefined());
+      await settled();
+      chat.dispose();
+      await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", {
+        ...record({ read_through: notes[1].id }, notes), has_more: false, next_cursor: null,
+      });
+      document.body.innerHTML = '<div id="pane"></div>';
+      host = document.querySelector("#pane");
+      await mounted();
+      await openedAtUnread();
+      await settled();
+      expect(topOf(host.querySelector("[data-task-chat-unread]"))).toBe(12);
     });
   });
 
@@ -824,6 +903,27 @@ describe("returning to a task (#1670)", () => {
       await draftIs("One draft");
       await settled();
       expect(selected().slice(0, 2)).toEqual([9, 9]);
+    });
+
+    it("does not take focus from where the reader is, in a browser that focuses a box whose selection is set", async () => {
+      await mounted();
+      type(field(), "One draft");
+      field().setSelectionRange(1, 4, "backward");
+      chat.dispose();
+      document.body.innerHTML = '<button id="elsewhere">List</button><div id="pane"></div>';
+      host = document.querySelector("#pane");
+      const elsewhere = document.querySelector("#elsewhere");
+      elsewhere.focus();
+      mount();
+      // WebKit focuses a text control whose selection is set (its bug 44219).
+      const select = field().setSelectionRange;
+      field().setSelectionRange = function (...range) {
+        select.apply(this, range);
+        this.focus();
+      };
+      await draftIs("One draft");
+      expect(selected()).toEqual([1, 4, "backward"]);
+      expect(document.activeElement).toBe(elsewhere);
     });
 
     it("remembers each task's selection apart", async () => {

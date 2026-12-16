@@ -51,6 +51,7 @@ import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
+import { taskChatSession } from "./taskChatSession.js";
 
 let chatsMounted = 0;
 
@@ -101,6 +102,9 @@ export function mountTaskChat(host, options) {
   const dismissingAsks = new Set();
   const visit = createTaskTimelineVisit();
   const shown = options.shown || (() => true);
+  // The shell mounts a new chat each time the reader chooses this task. Where
+  // they were reading and what they had selected come back with them.
+  const session = taskChatSession(state);
 
   host.classList.add("task-chat");
   // The frame is fixed markup; the id is this module's own counter.
@@ -117,14 +121,16 @@ export function mountTaskChat(host, options) {
     ? { task: state.task, rows, partial: state.partial, head: state.head } : null);
 
   const paintHeader = createHeader(host, view);
-  const transcript = createTaskChatTranscript(host, state, { visit, context, shown, onSettled: () => readMarks.schedule() });
+  const transcript = createTaskChatTranscript(host, state, {
+    visit, context, shown, session, onSettled: () => readMarks.schedule(),
+  });
   const reads = createTaskChatReads(state, { host: transcript.scroller });
   const readMarks = createTaskChatReadMarks(state, {
     scroller: transcript.scroller, timeline: () => timeline(state.readRows),
     ready: () => !transcript.landing(), shown,
   });
   const composer = mountTaskChatComposer(host, state, {
-    inputId, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
+    inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
   });
 
   /** Take a cached record as what is painted. Answers whether it was this

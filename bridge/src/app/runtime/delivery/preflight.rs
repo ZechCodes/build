@@ -750,22 +750,7 @@ pub(in crate::app) fn deliver(
         {
             return Ok(delivered);
         }
-        let was_working = app
-            .entity_agents(owner)
-            .ok()
-            .and_then(|agents| agents.by_id(agent_id))
-            .is_some_and(|agent| agent.working_since.is_some());
-        if !maintenance {
-            app.record_work_after_stall_maintenance(owner, agent_id, &now);
-        }
-        if !reports_turn_boundaries {
-            if was_working {
-                app.record_agent_stall_activity_at(owner, agent_id, &now);
-            } else {
-                app.record_agent_working_since(owner, agent_id, Some(now.clone()));
-                app.observe_working_state(owner, true, &now);
-            }
-        }
+        record_delivered_turn_activity(&mut app, turn, maintenance, reports_turn_boundaries, &now);
     } else if crate::router::is_router_agent(agent_id) {
         assert_agent(agent_id);
         app.session_registry.mark_router_delivered_if_current(
@@ -777,6 +762,35 @@ pub(in crate::app) fn deliver(
         );
     }
     Ok(delivered)
+}
+
+/// Update the clock under the same grant that checked for a concurrent completion.
+fn record_delivered_turn_activity(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    maintenance: bool,
+    reports_turn_boundaries: bool,
+    now: &str,
+) {
+    let PendingAgentTurn {
+        owner, agent_id, ..
+    } = turn;
+    let was_working = app
+        .entity_agents(owner)
+        .ok()
+        .and_then(|agents| agents.by_id(agent_id))
+        .is_some_and(|agent| agent.working_since.is_some());
+    if !maintenance {
+        app.record_work_after_stall_maintenance(owner, agent_id, now);
+    }
+    if !reports_turn_boundaries {
+        if was_working {
+            app.record_agent_stall_activity_at(owner, agent_id, now);
+        } else {
+            app.record_agent_working_since(owner, agent_id, Some(now.to_owned()));
+            app.observe_working_state(owner, true, now);
+        }
+    }
 }
 
 /// History reads and pre-send saves can outlive the filesystem observation

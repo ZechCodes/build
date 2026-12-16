@@ -121,6 +121,7 @@ impl PolicyLaunch {
             "test",
             &a_frame(&self.state),
         )
+        .unwrap()
     }
 
     fn session(&self) -> Arc<dyn AgentSession> {

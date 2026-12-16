@@ -216,20 +216,20 @@ impl AgentWrite<'_> {
         cwd: &std::path::Path,
         model_choice: &ModelChoice,
         phase: &str,
-    ) -> Option<SessionInstance> {
+    ) -> Result<Option<SessionInstance>, String> {
         // A router owns no conversation — it decides which one the capture
         // becomes. What its session start records is that there is now a
         // process to have lost, which is what makes a dead one detectable.
         if let Some(session) = self.router_sessions.get_mut(owner) {
             session.mark_started();
             self.note_board_changed();
-            return None;
+            return Ok(None);
         }
-        let mut opened = None;
         let checkout = checkout.display().to_string();
         let cwd = cwd.display().to_string();
-        if let Err(error) = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            opened = Some(open_session_lineage(
+        // Only the successful roster save may give the pumps a new identity.
+        let opened = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
+            Ok(open_session_lineage(
                 thread,
                 owner,
                 agent_id,
@@ -237,15 +237,12 @@ impl AgentWrite<'_> {
                 &cwd,
                 model_choice,
                 phase,
-            ));
-            Ok(())
-        }) {
-            eprintln!("record_agent_session_start {owner}: {error}");
-        }
+            ))
+        })?;
         assert_agent(agent_id);
         self.session_registry.forget_stall_nudge(owner, agent_id);
         self.note_owner_board_changed(owner);
-        opened
+        Ok(Some(opened))
     }
 }
 
@@ -260,14 +257,12 @@ impl AppState {
         model_choice: &ModelChoice,
         phase: &str,
     ) -> Option<SessionInstance> {
-        AgentWrite::inline(self).record_agent_session_start_in(
-            owner,
-            agent_id,
-            checkout,
-            cwd,
-            model_choice,
-            phase,
-        )
+        // Some tab fixtures intentionally model an unmanaged checkout with
+        // no roster. Those tabs have no session lineage.
+        AgentWrite::inline(self)
+            .record_agent_session_start_in(owner, agent_id, checkout, cwd, model_choice, phase)
+            .ok()
+            .flatten()
     }
 
     /// A session started in its own checkout.

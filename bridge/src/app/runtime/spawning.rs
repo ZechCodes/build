@@ -229,7 +229,7 @@ pub(in crate::app) fn ensure_agent_tab(
         request.model_choice,
         request.phase,
         timer,
-    )
+    )?
     .map(|wire_id| (wire_id, Spawned::Fresh)))
 }
 
@@ -742,7 +742,7 @@ pub(in crate::app) fn publish_agent_tab(
     model_choice: &ModelChoice,
     phase: &str,
     timer: &FrameTimer,
-) -> Option<String> {
+) -> Result<Option<String>, StartFailure> {
     let OpenedSession {
         tab,
         output,
@@ -757,9 +757,8 @@ pub(in crate::app) fn publish_agent_tab(
         .map(|(owner, agent_id)| (owner.to_string(), agent_id.to_string()))
         .expect("an agent spawn opens an agent tab");
     let wire_id = tab.wire_id();
-    let mut pumps = None;
+    let pumps;
     let inherited;
-    let stranded;
     {
         let (reported_model, reported_effort) = tab.session.active_choice();
         let has_reported_model = reported_model.is_some();
@@ -798,7 +797,7 @@ pub(in crate::app) fn publish_agent_tab(
                 screen.close(SPAWN_NEVER_OPENED);
             }
             tab.session.end();
-            return None;
+            return Ok(None);
         }
         // The probe read the recorded name and the provider no longer holds it.
         // Forgetting it is a state write, so it happens here rather than in the
@@ -812,37 +811,36 @@ pub(in crate::app) fn publish_agent_tab(
         s.session_registry.insert_opened(key.clone(), tab, project);
         claim.settle(&mut s);
         s.record_agent_runtime_choice(&owner, &agent_id, running, running_effort);
-        stranded = !spawn_target_exists(&s, scoped, key, &owner, &agent_id, conversation_id);
-        if stranded {
+        if !spawn_target_exists(&s, scoped, key, &owner, &agent_id, conversation_id) {
             s.retire_tab(key, "closed");
-        } else {
-            let instance = s.record_agent_session_start_in(
-                &owner,
-                &agent_id,
-                &key.root,
-                &cwd,
-                model_choice,
-                phase,
-            );
-            pumps = Some(
-                s.session_registry
-                    .set_instance_and_take_pumps(key, instance, output),
-            );
+            return Ok(None);
         }
-    }
-    if stranded {
-        return None;
+        let instance = match s.record_agent_session_start_in(
+            &owner,
+            &agent_id,
+            &key.root,
+            &cwd,
+            model_choice,
+            phase,
+        ) {
+            Ok(instance) => instance,
+            Err(error) => {
+                // The claim is settled under this same guard. Retire the
+                // child before a waiter can reuse an uncommitted session.
+                s.session_registry.revoke_mcp_token_if_current(&token_lease);
+                s.retire_tab(key, SPAWN_NEVER_OPENED);
+                return Err(StartFailure::Failed(error));
+            }
+        };
+        pumps = s
+            .session_registry
+            .set_instance_and_take_pumps(key, instance, output);
     }
     if let Some(inherited) = inherited {
         inherited.fit_child_to_screen();
     }
-    spawn_tab_pumps(
-        state,
-        key.clone(),
-        pumps.expect("a non-stranded tab starts its pumps"),
-        Arc::clone(timer.clock()),
-    );
-    Some(wire_id)
+    spawn_tab_pumps(state, key.clone(), pumps, Arc::clone(timer.clock()));
+    Ok(Some(wire_id))
 }
 
 /// Move the clients that were waiting for `tab`'s agent onto the screen it will

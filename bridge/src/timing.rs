@@ -644,7 +644,10 @@ impl FrameTimer {
     #[cfg(test)]
     pub(crate) fn status_guard_totals(&self) -> (Duration, Duration) {
         let spent = self.spent();
-        (spent.lock_wait + spent.scope_wait.unwrap_or_default(), spent.held)
+        (
+            spent.lock_wait + spent.scope_wait.unwrap_or_default(),
+            spent.held,
+        )
     }
 
     fn spent(&self) -> Spent {

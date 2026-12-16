@@ -719,15 +719,31 @@ wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
 holds the table mutex.
 
 RPC and coding MCP dispatch consult the agent, tracker and workspace
-`scoped.rs` hooks. They currently defer to exclusive Device, as do unconverted
-paths such as session and creation operations, mixed delivery and MCP settles.
+`scoped.rs` hooks. A plain run post or a coding message can claim the
+records, conversations and agents in `ReadContext::delivery_owners`.
+A message between agents takes the union for sender and recipient. Agent
+pumps, delivery and spawn phases resolve their own sets. Taking exclusive
+Device remains necessary for unresolved ownership, linked plan checkouts,
+reset, global recovery, pending registry reconciliation, mixed task effects
+and spawn admission with parked projects.
+
+The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
+handler can release the app mutex for persistence while keeping that grant.
+`AgentWrite` checks the addressed keys, project, roster bindings and thread
+generations before saving and again before installation. The old committed
+record stays visible during the write. A roster save uses the last observed
+checkout branch. A physical change reaches this field after a fresh checkout
+observation and a subsequent save. The shared SQL writer can still serialize
+saves. Publication and live roster replacement run under the app mutex.
+
 Before exposing state, a narrowed dispatch reloads committed ownership under
 the app mutex and checks the guard's grant for every key and mode in every
 build. On a miss it unlocks state, releases the stale grant and retries up to
 three times. Unresolved ownership takes exclusive Device after both releases.
 Published facts and independent SQL reads bypass the gate. A source
-subscription missing from facts tries a shared project claim. Update
-admission scans live records and tries Device.
+subscription missing from facts tries a shared project claim. Cloning the
+startup update-admission handle takes shared Device. The update readiness
+probe scans live records and tries exclusive Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,

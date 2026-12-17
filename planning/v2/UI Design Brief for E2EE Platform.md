@@ -198,10 +198,12 @@ menu, the assignee opens the picker, and priority and labels open Task info.
 More task actions also offers Edit body, Task info, Copy link, and Close task
 or Reopen task.
 
-Scrolling down past the header leaves the title and actions on one row. A
-short upward scroll restores the full header over the timeline, keeping the
-reader’s place. Opening at a comment deep in the timeline starts with the
-compact header.
+Scrolling down past the header keeps the title and actions visible, with a
+compact breadcrumb above the title. It shows the current issue number and,
+when available, the immediate parent as a muted link followed by a chevron.
+Long parent titles truncate before the current issue number. A short upward
+scroll restores the full header over the timeline, keeping the reader’s
+place. Opening at a comment deep in the timeline starts with the compact header.
 
 When the task has prerequisites, dependents, a workspace or a conversation,
 the header adds a line for those links. It shows up to three prerequisite

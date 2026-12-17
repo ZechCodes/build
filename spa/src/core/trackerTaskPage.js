@@ -80,7 +80,7 @@ import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { createTaskHeader } from "./trackerTaskHeader.js";
 import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
-import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
+import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
@@ -367,7 +367,7 @@ export function mountTaskPage(host, options) {
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
   });
-  const headerScroll = createTaskHeaderScroll(host, header.hideDetails, () => {
+  const headerScroll = createTaskHeaderScroll(host, header.prepareScrollLayout, () => {
     header.reposition();
     scheduleRead();
   });
@@ -767,6 +767,7 @@ export function mountTaskPage(host, options) {
     head.querySelector(".task-head-content").classList.toggle("task-review-title", reviewTemplate);
     patchInnerHtml(head.querySelector("[data-task-head-marks]"), taskHeadingMarksHtml(state.task, context));
     patchInnerHtml(head.querySelector("[data-task-head-parent]"), parentBreadcrumbHtml(state.task, context));
+    patchInnerHtml(head.querySelector(".task-head-compact-breadcrumb"), compactTaskBreadcrumbContents(state.task, context));
     syncHeaderTitles(head, state.task.title);
     patchInnerHtml(head.querySelector("[data-task-head-work]"), taskHeadWorkHtml(state.task, context));
     header.sync(state.task, context);

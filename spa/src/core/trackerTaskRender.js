@@ -18,7 +18,7 @@ import { ICON_REPLY } from "./icons.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskLinkedReviewsHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
-import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
+import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { toolbarTaskAncestryHtml } from "./toolbarRender.js";
@@ -48,7 +48,10 @@ export const taskHeadHtml = (task, context = {}, live = false) => `<header class
     <div data-task-head-parent data-task-head-detail>${parentBreadcrumbHtml(task, context)}</div>
     <div class="task-head-row">
       <div data-task-head-marks data-task-head-detail>${taskHeadingMarksHtml(task, context)}</div>
-      <span class="task-head-short-title" aria-hidden="true">${esc(task.title)}</span>
+      <div class="task-head-compact" inert>
+        <nav class="task-head-compact-breadcrumb" aria-label="Task breadcrumb">${compactTaskBreadcrumbContents(task, context)}</nav>
+        <div class="task-head-short-title" aria-hidden="true">${esc(task.title)}</div>
+      </div>
       ${taskHeaderActionsHtml(task, context)}
     </div>
     <h1 class="task-page-title">${esc(task.title)}</h1>

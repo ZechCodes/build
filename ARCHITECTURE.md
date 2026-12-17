@@ -6419,14 +6419,17 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   once that lands and the whole cached list before it. The scope is held only
   while the tab is drawn. The tab is offered only on the project route, not on
   a workspace's narrowed tab, and the filter bar is hidden on it. Without the
-  cached `tasks.subtasks` support, the section, the breadcrumb and
+  cached `tasks.subtasks` support, the section, the parent link and
   the Later tab are not drawn, and a saved Later view paints the List.
 - **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
   shared header (`trackerTaskHeader.js`) on task and review pages. The
   issue number and status share a row with Watch and More task actions.
   Request review joins those controls when eligible and appears in the menu
-  on phones. A downward scroll past the header collapses it to the title and
-  actions. A short upward scroll reveals the full header over the timeline.
+  on phones. A downward scroll past the header collapses it to the title,
+  actions and a compact breadcrumb. The breadcrumb shows the current number
+  and links to the immediate parent when its cached digest is available.
+  The parent title truncates before the current number. A short upward
+  scroll reveals the full header over the timeline.
   The kept action controls retain focus across both layouts. Status opens an
   anchored menu and assignee opens the shared picker. `trackerTaskLinks.js` adds a line only when cached task links
   or dependencies exist. `trackerTaskInfo.js` keeps a mounted dialog while

@@ -157,31 +157,22 @@ async function checkCompactBreadcrumb(crumb, width, parent) {
   if (width === 360) expect(layout.truncated).toBe(true);
 }
 
-async function checkCompactParentNavigation(page, crumb, parent) {
-  const link = crumb.getByRole("link", { name: `#23 ${parent.title}`, exact: true });
-  const href = await link.getAttribute("href");
-  expect(href).toContain(parent.id);
-  const originalUrl = page.url();
-  // The app router intercepts task links. Keep native fragment scrolling out
-  // of this layout fixture so each activation starts on the same sticky header.
-  await crumb.evaluate((breadcrumb) => {
-    breadcrumb.addEventListener("click", (event) => {
-      const link = event.target.closest("a[href]");
-      if (!link) return;
-      event.preventDefault();
-      history.replaceState(history.state, "", link.href);
-    });
-  });
-  const expectParent = () => expect.poll(() => new URL(page.url()).hash).toBe(href);
+const compactParentLink = (crumb) => crumb.getByRole("link", { name: `#23 ${compactParent.title}`, exact: true });
+
+async function followCompactParentByKeyboard(page, link) {
   const firstAction = page.locator(".task-head-row .task-meta-actions button").filter({ visible: true }).first();
   await firstAction.evaluate((node) => node.focus({ preventScroll: true }));
   await page.keyboard.press("Shift+Tab");
   expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
   await page.keyboard.press("Enter");
-  await expectParent();
-  await page.evaluate((url) => history.replaceState(history.state, "", url), originalUrl);
-  await link.click();
-  await expectParent();
+}
+
+async function expectParentDestination(page, link, activate) {
+  const href = await link.getAttribute("href");
+  expect(href).toContain(`/tasks/${compactParent.id}`);
+  expect(await link.evaluate((node) => Boolean(node.closest("[data-collapsed]")))).toBe(true);
+  await activate(link);
+  await expect.poll(() => new URL(page.url()).hash).toBe(href);
 }
 
 it.each([
@@ -215,7 +206,19 @@ it.each([
     await overwriteCachedTask(page, { parent });
     await crumb.locator("a").waitFor();
     expect(await crumb.locator('[aria-current="page"]').textContent()).toBe("#1432");
-    await checkCompactParentNavigation(page, crumb, parent);
+    await expectParentDestination(page, compactParentLink(crumb), (link) => link.click());
+  }, headerViewport(width));
+}, 30_000);
+
+it.each([360, 1280])("opens the compact parent link by keyboard at %spx", async (width) => {
+  // Each activation gets a fresh mount because following the link leaves the task.
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountTaskHeaderFixture(page, basePath, { longTimeline: true, parent: compactParent });
+    await armHeaderScroll(page);
+    await checkStableHeaderScroll(page, 720, true);
+    const crumb = page.locator(".task-head-compact-breadcrumb");
+    await expectParentDestination(page, compactParentLink(crumb), (link) => followCompactParentByKeyboard(page, link));
   }, headerViewport(width));
 }, 30_000);
 

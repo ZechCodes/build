@@ -149,10 +149,11 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       patchInnerHtml(assignee, assigneeChipContents(task, context));
       patchParts(linksHost, links, [{ name: "links", html: taskHeaderLinksHtml(task, context) }]);
     },
-    hideDetails() {
+    prepareScrollLayout(collapsed) {
       const active = host.ownerDocument.activeElement;
-      if (host.contains(active) && active.closest("[data-task-head-detail]")) more.button.focus({ preventScroll: true });
-      void status.close();
+      const hiding = collapsed ? "[data-task-head-detail]" : ".task-head-compact";
+      if (host.contains(active) && active.closest(hiding)) more.button.focus({ preventScroll: true });
+      if (collapsed) void status.close();
     },
     reposition: more.reposition,
     dispose() {
@@ -220,7 +221,7 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog, navi
       picker?.setTask?.(task);
       picker?.setOptions?.(assigneeOptions(context.agentGroups));
     },
-    hideDetails() { mount?.hideDetails(); },
+    prepareScrollLayout(collapsed) { mount?.prepareScrollLayout(collapsed); },
     reposition() { mount?.reposition(); },
     dispose() {
       mount?.dispose();

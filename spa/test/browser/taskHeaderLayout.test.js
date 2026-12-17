@@ -124,7 +124,7 @@ function contrastRatio(foreground, background) {
   return (Math.max(light, surface) + 0.05) / (Math.min(light, surface) + 0.05);
 }
 
-async function checkCompactBreadcrumb(page, crumb, width, parent) {
+async function checkCompactBreadcrumb(crumb, width, parent) {
   const layout = await crumb.evaluate((line) => {
     const current = line.querySelector('[aria-current="page"]');
     const title = line.nextElementSibling;
@@ -157,6 +157,23 @@ async function checkCompactBreadcrumb(page, crumb, width, parent) {
   if (width === 360) expect(layout.truncated).toBe(true);
 }
 
+async function checkCompactParentNavigation(page, crumb, parent) {
+  const link = crumb.getByRole("link", { name: `#23 ${parent.title}`, exact: true });
+  const href = await link.getAttribute("href");
+  expect(href).toContain(parent.id);
+  const originalUrl = page.url();
+  const expectParent = () => expect.poll(() => new URL(page.url()).hash).toBe(href);
+  const firstAction = page.locator(".task-head-row .task-meta-actions button").filter({ visible: true }).first();
+  await firstAction.evaluate((node) => node.focus({ preventScroll: true }));
+  await page.keyboard.press("Shift+Tab");
+  expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
+  await page.keyboard.press("Enter");
+  await expectParent();
+  await page.evaluate((url) => history.replaceState(history.state, "", url), originalUrl);
+  await link.click();
+  await expectParent();
+}
+
 it.each([
   [1280, "light", null], [360, "dark", null],
   [1280, "dark", compactParent], [360, "light", compactParent],
@@ -173,25 +190,21 @@ it.each([
     await captureLayout(page, `breadcrumbs-${kind}-${width}-${theme}-collapsed.png`);
     expect(await crumb.isVisible()).toBe(true);
     expect(await crumb.locator('[aria-current="page"]').textContent()).toBe("#1432");
-    await checkCompactBreadcrumb(page, crumb, width, parent);
+    expect(await crumb.evaluate((node) => getComputedStyle(node.parentElement).opacity)).toBe("1");
+    await checkCompactBreadcrumb(crumb, width, parent);
     await checkStableHeaderScroll(page, -26, false);
-    expect(await crumb.isVisible()).toBe(false);
+    expect(await crumb.evaluate((node) => node.parentElement.inert && getComputedStyle(node.parentElement).opacity === "0")).toBe(true);
     if (!parent) return;
     await checkStableHeaderScroll(page, 30, true);
-    const link = header.getByRole("link", { name: `#23 ${parent.title}` });
-    const href = await link.getAttribute("href");
-    expect(href).toContain(parent.id);
-    await link.click({ trial: true });
-    await header.getByRole("button", { name: "Unwatch" }).focus();
-    await page.keyboard.press("Shift+Tab");
-    if (width > 640) await page.keyboard.press("Shift+Tab");
-    expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
-    await page.keyboard.press("Enter");
-    expect(new URL(page.url()).hash).toBe(href);
+    expect(await header.locator("[data-task-head-parent]").evaluate((node) => node.inert)).toBe(true);
     await overwriteCachedTask(page, { parent: null });
-    await link.waitFor({ state: "detached" });
+    await crumb.locator("a").waitFor({ state: "detached" });
     expect(await crumb.textContent()).toBe("#1432");
     expect(await crumb.getByText("›").count()).toBe(0);
+    await overwriteCachedTask(page, { parent });
+    await crumb.locator("a").waitFor();
+    expect(await crumb.locator('[aria-current="page"]').textContent()).toBe("#1432");
+    await checkCompactParentNavigation(page, crumb, parent);
   }, headerViewport(width));
 }, 30_000);
 

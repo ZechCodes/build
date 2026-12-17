@@ -18,6 +18,7 @@ function headerRecord({ longTimeline = false, parent = null } = {}) {
   task.links.commits = [];
   task.linked_reviews = [];
   task.parent = parent;
+  task.links.parent_task_id = parent?.id ?? null;
   const identity = task.identities[task.assignee.agent_id];
   identity.name = "Header builder";
   identity.workspace_name = "Task header";

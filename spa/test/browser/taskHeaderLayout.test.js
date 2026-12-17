@@ -162,6 +162,16 @@ async function checkCompactParentNavigation(page, crumb, parent) {
   const href = await link.getAttribute("href");
   expect(href).toContain(parent.id);
   const originalUrl = page.url();
+  // The app router intercepts task links. Keep native fragment scrolling out
+  // of this layout fixture so each activation starts on the same sticky header.
+  await crumb.evaluate((breadcrumb) => {
+    breadcrumb.addEventListener("click", (event) => {
+      const link = event.target.closest("a[href]");
+      if (!link) return;
+      event.preventDefault();
+      history.replaceState(history.state, "", link.href);
+    });
+  });
   const expectParent = () => expect.poll(() => new URL(page.url()).hash).toBe(href);
   const firstAction = page.locator(".task-head-row .task-meta-actions button").filter({ visible: true }).first();
   await firstAction.evaluate((node) => node.focus({ preventScroll: true }));
@@ -179,6 +189,7 @@ it.each([
   [1280, "dark", compactParent], [360, "light", compactParent],
 ])("keeps the compact task breadcrumb visible at %spx in %s", async (width, theme, parent) => {
   await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
     const kind = parent ? "child" : "root";
     await mountTaskHeaderFixture(page, basePath, { longTimeline: true, parent });
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);

@@ -108,6 +108,93 @@ it.each([390, 1280])("collapses and reveals a stable overlay header at %spx", as
   }, headerViewport(width));
 }, 30_000);
 
+const compactParent = {
+  id: "task-header-parent", number: 23, title: "Some parent task with a long title for checking narrow header truncation",
+};
+
+function relativeLuminance(color) {
+  const channels = color.match(/\d+/g).slice(0, 3).map((value) => Number(value) / 255)
+    .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+function contrastRatio(foreground, background) {
+  const light = relativeLuminance(foreground);
+  const surface = relativeLuminance(background);
+  return (Math.max(light, surface) + 0.05) / (Math.min(light, surface) + 0.05);
+}
+
+async function checkCompactBreadcrumb(page, crumb, width, parent) {
+  const layout = await crumb.evaluate((line) => {
+    const current = line.querySelector('[aria-current="page"]');
+    const title = line.nextElementSibling;
+    const parentText = line.querySelector(".task-breadcrumb-title");
+    const panel = document.createElement("span");
+    panel.style.color = "var(--panel)";
+    line.append(panel);
+    const background = getComputedStyle(panel).color;
+    panel.remove();
+    return {
+      background, numberColor: getComputedStyle(current).color,
+      parentColor: parentText && getComputedStyle(parentText).color,
+      gap: title.getBoundingClientRect().top - line.getBoundingClientRect().bottom,
+      fullNumber: current.scrollWidth <= current.clientWidth &&
+        current.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1,
+      truncated: parentText && parentText.scrollWidth > parentText.clientWidth &&
+        getComputedStyle(parentText).textOverflow === "ellipsis",
+    };
+  });
+  const numberContrast = contrastRatio(layout.numberColor, layout.background);
+  expect(numberContrast).toBeGreaterThan(7);
+  expect(layout.gap).toBeGreaterThanOrEqual(0);
+  expect(layout.gap).toBeLessThanOrEqual(4);
+  expect(layout.fullNumber).toBe(true);
+  expect(await crumb.getByText("›").count()).toBe(parent ? 1 : 0);
+  if (!parent) return;
+  const parentContrast = contrastRatio(layout.parentColor, layout.background);
+  expect(parentContrast).toBeGreaterThan(4.5);
+  expect(numberContrast / parentContrast).toBeGreaterThan(1.4);
+  if (width === 360) expect(layout.truncated).toBe(true);
+}
+
+it.each([
+  [1280, "light", null], [360, "dark", null],
+  [1280, "dark", compactParent], [360, "light", compactParent],
+])("keeps the compact task breadcrumb visible at %spx in %s", async (width, theme, parent) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const kind = parent ? "child" : "root";
+    await mountTaskHeaderFixture(page, basePath, { longTimeline: true, parent });
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    const header = page.locator(headerSelector);
+    const crumb = header.locator(".task-head-compact-breadcrumb");
+    await captureLayout(page, `breadcrumbs-${kind}-${width}-${theme}-expanded.png`);
+    await armHeaderScroll(page);
+    await checkStableHeaderScroll(page, 720, true);
+    await captureLayout(page, `breadcrumbs-${kind}-${width}-${theme}-collapsed.png`);
+    expect(await crumb.isVisible()).toBe(true);
+    expect(await crumb.locator('[aria-current="page"]').textContent()).toBe("#1432");
+    await checkCompactBreadcrumb(page, crumb, width, parent);
+    await checkStableHeaderScroll(page, -26, false);
+    expect(await crumb.isVisible()).toBe(false);
+    if (!parent) return;
+    await checkStableHeaderScroll(page, 30, true);
+    const link = header.getByRole("link", { name: `#23 ${parent.title}` });
+    const href = await link.getAttribute("href");
+    expect(href).toContain(parent.id);
+    await link.click({ trial: true });
+    await header.getByRole("button", { name: "Unwatch" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    if (width > 640) await page.keyboard.press("Shift+Tab");
+    expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Enter");
+    expect(new URL(page.url()).hash).toBe(href);
+    await overwriteCachedTask(page, { parent: null });
+    await link.waitFor({ state: "detached" });
+    expect(await crumb.textContent()).toBe("#1432");
+    expect(await crumb.getByText("›").count()).toBe(0);
+  }, headerViewport(width));
+}, 30_000);
+
 it("opens a deep comment with a compact header and ignores a programmatic upward scroll", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });

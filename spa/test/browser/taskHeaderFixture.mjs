@@ -6,7 +6,7 @@ const answer = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks
 export const headerWidths = [390, 1280];
 export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 : 844 });
 
-function headerRecord({ longTimeline = false } = {}) {
+function headerRecord({ longTimeline = false, parent = null } = {}) {
   const { task, timeline } = structuredClone(answer.result);
   task.number = 1432;
   task.read_through = timeline[2].id;
@@ -17,6 +17,7 @@ function headerRecord({ longTimeline = false } = {}) {
   task.links.branches = [];
   task.links.commits = [];
   task.linked_reviews = [];
+  task.parent = parent;
   const identity = task.identities[task.assignee.agent_id];
   identity.name = "Header builder";
   identity.workspace_name = "Task header";
@@ -39,10 +40,10 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
   });
   await loadBrowserModules(page, {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", waitingOn: "src/core/taskWaitingOnSupport.js",
-    reviewSupport: "src/core/taskReviewSupport.js",
+    reviewSupport: "src/core/taskReviewSupport.js", subtasks: "src/core/taskSubtaskSupport.js",
   }, basePath);
   await page.evaluate(async ({ record, commentId }) => {
-    const { cache, taskPage, waitingOn, reviewSupport } = window.__layoutModules;
+    const { cache, taskPage, waitingOn, reviewSupport, subtasks } = window.__layoutModules;
     const { task } = record;
     const deviceId = "header-device";
     const projectId = task.project_id;
@@ -60,6 +61,7 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
     }], columns: [] });
     await waitingOn.rememberTaskWaitingOnSupport(deviceId, { tasks: { waitingOn: true } });
     await reviewSupport.rememberReviewSupport(deviceId, { reviews: { forTask: true } });
+    if (task.parent) await subtasks.rememberSubtaskSupport(deviceId, { tasks: { subtasks: true } });
     await writeTask(record);
     window.__taskHeader = {
       update(patch) { Object.assign(task, patch); return writeTask(record); },

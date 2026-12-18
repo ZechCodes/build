@@ -375,13 +375,14 @@ fn board_move_does_not_notify_a_tracker_who_became_the_pending_holder() {
             json!({"task_id":task,"assignee":{"kind":"agent","agent_id":agent}}),
         ),
     );
+    // Count wakes from the parked move after the assignment's own notices.
+    state.lock().unwrap().delivery_queue.clear_queued();
     parked.release();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(mover.join().unwrap()["ok"], true);
-    assert_eq!(
-        store.current_delivery_intent(&task).unwrap().unwrap().state,
-        "waiting"
-    );
+    let intent = store.current_delivery_intent(&task).unwrap().unwrap();
+    assert_eq!(intent.state, "waiting");
+    assert!(store.operation(&intent.operation_id).unwrap().is_none());
     assert_eq!(notice_count(&store, &peer, &task), 1);
     assert_eq!(notice_count(&store, &agent, &task), 0);
     let app = state.lock().unwrap();

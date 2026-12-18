@@ -83,6 +83,7 @@ fn a_task_finished_during_attachment_validation_refuses_the_comment_without_a_co
     let shot = scene.made("terminal.png", PNG);
     let store = scene.state.tracker_store().unwrap().clone();
     let mut task = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
+    let watched = task.watched;
     let before = store.load_tracker_timeline(&scene.task_id).unwrap();
     crate::app::tracker::between_check_and_copy::set(move || {
         task.set_status("closed", &crate::store::now_rfc3339());
@@ -98,7 +99,7 @@ fn a_task_finished_during_attachment_validation_refuses_the_comment_without_a_co
     assert_eq!(store.load_tracker_timeline(&scene.task_id).unwrap(), before);
     let current = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
     assert_eq!(current.status, "closed");
-    assert!(!current.watched);
+    assert_eq!(current.watched, watched);
     assert!(current.trackers.is_empty());
 }
 

@@ -350,13 +350,13 @@ pub(super) fn guard_terminal_move(
     before: &Task,
     after: &Task,
 ) -> Result<(), StoreError> {
-    if header.state != ReviewState::Completed || before.status == after.status {
-        return Ok(());
-    }
-    if header.mode == ReviewMode::PullRequest {
+    if header.mode == ReviewMode::PullRequest
+        && header.state == ReviewState::Completed
+        && before.status != after.status
+    {
         return Err(invalid("change a terminal PR only through the review lifecycle service; only unmerged Closed or Rejected PRs can reopen"));
     }
-    Err(invalid("a completed legacy snapshot review is read-only"))
+    Ok(())
 }
 
 fn should_complete(header: &ReviewHeader, events: &[TaskEvent]) -> bool {

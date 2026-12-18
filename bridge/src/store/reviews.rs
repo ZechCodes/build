@@ -321,7 +321,14 @@ fn finish_review_in_tx(
         && !kept
             .iter()
             .any(|event| matches!(event.kind, TaskEventKind::Moved | TaskEventKind::Closed));
-    task.set_status(status, write.now);
+    if before.status == status {
+        task.status.clone_from(&before.status);
+        task.state = before.state;
+        task.done_at.clone_from(&before.done_at);
+        task.closed_at.clone_from(&before.closed_at);
+    } else {
+        task.set_status(status, write.now);
+    }
     task.updated_at = write.now.into();
     let untracked = task.end_tracking_on_finish(&before, write.now);
     let moved_event = moved.then(|| {

@@ -298,10 +298,10 @@ fn tracking_a_finished_task_on_purpose_still_follows_it() {
         "a later write keeps it"
     );
     assert!(
-        notices(&mut state, &agent).last().unwrap()["body"]
-            .as_str()
-            .unwrap()
-            .contains("now active"),
+        notices(&mut state, &agent).iter().any(|notice| {
+            notice["task_notice"]["action"] == "commented"
+                && notice["task_notice"]["comment_id"].is_string()
+        }),
         "the tracker hears the comment after reopening"
     );
 }

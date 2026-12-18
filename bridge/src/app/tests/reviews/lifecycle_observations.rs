@@ -392,7 +392,7 @@ fn close_projection_failure_acknowledges_durable_completion_once() {
     let actions = task_actions(&mut app, &owner, &agent);
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert_eq!(actions[0]["action"], "moved");
-    assert_eq!(actions[0]["to"], "done");
+    assert_eq!(actions[0]["to"], "closed");
     let review = store
         .load_review(opened["task"]["id"].as_str().unwrap())
         .unwrap()

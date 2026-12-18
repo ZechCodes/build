@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+from buildctl.runtime import BuildctlError
 import test_migrate
 from test_migrate import tree_bytes, write_json
 
@@ -13,7 +14,7 @@ ENDPOINT_FILES = ('http-endpoint.json', 'http-endpoint.json.lock')
 
 
 @pytest.mark.parametrize('source_has_endpoint', [False, True])
-@pytest.mark.parametrize('target_files', [ENDPOINT_FILES, (), ENDPOINT_FILES[1:]])
+@pytest.mark.parametrize('target_files', [ENDPOINT_FILES, (), ENDPOINT_FILES[1:], ENDPOINT_FILES[:1]])
 def test_migration_retains_only_target_device_endpoint(state, source_has_endpoint, target_files):
     migrator, source, target, _, _, _ = state
     if source_has_endpoint:
@@ -102,3 +103,25 @@ def test_second_forced_migration_preserves_current_target_endpoint(state):
         assert (target / 'tasks' / name).stat().st_mode & 0o777 == mode
     migrator.rollback(Path(first['backup']))
     assert tree_bytes(target) == before_first
+
+
+def test_failed_staging_leaves_both_endpoint_registrations_unchanged(state, monkeypatch):
+    migrator, source, target, _, _, _ = state
+    for root, generation in ((source, 'source'), (target, 'target')):
+        write_json(root / 'tasks/http-endpoint.json', {'epoch': generation + '-generation'})
+        (root / 'tasks/http-endpoint.json.lock').write_bytes(generation.encode() + b' lock')
+    before_source, before_target = tree_bytes(source), tree_bytes(target)
+
+    # Staging works on a copy; a refusal before publish must not have moved
+    # or rewritten either device's endpoint registration in place.
+    def refuse_publish(stage, expected):
+        raise BuildctlError('synthetic verification failure')
+
+    monkeypatch.setattr(migrator, 'verify_paths', refuse_publish)
+    with pytest.raises(BuildctlError, match='synthetic verification failure'):
+        migrator.run(force=True, prod_stopped=True)
+
+    assert tree_bytes(source) == before_source
+    assert tree_bytes(target) == before_target
+    assert not list(target.parent.glob(target.name + '.backup-*'))
+    assert not list(target.parent.glob('.' + target.name + '.stage-*'))

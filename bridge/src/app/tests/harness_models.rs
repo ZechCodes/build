@@ -264,20 +264,33 @@ fn codex_argv_pre_trusts_the_worktree_it_will_run_in() {
         provider: AgentProvider::Codex,
         ..ModelChoice::default()
     };
-    let spec = build(
-        "do the thing",
-        &choice,
-        &SpawnOptions {
-            cwd: std::path::PathBuf::from("/tmp/build worktrees/run-9"),
-            ..SpawnOptions::default()
-        },
-    )
-    .unwrap();
-    let args = spec.args.join(" ");
-    assert!(
-        args.contains(r#"projects."/tmp/build worktrees/run-9".trust_level="trusted""#),
-        "{args}"
-    );
+    for cwd in [
+        "/tmp/build worktrees/run-9",
+        "/home/me/.local/state/build-dev/projects/build",
+        "/home/me/.build/projects/build",
+        r#"/tmp/a.b/"quoted"=path\name"#,
+    ] {
+        let spec = build(
+            "do the thing",
+            &choice,
+            &SpawnOptions {
+                cwd: cwd.into(),
+                ..SpawnOptions::default()
+            },
+        )
+        .unwrap();
+        // Codex splits the left side on dots before parsing the TOML value.
+        let trust = spec
+            .args
+            .windows(2)
+            .find(|pair| pair[0] == "--config" && pair[1].starts_with("projects="))
+            .expect("pass projects as a single config value");
+        let config: toml::Table = toml::from_str(&trust[1]).unwrap();
+        assert_eq!(
+            json!(config),
+            json!({"projects": {(cwd): {"trust_level": "trusted"}}})
+        );
+    }
 }
 
 /// Build injects a prompt and its submit key back-to-back. Codex otherwise

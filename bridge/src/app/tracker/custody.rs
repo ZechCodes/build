@@ -227,7 +227,8 @@ fn settle_candidate(
     stop: &AtomicBool,
     now: i64,
 ) -> Result<bool, String> {
-    let Some(ClaimedNotice { app, notice }) = claim_custody(state, timer, facts, stop, now)? else {
+    let Some(ClaimedNotice { app, notice }) = claim_custody(state, store, timer, facts, stop, now)?
+    else {
         return Ok(false);
     };
     let active = ActiveReservation::enter(Reservation::from(app));
@@ -241,6 +242,7 @@ fn settle_candidate(
 
 fn claim_custody<'state, 'facts>(
     state: &'state AppMutex,
+    store: &Store,
     timer: &'state FrameTimer,
     facts: &'facts CustodyFacts,
     stop: &AtomicBool,
@@ -253,17 +255,7 @@ fn claim_custody<'state, 'facts>(
             Ok(None) => return Ok(None),
             Err(NeedsDevice) => {
                 drop(app);
-                #[cfg(test)]
-                if let Some(before) = BEFORE_COLD_CUSTODY.with_borrow_mut(Option::take) {
-                    before();
-                }
-                let mut app = timer.lock(state);
-                if stop.load(Ordering::Acquire) {
-                    return Ok(None);
-                }
-                return Ok(app
-                    .prepare_custody(facts, now)?
-                    .map(|notice| ClaimedNotice { app, notice }));
+                return claim_cold_custody(state, store, timer, facts, stop, now);
             }
         };
         if app.reservation().set() == &required {
@@ -278,6 +270,37 @@ fn claim_custody<'state, 'facts>(
         app = timer.lock_reserved(state, grant);
     }
     Err("scope ownership changed during task custody admission".into())
+}
+
+fn claim_cold_custody<'state, 'facts>(
+    state: &'state AppMutex,
+    store: &Store,
+    timer: &'state FrameTimer,
+    facts: &'facts CustodyFacts,
+    stop: &AtomicBool,
+    now: i64,
+) -> Result<Option<ClaimedNotice<'state, 'facts>>, String> {
+    #[cfg(test)]
+    if let Some(before) = BEFORE_COLD_CUSTODY.with_borrow_mut(Option::take) {
+        before();
+    }
+    let app = timer.lock(state);
+    if stop.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    // Keep Device admission through provisioning, but release the app mutex
+    // for the same keyed observation check used by receipt settlement.
+    let active = ActiveReservation::enter(Reservation::from(app));
+    if !store.custody_observation_is_current(facts).stored()? {
+        return Ok(None);
+    }
+    let mut app = timer.lock_reserved(state, active.leave());
+    if stop.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    Ok(app
+        .prepare_custody(facts, now)?
+        .map(|notice| ClaimedNotice { app, notice }))
 }
 
 fn discover_custody<'a>(state: &'a AppMutex, timer: &'a FrameTimer) -> LockedFor<'a, AppState> {

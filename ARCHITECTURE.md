@@ -6159,6 +6159,12 @@ pending. Background refreshes coalesce per file. Original project sources hold
 their own file subscriptions when the bridge supports them because board
 subscriptions do not cover those paths.
 
+Automated task deliveries render from cached messages as cards with an
+action and the linked task number and title. Comment and verdict cards
+open the original comment. Assignment messages with an authored note
+retain the full text in chat, and the bridge delivers and stores the full
+body for every message.
+
 The conversation groups informational task notices, the agent's task actions
 and activity into consecutive runs. Explicit user mentions stay visible as
 their own rows. The conversation reads the trailing run from the thread and

@@ -312,6 +312,10 @@ Notifications are decisions delivered to the user, so they carry payloads and ac
 
 Push notifications mirror the card title + one-line payload (content travels encrypted; rendered client-side). Tapping a push deep-links to the relevant surface, not to the board.
 
+In agent chat, automated task notices show the action, task number and
+title in one linked card. A comment or verdict card opens the original
+comment. Assignments that include an authored note show the full message.
+
 ### 4.6 Settings (the trust surfaces)
 
 - **Devices & keys:** paired devices, key fingerprints displayed for verification, revoke. This page is part of the product's pitch — design it to be shown off, not buried. Plain-language framing: "Build's servers move ciphertext. These keys are why."

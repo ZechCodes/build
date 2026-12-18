@@ -2,7 +2,8 @@
    The rect is in viewport coordinates; shell contents start one gutter in.
    Only its current top-left surface pays the clearance. */
 :root[data-window-controls-overlay] #shell {
-  --window-controls-inset:max(0px, calc(env(titlebar-area-x, var(--window-controls-x)) - var(--region-gap)));
+  --window-controls-start:env(titlebar-area-x, var(--window-controls-x));
+  --window-controls-inset:max(0px, calc(var(--window-controls-start) - var(--region-gap)));
   padding-top:0;
 }
 :root[data-window-controls-overlay] #status-edge { display:none; }
@@ -23,6 +24,12 @@
   padding-left:calc(var(--inbox-open-clear) + var(--window-controls-inset));
 }
 @media (width > 900px) {
+  /* The docked shell starts at the viewport edge. Its top-left header
+     clears the full reservation, while the floating toolbar has a gutter. */
+  :root[data-window-controls-overlay] body:not(.inbox-collapsed) #shell {
+    --window-controls-inset:var(--window-controls-start);
+    padding-left:0;
+  }
   :root[data-window-controls-overlay] body:not(.inbox-collapsed) .toolbar { padding-left:0; }
   :root[data-window-controls-overlay] body:not(.inbox-collapsed) .inbox-head {
     padding-left:max(10px, var(--window-controls-inset));

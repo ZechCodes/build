@@ -203,8 +203,7 @@ it("gives the conversation's head the clearance when it is the docked panel's fa
         firstLeft: first.getBoundingClientRect().left, padding: getComputedStyle(head).paddingLeft };
     });
     const top = await head();
-    // The shell's own gutter is the first 10px of the 84.
-    expect(top).toMatchObject({ face: "detail", y: 0, padding: "74px" });
+    expect(top).toMatchObject({ face: "detail", y: 0, padding: "84px" });
     expect(top.firstLeft).toBeGreaterThanOrEqual(84);
     await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
     await frames(page);

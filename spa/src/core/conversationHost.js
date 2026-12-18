@@ -245,6 +245,7 @@ function openTask(row, projectOrigin) {
 }
 
 function openAgent(row, projectOrigin) {
+  if (!projectOrigin) dropTask();
   const opened = openChatRoute(row.route, { projectOrigin });
   return opened || (!projectOrigin && host.navigate(row.route));
 }

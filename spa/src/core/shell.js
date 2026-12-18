@@ -229,9 +229,9 @@ export function standShell(route) {
   if (asked.secretIntent) parts.rail.secretEnvironmentIntent = asked.secretIntent.environmentId;
   const arriving = chat === null && pageAt === null;
   const moved = pageMoved(route);
-  const opens = opensChat(route, standing, asked);
+  const opens = opensChat(route, standing, asked, moved);
   const pageChanged = standPage(parts, standing);
-  standChat(route, parts, standing, { ...asked, pageChanged });
+  standChat(route, parts, standing, { ...asked, pageChanged, opens });
   if (opens) revealFace("detail", { still: arriving });
   else if (moved) collapseChatOverPage();
   chatChanged();
@@ -244,7 +244,7 @@ function standPage(parts, standing) {
   page?.console?.dispose?.();
   page = {
     ...standing, late: {}, console: null,
-    selection: chatStandsOn(standing) ? chat.selection : createAgentSelection(),
+    selection: !chat?.projectOrigin && chatStandsOn(standing) ? chat.selection : createAgentSelection(),
   };
   if (standing.key && parts.console) {
     page.console = mountConsole($("#console-region"), {
@@ -263,9 +263,10 @@ const samePlace = (left, right) => (left.agent || null) === (right.agent || null
 /** Whether this stand brings a conversation forward: a notification, a secrets
  *  link, or a link naming a conversation other than the one already up. The
  *  same link painting again (a tab change carries it) opens nothing. */
-function opensChat(route, standing, asked) {
+function opensChat(route, standing, asked, moved) {
   if (!standing.key || !asksForChat(route, asked)) return false;
   if (asked.fromNotification || asked.secretIntent) return true;
+  if (chat?.projectOrigin && !moved) return false;
   return !(chatStandsOn(standing) && stoodAt && samePlace(route, routeFromHash(stoodAt)));
 }
 
@@ -273,7 +274,9 @@ function opensChat(route, standing, asked) {
  *  unless the route asks for another; one nobody chose follows the page. */
 function standChat(route, parts, standing, asked) {
   const asks = Boolean(standing.key) && asksForChat(route, asked);
-  if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
+  if (chat?.chosen && chat.projectOrigin) {
+    if (asked.opens) moveChat(route, parts, standing, { ...asked, pageChanged: false });
+  } else if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
   else if (asks || !chat?.chosen) moveChat(route, parts, standing, asked);
   if (chat && asks) chat.chosen = true;
 }
@@ -764,7 +767,7 @@ export function refineShell(facts) {
  * else is not the page's to take down.
  */
 export function dropShell() {
-  if (!chat?.chosen || chatIsOnPage()) disposeChat();
+  if (!chat?.chosen || chatBindsRoute()) disposeChat();
   page?.console?.dispose?.();
   page = { key: null, context: null, selection: createAgentSelection(), late: {}, console: null };
   chatChanged();

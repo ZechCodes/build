@@ -89,8 +89,8 @@ fn legacy_workspace_marker_survives_projection_completion_and_ordinary_writes() 
     );
     review_call(
         &mut app,
-        "tasks.comment",
-        json!({"task_id":task["id"],"body":"Ordinary task discussion remains open"}),
+        "tasks.update",
+        json!({"task_id":task["id"],"body":"Later factual correction to the task"}),
     );
     review_call(
         &mut app,

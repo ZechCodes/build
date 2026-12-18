@@ -18895,7 +18895,7 @@
                 "x-build-schema-complete": false
               },
               "example": {
-                "reason": "fixed in build/tasks-board"
+                "reason": "The old board is being retired"
               }
             }
           }
@@ -18921,7 +18921,7 @@
                           "title": "Kanban drag does not persist",
                           "body": "Dragging a card to In review puts it back on the next paint.",
                           "state": "closed",
-                          "status": "in_progress",
+                          "status": "closed",
                           "labels": [
                             "bug",
                             "ui"
@@ -19085,6 +19085,10 @@
                           {
                             "id": "done",
                             "name": "Done"
+                          },
+                          {
+                            "id": "closed",
+                            "name": "Closed"
                           }
                         ]
                       }
@@ -20344,7 +20348,7 @@
                           "title": "Kanban drag does not persist",
                           "body": "Dragging a card to In review puts it back on the next paint.",
                           "state": "open",
-                          "status": "in_progress",
+                          "status": "in_review",
                           "labels": [
                             "bug",
                             "ui"
@@ -20996,7 +21000,7 @@
                           "title": "Kanban drag does not persist",
                           "body": "Dragging a card to In review puts it back on the next paint.",
                           "state": "open",
-                          "status": "in_progress",
+                          "status": "backlog",
                           "labels": [
                             "bug",
                             "ui"
@@ -21030,7 +21034,7 @@
                             "kind": "user"
                           },
                           "created_at": "2026-09-19T09:00:00Z",
-                          "updated_at": "2026-09-19T10:12:00Z",
+                          "updated_at": "2026-09-19T11:12:00Z",
                           "closed_at": null
                         }
                       }

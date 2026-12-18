@@ -19,6 +19,7 @@ pub use edges::{ApprovalState, ConditionalEdge, DependencyCondition, WaitingOnEd
 pub(super) use reads::{closed_approval_prerequisite_ids, is_blocked};
 pub(super) use reconciliation::{
     note_activity, note_assignment_change, note_review_change, note_task_write,
+    reconcile_repaired_terminal,
 };
 
 /// Support databases written by earlier W1 snapshots before the schema batch

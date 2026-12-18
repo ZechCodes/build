@@ -195,8 +195,8 @@ and More task actions. When a review can be requested, Request review sits
 with those actions and moves into More task actions on phones. Priority, labels
 and the assignee keep their controls in the expanded header. Status opens its
 menu, the assignee opens the picker, and priority and labels open Task info.
-More task actions also offers Edit body, Task info, Copy link, and Close task
-or Reopen task.
+More task actions also offers Edit body, Task info and Copy link. The status
+control includes Done for completed work and Closed for discarded work.
 
 Scrolling down past the header leaves the title and actions on one row. A
 short upward scroll restores the full header over the timeline, keeping the
@@ -213,8 +213,10 @@ prerequisites. Each prerequisite shows its cached column, wait condition,
 approval state and next actor. Approval satisfies an approval wait. An approved
 prerequisite with an unresolved Done wait shows the merge owner. Cached rows
 remain readable offline and when an older bridge cannot edit the links.
-From Task info, readers can also open linked records and
-close or reopen the task. On phones up to 640px wide it opens as a full-width
+From Task info, readers can open linked records and choose an active status
+to reopen an ordinary task. A Done or Closed task keeps its comment draft and
+offers Change status beside the disabled composer. An eligible unmerged
+review offers Reopen review. On phones up to 640px wide Task info opens as a full-width
 bottom sheet with internal scrolling and a maximum height of 90% of the
 viewport. Wider screens use a centered dialog. Focus stays in Task info
 until dismissal and then returns to the opener.

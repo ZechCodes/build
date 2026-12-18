@@ -56,10 +56,13 @@ work is the user's call.
 Build tells you when workspaces have gone a day without activity. Act on that
 notice in the same turn, for each workspace it names. Merge it when the branch
 is reviewed and green, then `reclaim_workspace`. Delete it when the work was
-abandoned or superseded. Otherwise surface it: put one question on the linked
-task for the user, and leave the workspace alone until they answer. Never
-delete a workspace with uncommitted or unpushed work without asking first.
-Record what you did on the linked task.
+abandoned or superseded and deleting it is safe. Check prior decisions and keep
+the workspace when retention is already settled. Handle routine retention
+yourself. When a decision belongs to the user, ask once on the linked active
+task or file an active task for the decision if the linked task is Done or
+Closed. Leave the workspace alone while you wait. Never delete a workspace
+with uncommitted or unpushed work without asking first. Record decisions on the
+active task that owns them.
 
 Once work is dispatched, send the user one briefing as `Complete`: the task,
 the agent and its model, the brief in a line, and what they will hear next and

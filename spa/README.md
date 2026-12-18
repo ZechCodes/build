@@ -201,3 +201,16 @@ diagram can load an authored image or stylesheet. Output SVG is rebuilt through
 a narrow allowlist and uses application colors. See the
 [dependency/security review](../planning/v2/Mermaid%20Dependency%20Review.md) for
 the exact dependency, limits, audit findings and transient-DOM protections.
+
+
+### Task status and attention
+
+Done records completed work. Closed records discarded work. Move an ordinary
+task to an active status before posting a new comment. Unmerged pull requests
+reopen through the review controls.
+
+Needs you includes active tasks. Reading an active question updates unread
+activity while the question stays pending. Answering, dismissing, or finishing
+the task ends that attention. Reopening allows new questions and keeps the
+older questions in the task history. Watching and unread activity keep their
+own rules.

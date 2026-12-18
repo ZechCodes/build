@@ -4,6 +4,8 @@
 //
 // Pure: no DOM, no app imports.
 
+import { isFinished, taskStatus } from "./trackerModel.js";
+
 const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -37,20 +39,22 @@ const asksWords = (asks) => (asks ? `${plural(asks, "question", "questions")} fo
  *   counted    the counts name at least one child, so an empty cached list
  *              is one not read yet rather than a parent with none
  */
-export function subtaskProgress(task) {
+export function subtaskProgress(task, activeAsks) {
   const counts = task?.subtasks;
   if (!counts || typeof counts !== "object") return null;
   const required = count(counts.required);
   const done = Math.min(count(counts.required_done), required);
-  const finished = task.status === "done";
+  const doneStatus = taskStatus(task) === "done";
+  const finished = isFinished(task);
+  const asks = finished ? 0 : count(activeAsks ?? counts.asks_open);
   return {
     bar: required ? { done, required } : null,
     count: required ? `${done} of ${required}` : "",
-    doneNote: finished ? doneNote(required - done, count(counts.later_open)) : "",
+    doneNote: doneStatus ? doneNote(required - done, count(counts.later_open)) : "",
     hint: hintWords(finished, required, done),
     review: reviewWords(count(counts.reviews_open)),
-    asks: asksWords(count(counts.asks_open)),
-    counted: [required, counts.later_open, counts.reviews_open, counts.asks_open].some((n) => count(n) > 0),
+    asks: asksWords(asks),
+    counted: [required, counts.later_open, counts.reviews_open, asks].some((n) => count(n) > 0),
   };
 }
 

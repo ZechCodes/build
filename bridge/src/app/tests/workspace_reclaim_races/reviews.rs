@@ -167,13 +167,30 @@ impl Fixture {
 }
 
 #[test]
-fn admitted_merge_retains_workspace_and_build_output_after_task_completion() {
+fn admitted_merge_refuses_close_and_retains_workspace_and_build_output() {
     let f = Fixture::new();
     let job = f.job(false);
     f.store
         .reserve_review_merge(&job.project_path, &job.request_id, job.request)
         .unwrap();
-    f.close();
+    let refusal = f
+        .store
+        .finish_review(
+            &f.review.task_id,
+            f.review.version,
+            &Actor::User,
+            "Discard during merge",
+        )
+        .unwrap_err();
+    assert!(refusal.to_string().contains("PR merge is running"));
+    assert_eq!(
+        f.store
+            .load_review(&f.review.task_id)
+            .unwrap()
+            .unwrap()
+            .version,
+        f.review.version
+    );
     f.assert_retained("review_publication_pending");
 }
 

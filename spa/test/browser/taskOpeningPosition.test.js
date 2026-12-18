@@ -226,7 +226,7 @@ function expectLanding(current, unread) {
 async function openInboxTask(page) {
   const task = page.locator('#inbox-list .conversation-row[data-kind="task"][data-key="tracker_task:task-opening"] button');
   await page.locator("#inbox-list [data-inbox-group] > button").first().waitFor();
-  const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  const folded = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (!(await task.count()) && await folded.count()) await folded.first().click();
   expect(await task.count()).toBe(1);
   await task.click();

@@ -1,66 +1,27 @@
 // The small marks a task wears, wherever it is drawn: on a list row, on a
 // kanban card, and at the head of its own page.
 //
-// One writer each, so the same task reads the same way in all three places —
-// and so the two facts that are easiest to conflate stay apart. Open/closed is
-// NOT the Done column: closing does not move a task to Done and moving it to
-// Done does not close it, so the state wears a mark of its own and the column
-// wears a chip of its own, and both are always shown.
-//
-// Everything here is escaped. Nothing here reads the app or the DOM.
-
 import { esc, humanAge } from "./text.js";
 import {
-  COLUMN_NOTE_SHARED,
   columnName,
   priorityIsMarked,
   priorityIsPressing,
   priorityLabel,
-  stateLabel,
+  taskOutcomeLabel,
+  taskStatus,
 } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { ICON_SQUARE, ICON_SQUARE_CHECK, ICON_SQUARE_SLASH } from "./icons.js";
 
-/** A task's mark is a checkbox (#190). Its shape says how far the work got:
- *  empty, checked once it is done, slashed when it was closed without being
- *  done — not planned. Its colour says open or closed, whatever the shape
- *  (`.task-state-open`/`-closed`), so a closed task in Done still reads closed. */
 const MARK_SHAPES = Object.freeze({ open: ICON_SQUARE, done: ICON_SQUARE_CHECK, closed: ICON_SQUARE_SLASH });
 
-const shapeOf = ({ state, status }) => {
-  if (status === "done") return "done";
-  return state === "closed" ? "closed" : "open";
-};
-
-const openOrClosed = ({ state }) => (state === "closed" ? "closed" : "open");
-
-/** Open or closed, as a checkbox and its accessible name. A closed task is
- *  drawn quiet rather than absent: it is still the project's history. The
- *  mark is where a reader meets the other half of the board's surprise, so it
- *  carries the rule with it: open/closed and the column move independently. */
 export const stateMarkHtml = (task) => {
-  const shape = shapeOf(task);
-  const done = shape === "done" ? ", done" : "";
-  const said = `${stateLabel(task.state)}${done}. ${COLUMN_NOTE_SHARED}`;
-  return `<span class="task-state task-state-${openOrClosed(task)} task-mark-${shape}" role="img" aria-label="${esc(said)}" title="${esc(said)}">${MARK_SHAPES[shape]}</span>`;
+  const status = taskStatus(task);
+  const shape = Object.hasOwn(MARK_SHAPES, status) ? status : "open";
+  const label = taskOutcomeLabel(task);
+  return `<span class="task-state task-state-${shape} task-mark-${shape}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${MARK_SHAPES[shape]}</span>`;
 };
-
-/**
- * The mark a CLOSED task wears on a list row, and nothing at all for an open
- * one (#33).
- *
- * The list opens on open tasks, so a closed row is only ever on screen
- * because the reader asked for one — but once it is there it must not be
- * mistakable for an open one, and the row lost its state dot with the dots
- * (#28). A chip, in that same vocabulary: a word, at the head of line two,
- * before the column it stands in.
- *
- * Only the closed half is drawn. "Open" on every other row is a word the
- * reader learns to skip, which is the mistake the assignee made before it.
- */
-export const closedChipHtml = (state) =>
-  state === "closed" ? `<span class="task-closed">${esc(stateLabel(state))}</span>` : "";
 
 /** The column a task stands in. A chip and not a dot, because a column is a
  *  word — "In review" says something "amber" cannot. `withWhom` follows it
@@ -78,7 +39,7 @@ export const taskStalledHtml = (task) =>
  * any other column, or for a task nobody holds.
  */
 export const reviewerWords = (task, reading) => {
-  if (task?.status !== "in_review" || !task.assignee) return "";
+  if (taskStatus(task) !== "in_review" || !task.assignee) return "";
   return task.assignee.kind === "user" ? "you" : actorName(task.assignee, reading);
 };
 

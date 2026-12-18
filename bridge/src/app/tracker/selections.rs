@@ -205,7 +205,7 @@ mod tests {
             json!({"labels":[null]}),
             json!({"labels":[""]}),
             json!({"states":["done"]}),
-            json!({"statuses":["closed"]}),
+            json!({"statuses":["unknown"]}),
             json!({"state":"open","states":["closed"]}),
             json!({"assignee":null,"assignees":["none"]}),
             json!({"assignees":[null]}),

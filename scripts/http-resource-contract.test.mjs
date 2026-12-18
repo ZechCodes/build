@@ -90,6 +90,22 @@ test("task inventory drift is reconciled as bounded named JSON queries", () => {
   }
 });
 
+test("task lifecycle examples advertise Closed and reopen into Backlog", () => {
+  const taskExample = (method) => read(`fixtures/api/v1/tasks.${method}.json`);
+  const columns = taskExample("columns").result.columns.map(({ id }) => id);
+  assert.deepEqual(columns, ["backlog", "ready", "in_progress", "in_review", "done", "closed"]);
+  const closed = taskExample("close").result.task;
+  assert.equal(closed.status, "closed");
+  assert.equal(closed.state, "closed");
+  assert.ok(closed.closed_at);
+  const reopened = taskExample("reopen").result.task;
+  assert.equal(reopened.id, closed.id);
+  assert.equal(reopened.status, "backlog");
+  assert.equal(reopened.state, "open");
+  assert.equal(reopened.closed_at, null);
+  assert.ok(taskExample("comment").errors.includes("task_terminal"));
+});
+
 test("the sole event header is required exactly for actual binding-owned resources", () => {
   assert.equal(manifest.headers.subscription, "X-Build-Subscription");
   assert.ok(!JSON.stringify(manifest).includes("X-Build-Event-Binding"));

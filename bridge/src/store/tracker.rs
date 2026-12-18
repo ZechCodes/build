@@ -11,11 +11,14 @@
 //! than either half missing.
 
 use super::{Store, StoreError};
+
+mod terminal_migration;
 use crate::store::ReadTransaction;
 use crate::tracker::{Task, TaskComment, TaskEvent, TaskState, TimelineEntry};
 use rusqlite::{OptionalExtension, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+pub(super) use terminal_migration::migrate as migrate_terminal_status;
 
 /// The most task ids one timeline read binds. SQLite refuses a statement with
 /// more parameters than its build allows (999 before 3.32), so a long list is
@@ -136,7 +139,7 @@ impl Store {
     ) -> Result<Task, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let number = next_task_number(tx, &draft.project_path)?;
-            let task = Task { number, ..draft };
+            let task = canonical_task_status(&Task { number, ..draft }).into_owned();
             write_tracker_task(tx, &task)?;
             append_activity(tx, &[], events)?;
             Ok(task)
@@ -672,7 +675,51 @@ const APPEND_COMMENT: &str =
 const APPEND_EVENT: &str = "INSERT OR IGNORE INTO tracker_events (id, task_id, at, record)
     VALUES (?1, ?2, ?3, ?4)";
 
+fn canonical_task_status(task: &Task) -> std::borrow::Cow<'_, Task> {
+    use crate::tracker::{CLOSED_STATUS, DONE_STATUS};
+    let mut task = std::borrow::Cow::Borrowed(task);
+    match task.terminal_status() {
+        Some(DONE_STATUS) if task.state != TaskState::Open || task.closed_at.is_some() => {
+            task.to_mut().state = TaskState::Open;
+            task.to_mut().closed_at = None;
+        }
+        Some(CLOSED_STATUS)
+            if task.status != CLOSED_STATUS
+                || task.state != TaskState::Closed
+                || task.done_at.is_some()
+                || task.closed_at.is_none() =>
+        {
+            let at = task.closed_at.as_ref().unwrap_or(&task.updated_at).clone();
+            task.to_mut().set_status(CLOSED_STATUS, &at);
+        }
+        _ => {}
+    }
+    task
+}
+
+fn reconcile_ask_attention(
+    tx: &Transaction<'_>,
+    before: Option<&Task>,
+    after: &mut std::borrow::Cow<'_, Task>,
+) -> Result<(), StoreError> {
+    let Some(before) = before else { return Ok(()) };
+    if before.is_finished() != after.is_finished() {
+        super::tracker_asks::clear_finished_asks(tx, &after.id)?;
+    }
+    let floor = if before.is_finished() && !after.is_finished() {
+        super::tracker_asks::latest_transient_mention(tx, &after.id)?
+    } else {
+        before.ask_attention_after.clone()
+    };
+    if after.ask_attention_after != floor {
+        after.to_mut().ask_attention_after = floor;
+    }
+    Ok(())
+}
+
 pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), StoreError> {
+    let mut normalized = canonical_task_status(task);
+    let task = normalized.as_ref();
     super::waiting_on::note_task_write(tx, task)?;
     super::delivery_intents::note_task_write(tx, task)?;
     let before: Option<Task> = tx
@@ -681,6 +728,8 @@ pub(super) fn write_tracker_task(tx: &Transaction, task: &Task) -> Result<(), St
         .optional()?
         .map(|raw| decode(&raw, "tracker_tasks", &task.id))
         .transpose()?;
+    reconcile_ask_attention(tx, before.as_ref(), &mut normalized)?;
+    let task = normalized.as_ref();
     // Only the stall transition owns this marker. A prepared task write can
     // have read the record before a background sweep or a descendant's comment.
     let mut preserved;
@@ -787,6 +836,15 @@ pub(super) fn append_activity(
     comments: &[TaskComment],
     events: &[TaskEvent],
 ) -> Result<(), StoreError> {
+    append_activity_with_dependency_causes(tx, comments, events, true)
+}
+
+pub(super) fn append_activity_with_dependency_causes(
+    tx: &Transaction,
+    comments: &[TaskComment],
+    events: &[TaskEvent],
+    readiness_changed: bool,
+) -> Result<(), StoreError> {
     let mut stall_activity = super::task_stalls::TaskStallTouches::default();
     for comment in comments {
         let inserted = tx
@@ -828,7 +886,9 @@ pub(super) fn append_activity(
             )?;
         }
     }
-    super::waiting_on::note_activity(tx, events)?;
+    if readiness_changed {
+        super::waiting_on::note_activity(tx, events)?;
+    }
     super::delivery_intents::note_activity(tx, events)?;
     stall_activity.clear(tx)
 }

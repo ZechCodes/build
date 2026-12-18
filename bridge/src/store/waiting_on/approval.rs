@@ -71,12 +71,12 @@ fn current_verdict() -> &'static str {
 
 pub(super) fn resolution_sql(condition: &str, task: &str, approval: &str) -> String {
     format!(
-        "CASE WHEN {condition}='review_approved' AND EXISTS(
+        "CASE WHEN EXISTS(
                   SELECT 1 FROM reviews exact_review WHERE exact_review.task_id={task}.id
                   AND json_extract(exact_review.record,'$.pull_request.status') IN ('closed','rejected')
               ) THEN 'close'
               WHEN {task}.status='done' THEN 'done'
-              WHEN {task}.state='closed' THEN 'close'
+              WHEN {task}.status='closed' OR {task}.state='closed' THEN 'close'
               WHEN {condition}='review_approved' AND ({approval}) IN ('approved','merged') THEN 'review_approved'
          END"
     )

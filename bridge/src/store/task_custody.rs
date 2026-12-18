@@ -591,8 +591,9 @@ SELECT t.id,t.number,substr(json_extract(t.record,'$.title'),1,512),t.status,
        e.id,
        COALESCE(task_summary_message_millis(e.at),task_summary_message_millis(t.created_at),0),
        COALESCE(c.last_activity_ms,task_summary_message_millis(t.created_at),0),
-       EXISTS(SELECT 1 FROM tracker_comments a WHERE a.task_id=t.id AND
-           CASE WHEN json_valid(a.record) THEN json_extract(a.record,'$.ask_pending')=1 END),
+       (t.state='open' AND t.status NOT IN ('done','closed')
+           AND EXISTS(SELECT 1 FROM tracker_comments a WHERE a.task_id=t.id AND
+               CASE WHEN json_valid(a.record) THEN json_extract(a.record,'$.ask_pending')=1 END)),
        json_extract(r.record,'$.pull_request.status'),
        json_extract(r.record,'$.pull_request.latest_published_snapshot_id'),r.version,
        json_extract(r.record,'$.pull_request.author'),

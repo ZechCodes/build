@@ -61,7 +61,8 @@ async function seed({ buildUnread = 1, buildWorking = false, oldWorking = false 
     // #113: watched, nobody's, 2 unread, and a quiet row (#475).
     task({ id: "i-113", number: 113, title: "Milestones", watched: true, status: "ready", unread_count: 2 }),
     // #50: Done; a 1.29 bridge sends its unread anyway.
-    task({ id: "i-50", number: 50, title: "Finished", watched: true, status: "done", unread_count: 803 }),
+    task({ id: "i-50", number: 50, title: "Finished", watched: true, status: "done",
+      done_at: new Date(now - HOUR).toISOString(), unread_count: 803 }),
     task({ id: "i-51", number: 51, title: "Closed", watched: true, state: "closed", status: "ready",
       closed_at: new Date(now - HOUR).toISOString(), unread_count: 9 }),
   ];
@@ -171,14 +172,17 @@ describe("the inbox's top badge", () => {
     expect(published).toBe(BUILD + SMARTER - 1);
   });
 
-  it("omits finished tasks and chats from Unread and keeps recent completions in Done", async () => {
+  it("omits finished tasks and chats from Unread and shows Done and Closed separately", async () => {
     await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
     modules.inboxView.setInboxView("inbox");
     expect(document.querySelector('#group-unread [data-key="tracker_task:i-50"]')).toBeNull();
     expect(document.querySelector('#group-unread [data-key="tracker_task:i-51"]')).toBeNull();
     expect(document.querySelector('#group-unread [data-key*="finished-agent"]')).toBeNull();
     document.querySelector('[aria-controls="group-done"]').click();
-    expect(document.querySelector('#group-done [data-key="tracker_task:i-51"]')).not.toBeNull();
+    expect(document.querySelector('#group-done [data-key="tracker_task:i-50"]')).not.toBeNull();
+    expect(document.querySelector('#group-done [data-key="tracker_task:i-51"]')).toBeNull();
+    document.querySelector('[aria-controls="group-closed"]').click();
+    expect(document.querySelector('#group-closed [data-key="tracker_task:i-51"]')).not.toBeNull();
     expect(document.querySelector('#group-done [data-key*="finished-agent"] .conversation-count').textContent).toBe("4");
     expect(published).toBe(BUILD + SMARTER);
   });

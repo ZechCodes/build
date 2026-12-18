@@ -113,7 +113,14 @@ fn status_choices_keep_existing_normalized_vocabulary_and_validation() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());
     let mut expected = Vec::new();
-    for status in ["backlog", "ready", "in_progress", "in_review", "done"] {
+    for status in [
+        "backlog",
+        "ready",
+        "in_progress",
+        "in_review",
+        "done",
+        "closed",
+    ] {
         expected.push((status, seed(&app, &project, None, "api", status)));
     }
     seed(&app, &project, None, "api", "done\0suffix");

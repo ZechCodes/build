@@ -45,22 +45,38 @@ const detailed = (value, timeline) => ({ task: value, timeline });
 const attention = (value, detail) => taskAttention(value, { detail, askedOnly: true, reviewSupport: support });
 
 describe("bridge review-service attention mirror", () => {
-  it.each(["revision_ready", "verdict_undelivered", "revision_undelivered"])("keeps marked %s asks on Done until read", (kind) => {
-    const value = one("rejected", { status: "done", read_through: "te-01" });
+  it.each(["revision_ready", "verdict_undelivered", "revision_undelivered"])("keeps marked %s asks on an active review until read", (kind) => {
+    const value = one("changes_requested", { read_through: "te-01" });
     const detail = detailed(value, [notice(kind)]);
     expect(attention(value, detail).reasons).toEqual(["inbox_comment"]);
     expect(watchedTaskReasons(value, detail, true, support)).toEqual(["inbox_comment"]);
     expect(entry(value, { details: new Map([[value.id, detail]]) })).toMatchObject({ quiet: false, facts: "Mentioned you" });
     expect(attention({ ...value, read_through: "te-02" }, detail).reasons).toEqual([]);
-    expect(entry({ ...value, read_through: "te-02" }, { details: new Map([[value.id, detail]]) })).toBeUndefined();
+    expect(entry({ ...value, read_through: "te-02" }, { details: new Map([[value.id, detail]]) })).toMatchObject({ quiet: true });
+    const finished = { ...value, status: "done" };
+    expect(attention(finished, detail).reasons).toEqual([]);
+    expect(entry(finished, { details: new Map([[value.id, detail]]) })).toBeUndefined();
   });
   it("uses compact service counts without requiring task history", () => {
-    const value = one("rejected", { status: "done", unread_service_mentions: 1 });
+    const value = one("changes_requested", { unread_service_mentions: 1 });
     expect(attention(value, null).reasons).toEqual(["inbox_comment"]);
     expect(entry(value)).toMatchObject({ quiet: false });
   });
+  it.each([false, true])("retains history without raising pre-reopen notices (cached detail: %s)", (cached) => {
+    const reopened = one("open", { assignee: { kind: "agent", agent_id: "agent-1" },
+      has_pending_asks: false, has_unread_transient_mentions: false, unread_service_mentions: 1 });
+    const oldNotice = notice("verdict_undelivered");
+    const detail = cached ? detailed(reopened, [oldNotice]) : null;
+    expect(attention(reopened, detail).reasons).toEqual([]);
+    expect(watchedTaskReasons(reopened, detail, true, support)).toEqual([]);
+    const newNotice = notice("revision_ready", { id: "tc-03" });
+    const updated = { ...reopened, has_unread_transient_mentions: true, unread_service_mentions: 2 };
+    const updatedDetail = cached ? detailed(updated, [oldNotice, newNotice]) : null;
+    expect(attention(updated, updatedDetail).reasons).toEqual(["inbox_comment"]);
+    expect(watchedTaskReasons(updated, updatedDetail, true, support)).toEqual(["inbox_comment"]);
+  });
   it("ignores ordinary Build mentions and unknown markers", () => {
-    const value = one("rejected", { status: "done" });
+    const value = one("changes_requested");
     for (const row of [notice(null), notice("unknown"), notice("revision_ready", { mentions_user: false })]) {
       expect(attention(value, detailed(value, [row])).reasons).toEqual([]);
     }
@@ -75,7 +91,7 @@ describe("bridge review-service attention mirror", () => {
     expect(attention(one("", { review_summary: undefined }), null).reasons).toEqual(["assigned_to_user"]);
   });
   it("requires cached capability support for service attention", () => {
-    const value = one("rejected", { status: "done", unread_service_mentions: 1 });
+    const value = one("changes_requested", { assignee: null, unread_service_mentions: 1 });
     expect(taskAttention(value, { askedOnly: true }).reasons).toEqual([]);
   });
 });

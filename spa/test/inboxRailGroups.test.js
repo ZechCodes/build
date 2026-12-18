@@ -8,13 +8,13 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="inbox-list"></div><div id="inbox-add"></div>';
   list = document.querySelector("#inbox-list");
   change = vi.fn();
-  model = { groups: { unread: [row], working: [], idle: [], done: [] }, hiddenUnread: 0,
+  model = { groups: { unread: [row], working: [], idle: [], done: [], closed: [] }, hiddenUnread: 0,
     activeKey: "a", expanded: new Set(["unread"]), projects: [{ key: "d/p", name: "Build" }],
     onFilter: change, onToggle: change, onOpen: change, onClear: change, renderTask: (_, render) => render() };
 });
 it("keeps keyed rows and keyboard focus on redraw, with safe names and live counts", () => {
   renderInboxGroups(list, model);
-  expect([...list.querySelectorAll("[data-inbox-group]")].map(e => e.dataset.inboxGroup))
+  expect([...list.querySelectorAll("[data-inbox-group]:not([hidden])")].map(e => e.dataset.inboxGroup))
     .toEqual(["unread", "working", "idle", "done"]);
   expect(list.querySelectorAll('[aria-expanded=true]')).toHaveLength(1);
   const button = list.querySelector(".conversation-row button");

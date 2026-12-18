@@ -78,7 +78,7 @@ async function startCachedShell(hash) {
 async function openInboxChat(page) {
   const chat = page.locator('#inbox-list .conversation-row[data-kind="chat"] button');
   await page.locator('#inbox-list [data-inbox-group] > button').first().waitFor();
-  const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  const folded = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (!(await chat.count()) && await folded.count()) await folded.first().click();
   expect(await chat.count()).toBe(1);
   await chat.click();

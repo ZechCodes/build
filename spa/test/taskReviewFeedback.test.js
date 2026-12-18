@@ -163,6 +163,46 @@ describe("task review feedback", () => {
     feedback.dispose();
   });
 
+  it("refreshes once when a queued review gets a terminal refusal and keeps its draft", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    let rows = [];
+    let publishOperations;
+    let terminal = false;
+    const service = {
+      subscribe: (fn) => { publishOperations = fn; return () => {}; },
+      readOperations: () => rows,
+      enqueueBatch: async (operations) => {
+        rows = operations.map((row) => ({ ...row, state: "queued" }));
+        return rows.map(({ operationId }) => operationId);
+      },
+      cancelUnsentBatch: async () => {},
+    };
+    const onSent = vi.fn();
+    const onTerminal = vi.fn(() => { terminal = true; });
+    const feedback = mount(host, vi.fn(), { taskId: "terminal-queued", writeOperations: service,
+      onSent, onTerminal, allowComments: () => !terminal });
+    await feedback.ready;
+    const summary = host.querySelector("[data-review-summary]");
+    summary.value = "Keep my review";
+    summary.dispatchEvent(new Event("input"));
+    const submit = host.querySelector("[data-review-comment-batch]");
+    await until(() => !submit.disabled);
+    submit.click();
+    await until(() => onSent.mock.calls.length === 1);
+    rows = rows.map((row) => ({ ...row, acknowledged: true, state: "failed", effect: "unapplied",
+      confirmation: { error: { code: "task_terminal", message: "This review is Closed." } } }));
+    publishOperations();
+    await until(() => host.textContent.includes("This review is Closed."));
+    publishOperations();
+    expect(onTerminal).toHaveBeenCalledTimes(1);
+    host.querySelector("[data-review-recover]").click();
+    await until(() => host.querySelector("[data-review-recover]").hidden);
+    expect(summary.value).toBe("Keep my review");
+    expect(submit.disabled).toBe(true);
+    feedback.dispose();
+  });
+
   it("offers retry when durable enqueue fails without discarding the saved review", async () => {
     const host = document.createElement('div'); const bar = document.createElement('div'); const inline = document.createElement('div');
     document.body.append(host, bar, inline);

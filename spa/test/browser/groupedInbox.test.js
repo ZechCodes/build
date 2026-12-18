@@ -120,6 +120,33 @@ it("opens both real editors from + with the filtered project on a phone", async 
   }, { width: 390, height: 800, hasTouch: true });
 });
 
+it("shows Closed only when it has recent discarded tasks", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false);
+    const closed = page.locator('[data-inbox-group="closed"]');
+    expect(await closed.isVisible()).toBe(false);
+    await page.evaluate(async () => {
+      const { tracker } = window.__layoutModules;
+      const current = await tracker.readTasksRecord("device", "Build");
+      const common = { project_id: "Build", watched: true, state: "open", status: "done" };
+      const at = new Date().toISOString();
+      await tracker.writeTasksRecord("device", "Build", tracker.tasksRecord([
+        ...current.tasks,
+        { ...common, id: "merged", number: 13, title: "Completed work", done_at: at },
+        { ...common, id: "rejected", number: 14, title: "Discarded review", done_at: at, unread_count: 4,
+          review_summary: { task_id: "rejected", mode: "pull_request", status: "rejected", version: 2 } },
+      ], current.columns));
+    });
+    await closed.locator(".conversation-heading").waitFor({ state: "visible", timeout: 5000 });
+    await closed.locator(".conversation-heading").click();
+    const done = page.locator('[data-inbox-group="done"]');
+    await done.locator(".conversation-heading").click();
+    expect(await closed.locator(".conversation-name").allTextContents()).toEqual(["#14 Discarded review"]);
+    expect(await done.locator(".conversation-name").allTextContents()).toEqual(["#13 Completed work"]);
+    expect(await page.locator("#group-unread .conversation-name").count()).toBe(3);
+  }, { width: 1280, height: 800 });
+});
+
 it("holds a read chat while open and for five seconds after navigation", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, false);

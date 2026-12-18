@@ -552,10 +552,8 @@ fn a_task_body_precondition_requires_a_body_and_a_lowercase_sha256_hash() {
     assert_eq!(after["result"], before["result"]);
 }
 
-/// Closing and the Done column are independent: one says where the card is,
-/// the other whether anyone is still expected to act.
 #[test]
-fn closing_does_not_move_the_card_and_moving_to_done_does_not_close_it() {
+fn legacy_close_alias_moves_to_closed_and_reopen_moves_to_backlog() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
@@ -573,10 +571,7 @@ fn closing_does_not_move_the_card_and_moving_to_done_does_not_close_it() {
     ));
     assert_eq!(closed["ok"], true, "{closed:?}");
     assert_eq!(closed["result"]["task"]["state"], "closed");
-    assert_eq!(
-        closed["result"]["task"]["status"], "done",
-        "left where it was"
-    );
+    assert_eq!(closed["result"]["task"]["status"], "closed");
     assert!(closed["result"]["task"]["closed_at"].is_string());
 
     assert!(refused(&mut state, "tasks.close", json!({ "task_id": id })).contains("already closed"));
@@ -584,6 +579,7 @@ fn closing_does_not_move_the_card_and_moving_to_done_does_not_close_it() {
     let reopened = state.handle(req("tasks.reopen", json!({ "task_id": id })));
     assert_eq!(reopened["result"]["task"]["state"], "open");
     assert_eq!(reopened["result"]["task"]["closed_at"], Value::Null);
+    assert_eq!(reopened["result"]["task"]["status"], "backlog");
     assert!(refused(&mut state, "tasks.reopen", json!({ "task_id": id })).contains("already open"));
 }
 
@@ -900,7 +896,14 @@ fn the_columns_are_the_boards_and_an_unknown_project_is_refused() {
         .collect();
     assert_eq!(
         slugs,
-        vec!["backlog", "ready", "in_progress", "in_review", "done"]
+        vec![
+            "backlog",
+            "ready",
+            "in_progress",
+            "in_review",
+            "done",
+            "closed"
+        ]
     );
     assert_eq!(answered["result"]["columns"][2]["name"], "In progress");
 

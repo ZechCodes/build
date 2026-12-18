@@ -87,7 +87,7 @@ pub(in crate::app) use views::columns_json;
 
 use crate::app::{require_str, AppState};
 use crate::store::{Store, TaskSecretRequest};
-use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind, TaskState};
+use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
 
 /// What a verb is about to write: the record as it now stands, and everything
@@ -131,15 +131,7 @@ impl TaskWrite {
     /// Whether this write moves a task that links a workspace to Done or
     /// closes it: that workspace may have just become reclaimable.
     fn finishes_a_workspace_task(&self) -> bool {
-        !self.task.links.workspace_ids.is_empty()
-            && self.events.iter().any(|event| match event.kind {
-                TaskEventKind::Closed => true,
-                TaskEventKind::Moved => {
-                    event.payload.get("to").and_then(Value::as_str)
-                        == Some(crate::tracker::DONE_STATUS)
-                }
-                _ => false,
-            })
+        !self.task.links.workspace_ids.is_empty() && self.events.iter().any(notices::finishes)
     }
 
     pub(in crate::app) fn event(
@@ -265,9 +257,13 @@ impl AppState {
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
+        task.require_commentable()?;
         let body = edits::comment_body(params, secret_request.is_some())?;
         let refs = refs::fenced_refs(params, &task, &self.task_checkout_ids(&task))?;
-        let attachments = self.parse_task_attachments(params)?;
+        let device_files = params
+            .get("attachments")
+            .filter(|files| !files.is_null())
+            .map(|files| json!({"attachments": files}));
         let metadata = comments::CommentMetadata::from_params(self, &task.id, params)?;
         let now = crate::store::now_rfc3339();
         let comment = TaskComment {
@@ -283,7 +279,7 @@ impl AppState {
             ask_pending: false,
             notifies_user: false,
             refs,
-            attachments,
+            attachments: Vec::new(),
             created_at: now.clone(),
             author_context: None,
         };
@@ -295,10 +291,19 @@ impl AppState {
                 check,
                 post: None,
                 secret_request,
+                device_files,
+                agent_files: Vec::new(),
             });
         }
         let write = comments::comment_write(task, comment, metadata.expected_review_version, &now);
-        self.commit_comment_write(&project_id, write, &now, secret_request.as_ref())
+        self.commit_comment_write(
+            &project_id,
+            write,
+            &now,
+            secret_request.as_ref(),
+            device_files.as_ref(),
+            &[],
+        )
     }
 
     /// What the retired `tasks.link` did (#207), for the tests that link a
@@ -339,9 +344,7 @@ impl AppState {
         }
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(Actor::User, task);
-        write.task.state = TaskState::Open;
-        write.task.closed_at = None;
-        write.event(&Actor::User, TaskEventKind::Reopened, json!({}), &now);
+        edits::reopen(&mut write, &Actor::User, &now);
         self.commit_task_write(&project_id, write, &now)
     }
 
@@ -419,6 +422,16 @@ impl AppState {
         additional: Vec<TaskEvent>,
     ) -> Value {
         write.task = observation.current.task.clone();
+        if write.task.status == crate::tracker::CLOSED_STATUS
+            && additional
+                .iter()
+                .any(|event| event.kind == TaskEventKind::ReviewCompleted)
+        {
+            write.events.retain(|event| {
+                event.kind != TaskEventKind::Moved
+                    || event.payload["to"] != crate::tracker::DONE_STATUS
+            });
+        }
         write.events.extend(additional);
         self.publish_observed_task_write(project_id, &write, &observation);
         json!({ "task": self.observed_task_json(project_id, &observation.current) })

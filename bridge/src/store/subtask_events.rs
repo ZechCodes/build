@@ -13,7 +13,7 @@
 
 use super::tracker::append_activity;
 use super::StoreError;
-use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, TaskState, DONE_STATUS};
+use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 
@@ -64,16 +64,8 @@ fn finished(before: Option<&Task>, task: &Task) -> Option<(TaskEventKind, serde_
     ))
 }
 
-/// How the child finished, if it has. A closed task that reached Done first
-/// says it was closed: closing is the later, stronger fact.
 fn outcome(task: &Task) -> Option<&'static str> {
-    if task.state == TaskState::Closed {
-        Some("closed")
-    } else if task.status == DONE_STATUS {
-        Some("done")
-    } else {
-        None
-    }
+    task.terminal_status()
 }
 
 fn parent_exists(tx: &Transaction, parent: &str) -> Result<bool, StoreError> {

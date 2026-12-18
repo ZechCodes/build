@@ -293,19 +293,19 @@ fn act(state: &mut AppState, who: &(String, String), action: BridgeAction) -> Va
 }
 
 fn agent_comments(state: &mut AppState, who: &(String, String), task_id: &str) {
-    act(
-        state,
-        who,
-        BridgeAction::TrackerCommentTask {
-            task_id: task_id.into(),
-            body: "a question for you".into(),
-            attachments: Vec::new(),
-            refs: Vec::new(),
-            track: Some(false),
-            notify_user: None,
-            mention_user: None,
-        },
-    );
+    act(state, who, agent_comment_action(task_id, None));
+}
+
+fn agent_comment_action(task_id: &str, mention_user: Option<bool>) -> BridgeAction {
+    BridgeAction::TrackerCommentTask {
+        task_id: task_id.into(),
+        body: "a question for you".into(),
+        attachments: Vec::new(),
+        refs: Vec::new(),
+        track: Some(false),
+        notify_user: None,
+        mention_user,
+    }
 }
 
 fn agent_moves(state: &mut AppState, who: &(String, String), task_id: &str, status: &str) {
@@ -391,18 +391,25 @@ fn an_unwatched_task_pushes_nothing() {
     assert!(!sent(&mut state).iter().any(|(_, kind)| *kind == TASK));
 }
 
-/// A Done task never counts in a total (#183) — neither the move that takes
-/// it there nor a comment made on it afterwards.
+/// A terminal move and a later refused comment leave the unread total quiet.
 #[test]
-fn a_done_task_pushes_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap();
-    let (_home, mut state, who, id) = watched_task(&root);
-
-    agent_moves(&mut state, &who, &id, "done");
-    agent_comments(&mut state, &who, &id);
-
-    assert!(!sent(&mut state).iter().any(|(_, kind)| *kind == TASK));
+fn terminal_tasks_refuse_agent_comments_without_web_push() {
+    for (status, label) in [("done", "Done"), ("closed", "Closed")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let (_home, mut state, who, id) = watched_task(&root);
+        agent_moves(&mut state, &who, &id, status);
+        let error = state
+            .on_agent_mcp_action(&who.0, &who.1, agent_comment_action(&id, Some(true)))
+            .unwrap_err();
+        assert!(
+            error.contains(&format!(
+                " is {label}. Change its status to an active status before commenting."
+            )),
+            "{error}"
+        );
+        assert!(!sent(&mut state).iter().any(|(_, kind)| *kind == TASK));
+    }
 }
 
 /// What the user does is never unread to them, and filing is bookkeeping

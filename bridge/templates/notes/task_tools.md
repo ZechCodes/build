@@ -11,9 +11,9 @@ signed by you.
 
 `list_tasks` returns one page in task-number descending order, with
 `project_id`, `tasks`, `user_session`, and optional `next_cursor` fields.
-It defaults to 20 tasks; optional `limit` must be 1–20.
-Pass `next_cursor` as `cursor` to continue
-with the same `state`, `status`, and `label` filters. A filtered page can be
+It defaults to 20 tasks; optional `limit` must be 1–20. Filter by `status` or
+`label`. The legacy `state` filter is still supported. Pass `next_cursor` as
+`cursor` with the same filters to continue. A filtered page can be
 empty and still have `next_cursor`; finish only when `next_cursor` is absent.
 Every listed row remains a full task record. Use `get_task` for its full
 detail and timeline.
@@ -73,11 +73,25 @@ with its evidence. The board already shows the task's column and assignee; do
 not comment to say you are still working.
 
 Move it to In review with `move_task` when you report Complete. In review means
-the work is ready to be looked at, not that it is accepted. Move an ordinary
-finished task to Done with `move_task`; this also closes an open review as
-“Marked done”, attributed to whoever made that move. PR work has explicit
-`merge_review` and `close_review` lifecycle tools. Legacy reviews have no agent
-capture, Git-action or completion tool; their saved revisions remain readable.
+the work is ready to be looked at, not that it is accepted. Done (`done`) means
+completed. Closed (`closed`) means discarded. Move an ordinary finished task to
+Done with `move_task`; this also closes an open review as “Marked done”,
+attributed to whoever made that move. This applies to legacy reviews. For PRs,
+use the lifecycle tools below. The legacy `close_task` tool also moves a task
+to Closed and accepts a reason.
+
+Post evidence and handoffs while the task is active, before moving it to Done
+or Closed. Both statuses refuse new comments and replies, including review
+feedback. The refusal names the task and its status and says to change it to
+an active status before commenting. The device RPC calls this `task_terminal`.
+Explicitly reopen an ordinary task only when work genuinely resumes. Use
+`move_task` to select an active status before commenting. Leave finished tasks
+finished for routine cleanup and workspace retention.
+
+Use `merge_review`, `close_review`, and `reopen_review` for PR lifecycle
+actions. Never change a task status to bypass a review rejection. Legacy
+reviews have no agent capture, Git-action or completion tool. Their saved
+revisions remain readable.
 
 Offer committed work with `open_review` from the managed workspace. Use
 `for_task_id` when the review belongs to an existing work task, including a task
@@ -100,8 +114,8 @@ new snapshot. Any agent may give an advisory opinion on PR work. For PR work,
 use `merge_review` or `close_review` after reading the current
 version and recorded results. Approval hands the next action to the author and
 never merges automatically. Legacy revisions are read-only, including anchored
-feedback and verdicts; ordinary plain task comments remain available. Request a
-new workspace review to continue them.
+feedback and verdicts. Plain task comments are available on active tasks.
+Request a new workspace review to continue review work.
 
 Hand work off by ASSIGNING the task, not by messaging. Anything beyond a quick
 question or a one-line correction gets a task: file it with the brief in the
@@ -165,9 +179,12 @@ follow. On a comment, `notify_user` is only for feedback you need from the
 user; leave it off for progress on a task the user follows, since watching
 already shows it. Use `mention_user` for requests to the user.
 Ask when you need the user's decision or feedback, at the
-moment you need it: nothing is watched in advance. A task filed from something
-the user reported is not one they asked to follow. An inbox that fills with
-work nobody needs them on is one they stop reading. `create_task` and
+moment you need it, on an active task. An active request stays in Needs you
+after the user reads it. It clears when they comment on the task, dismiss the
+ask, or the task becomes Done or Closed. Reopening the task leaves old asks
+resolved. A task filed from something the user reported is not one they asked
+to follow. An inbox that fills with work nobody needs them on is one they stop
+reading. `create_task` and
 `comment_task` take both, and `assign_task` and `place_task` take
 `notify_user`, so involving the user costs no extra call.
 

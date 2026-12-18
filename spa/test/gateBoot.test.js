@@ -65,6 +65,7 @@ vi.mock("../src/connection.js", () => ({
 vi.mock("../src/core/cacheSync.js", () => ({
   startCacheSync: (...args) => account.startCacheSync(...args),
   stopCacheSync: () => {},
+  subscribeConnectionSync: () => () => {},
   routeChanged: () => {},
 }));
 
@@ -117,7 +118,7 @@ const tick = () => new Promise((done) => setTimeout(done, 5));
 // Every project also has its project agent's row (#103); these tests are
 // about the workspace and capture rows.
 const railEntries = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent)")].map((row) => row.dataset.key);
-const unreachableMark = () => document.querySelector(".device-picker-unreachable");
+const unreachableMark = () => document.querySelector(".connection-account-offline");
 const accountId = "592ab99a-62d1-4c17-8c95-3148fcbb6726";
 
 beforeEach(async () => {
@@ -139,12 +140,14 @@ beforeEach(async () => {
   ({ stopFeed } = await import("../src/core/taskFeed.js"));
   Object.assign(App, { devices: [], gated: true, route: { name: "inbox" }, _connecting: false, _watch: null });
   ({ boot, holdAppWhileNoDeviceAnswers } = await import("../src/views/gate.js"));
+  (await import("../src/connectionStatus.js")).mountConnectionStatus();
 });
 
 afterEach(async () => {
   clearInterval(App._watch);
   App._watch = null;
   stopFeed();
+  (await import("../src/connectionStatus.js")).unmountConnectionStatus();
   // The rail a boot mounted outlives vi.resetModules, and still hears the next
   // test's cache writes the way another tab would; unmounted, it paints nothing
   // into that test's page.
@@ -163,7 +166,7 @@ describe("booting from the cache", () => {
     await vi.waitFor(() => expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]));
     expect(App.gated).toBe(false);
     expect(document.body.classList.contains("gated")).toBe(false);
-    expect(document.getElementById("devpick").hidden).toBe(false);
+    expect(document.getElementById("connection-status").hidden).toBe(false);
     // The account list is still in flight — nothing here waited on it.
     expect(App.devices).toEqual([device("dev-1")]);
     expect(document.querySelector('[data-key="workspace:dev-1/ws-1"] .inbox-away')).toBeNull();
@@ -214,7 +217,7 @@ describe("booting from the cache", () => {
     expect(document.getElementById("root").textContent).toContain("Welcome to Build");
   });
 
-  it("marks the picker rather than taking a painted shell away when nothing answers", async () => {
+  it("marks the connection menu rather than taking a painted shell away when nothing answers", async () => {
     await warmCache([device("dev-1", "offline")]);
     account.fetchDevices.mockResolvedValue([device("dev-1", "offline")]);
     account.openSession.mockRejectedValue(new Error("no device answered"));
@@ -243,7 +246,7 @@ describe("booting from the cache", () => {
   // cannot be reached either and the cached rows still say what the last
   // successful read said — online. The shell stays, but a shell with nothing
   // saying so and nothing that will ever reconnect is the screenshot again.
-  it("marks the picker and keeps watching when the account list fails and the cache says online", async () => {
+  it("marks the connection menu and keeps watching when the account list fails and the cache says online", async () => {
     await warmCache([device("dev-1", "online")]);
     account.fetchDevices.mockRejectedValue(new Error("api unreachable"));
 

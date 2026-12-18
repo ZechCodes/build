@@ -56,6 +56,7 @@ vi.mock("../src/core/deviceContexts.js", () => ({
   // The webhook panel asks through the account's context for this machine.
   knownDeviceContext,
   canAnswer: () => false,
+  liveContexts: () => [],
   // Every context this suite hands out is a machine that has answered: it
   // carries a greeting's verdict or a catalog.
   awaitingFirstAnswer: () => false,
@@ -65,7 +66,8 @@ vi.mock("../src/core/deviceContexts.js", () => ({
 }));
 vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed }));
 import { renderDeviceSettings } from "../src/views/deviceSettings.js";
-import { paintDevicePicker, readCachedDevices } from "../src/devices.js";
+import { mountConnectionStatus, unmountConnectionStatus } from "../src/connectionStatus.js";
+import { readCachedDevices } from "../src/devices.js";
 import { paintBridgeUpdateMark } from "../src/core/inboxShell.js";
 import { DEVICES_ADDRESS, readCached, wipeCache, writeCached } from "../src/core/localCache.js";
 import { deviceProjectsAddress, deviceSettingsAddress } from "../src/core/settingsRecords.js";
@@ -133,7 +135,10 @@ beforeEach(async () => {
   confirmAction.mockResolvedValue(false);
   contextFor.mockImplementation((deviceId) => (deviceId === "other" ? { refreshModelCatalog } : null));
 });
-afterEach(() => App.viewDispose?.());
+afterEach(() => {
+  unmountConnectionStatus();
+  App.viewDispose?.();
+});
 
 describe("the machine's own panels", () => {
   it("shows bridge version and sends both install choices to this device", async () => {
@@ -249,9 +254,9 @@ describe("the machine's own panels", () => {
   });
 
   it("marks the inbox settings cog and only the device that needs an update", async () => {
-    document.body.insertAdjacentHTML("beforeend", '<div id="devpick"></div><button id="nav-account" aria-label="Settings"></button>');
+    document.body.insertAdjacentHTML("beforeend", '<div id="connection-status"></div><button id="nav-account" aria-label="Settings"></button>');
     App.devices.push({ id: "second", name: "Server", status: "online" });
-    paintDevicePicker();
+    mountConnectionStatus();
     paintBridgeUpdateMark();
     expect(dispatchChangeEvent({ type: "bridge.update_status", ...UPDATE }, "other")).toBe(true);
     await vi.waitFor(() => expect(document.querySelector("#nav-account .bridge-update-dot")).toBeTruthy());
@@ -263,8 +268,8 @@ describe("the machine's own panels", () => {
   });
 
   it("marks nothing for a development build, whatever its cached status says", async () => {
-    document.body.insertAdjacentHTML("beforeend", '<div id="devpick"></div><button id="nav-account" aria-label="Settings"></button>');
-    paintDevicePicker();
+    document.body.insertAdjacentHTML("beforeend", '<div id="connection-status"></div><button id="nav-account" aria-label="Settings"></button>');
+    mountConnectionStatus();
     paintBridgeUpdateMark();
     const development = { type: "bridge.update_status", ...UPDATE, development_build: true, can_install: false, can_replace_development_build: true };
     expect(dispatchChangeEvent(development, "other")).toBe(true);

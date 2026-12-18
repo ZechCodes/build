@@ -127,11 +127,10 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
 .push-prompt .btn { padding:5px 10px; font-size:12.5px; }
 .push-prompt-dismiss { display:grid; width:28px; height:28px; padding:0; place-items:center; font-size:16px; line-height:1; }
 .inbox-foot { padding:8px 10px calc(6px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
-  display:flex; align-items:center; gap:6px; }
+  display:flex; align-items:center; }
 /* A floating card already clears the viewport edge; keep its controls compact
    and reserve the device safe area outside through the card's max height. */
 body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
-.inbox-foot #devpick { flex:1 1 auto; min-width:0; max-width:100%; }
 .inbox-account { flex:none; display:grid; width:34px; height:34px; padding:0;
   place-items:center; border:0; border-radius:7px; background:none; color:var(--dim); cursor:pointer; }
 .inbox-account:hover, .inbox-account:focus-visible, .inbox-account.active { color:var(--accent); background:var(--accent-soft); }

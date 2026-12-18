@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const { App, go } = vi.hoisted(() => ({ App: {}, go: vi.fn() }));
+vi.mock("../src/appState.js", async () => ({ App: (await import("../src/app.js")).App }));
+vi.mock("../src/app.js", () => ({ App, go, DEVICE_FILTER_KEY: "build.deviceFilter" }));
+vi.mock("../src/api.js", () => ({ fetchDevices: vi.fn() }));
+vi.mock("../src/core/localCache.js", () => import("./memoryCache.js"));
+vi.mock("../src/core/localUiStore.js", () => import("./memoryUiStore.js"));
+vi.mock("../src/connection.js", () => ({
+  chooseDeviceTransport: async () => null,
+  syncDeviceRecoveryPresence: vi.fn(), deviceRecoverySnapshot: () => [], onDeviceRecoveryChanged: () => () => {},
+  // The wake listeners the gate arms and disarms (#60).
+  watchForWake: vi.fn(), stopWatchingForWake: vi.fn(),
+  chooseCreationDevice: () => {},
+  retireDevice: () => {},
+  openDeviceSessions: vi.fn(),
+  syncHome: vi.fn(),
+  goOffline: vi.fn(),
+  deviceWentAway: vi.fn(),
+  connectDevice: vi.fn(async () => null),
+  forgetHomeFollow: vi.fn(),
+  forgetSecurityStops: vi.fn(),
+  forgetRendezvousSockets: vi.fn(),
+  securityStopText: () => "",
+  openDeviceSettingsSession: vi.fn(),
+}));
+vi.mock("../src/core/inboxView.js", () => ({ inboxListRouteChanged: vi.fn(), mountInboxList: vi.fn(), setInboxView: vi.fn() }));
+import { markNothingAnswers, mountConnectionStatus, unmountConnectionStatus } from "../src/connectionStatus.js";
+import { mountDeviceFilterCache, rememberDeviceFilter, resetDeviceFilterCache } from "../src/core/deviceFilter.js";
+import { disposeLayout, initLayout, setPanelOpen } from "../src/core/layoutController.js";
+import { nothingAnswersMark } from "../src/core/text.js";
+import {
+  adoptBridgeSelection, adoptDeviceSession, contextFor, knownDeviceContext, resetDeviceContexts, setContextOffline,
+} from "../src/core/deviceContexts.js";
+import { resetUsageLimits, setUsageLimitsForTest as setUsageLimits } from "../src/core/usageLimits.js";
+import { clearMemoryCacheRecords } from "./memoryCache.js";
+
+const icon = () => document.querySelector(".connection-status");
+const menu = () => document.querySelector(".connection-menu");
+const row = (id) => menu().querySelector(`[data-device="${id}"]`);
+const cog = (id) => row(id)?.querySelector("[data-settings-device]");
+const press = async () => {
+  icon().click();
+  await vi.waitFor(() => expect(menu().hidden).toBe(false));
+};
+const deviceAnswering = (deviceId) =>
+  adoptDeviceSession({ deviceId, call: async () => ({}), close: () => {}, peer: () => {}, onCarrier: () => {} });
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  go.mockReturnValue(true);
+  document.body.className = "";
+  localStorage.clear();
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+  document.body.innerHTML = '<div id="connection-status" hidden></div>';
+  Object.assign(App, { gated: false, deviceFilter: null, selectedDeviceId: "a", devices: [
+    { id: "a", name: "Laptop", status: "online" }, { id: "b", name: "Desktop", status: "offline" },
+  ] });
+  resetDeviceContexts();
+  resetUsageLimits();
+  clearMemoryCacheRecords();
+  resetDeviceFilterCache();
+  await mountDeviceFilterCache();
+  mountConnectionStatus();
+});
+
+afterEach(() => {
+  unmountConnectionStatus();
+  resetDeviceFilterCache();
+  disposeLayout();
+});
+
+describe("device settings in the connection menu", () => {
+  it("opens the matching device and puts the floating inbox away", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    await initLayout();
+    setPanelOpen(true);
+    expect(document.body.classList.contains("panel-open")).toBe(true);
+    await rememberDeviceFilter("b");
+    await press();
+    cog("a").click();
+    expect(go).toHaveBeenCalledWith({ name: "device", id: "a" });
+    expect(document.body.classList.contains("panel-open")).toBe(false);
+    await vi.waitFor(() => expect(menu().hidden).toBe(true));
+    expect(App.deviceFilter).toBe("b");
+    expect(App.selectedDeviceId).toBe("a");
+  });
+
+  it("shows Offline without a cog for a device the account lists as offline", () => {
+    expect(row("b").querySelector(".md").textContent).toBe("Offline");
+    expect(cog("b")).toBeNull();
+  });
+
+  it("offers settings to an update-only bridge and to an online device without a session", () => {
+    knownDeviceContext("a");
+    expect(cog("a")).not.toBeNull();
+    deviceAnswering("a");
+    adoptBridgeSelection(contextFor("a"), { unsupported: "bridge" });
+    expect(row("a").querySelector(".md").textContent).toBe("Update required");
+    expect(cog("a")).not.toBeNull();
+  });
+
+  it("keeps focus on the device row if its settings cog disappears", async () => {
+    deviceAnswering("a");
+    await press();
+    cog("a").focus();
+    setContextOffline("a", { offline: true, blocked: "timeout" });
+    expect(menu().hidden).toBe(false);
+    expect(cog("a")).toBeNull();
+    expect(row("a").querySelector(".md").textContent).toBe("Offline");
+    expect(document.activeElement).toBe(row("a"));
+    setContextOffline("a", { offline: false });
+    expect(document.activeElement).toBe(cog("a"));
+  });
+
+  it("rechecks availability when a stale cog is activated", async () => {
+    await press();
+    App.devices[0].status = "offline";
+    cog("a").click();
+    expect(go).not.toHaveBeenCalled();
+    expect(cog("a")).toBeNull();
+  });
+});
+
+it("remembers the filter independently and clears it if ownership is removed", async () => {
+  await rememberDeviceFilter("b");
+  resetDeviceFilterCache();
+  App.deviceFilter = null;
+  await mountDeviceFilterCache();
+  expect(App.deviceFilter).toBe("b");
+  expect(App.selectedDeviceId).toBe("a");
+
+  const { fetchDevices } = await import("../src/api.js");
+  fetchDevices.mockResolvedValue([{ id: "a", name: "Laptop", status: "online" }]);
+  const { refreshDevices } = await import("../src/devices.js");
+  await refreshDevices();
+  expect(App.deviceFilter).toBeNull();
+});
+
+it("shows when Build is displaying cached work and clears the notice when a device answers", () => {
+  const notice = () => menu().querySelector(".connection-account-offline");
+  expect(notice()).toBeNull();
+  markNothingAnswers(true);
+  expect(notice().textContent).toBe(nothingAnswersMark);
+  deviceAnswering("a");
+  expect(notice()).toBeNull();
+});
+
+it("updates and clears usage limits on the affected device", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(Date.parse("2026-09-20T21:46:00Z"));
+    const limit = {
+      harness: "claude_adk", since: new Date().toISOString(), resets_at: "2026-09-20T22:20:00Z",
+    };
+    const line = (id) => row(id).querySelector(".connection-device-limit");
+    setUsageLimits("a", [limit]);
+    expect(line("a").textContent).toBe("Claude session limit reached · resets in 34 min");
+    expect(line("b")).toBeNull();
+    vi.advanceTimersByTime(60_000);
+    expect(line("a").textContent).toBe("Claude session limit reached · resets in 33 min");
+    setUsageLimits("a", []);
+    expect(line("a")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-const { App, go, markRoute, local, device, archive, environments, paintDevicePicker, listeners, deviceListeners } = vi.hoisted(() => ({
+const { App, go, markRoute, local, device, archive, environments, listeners, deviceListeners } = vi.hoisted(() => ({
   App: { route: { name: "account", page: "settings" }, devices: [], viewDispose: null },
-  go: vi.fn(), markRoute: vi.fn(), local: vi.fn(), device: vi.fn(), archive: vi.fn(), environments: vi.fn(), paintDevicePicker: vi.fn(), listeners: new Set(), deviceListeners: new Set(),
+  go: vi.fn(), markRoute: vi.fn(), local: vi.fn(), device: vi.fn(), archive: vi.fn(), environments: vi.fn(), listeners: new Set(), deviceListeners: new Set(),
 }));
 vi.mock("../src/app.js", () => ({ App, go, markRoute }));
 vi.mock("../src/devices.js", () => ({
-  paintDevicePicker,
   readCachedDevices: async () => App.devices,
   onDevicesChanged: (listener) => {
     deviceListeners.add(listener);

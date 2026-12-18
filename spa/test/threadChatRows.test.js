@@ -39,7 +39,7 @@ describe("a message's head", () => {
     const [mine, theirs] = paint([said(1, "user", 0), said(2, "agent", 22)]);
 
     expect(mine.querySelector(".chat-author").textContent).toBe("You");
-    expect(mine.querySelector(".chat-avatar").textContent).toBe("Y");
+    expect(mine.querySelector(".chat-avatar.is-user[aria-hidden=true] svg.lucide-user")).not.toBeNull();
     expect(mine.querySelector("time[data-chat-clock]").dateTime).toBe(at(0));
     // Told nothing else, the agent goes by what its harness is called.
     expect(theirs.querySelector(".chat-author").textContent).toBe("Claude Code TUI");
@@ -47,12 +47,12 @@ describe("a message's head", () => {
     expect(theirs.querySelector("time[data-chat-clock]").textContent).toBe("8m");
   });
 
-  it("draws the people it is told about: the reader's initial, the agent's harness", () => {
+  it("draws the people it is told about: the reader’s person glyph, the agent’s harness", () => {
     const [mine, theirs] = paint([said(1, "user", 0), said(2, "agent", 22)], {
       speakers: { user: { name: "You", initial: "zech" }, agent: { name: "Reviewer", provider: "claude" } },
     });
 
-    expect(mine.querySelector(".chat-avatar").textContent).toBe("Z");
+    expect(mine.querySelector(".chat-avatar.is-user svg.lucide-user")).not.toBeNull();
     expect(theirs.querySelector(".chat-author").textContent).toBe("Reviewer");
     expect(theirs.querySelector('.chat-avatar.is-harness [data-harness-icon="claude"]')).not.toBeNull();
   });
@@ -61,7 +61,7 @@ describe("a message's head", () => {
     const [mine] = paint([said(1, "user", 0)]);
 
     expect([...mine.children].map((child) => child.className)).toEqual([
-      "thread-avatar chat-avatar",
+      "thread-avatar chat-avatar is-user",
       "chat-msg-head",
       "thread-comment-card",
     ]);

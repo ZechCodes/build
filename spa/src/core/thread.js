@@ -868,7 +868,7 @@ function speakersOf(speakers, agentLabel) {
   const user = { name: "You", ...speakers?.user };
   const agent = { name: agentLabel || "Agent", ...speakers?.agent };
   return {
-    user: { name: user.name, avatarHtml: chatAvatarHtml({ initial: user.initial || user.name }) },
+    user: { name: user.name, avatarHtml: chatAvatarHtml({ kind: "user" }) },
     agent: {
       name: agent.name,
       avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, initial: agent.name }),

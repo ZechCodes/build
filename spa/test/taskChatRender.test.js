@@ -112,6 +112,23 @@ describe("a message", () => {
     expect(second.querySelector(".task-chat-body").textContent.trim()).toBe("Second");
   });
 
+  it("marks user comments and continuations apart from agent comments and task events", () => {
+    const user = { kind: "user" };
+    const [, first, second, reply, activity] = drawn([
+      comment({ id: "tc-1", task_id: TASK, author: user, created_at: "2026-08-21T10:12:00", body: "First" }),
+      comment({ id: "tc-2", task_id: TASK, author: user, created_at: "2026-08-21T10:13:00", body: "Second" }),
+      comment({ id: "tc-3", task_id: TASK, author: agent, created_at: "2026-08-21T10:14:00", body: "Reply" }),
+      event({ id: "te-1", task_id: TASK, actor: user, at: "2026-08-21T10:15:00", kind: "moved" }),
+    ]);
+    expect(first.querySelector(".task-chat-gutter .chat-avatar.is-user svg.lucide-user")).not.toBeNull();
+    expect(second.querySelector(".task-chat-gutter .chat-avatar")).toBeNull();
+    expect(first.querySelector(".task-chat-user-body").textContent.trim()).toBe("First");
+    expect(second.querySelector(".task-chat-user-body").textContent.trim()).toBe("Second");
+    for (const row of [reply, activity]) {
+      expect(row.querySelector(".chat-avatar.is-user, .task-chat-user-body")).toBeNull();
+    }
+  });
+
   it("escapes what an author wrote", () => {
     const [, message] = drawn([comment({ id: "tc-1", task_id: TASK, body: "<img src=x onerror=alert(1)>" })]);
     expect(message.querySelector("img")).toBeNull();

@@ -10,7 +10,7 @@
 // Pure: HTML in, no DOM.
 
 import { esc } from "./text.js";
-import { chatTimeHtml } from "./chatPresentation.js";
+import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorName } from "./trackerLineWords.js";
@@ -89,8 +89,13 @@ const timeHtml = (at) => {
 
 const headHtml = (item, at, context) => (item.head
   ? `<div class="task-chat-head"><strong class="task-chat-name">${esc(actorName(item.actor, context))}</strong>${chatTimeHtml(at, context.now)}</div>` : "");
-const gutterHtml = (item, context) =>
-  `<div class="task-chat-gutter">${item.head ? taskAvatarHtml(item.actor, context) : ""}</div>`;
+function gutterHtml(item, context) {
+  if (!item.head) return '<div class="task-chat-gutter"></div>';
+  const avatar = item.type === "message" && item.actor?.kind === "user"
+    ? chatAvatarHtml({ kind: "user", title: actorName(item.actor, context) })
+    : taskAvatarHtml(item.actor, context);
+  return `<div class="task-chat-gutter">${avatar}</div>`;
+}
 const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
 
 const bodyHtml = (row, context) =>
@@ -106,12 +111,18 @@ const questionHtml = (row, context) => `<div class="task-chat-question">
     <div class="task-chat-question-actions"><button type="button" class="btn mini" data-task-chat-dismiss="${esc(row.key)}"${context.dismissingAsks.has(row.key) ? " disabled" : ""}>Dismiss</button></div>
   </div>`;
 
+function messageBodyHtml(item, context) {
+  if (item.question) return questionHtml(item.row, context);
+  const body = bodyHtml(item.row, context);
+  return item.actor?.kind === "user" ? `<div class="task-chat-user-body">${body}</div>` : body;
+}
+
 const messageHtml = (item, context) =>
   `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}>
   ${gutterHtml(item, context)}
   <div class="task-chat-column">
     ${headHtml(item, item.row.at, context)}
-    ${item.question ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
+    ${messageBodyHtml(item, context)}
   </div>
 </li>`;
 

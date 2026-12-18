@@ -13,6 +13,7 @@
 // labels already drawn without rebuilding a row — a clock ticking must not be a
 // repaint (ARCHITECTURE.md, "Render from cache").
 
+import { ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 
@@ -123,9 +124,13 @@ const titleAttribute = (title) => (title ? ` title="${esc(title)}"` : "");
  * of the app already gives it (core/harnessIcon.js). With no provider known
  * there is nothing to draw one from, and the initial says as much as a guess
  * would. `project` is the project's own agent, squared off the way its bubble
- * is elsewhere. Everything else is an initial in a circle.
+ * is elsewhere. `user` draws the person glyph for an identified user.
+ * Everything else is an initial in a circle.
  */
 export function chatAvatarHtml({ kind = "initial", initial = "", provider = "", title = "" } = {}) {
+  if (kind === "user") {
+    return `<span class="thread-avatar chat-avatar is-user"${titleAttribute(title)} aria-hidden="true">${ICON_USER}</span>`;
+  }
   if (kind === "harness" && provider) {
     return `<span class="thread-avatar chat-avatar is-harness"${titleAttribute(title)} aria-hidden="true">${harnessIconHtml(provider)}</span>`;
   }

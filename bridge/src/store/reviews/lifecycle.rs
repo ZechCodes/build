@@ -345,7 +345,7 @@ pub(super) fn guard_merge_running(tx: &Transaction, task_id: &str) -> Result<(),
     Ok(())
 }
 
-fn guard_terminal_move(
+pub(super) fn guard_terminal_move(
     header: &ReviewHeader,
     before: &Task,
     after: &Task,

@@ -9,7 +9,7 @@
 //! outside the checkout and is removed at session end.
 
 use crate::agent_message::{BuildTool, Framing, MessageKind, ToolLoading};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -379,10 +379,11 @@ fn verified_cleanup_rollout(path: &Path, cwd: &Path, id: &str) -> Result<bool, H
 /// registry, so neither front end stops to ask about a worktree Build itself
 /// created.
 pub(super) fn trust_override(cwd: &Path) -> String {
-    format!(
-        "projects.{}.trust_level=\"trusted\"",
-        serde_json::to_string(&cwd.to_string_lossy()).expect("worktree path serializes")
-    )
+    // Codex splits override keys on dots even inside quotes. Put the path
+    // in the TOML value so .build and .local stay part of one project key.
+    let trust = BTreeMap::from([("trust_level", "trusted")]);
+    let projects = toml::Value::from(BTreeMap::from([(cwd.to_string_lossy(), trust)]));
+    format!("projects={projects}")
 }
 
 pub(super) struct CodexMcpConfig {

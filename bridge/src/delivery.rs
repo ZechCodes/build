@@ -238,6 +238,9 @@ for line in sys.stdin:
     if request.get('method') == 'initialize':
         result = {'userAgent': 'fixture/0.166.0'}
     elif request.get('method') == 'config/read':
+        trust = sys.argv[sys.argv.index('--config') + 1]
+        assert trust.startswith('projects=')
+        assert tomllib.loads(trust)['projects'] == {request['params']['cwd']: {'trust_level': 'trusted'}}
         (home / 'probe-observed.json').write_text(json.dumps({'cwd': request['params']['cwd'], 'saw_auth': False}))
         result = {'config': tomllib.loads((home / 'config.toml').read_text())}
     else:

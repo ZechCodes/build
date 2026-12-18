@@ -141,7 +141,7 @@ it("shows work finished while the user was away, across their return on another 
   await vi.waitFor(() => expect(doneRows()).toEqual([finished.id]));
   answerLate(answers.back);
 
-  // They comment on it, then leave for seven hours; the laptop reloads.
+  // They comment on an active task, then leave for seven hours; the laptop reloads.
   listed = answers.commented;
   pushed();
   await vi.waitFor(async () => expect((await readUserSession("dev-1"))?.last_activity_ms)

@@ -125,7 +125,7 @@ it("drags empty bars and keeps all controls, their children and portalled menus 
     expect(geometry.head.drag).toBe("drag");
     expect(geometry.toggle.drag).toBe("no-drag");
     expect(await page.locator("#conversation-host .rail-head").evaluate((element) => getComputedStyle(element).webkitAppRegion)).toBe("drag");
-    await page.locator('[data-select="project"]').click();
+    await page.keyboard.press("Control+k");
     await page.locator(".tb-filter").fill("Docs");
     expect(await page.locator(".tb-filter").inputValue()).toBe("Docs");
     const drags = await page.evaluate(() => [...document.querySelectorAll(

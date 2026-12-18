@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
-import { mountNavigationBreadcrumbs, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { mountNavigationBreadcrumbs, navigationAppShim, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [navigationAppShim] }); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
 async function mountEnvironments(page, basePath, theme) {
-  await mountNavigationBreadcrumbs(page, basePath, { duplicateNames: true, theme });
+  await mountNavigationBreadcrumbs(page, basePath, { duplicateNames: true, theme, inboxHeader: true });
   await page.evaluate(() => { window.__navigationModules = window.__layoutModules; });
   await loadBrowserModules(page, { theme: "src/core/theme.js" }, basePath);
   await page.evaluate(theme => {
@@ -34,16 +34,15 @@ it.each([1280, 761, 760, 390, 320].flatMap(width => ["light", "dark"].map(theme 
       const env = document.querySelector(".tb-environment");
       const glyph = rect('[data-project-return] [data-kind="project"]');
       return { envVisible: getComputedStyle(env).display !== "none", envOverflow: env.scrollWidth > env.clientWidth,
-        glyph: [glyph.width, glyph.height], arrow: rect(".tb-jump").height,
+        glyph: [glyph.width, glyph.height],
         workspace: rect('[data-select="workspace"]').height, bar: rect("#toolbar").height, barWidth: rect("#toolbar").width, scrollWidth: document.documentElement.scrollWidth };
     });
     if (width <= 760) expect(measured.envVisible).toBe(false);
     expect(measured.glyph).toEqual(measured.barWidth <= 340 ? [0, 0] : [16, 16]);
-    expect(measured.arrow).toBe(44);
     expect(measured.workspace).toBe(44);
     expect(measured.bar).toBe(44);
     expect(measured.scrollWidth).toBeLessThanOrEqual(width);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     const projectRow = page.locator('[data-project="nav-device/build"]');
     expect(await projectRow.locator("[data-kind]").getAttribute("aria-hidden")).toBe("true");
     expect(await projectRow.textContent()).toContain("Workshop");

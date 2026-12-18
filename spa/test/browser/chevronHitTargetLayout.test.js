@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { hoverNavigationControl, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { assertEdgeInput, mountJump, standPanel, targetPixels } from "./chevronHitTargetHarness.mjs";
+import { assertEdgeInput, mountWorkspaceSwitcher, standPanel, targetPixels } from "./chevronHitTargetHarness.mjs";
 
 // The conversation floats over the page in the Workspace layout (#1667). Open,
 // its head lies just under the toolbar, where the old rail's did; closed, the
@@ -40,9 +40,9 @@ async function appearance(switcher) {
 }
 
 for (const width of [390, 1280]) for (const panel of ["closed", "open"]) for (const badge of [false, true]) {
-  it(`owns every pixel of the Jump target at ${width}px, conversation ${panel}, badge ${badge}`, async () => {
+  it(`owns every pixel of the workspace switcher target at ${width}px, conversation ${panel}, badge ${badge}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { panel, badge });
+      const switcher = await mountWorkspaceSwitcher(page, basePath, { panel, badge });
       expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
         .toEqual({ layout: "workspace", open: panel === "open" });
       const pixels = await targetPixels(switcher);
@@ -73,16 +73,16 @@ async function populateConversation(page) {
 }
 
 for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`opens Jump beside an empty phone workspace conversation, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens the workspace picker beside an empty phone workspace conversation, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { badge, kind: "workspace" });
+      const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind: "workspace" });
       await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
   it(`routes edge taps with scrolled activity behind the phone conversation's glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { badge, kind: "workspace" });
+      const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind: "workspace" });
       await populateConversation(page);
       await page.evaluate(() => {
         const body = document.querySelector(".rail-body");
@@ -97,9 +97,9 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
 
 
 for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`opens Jump beside the phone ${kind} Agents overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens the workspace picker beside the phone ${kind} Agents overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { badge, kind });
+      const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind });
       await openOverview(page);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await assertEdgeInput(page, switcher, "touch");
@@ -110,7 +110,7 @@ for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1,
 for (const kind of ["project", "workspace"]) for (const view of ["conversation", "overview"]) {
   it(`keeps the phone ${kind} ${view} scrolling under the glass header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountJump(page, basePath, { kind });
+      await mountWorkspaceSwitcher(page, basePath, { kind });
       if (view === "overview") await openOverview(page);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const bounds = await page.evaluate(() => {
@@ -132,7 +132,7 @@ for (const kind of ["project", "workspace"]) for (const view of ["conversation",
 for (const content of ["usage banner", "terminal"]) {
   it(`starts the phone ${content} viewport immediately below its visible header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountJump(page, basePath);
+      await mountWorkspaceSwitcher(page, basePath);
       await page.evaluate((content) => {
         const body = document.querySelector(".rail-body");
         if (content === "terminal") body.classList.add("rail-body-tui");
@@ -151,9 +151,9 @@ for (const content of ["usage banner", "terminal"]) {
 }
 
 for (const width of [390, 1280]) {
-  it(`keeps hover and keyboard focus visible across the Jump target at ${width}px`, async () => {
+  it(`keeps hover and keyboard focus visible across the workspace switcher target at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath);
+      const switcher = await mountWorkspaceSwitcher(page, basePath);
       await hoverNavigationControl(page, switcher);
       await expect.poll(async () => {
         const hover = await appearance(switcher);

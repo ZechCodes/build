@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
-import { hoverNavigationControl, mountNavigationBreadcrumbs, navigationAppShim, navigationControlAppearance, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { hoverNavigationControl, mountNavigationBreadcrumbs, navigationAppShim, navigationControlAppearance, navigationFixtureModules, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 
 let session;
 const splitModules = { split: "src/core/splitButton.js" };
 beforeAll(async () => {
   session = await openLayoutSession({
-    plugins: [navigationAppShim], moduleGroups: [navigationFixtureModules(), splitModules].map(Object.values),
+    plugins: [navigationAppShim], moduleGroups: [navigationFixtureModules(), navigationFixtureModules(true), splitModules].map(Object.values),
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
@@ -56,23 +56,20 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
   }, 45_000);
 }
 
-it("Jump is reachable at the end of the phone toolbar with a 44px target", async () => {
+it("keeps the panel search reachable on a phone and returns focus after dismissal", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationBreadcrumbs(page, basePath);
-    const switcher = page.getByRole("button", { name: "Jump", exact: true });
-    const icon = switcher.locator("svg.lucide-search");
-    expect(await icon.count()).toBe(1);
-    expect(await switcher.locator('[aria-hidden="true"]').count()).toBe(1);
-    const target = await switcher.boundingBox();
-    expect(target.width).toBe(44);
-    expect(target.height).toBeGreaterThanOrEqual(44);
-    const workspace = await page.locator('[data-select="workspace"]').boundingBox();
-    expect(workspace.x + workspace.width).toBeLessThanOrEqual(target.x);
-    expect(await switcher.locator(".tb-jump-label").isVisible()).toBe(false);
-    await switcher.tap();
+    await mountNavigationBreadcrumbs(page, basePath, { inboxHeader: true });
+    const search = await showPanelSearch(page);
+    expect(await search.locator("svg.lucide-search").count()).toBe(1);
+    expect(await search.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+    await search.tap();
     await page.locator(".tb-filter").waitFor();
-    expect(await switcher.getAttribute("aria-expanded")).toBe("true");
+    expect(await search.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Escape");
-    expect(await switcher.evaluate((element) => document.activeElement === element)).toBe(true);
+    expect(await search.evaluate((element) => document.activeElement === element)).toBe(true);
+    expect(await page.locator("body.panel-open").count()).toBe(1);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);

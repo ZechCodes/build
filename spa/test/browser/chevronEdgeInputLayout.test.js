@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { assertEdgeInput, mountJump } from "./chevronHitTargetHarness.mjs";
+import { assertEdgeInput, mountWorkspaceSwitcher } from "./chevronHitTargetHarness.mjs";
 
 // The conversation floats over the page in the Workspace layout (#1667). Open,
 // its head lies just under the toolbar, as the pinned rail's did; closed, the
@@ -19,9 +19,9 @@ afterAll(async () => { await session?.close(); });
 
 for (const width of [390, 1280]) for (const panel of ["closed", "open"]) for (const badge of [false, true])
   for (const deviceScaleFactor of [1, 2]) for (const input of ["touch", "mouse"]) {
-  it(`opens Jump near each corner and edge with ${input} at ${width}px, conversation ${panel}, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens the workspace picker near each corner and edge with ${input} at ${width}px, conversation ${panel}, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { panel, badge });
+      const switcher = await mountWorkspaceSwitcher(page, basePath, { panel, badge });
       expect(await page.evaluate(() => devicePixelRatio)).toBe(deviceScaleFactor);
       expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
         .toEqual({ layout: "workspace", open: panel === "open" });

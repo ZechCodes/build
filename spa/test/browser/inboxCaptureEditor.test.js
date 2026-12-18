@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -11,7 +12,9 @@ it("dispatches an aged capture through a real editor click in Projects", async (
     await mountLayout(page, body, { basePath });
     await loadBrowserModules(page, { app: "src/app.js", cache: "src/core/localCache.js",
       feed: "src/core/taskFeed.js", inbox: "src/core/inboxView.js", contexts: "src/core/deviceContexts.js",
-      adapter: "src/core/bridgeApi/v1/index.js" }, basePath);
+      adapter: "src/core/bridgeApi/v1/index.js", ...savedLayoutModules }, basePath);
+    // The inbox docked beside the page, where the layout controller stands it.
+    await page.evaluate(standSavedLayout, { preferred: "one" });
     await page.evaluate(async () => {
       const { app, cache, feed, inbox, contexts, adapter } = window.__layoutModules;
       const deviceId = "capture-editor-device";

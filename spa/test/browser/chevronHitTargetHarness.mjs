@@ -1,9 +1,20 @@
 import { expect } from "vitest";
 import { mountAgentHeader } from "./agentHeaderSeed.mjs";
 
-export async function mountJump(page, basePath, { pinned, badge = false, kind } = {}) {
+const panelIsOpen = (page) => page.evaluate(() => document.body.classList.contains("panel-open"));
+
+/** Put the floating panel where a case wants it, with the toolbar's own inbox
+ *  button. Open, the conversation's head sits right under the toolbar, where
+ *  the pinned rail's used to (#1667); closed, the page is clear. */
+export async function standPanel(page, panel) {
+  if (await panelIsOpen(page) !== (panel === "open")) await page.locator("#inbox-open").click();
+  await page.locator(panel === "open" ? "body.panel-open" : "body:not(.panel-open)").waitFor({ state: "attached" });
+}
+
+export async function mountJump(page, basePath, { panel = "open", badge = false, kind } = {}) {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await mountAgentHeader(page, basePath, { pinned, kind });
+  await mountAgentHeader(page, basePath, { kind });
+  await standPanel(page, panel);
   await page.locator("#inbox-open").evaluate((button, badge) => {
     button.classList.toggle("has-attention", badge);
     button.querySelector(".inbox-open-count").textContent = badge ? "99+" : "";
@@ -61,21 +72,24 @@ async function dispatchTap(cdp, input, x, y) {
   }
 }
 
-export async function assertEdgeInput(page, switcher, input) {
+/** Every tap starts from `panel`: a press on the toolbar is a press on the
+ *  page, which puts an open floating panel away as it opens Jump. */
+export async function assertEdgeInput(page, switcher, input, panel = "open") {
   const target = await switcher.boundingBox();
   expect(target.width).toBeGreaterThanOrEqual(44);
   expect(target.height).toBe(44);
   await recordInput(page);
   const cdp = await page.context().newCDPSession(page);
   for (const [edge, x, y] of edgeSamples(target, input)) {
+    await standPanel(page, panel);
     await page.evaluate(() => {
       document.activeElement?.blur();
       window.__chevronInput = [];
     });
     await dispatchTap(cdp, input, target.x + x, target.y + y);
     await page.waitForFunction(() => window.__chevronInput.some((event) => event.type === "click"));
-    const { events, expanded, filters } = await switcher.evaluate((button) => ({
-      events: window.__chevronInput,
+    const { events, expanded, filters, panelOpen } = await switcher.evaluate((button) => ({
+      events: window.__chevronInput, panelOpen: document.body.classList.contains("panel-open"),
       expanded: button.getAttribute("aria-expanded"),
       filters: Array.from(document.querySelectorAll(".tb-filter"), (field) => {
         const rect = field.getBoundingClientRect();
@@ -86,11 +100,13 @@ export async function assertEdgeInput(page, switcher, input) {
     expect.soft(events.map(({ chevron, railHead }) => ({ chevron, railHead })), edge)
       .toEqual(Array(3).fill({ chevron: true, railHead: false }));
     expect.soft(expanded, edge).toBe("true");
+    expect.soft(panelOpen, edge).toBe(false);
     expect.soft(filters.length, edge).toBeLessThanOrEqual(1);
     expect.soft(filters.includes(true), edge).toBe(true);
     await page.keyboard.press("Escape");
     expect(await switcher.getAttribute("aria-expanded")).toBe("false");
   }
+  await standPanel(page, panel);
   expect((await targetPixels(switcher)).misses).toEqual([]);
   await cdp.detach();
 }

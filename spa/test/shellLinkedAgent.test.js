@@ -80,11 +80,11 @@ describe("a link naming an agent over the standing page", () => {
     expect(mountAgentRail).toHaveBeenCalledTimes(2);
   });
 
-  it("reopens on a phone, after the navigation put the chat away", () => {
+  // The floating panel opening for it is test/chatCollapseOnTab.test.js.
+  it("stands on the named agent on a phone too", () => {
     widthIs(390);
     standShell(WORKSPACE);
     standShell({ ...WORKSPACE, agent: "agent-7" });
-    expect(collapse).toHaveBeenCalledTimes(1);
     expect(lastRail().openAgentId).toBe("agent-7");
   });
 

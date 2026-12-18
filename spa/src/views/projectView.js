@@ -504,7 +504,7 @@ export async function renderProject({ isCurrent } = {}) {
   };
   state.verb = (host) => paintProjectVerbs(host, state);
   root.innerHTML = `<div id="tabbody" class="flush"><div id="project-pane" class="project-page"></div></div>`;
-  const archiveView = mountArchivedProjectView(root, { deviceId: context.deviceId, projectId: route.projectId, callRpc: context.rpc, archiveMutationHosts: [$("#agent-rail")] });
+  const archiveView = mountArchivedProjectView(root, { deviceId: context.deviceId, projectId: route.projectId, callRpc: context.rpc });
   state.archiveView = archiveView;
   // The four tabs are the rail's faces. A press switches in place rather than
   // navigating, because a navigation would remount the agent rail beside the

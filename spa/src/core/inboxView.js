@@ -40,7 +40,9 @@ import { routeProjectKey } from "./deviceKey.js";
 import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
 import { contextFor, deviceContextIdentity, deviceFeedView, whenGreeted } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
-import { filterByDevice, onlyDeviceRows } from "./deviceFilter.js";
+import { filterByDevice, onlyDeviceRows, rememberDeviceFilter } from "./deviceFilter.js";
+import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
+import { openJumpFrom } from "./toolbar.js";
 import { awayRefusal, creationCall, paintOfflineRows, verbCall } from "./inboxDevices.js";
 import { CAPTURE_CONTROLS, captureError, disposeCaptureRows, initCaptureRows, onCaptureInput, onCaptureKeydown,
   rememberCaptureDrafts, reroutePicker, restoreCaptureDrafts } from "./inboxCaptures.js";
@@ -76,6 +78,9 @@ let projects = [];
 // The snapshot those arrays were taken from, kept whole for the one thing that
 // is about a single machine: where a capture can be rerouted to.
 let snapshot = null;
+// The feed before the picker narrowed it. The Inbox takes it whole and filters
+// by machine itself, so its counts cover what a filter hides.
+let wholeFeed = {};
 let workspaces = [];
 let entries = [];
 let view = "inbox"; // which face the rail is showing: "inbox" or "projects"
@@ -129,7 +134,9 @@ let environmentWatcher = null;
 // that over the row's optimistic move, so the row stays away until the cached
 // list has moved past the unwatch — a watch made after it brings it back.
 const unwatched = new Map();
-const watchedTaskRows = options => (watchedTasks?.entries(options) || []).filter((entry) => !heldAway(entry));
+const everyWatchedTaskRow = options => (watchedTasks?.entries(options) || []).filter((entry) => !heldAway(entry));
+// Tasks are followed on every machine; the Projects face lists the picker's.
+const watchedTaskRows = options => onlyDeviceRows(everyWatchedTaskRow(options), App.deviceFilter);
 
 function heldAway(entry) {
   if (!unwatched.has(entry.key)) return false;
@@ -231,9 +238,15 @@ function railRows() {
   return visibleProjectRows([...captureEntries(rows, projects), ...watchedTaskRows(), ...workRows(rows)], projects).sort(byAnchor);
 }
 
+/** What the Inbox groups: every machine's rows. It narrows them itself. */
+const inboxFeed = () => ({
+  projects: wholeFeed.projects || [], workspaces: wholeFeed.workspaces || [], items: wholeFeed.items || [],
+  runs: wholeFeed.runs || [], tasks: everyWatchedTaskRow({ includeFinished: true }),
+});
+
 function draw() {
   paintCreationLabel();
-  watchedTasks?.follow(projects);
+  watchedTasks?.follow(wholeFeed.projects || []);
   const list = $("#inbox-list");
   if (!list || !conversations) return;
   if (list.dataset.view !== view) {
@@ -249,7 +262,7 @@ function draw() {
   const now = Date.now();
   const deadline = conversations.update({
     list, visible: view === "inbox", route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now,
-    feed: { projects, workspaces, items, runs, tasks: watchedTaskRows({ includeFinished: true }) },
+    activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter || null, feed: inboxFeed(),
   });
   const painted = view === "projects" ? railRows() : [];
   clock?.update(painted, now, deadline);
@@ -966,12 +979,19 @@ async function openCreateEditor(kind, projectKey, anchor) {
     if (owner !== conversations || view !== "inbox" || !anchor.isConnected) return;
     openInboxCreate(kind, {
       projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
-      getProjects: () => projects, deviceId: App.deviceFilter,
+      getProjects: () => projects, deviceId: App.deviceFilter, navigate: openCreated,
     });
   } catch (error) {
     notifyError("Could not open the editor", messageOf(error));
   }
 }
+
+/** What creation made is an explicit open: the page goes to it, and a floating
+ *  panel gets out of its way. */
+const openCreated = route => goFromInbox(route);
+
+/** A row of the Inbox opens its conversation beside the page, which stays put. */
+const openRow = row => row && openConversation(row);
 
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
 export function mountInboxList() {
@@ -986,9 +1006,11 @@ export function mountInboxList() {
   });
   conversations = createConversationInbox({
     redraw: draw,
-    open: row => row?.route && goFromInbox(row.route),
+    open: openRow,
     create: openCreateEditor,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
+    jump: openJumpFrom,
+    onDeviceFilter: id => void rememberDeviceFilter(id),
   });
   clock = createInboxClock(draw);
   folds = new Map();
@@ -1017,10 +1039,12 @@ export function mountInboxList() {
   stopSubscriptions = [
     onDevicesChanged(draw),
     subscribePendingCaptures(draw),
+    subscribeConversation(draw),
     subscribeOptimistic(INBOX_SCOPE, draw),
     subscribeFeed((next) => {
       // Which machines the rail lists is the picker's, and it is answered once,
       // here: everything below paints whatever this snapshot holds.
+      wholeFeed = next || {};
       snapshot = filterByDevice(next, App.deviceFilter);
       items = snapshot.items || [];
       runs = snapshot.runs || [];

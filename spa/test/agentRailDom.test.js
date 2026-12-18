@@ -80,6 +80,7 @@ const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototy
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
 const sharedCss = readFileSync(resolve("src/styles.css"), "utf8");
+const layoutCss = readFileSync(resolve("src/styles/layout.css"), "utf8");
 
 // The rail refreshes the feed after its send settles, including any wake.
 const refreshFeed = vi.fn(async () => []);
@@ -723,12 +724,15 @@ describe("the conversation panel's pin", () => {
 
   afterEach(() => atWidth(1024));
 
-  it("uses the inbox timing while the rail gives workspace width back", () => {
-    expect(shellCss).toMatch(/#agent-rail \{[^}]*transition:width 240ms cubic-bezier\(\.2,\.8,\.2,1\)/);
-    expect(shellCss).toMatch(/\.rail-panel \{[^}]*border-radius 160ms/);
-    expect(shellCss).toMatch(/#agent-rail\.rail-unpinned, #agent-rail\.rail-collapsed \{ width:var\(--agent-strip\); \}/);
-    expect(shellCss).toMatch(/#agent-rail, #agent-rail\.rail-unpinned, #agent-rail\.rail-collapsed \{ position:static; width:0; transition:none; \}/);
-    expect(shellCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*#agent-rail, \.rail-panel \{ transition:none; \}/);
+  it("leaves the panel's movement to the host it stands in", () => {
+    // The rail has no width of its own to give back any more: the conversation
+    // host slides and the rail fills it (styles/layout.css).
+    expect(shellCss).not.toMatch(/#agent-rail[^{]*\{[^}]*transition/);
+    expect(shellCss).not.toMatch(/rail-unpinned|rail-collapsed|--agent-strip/);
+    expect(layoutCss).toMatch(/#inbox-rail, #conversation-host \{\s*transition:transform var\(--panel-motion\) var\(--panel-ease\)/);
+    expect(layoutCss).toMatch(/#conversation-host > #agent-rail \{ display:flex; \}/);
+    expect(layoutCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\) \{\s*#shell, #side-panel, #inbox-rail, #conversation-host \{ transition:none !important; \}/);
   });
 
   it("keeps the attachment drop target over the full glass composer", () => {
@@ -4460,6 +4464,17 @@ describe("reading back past the top of a paged conversation", () => {
     ]);
   });
 
+  // The head names the harness a reader knows the agent by, not the carrier
+  // it happens to run on, and the face beside it is that harness's mark.
+  it("heads the agent's words with its harness's name and mark", async () => {
+    pagedConversation(false, true, [agent({ provider: "codex_app_server" })]);
+    await mount();
+
+    const head = railBody().querySelector(".thread-message.agent");
+    expect(head.querySelector(".chat-author").textContent).toBe("Codex");
+    expect(head.querySelector(".chat-avatar.is-harness svg")).not.toBeNull();
+  });
+
   it("asks nothing when the window already holds the start of the conversation", async () => {
     pagedConversation(false);
     await mount();
@@ -6963,16 +6978,13 @@ describe("the one status row", () => {
     expect(railHost().querySelector(".sdot")).toBe(null);
   });
 
-  it("spans the whole width on a phone, so nothing shows beside the conversation", () => {
-    const phoneRule = shellCss.match(/@media \(max-width: 760px\) \{[\s\S]*?\.rail-panel \{([^}]*)\}/);
-    expect(phoneRule).not.toBe(null);
-    expect(phoneRule[1]).toContain("left:0");
-    // The strip runs across the column's foot at this width, not down its
-    // edge, so the panel takes the whole width and stops on it from above.
-    expect(phoneRule[1]).toContain("right:0");
-    expect(phoneRule[1]).toContain("bottom:calc(var(--console-space) + var(--agent-strip))");
-    expect(phoneRule[1]).toContain("width:auto");
-    expect(phoneRule[1]).not.toContain("100vw");
+  it("fills its host at every width, so a phone needs no rule of its own", () => {
+    const panelRules = [...shellCss.matchAll(/(?:^|[\s,}])\.rail-panel \{([^}]*)\}/g)].map((rule) => rule[1]);
+    expect(panelRules).toHaveLength(1);
+    expect(panelRules[0]).toContain("position:relative");
+    expect(panelRules[0]).toContain("flex:1 1 auto");
+    expect(panelRules[0]).not.toMatch(/(?:^|[;\s])(?:left|right|bottom|width):/);
+    expect(shellCss).not.toContain("--console-space");
   });
 
   it("keeps the clock's digits fixed in width so a tick never nudges the pills", () => {
@@ -8831,6 +8843,20 @@ describe("cached project worker rail", () => {
     await flush();
     expect(panel().querySelector(".rail-worker-notice")?.textContent).toBe("Works in the original project sources. Files, Git index and current branch are shared with you and other project workers.");
     expect(railHost().querySelector('[data-bubble="add"]').getAttribute("aria-label")).toBe("Add agent");
+  });
+
+  it("explains shared source writes when the roster lands after a new agent link's form", async () => {
+    payload = { kind: "project", entity_id: owner, project_id: "p1", agents: [] };
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
+    await mount({ kind: "project", entityId: owner, addingAgent: true });
+    expect(panel().querySelector(".rail-newagent")).toBeTruthy();
+    expect(panel().querySelector(".rail-worker-notice")).toBeNull();
+    const name = panel().querySelector("[data-new-agent-name]");
+    name.value = "Docs";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await writeRoster();
+    await vi.waitFor(() => expect(panel().querySelector(".rail-worker-notice")?.textContent).toContain("Works in the original project sources."));
+    expect(panel().querySelector("[data-new-agent-name]").value).toBe("Docs");
   });
 
   it("keeps project workers out of a named workspace including worker deep links", async () => {

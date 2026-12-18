@@ -1,5 +1,7 @@
 import { mountLayout } from "./layoutHarness.mjs";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
+import { settled } from "./chatMenuSeed.mjs";
+import { hostedShellHtml } from "./hostedChatShell.mjs";
 import { terminalShim } from "./projectWorkspaceTerminalFixture.mjs";
 
 // Replace the terminal transport/WASM only. The console, source authorization,
@@ -27,18 +29,80 @@ export const projectFlowModules = {
   terminalRpc: "src/core/projectTerminalRpc.js", terminalCache: "src/core/projectTerminalCache.js",
   assignee: "src/core/trackerAssignee.js", picker: "src/core/trackerAssigneePicker.js",
   returnRoute: "src/core/projectRailState.js", router: "src/core/router.js",
+  // The page as it ships since #1667: the inbox shell starts the layout, the
+  // conversation host and the page's Agents button.
+  inboxShell: "src/core/inboxShell.js",
 };
 
 export async function mountProjectFlow(page, basePath, options = {}) {
   page.setDefaultTimeout(7000);
-  await mountLayout(page, `<div id="shell"><div id="view"><header id="toolbar">Build</header>
-    <div id="view-body"><nav id="dir-rail" aria-label="Project views"></nav><main id="root"></main>
-    <aside id="agent-rail" aria-label="Agents"></aside></div><div id="console-region"></div></div></div>`,
-  { basePath, styles: "#shell{--inbox-space:0px;height:100vh} #toolbar{padding:12px 20px} .project-terminal-screen{padding:16px;white-space:pre-wrap;font-size:13px}" });
+  await mountLayout(page, hostedShellHtml({ toolbar: "Build", conversation: "none" }),
+    { basePath, styles: ".project-terminal-screen{padding:16px;white-space:pre-wrap;font-size:13px}" });
   await loadChatOverviewModules(page, basePath, { ...projectFlowModules, ...options.modules });
   await page.evaluate(seedFlow, { supported: true, greeting: true, theme: "dark", ...options });
-  await page.locator('[data-agent="project-pin"]').waitFor();
+  await page.locator("body[data-layout]").waitFor({ state: "attached" });
   await page.locator('[data-directory="code"]').waitFor();
+}
+
+const INPUT = ".thread-composer textarea";
+const panelCoversPage = (page) => page.evaluate(() =>
+  document.body.dataset.layout === "workspace" && document.body.classList.contains("panel-open"));
+
+/** Put the floating panel away with the toolbar's own inbox button. On a phone
+ *  it covers the page, the Agents button with it, while a conversation is read;
+ *  docked beside the page there is nothing to put away. */
+export async function clearFlowPage(page) {
+  if (!await panelCoversPage(page)) return;
+  await page.locator("#inbox-open").click();
+  await page.locator("body:not(.panel-open)").waitFor({ state: "attached" });
+}
+
+/** The page's own way to its agents (#1667): the Agents button opens their
+ *  overview in the conversation host. The old strip of bubbles is gone. */
+export async function openFlowOverview(page) {
+  await clearFlowPage(page);
+  await page.locator("#agents-open").click();
+  await page.locator(".rail-overview-list").waitFor();
+  // The list stands before its rows are read from the cache.
+  await page.locator("[data-overview-agent]").first().waitFor();
+}
+
+/** Open an agent's conversation from its row in the overview. */
+export async function openFlowAgent(page, agentId) {
+  await openFlowOverview(page);
+  await page.locator(`[data-overview-agent="${agentId}"]`).click();
+  await page.locator(INPUT).waitFor();
+  await settled(page);
+}
+
+/** Every agent the overview lists where the page stands, in reading order. */
+/** Bring the conversation back in front of the reader: the toolbar's inbox
+ *  button reopens the floating panel on the face it was left on. */
+export async function showFlowChat(page) {
+  const away = await page.evaluate(() =>
+    document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open"));
+  if (away) await page.locator("#inbox-open").click();
+  await page.locator(INPUT).waitFor();
+}
+
+/** Wait until the Agents overview lists an agent, or no longer does. */
+export async function awaitFlowAgent(page, agentId, listed = true) {
+  await openFlowOverview(page);
+  await page.waitForFunction(({ agentId, listed }) =>
+    Boolean(document.querySelector(`[data-overview-agent="${agentId}"]`)) === listed, { agentId, listed });
+}
+
+/** Each overview row as `agent:source`: `current` is the page's own section,
+ *  `alongside` the project's agents seen from a workspace. */
+export async function flowRoster(page) {
+  await openFlowOverview(page);
+  return page.locator("[data-overview-agent]").evaluateAll((rows) =>
+    rows.map((row) => `${row.dataset.overviewAgent}:${row.dataset.overviewSource}`));
+}
+
+export async function flowAgents(page) {
+  await openFlowOverview(page);
+  return page.locator("[data-overview-agent]").evaluateAll((rows) => rows.map((row) => row.dataset.overviewAgent));
 }
 
 async function seedFlow({ supported, greeting, theme, accountId, agentIdentities = {} }) {
@@ -49,7 +113,7 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
     document.head.append(identity);
   }
   const { app, cache, feed, contexts, events, directory, scope, project, workspace, shell, merge,
-    changesSupport, terminalSupport, filesSupport, roster, terminalRpc } = window.__layoutModules;
+    changesSupport, terminalSupport, filesSupport, roster, terminalRpc, inboxShell } = window.__layoutModules;
   document.documentElement.dataset.theme = theme;
   document.head.insertAdjacentHTML("afterbegin", '<meta name="viewport" content="width=device-width, initial-scale=1">');
   const patch = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old wording\n+shared source wording\n";
@@ -258,14 +322,18 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
     }
     if (greeting) await window.__flowGreet(deviceId, supported);
   }
+  app.App.gated = false;
+  await inboxShell.initInboxRail();
   await feed.startFeed();
   shell.standShell(app.App.route);
+  inboxShell.inboxRouteChanged();
   await project.renderProject();
   window.__flowNavigate = async (route) => {
     app.App.viewDispose?.(); app.App.viewDispose = null;
     app.App.route = route;
     history.replaceState(null, "", window.__layoutModules.router.hashFromRoute(route));
     shell.standShell(route);
+    inboxShell.inboxRouteChanged();
     if (route.name === "project") await project.renderProject();
     else if (route.name === "workspace") await workspace.renderWorkspace();
     else throw new Error(`Unexpected fixture route: ${route.name}`);

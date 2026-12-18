@@ -166,7 +166,7 @@ describe("the conversation panel's column", () => {
 
     expect(document.getElementById("railinput")).toBe(input);
     expect(input.value).toBe("half a thought");
-    expect(input.placeholder).toBe("Send a message to this agent…");
+    expect(input.placeholder).toBe("Message Claude…");
   });
 
   it("gives the PTY the whole panel: no composer beside the agent's screen", async () => {

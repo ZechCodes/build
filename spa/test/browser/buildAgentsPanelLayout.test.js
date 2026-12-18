@@ -1,19 +1,14 @@
 // #216 in a real browser: an agent's Agents panel lists its harness sub-agents
 // and, apart from them, the Build agents it made; a press on a Build agent
-// opens that agent's chat; and the creator's bubble wears the working dot
-// while its own loop waits and its Build agent runs. Phone and desktop.
+// opens that agent's chat in the conversation host, the page staying where it
+// is (#1667). Phone and desktop. The creator's working dot is the inbox row's
+// to show now that the strip is gone (inboxStatusDot tests).
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { hostedLayoutModule, hostedShellHtml, standHostedLayout } from "./hostedChatShell.mjs";
 
-// The inbox is a drawer on a phone, shut until it is asked for.
-const markup = (desktop) => `<div id="shell">${desktop ? '<aside id="inbox-rail"></aside>' : ""}<div id="view">
-  <header id="toolbar">Build / Project</header>
-  <div id="view-body"><nav id="dir-rail"></nav>
-    <main id="root"><h1>Project</h1></main>
-    <aside id="agent-rail" aria-label="Agents"></aside>
-  </div><div id="console-region"></div>
-</div></div>`;
+const markup = () => hostedShellHtml({ toolbar: "Build / Project", root: "<h1>Project</h1>" });
 
 const VIEWPORTS = [
   ["narrow phone", { width: 320, height: 640 }],
@@ -24,7 +19,9 @@ const VIEWPORTS = [
 async function mountSeededRail(page, basePath) {
   await loadBrowserModules(page, {
     rail: "src/core/agentRail.js", cache: "src/core/localCache.js", lineageSupport: "src/core/agentLineageSupport.js",
+    ...hostedLayoutModule,
   }, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate(async ({ workspaceTitle, RAW_MODEL_ID }) => {
     const { mountAgentRail } = window.__layoutModules.rail;
     const { writeCached } = window.__layoutModules.cache;
@@ -58,6 +55,10 @@ async function mountSeededRail(page, basePath) {
     localStorage.setItem("build.rail.expanded", "1");
     window.__layoutRail = mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId: device, projectId: "layout-project", entityId: "layout-project-run",
+      hosted: true,
+      // The shell's seam (core/shell.js `openChatRoute`): the host takes the
+      // conversation and says so, and the page is not navigated.
+      navigateChat: (route) => { window.__openedChat = route; return true; },
       call: async (method) => method === "models.list"
         ? { default_provider: "claude_adk", providers: [
           { id: "claude_adk", label: "Claude Code", models: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }], efforts: [] },
@@ -81,16 +82,8 @@ const inViewport = (box, viewport) => box && box.x >= -1 && box.y >= -1
 for (const [name, viewport] of VIEWPORTS) {
   it(`groups sub-agents and Build agents, and opens a Build agent's chat (${name})`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
-      await mountLayout(page, markup(viewport.width > 760), { basePath, styles: "#toolbar{padding:12px 20px} #root{padding:24px}" });
+      await mountLayout(page, markup(), { basePath, styles: "#toolbar{padding:12px 20px} #root{padding:24px}" });
       await mountSeededRail(page, basePath);
-
-      // The creator's own loop waits; its Build agent works, so its bubble does.
-      await page.waitForSelector(".rail-strip .working", { timeout: 5000 });
-
-      // A phone keeps the chat shut until the reader opens it from its bubble.
-      if (!(await page.locator("#rail-panel:not([aria-hidden='true'])").count())) {
-        await page.locator(".rail-strip .working").first().click();
-      }
       const pill = page.locator('[data-surface-kind="subagents"]');
       await pill.waitFor({ timeout: 5000 });
       assert.equal(await pill.locator(".surface-pill-count").textContent(), "3");
@@ -176,10 +169,13 @@ for (const [name, viewport] of VIEWPORTS) {
           if (part.width > 0) assert.ok(part.x + part.width <= row.x + row.width + 1, `a row part runs past the row: ${JSON.stringify({ part, row })}`);
         }
       }
+      const hashBefore = await page.evaluate(() => location.hash);
       await page.locator('.surface-build-agent[data-build-agent="worker"]').click();
-      await page.waitForFunction(() => location.hash.includes("layout-ws"), null, { timeout: 5000 });
-      const hash = await page.evaluate(() => decodeURIComponent(location.hash));
-      assert.ok(hash.includes("layout-ws") && hash.includes("worker"), `the press routes to the worker's chat: ${hash}`);
+      await page.waitForFunction(() => window.__openedChat, null, { timeout: 5000 });
+      const opened = await page.evaluate(() => ({ route: window.__openedChat, hash: location.hash }));
+      assert.ok(JSON.stringify(opened.route).includes("layout-ws") && opened.route.agent === "worker",
+        `the press opens the worker's chat: ${JSON.stringify(opened.route)}`);
+      assert.equal(opened.hash, hashBefore, "the page stays where it is");
     }, viewport);
   });
 }

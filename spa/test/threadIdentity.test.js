@@ -270,7 +270,7 @@ describe("a repaint that has something new to say", () => {
       writeThreadKeepingComposer(host, threadHtml(thread, { composer: RAIL_COMPOSER }));
       const said = host.querySelector(".thread-message");
       const time = host.querySelector("time");
-      expect(time.textContent).toBe("Just now");
+      expect(time.textContent).toBe("Now");
 
       vi.setSystemTime(new Date("2026-08-13T12:02:00.000Z"));
       const records = mutationsDuring(host, () =>
@@ -279,7 +279,7 @@ describe("a repaint that has something new to say", () => {
 
       expect(host.querySelector(".thread-message")).toBe(said);
       expect(host.querySelector("time")).toBe(time);
-      expect(time.textContent).toBe("2 minutes ago");
+      expect(time.textContent).toBe("2m");
       expect(records.map((record) => record.type)).toEqual(["characterData"]);
     } finally {
       vi.useRealTimers();

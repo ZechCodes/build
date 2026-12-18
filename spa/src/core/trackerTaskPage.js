@@ -23,7 +23,6 @@ import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { tasksPushKinds } from "./trackerPush.js";
 import { notifyError } from "./notify.js";
 import {
-  advanceTaskReadThrough,
   captureTaskDetailRead,
   taskAddress,
   tasksAddress,
@@ -68,8 +67,7 @@ import { mountTaskSecrets } from "./taskSecretPage.js";
 import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
 import { carriesWatching, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
-import { cacheTaskWaitingOnResponse } from "./taskWaitingOnCache.js";
-import { contextFor, deviceContextIdentity, onDeviceStateChanged } from "./deviceContexts.js";
+import { onDeviceStateChanged } from "./deviceContexts.js";
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { createTaskReadQueue } from "./serialTaskReads.js";
 import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "./sessionRpc.js";
@@ -103,67 +101,9 @@ import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
-
-/** Whether one flush of `tasks` items says anything about this task. */
-const namesTask = (items, taskId) =>
-  (items || []).some((item) => item.tasks && (item.tasks.truncated || (item.tasks.task_ids || []).includes(taskId)));
-const DISMISS_TASK_ASK = "tasks.dismiss_ask";
-
-function captureTaskAction(state) {
-  const { deviceId, projectId, taskId, callRpc } = state;
-  const captured = { deviceId, projectId, taskId, callRpc, number: state.task?.number,
-    context: contextFor(deviceId), identity: deviceContextIdentity(deviceId), session: deviceSession(deviceId) };
-  return { ...captured, accept: () => sameTaskVisit(state, captured) && currentTaskOwner(captured) };
-}
+import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK, matchingTaskAction, namesTask } from "./taskActionDispatch.js";
 
 const isComment = (row) => row.type === "comment";
-
-const sameTaskVisit = (state, captured) => state.deviceId === captured.deviceId && state.projectId === captured.projectId
-  && state.taskId === captured.taskId && state.callRpc === captured.callRpc;
-const currentTaskOwner = ({ deviceId, context, identity, session }) => contextFor(deviceId) === context
-  && deviceContextIdentity(deviceId) === identity && deviceSession(deviceId) === session
-  && (!context || context.active());
-
-function matchingTaskAction(task, authority) {
-  if (task?.id !== authority.taskId || task.project_id !== authority.projectId || task.number !== authority.number) {
-    throw new Error("Expected a matching full task action response");
-  }
-}
-
-const compactReadAnswer = (through, answer) => through !== undefined
-  && (!Object.hasOwn(answer || {}, "task") || exactCompactReadTask(answer.task, through));
-const exactCompactReadTask = (task, through) => Boolean(task) && Object.keys(task).length === 1
-  && task.read_through === through;
-
-/** Acknowledged effects belong to their captured owner even after the page
- * leaves. Rendering disposal does not revoke account/device/session authority. */
-async function dispatchTaskAction(authority, method, params, readThrough) {
-  const contentRead = await captureTaskContentRead(taskAddress(authority.deviceId, authority.projectId, authority.taskId), { revalidate: "full" });
-  const issuedRead = contentRead.readOrder;
-  if (!authority.accept()) throw new Error("This task's session changed before sending the action.");
-  const answer = await authority.callRpc(method, params);
-  if (!authority.accept()) throw new Error("This task's session changed while the action was running.");
-  const action = taskActionAnswer(method, params, answer);
-  if (compactReadAnswer(readThrough, answer)) {
-    await advanceTaskReadThrough(authority.deviceId, authority.projectId, authority.taskId, readThrough,
-      { accept: authority.accept, issuedRead });
-    return answer;
-  }
-  if (action) {
-    matchingTaskAction(action.task, authority);
-    await cacheTaskWaitingOnResponse(authority.deviceId, authority.projectId, action, {
-      accept: authority.accept, issuedRead, contentRead,
-      readAcknowledgment: readThrough !== undefined && typeof action.task.watched === "boolean",
-    });
-  }
-  return answer;
-}
-
-function taskActionAnswer(method, params, answer) {
-  if (method !== DISMISS_TASK_ASK) return answer && Object.hasOwn(answer, "task") ? { task: answer.task } : null;
-  if (answer?.comment_id !== params.comment_id || !answer?.task) throw new Error("Expected a matching dismissed task ask.");
-  return { task: answer.task, dismissedAsk: answer.comment_id };
-}
 
 const orderTaskWatchCalls = createTaskReadQueue();
 

@@ -25,6 +25,8 @@ import { mountSplitMenu } from "./splitButton.js";
 import { outcomeMarkHtml } from "./outcomeMark.js";
 import { providerLabel } from "./modelPicker.js";
 import { viewingContextChipsHtml } from "./viewingContext.js";
+import { contextGateHtml } from "./chatContextGate.js";
+import { watchArrivals } from "./chatArrival.js";
 import { ICON_CHECK } from "./icons.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
@@ -39,6 +41,10 @@ import { scrollWithin } from "./scrollWithin.js";
 import { buildNoticeSummary, noticeHasMore } from "./buildNoticeLine.js";
 import { attachMediaSource, createMediaBody, createMediaUrl } from "./mediaBlob.js";
 import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
+import {
+  chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatTimeHtml, chatUnreadDividerHtml,
+  continuesSpeakerRun, refreshChatTimes,
+} from "./chatPresentation.js";
 
 export { secretChipLabel, secretTtlLabel } from "./secretLabels.js";
 
@@ -104,6 +110,9 @@ export function refreshThreadTimes(root, now = Date.now()) {
     // timeHtml owns these nodes and gives each one a single text child.
     if (element.textContent !== label) element.firstChild.nodeValue = label;
   }
+  // The time beside a speaker and the name of a day are the conversation's
+  // furniture (core/chatPresentation.js), and keep time the same way.
+  refreshChatTimes(root, now);
 }
 
 // A conversation is held as a WINDOW over it: the newest items, widened
@@ -767,13 +776,11 @@ function deliveryStatusHtml(message) {
 function messageFooterHtml(message) {
   // The delivery report is about a send the reader made: a message that arrived
   // from another agent is on the user's role and was nobody's send but the
-  // sender's, so it wears the time and nothing else.
+  // sender's, so it has no foot at all. The time is said once, beside the
+  // speaker (#1664).
   const said = message.role === "user" && !message.from_agent;
-  const status = said
-    ? deliveryStatusHtml(message)
-    : "";
-  const time = timeHtml(message.created_at);
-  return status || time ? `<div class="thread-message-footer">${status}${time}</div>` : "";
+  const status = said ? deliveryStatusHtml(message) : "";
+  return status ? `<div class="thread-message-footer">${status}</div>` : "";
 }
 
 function postEditorHtml(message) {
@@ -850,12 +857,35 @@ function agentChipLabel(id) {
   return short ? short.toUpperCase() : "Agent";
 }
 
-/// Who a bubble belongs to: the human's initial, or the agent's. A message
-/// that arrived from another agent wears neither — it is drawn as a bubble of
-/// its own, under the conversation it was said in.
-function avatarHtml(user) {
-  return `<span class="thread-avatar" aria-hidden="true">${user ? "Y" : "A"}</span>`;
+/// The two sides of a conversation, as the face and the name each message of
+/// theirs is headed with (#1664).
+///
+/// A caller that knows who they are says so — the panel knows the agent's
+/// harness and the reader's own name. One that does not gets "You", and the
+/// agent under whatever the conversation already calls it.
+function speakersOf(speakers, agentLabel) {
+  const user = { name: "You", ...speakers?.user };
+  const agent = { name: agentLabel || "Agent", ...speakers?.agent };
+  return {
+    user: { name: user.name, avatarHtml: chatAvatarHtml({ initial: user.initial || user.name }) },
+    agent: {
+      name: agent.name,
+      avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, initial: agent.name }),
+    },
+  };
 }
+
+/// The face of an agent that wrote in from elsewhere: its name's initial,
+/// squared off when it is the project's own agent.
+/// Who speaks in a timeline and the moment its times are read against, the two
+/// facts every message head is drawn from.
+const speakingAt = (speakers, agentLabel, now) => ({
+  speakers: speakersOf(speakers, agentLabel),
+  now: now ?? Date.now(),
+});
+
+const senderAvatarHtml = (sender) =>
+  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
 
 /// What a conversation nobody has named is called, so the second half of a
 /// reference is always something a reader can aim at.
@@ -1018,11 +1048,10 @@ const arrivalPressHtml = (key, cardId, open) =>
 
 /// A message another agent sent into this conversation.
 ///
-/// It is somebody else speaking, so it takes the side of the thread everything
-/// said to this agent takes — the left — and a colour of its own: the reader's
-/// own bubble is the reader's voice, and these are not their words. Above it
-/// stands the only thing that makes it readable at all, which is where it came
-/// from: the workspace or project, and the conversation it was said in.
+/// It is somebody else speaking, so its head is not a name out of this
+/// conversation but the only thing that makes it readable at all, which is
+/// where it came from: the workspace or project, and the conversation it was
+/// said in. Its face is that sender's, and the time stands beside both.
 ///
 /// What arrives is usually a report, and a report is long: laid into the
 /// conversation whole it buries everything said around it. So a long one is
@@ -1034,8 +1063,9 @@ function arrivedMessageHtml(message, agentLabel, context) {
   const cardId = `thread-arrival-${esc(key)}`;
   const long = arrivalRunsLong(message);
   const open = !long || context.threadState.arrivalIsOpen(key);
-  return `<article class="thread-message thread-comment from-agent"${sequenceAttribute(message)}>
-    <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}</div>
+  return `<article class="thread-message thread-comment from-agent chat-msg"${sequenceAttribute(message)}>
+    ${senderAvatarHtml(message.from_agent)}
+    <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>
     <div class="thread-comment-card${open ? "" : " thread-arrival-folded"}" id="${cardId}">${messageCardHtml(message, agentLabel, context)}</div>
     ${long ? arrivalPressHtml(key, cardId, open) : ""}
   </article>`;
@@ -1197,10 +1227,42 @@ function messageHtml(message, agentLabel, context) {
   if (kind === INCOMING_KINDS.agent) return arrivedMessageHtml(message, agentLabel, context);
   // An agent's own words are not incoming at all; only the reader's are.
   const user = isReaderMessage(message);
-  return `<article class="thread-message thread-comment ${user ? "user" : "agent"}"${sequenceAttribute(message)}>
-    ${avatarHtml(user)}
+  const speaker = user ? context.speakers.user : context.speakers.agent;
+  const head = chatMessageHeadHtml({ name: speaker.name, timeHtml: chatTimeHtml(message.created_at, context.now) });
+  return `<article class="thread-message thread-comment ${user ? "user" : "agent"} chat-msg${context.continues ? " thread-continues" : ""}"${sequenceAttribute(message)}>
+    ${speaker.avatarHtml}
+    ${head}
     <div class="thread-comment-card">${messageCardHtml(message, agentLabel, context)}</div>
   </article>`;
+}
+
+/// Which side a plain message is on and when it was said — what a speaker's
+/// run is read from. Nothing for every other row: an action line, a message
+/// sent elsewhere, a notice and an arrival each say who they are themselves.
+function runSideOf(item) {
+  if (item?.type !== "message") return null;
+  const message = item.data || {};
+  if (message.task_action || message.sent_to || incomingKindOf(message) !== INCOMING_KINDS.user) return null;
+  return {
+    speaker: isReaderMessage(message) ? "user" : "agent",
+    createdAt: message.created_at,
+    sequence: Number(message.sequence ?? NaN),
+  };
+}
+
+/// Whether what is unread starts between two messages, so the line is ruled
+/// somewhere between them and the lower one is the first thing under it.
+const unreadStartsBetween = (previous, current, unreadFrom) =>
+  Number.isFinite(unreadFrom) && previous.sequence < unreadFrom && current.sequence >= unreadFrom;
+
+/// Whether the message at `index` goes on under the head its speaker already
+/// has (`thread-continues`): the same side spoke last, a little while ago, on
+/// this side of the unread line.
+function continuesRunAt(topLevelItems, index, unreadFrom) {
+  const current = runSideOf(topLevelItems[index]);
+  if (!current) return false;
+  const previous = runSideOf(drawnBefore(topLevelItems, index, current.speaker === "agent"));
+  return continuesSpeakerRun(previous, current) && !unreadStartsBetween(previous, current, unreadFrom);
 }
 
 /** One formatter for every tick: `toLocaleString` stands a new one up per
@@ -1661,7 +1723,8 @@ function runEntry(run, digests, view, trailing) {
   let rows;
   const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view, limit, readSummary().count) : [];
   const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
-  const entry = withLazyHtml({ key: span.key, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
+  const createdAt = run[0].item?.data?.created_at;
+  const entry = withLazyHtml({ key: span.key, createdAt, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
     const summary = readSummary();
     const preview = open ? collapsedRows() : runRows();
     const hiddenCount = summary.count - actionRowCount(preview);
@@ -1899,12 +1962,15 @@ function taskMessageActivity(message, { place, agentLabels }) {
   };
 }
 
-function messageRow(item, index, agentLabel, { threadId, spoken, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed }) {
+function messageRow(item, index, agentLabel, { threadId, spoken, continues, view }) {
   const message = item.data || {};
   if (drawsNoRow(message)) return [];
+  const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now } = view;
   const offer = offerKey(threadId, message.id);
   const live = spoken && !threadState.isSending(offer);
-  const context = { live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed };
+  const context = {
+    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues,
+  };
   const row = withLazyHtml({ key: rowKey(message, index), item }, () => messageHtml(message, agentLabel, context));
   if (foldableTaskMessage(message)) row.activity = taskMessageActivity(message, context);
   return [row];
@@ -1939,15 +2005,25 @@ function timelineOf(sourceItems, agentLabel, place) {
 /// each item sits in the whole timeline, so a row drawn from a slice is the row
 /// the whole would have drawn.
 function rowsOfTimeline({ agentLabel, folding, topLevelItems, lastSpoken }, from, threadId, view) {
-  const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed } = view;
   return topLevelItems.slice(from).flatMap((item, offset) => {
     const index = from + offset;
-    return item.type === "message"
-      ? messageRow(item, index, agentLabel, {
-          threadId, spoken: index === lastSpoken, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed,
-        })
-      : [activityRow(item, index, agentLabel, folding)];
+    if (item.type !== "message") return [activityRow(item, index, agentLabel, folding)];
+    // A speaker going on is read against what was drawn before this row,
+    // which is there to read even when the slice starts below it.
+    const continues = continuesRunAt(topLevelItems, index, view.unreadFrom);
+    return messageRow(item, index, agentLabel, { threadId, spoken: index === lastSpoken, continues, view });
   });
+}
+
+/// The item that draws the row above this one: the one before it, past any
+/// message that draws no row of its own. `pastActivity` also looks past what
+/// the agent did, which is part of the agent's own turn and of nobody else's.
+function drawnBefore(topLevelItems, index, pastActivity = false) {
+  const looksPast = (item) => (item.type === "message" ? drawsNoRow(item.data || {}) : pastActivity);
+  for (let before = index - 1; before >= 0; before -= 1) {
+    if (!looksPast(topLevelItems[before])) return topLevelItems[before];
+  }
+  return null;
 }
 
 /// A pending row's paint identity survives its acknowledgement and real echo.
@@ -2057,11 +2133,17 @@ export function timelineEntries(
     // Whether the bridge holds conversation above everything passed in, which
     // keeps the row that shows more standing once the held entries run out.
     olderOnBridge,
+    // Who the two sides are (`speakersOf`), and the moment the times and day
+    // names are read against: now, unless a caller holds the clock.
+    speakers,
+    now,
   } = {},
 ) {
   const view = {
     sourceItems,
     agentLabel,
+    ...speakingAt(speakers, agentLabel, now),
+    unreadFrom,
     agentLabels,
     agentModels,
     secretMetadata,
@@ -2082,7 +2164,10 @@ export function timelineEntries(
   const sliced = slicedSpans(spans, slice, unreadFrom, timeline.folding);
   const entries = foldActivityRuns(rowsOfTimeline(timeline, firstItemOf(sliced), threadId, view), digests, view);
   return {
-    entries: [...earlierRow(slice, sliced, olderOnBridge), ...withUnreadLine(entries, unreadFrom, sourceItems)],
+    entries: [
+      ...earlierRow(slice, sliced, olderOnBridge),
+      ...withDateLines(withUnreadLine(entries, unreadFrom, sourceItems), view.now),
+    ],
     userTicks: userMessageTicksOf(timeline.topLevelItems),
     previewDigests: trailingPreviewDigests(entries),
     sliced: { hidden: sliced.hidden, floor: sliced.floor, anchors: sliced.anchors, tail: sliced.tail },
@@ -2127,10 +2212,7 @@ export const UNREAD_LINE_SELECTOR = ".thread-unread-line";
 /// Keyed like any other entry, so the reconciler rules it once and takes it
 /// away once — a line redrawn on every tick would flicker down a conversation
 /// an agent is writing into.
-const UNREAD_LINE_ENTRY = {
-  key: "unread",
-  html: '<div class="thread-unread-line" role="separator"><span>New</span></div>',
-};
+const UNREAD_LINE_ENTRY = { key: "unread", html: chatUnreadDividerHtml() };
 
 /// The entries with the unread line ruled into them.
 ///
@@ -2144,6 +2226,33 @@ function withUnreadLine(entries, unreadFrom, items) {
     : Number(entry.key) >= unreadFrom && agentSequences.has(Number(entry.key)));
   if (at < 0) return entries;
   return [...entries.slice(0, at), UNREAD_LINE_ENTRY, ...entries.slice(at)];
+}
+
+/// When an entry happened: a message or an event by its own record, a run of
+/// activity by the first thing in it.
+const entryCreatedAt = (entry) => entry.createdAt ?? entry.item?.data?.created_at;
+
+/// The entries with a line ruled above the first of each day.
+///
+/// Keyed by the day, so the reconciler rules it once and it stays put while the
+/// conversation grows under it. Days only move forward: an entry stamped
+/// before the one above it starts no day, so no day is ever ruled twice. An
+/// entry nobody stamped rules nothing. The line stands above the unread line
+/// when both fall in one place, because the unread line belongs against the
+/// message it marks.
+function withDateLines(entries, now) {
+  const ruled = [];
+  let day = "";
+  for (const entry of entries) {
+    const entryDay = chatDayKey(entryCreatedAt(entry));
+    if (entryDay > day) {
+      day = entryDay;
+      const above = ruled.at(-1) === UNREAD_LINE_ENTRY ? ruled.length - 1 : ruled.length;
+      ruled.splice(above, 0, { key: `date:${day}`, html: chatDateDividerHtml(day, now) });
+    }
+    ruled.push(entry);
+  }
+  return ruled;
 }
 
 const NO_RUNS_OPEN = new Set();
@@ -2372,7 +2481,9 @@ export function paintThreadEntries(container, built, options = {}) {
 }
 
 function paintTimelineRows(timeline, rows, motion) {
-  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html });
+  const arrivals = watchArrivals(timeline);
+  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html, onEnter: arrivals.onEnter });
+  arrivals.settle();
   painted.forEach((element, index) => {
     const row = rows[index];
     if (!row.runRows) return;
@@ -2893,7 +3004,10 @@ function mountViewingContext(root, inputId, viewingContext) {
   let paintedHtml = null;
   const paint = (context = viewingContext?.snapshot?.()) => {
     if (!tray) return;
-    const html = viewingContextChipsHtml(context, { removable: true });
+    const chips = viewingContextChipsHtml(context, { removable: true });
+    // Whether this place is the conversation's at all (core/chatContextGate.js)
+    // leads the line; the surface re-announces when the reader moves.
+    const html = contextGateHtml(viewingContext?.share?.(), Boolean(chips)) + chips;
     if (html === paintedHtml) return;
     paintedHtml = html;
     const expanded = new Set([...tray.querySelectorAll("details[data-context-group][open]")].map((detail) => detail.dataset.contextGroup));

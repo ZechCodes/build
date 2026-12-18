@@ -35,7 +35,7 @@ describe("the composer action row", () => {
   it("renders send as an icon-only arrow", () => {
     const html = markup();
     const button = html.slice(html.indexOf('class="btn primary composer-send"'));
-    expect(button.slice(0, 400)).toContain("lucide-arrow-right");
+    expect(button.slice(0, 400)).toContain("lucide-send");
     expect(button.slice(0, 400)).toContain('aria-label="Send message"');
     expect(button.slice(0, 400)).not.toContain(">Send<");
   });
@@ -88,7 +88,7 @@ describe("the send control", () => {
   it("shows send while a working agent has a draft", () => {
     const html = sendControlHtml({ sendId: "s", canInterrupt: true, hasDraft: true });
     expect(html).toContain('data-action="send"');
-    expect(html).toContain("lucide-arrow-right");
+    expect(html).toContain("lucide-send");
   });
 
   // The poll swaps the control in place — the composer around it is never

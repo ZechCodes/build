@@ -2,6 +2,57 @@
 
 > This describes the WebRTC path. See [Account types and hosted tunnels](<Account Types and Hosted Tunnels Plan.md>).
 
+## Global inbox and conversations · #1661 design (2026-12-15)
+
+The inbox and the workspace have independent selections. Opening a chat
+from another project leaves the current workspace, editor, selection and
+console in place. **Open in project** navigates to the owner. Only share
+viewing context with a conversation on the same device and project. Check
+the destination again when sending, including when answering an option.
+
+| Layout | Opening an item | Returning to work |
+| --- | --- | --- |
+| Workspace | A floating panel swaps the list for the conversation. | Back returns to the list. Clicking outside dismisses the panel. |
+| One column | A docked panel swaps the list for the conversation. | Back restores the list and keyboard position. |
+| Two columns | The conversation opens between the list and the workspace. | The list remains available for the next selection. |
+
+The layout icon and the inbox header's context menu offer the same three
+choices. Remember the preference across sessions. When space runs out,
+use One column below 1280 px and Workspace below 901 px. Restore the chosen
+layout as space returns. Carry the draft, focus and reading position with
+the conversation.
+
+The compact header groups device, project and type filters in one popover.
+Show the active filter count and offer Reset. **Mark all read** applies to
+matching rows at the time of the click, including those below the fold.
+Filtered-out items and subsequent messages stay unread. If a task needs
+details from the device, the first click requests them and leaves the task
+unread. **Try again** uses the current filters and the latest confirmed
+details, which can include messages received between clicks. Keep collapsed
+group headings accessible at the bottom. Maintain Unread, Working, Idle,
+Done order independently in the scrolling list and in the bottom stack.
+
+Task replies are comments on that task. Keep questions and replies visible.
+Fold consecutive actions by the same agent only when they belong to the
+task's own timeline. Split runs at comments, day changes and unread
+boundaries. Full conversations retain agent configuration, option replies
+and model controls. Both views place the Unread divider immediately above
+the first unread item.
+
+### Motion and color
+
+- Use 120 ms for selection and small controls, 190 ms for panels, group
+  movement and disclosure changes. Use `cubic-bezier(.2,0,0,1)` for both.
+- Start a reversal at the current visible position. Input, focus and read
+  tracking follow the new state immediately. A late animation callback
+  cannot take focus or close a pane that has since reopened.
+- Leave first paint, preference restoration and ordinary cache redraws
+  still. Switching on reduced motion settles the current movement immediately.
+- Use neutral grayscale surfaces across the app. Dark uses electric mint
+  (`#5AFFC2`) for active controls. Light uses `#00684F` for foreground
+  accents. Both use `#131313` on solid mint. System follows OS changes.
+  Retain distinct error, warning, diff and syntax colors.
+
 ## Watched inbox — #1610 implementation amendment (2026-12-14)
 
 Inbox opens with Unread expanded and Working, Idle and Done folded at the
@@ -27,32 +78,13 @@ TTL starts when the message is sent. Chips use the exact form
 `NAME · Scope · No expiry` or `NAME · Scope · 1 hour after sending`; staged
 chips can be removed and sent chips contain metadata only.
 
-## Conversation identity — #651 implementation amendment (2026-10-17)
+## Conversation identity · #1661
 
-The rail conversation header shows the agent's name on the large first line
-and its current work on a smaller second line. Topic changes retain the
-erase-then-type effect on the work line alone, with stable header geometry.
-An agent with no topic retains the shimmering “Starting” work line, regardless
-of lifecycle state. Clearing a topic erases back into Starting; the work line
-always keeps its space. An unnamed pinned project agent reads “Project agent”
-in both the header and tooltip. The harness glyph and watch control retain
-their positions beside the text. As of #662, conversation headers omit the
-model label; model details remain in the bubble tooltip. The harness glyph
-aligns with the inbox on phones, whether the conversation is pinned or a
-popover; desktop headers and the Agents overview retain their 16px inset.
-With the inbox collapsed, the toolbar reserves room for its trigger on the
-left and keeps Jump independently reachable on the right (#1618).
-Pinned-phone conversations and the Agents overview keep scrolling beneath
-their translucent glass headers.
-
-Conversation bubbles use a custom tooltip for cached identity, current work,
-turn runtime or idle state, harness, model and status. It opens on hover and
-visible keyboard focus, closes on click or pointer leave, stays within the
-viewport and replaces the native tooltip.
-It remains non-interactive: long work text is ellipsized to keep the fixed
-facts visible. Cached model labels or ids remain visible even when no compact
-model badge exists.
-Touch-only devices retain their existing tap behavior.
+Use the topic as the title. Show the harness glyph, agent name and project
+or workspace scope beneath it. Keep the name and controls in place when
+the topic changes. Show model controls in the composer. The Agents
+overview remains available from the console bar. In Workspace layout
+keep the inbox opener on the left and Jump reachable on the right.
 
 ## Workspace views — #522 implementation amendment (2026-10-13)
 

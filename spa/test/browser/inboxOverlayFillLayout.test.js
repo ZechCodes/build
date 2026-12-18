@@ -67,7 +67,7 @@ function expectedFill(context, state, theme) {
   if (context.projectPage && state.hover) return "var(--line2)";
   const inActiveBlock = context.grouped && context.activeProject;
   const standing = inActiveBlock ? "color-mix(in srgb, var(--accent-soft) 90%, var(--accent-ink))" : "var(--accent-soft)";
-  const base = state.active ? standing : inActiveBlock ? "var(--accent-soft)" : "var(--panel)";
+  const base = state.active ? standing : inActiveBlock ? "var(--accent-soft)" : "var(--inbox)";
   const ink = theme === "light" ? "var(--ink)" : "rgb(from var(--accent-ink) calc(r * .1) calc(g * .1) calc(b * .1))";
   const weight = theme === "light" ? "12%" : "70%";
   return state.hover ? `color-mix(in srgb, ${ink} ${weight}, ${base})` : base;

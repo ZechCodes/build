@@ -438,19 +438,37 @@ describe("where the menu opens", () => {
     return end < 0 ? "" : sheet.slice(body, end).replace(/\s+/g, " ");
   };
 
-  it("stands above the composer rather than over it, and is pressable", () => {
-    // The ring sits in the strip's column, which is beside the panel the
-    // composer is pinned to — and it is the press, so nothing may swallow it.
+  // The ring rides the status tools at the foot of the page (styles/layout.css):
+  // a part of that row, so it has no place of its own to keep in step with the
+  // console, and it is the press, so nothing may swallow it.
+  const layoutSheet = readFileSync(resolve("src/styles/layout.css"), "utf8");
+  const layoutRule = (selector) => {
+    const [, declarations] = `\n${layoutSheet}`.split(`\n${selector} {`);
+    return declarations?.slice(0, declarations.indexOf("}")).replace(/\s+/g, " ") ?? "";
+  };
+
+  it("takes its place from the status tools, and is pressable", () => {
     const iconRule = ruleFor("#connection-status");
-    expect(iconRule).toContain("bottom:8px");
+    expect(iconRule).toContain("flex:none");
+    expect(iconRule).not.toMatch(/position:|bottom:|right:/);
     expect(iconRule).not.toContain("pointer-events:none");
-    expect(ruleFor(".connection-menu")).toContain("z-index:39");
+    expect(sheet.match(/#connection-status \{/g)).toHaveLength(1);
   });
 
-  it("stands at the strip's right-hand end on a phone, above whatever the console takes", () => {
-    const narrow = sheet.slice(sheet.indexOf("@media (max-width: 760px)"));
-    expect(narrow).toMatch(/#connection-status \{[^}]*right:8px/);
-    expect(narrow).toMatch(/#connection-status \{[^}]*bottom:calc\(var\(--console-space, 0px\) \+ 8px\)/);
+  it("stands at the console bar's right-hand end at every width, with its menu above it", () => {
+    const tools = layoutRule("#status-tools");
+    expect(tools).toContain("position:absolute");
+    expect(tools).toContain("right:8px");
+    expect(tools).toContain("bottom:0");
+    expect(tools).toContain("height:var(--console-bar)");
+    expect(tools).toContain("z-index:38");
+    expect(ruleFor(".connection-menu")).toContain("z-index:39");
+    // The bar rises with a half console and stands under the toolbar with a
+    // full one; the tools go with it.
+    expect(layoutSheet).toContain(
+      '#view:has(#console-region[data-size="half"]) #status-tools {\n  bottom:calc(var(--console-half) - var(--console-bar)); }');
+    expect(layoutSheet).toContain(
+      '#view:has(#console-region[data-size="full"]) #status-tools { top:var(--toolbar-h); bottom:auto; }');
   });
 });
 

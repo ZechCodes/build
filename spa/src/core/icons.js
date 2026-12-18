@@ -44,6 +44,9 @@ export { default as ICON_CHEVRON_RIGHT } from "lucide-static/icons/chevron-right
 export { default as ICON_CHEVRON_LEFT } from "lucide-static/icons/chevron-left.svg?raw";
 export { default as ICON_MESSAGE_SQUARE } from "lucide-static/icons/message-square.svg?raw";
 export { default as ICON_EXTERNAL_LINK } from "lucide-static/icons/external-link.svg?raw";
+export { default as ICON_AT_SIGN } from "lucide-static/icons/at-sign.svg?raw";
+export { default as ICON_ARROW_UP } from "lucide-static/icons/arrow-up.svg?raw";
+export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
 export { default as ICON_CHECK } from "lucide-static/icons/check.svg?raw";
 // The chat overview's control in the rail strip (#117): stacked conversations,
 // not a maximize — it shows every chat, it does not enlarge this one.
@@ -70,3 +73,7 @@ export { default as ICON_FILE_VIDEO } from "lucide-static/icons/file-video.svg?r
 export { default as ICON_FILE_SPREADSHEET } from "lucide-static/icons/file-spreadsheet.svg?raw";
 export { default as ICON_PANEL_LEFT_CLOSE } from "lucide-static/icons/panel-left-close.svg?raw";
 export { default as ICON_PANEL_LEFT_OPEN } from "lucide-static/icons/panel-left-open.svg?raw";
+export { default as ICON_LINK } from "lucide-static/icons/link-2.svg?raw";
+export { default as ICON_LINK_OFF } from "lucide-static/icons/link-2-off.svg?raw";
+export { default as ICON_SEND } from "lucide-static/icons/send.svg?raw";
+export { default as ICON_COLUMNS } from "lucide-static/icons/columns-2.svg?raw";

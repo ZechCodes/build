@@ -3,7 +3,9 @@ import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { settled } from "./chatMenuSeed.mjs";
-import { flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+import {
+  awaitFlowAgent, clearFlowPage, flowAgents, flowRoster, flowTerminalShim, mountProjectFlow, openFlowAgent, projectFlowModules, showFlowChat,
+} from "./projectWorkspaceFlowFixture.mjs";
 
 let session;
 beforeAll(async () => {
@@ -14,20 +16,13 @@ beforeAll(async () => {
 });
 afterAll(async () => { await session?.close(); });
 
-const PIN = '[data-bubble="agent"][data-agent="project-pin"]';
-const CHILD_PIN = '[data-bubble="project"][data-agent="project-owner"]';
-const SIBLING = '[data-bubble="agent"][data-agent="project-sibling"]';
-const CREATED = '[data-bubble="agent"][data-agent="project-created"]';
 const INPUT = ".thread-composer textarea";
 const SAVED_CONTENT = "# shared source wording\n";
 const callsTo = (page, method) => page.evaluate((method) => window.__flowCalls.filter((call) => call.method === method), method);
 
-async function selectAgent(page, selector) {
-  await page.locator(selector).focus();
-  await page.keyboard.press("Enter");
-  await page.locator(INPUT).waitFor();
-  await settled(page);
-}
+const hostedAgent = (page) => page.evaluate(() => new URLSearchParams(location.hash.split("?")[1] || "").get("agent"));
+const awaitHostedAgent = (page, agentId) => page.waitForFunction((agentId) =>
+  new URLSearchParams(location.hash.split("?")[1] || "").get("agent") === agentId, agentId);
 
 async function openSourceShell(page, sourceId) {
   await page.getByLabel("Terminal source", { exact: true }).selectOption(sourceId);
@@ -36,15 +31,21 @@ async function openSourceShell(page, sourceId) {
   await page.locator(".project-terminal-screen").waitFor();
 }
 
+// The strip's + went with the right rail (#1667). The rail's own form for a
+// project worker is reached by the page's new-agent link; the inbox's create
+// dialog is the visible way to add one.
 async function createWorker(page) {
-  await selectAgent(page, '[data-bubble="add"]');
+  await page.evaluate(() => window.__flowNavigate({
+    ...window.__layoutModules.app.App.route, agent: undefined, agentView: undefined, newAgent: true,
+  }));
+  await page.locator(".rail-newagent").waitFor();
   expect(await page.locator(".rail-worker-notice").textContent()).toContain("Files, Git index and current branch are shared");
   await page.locator('.rail-harness-picker [data-provider="codex"]').click();
   await page.locator("[data-new-agent-name]").fill("Release helper");
   await page.locator(INPUT).fill("Check the local base commit");
   await page.locator(".composer-send").click();
   await page.waitForFunction(() => window.__flowCalls.some((call) => call.method === "thread.post"));
-  await page.locator(CREATED).waitFor();
+  await awaitHostedAgent(page, "project-created");
 }
 
 for (const width of [390, 1280]) {
@@ -53,9 +54,7 @@ for (const width of [390, 1280]) {
       await mountProjectFlow(page, basePath);
       expect(await callsTo(page, "term.create")).toEqual([]);
       expect(await callsTo(page, "term.attach")).toEqual([]);
-      const bubbles = await page.locator(".rail-strip > *").evaluateAll((nodes) => nodes.map((node) =>
-        node.getAttribute("role") === "separator" ? "separator" : node.dataset.agent || node.dataset.bubble));
-      expect(bubbles.slice(0, 4)).toEqual(["project-pin", "separator", "project-sibling", "add"]);
+      expect(await page.locator("#conversation-host").getAttribute("data-conversation")).toBe("none");
       expect(await page.locator('[data-directory]').count()).toBe(4);
       await captureLayout(page, `538-changes-${width}.png`);
 
@@ -97,7 +96,10 @@ for (const width of [390, 1280]) {
       await page.locator('[data-directory="docs"]').click();
       await page.waitForFunction(() => document.querySelector('[data-surface="docs"]')?.textContent.includes("shared source wording"));
       await page.locator('[data-surface="docs"] .csinput').fill("Keep the Docs commit draft");
-      await selectAgent(page, SIBLING);
+      // The page's agents stand in the Agents overview: the project's own, then
+      // each workspace's.
+      expect(await flowRoster(page)).toEqual(["project-sibling:current", "project-pin:current", "child-agent:workspace"]);
+      await openFlowAgent(page, "project-sibling");
       await page.locator(INPUT).fill("Keep this sibling conversation draft");
       await createWorker(page);
       const added = (await callsTo(page, "agent.add"))[0];
@@ -131,6 +133,7 @@ for (const width of [390, 1280]) {
         params: { task_id: "task-acceptance", assignee: { kind: "agent", agent_id: "project-created" } } }]);
       expect(await page.evaluate(() => window.__flowAssignmentAnswer.task.links.workspace_ids)).toEqual([]);
 
+      await clearFlowPage(page);
       await page.locator("#console-toggle").click();
       await openSourceShell(page, "code");
       await openSourceShell(page, "assets");
@@ -140,14 +143,17 @@ for (const width of [390, 1280]) {
         { project_id: "p", source_id: "assets", source_path: "/fixture/assets" },
       ]);
       await captureLayout(page, `538-console-${width}.png`);
-      // The phone's chat card dismisses when the source console is used.
-      if (width === 390) await selectAgent(page, CREATED);
+      // A phone's floating panel was put away to use the page; the toolbar's
+      // inbox button brings the same conversation back.
+      await showFlowChat(page);
+      expect(await hostedAgent(page)).toBe("project-created");
       await page.locator(INPUT).fill("Keep this worker draft on return");
 
       // Mount the real child Changes view with colliding source IDs, so its
       // checkout content must remain separate from the original sources.
       await page.evaluate(() => window.__flowNavigate({ name: "workspace", deviceId: "flow-device", projectId: "p", workspaceId: "child", tab: "changes", sourceId: "code", agent: "child-agent" }));
       await page.locator('[data-surface="code"] .workspace-refbar').waitFor();
+      await clearFlowPage(page);
       expect(await page.locator('[data-directory="code"]').textContent()).toContain("Child Code");
       expect(await page.locator('[data-surface="code"] .workspace-refbar').textContent()).toContain("build/local-commit-workspace");
       if (width === 390) await page.getByRole("button", { name: "Show commits", exact: true }).click();
@@ -158,11 +164,14 @@ for (const width of [390, 1280]) {
         params: { workspace_id: "child", source_id: "code", entity_id: "child-owner", paths: ["CHILD.md"] } });
       await page.locator('[data-directory="assets"]').click();
       expect(await page.locator('[data-surface="assets"]').textContent()).toContain("Child Assets has no Git repository");
-      await page.locator('[data-agent="child-agent"]').waitFor();
-      expect(await page.locator(CREATED).count()).toBe(0);
-      expect(await page.locator(SIBLING).count()).toBe(0);
-      expect(await page.locator(CHILD_PIN).count()).toBe(1);
-      await selectAgent(page, CHILD_PIN);
+      // The workspace's own section holds its agent alone; the project's
+      // coordinator is reached alongside it and still speaks for the project.
+      const childRoster = await flowRoster(page);
+      expect(childRoster.filter((row) => row.endsWith(":current"))).toEqual(["child-agent:current"]);
+      expect(childRoster).toContain("project-pin:alongside");
+      await page.locator('[data-overview-agent="project-pin"]').click();
+      await page.locator(INPUT).waitFor();
+      await settled(page);
       expect(await page.locator(".thread-items").textContent()).toContain("Cached Build: Build coordinator");
       await page.locator(INPUT).fill("Check this child from the coordinator conversation");
       await page.locator(".composer-send").click();
@@ -170,13 +179,11 @@ for (const width of [390, 1280]) {
         && call.params.body === "Check this child from the coordinator conversation"));
       const childPost = (await callsTo(page, "thread.post")).find((call) => call.params.body === "Check this child from the coordinator conversation");
       expect(childPost.params).toMatchObject({ entity_id: "project-owner", agent_id: "project-pin", conversation_id: "conversation-project-pin" });
-      expect(await page.locator(CREATED).count()).toBe(0);
-      expect(await page.locator(SIBLING).count()).toBe(0);
       await page.evaluate(async () => {
         const route = await window.__layoutModules.returnRoute.projectReturnRoute(window.__flowDevices["flow-device"].record);
         await window.__flowNavigate({ ...route, agent: "project-created" });
       });
-      await page.locator(CREATED).waitFor();
+      await awaitHostedAgent(page, "project-created");
       await page.locator(INPUT).waitFor();
       expect(await page.locator(INPUT).inputValue()).toBe("Keep this worker draft on return");
       expect(await page.locator('[data-directory="code"]').textContent()).toContain("Code");
@@ -186,39 +193,41 @@ for (const width of [390, 1280]) {
       expect(await page.locator(".console-tab-name").allTextContents()).toEqual(["Code · Source shell", "Assets · Source shell"]);
       expect(await callsTo(page, "term.close")).toEqual([]);
 
-      // Project-hosted task context retains these workers; a task assignee is
-      // never used to invent a workspace host for its shell.
-      const sameStrip = await page.evaluate(() => {
+      // A task page of the project keeps the worker's conversation mounted; a
+      // task assignee is never used to invent a workspace host for its shell.
+      const sameConversation = await page.evaluate((input) => {
         const { app, shell } = window.__layoutModules;
-        const strip = document.querySelector(".rail-strip");
+        const composer = document.querySelector(input);
         app.App.route = { ...app.App.route, name: "trackerTask", taskId: "task-acceptance" };
         shell.standShell(app.App.route);
-        return strip === document.querySelector(".rail-strip");
-      });
-      expect(sameStrip).toBe(true);
-      expect(await page.locator(CREATED).count()).toBe(1);
+        return composer === document.querySelector(input);
+      }, INPUT);
+      expect(sameConversation).toBe(true);
+      expect(await page.locator("#rail-panel .rail-head").textContent()).toContain("Release helper");
       await page.evaluate(() => window.__flowNavigate({ name: "project", deviceId: "flow-device", projectId: "p", tab: "changes", sourceId: "docs", agent: "project-created" }));
       await settled(page);
-      // Same-agent navigation closes the phone overlay and keeps desktop chat open.
-      await page.locator(INPUT).waitFor({ state: width === 390 ? "hidden" : "visible" });
       // The shared Git pane holds async repaints while a commit draft exists.
       // Explicitly revisit Docs to paint its retained body with that draft.
+      await clearFlowPage(page);
       await page.locator('[data-directory="code"]').click();
       await page.locator('[data-directory="docs"]').click();
-      if (!await page.locator(INPUT).isVisible()) await selectAgent(page, CREATED);
+      await showFlowChat(page);
+      expect(await page.locator(INPUT).inputValue()).toBe("Keep this worker draft on return");
       await page.waitForFunction(() => document.querySelector('[data-surface="docs"]')?.textContent.includes("shared source wording"));
       await captureLayout(page, `538-agent-separator-${width}.png`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.locator(".rail-remove").click();
       await page.locator("[data-confirm-ok]").click();
-      await page.locator(CREATED).waitFor({ state: "detached" });
+      await page.waitForFunction(() => window.__flowCalls.some((call) => call.method === "agent.remove"));
       expect(await callsTo(page, "agent.remove")).toEqual([{ deviceId: "flow-device", method: "agent.remove",
         params: { entity_id: "project-owner", agent_id: "project-created" } }]);
-      expect(await page.locator(PIN).count()).toBe(1);
-      await selectAgent(page, SIBLING);
+      await awaitFlowAgent(page, "project-created", false);
+      expect(await flowAgents(page)).toContain("project-pin");
+      await openFlowAgent(page, "project-sibling");
       expect(await page.locator(INPUT).inputValue()).toBe("Keep this sibling conversation draft");
       expect(await page.locator('.thread-items').textContent()).toContain("Cached Build: Docs worker");
       expect(await page.locator('[data-surface="docs"] .csinput').inputValue()).toBe("Keep the Docs commit draft");
+      await clearFlowPage(page);
       await page.locator('.console-tab').filter({ hasText: "Assets · Source shell" }).locator('[data-close]').click();
       await page.waitForFunction(() => !document.querySelector(".console-tabs")?.textContent.includes("Assets · Source shell"));
       expect((await callsTo(page, "term.close"))[0].params).toEqual({ project_id: "p", source_id: "assets", source_path: "/fixture/assets", term_id: "term-assets" });
@@ -231,7 +240,7 @@ it("paints a cold cache, reconnects without losing source or agent drafts, then 
   await session.withPage(async ({ page, basePath }) => {
     await mountProjectFlow(page, basePath, { greeting: false });
     await page.locator('[data-surface="code"] .csinput').fill("Cold cache commit draft");
-    await selectAgent(page, SIBLING);
+    await openFlowAgent(page, "project-sibling");
     await page.locator(INPUT).fill("Cold cache worker draft");
     expect(await callsTo(page, "git.status")).toEqual([]);
     expect(await callsTo(page, "agent.list")).toEqual([]);
@@ -248,9 +257,8 @@ it("paints a cold cache, reconnects without losing source or agent drafts, then 
     }
     await page.evaluate(() => { window.__flowCalls.length = 0; });
     await page.evaluate(() => window.__flowGreet("flow-device", false));
-    await page.locator(SIBLING).waitFor({ state: "detached" });
-    expect(await page.locator(PIN).count()).toBe(1);
-    expect(await page.locator('[data-bubble="add"]').count()).toBe(0);
+    await awaitFlowAgent(page, "project-sibling", false);
+    expect(await flowAgents(page)).toContain("project-pin");
     await page.locator('[data-directory="docs"]').click();
     expect(await page.locator('[data-surface="docs"]').textContent()).toContain("Update this device");
     await page.locator("#console-toggle").click();
@@ -258,8 +266,8 @@ it("paints a cold cache, reconnects without losing source or agent drafts, then 
     const calls = await page.evaluate(() => window.__flowCalls);
     expect(calls.filter((call) => call.params.source_id || call.params.source_path || call.params.include_project_workers || call.params.project_role)).toEqual([]);
     await page.evaluate(() => window.__flowGreet());
-    await page.locator(SIBLING).waitFor();
-    await selectAgent(page, SIBLING);
+    await awaitFlowAgent(page, "project-sibling");
+    await openFlowAgent(page, "project-sibling");
     expect(await page.locator(INPUT).inputValue()).toBe("Cold cache worker draft");
     await page.locator('[data-directory="code"]').click();
     expect(await page.locator('[data-surface="code"] .csinput').inputValue()).toBe("Cold cache commit draft");
@@ -270,7 +278,7 @@ it("keeps colliding device/source/agent/terminal IDs distinct and refuses a move
   await session.withPage(async ({ page, basePath }) => {
     await mountProjectFlow(page, basePath);
     await page.locator('[data-surface="code"] .csinput').fill("First device commit draft");
-    await selectAgent(page, SIBLING);
+    await openFlowAgent(page, "project-sibling");
     await page.locator(INPUT).fill("First device worker draft");
     await page.locator("#console-toggle").click();
     await openSourceShell(page, "code");

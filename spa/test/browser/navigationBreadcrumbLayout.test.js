@@ -51,7 +51,6 @@ it("B3 task_route_host", async () => {
     expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(2);
     expect(await page.locator(".task-page-marks").textContent()).toContain("#542");
     expect(await page.locator("#toolbar [data-tasks-parent], #toolbar .tb-leaf").count()).toBe(0);
-    await page.locator(".rail-panel").evaluate((panel) => panel.setAttribute("aria-hidden", "true"));
     await page.locator("[data-tasks-parent]").click({ timeout: 5000 });
     await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
     expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "workspace", workspaceId: "current", tab: "tasks", view: "board" });
@@ -90,7 +89,6 @@ it.each(["projectTask", "branch"])("B3 task_route_host preserves %s ancestry and
     if (kind === "projectTask") {
       expect(await page.locator(".tb-breadcrumbs ol li").count()).toBe(1);
       expect(await page.locator(".task-page-head [data-tasks-parent]").count()).toBe(1);
-      await page.locator(".rail-panel").evaluate((panel) => panel.setAttribute("aria-hidden", "true"));
       await page.locator("[data-tasks-parent]").click({ timeout: 5000 });
       await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
       expect(await page.evaluate(() => window.__navigationHarness.navigations[0])).toMatchObject({ name: "project", projectId: "build", tab: "tasks" });
@@ -110,8 +108,18 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
     await mountNavigationBreadcrumbs(page, basePath, { kind });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect((await page.locator("#toolbar").boundingBox()).height).toBe(44);
-    const agent = await page.evaluate(() => ({ toolbarBottom: document.querySelector("#toolbar").getBoundingClientRect().bottom, overlayTop: document.querySelector(".rail-panel").getBoundingClientRect().top }));
-    expect(Math.abs(agent.overlayTop - agent.toolbarBottom), JSON.stringify(agent)).toBeLessThanOrEqual(1);
+    // The conversation no longer overlays the page on a phone: it stands in the
+    // floating panel, which hangs under the toolbar once it has opened. This
+    // fixture mounts no inbox shell, so nothing is wired to the opener and the
+    // layout controller opens the panel itself.
+    await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(true));
+    await page.waitForFunction(() => document.body.classList.contains("panel-open") && !document.querySelector("#side-panel").getAnimations().length);
+    const panel = await page.evaluate(() => ({ toolbarBottom: document.querySelector("#toolbar").getBoundingClientRect().bottom, overlayTop: document.querySelector("#side-panel").getBoundingClientRect().top, shown: getComputedStyle(document.querySelector("#side-panel")).visibility }));
+    expect(panel.shown).toBe("visible");
+    expect(panel.overlayTop, JSON.stringify(panel)).toBeGreaterThanOrEqual(panel.toolbarBottom);
+    expect(panel.overlayTop - panel.toolbarBottom, JSON.stringify(panel)).toBeLessThanOrEqual(8);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.body.classList.contains("panel-open"));
     await page.evaluate(() => {
       const consoleRegion = document.querySelector("#console-region");
       consoleRegion.innerHTML = '<div class="console">Offline console geometry probe</div>';
@@ -194,23 +202,25 @@ it.each([280, 240])("B4 constrained %spx toolbar wraps only when controls need a
   }, { width, height: 740, hasTouch: true });
 }, 30_000);
 
-it.each(["light", "dark"])("B4 pinned_inbox_resize_keeps_ordinary_toolbar_one_row %s", async (theme) => {
+it.each(["light", "dark"])("B4 docked_inbox_resize_keeps_ordinary_toolbar_one_row %s", async (theme) => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationBreadcrumbs(page, basePath, { longNames: true, theme, inboxPinned: true });
-    expect(await page.locator("body").evaluate((body) => body.classList.contains("inbox-collapsed"))).toBe(false);
+    await mountNavigationBreadcrumbs(page, basePath, { longNames: true, theme, layout: "one" });
+    expect(await page.locator("body").evaluate((body) => body.dataset.layout)).toBe("one");
     expect((await page.locator("#toolbar").boundingBox()).height).toBe(44);
     await page.setViewportSize({ width: 320, height: 740 });
-    await page.waitForFunction(() => document.querySelector("#toolbar").getBoundingClientRect().width === 290);
+    await page.waitForFunction(() => document.body.dataset.layout === "workspace" && !document.getAnimations().length);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const dimensions = await page.evaluate(() => {
       const rect = (selector) => {
         const { x, y, width, height, right, bottom } = document.querySelector(selector).getBoundingClientRect();
         return { x, y, width, height, right, bottom };
       };
-      return { toolbar: rect("#toolbar"), workspace: rect('[data-select="workspace"]'), caret: rect(".tb-workspace .tb-caret"), lock: rect("[data-workspace-lock]"), toolbarHeight: getComputedStyle(document.querySelector("#view")).getPropertyValue("--toolbar-h").trim(), inboxCollapsed: document.body.classList.contains("inbox-collapsed"), scrollWidth: document.documentElement.scrollWidth };
+      return { toolbar: rect("#toolbar"), workspace: rect('[data-select="workspace"]'), caret: rect(".tb-workspace .tb-caret"), lock: rect("[data-workspace-lock]"), toolbarHeight: getComputedStyle(document.querySelector("#view")).getPropertyValue("--toolbar-h").trim(), layout: [document.body.dataset.layoutPref, document.body.dataset.layout], scrollWidth: document.documentElement.scrollWidth };
     });
-    expect(dimensions.inboxCollapsed).toBe(false);
-    expect(dimensions.toolbar.width).toBe(290);
+    // The preference is kept; the width alone puts the panel away.
+    expect(dimensions.layout).toEqual(["one", "workspace"]);
+    // The page has the whole width between the gaps: no rail strip stands beside it.
+    expect(dimensions.toolbar.width).toBe(300);
     expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
     expect(dimensions.toolbarHeight).toBe("44px");
     expect(dimensions.workspace.height).toBe(44);

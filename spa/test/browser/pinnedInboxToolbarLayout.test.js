@@ -11,7 +11,21 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
+// The pin this file was named for is gone. What it guarded is not: the
+// toolbar gives the inbox opener its slot while the side panel floats
+// (Workspace) and takes it back once the panel is docked (One column), with
+// the same nodes, focus, scroll and console bounds on every frame between.
 const settle = (page) => page.waitForTimeout(450);
+
+/** Open the layout menu from the inbox head's own button, as a reader does:
+ *  in Workspace the panel is opened from the toolbar first. */
+async function openLayoutMenu(page) {
+  if (await page.evaluate(() => document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open"))) {
+    await page.locator("#inbox-open").click();
+  }
+  await page.locator("#inbox-rail [data-layout-menu]:visible").first().click();
+  await page.locator('[role="menuitemradio"][data-layout-choice]').first().waitFor();
+}
 
 const toolbarGeometry = (page) => page.evaluate(() => {
   const bar = document.querySelector("#toolbar").getBoundingClientRect();
@@ -21,10 +35,18 @@ const toolbarGeometry = (page) => page.evaluate(() => {
     workspaces: inset('[data-select="workspace"]'), height: bar.height };
 });
 
-// Observe the real CSS/grid/rail animation, rather than comparing only the
+// Observe the real CSS/grid animation, rather than comparing only the
 // resulting markup. The toolbar must retain its nodes and focus on every frame.
-async function samplePinTransition(page, collapsed, { reverseToward = null } = {}) {
-  return page.evaluate(async ({ collapsed, reverseToward }) => {
+// With the layout menu open the change is the press of its row; otherwise it
+// is the controller's own, as a width fallback or a restored preference makes it.
+async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
+  return page.evaluate(async ({ mode, reverseToward }) => {
+    const choose = (wanted) => {
+      const row = document.querySelector(`[role="menuitemradio"][data-layout-choice="${wanted}"]`);
+      if (row) row.click();
+      else window.__layoutModules.layout.setLayoutPreference(wanted);
+    };
+    const viaMenu = Boolean(document.querySelector('[role="menuitemradio"][data-layout-choice]'));
     const toolbar = document.querySelector(".toolbar");
     const nodes = [toolbar, ...toolbar.querySelectorAll("*")];
     const visibleNodes = nodes.filter((node) => getComputedStyle(node).display !== "none");
@@ -47,16 +69,22 @@ async function samplePinTransition(page, collapsed, { reverseToward = null } = {
       const pane = document.querySelector("#inbox-rail");
       const paneRect = pane.getBoundingClientRect();
       const paneStyle = getComputedStyle(pane);
-      const paneVisible = paneStyle.visibility === "visible" && paneStyle.pointerEvents !== "none";
+      // A pane on its way out is inert at once, however much of it still shows.
+      const paneVisible = paneStyle.visibility === "visible" && paneStyle.pointerEvents !== "none"
+        && !pane.closest("[inert]") && paneRect.width >= 2;
       frames.push({
         retained: current.length === nodes.length && nodes.every((node, index) => node === current[index] && node.isConnected),
         visible: visibleNodes.every((node) => {
           const style = getComputedStyle(node);
           return !node.hidden && style.display !== "none" && style.visibility === "visible" && Number(style.opacity) > 0;
         }),
-        focus: document.activeElement === focused,
-        // The existing rail FLIP may cover the bar during unpin. Covered
-        // points must stay owned by the pane; uncovered target edges work.
+        // A choice in the menu hands focus on (to the menu's button, or to the
+        // opener when the panel floats shut): it must land somewhere live.
+        focus: viaMenu
+          ? document.activeElement !== document.body && !document.activeElement.closest("[inert]")
+          : document.activeElement === focused,
+        // The panel may cover the bar while it moves. Covered points must
+        // stay owned by the pane; uncovered target edges work.
         hit: hitNodes.every((node, index) => {
           const { x, y } = points[index];
           const covered = paneVisible && x > paneRect.left && x < paneRect.right && y > paneRect.top && y < paneRect.bottom;
@@ -78,14 +106,14 @@ async function samplePinTransition(page, collapsed, { reverseToward = null } = {
       });
     };
     sample();
-    await window.__layoutModules.inbox.setInboxCollapsed(collapsed, { animate: true, persist: false, reveal: false });
+    choose(mode);
     let pending = reverseToward !== null;
     const reverse = () => {
       pending = false;
-      void window.__layoutModules.inbox.setInboxCollapsed(!collapsed, { animate: true, persist: false, reveal: false });
+      choose(mode === "one" ? "workspace" : "one");
     };
     // Use the project breadcrumb's moving inset to wait for visible progress.
-    // A timer can undo the pin before Chromium delivers a single frame.
+    // A timer can undo the change before Chromium delivers a single frame.
     // Reduced motion has no intermediate position, so keep its timed reversal.
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (pending && reduced) setTimeout(reverse, 80);
@@ -106,7 +134,7 @@ async function samplePinTransition(page, collapsed, { reverseToward = null } = {
     });
     observer.disconnect();
     return { frames, childChanges };
-  }, { collapsed, reverseToward });
+  }, { mode, reverseToward });
 }
 
 function expectStableTransition({ frames, childChanges }, { animated = true } = {}) {
@@ -136,26 +164,21 @@ function expectStableTransition({ frames, childChanges }, { animated = true } = 
 }
 
 for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
-  it(`reclaims the pinned inbox slot with the same toolbar nodes throughout pin/unpin ${width}px ${theme}`, async () => {
+  it(`reclaims the docked inbox's slot with the same toolbar nodes throughout a layout change ${width}px ${theme}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "project", inboxHeader: true });
-      // At the desktop breakpoint, leave room for a single row. At 1280px
-      // both panels remain open, as in the reported project-page layout.
-      if (width === 901) await page.evaluate(() => {
-        document.querySelector("#agent-rail").classList.add("rail-collapsed");
-        document.querySelector(".rail-panel").setAttribute("aria-hidden", "true");
-      });
-      await page.evaluate(() => window.__layoutModules.inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: false }));
+      await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "project", inboxHeader: true, layout: "workspace" });
       await settle(page);
-      const unpinned = await toolbarGeometry(page);
-      await captureLayout(page, `pinned-inbox-${width}-${theme}-unpinned.png`);
-      expect(unpinned.inboxGlyph).not.toBeNull();
-      expect(unpinned.project).toBeGreaterThan(unpinned.inboxGlyph);
-      expect(unpinned.glyph).toBeGreaterThan(unpinned.workspaces);
-      await page.locator(".tb-jump").focus();
-      const pin = await samplePinTransition(page, false);
-      const pinned = await toolbarGeometry(page);
-      await captureLayout(page, `pinned-inbox-${width}-${theme}-pinned.png`);
+      expect(await page.evaluate(() => document.body.dataset.layout)).toBe("workspace");
+      const floating = await toolbarGeometry(page);
+      await captureLayout(page, `docked-inbox-${width}-${theme}-floating.png`);
+      expect(floating.inboxGlyph).not.toBeNull();
+      expect(floating.project).toBeGreaterThan(floating.inboxGlyph);
+      expect(floating.glyph).toBeGreaterThan(floating.workspaces);
+      await openLayoutMenu(page);
+      const dock = await sampleLayoutChange(page, "one");
+      expect(await page.evaluate(() => document.body.dataset.layout)).toBe("one");
+      const docked = await toolbarGeometry(page);
+      await captureLayout(page, `docked-inbox-${width}-${theme}-docked.png`);
       expect(await page.locator("#inbox-open").isVisible()).toBe(false);
       const target = await page.locator(".tb-jump").boundingBox();
       expect(target.width).toBeGreaterThanOrEqual(44);
@@ -177,14 +200,19 @@ for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
       });
       await page.mouse.click(paneEdge.x, paneEdge.y);
       expect(await page.evaluate(() => window.__paneEdgeHit)).toBe(true);
-      await page.locator(".tb-jump").focus();
-      const unpin = await samplePinTransition(page, true);
-      expectStableTransition(pin);
-      expectStableTransition(unpin);
-      expect(pinned.glyph).toBeGreaterThan(pinned.workspaces);
-      expect(unpinned.project).toBeGreaterThan(pinned.project);
-      expect(pinned.height).toBe(44);
-      expect(await toolbarGeometry(page)).toEqual(unpinned);
+      await openLayoutMenu(page);
+      const float = await sampleLayoutChange(page, "workspace");
+      expectStableTransition(dock);
+      expectStableTransition(float);
+      expect(docked.glyph).toBeGreaterThan(docked.workspaces);
+      expect(floating.project).toBeGreaterThan(docked.project);
+      expect(docked.height).toBe(44);
+      // Back in Workspace the panel floats shut and the opener has the focus
+      // the menu gave up.
+      expect(await page.evaluate(() => ({ layout: document.body.dataset.layout,
+        open: document.body.classList.contains("panel-open"), focus: document.activeElement?.id })))
+        .toEqual({ layout: "workspace", open: false, focus: "inbox-open" });
+      expect(await toolbarGeometry(page)).toEqual(floating);
       expect(await page.locator("#inbox-open").isVisible()).toBe(true);
       // Toolbar spacing must not move a full console.
       await page.evaluate(() => {
@@ -202,9 +230,8 @@ for (const motion of ["no-preference", "reduce"]) {
   it(`retains nodes, console bounds, scroll and focus across reversal and resizing with ${motion} motion`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: motion });
-      await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true });
+      await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true, layout: "workspace" });
       await page.evaluate(async () => {
-        await window.__layoutModules.inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: false });
         const console = document.querySelector("#console-region");
         console.innerHTML = '<div class="console"><div class="console-head">Console</div><div id="console-scroll" style="overflow:auto"><button class="btn" id="console-focus" style="position:sticky;top:12px;margin:12px">Console focus</button><div style="height:2000px">Console content</div></div></div>';
         console.dataset.size = "full";
@@ -213,22 +240,26 @@ for (const motion of ["no-preference", "reduce"]) {
         window.__keptSwitcher = document.querySelector(".tb-jump");
       });
       await settle(page);
-      const pin = await samplePinTransition(page, false);
-      expectStableTransition(pin, { animated: motion !== "reduce" });
-      expectStableTransition(await samplePinTransition(page, true), { animated: motion !== "reduce" });
-      const reverseToward = pin.frames.at(-1).projectInset;
-      expectStableTransition(await samplePinTransition(page, false, { reverseToward }), { animated: motion !== "reduce" });
-      expect(await page.evaluate(() => document.body.classList.contains("inbox-collapsed"))).toBe(true);
-      await page.evaluate(() => window.__layoutModules.inbox.setInboxCollapsed(false, { animate: true, persist: false, reveal: false }));
+      const dock = await sampleLayoutChange(page, "one");
+      expectStableTransition(dock, { animated: motion !== "reduce" });
+      expectStableTransition(await sampleLayoutChange(page, "workspace"), { animated: motion !== "reduce" });
+      const reverseToward = dock.frames.at(-1).projectInset;
+      expectStableTransition(await sampleLayoutChange(page, "one", { reverseToward }), { animated: motion !== "reduce" });
+      expect(await page.evaluate(() => document.body.dataset.layout)).toBe("workspace");
+      // A narrower window while the dock is still moving falls back to
+      // Workspace, and the wider one restores the choice.
+      await page.evaluate(() => window.__layoutModules.layout.setLayoutPreference("one"));
       await page.waitForTimeout(60);
       await page.setViewportSize({ width: 900, height: 800 });
       await settle(page);
+      expect(await page.evaluate(() => [document.body.dataset.layout, document.body.dataset.layoutPref])).toEqual(["workspace", "one"]);
       expect(await page.locator("#view").evaluate((view) => {
         const style = getComputedStyle(view);
         return [style.marginLeft, style.paddingLeft];
       })).toEqual(["0px", "0px"]);
       await page.setViewportSize({ width: 1280, height: 800 });
       await settle(page);
+      expect(await page.evaluate(() => document.body.dataset.layout)).toBe("one");
       expect(await page.evaluate(() => document.querySelector(".tb-jump") === window.__keptSwitcher)).toBe(true);
       expect(await page.evaluate(() => document.activeElement?.id)).toBe("console-focus");
       expect(await page.locator("#console-scroll").evaluate((scroll) => scroll.scrollTop)).toBe(180);
@@ -239,21 +270,25 @@ for (const motion of ["no-preference", "reduce"]) {
 }
 
 for (const width of [390, 900]) {
-  it(`keeps the narrow inbox overlay trigger and unpinned spacing ${width}px`, async () => {
+  it(`keeps the narrow floating inbox's opener and its toolbar spacing ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true });
+      // One column is the saved choice; this width has no room to dock it.
+      await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true, layout: "one" });
       await settle(page);
       const before = await toolbarGeometry(page);
       expect(before.glyph).toBeGreaterThan(before.workspaces);
-      expect(await page.locator("#inbox-collapse").isVisible()).toBe(false);
+      expect(await page.evaluate(() => [document.body.dataset.layout, document.body.dataset.layoutPref])).toEqual(["workspace", "one"]);
       expect(await page.locator("#inbox-open").isVisible()).toBe(true);
       await page.locator("#inbox-open").tap();
+      await page.locator("body.panel-open").waitFor({ state: "attached" });
       expect(await page.locator("#inbox-rail").isVisible()).toBe(true);
       expect(await page.locator("#inbox-open").isVisible()).toBe(true);
       await page.locator("#inbox-open").tap();
+      await page.locator("body:not(.panel-open)").waitFor({ state: "attached" });
       await settle(page);
+      expect(await page.locator("#inbox-rail").isVisible()).toBe(false);
       expect(await toolbarGeometry(page)).toEqual(before);
-      await captureLayout(page, `pinned-inbox-${width}-narrow.png`);
+      await captureLayout(page, `docked-inbox-${width}-narrow.png`);
     }, { width, height: 844, hasTouch: true });
   }, 30_000);
 }

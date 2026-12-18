@@ -237,6 +237,109 @@ describe("viewing context across SPA surfaces and outgoing messages", () => {
   });
 });
 
+// #1661: the conversation host shows a conversation over any page, so the
+// surface says at each send whether that page is the conversation's place
+// (core/contextShare.js). Where it is not, nothing about the page goes out.
+describe("a message from a conversation the page is not about", () => {
+  const FILE = { kind: "file", path: "src/secret-plan.js" };
+  const STAMP = { kind: "workspace", workspace_id: "ws-1", name: "wire-facade" };
+  const elsewhere = { shareContext: false };
+  const postedParams = (chat) => chat.call.mock.calls.filter(([method]) => method === "thread.post").map(([, params]) => params);
+  const draftsSent = (chat) => chat.call.mock.calls.filter(([method]) => method === "thread.post").map(([, , options]) => options.draft);
+
+  it("carries nothing the reader is looking at, nor the place it was written from", async () => {
+    const viewingContext = createViewingContext();
+    viewingContext.set(FILE);
+    const chat = messaging(viewingContext);
+    const controller = chat.repository.controller(address);
+    await controller.post(controller.captureSubmission(
+      { body: "what is this?", viewing_context: { version: 1, items: [STAMP] } }, elsewhere));
+
+    expect(postedParams(chat)).toHaveLength(1);
+    expect(postedParams(chat)[0]).toMatchObject({ body: "what is this?" });
+    expect(postedParams(chat)[0]).not.toHaveProperty("viewing_context");
+    expect(JSON.stringify(draftsSent(chat))).not.toContain("secret-plan");
+    chat.repository.dispose();
+  });
+
+  it("carries nothing on a suggested-option reply", async () => {
+    const viewingContext = createViewingContext();
+    viewingContext.set(FILE);
+    const chat = messaging(viewingContext);
+    const controller = chat.repository.controller(address);
+    await controller.post(controller.captureSubmission(
+      { option_reply: { message_id: "message-4", option_ids: ["fix"] } }, elsewhere));
+
+    expect(postedParams(chat)[0]).toMatchObject({ option_reply: { message_id: "message-4", option_ids: ["fix"] } });
+    expect(postedParams(chat)[0]).not.toHaveProperty("viewing_context");
+    chat.repository.dispose();
+  });
+
+  it("leaves behind the context a restored draft was written with", async () => {
+    const chat = messaging(createViewingContext());
+    const controller = chat.repository.controller(address);
+    controller.writeDraft({ body: "try again", viewing_context: { version: 1, items: [FILE] } });
+    await controller.post(controller.captureSubmission({ body: "try again" }, elsewhere));
+
+    expect(postedParams(chat)[0]).not.toHaveProperty("viewing_context");
+    chat.repository.dispose();
+  });
+
+  it("carries nothing on the first message to an agent that does not exist yet", () => {
+    const viewingContext = createViewingContext();
+    viewingContext.set(FILE);
+    const chat = messaging(viewingContext);
+    const controller = chat.repository.provisional("new-agent", { entityId: "run-1", conversationId: "conversation-1" });
+    const submission = controller.captureProvisionalSubmission(
+      { body: "start here", viewing_context: { version: 1, items: [STAMP] } }, {}, elsewhere);
+
+    expect(submission.message).not.toHaveProperty("viewing_context");
+    chat.repository.dispose();
+  });
+
+  it("still carries it where the surface says the page is the conversation's", async () => {
+    const viewingContext = createViewingContext();
+    viewingContext.set(FILE);
+    const chat = messaging(viewingContext);
+    const controller = chat.repository.controller(address);
+    await controller.post(controller.captureSubmission({ body: "and this?" }, { shareContext: true }));
+
+    expect(postedParams(chat)[0].viewing_context).toEqual({ version: 1, items: [FILE] });
+    chat.repository.dispose();
+  });
+
+  it("shows the composer nothing to send, and hands it the reason", () => {
+    const viewingContext = createViewingContext();
+    viewingContext.set(FILE);
+    const chat = messaging(viewingContext);
+    const controller = chat.repository.controller(address);
+    let share = { shared: false, conversation: { deviceId: "d", projectId: "p-1" }, standing: { deviceId: "d", projectId: "p-2" } };
+    const bound = controller.bindDraftContext(viewingContext, { share: () => share });
+
+    expect(bound.snapshot()).toBeUndefined();
+    expect(bound.share()).toBe(share);
+    share = { ...share, shared: true };
+    expect(bound.snapshot()).toEqual({ version: 1, items: [FILE] });
+    chat.repository.dispose();
+  });
+
+  it("hides a restored draft's context from the composer too", () => {
+    const chat = messaging(createViewingContext());
+    const controller = chat.repository.controller(address);
+    controller.writeDraft({ body: "try again", viewing_context: { version: 1, items: [FILE] } });
+    const bound = controller.bindDraftContext(createViewingContext(), { share: () => ({ shared: false }) });
+
+    expect(bound.snapshot()).toBeUndefined();
+    chat.repository.dispose();
+  });
+
+  it("says nothing about sharing on a surface that does not ask", () => {
+    const viewingContext = createViewingContext();
+    const chat = messaging(viewingContext);
+    expect(chat.repository.controller(address).bindDraftContext(viewingContext).share).toBeUndefined();
+    chat.repository.dispose();
+  });
+});
 
 describe("composer context groups", () => {
   it("keeps an unchanged commit chip when its rail stamp republishes the same context", () => {

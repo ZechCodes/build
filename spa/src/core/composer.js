@@ -14,7 +14,6 @@
 
 import { esc } from "./text.js";
 import {
-  ICON_ARROW_RIGHT,
   ICON_FILE,
   ICON_FILE_ARCHIVE,
   ICON_FILE_AUDIO,
@@ -24,6 +23,7 @@ import {
   ICON_FILE_TEXT,
   ICON_FILE_VIDEO,
   ICON_PAPERCLIP,
+  ICON_SEND,
   ICON_SQUARE,
   ICON_X,
 } from "./icons.js";
@@ -240,7 +240,7 @@ const composerAttachmentControls = (parts, attachable, secretAttachable) => {
 export function sendControlHtml({ sendId, canInterrupt = false, hasDraft = false }) {
   const stopping = canInterrupt && !hasDraft;
   const label = stopping ? "Stop agent" : "Send message";
-  return `<button type="button" class="btn primary composer-send${stopping ? " is-stop" : ""}" id="${esc(sendId)}" data-action="${stopping ? "stop" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_ARROW_RIGHT}</button>`;
+  return `<button type="button" class="btn primary composer-send${stopping ? " is-stop" : ""}" id="${esc(sendId)}" data-action="${stopping ? "stop" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_SEND}</button>`;
 }
 
 /// The field and its action row are also used by the task comment form.

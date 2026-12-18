@@ -13,8 +13,9 @@ const collapsedStates = [["rest", null], ["inbox-hover", "#inbox-open"], ["inbox
   ["tasks-hover", ".tb-tasks"], ["leaf-hover", ".tb-leaf"], ["workspace-hover", ".tb-workspace"],
   ["keyboard-focus", ".tb-jump"]];
 function captureStates(width) {
-  const header = [["inbox-view", '[data-inbox-view="inbox"]'], ["projects-view", '[data-inbox-view="projects"]'], ["add", "#inbox-add button"]];
-  if (width > 900) header.push(["pin", "#inbox-collapse"]);
+  // The docked head's own controls. The faces' switch stands at the list's
+  // foot now, outside the bar, and the pin gave way to the layout menu.
+  const header = [["add", "#inbox-add button"], ["layout", "#inbox-header [data-layout-menu]"]];
   const openStates = [["rest", null], ...header.flatMap(([name, selector]) => [[`${name}-hover`, selector], [`${name}-focus`, selector]])];
   return [
     ...collapsedStates.map(([name, selector]) => ["collapsed", name, selector]),
@@ -25,8 +26,7 @@ function captureStates(width) {
 try {
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
     await session.withPage(async ({ page, basePath }) => {
-      await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "projectTask", inboxHeader: true });
-      await page.evaluate(() => window.__layoutModules.inbox.setInboxCollapsed(true, { animate: false, persist: false, reveal: false }));
+      await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "projectTask", inboxHeader: true, layout: "workspace" });
       await page.waitForTimeout(300);
       const spacing = await page.evaluate(() => {
         const switcher = document.querySelector('[data-select="project"]');
@@ -36,9 +36,13 @@ try {
         return { iconToCrumb: crumb.left - icon.right, targetWidth: target.width, targetHeight: target.height };
       });
       for (const [layout, state, selector] of captureStates(width)) {
+        // "collapsed" floats shut, "popover" floats open, and "open" is One
+        // column: docked where the window has room, the open card where not.
         await page.evaluate((layout) => {
           document.activeElement?.blur();
-          return window.__layoutModules.inbox.setInboxCollapsed(layout !== "open", { animate: false, persist: false, reveal: layout === "popover" });
+          const controller = window.__layoutModules.layout;
+          controller.setLayoutPreference(layout === "open" ? "one" : "workspace");
+          controller.setPanelOpen(layout !== "collapsed");
         }, layout);
         await page.mouse.move(0, 0);
         if (state.endsWith("focus")) { await page.keyboard.press("Tab"); await page.locator(selector).focus(); }
@@ -49,7 +53,7 @@ try {
         clip.width += clip.x;
         clip.x = 0;
         if (layout !== "collapsed") {
-          const header = await page.locator(".inbox-head").boundingBox();
+          const header = await page.locator(".inbox-head:visible").first().boundingBox();
           clip.height = Math.max(clip.height, header.y + header.height - clip.y + 10);
         }
         await page.screenshot({ path: `${output}/${phase}-${width}px-${theme}-${layout}-${state}.png`, clip, animations: "disabled" });

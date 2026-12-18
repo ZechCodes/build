@@ -3,6 +3,7 @@ import { mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { shellHtml, SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
 import { expectNewHeadroom } from "./chatLandingAssertions.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 async function seedWorkspaceLanding({ delayB = false, readB = false } = {}) {
   const { App } = window.__layoutModules.app;
@@ -59,7 +60,10 @@ const linePosition = () => {
 
 async function mountWorkspaceLanding(page, basePath, options) {
   await mountLayout(page, shellHtml("desktop"), { basePath, styles: `${SHELL_STYLES} .thread-message{min-height:160px}` });
-  await loadChatOverviewModules(page, basePath, { shell: "src/core/shell.js", contexts: "src/core/deviceContexts.js", router: "src/core/router.js" });
+  await loadChatOverviewModules(page, basePath, { shell: "src/core/shell.js", contexts: "src/core/deviceContexts.js", router: "src/core/router.js", ...hostedLayoutModule });
+  // The panel starts on the inbox: a link naming a conversation is what brings
+  // it forward (core/shell.js `opensChat`), as it is in the app.
+  await page.evaluate(standHostedLayout, "list");
   await page.evaluate(seedWorkspaceLanding, options);
   await page.waitForSelector(".thread-unread-line");
   await settled(page);
@@ -169,9 +173,14 @@ it("lands workspace links from the inbox and task surfaces and browser back", as
       link.id = "inbox-workspace-link";
       link.href = hashFromRoute(window.__workspaceRoute("b"));
       link.textContent = "Workspace b";
-      document.querySelector("#inbox-rail").append(link);
+      document.querySelector("#inbox-list").append(link);
+      // One column shows the inbox or the conversation. Back is the host's to
+      // wire (core/conversationHost.js, sidePanelMotion.test.js); here the
+      // panel is turned to the inbox the way Back turns it.
+      window.__layoutModules.layout.revealFace("list", { still: true });
     });
     await page.locator("#inbox-workspace-link").click();
+    await page.waitForFunction(() => document.body.dataset.panelFace === "detail");
     await page.waitForFunction(() => document.querySelector(".thread-body")?.textContent.includes("Workspace b"));
     await expectNewLanding(page);
     await page.evaluate(() => {

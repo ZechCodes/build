@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { sidePanelAtRest } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
@@ -65,9 +66,10 @@ export async function mountProjectsFace(page, basePath, { standing = false, empt
     await inbox.initInboxRail();
     await feed.startFeed();
     view.setInboxView("projects");
-    if (innerWidth <= 900) document.body.classList.add("inbox-collapsed", "inbox-popover-open");
+    if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
   }, { standing, emptyLive, buildName });
   await page.locator('.inbox-project[data-project="projects-review/build"]').waitFor();
+  await page.evaluate(sidePanelAtRest);
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 0);
 }

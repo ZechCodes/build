@@ -20,8 +20,7 @@ for (const { label, width, height, floating = false } of [
       { scene: "grouped-expanded", grouped: true, folded: false },
       { scene: "grouped-folded", grouped: true, folded: true },
     ]) {
-      await mountStatusDotInbox(page, basePath, { grouped, folded });
-      if (floating) await page.evaluate(() => document.body.classList.add("inbox-collapsed", "inbox-popover-open"));
+      await mountStatusDotInbox(page, basePath, { grouped, folded, floating });
       positions[`${label}-${scene}`] = await page.locator(".inbox-entry:visible, .inbox-project-head:visible").evaluateAll((rows) =>
         Object.fromEntries(rows.map((row) => {
           const box = (element) => {

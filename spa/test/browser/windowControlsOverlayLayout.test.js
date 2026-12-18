@@ -1,15 +1,21 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
-import { changeWindowControls, installWindowControls, mountWindowControls, windowControlsGeometry, windowControlsModules } from "./windowControlsSeed.mjs";
+import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
+import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { changeWindowControls, chooseLayout, installWindowControls, mountWindowControls, windowControlsGeometry, windowControlsModules } from "./windowControlsSeed.mjs";
 
 let session;
 beforeAll(async () => {
   session = await openLayoutSession({
-    plugins: [navigationAppShim], moduleGroups: [navigationFixtureModules(true), windowControlsModules].map(Object.values),
+    plugins: [navigationAppShim], moduleGroups: [...agentHeaderModuleGroups, Object.values(windowControlsModules)],
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
+
+// One column docks the side panel from 901px up; below that, and in Workspace
+// at every width, it floats under the toolbar's opener.
+const docks = (layout, width) => layout === "one" && width > 900;
+const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 // The labelled New project action belongs to the Projects face.
 async function showProjects(page) {
@@ -18,13 +24,13 @@ async function showProjects(page) {
 }
 
 it.each([
-  [900, true, false], [900, false, false], [760, true, false], [760, false, false],
-  [600, true, false], [600, false, false], [1280, false, false], [1280, true, true],
-])("preserves ordinary inbox card styling under the overlay (%spx, pinned=%s, banner=%s)", async (width, pinned, banner) => {
+  [900, "one", false], [900, "workspace", false], [760, "one", false], [760, "workspace", false],
+  [600, "one", false], [600, "workspace", false], [1280, "workspace", false], [1280, "one", true],
+])("preserves ordinary inbox card styling under the overlay (%spx, %s, banner=%s)", async (width, layout, banner) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountWindowControls(page, basePath, { install: false, pinned });
-    if (!pinned) await page.locator("#inbox-open").click();
+    await mountWindowControls(page, basePath, { install: false, layout });
+    if (!docks(layout, width)) await page.locator("#inbox-open").click();
     if (banner) await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
     await showProjects(page);
     const presentation = () => page.evaluate(() => {
@@ -33,7 +39,7 @@ it.each([
         return Object.fromEntries(properties.map((property) => [property, style.getPropertyValue(property)]));
       };
       return {
-        head: styles(".inbox-head", ["height", "min-height", "padding-top", "padding-bottom"]),
+        head: styles("#projects-header", ["height", "min-height", "padding-top", "padding-bottom", "padding-left"]),
         button: styles(".inbox-new-project", ["height", "width", "padding-left", "padding-right", "gap"]),
         label: styles(".inbox-new-project span", ["min-width", "overflow", "text-overflow", "white-space"]),
       };
@@ -44,13 +50,14 @@ it.each([
   }, { width, height: 800 });
 }, 30_000);
 
-for (const width of [1280, 901, 900, 600]) for (const pinned of [true, false]) {
-  it(`reserves native controls in the top-left header (${width}px, pinned=${pinned})`, async () => {
+for (const width of [1280, 901, 900, 600]) for (const layout of ["one", "workspace"]) {
+  it(`reserves native controls in the top-left header (${width}px, ${layout})`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await mountWindowControls(page, basePath, { pinned });
+      await mountWindowControls(page, basePath, { layout });
       const geometry = await windowControlsGeometry(page);
-      const docked = pinned && width > 900;
+      const docked = docks(layout, width);
+      expect(await page.evaluate(() => document.body.dataset.layout)).toBe(docked ? "one" : "workspace");
       expect(geometry.toolbar.y).toBe(0);
       expect(geometry.toolbar.height).toBeGreaterThanOrEqual(44);
       expect(geometry.firstToolbar.height).toBe(44);
@@ -60,7 +67,7 @@ for (const width of [1280, 901, 900, 600]) for (const pinned of [true, false]) {
         expect(geometry.firstInbox.x).toBe(84);
         expect(geometry.firstToolbar.x).toBeGreaterThanOrEqual(geometry.toolbar.x);
         expect(geometry.firstToolbar.x).toBeLessThan(geometry.toolbar.x + 84);
-        expect(await page.locator("#inbox-add button").isVisible()).toBe(true);
+        expect(await page.locator("#inbox-rail .inbox-head:not([hidden]) [data-layout-menu]").isVisible()).toBe(true);
         await showProjects(page);
         expect(await page.locator("#inbox-new-project span").evaluate((element) => {
           const range = document.createRange();
@@ -70,27 +77,32 @@ for (const width of [1280, 901, 900, 600]) for (const pinned of [true, false]) {
       } else {
         expect(geometry.toggle.x).toBeGreaterThanOrEqual(84);
         expect(geometry.firstToolbar.x).toBeGreaterThanOrEqual(geometry.toggle.right);
-        expect(geometry.firstInbox.x).toBeLessThan(84);
+        // The card hangs under the toolbar and pays no clearance of its own.
+        await page.locator("#inbox-open").click();
+        const card = await windowControlsGeometry(page);
+        expect(card.head.y).toBeGreaterThanOrEqual(geometry.toolbar.bottom);
+        expect(card.firstInbox.x).toBeLessThan(84);
       }
       expect(geometry.scrollWidth).toBeLessThanOrEqual(width);
-      await page.evaluate(async (pinned) => {
-        await window.__layoutModules.inbox.setInboxCollapsed(pinned, { animate: false, persist: false, reveal: false });
-      }, pinned);
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const toggled = await windowControlsGeometry(page);
-      if (width > 900 && !pinned) expect(toggled.firstInbox.x).toBe(84);
-      else expect(toggled.toggle.x).toBeGreaterThanOrEqual(84);
+      // The other layout, chosen from the inbox head's menu.
+      await chooseLayout(page, layout === "one" ? "Workspace" : "One column");
+      const changed = await windowControlsGeometry(page);
+      if (docks(layout === "one" ? "workspace" : "one", width)) expect(changed.firstInbox.x).toBe(84);
+      else expect(changed.toggle.x).toBeGreaterThanOrEqual(84);
+      expect(changed.scrollWidth).toBeLessThanOrEqual(width);
     }, { width, height: 800 });
   }, 30_000);
 }
 
-it("follows geometry changes, fullscreen restore and a pinned inbox crossing the overlay breakpoint", async () => {
+it("follows geometry changes, fullscreen restore and a docked inbox crossing the overlay breakpoint", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountWindowControls(page, basePath);
     await changeWindowControls(page, { x: 104 });
     expect((await windowControlsGeometry(page)).firstInbox.x).toBe(104);
     await page.setViewportSize({ width: 600, height: 800 });
+    await frames(page);
+    expect(await page.evaluate(() => document.body.dataset.layout)).toBe("workspace");
     expect((await windowControlsGeometry(page)).toggle.x).toBeGreaterThanOrEqual(104);
     await changeWindowControls(page, { visible: false, x: 0, height: 0 });
     const fullscreen = await windowControlsGeometry(page);
@@ -99,18 +111,20 @@ it("follows geometry changes, fullscreen restore and a pinned inbox crossing the
     await changeWindowControls(page);
     expect((await windowControlsGeometry(page)).toolbar.y).toBe(0);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await frames(page);
     expect((await windowControlsGeometry(page)).firstInbox.x).toBe(84);
   }, { width: 1280, height: 800 });
 }, 30_000);
 
 it("drags empty bars and keeps all controls, their children and portalled menus out of drag regions", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountWindowControls(page, basePath, { pinned: false });
+    // The page's own chat stands in the floating panel, so all three heads are mounted.
+    await mountWindowControls(page, basePath, { layout: "workspace", chat: true });
     const geometry = await windowControlsGeometry(page);
     expect(geometry.toolbar.drag).toBe("drag");
+    expect(geometry.head.drag).toBe("drag");
     expect(geometry.toggle.drag).toBe("no-drag");
-    expect(await page.locator(".rail-head").evaluate((element) => getComputedStyle(element).webkitAppRegion)).toBe("drag");
+    expect(await page.locator("#conversation-host .rail-head").evaluate((element) => getComputedStyle(element).webkitAppRegion)).toBe("drag");
     await page.locator('[data-select="project"]').click();
     await page.locator(".tb-filter").fill("Docs");
     expect(await page.locator(".tb-filter").inputValue()).toBe("Docs");
@@ -118,6 +132,7 @@ it("drags empty bars and keeps all controls, their children and portalled menus 
       '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .tbmenu, .tbmenu *',
     )].map((element) => ({ tag: element.tagName, drag: getComputedStyle(element).webkitAppRegion })));
     expect(drags.length).toBeGreaterThan(12);
+    expect(await page.locator("#conversation-host .rail-head button").count()).toBeGreaterThan(1);
     expect(drags.filter(({ drag }) => drag !== "no-drag")).toEqual([]);
     await page.locator('[data-project="nav-device/docs"]').click();
     expect(await page.evaluate(() => window.__navigationHarness.navigations.at(-1).projectId)).toBe("docs");
@@ -127,7 +142,7 @@ it("drags empty bars and keeps all controls, their children and portalled menus 
 it("leaves browser and standalone PWA geometry and drag behavior unchanged with an inactive overlay", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountWindowControls(page, basePath, { install: false, pinned: false });
+    await mountWindowControls(page, basePath, { install: false, layout: "workspace" });
     const before = await windowControlsGeometry(page);
     await changeWindowControls(page, { visible: false });
     await installWindowControls(page, basePath);
@@ -137,12 +152,12 @@ it("leaves browser and standalone PWA geometry and drag behavior unchanged with 
   }, { width: 1280, height: 800 });
 }, 30_000);
 
-it.each([true, false])("clears the version banner when it owns the top-left (pinned=%s)", async (pinned) => {
+it.each(["one", "workspace"])("clears the version banner when it owns the top-left (%s)", async (layout) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountWindowControls(page, basePath, { pinned });
+    await mountWindowControls(page, basePath, { layout });
     await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await frames(page);
     const banner = await page.evaluate(() => {
       const element = document.querySelector("#verbar");
       return { height: element.getBoundingClientRect().height,
@@ -156,23 +171,46 @@ it.each([true, false])("clears the version banner when it owns the top-left (pin
     expect(banner.buttonDrag).toBe("no-drag");
     const geometry = await windowControlsGeometry(page);
     expect(geometry.firstInbox.x).toBeLessThan(84);
-    if (!pinned) expect(geometry.toggle.x).toBeLessThan(84);
+    if (layout === "workspace") expect(geometry.toggle.x).toBeLessThan(84);
   }, { width: 1280, height: 800 });
 }, 30_000);
 
-it("keeps the floating inbox caret below its displaced toggle", async () => {
+it("hangs the floating panel under the toolbar, clear of the native controls its opener stepped around", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountWindowControls(page, basePath, { pinned: false });
-    await page.locator("#inbox-open").click();
-    const centers = await page.evaluate(() => {
-      const rail = document.querySelector("#inbox-rail");
-      const toggle = document.querySelector("#inbox-open").getBoundingClientRect();
-      const caret = getComputedStyle(rail, "::before");
-      return { toggle: toggle.x + toggle.width / 2,
-        caret: rail.getBoundingClientRect().left + parseFloat(getComputedStyle(rail).borderLeftWidth) + parseFloat(caret.left) };
+    await mountWindowControls(page, basePath, { layout: "workspace", chat: true });
+    const places = await page.evaluate(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
+      const head = document.querySelector("#conversation-host .rail-head");
+      return { open: document.body.classList.contains("panel-open"), face: document.body.dataset.panelFace,
+        panel: box("#side-panel"), toolbar: box(".toolbar"), toggle: box("#inbox-open"),
+        headPadding: getComputedStyle(head).paddingLeft, head: head.getBoundingClientRect().toJSON() };
     });
-    expect(centers.caret).toBeCloseTo(centers.toggle, 0);
+    expect(places).toMatchObject({ open: true, face: "detail", headPadding: "16px" });
+    expect(places.toggle.x).toBeGreaterThanOrEqual(84);
+    expect(places.panel.top).toBeGreaterThanOrEqual(places.toolbar.bottom);
+    expect(places.panel.left).toBeGreaterThanOrEqual(0);
+    expect(places.head.top).toBeGreaterThanOrEqual(places.panel.top);
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
+it("gives the conversation's head the clearance when it is the docked panel's face", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountWindowControls(page, basePath, { layout: "one", chat: true });
+    const head = () => page.evaluate(() => {
+      const head = document.querySelector("#conversation-host .rail-head");
+      const first = [...head.children].find((child) => child.getBoundingClientRect().width > 0);
+      return { face: document.body.dataset.panelFace, y: head.getBoundingClientRect().y,
+        firstLeft: first.getBoundingClientRect().left, padding: getComputedStyle(head).paddingLeft };
+    });
+    const top = await head();
+    // The shell's own gutter is the first 10px of the 84.
+    expect(top).toMatchObject({ face: "detail", y: 0, padding: "74px" });
+    expect(top.firstLeft).toBeGreaterThanOrEqual(84);
+    await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
+    await frames(page);
+    expect((await head()).padding).toBe("16px");
   }, { width: 1280, height: 800 });
 }, 30_000);
 
@@ -188,22 +226,31 @@ it("keeps a drag surface on gated screens without overlapping their content", as
   }, { width: 1280, height: 800 });
 }, 30_000);
 
-it("keeps header controls clear of native buttons throughout pin and unpin animations", async () => {
+it("keeps header controls clear of native buttons while the layout changes, and through a reversal", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWindowControls(page, basePath);
     const animation = await page.evaluate(async () => {
       const hits = [];
       const paddingValues = [];
-      for (const { collapsed, reverseAfter } of [{ collapsed: true }, { collapsed: false }, { collapsed: true, reverseAfter: 60 }]) {
-        await window.__layoutModules.inbox.setInboxCollapsed(collapsed, { persist: false, reveal: false });
-        if (reverseAfter) setTimeout(() => {
-          void window.__layoutModules.inbox.setInboxCollapsed(!collapsed, { persist: false, reveal: false });
-        }, reverseAfter);
+      const layouts = [];
+      // The inbox head's own menu, pressed as a reader presses it; Workspace
+      // puts the panel away, so it is opened again to reach the menu.
+      const choose = (mode) => {
+        if (document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open")) {
+          document.querySelector("#inbox-open").click();
+        }
+        document.querySelector("#inbox-rail .inbox-head:not([hidden]) [data-layout-menu]").click();
+        document.querySelector(`.layout-menu [data-layout-choice="${mode}"]`).click();
+        layouts.push(document.body.dataset.layout);
+      };
+      for (const { mode, reverseAfter } of [{ mode: "workspace" }, { mode: "one" }, { mode: "workspace", reverseAfter: 60 }]) {
+        choose(mode);
+        if (reverseAfter) setTimeout(() => choose(mode === "one" ? "workspace" : "one"), reverseAfter);
         const until = performance.now() + 500;
         do {
           await new Promise(requestAnimationFrame);
           paddingValues.push(parseFloat(getComputedStyle(document.querySelector(".toolbar")).paddingLeft));
-          for (const element of document.querySelectorAll('.inbox-head button, .toolbar button, .toolbar a, #inbox-open')) {
+          for (const element of document.querySelectorAll('.inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
             if (rect.width && rect.height && style.visibility === "visible" && rect.left < 84 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
@@ -212,96 +259,106 @@ it("keeps header controls clear of native buttons throughout pin and unpin anima
           }
         } while (performance.now() < until);
       }
-      return { overlaps: [...new Set(hits)], paddingValues };
+      return { overlaps: [...new Set(hits)], paddingValues, layouts };
     });
+    expect(animation.layouts).toEqual(["workspace", "one", "workspace", "one"]);
     expect(animation.overlaps).toEqual([]);
     expect(animation.paddingValues.some((padding) => padding > 1 && padding < 121)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
 
+// The pin's own slide kept the outgoing docked header dressed until it had
+// left. A layout change has no such stage: the panel is the floating card from
+// the frame the layout changes, so each frame wears one presentation or the
+// other, whole, and a reversal ends on the one the body names.
 it.each([
-  ["unpin", true, 1], ["rapid pin/unpin/pin reversal", false, 3],
-])("preserves the outgoing header presentation during %s", async (_name, pinned, clicks) => {
+  ["leaving the dock", ["workspace"]], ["a rapid reversal", ["workspace", "one", "workspace", "one"]],
+])("wears one whole header presentation in every frame of %s", async (_name, choices) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await mountWindowControls(page, basePath, { pinned });
-    if (!pinned) {
-      await page.locator("#inbox-open").click();
-      await page.locator("#inbox-rail").evaluate(async (element) => {
-        await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {})));
-      });
-    }
+    await mountWindowControls(page, basePath);
     await showProjects(page);
-    const result = await page.evaluate(async (clicks) => {
+    const result = await page.evaluate(async (choices) => {
       const samples = [];
-      const collapsedStates = [];
-      const pin = document.querySelector("#inbox-collapse");
-      const head = document.querySelector(".inbox-head");
+      const head = document.querySelector("#projects-header");
       const label = document.querySelector(".inbox-new-project span");
-      const started = performance.now();
-      let clicked = 0;
-      do {
-        if (clicked < clicks && performance.now() - started >= clicked * 80) {
-          pin.click();
-          await window.__layoutModules.inbox.whenInboxCollapsedPainted();
-          collapsedStates.push(document.body.classList.contains("inbox-collapsed"));
-          clicked += 1;
+      const choose = (mode) => {
+        if (document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open")) {
+          document.querySelector("#inbox-open").click();
         }
-        if (document.body.classList.contains("inbox-transitioning")) {
-          const range = document.createRange();
-          range.selectNodeContents(label);
-          samples.push({ height: head.getBoundingClientRect().height, lines: range.getClientRects().length });
-        } else if (clicked === clicks) break;
+        head.querySelector("[data-layout-menu]").click();
+        document.querySelector(`.layout-menu [data-layout-choice="${mode}"]`).click();
+      };
+      // The laid-out height: a card on its way in or out is scaled a touch.
+      const read = () => ({ layout: document.body.dataset.layout, height: head.offsetHeight,
+        paddingTop: getComputedStyle(head).paddingTop, whiteSpace: getComputedStyle(label).whiteSpace });
+      const started = performance.now();
+      let chosen = 0;
+      do {
+        samples.push(read());
+        if (chosen < choices.length && performance.now() - started >= chosen * 80) {
+          choose(choices[chosen]);
+          chosen += 1;
+          samples.push(read());
+        }
         await new Promise(requestAnimationFrame);
-      } while (performance.now() - started < 1500);
-      return { samples, collapsedStates, transitioning: document.body.classList.contains("inbox-transitioning"),
-        height: head.getBoundingClientRect().height, whiteSpace: getComputedStyle(label).whiteSpace };
-    }, clicks);
-    expect(result.collapsedStates).toEqual(pinned ? [true] : [false, true, false]);
-    expect(result.samples.length).toBeGreaterThan(3);
-    expect(result.samples.filter(({ height, lines }) => Math.abs(height - 44) > 0.05 || lines !== 1)).toEqual([]);
-    expect(result.transitioning).toBe(false);
-    expect(result.height).toBe(pinned ? 38 : 44);
-    expect(result.whiteSpace).toBe(pinned ? "normal" : "nowrap");
+      } while (performance.now() - started < 900);
+      const moving = ["#shell", "#side-panel", ".toolbar", "#projects-header"]
+        .flatMap((selector) => document.querySelector(selector).getAnimations())
+        .filter((animation) => animation.playState === "running").length;
+      return { samples, moving, last: read() };
+    }, choices);
+    const docked = { height: 44, paddingTop: "0px", whiteSpace: "nowrap" };
+    const floating = { height: 38, paddingTop: "10px", whiteSpace: "normal" };
+    expect(result.samples.length).toBeGreaterThan(6);
+    expect(result.samples.filter(({ layout, ...worn }) =>
+      JSON.stringify(worn) !== JSON.stringify(layout === "one" ? docked : floating))).toEqual([]);
+    expect(new Set(result.samples.map(({ layout }) => layout))).toEqual(new Set(["one", "workspace"]));
+    expect(result.moving).toBe(0);
+    expect(result.last).toEqual({ layout: choices.at(-1), ...(choices.at(-1) === "one" ? docked : floating) });
   }, { width: 1280, height: 800 });
 }, 30_000);
 
-it("switches directly to ordinary popover styling with reduced motion", async () => {
+it("switches directly to ordinary card styling with reduced motion", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountWindowControls(page, basePath);
     await showProjects(page);
-    const firstFrame = await page.evaluate(async () => {
-      const head = document.querySelector(".inbox-head");
+    await page.locator("#projects-header [data-layout-menu]").click();
+    const choice = page.getByRole("menuitemradio", { name: /^Workspace/ });
+    await choice.waitFor({ state: "visible" });
+    const firstFrame = await choice.evaluate(async (item) => {
+      const head = document.querySelector("#projects-header");
       const button = document.querySelector(".inbox-new-project");
       const changed = new Promise((resolve) => {
         const observer = new MutationObserver(() => {
-          if (!document.body.classList.contains("inbox-collapsed")) return;
+          if (document.body.dataset.layout !== "workspace") return;
           observer.disconnect();
           // Flush the new styles before a frame can finish even a .01ms transition.
-          const transitions = [...head.getAnimations(), ...button.getAnimations()]
+          const transitions = ["#shell", "#side-panel", "#inbox-rail", ".toolbar"]
+            .map((selector) => document.querySelector(selector)).concat(head, button)
+            .flatMap((element) => element.getAnimations())
             .filter((animation) => animation instanceof CSSTransition);
           for (const transition of transitions) {
             transition.pause();
             transition.currentTime = 0;
           }
-          resolve({ height: head.getBoundingClientRect().height,
+          resolve({ height: head.offsetHeight,
             paddingTop: getComputedStyle(head).paddingTop,
             buttonPadding: getComputedStyle(button).paddingLeft,
             gap: getComputedStyle(button).gap,
             whiteSpace: getComputedStyle(button.querySelector("span")).whiteSpace,
-            transitioning: document.body.classList.contains("inbox-transitioning"),
+            panel: getComputedStyle(document.querySelector("#side-panel")).visibility,
+            toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
             transitions: transitions.map((transition) => transition.transitionProperty) });
         });
-        observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+        observer.observe(document.body, { attributes: true, attributeFilter: ["data-layout"] });
       });
-      document.querySelector("#inbox-collapse").click();
-      const frame = await changed;
-      await window.__layoutModules.inbox.whenInboxCollapsedPainted();
-      return frame;
+      item.click();
+      return changed;
     });
     expect(firstFrame).toEqual({ height: 38, paddingTop: "10px", buttonPadding: "7px", gap: "4px",
-      whiteSpace: "normal", transitioning: false, transitions: [] });
+      whiteSpace: "normal", panel: "hidden", toolbarPadding: "122px", transitions: [] });
   }, { width: 1280, height: 800 });
 }, 30_000);
 
@@ -321,7 +378,7 @@ it("clears native controls at fractional desktop widths", async () => {
     const frame = await element.contentFrame();
     await frame.waitForURL(page.url());
     await frame.waitForLoadState("domcontentloaded");
-    await mountWindowControls(frame, basePath, { pinned: true });
+    await mountWindowControls(frame, basePath, { layout: "one" });
     const viewport = await frame.evaluate(() => ({
       width: document.documentElement.getBoundingClientRect().width,
       innerWidth,
@@ -340,10 +397,10 @@ it("clears native controls at fractional desktop widths", async () => {
   }, { width: 1280, height: 850 });
 }, 30_000);
 
-it("applies host geometry changes atomically while the inbox is unpinned", async () => {
+it("applies host geometry changes atomically while the inbox floats", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await mountWindowControls(page, basePath, { pinned: false, visible: false });
+    await mountWindowControls(page, basePath, { layout: "workspace", visible: false });
     await page.waitForTimeout(300);
     const failures = await page.evaluate(async () => {
       const failures = [];
@@ -376,3 +433,12 @@ it("applies host geometry changes atomically while the inbox is unpinned", async
     expect(failures).toEqual([]);
   }, { width: 1280, height: 800 });
 }, 30_000);
+
+it("keeps the docked agent's Back button clear of the native controls", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountWindowControls(page, basePath, { layout: "one", chat: true });
+    const back = page.locator(".rail-head [data-chat-back]");
+    expect((await back.boundingBox()).x).toBeGreaterThanOrEqual(84);
+  }, { width: 1280, height: 800 });
+});

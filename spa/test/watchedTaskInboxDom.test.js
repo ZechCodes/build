@@ -14,10 +14,6 @@ import { announced } from "./waits.js";
 
 const NOW = Date.parse("2026-09-24T12:00:00Z");
 const task = (over = {}) => wireTask({ project_id: "proj-1", created_at: "2026-09-24T00:00:00Z", updated_at: "2026-09-24T01:00:00Z", ...over });
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(NOW);
-});
 
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const DEVICE = "watch-device";
@@ -52,15 +48,16 @@ const call = vi.fn((method, params) => {
   return answer ? answer(params) : new Promise(() => {});
 });
 
-/** A reload: the feed and the task records are already on disk. `greet`
- *  lands a session before the rail mounts; without it no machine answers. */
-async function boot({ greet = true, tasks = [review], rule = null, hello = GREETING, timelines = {}, agentRows = [], namesMakers = false, projectEntityId = null, workspaces = [], feedItems = [], view = "projects" } = {}) {
+// Set up a fresh app and cache before each case so the first case does
+// not spend its interaction timeout importing every view in the app.
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
   answers = {};
-  greeting = hello;
   call.mockClear();
   const { App } = await import("../src/app.js");
   Object.assign(App, { route: { name: "inbox" }, devices: [{ id: DEVICE, name: "Laptop", status: "online" }],
@@ -76,6 +73,12 @@ async function boot({ greet = true, tasks = [review], rule = null, hello = GREET
     needsYouRule: await import("../src/core/needsYouRule.js"),
     tasksPane: await import("../src/core/trackerTasksPane.js"),
   };
+});
+
+/** A reload: the feed and the task records are already on disk. `greet`
+ *  lands a session before the rail mounts; without it no machine answers. */
+async function boot({ greet = true, tasks = [review], rule = null, hello = GREETING, timelines = {}, agentRows = [], namesMakers = false, projectEntityId = null, workspaces = [], feedItems = [], view = "projects" } = {}) {
+  greeting = hello;
   const address = (kind) => ({ deviceId: DEVICE, entityId: "", kind });
   const listedProject = { ...project, entity_id: projectEntityId };
   await modules.cache.writeCached(address("feed"), { items: feedItems, runs: agentRows, projects: [listedProject], workspaces });
@@ -375,18 +378,30 @@ const unwatch = async () => {
 describe("a watched task's inbox row", () => {
   beforeEach(() => boot());
 
-  it("paints from the cache on a reload, on both faces, and opens the task", async () => {
-    await vi.waitFor(() => expect(rowFor(review.id)?.querySelector(".inbox-facts")?.textContent).toBe("In review"), WAIT);
-    expect(call.mock.calls.some(([method]) => method === "tasks.list" || method === "tasks.get")).toBe(false);
-    expect(rowFor(review.id).closest(".inbox-project")?.dataset.project).toBe(project.projectKey);
-    modules.inboxView.setInboxView("inbox");
-    expandGroup("idle");
-    await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
-    expect(groupOf(review.id)).toBe("idle");
-    expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · In review");
-    conversationFor(review.id).querySelector("button").click();
-    await vi.waitFor(() => expect(modules.App.route).toMatchObject({ name: "trackerTask", deviceId: DEVICE, taskId: review.id }), WAIT);
-    await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);
+  it("paints from the cache on a reload, on both faces, and opens the task's discussion beside the page", async () => {
+    const chat = { setHeader: vi.fn(), visibilityChanged: vi.fn(), feedMoved: vi.fn(), focusComposer: vi.fn(), dispose: vi.fn() };
+    const mountTaskChat = vi.fn(() => chat);
+    const { initConversationHost } = await import("../src/core/conversationHost.js");
+    const leaveHost = initConversationHost({ mountTaskChat });
+    try {
+      await vi.waitFor(() => expect(rowFor(review.id)?.querySelector(".inbox-facts")?.textContent).toBe("In review"), WAIT);
+      expect(call.mock.calls.some(([method]) => method === "tasks.list" || method === "tasks.get")).toBe(false);
+      expect(rowFor(review.id).closest(".inbox-project")?.dataset.project).toBe(project.projectKey);
+      modules.inboxView.setInboxView("inbox");
+      expandGroup("idle");
+      await vi.waitFor(() => expect(conversationFor(review.id)).not.toBe(null), WAIT);
+      expect(groupOf(review.id)).toBe("idle");
+      expect(conversationFor(review.id).querySelector(".conversation-context").textContent).toBe("Build · #7 · In review");
+      conversationFor(review.id).querySelector("button").click();
+      // The discussion opens in the conversation pane (#1661); the page stays.
+      expect(mountTaskChat).toHaveBeenCalledWith(document.querySelector("#task-chat"),
+        expect.objectContaining({ deviceId: DEVICE, projectId: PROJECT, taskId: review.id, backLabel: "Inbox" }));
+      expect(modules.App.route).toEqual({ name: "inbox" });
+      expect(document.querySelector("#conversation-host").dataset.conversation).toBe("task");
+      await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);
+    } finally {
+      leaveHost();
+    }
   });
 
   it("leaves the grouped Inbox while Stop watching is in flight, and comes back if the bridge refuses", async () => {

@@ -1,0 +1,255 @@
+// @vitest-environment jsdom
+// Who said it, and when (#1664).
+//
+// The transcript runs down one column. A message names its speaker with a
+// face, a name and a time; a speaker who goes straight on is not named twice;
+// a new day is ruled off; and the line above what the reader has not read says
+// "Unread". These are the rows that say all of that.
+
+import { describe, expect, it } from "vitest";
+import { chatDayKey } from "../src/core/chatPresentation.js";
+import { refreshThreadTimes, threadHtml, timelineEntries } from "../src/core/thread.js";
+
+const MINUTE = 60_000;
+const NOON = Date.UTC(2026, 6, 24, 12, 0);
+const at = (minutes) => new Date(NOON + minutes * MINUTE).toISOString();
+const DAY = chatDayKey(at(0));
+
+const said = (sequence, role, minutes, extra = {}) => ({
+  type: "message",
+  data: { sequence, role, body: `message ${sequence}`, created_at: at(minutes), ...extra },
+});
+const tool = (sequence, minutes) => ({
+  type: "event",
+  data: { sequence, event: "tool_use", summary: "Read a file", created_at: at(minutes) },
+});
+
+const NOW = NOON + 30 * MINUTE;
+
+const paint = (items, options = {}) => {
+  document.body.innerHTML = threadHtml({ id: "thread-1", items }, { agentLabel: "Claude", now: NOW, ...options });
+  return [...document.querySelectorAll(".thread-message")];
+};
+
+const keysOf = (items, options = {}) =>
+  timelineEntries(items, "Claude", "thread-1", [], { now: NOW, ...options }).entries.map((entry) => entry.key);
+
+describe("a message's head", () => {
+  it("names the reader and the agent, each with a face and a time", () => {
+    const [mine, theirs] = paint([said(1, "user", 0), said(2, "agent", 22)]);
+
+    expect(mine.querySelector(".chat-author").textContent).toBe("You");
+    expect(mine.querySelector(".chat-avatar").textContent).toBe("Y");
+    expect(mine.querySelector("time[data-chat-clock]").dateTime).toBe(at(0));
+    // Told nothing else, the agent goes by what its harness is called.
+    expect(theirs.querySelector(".chat-author").textContent).toBe("Claude Code TUI");
+    expect(theirs.querySelector(".chat-avatar").textContent).toBe("C");
+    expect(theirs.querySelector("time[data-chat-clock]").textContent).toBe("8m");
+  });
+
+  it("draws the people it is told about: the reader's initial, the agent's harness", () => {
+    const [mine, theirs] = paint([said(1, "user", 0), said(2, "agent", 22)], {
+      speakers: { user: { name: "You", initial: "zech" }, agent: { name: "Reviewer", provider: "claude" } },
+    });
+
+    expect(mine.querySelector(".chat-avatar").textContent).toBe("Z");
+    expect(theirs.querySelector(".chat-author").textContent).toBe("Reviewer");
+    expect(theirs.querySelector('.chat-avatar.is-harness [data-harness-icon="claude"]')).not.toBeNull();
+  });
+
+  it("is the avatar, then the head, then the words, as children of the row", () => {
+    const [mine] = paint([said(1, "user", 0)]);
+
+    expect([...mine.children].map((child) => child.className)).toEqual([
+      "thread-avatar chat-avatar",
+      "chat-msg-head",
+      "thread-comment-card",
+    ]);
+    expect(mine.classList.contains("chat-msg")).toBe(true);
+  });
+
+  it("leaves the foot to the delivery report, and gives the agent's message none", () => {
+    const [mine, theirs] = paint([said(1, "user", 0, { delivery_status: "sent" }), said(2, "agent", 22)]);
+
+    expect([...mine.querySelector(".thread-message-footer").children].map((node) => node.className))
+      .toEqual(["thread-status delivery-status sent"]);
+    expect(theirs.querySelector(".thread-message-footer")).toBeNull();
+  });
+
+  it("escapes a name it was handed", () => {
+    const [, theirs] = paint([said(1, "user", 0), said(2, "agent", 22)], {
+      speakers: { agent: { name: "<img src=x onerror=alert(1)>" } },
+    });
+
+    expect(theirs.querySelector(".chat-author").textContent).toBe("<img src=x onerror=alert(1)>");
+    expect(theirs.querySelector(".chat-author img")).toBeNull();
+  });
+
+  it("keeps time with the clock without the row being drawn again", () => {
+    const [, theirs] = paint([said(1, "user", 0), said(2, "agent", 22)]);
+    const time = theirs.querySelector("time[data-chat-clock]");
+    const text = time.firstChild;
+
+    refreshThreadTimes(document.body, NOON + 45 * MINUTE);
+
+    expect(time.textContent).toBe("23m");
+    expect(time.firstChild).toBe(text);
+  });
+});
+
+describe("a speaker going on", () => {
+  const continues = (rows) => rows.map((row) => row.classList.contains("thread-continues"));
+
+  it("is not named again inside ten minutes", () => {
+    expect(continues(paint([said(1, "agent", 0), said(2, "agent", 3), said(3, "agent", 12)])))
+      .toEqual([false, true, true]);
+  });
+
+  it("is named again after ten minutes, and after somebody else", () => {
+    expect(continues(paint([said(1, "agent", 0), said(2, "agent", 10), said(3, "user", 11), said(4, "agent", 12)])))
+      .toEqual([false, false, false, false]);
+  });
+
+  // What the agent did is part of the agent's turn: its words on either side
+  // of a run of actions stand under the one head.
+  it("goes on across what the agent did in between", () => {
+    const rows = paint([said(1, "agent", 0), tool(2, 1), tool(3, 1), said(4, "agent", 2)]);
+
+    expect(continues(rows)).toEqual([false, true]);
+  });
+
+  it("is still named again when the doing took ten minutes", () => {
+    const rows = paint([said(1, "agent", 0), tool(2, 1), said(3, "agent", 10)]);
+
+    expect(continues(rows)).toEqual([false, false]);
+  });
+
+  // The actions were the agent's, so the reader's words under them would read
+  // as the agent's own if they wore no head.
+  it("names the reader again under anything the agent did", () => {
+    const rows = paint([said(1, "user", 0), tool(2, 1), said(3, "user", 2)]);
+
+    expect(continues(rows)).toEqual([false, false]);
+  });
+
+  it("is named again under a line the agent's own doing wrote", () => {
+    const rows = paint([
+      said(1, "agent", 0),
+      said(2, "agent", 1, { task_action: { kind: "comment", task: { id: "task-1", number: 7, title: "Seven" } } }),
+      said(3, "agent", 2),
+    ]);
+
+    expect(continues(rows.filter((row) => row.matches(".chat-msg")))).toEqual([false, false]);
+  });
+
+  it("is named again when no time is recorded", () => {
+    const rows = paint([
+      { type: "message", data: { sequence: 1, role: "agent", body: "one" } },
+      { type: "message", data: { sequence: 2, role: "agent", body: "two" } },
+    ]);
+
+    expect(continues(rows)).toEqual([false, false]);
+  });
+
+  it("goes on across a choice that draws no row of its own", () => {
+    const rows = paint([
+      said(1, "user", 0),
+      said(2, "user", 1, { answers_options_of: "message-0" }),
+      said(3, "user", 2),
+    ]);
+
+    expect(continues(rows)).toEqual([false, true]);
+  });
+
+  it("never goes on from a message another agent sent in", () => {
+    const sender = { id: "agent-1", name: "Planner", owner: { kind: "project", id: "p", name: "Build" } };
+    const rows = paint([said(1, "user", 0, { from_agent: sender }), said(2, "user", 1)]);
+
+    expect(continues(rows)).toEqual([false, false]);
+  });
+});
+
+describe("a message another agent sent in", () => {
+  const sender = { id: "agent-1", name: "Planner", owner: { kind: "project", id: "p", name: "Build" } };
+
+  it("wears a face of its sender's, and the time beside where it came from", () => {
+    const [arrival] = paint([said(1, "user", 22, { from_agent: sender })]);
+
+    expect(arrival.classList.contains("from-agent")).toBe(true);
+    expect(arrival.querySelector(".chat-avatar").textContent).toBe("P");
+    expect(arrival.querySelector(".thread-from time[data-chat-clock]").textContent).toBe("8m");
+    expect(arrival.querySelector(".thread-message-footer")).toBeNull();
+    expect(arrival.querySelector(".thread-status")).toBeNull();
+  });
+});
+
+describe("the line between two days", () => {
+  it("is ruled above the first thing of each day", () => {
+    const tomorrow = 26 * 60;
+    const items = [said(1, "user", 0), said(2, "agent", 1), said(3, "agent", tomorrow)];
+
+    expect(keysOf(items)).toEqual([`date:${DAY}`, "1", "2", `date:${chatDayKey(at(tomorrow))}`, "3"]);
+  });
+
+  it("says Today, Yesterday, then the date", () => {
+    paint([said(1, "user", -26 * 60), said(2, "agent", 0)], { now: NOW });
+
+    const lines = [...document.querySelectorAll(".thread-date-line")];
+    expect(lines.map((line) => line.textContent)).toEqual(["Yesterday", "Today"]);
+    expect(lines.every((line) => line.getAttribute("role") === "separator")).toBe(true);
+  });
+
+  it("is ruled above a run of activity that opens a day", () => {
+    const keys = keysOf([tool(1, 0), tool(2, 1), said(3, "agent", 2)]);
+
+    expect(keys).toEqual([`date:${DAY}`, "1", "3"]);
+  });
+
+  it("rules nothing through a conversation that records no times", () => {
+    const items = [
+      { type: "message", data: { sequence: 2, role: "agent", body: "one" } },
+      { type: "message", data: { sequence: 4, role: "agent", body: "two" } },
+    ];
+
+    expect(keysOf(items)).toEqual(["2", "4"]);
+  });
+
+  it("stands above the unread line, which stays against the message it marks", () => {
+    const tomorrow = 26 * 60;
+    const items = [said(1, "user", 0), said(2, "agent", tomorrow)];
+
+    expect(keysOf(items, { unreadFrom: 2 }))
+      .toEqual([`date:${DAY}`, "1", `date:${chatDayKey(at(tomorrow))}`, "unread", "2"]);
+  });
+
+  it("counts for nothing in the conversation's own count", () => {
+    const built = timelineEntries([said(1, "user", 0), said(2, "agent", 1)], "Claude", "thread-1", [], { now: NOW });
+
+    expect(built.itemCount).toBe(2);
+  });
+});
+
+describe("the unread line", () => {
+  it("says Unread", () => {
+    paint([said(1, "user", 0), said(2, "agent", 1)], { unreadFrom: 2 });
+
+    const line = document.querySelector(".thread-unread-line");
+    expect(line.textContent).toBe("Unread");
+    expect(line.getAttribute("role")).toBe("separator");
+    expect(line.nextElementSibling.dataset.sequence).toBe("2");
+  });
+
+  it("starts the speaker's name again below it", () => {
+    const rows = paint([said(1, "agent", 0), said(2, "agent", 1), said(3, "agent", 2)], { unreadFrom: 2 });
+
+    const line = document.querySelector(".thread-unread-line");
+    expect(line.previousElementSibling.dataset.sequence).toBe("1");
+    expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false, true]);
+  });
+
+  it("starts the name again when what is unread opens with the agent's doing", () => {
+    const rows = paint([said(1, "agent", 0), tool(2, 1), said(3, "agent", 2)], { unreadFrom: 2 });
+
+    expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false]);
+  });
+});

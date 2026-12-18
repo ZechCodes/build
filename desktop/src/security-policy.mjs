@@ -116,7 +116,7 @@ export function createWindowOptions({ development, platform = process.platform, 
     height: 800,
     minWidth: 600,
     minHeight: 500,
-    backgroundColor: "#07151b",
+    backgroundColor: "#131313",
     show: false,
     ...(platform === "darwin" ? {
       titleBarStyle: "hidden",

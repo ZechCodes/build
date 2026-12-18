@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { effectiveLayout, ONE_COLUMN_FROM, TWO_COLUMNS_FROM } from "../src/core/layoutModel.js";
 
 // The pane geometry is split across two sheets now: the primitives and the
-// surfaces in styles.css, the three-panel shell (the inbox rail the drawer
-// stacks under, the shell tokens) in styles/shell.css. One concatenated source,
+// surfaces in styles.css, the shell (its regions and the shell tokens) in
+// styles/shell.css. One concatenated source,
 // so rules that must agree can be read together — shell first, so its :root
 // tokens sit ahead of the narrow-viewport marker tokensAt() slices on.
 const stylesSource =
@@ -20,6 +21,16 @@ const strippedSurfaces = readFileSync(
   fileURLToPath(new URL("../src/styles/surfaces.css", import.meta.url)),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+// The side panel's layouts have a sheet of their own: how much of the frame the
+// docked inbox and conversation take from the page, and where the panel floats
+// when it is not docked.
+const strippedLayout = readFileSync(
+  fileURLToPath(new URL("../src/styles/layout.css", import.meta.url)),
+  "utf8",
+).replace(/\/\*[\s\S]*?\*\//g, "");
+
+const layoutRules = () => rulesIn(strippedLayout);
 
 /** Every `selector { declarations }` pair in a sheet. Comments are stripped
  *  first and at-rule preludes never match (their inner rules do), so a rule
@@ -87,9 +98,6 @@ const narrowQueryAt = strippedSource.indexOf(NARROW_QUERY);
  *  test below pins that rather than trusting the constant. */
 const STACK_QUERY = "@media (max-width: 900px)";
 
-/** The width a phone reads at: the conversation panel stops sitting beside the
- *  work and is laid over it. */
-const PHONE_QUERY = "@media (max-width: 760px)";
 const STACK_WIDTH = 900;
 
 /** Custom properties as the cascade leaves them for a viewport: every :root
@@ -150,18 +158,49 @@ function contentSpan({ available, offset, rule, tokens }) {
   return { left: left + leftGutter, width: outer - gutters };
 }
 
-/** What the tab shell actually has to hand a pane. Above the stacking width the
- *  inbox rail is a column in flow and costs every pane its width; at or below
- *  it the rail is fixed, so it costs nothing. A model that skips this reads
- *  every desktop pane a rail-width wider than it renders, which is the
- *  difference between a rail that fits and one that does not. */
+/** A length with one unit, as a viewport resolves it. */
+const lengthUnit = (text, viewport) =>
+  text.endsWith("vw") ? (Number.parseFloat(text) / 100) * viewport : Number.parseFloat(text);
+
+/** A track size as a viewport resolves it: the shell's tokens substituted,
+ *  each clamp settled, and a calc of sums added up. */
+function lengthAt(value, viewport, tokens) {
+  const settled = value
+    .replace(/var\((--[\w-]+)\)/g, (_, name) => tokens[name])
+    .replace(/clamp\(([^()]+)\)/g, (_, parts) => {
+      const [least, ideal, most] = parts.split(",").map((part) => lengthUnit(part.trim(), viewport));
+      return `${Math.min(Math.max(least, ideal), most)}px`;
+    });
+  const sum = /^calc\((.+)\)$/.exec(settled);
+  const terms = sum ? sum[1].split("+") : [settled];
+  return terms.reduce((total, term) => total + lengthUnit(term.trim(), viewport), 0);
+}
+
+/** The custom properties #shell states for itself, from both sheets. */
+function shellTokens() {
+  const tokens = {};
+  for (const rule of [...cssRules(), ...layoutRules()]) {
+    if (rule.selector !== "#shell") continue;
+    for (const [, name, value] of rule.body.matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) tokens[name] = value.trim();
+  }
+  return tokens;
+}
+
+const layoutRule = (selector) => layoutRules().find((rule) => rule.selector === selector);
+
+/** What the shell actually has to hand the page: the frame less the shell's
+ *  own padding, the docked side panel and the gap between the two. Modelled on
+ *  the layout that leaves the page least — Two columns where it fits, then One,
+ *  then Workspace, whose panel floats and costs the page nothing — and to the
+ *  whole pixel. A model that skips the panel reads every desktop pane a panel
+ *  wider than it renders, which is the difference between a rail that fits and
+ *  one that does not. */
 function shellWidth(viewport) {
-  const inFlow = rulesFor("#inbox-rail").find(
-    (rule) => enclosingAtRule(rule.at) === null && declaration(rule.body, "width"),
-  );
-  return viewport > STACK_WIDTH
-    ? viewport - pixels(declaration(inFlow.body, "width"), tokensAt(viewport))
-    : viewport;
+  const tokens = shellTokens();
+  const shell = layoutRule(`body[data-layout="${effectiveLayout("two", viewport)}"] #shell`).body;
+  const band = pixels("var(--region-gap)", tokens);
+  const seam = declaration(shell, "column-gap") === "0" ? 0 : band;
+  return Math.round(viewport - band * 2 - lengthAt(declaration(shell, "--side-space"), viewport, tokens) - seam);
 }
 
 /** The two layouts as the shell nests them: .pane-col inside the padded tab
@@ -375,11 +414,12 @@ describe("tab layout primitives", () => {
 
   it("keeps the Files preview column legible in a pane too narrow for both", () => {
     // The tree is a fixed 300px and the preview takes what is left, so a pane
-    // squeezed by a docked inbox and an open agent panel hands the preview
-    // nothing — an empty state rendered a few characters wide. The floor is
-    // small enough never to bind at a width the two columns actually render at
-    // (the tightest is a 901px window, where the preview still clears it), so
-    // the tree keeps its full basis everywhere it has the room for it.
+    // squeezed by its neighbours hands the preview nothing — an empty state
+    // rendered a few characters wide. The floor is small enough never to bind
+    // at a width the two columns actually render at (the tightest are the
+    // windows a docked layout first fits, where the preview still clears it —
+    // see the page's room below), so the tree keeps its full basis everywhere
+    // it has the room for it.
     const [preview] = rulesFor(".fpreview");
     expect(preview).toBeTruthy();
     const floor = declaration(preview.body, "min-width");
@@ -462,10 +502,10 @@ describe("tab layout primitives", () => {
   // The rail's basis is the width its branch button, its dates and its stats
   // were drawn for; a cap that takes room off it hands back a rail that reads
   // worse than the stacked strip one pixel narrower would. The pane is not the
-  // window — the sidebar is a 272px column above the stacking width — so the
-  // tightest unstacked pane is the one just above it, and that is precisely
-  // where a share-of-the-pane cap bites hardest.
-  it.each([901, 1000, 1065, 1066, 1400, 2000, 3200])(
+  // window — the side panel is docked beside it above the stacking width — so
+  // the tightest unstacked panes are the ones just above each width a layout
+  // docks at, and that is precisely where a share-of-the-pane cap bites hardest.
+  it.each([ONE_COLUMN_FROM, 1000, TWO_COLUMNS_FROM - 1, TWO_COLUMNS_FROM, 1400, 2000, 3200])(
     "gives each rail its full basis in a %ipx window",
     (viewport) => {
       for (const token of RAILS) {
@@ -493,14 +533,28 @@ describe("tab layout primitives", () => {
     }
   });
 
-  it("hands the pane the whole frame at the width it stacks at", () => {
-    // The inbox rail leaves the flow under the same query the panes stack
-    // under. Were they different numbers, one of the two transitions would
-    // land in a frame sized for the other.
-    const overlay = rulesFor("#inbox-rail").find((rule) => declaration(rule.body, "position") === "absolute");
-    expect(overlay).toBeTruthy();
-    expect(enclosingAtRule(overlay.at)).toBe(STACK_QUERY);
-    expect(shellWidth(STACK_WIDTH)).toBe(STACK_WIDTH);
+  // The docked panel is sized so the page beside it still holds what a split
+  // was drawn for: the directory rail, the gutter, a rail at its full basis and
+  // a preview no narrower than its floor. The tightest windows are the ones a
+  // layout first docks in, and the one just short of the next.
+  it.each([ONE_COLUMN_FROM, 1000, TWO_COLUMNS_FROM - 1, TWO_COLUMNS_FROM, 1400, 1920])(
+    "leaves the page room for a full rail and a legible preview in a %ipx window",
+    (viewport) => {
+      const tokens = tokensAt(viewport);
+      const split = shellWidth(viewport) - pixels("var(--dir-rail)", tokens) - pixels("var(--pane-gutter)", tokens);
+      const floor = Number(/min\((\d+)px/.exec(declaration(rulesFor(".fpreview")[0].body, "min-width"))[1]);
+      expect(split - pixels("var(--pane-rail)", tokens)).toBeGreaterThanOrEqual(floor);
+    },
+  );
+
+  it("docks no panel at the width the panes stack at", () => {
+    // The side panel leaves the flow at the same width the panes stack under.
+    // Were they different numbers, a stacked pane would share its frame with a
+    // docked panel, or a pane beside one would stack with room to spare.
+    expect(ONE_COLUMN_FROM).toBe(STACK_WIDTH + 1);
+    expect(effectiveLayout("two", STACK_WIDTH)).toBe("workspace");
+    expect(declaration(layoutRule('body[data-layout="workspace"] #side-panel').body, "position")).toBe("absolute");
+    expect(shellWidth(STACK_WIDTH)).toBe(STACK_WIDTH - 2 * pixels("var(--region-gap)", shellTokens()));
   });
 
   // ---- the two-column layout below the stacking width ----
@@ -600,8 +654,8 @@ describe("tab layout primitives", () => {
     expect(enclosingAtRule(base.at)).toBeNull();
   });
 
-  it("stacks the drawer under the inbox rail it shares the width with", () => {
-    // Both overlay at the same width. The inbox rail is the outer surface —
+  it("stacks the drawer under the floating panel it shares the width with", () => {
+    // Both overlay at the same width. The side panel is the outer surface —
     // a pane's drawer painting over it would trap the user in the pane.
     const zIndex = (token) =>
       Number(
@@ -610,9 +664,9 @@ describe("tab layout primitives", () => {
           "z-index",
         ),
       );
-    const railFloor = Math.min(zIndex("#inbox-rail"), zIndex("#inbox-scrim"));
+    const panel = Number(declaration(layoutRule('body[data-layout="workspace"] #side-panel').body, "z-index"));
     for (const token of [".pane-list", ".pane-scrim", ".pane-handle"]) {
-      expect(zIndex(token)).toBeLessThan(railFloor);
+      expect(zIndex(token)).toBeLessThan(panel);
     }
   });
 
@@ -1050,15 +1104,11 @@ describe("the directory rail", () => {
   });
 });
 
-// wrapper (#agent-rail) drew the seam while the panel drew a second rule on its
-// other side, and where those two met — the phone's overlay, whose right edge
-// lands on the strip — the divide was painted twice on one pixel. Each divide
-// is stated once now, by the surface that begins at it.
-describe("the view column's seam with the agent rail", () => {
+// The view column is the directory rail and the work, and nothing else: the
+// conversation left for the side panel (styles/layout.css), so there is no
+// third track, no strip to stop at and no seam with one to keep.
+describe("the view column's edges", () => {
   const SIDE_BORDERS = ["border", "border-left", "border-right"];
-
-  /** The rule for a selector outside every media query — the one that holds at
-   *  any width, which is where a seam has to be stated. */
 
   /** Every vertical border a rule draws, as `property:value`. */
   const sideBorders = (rule) =>
@@ -1066,12 +1116,11 @@ describe("the view column's seam with the agent rail", () => {
       .filter(([, value]) => value)
       .map(([property, value]) => `${property}:${value}`);
 
-  it("puts the directory rail, the view, and the agent rail side by side with nothing between them", () => {
+  it("puts the directory rail and the view side by side with nothing between them", () => {
     const body = baseRule("#view-body");
     expect(body).toBeTruthy();
-    expect(declaration(body.body, "grid-template-columns")).toBe("auto minmax(0, 1fr) auto");
-    // A gutter between the tracks would be a strip of page the seam's border
-    // could not cover — the columns meet, and the border is the whole divide.
+    expect(declaration(body.body, "grid-template-columns")).toBe("auto minmax(0, 1fr)");
+    // A gutter between the tracks would be a strip of page neither fills.
     for (const rule of rulesFor("#view-body")) {
       for (const spacing of ["gap", "column-gap", "grid-column-gap", "grid-gap"]) {
         expect(declaration(rule.body, spacing)).toBeNull();
@@ -1080,9 +1129,8 @@ describe("the view column's seam with the agent rail", () => {
   });
 
   it("leaves the view column's trailing edge bare", () => {
-    // The surface draws no rule and pays no gutter where the rail begins: the
-    // frame's own inset (a phone's rounded corner) is all it states on that
-    // side, and the rail's border is the divide.
+    // The surface draws no rule and pays no gutter on its trailing side: the
+    // frame's own inset (a phone's rounded corner) is all it states there.
     const surface = baseRule("main#root.surface");
     expect(surface).toBeTruthy();
     expect(declaration(surface.body, "margin")).toBe("0");
@@ -1090,127 +1138,71 @@ describe("the view column's seam with the agent rail", () => {
     expect(declaration(surface.body, "padding")).toBe("0 env(safe-area-inset-right, 0px) 0 0");
   });
 
-  it("gives each divide one border, stated by the surface that begins at it", () => {
-    // #agent-rail is the wrapper, not a surface. A border on it PLUS a border
-    // on the panel inside it is the doubled seam: two rules for one divide,
-    // which drift apart the moment either surface moves.
-    expect(sideBorders(baseRule("#agent-rail"))).toEqual([]);
+  it("separates the conversation by its fill, never by a line", () => {
+    // The panel floats on the shell by its own fill and radius, so no divide
+    // in it is a border for another surface's edge to double.
     expect(sideBorders(baseRule(".rail-panel"))).toEqual(["border:0"]);
-    expect(sideBorders(baseRule(".rail-strip"))).toEqual(["border:0"]);
-    // No divide in the rail is a line any more: the panel separates by its own
-    // --panel fill and radius floating on the shell, and the strip is bare. So
-    // there is nothing to double — and no rule anywhere in the rail draws a
-    // trailing border for another surface's edge to land on either.
-    expect(declaration(baseRule(".rail-panel").body, "background")).toBe("var(--panel)");
-    const trailing = ["#agent-rail", ".rail-panel", ".rail-strip"].flatMap((selector) =>
+    const trailing = [".rail-panel", ".rail-strip"].flatMap((selector) =>
       rulesFor(selector).map((rule) => declaration(rule.body, "border-right")).filter(Boolean),
     );
     expect(trailing).toEqual([]);
   });
 
-  it("keeps the panel flush against that border", () => {
-    // Nothing between the border and the conversation: the panel's rows carry
-    // their own insets, and a margin here would reopen the strip of page the
-    // seam is supposed to have closed.
+  it("keeps the panel flush against its host", () => {
+    // Nothing between the host's edge and the conversation: the panel's rows
+    // carry their own insets.
     const panel = baseRule(".rail-panel");
     for (const property of ["margin", "margin-left", "margin-right", "padding", "padding-left"]) {
       expect(declaration(panel.body, property)).toBeNull();
     }
   });
 
-  it("holds the seam where the phone lays the panel over the view", () => {
-    const overlay = rulesFor(".rail-panel").find((rule) => enclosingAtRule(rule.at) === PHONE_QUERY);
-    expect(overlay).toBeTruthy();
-    // The overlay draws no side rule of its own. On a phone the strip has left
-    // the right edge for the column's foot (below), so the panel takes the
-    // whole width and meets the strip along its bottom instead.
-    expect(sideBorders(overlay)).toEqual([]);
-    expect(declaration(overlay.body, "right")).toBe("0");
-  });
-
-  it("stops the full console on the same line, so the seam runs unbroken", () => {
-    // The console at full is an overlay over the view column. It clears the
-    // strip by the strip's own width, which is where the strip's border is —
-    // one pixel further and the overlay would paint out the divide it stops at.
-    // The base rule — where the strip is a column at the view's right edge. A
-    // phone turns the strip into a row at the foot and moves the same stop to
-    // the overlay's bottom edge (see "the bubble strip on a phone" below).
-    const full = baseRule('#console-region[data-size="full"]');
-    expect(full).toBeTruthy();
-    expect(declaration(full.body, "right")).toBe("var(--agent-strip)");
+  it("lays the full console over the whole column at every width", () => {
+    // The console at full is an overlay over the view column. Nothing stands
+    // beside the work for it to stop short of any more, so it is stated once,
+    // outside every media query, edge to edge.
+    const rules = rulesFor('#console-region[data-size="full"]');
+    expect(rules).toHaveLength(1);
+    const [full] = rules;
+    expect(enclosingAtRule(full.at)).toBeNull();
+    expect(["left", "right", "bottom"].map((side) => declaration(full.body, side))).toEqual(["0", "0", "0"]);
+    // It never covers the toolbar, which says where you are standing.
+    expect(declaration(full.body, "top")).toBe("var(--toolbar-h)");
     for (const size of ["collapsed", "half", "full"]) {
       const rule = baseRule(`#console-region[data-size="${size}"]`);
       if (rule) expect(sideBorders(rule)).toEqual([]);
     }
-  });
-
-  it("measures the strip, its border and everything that stops at it from one token", () => {
-    // The strip's border is INSIDE its stated width (the sheet is border-box),
-    // so --agent-strip is the one number the console overlay, the phone's panel
-    // and the strip itself all land on.
-    expect(stylesSource.match(/--agent-strip:/g) || []).toHaveLength(1);
-    expect(declaration(baseRule(".rail-strip").body, "width")).toBe("var(--agent-strip)");
-    expect(cssRules().find((rule) => rule.selector === "*" && declaration(rule.body, "box-sizing"))).toBeTruthy();
+    // The room the console takes in the column is stated once each.
+    expect(declaration(baseRule("#console-region").body, "height")).toBe("var(--console-bar)");
+    expect(declaration(baseRule('#console-region[data-size="half"]').body, "height")).toBe("var(--console-half)");
   });
 });
 
-// ---- the conversation panel's two shapes ------------------------------------
-// The pin in the panel's head says which of two things the conversation is.
-// Pinned it is the column the seam tests above measure — half the frame, beside
-// the work, costing the work its width. Unpinned it is a card ON the strip,
-// pointing with a notch at the bubble it was opened from while the work around
-// it remains interactive.
-describe("the conversation panel unpinned", () => {
-  const POPOVER = "#agent-rail.rail-popover .rail-panel";
+// ---- the conversation panel's one shape --------------------------------------
+// The conversation used to be two things, told apart by a pin in its head: a
+// column beside the work, or a card on a strip of bubbles. It is one thing now —
+// the body of the side panel's conversation host, which says where it stands.
+describe("the conversation panel in its host", () => {
+  const everySelector = () => [...cssRules(), ...layoutRules()].map((rule) => rule.selector);
 
-  it("floats as a card on the strip's edge without covering the work", () => {
-    const card = baseRule(POPOVER);
-    expect(card).toBeTruthy();
-    expect(declaration(card.body, "position")).toBe("absolute");
-    // It stops on the strip's own edge, from the same token everything that
-    // stops there reads.
-    expect(declaration(card.body, "right")).toBe("var(--agent-strip)");
-    // The rail is the card's frame, so the card cannot land anywhere else.
-    const railBox = rulesFor("#agent-rail").find((rule) => declaration(rule.body, "position"));
-    expect(declaration(railBox.body, "position")).toBe("relative");
-    expect(enclosingAtRule(railBox.at)).toBeNull();
-
-    expect(baseRule(".rail-scrim")).toBeUndefined();
-  });
-
-  it("holds the strip over the card so the next bubble re-anchors it", () => {
-    const lifted = baseRule("#agent-rail.rail-popover .rail-strip");
-    expect(lifted).toBeTruthy();
-    expect(Number(declaration(lifted.body, "z-index")))
-      .toBeGreaterThan(Number(declaration(baseRule(POPOVER).body, "z-index")));
-    // …which it can only do from a position of its own.
-    expect(declaration(baseRule(".rail-strip").body, "position")).toBe("relative");
-  });
-
-  it("anchors every panel beside the strip while the rail changes width", () => {
-    const standing = baseRule(".rail-panel");
-    expect(declaration(standing.body, "position")).toBe("absolute");
-    expect(declaration(standing.body, "right")).toBe("var(--agent-strip)");
-  });
-
-  it("points its notch at the bubble it was opened from", () => {
-    const notch = baseRule(`${POPOVER}::before`);
-    expect(notch).toBeTruthy();
-    // core/agentRail.js measures the open bubble and writes the offset; the
-    // clamp keeps the notch on the card for a bubble at either end of a long
-    // strip.
-    expect(declaration(notch.body, "top")).toBe("clamp(14px, var(--rail-anchor, 50%), calc(100% - 14px))");
-    // The same notch the away inbox wears, so the two popovers read as one
-    // vocabulary rather than two.
-    const inbox = cssRules().find((rule) => rule.selector.includes("#inbox-rail::before"));
-    for (const property of ["width", "height"]) {
-      expect([property, declaration(notch.body, property)])
-        .toEqual([property, declaration(inbox.body, property)]);
+  it("fills the host it is given and positions nothing itself", () => {
+    const panel = baseRule(".rail-panel");
+    expect(declaration(panel.body, "position")).toBe("relative");
+    expect(declaration(panel.body, "flex")).toBe("1 1 auto");
+    for (const side of ["top", "right", "bottom", "left", "width"]) {
+      expect(declaration(panel.body, side)).toBeNull();
     }
-    // The inbox centres its caret with a translation; both keep the same
-    // diamond rotation regardless of how their anchors position them.
-    expect(declaration(notch.body, "transform").match(/rotate\([^)]+\)/)[0])
-      .toEqual(declaration(inbox.body, "transform").match(/rotate\([^)]+\)/)[0]);
+    expect(declaration(layoutRule("#conversation-host > #agent-rail").body, "display")).toBe("flex");
+  });
+
+  it("keeps no card, notch, scrim or strip offset from the pinned rail", () => {
+    expect(everySelector().filter((selector) => /rail-popover|rail-unpinned|rail-scrim|rail-pinned/.test(selector)))
+      .toEqual([]);
+    expect(`${strippedSource}${strippedLayout}`).not.toMatch(/--agent-strip|--rail-anchor|--console-space/);
+  });
+
+  it("stands the bubble strip out of sight where the list chooses the conversation", () => {
+    expect(declaration(layoutRule("#conversation-host .rail-strip").body, "display")).toBe("none");
   });
 });
 
@@ -1231,11 +1223,14 @@ describe("the collapsed toolbar's clearance", () => {
   it("derives a compact clearance from the toggle", () => {
     expect(strippedSource).toMatch(/--inbox-toggle:28px/);
     expect(strippedSource).toMatch(/--inbox-open-clear:calc\(48px \+ env\(safe-area-inset-left, 0px\)\)/);
-    expect(strippedSource).toMatch(/\.toolbar \{[^}]*transition:padding-left 240ms cubic-bezier\(\.2,\.8,\.2,1\)/);
-    // Both toggles wear the width the clearance is derived from…
-    const toggles = cssRules().find((rule) => rule.selector.includes("#inbox-open") && rule.selector.includes("#inbox-collapse"));
-    expect(toggles).toBeTruthy();
-    expect(declaration(toggles.body, "width")).toBe("var(--inbox-toggle)");
+    // The clearance arrives with the panel that makes room for it: one motion.
+    expect(strippedSource).toMatch(
+      /\.toolbar \{[^}]*transition:padding-left var\(--motion-panel, 190ms\) var\(--motion-ease, cubic-bezier\(\.2,0,0,1\)\)/,
+    );
+    // The opener wears the width the clearance is derived from…
+    const opener = cssRules().find((rule) => rule.selector === "#inbox-open" && declaration(rule.body, "width"));
+    expect(opener).toBeTruthy();
+    expect(declaration(opener.body, "width")).toBe("var(--inbox-toggle)");
     // …and the head's gap is the 8px the calc pays.
     expect(declaration(rulesFor(".inbox-head")[0].body, "gap")).toBe("8px");
   });
@@ -1542,125 +1537,6 @@ describe("the creation sheet", () => {
 // thumb cannot reach it. The strip runs across the foot of the view column
 // instead — above the console bar, which keeps the very bottom — and the
 // conversation opens above the strip rather than beside it.
-describe("the bubble strip on a phone", () => {
-  const phoneRule = (selector) => cssRules().find((rule) =>
-    enclosingAtRule(rule.at) === PHONE_QUERY &&
-    rule.selector.split(",").map((part) => part.trim()).includes(selector));
-
-  it("runs across the column's foot instead of down its edge", () => {
-    const strip = phoneRule(".rail-strip");
-    expect(strip).toBeTruthy();
-    expect(declaration(strip.body, "position")).toBe("absolute");
-    expect(declaration(strip.body, "flex-direction")).toBe("row");
-    expect(declaration(strip.body, "left")).toBe("0");
-    expect(declaration(strip.body, "right")).toBe("0");
-    expect(declaration(strip.body, "height")).toBe("var(--agent-strip)");
-    // More agents than fit scroll sideways rather than squeezing to nothing.
-    expect(declaration(strip.body, "overflow-x")).toBe("auto");
-    expect(declaration(baseRule(".rail-bubble").body, "flex")).toBe("none");
-    // On a phone the strip is a floating panel card across the foot — a --panel
-    // fill with a radius over the shell — rather than a bordered edge.
-    expect(declaration(strip.body, "border")).toBe("0");
-    expect(declaration(strip.body, "background")).toBe("var(--panel)");
-    // The strip leaves the rail's box out of the flow, so the work keeps the
-    // whole width — and the rail's desktop column is untouched.
-    const rail = phoneRule("#agent-rail");
-    expect(declaration(rail.body, "position")).toBe("static");
-    expect(declaration(rail.body, "width")).toBe("0");
-    expect(declaration(phoneRule("#agent-rail.rail-unpinned").body, "width")).toBe("0");
-    expect(declaration(baseRule("#agent-rail").body, "grid-column")).toBe("3");
-  });
-
-  // At 390x844 the conversation panel was laid over the view column to the
-  // bottom of #view — and the console is a row of #view, not of the body the
-  // panel covers. The composer bar landed exactly on #console-toggle, so the
-  // console could not be opened at all. Now two things have to stand above the
-  // console, so how much of the foot it is taking is stated once and both read
-  // it: two rules working it out separately are two rules that drift.
-  it("clears the console from one statement of what the console is taking", () => {
-    const space = (selector) => declaration(phoneRule(selector).body, "--console-space");
-    expect(space("#view")).toBe("0px");
-    expect(space("#view:has(#console-region[data-size])")).toBe("var(--console-bar)");
-    expect(space('#view:has(#console-region[data-size="half"])')).toBe("var(--console-half)");
-    // At full the console leaves the grid and overlays the column, stopping on
-    // the strip — so it takes none of the column's foot, and the strip and the
-    // console toggle on it stay reachable.
-    expect(space('#view:has(#console-region[data-size="full"])')).toBe("0px");
-    const full = phoneRule('#console-region[data-size="full"]');
-    expect(declaration(full.body, "bottom")).toBe("var(--agent-strip)");
-    expect(declaration(full.body, "right")).toBe("0");
-
-    // The room reserved is the room the console takes, stated once each.
-    expect(declaration(baseRule("#console-region").body, "height")).toBe("var(--console-bar)");
-    expect(declaration(baseRule('#console-region[data-size="half"]').body, "height")).toBe("var(--console-half)");
-
-    // The strip stands on the console; the panel stands on the strip. So the
-    // composer at the panel's foot and the Done control in its head are clear
-    // of the strip, and the strip is clear of the console bar.
-    expect(declaration(phoneRule(".rail-strip").body, "bottom")).toBe("var(--console-space)");
-    expect(declaration(phoneRule(".rail-panel").body, "bottom"))
-      .toBe("calc(var(--console-space) + var(--agent-strip))");
-  });
-
-  it("stops the full console at the strip's top edge, in the later of the two rules", () => {
-    // Both rules name the same element with the same selector, and a media
-    // query adds no specificity — so the one that holds is simply the one
-    // written later in the sheet. The desktop rule was the later of the two,
-    // and the phone's full console ran past the strip to the bottom of the
-    // column: at z-index 34 over the strip's 31, elementFromPoint on a bubble
-    // answered with the terminal.
-    const base = baseRule('#console-region[data-size="full"]');
-    const phone = phoneRule('#console-region[data-size="full"]');
-    expect(phone.at).toBeGreaterThan(base.at);
-    // One stop each, on the edge the strip's leading border is on: the column's
-    // right at desktop widths, the column's foot on a phone.
-    expect([declaration(base.body, "right"), declaration(base.body, "bottom")])
-      .toEqual(["var(--agent-strip)", "0"]);
-    expect([declaration(phone.body, "right"), declaration(phone.body, "bottom")])
-      .toEqual(["0", "var(--agent-strip)"]);
-    // Which is what keeps the strip tappable — not the stacking order, where the
-    // console still stands above it, as an overlay over the work must.
-    expect(Number(declaration(base.body, "z-index"))).toBeGreaterThan(
-      Number(declaration(phoneRule(".rail-strip").body, "z-index")),
-    );
-  });
-
-  it("fits the unpinned card between the toolbar and the strip at every console size", () => {
-    // The card stands on the console and the strip, and it hangs from the
-    // toolbar: its height has to clear all three or its top leaves the column.
-    // It cleared two — the console's share was in the bottom and missing from
-    // the height — so with the console at half the card's top was 54px above
-    // the toolbar and the Done control in its head was off the screen entirely.
-    // jsdom computes no layout: what is pinned is that the height is measured
-    // from the same room the bottom is.
-    const card = phoneRule("#agent-rail.rail-popover .rail-panel");
-    const height = declaration(card.body, "height");
-    expect(height).toBe(
-      "min(62vh, calc(100% - var(--toolbar-h) - var(--agent-strip) - var(--console-space) - 26px))",
-    );
-    for (const stood of declaration(card.body, "bottom").match(/var\(--[\w-]+\)/g)) {
-      expect([stood, height.includes(stood)]).toEqual([stood, true]);
-    }
-    expect(height).toContain("var(--toolbar-h)");
-  });
-
-  it("opens the unpinned card above the strip, pointing down at its bubble", () => {
-    const card = phoneRule("#agent-rail.rail-popover .rail-panel");
-    expect(card).toBeTruthy();
-    expect(declaration(card.body, "top")).toBe("auto");
-    expect(declaration(card.body, "bottom"))
-      .toBe("calc(var(--console-space) + var(--agent-strip) + 8px)");
-    expect(declaration(card.body, "width")).toBe("auto");
-    // The notch turns with the strip: on the card's bottom edge, at the open
-    // bubble's place along it.
-    const notch = phoneRule("#agent-rail.rail-popover .rail-panel::before");
-    expect(declaration(notch.body, "top")).toBe("auto");
-    expect(declaration(notch.body, "right")).toBe("auto");
-    expect(declaration(notch.body, "bottom")).toBe("-6px");
-    expect(declaration(notch.body, "left")).toBe("clamp(14px, var(--rail-anchor, 50%), calc(100% - 14px))");
-  });
-});
-
 describe("the waiting screen's foot", () => {
   // Nothing styles a bare `.row`, so the line that says what the app is doing
   // sat against the frame with the ⟳ clipped at its left edge and the two

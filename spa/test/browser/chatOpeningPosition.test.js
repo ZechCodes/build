@@ -9,10 +9,9 @@ const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
 const viewport = { width: 1180, height: 840 };
 const firstUnread = 12;
 let session;
-const chatOpeningModules = {
-  contexts: "src/core/deviceContexts.js", inbox: "src/core/inboxView.js",
-  ui: "src/core/localUiStore.js", uiState: "src/core/localUiState.js",
-};
+// The app's own boot of the side panel (core/inboxShell.js): the layout, the
+// conversation host and the inbox list, as main.js stands them (#1667).
+const chatOpeningModules = { contexts: "src/core/deviceContexts.js", inboxShell: "src/core/inboxShell.js" };
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(chatOpeningModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
@@ -22,8 +21,8 @@ async function loadShell(page, basePath) {
 }
 
 // Device sync journals sequences as decimal strings (bridge device_producers).
-async function seedChat({ readThrough, unpinned, journalCursor }) {
-  const { cache, ui, uiState } = window.__layoutModules;
+async function seedChat({ readThrough, journalCursor }) {
+  const { cache } = window.__layoutModules;
   const deviceId = "opening-device", projectId = "opening-project", entityId = "project-run";
   const now = new Date().toISOString();
   const agent = { id: "coordinator", name: "Build", topic: "Chat landing", ordinal: 1, provider: "codex",
@@ -40,7 +39,6 @@ async function seedChat({ readThrough, unpinned, journalCursor }) {
   await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [], runs: [row] });
   await cache.writeCached({ deviceId, entityId, kind: "row" }, row);
   await cache.writeCached(address, { items, deliveredSequence: 30 });
-  if (unpinned) await ui.writeUiRecord(uiState.uiAddress({ view: "agent-rail", kind: "fold", sub: "pinned" }), { pinned: false });
 }
 
 async function publishCachedRows(page, { older, newer }) {
@@ -61,14 +59,14 @@ async function publishCachedRows(page, { older, newer }) {
 }
 
 async function startCachedShell(hash) {
-  const { app, cache, contexts, feed, inbox } = window.__layoutModules;
+  const { app, cache, contexts, feed, inboxShell } = window.__layoutModules;
   app.App.devices = (await cache.readCached(cache.DEVICES_ADDRESS)).value;
   app.App.selectedDeviceId = app.App.devices[0].id;
   contexts.knownDeviceContext(app.App.selectedDeviceId);
   app.App.gated = false;
-  inbox.mountInboxList();
-  await feed.startFeed();
   if (hash) history.replaceState(null, "", hash);
+  await inboxShell.initInboxRail();
+  await feed.startFeed();
   app.initRouter();
   app.render();
 }
@@ -155,8 +153,11 @@ async function expectLanding(page, unread) {
 it.each([
   { route: "inbox", unread: true },
   { route: "inbox", unread: false },
-  { route: "project face", unread: true },
-  { route: "project face", unread: false },
+  // The project's own page, its conversation not asked for: the reader opens
+  // it from the inbox beside the page. (Before #1667 this was the unpinned
+  // rail's face on the page; that face is gone with the pin.)
+  { route: "project page", unread: true },
+  { route: "project page", unread: false },
   { route: "direct reload", unread: true },
   { route: "direct reload", unread: false },
   { route: "direct reload", unread: true, journalCursor: true },
@@ -166,18 +167,17 @@ it.each([
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
-    await page.evaluate(seedChat, { readThrough: unread ? firstUnread - 1 : 30, unpinned: route === "project face", journalCursor });
+    await page.evaluate(seedChat, { readThrough: unread ? firstUnread - 1 : 30, journalCursor });
     if (route === "direct reload") {
       await page.evaluate((hash) => history.replaceState(null, "", hash), chatHash);
       await page.reload();
       await loadShell(page, basePath);
     }
-    if (route === "project face") await page.evaluate(startCachedShell, projectHash);
+    if (route === "project page") await page.evaluate(startCachedShell, projectHash);
     if (route === "inbox") await page.evaluate(startCachedShell, "#/inbox");
     await recordFirstTranscriptFrame(page);
     if (route === "direct reload") await page.evaluate(startCachedShell);
-    if (route === "project face") await page.locator('.rail-unpinned [data-agent="coordinator"]').click();
-    if (route === "inbox") await openInboxChat(page);
+    if (route !== "direct reload") await openInboxChat(page);
     await page.waitForSelector('#rail-body .thread-message[data-sequence="30"]');
     const first = await page.evaluate(() => window.__firstChatFrame);
     expect(first.scrollTop).toBeGreaterThan(0);

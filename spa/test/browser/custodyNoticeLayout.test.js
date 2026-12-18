@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { shellHtml, SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
+  ...hostedLayoutModule,
 };
 const { withPage } = await useLayoutSession([], [Object.values(modules)]);
 
@@ -41,7 +43,7 @@ async function seedProjectThread() {
   });
   await startFeed();
   mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, projectId, entityId, openAgentId: agentId, panelOpen: true,
+    kind: "project", deviceId, projectId, entityId, openAgentId: agentId, hosted: true,
     call: async (method) => method === "models.list" ? { providers: [] } : {},
   });
 }
@@ -50,6 +52,7 @@ it("keeps the Tasks label readable above the composer when custody notices scrol
   await withPage(async ({ page, basePath }) => {
     await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
     await loadBrowserModules(page, modules, basePath);
+    await page.evaluate(standHostedLayout);
     await page.evaluate(seedProjectThread);
     const notices = page.locator(".thread-notice-more:not([open]) > summary");
     const status = page.locator(".rail-status");
@@ -62,6 +65,8 @@ it("keeps the Tasks label readable above the composer when custody notices scrol
     expect(last.y + last.height).toBeLessThan(strip.y);
     await captureLayout(page, "custody-notices-at-bottom.png");
 
+    // Notices now start at the message gutter. Scroll the notice behind
+    // the status strip at the label's height, then compare the whole strip.
     const overlap = await page.locator("#rail-body").evaluate((scroller) => {
       const label = document.querySelector(".rail-status .surface-pill-label");
       const headline = document.querySelector(".thread-notice-more summary .thread-task-said");
@@ -73,8 +78,9 @@ it("keeps the Tasks label readable above the composer when custody notices scrol
       const task = textRect(label);
       scroller.scrollTop += textRect(headline).top - task.top;
       const notice = textRect(headline);
+      const statusBox = label.closest(".rail-status").getBoundingClientRect();
       return {
-        x: Math.min(task.right, notice.right) - Math.max(task.left, notice.left),
+        x: Math.min(statusBox.right, notice.right) - Math.max(statusBox.left, notice.left),
         y: Math.min(task.bottom, notice.bottom) - Math.max(task.top, notice.top),
       };
     });

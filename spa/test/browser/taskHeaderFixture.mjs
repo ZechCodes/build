@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 const answer = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks.get.json", import.meta.url), "utf8"));
+const { result: { columns } } = JSON.parse(await readFile(new URL("../../../fixtures/api/v1/tasks.columns.json", import.meta.url), "utf8"));
 
 export const headerWidths = [390, 1280];
 export const headerViewport = (width) => ({ width, height: width === 1280 ? 800 : 844 });
@@ -41,7 +42,7 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
     cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js", waitingOn: "src/core/taskWaitingOnSupport.js",
     reviewSupport: "src/core/taskReviewSupport.js",
   }, basePath);
-  await page.evaluate(async ({ record, commentId }) => {
+  await page.evaluate(async ({ record, commentId, statusColumns }) => {
     const { cache, taskPage, waitingOn, reviewSupport } = window.__layoutModules;
     const { task } = record;
     const deviceId = "header-device";
@@ -55,21 +56,31 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
       items: [{ run_id: owner, projectKey, agents: [{ id: identity.agent_id, name: identity.name, provider: identity.provider }] }],
     };
     const writeTask = (next) => cache.writeTaskRecord(deviceId, projectId, task.id, next);
+    const writes = [];
+    async function callRpc(method, params) {
+      if (statusColumns.length && method === "tasks.update") {
+        writes.push({ method, params });
+        Object.assign(task, { status: params.status, state: "open" });
+        return { task: { ...task } };
+      }
+      return new Promise(() => {});
+    }
     await cache.writeTasksRecord(deviceId, projectId, { tasks: [task, {
       ...task, id: "task-other-labels", number: 1431, labels: ["accessibility", "layout"],
-    }], columns: [] });
+    }], columns: statusColumns });
     await waitingOn.rememberTaskWaitingOnSupport(deviceId, { tasks: { waitingOn: true } });
     await reviewSupport.rememberReviewSupport(deviceId, { reviews: { forTask: true } });
     await writeTask(record);
     window.__taskHeader = {
+      writes,
       update(patch) { Object.assign(task, patch); return writeTask(record); },
       view: taskPage.mountTaskPage(document.querySelector("#task-header-fixture"), {
-        deviceId, projectId, projectKey, taskId: task.id, commentId, callRpc: () => new Promise(() => {}),
+        deviceId, projectId, projectKey, taskId: task.id, commentId, callRpc,
         feed: () => feed, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
         navigate: (route) => { window.__taskHeader.destination = route; },
       }),
     };
-  }, { record: headerRecord(options), commentId: options.commentId });
+  }, { record: headerRecord(options), commentId: options.commentId, statusColumns: options.reopen ? columns : [] });
   await page.locator(".task-page-title").waitFor({ timeout: 5000 });
   await page.evaluate(async () => { await document.fonts.ready; });
 }

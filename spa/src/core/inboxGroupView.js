@@ -7,9 +7,9 @@ import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import { esc } from "./text.js";
 import "../styles/inboxGroups.css";
 
-const labels = { unread: "Unread", working: "Working", idle: "Idle", done: "Done" };
+const labels = { unread: "Unread", working: "Working", idle: "Idle", done: "Done", closed: "Closed" };
 const empty = { unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
-  done: "Nothing completed in the last 72 hours" };
+  done: "Nothing completed in the last 72 hours", closed: "Nothing closed in the last 72 hours" };
 
 export function mountInboxAdd(host, onChoose) {
   host.innerHTML = menuButtonMarkup("", [
@@ -24,7 +24,7 @@ export function mountInboxAdd(host, onChoose) {
 
 const section = ([id, label]) => `<section data-inbox-group="${id}">
   <button type="button" class="conversation-heading" aria-controls="group-${id}">
-    ${ICON_CHEVRON_RIGHT}${label}${id === "done" ? "<small>72h</small>" : ""}<span></span>
+    ${ICON_CHEVRON_RIGHT}${label}${id === "done" || id === "closed" ? "<small>72h</small>" : ""}<span></span>
   </button>
   <div class="conversation-fold" id="group-${id}"><div>
     <div class="conversation-rows"></div>
@@ -91,7 +91,7 @@ function rowContext(row, group, status) {
 function rowHtml(row, current, group, today) {
   const task = row.kind === "task";
   const icon = task ? ICON_SQUARE_CHECK : harnessIconHtml(row.provider);
-  const status = row.done ? "Done" : row.working ? "Working" : "Idle";
+  const status = row.closed ? "Closed" : row.done ? "Done" : row.working ? "Working" : "Idle";
   const context = rowContext(row, group, status);
   const badge = row.unreadCount > 0 ? `<span class="conversation-count" role="img" aria-label="${row.unreadCount} unread">${row.unreadCount}</span>` : "";
   return `<div class="conversation-row" data-kind="${row.kind}">
@@ -105,6 +105,7 @@ function rowHtml(row, current, group, today) {
 function paintSection(host, model, today) {
   const id = host.dataset.inboxGroup;
   const rows = model.groups[id];
+  host.hidden = id === "closed" && !rows.length;
   const expanded = model.expanded.has(id);
   const button = host.querySelector(".conversation-heading");
   button.setAttribute("aria-expanded", String(expanded));

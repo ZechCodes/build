@@ -121,6 +121,41 @@ describe("a parent's questions for you", () => {
     expect(notice().hidden).toBe(true);
   });
 
+  it("retires 30 cached requests across 27 finished children while an active sibling still needs an answer", async () => {
+    const active = { ...asking, assignee: null, has_pending_asks: true };
+    const children = Array.from({ length: 27 }, (_, index) => ({
+      ...active, id: `finished-${index}`, number: 1500 + index, title: `Child ${index + 1}`,
+    }));
+    const asks = children.flatMap((child, index) => Array.from({ length: index < 3 ? 2 : 1 }, (_, request) => ({
+      ...comment({ id: `tc-${index}-${request}`, task_id: child.id, body: "Please decide",
+        author: { kind: "agent", agent_id: "worker" }, mentions_user: true }),
+      ask_pending: true,
+    })));
+    expect(asks).toHaveLength(30);
+    await seed({ children: [active, ...children] });
+    await mount(parent(28));
+    expect(links()).toHaveLength(3);
+    expect(notice().textContent).toContain("25 more");
+    await Promise.all(children.map((child) => trackerCache.writeTaskRecord("dev-1", "proj-1", child.id, {
+      task: child, timeline: asks.filter((ask) => ask.task_id === child.id),
+    })));
+    const finished = children.map((child, index) => index % 2
+      ? { ...child, status: "done", state: "closed" }
+      : { ...child, status: "closed", state: "closed" });
+    const publish = (tasks, observed) => cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([active, ...tasks], columns(), observed));
+    await publish(finished, 200);
+    const titles = () => links().map(([title]) => title);
+    await vi.waitFor(() => expect(titles()).toEqual([active.title]));
+
+    const reopened = { ...children[0], has_pending_asks: false, ask_resolution: "te-99" };
+    await publish([reopened, ...finished.slice(1)], 300);
+    await flush();
+    expect(titles()).toEqual([active.title]);
+    await publish([{ ...reopened, has_pending_asks: true }, ...finished.slice(1)], 400);
+    await vi.waitFor(() => expect(titles()).toEqual([active.title, reopened.title]));
+  });
+
   it("shows nothing and holds no scope while no sub-task is asking", async () => {
     await seed({ children: [asking] });
     await mount(parent(0));

@@ -135,7 +135,7 @@ describe("what the bar offers", () => {
   it("offers every column, including the empty ones", () => {
     const options = filterOptions([], null);
     expect(options.statuses.map((one) => one.value)).toEqual([
-      "", "backlog", "ready", "in_progress", "in_review", "done", "closed",
+      "", "open", "backlog", "ready", "in_progress", "in_review", "done", "closed",
     ]);
   });
 

@@ -1,4 +1,5 @@
-// The Tasks tab's filters: state, status, assignee and label.
+// The Tasks tab's filters: status, assignee and label. The Open and Done
+// selection uses the existing wire state filter.
 //
 // They match `tasks.list`'s params one for one, so a filter is a PARAM and not
 // a client-side pass over everything — the bridge answers the narrowed list.
@@ -50,19 +51,8 @@ const onlyOne = (value) => {
  *  only what the current narrowing left could not offer Closed at all. */
 export const NO_FILTERS = Object.freeze({ state: "", status: "", assignee: "", label: "" });
 
-/**
- * What the tab opens on, and what Clear goes back to.
- *
- * The maintainer, deciding the question #28 raised: "If closed means done we
- * shouldn't show them in the default view." So Open is the default and closed
- * tasks are a thing you ask for — the filter still offers Closed and Open and
- * closed, and a closed row wears its own chip when one is on screen
- * (core/trackerListRender.js), so it can never be misread as open.
- *
- * Not a narrowing of NO_FILTERS but a starting point beside it: "is this list
- * narrowed" is a question about what the reader asked for beyond the default,
- * which is what `filtersAreSet` answers below.
- */
+/** The list starts with Open and Done. Clear restores that default.
+ *  The board starts with Any status. */
 export const DEFAULT_FILTERS = Object.freeze({ ...NO_FILTERS, state: "open" });
 
 /** The word that means "held by somebody, no matter who", including a saved
@@ -258,12 +248,11 @@ export function assigneeFilterOptions(tasks, labelFor = () => "", groups = []) {
 
 export function filterOptions(tasks, columns, labelFor = () => "", groups = []) {
   return {
-    states: [
-      { value: "", label: "Open and closed" },
-      { value: "open", label: "Open" },
-      { value: "closed", label: "Closed" },
+    statuses: [
+      { value: "", label: "Any status" },
+      { value: "open", label: "Open and Done" },
+      ...columnsOf(columns).map((column) => ({ value: column.id, label: column.name })),
     ],
-    statuses: [{ value: "", label: "Any status" }, ...columnsOf(columns).map((column) => ({ value: column.id, label: column.name }))],
     assignees: assigneeFilterOptions(tasks, labelFor, groups),
     labels: [{ value: "", label: "Any label" }, ...labelsOf(tasks).map((label) => ({ value: label, label }))],
   };

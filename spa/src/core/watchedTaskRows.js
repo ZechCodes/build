@@ -1,5 +1,5 @@
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
-// Inbox needs finished work for its recent Done group.
+// Inbox needs finished work for its recent Done and Closed groups.
 // Attention reasons explain the rows that need the user; every row keeps the
 // same anchor order and Recent rule as workspaces, regardless of attention.
 //
@@ -15,7 +15,7 @@ import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
 import { ATTENTION_REASONS, askParentOf, watchedTaskReasons } from "./trackerAttentionModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskWaitingText, unresolvedTaskBlockers } from "./trackerTaskReadiness.js";
-import { changedSince } from "./trackerModel.js";
+import { changedSince, taskStatus } from "./trackerModel.js";
 import { hasSessionSummary, sessionTimes } from "./sessionSpans.js";
 
 /** Why the row is there, in the inbox's words. */
@@ -106,6 +106,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
   const activity = taskActivityWord(task, group);
   const facts = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean).join(" · ");
   const unreadCount = unreadOf(task, detail);
+  const status = taskStatus(task);
   return {
     ...NOT_A_CHECKOUT,
     key: entryKeyOf({ kind: TRACKER_TASK, task_id: task.id }),
@@ -136,8 +137,10 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     // Watch confirmation follows record updates, independently of row order.
     updatedMs: ms(task.updated_at),
     lastMessageMs: lastCommentMs(task, detail),
-    done: isFinished(task),
-    doneAtMs: ms(task.done_at ?? task.closed_at),
+    done: status === "done",
+    doneAtMs: status === "done" ? ms(task.done_at ?? task.closed_at) : null,
+    closed: status === "closed",
+    closedAtMs: status === "closed" ? ms(task.closed_at) ?? ms(task.done_at) : null,
     route: inboxTaskRoute(project, task, detail, workspaces),
     ...taskTimes(task, detail),
   };

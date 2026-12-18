@@ -147,7 +147,7 @@ export function mountTasksPane(host, options) {
     dashboardTab: DEFAULT_DASHBOARD_TAB,
     columns: [],
     filters: defaultFiltersFor(initialView),
-    stateFilterTouched: false,
+    statusFilterTouched: false,
     view: initialView,
     disposed: false,
     picker: null,
@@ -166,7 +166,7 @@ export function mountTasksPane(host, options) {
   const uiSnapshot = () => ({
     view: state.view,
     filters: state.filters,
-    stateFilterTouched: state.stateFilterTouched,
+    statusFilterTouched: state.statusFilterTouched,
     collapsedGroups: [...state.collapsedGroups],
     dashboardTab: state.dashboardTab,
     visibleCount: state.visibleCount,
@@ -214,7 +214,7 @@ export function mountTasksPane(host, options) {
    *  offered. */
   const drawnView = () => (state.view === LATER_VIEW && !later.available() ? LIST_VIEW : state.view);
   const previewQuery = () => {
-    state.unscopedShown = filterTasks(state.unscoped, shownFilters());
+    state.unscopedShown = filterTasks(state.unscoped, state.filters);
     rescope();
     syncTaskDetails();
   };
@@ -242,7 +242,7 @@ export function mountTasksPane(host, options) {
 
   // ---- painting ------------------------------------------------------------
 
-  // Once. The header and the four filters are made here and are the same DOM
+  // The header and filters are mounted once and keep the same DOM
   // nodes for the life of the pane; only the body below them is ever repainted
   // (#43). Nothing that follows can take the reader's focus, their caret or
   // the menu they have open, because nothing that follows touches a control.
@@ -252,7 +252,7 @@ export function mountTasksPane(host, options) {
     onView: (view) => {
       if (state.view === view) return;
       state.view = view;
-      if (!state.stateFilterTouched) state.filters.state = defaultFiltersFor(view).state;
+      if (!state.statusFilterTouched) state.filters.state = defaultFiltersFor(view).state;
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
@@ -262,8 +262,13 @@ export function mountTasksPane(host, options) {
       subtasks.setShowSubtasks(shown);
     },
     onFilter: (name, chosen) => {
-      state.filters = { ...state.filters, [name]: chosen };
-      if (name === "state") state.stateFilterTouched = true;
+      if (name === "status") {
+        const [status = ""] = chosenOf(chosen);
+        state.filters = { ...state.filters, state: status === "open" ? "open" : "", status: status === "open" ? "" : status };
+        state.statusFilterTouched = true;
+      } else {
+        state.filters = { ...state.filters, [name]: chosen };
+      }
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
@@ -271,7 +276,7 @@ export function mountTasksPane(host, options) {
       // Back to what the tab opens on, not to everything: Clear undoes the
       // reader's narrowing, and closed tasks were never part of it.
       state.filters = defaultFiltersFor(state.view);
-      state.stateFilterTouched = false;
+      state.statusFilterTouched = false;
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
@@ -296,7 +301,7 @@ export function mountTasksPane(host, options) {
     eligible: () => Boolean(state.composer?.isOpen()),
     createList: (task) => ({
       columns: state.columns,
-      query: filterTasks([task], shownFilters()).length ? queryParams() : null,
+      query: filterTasks([task], state.filters).length ? queryParams() : null,
     }),
     onAccepted: async (answer, attempt, current) => {
       state.focusTask = answer.task.id;
@@ -517,7 +522,11 @@ export function mountTasksPane(host, options) {
     const priorView = state.view;
     state.view = VIEW_IDS.has(saved.view) ? saved.view : state.view;
     state.filters = { ...defaultFiltersFor(state.view), ...(saved.filters || {}) };
-    state.stateFilterTouched = Boolean(saved.stateFilterTouched);
+    // Both legacy controls could be saved together. An explicit column takes
+    // precedence, and legacy Closed becomes the single Closed selection.
+    if (state.filters.state === "closed" && !state.filters.status) state.filters.status = "closed";
+    if (state.filters.status) state.filters.state = "";
+    state.statusFilterTouched = Boolean(saved.statusFilterTouched ?? (saved.stateFilterTouched || state.filters.status));
     state.collapsedGroups = new Set(saved.collapsedGroups || []);
     state.dashboardTab = dashboardTabIds.includes(saved.dashboardTab) ? saved.dashboardTab : DEFAULT_DASHBOARD_TAB;
     state.visibleCount = Number(saved.visibleCount) || TASK_PAGE_SIZE;
@@ -540,7 +549,7 @@ export function mountTasksPane(host, options) {
 
   /** The active wire read has its own cache record. It is separate from the
    *  project's whole list so a filtered answer can never empty the menus. */
-  const queryParams = () => taskListCacheParams(taskListParams(state.projectId, shownFilters(), state.columns));
+  const queryParams = () => taskListCacheParams(taskListParams(state.projectId, state.filters, state.columns));
   let releaseSyncQuery = null;
   let watchedQueryIdentity = null;
   let queryUnsubscribe = null;
@@ -572,7 +581,7 @@ export function mountTasksPane(host, options) {
     queryLoaded = true;
     state.queryAsked = listAskedAt(cached);
     state.unscopedShown = wholeListIsNewer()
-      ? filterTasks(state.unscoped, shownFilters())
+      ? filterTasks(state.unscoped, state.filters)
       : sortTasks(filterQueryRows(record.tasks));
     state.shown = kept(state.unscopedShown);
     state.displayAddress = wholeListIsNewer() ? tasksAddress(state.deviceId, state.projectId)
@@ -592,10 +601,8 @@ export function mountTasksPane(host, options) {
   }
 
   function filterQueryRows(tasks) {
-    const { state: visibility, status } = shownFilters();
-    const terminal = chosenOf(status).some((id) => id === "closed" || id === "done");
-    return terminal || visibility === "closed" || chosenOf(visibility).includes("closed")
-      ? filterTasks(tasks, { state: visibility, status }) : tasks;
+    const { state: visibility, status } = state.filters;
+    return visibility || status ? filterTasks(tasks, { state: visibility, status }) : tasks;
   }
 
   function watchQuery() {
@@ -636,7 +643,7 @@ export function mountTasksPane(host, options) {
     state.all = kept(state.unscoped);
     state.wholeAsked = listAskedAt(cached);
     if (!queryLoaded || wholeListIsNewer()) {
-      state.unscopedShown = filterTasks(state.unscoped, shownFilters());
+      state.unscopedShown = filterTasks(state.unscoped, state.filters);
       state.shown = kept(state.unscopedShown);
       state.displayAddress = tasksAddress(state.deviceId, state.projectId);
     }
@@ -720,15 +727,6 @@ export function mountTasksPane(host, options) {
   // shared index, which can learn a name after the line is drawn.
   const referencesWatcher = subscribeReferenceIndex(() => paint());
 
-  /** The board's columns ARE the statuses, so narrowing by one there would
-   *  empty every other column rather than filter anything. The three filters
-   *  that mean something on a board are sent; the status is not. */
-  function shownFilters() {
-    if (state.view === BOARD_VIEW) return { ...state.filters, status: "" };
-    if (chosenOf(state.filters.status).includes("closed")) return { ...state.filters, state: "" };
-    return state.filters;
-  }
-
   /** Read the list again. A busy project pushes every flush, so a read asked
    *  for while one is out waits for it and runs once after it (#119): every
    *  answer lands, and a push is never answered by a read begun before it. */
@@ -749,9 +747,9 @@ export function mountTasksPane(host, options) {
   async function readList() {
     if (state.disposed) return;
     void remoteChoices.ensure();
-    const filters = shownFilters();
+    const filters = state.filters;
     const selection = JSON.stringify(filters), serial = querySerial;
-    const stillSelected = () => querySerial === serial && JSON.stringify(shownFilters()) === selection;
+    const stillSelected = () => querySerial === serial && JSON.stringify(state.filters) === selection;
     try {
       const params = taskListParams(state.projectId, filters, state.columns);
       const { project_id: _projectId, ...selected } = params;

@@ -189,10 +189,10 @@ it("keeps legacy review history read-only and the plain task composer available"
   }, { width: 1440, height: 900 });
 });
 
-it("mirrors available verdicts and their disabled state on a closed review", async () => {
+it("mirrors verdict controls and their disabled state on an active review", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
-    await mountReviewTask(page, basePath, false, "closed");
+    await mountReviewTask(page, basePath);
     const bar = page.locator("[data-task-comment-bar]");
     const primary = bar.getByRole("button", { name: "Approve", exact: true });
     const header = page.locator('.task-review-header [data-review-verdict="approve"]');
@@ -212,5 +212,20 @@ it("mirrors available verdicts and their disabled state on a closed review", asy
     await page.waitForFunction(() => window.__reviewSending);
     expect(await header.isDisabled()).toBe(true);
     expect(await primary.isDisabled()).toBe(true);
+  }, { width: 390, height: 844, plugins: [deviceShim] });
+}, 25_000);
+
+it.each(["closed", "rejected", "merged"])("disables feedback on a %s review", async (status) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountReviewTask(page, basePath, false, status);
+    const primary = page.locator("[data-task-comment-bar]").getByRole("button", { name: "Approve", exact: true });
+    const header = page.locator('.task-review-header [data-review-verdict="approve"]');
+    expect(await primary.isDisabled()).toBe(true);
+    expect(await header.isDisabled()).toBe(true);
+    expect(await page.locator("[data-review-summary]").isDisabled()).toBe(true);
+    await header.evaluate((button) => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(await page.locator("#confirm-scrim").count()).toBe(0);
+    expect(await page.evaluate(() => Boolean(window.__reviewSending))).toBe(false);
   }, { width: 390, height: 844, plugins: [deviceShim] });
 }, 25_000);

@@ -339,6 +339,7 @@ it("keeps a focused status menu open when a repaint adjusts the task scroll posi
 
 it.each([[390, "closed"], [1280, "done"]])("keeps the draft and reachable status controls at %spx", async (width, status) => {
   await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountTaskHeaderFixture(page, basePath, { longTimeline: true, reopen: true });
     const draft = "Keep this draft until the task is active again.";
@@ -362,12 +363,13 @@ it.each([[390, "closed"], [1280, "done"]])("keeps the draft and reachable status
     await captureLayout(page, `task-${status}-status-${width}.png`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await dialog.getByLabel("Status").selectOption("in_progress");
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close Task info", exact: true }).click();
     await expect.poll(() => page.getByRole("button", { name: "Comment", exact: true }).isEnabled()).toBe(true);
     expect(await field.inputValue()).toBe(draft);
     const writes = await page.evaluate(() => window.__taskHeader.writes);
     expect(writes).toEqual([{ method: "tasks.update", params: expect.objectContaining({ status: "in_progress" }) }]);
-    await page.locator("#task-header-fixture").evaluate((pane) => { pane.scrollTop = 0; });
+    await page.mouse.move(160, 430);
+    await page.mouse.wheel(0, -900);
     await page.getByRole("button", { name: statusName }).waitFor();
     await captureLayout(page, `task-reopened-from-${status}-${width}.png`);
   }, headerViewport(width));

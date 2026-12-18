@@ -8,6 +8,7 @@ import { watchReviewActionDraft } from "./taskReviewDrafts.js";
 import { mountTaskReviewReclaim } from "./taskReviewReclaim.js";
 
 const activeReview = (review) => ["open", "approved", "changes_requested"].includes(review?.pull_request?.status);
+const canReopen = (review) => ["closed", "rejected"].includes(review?.pull_request?.status);
 const statusLabel = (review) => {
   const text = (review?.pull_request?.status || "open").replaceAll("_", " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -21,7 +22,7 @@ function closeHtml(review, support) {
 
 function lifecycleHtml(review, support) {
   const close = closeHtml(review, support);
-  const reopen = support.reopen && review?.pull_request?.status === "closed"
+  const reopen = support.reopen && canReopen(review)
     ? '<button class="btn" type="button" data-review-reopen>Reopen review</button>' : "";
   const advanced = support.refresh ? '<details data-review-advanced><summary>Advanced</summary><button class="btn" type="button" data-review-repair>Refresh published review</button></details>' : "";
   const readOnly = !close && !reopen && !advanced && !support.merge
@@ -87,7 +88,7 @@ export function mountTaskReviewLifecycle(host, options) {
     const form = content.querySelector('[data-review-close]');
     if (form) form.onsubmit = close;
     const reopen = content.querySelector('[data-review-reopen]');
-    if (reopen) reopen.onclick = () => { if (review?.pull_request?.status === "closed") void submit("reopen"); };
+    if (reopen) reopen.onclick = () => { if (canReopen(review)) void submit("reopen"); };
     const repair = content.querySelector('[data-review-repair]');
     if (repair) repair.onclick = () => void submit("refresh");
   }

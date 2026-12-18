@@ -38,6 +38,7 @@ const headerHtml = () => `<header class="task-chat-header">
 </header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
+  <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
   <div class="composer-tray" id="${esc(composerPartIds(inputId).tray)}" hidden></div>
   ${composerControlHtml({

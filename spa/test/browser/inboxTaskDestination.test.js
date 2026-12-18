@@ -22,7 +22,7 @@ const FACES = {
       // Folded groups paint only their counts until opened.
       await page.waitForFunction(() => [...document.querySelectorAll("#inbox-list [data-inbox-group] > button span")]
         .reduce((sum, count) => sum + Number(count.textContent || 0), 0) >= 2);
-      const headings = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+      const headings = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
       while (await headings.count()) await headings.first().click();
     },
     async open(page, row, id) {

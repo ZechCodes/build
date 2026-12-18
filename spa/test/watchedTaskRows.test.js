@@ -1,6 +1,7 @@
 // Watched unfinished tasks use the same anchor order and Recent rule as every row.
 import { describe, expect, it } from "vitest";
 import { watchedTaskEntries } from "../src/core/watchedTaskRows.js";
+import { createInboxGroups, DONE_VISIBLE_MS } from "../src/core/inboxGroups.js";
 import { TRACKER_TASK, activeEntryKey, byAnchor, inboxRowHtml, workspaceIsRecent, RECENT_AFTER_MS } from "../src/core/inbox.js";
 import { workspaceProjectBlocks } from "../src/core/inboxProjects.js";
 import { comment, event, task, taskDetail } from "./trackerWireFixture.js";
@@ -11,6 +12,25 @@ const source = (tasks, details = new Map()) => ({ project, tasks, details });
 const rows = (tasks, details) => watchedTaskEntries([source(tasks, details)]);
 
 describe("which watched tasks are rows", () => {
+  it.each(["rejected", "closed"])("keeps a recent legacy %s PR in Closed for 72 hours", (status) => {
+    const finishedAt = "2026-12-17T20:00:00Z";
+    const finishMs = Date.parse(finishedAt);
+    const pullRequest = watched({ id: "old-pr", status: "done", done_at: finishedAt, unread_count: 3,
+      review_summary: { mode: "pull_request", task_id: "old-pr", status, version: 2 } });
+    const completed = watched({ id: "completed", status: "done", done_at: finishedAt });
+    const items = watchedTaskEntries([source([pullRequest, completed])], { includeFinished: true });
+    const group = createInboxGroups();
+    const options = { expanded: new Set(["closed", "done"]), projectKey: null, kind: null };
+    const recent = group.project(items, { ...options, now: finishMs + DONE_VISIBLE_MS - 1 });
+    expect(recent.groups.closed.map((row) => row.taskId)).toEqual(["old-pr"]);
+    expect(recent.groups.done.map((row) => row.taskId)).toEqual(["completed"]);
+    expect(recent.totalUnread).toBe(0);
+    expect(recent.nextAt).toBe(finishMs + DONE_VISIBLE_MS);
+    const expired = group.project(items, { ...options, now: finishMs + DONE_VISIBLE_MS });
+    expect(expired.groups.closed).toEqual([]);
+    expect(expired.groups.done).toEqual([]);
+  });
+
   it("lists one in review, assigned to the user, or with an unread agent comment", () => {
     const review = watched({ id: "i-review", number: 1, status: "in_review" });
     const mine = watched({ id: "i-mine", number: 2, assignee: { kind: "user" } });

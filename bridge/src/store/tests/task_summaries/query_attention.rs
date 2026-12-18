@@ -15,11 +15,11 @@ fn assert_attention(store: &Store, id: &str, expected: (bool, bool), why: &str) 
         .waiting_on_summary(&task.project_path, id)
         .unwrap()
         .blocked;
-    let (comments, asks, service_asks) = counts_after_read(&task, &timeline);
+    let (comments, asks) = counts_after_read(&task, &timeline);
     let pending = timeline
         .iter()
         .any(|entry| matches!(entry, TimelineEntry::Comment(comment) if comment.ask_pending));
-    let unfinished = task.state != TaskState::Closed && task.status != "done";
+    let unfinished = !task.is_finished();
     let author_turn = store
         .load_review_summary(id)
         .unwrap()
@@ -42,9 +42,7 @@ fn assert_attention(store: &Store, id: &str, expected: (bool, bool), why: &str) 
             .any(|entry| after(task.dismissed_through.as_deref(), entry_id(entry)));
     let inbox = task.watched && !meaningful.is_empty() && !cleared && unread > 0;
     let canonical = (
-        pending
-            || (unfinished && (user || (task.watched && asks > 0)))
-            || (task.watched && service_asks > 0),
+        unfinished && (pending || user || (task.watched && asks > 0)),
         unfinished && (task.status == "in_review" || user || (inbox && comments > 0)),
     );
     assert_eq!(canonical, expected, "canonical source: {why}");
@@ -61,35 +59,34 @@ fn assert_attention(store: &Store, id: &str, expected: (bool, bool), why: &str) 
         assert_eq!(actual, want, "{rule}: {why}");
     }
 }
-fn counts_after_read(task: &Task, timeline: &[TimelineEntry]) -> (usize, usize, usize) {
+fn counts_after_read(task: &Task, timeline: &[TimelineEntry]) -> (usize, usize) {
     let mut comments = 0;
     let mut asks = 0;
-    let mut service_asks = 0;
     for entry in timeline
         .iter()
         .filter(|entry| after(task.read_through.as_deref(), entry_id(entry)))
     {
+        let new_mention = after(task.ask_attention_after.as_deref(), entry_id(entry));
         match entry {
             TimelineEntry::Comment(comment) if matches!(comment.author, Actor::Agent { .. }) => {
                 comments += 1;
-                asks += usize::from(!comment.mentions_user && comment.notifies_user);
+                asks += usize::from(new_mention && !comment.mentions_user && comment.notifies_user);
             }
             TimelineEntry::Comment(comment)
                 if matches!(comment.author, Actor::Build) && comment.review_notice.is_some() =>
             {
-                service_asks += usize::from(comment.mentions_user);
-                asks += usize::from(comment.mentions_user);
+                asks += usize::from(new_mention && comment.mentions_user);
             }
             TimelineEntry::Event(event)
                 if event.kind == TaskEventKind::Created
                     && matches!(event.actor, Actor::Agent { .. }) =>
             {
-                asks += usize::from(event.mentions_user)
+                asks += usize::from(new_mention && event.mentions_user)
             }
             _ => {}
         }
     }
-    (comments, asks, service_asks)
+    (comments, asks)
 }
 fn event(task: &Task, n: usize, kind: TaskEventKind, payload: serde_json::Value) -> TaskEvent {
     let mut event = TaskEvent::new(
@@ -533,7 +530,7 @@ fn ordinary_build_mentions_do_not_acquire_review_service_attention() {
 }
 
 #[test]
-fn marked_review_service_mention_still_calls_user_on_done_until_read() {
+fn marked_review_service_mention_stays_in_history_without_reopening_attention() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let mut task = Task::drafted("/attention", "Rejected review", Actor::User, support::NOW);
@@ -549,17 +546,17 @@ fn marked_review_service_mention_still_calls_user_on_done_until_read() {
     assert_attention(
         &store,
         &task.id,
-        (true, false),
-        "undelivered rejection asks despite Done",
+        (false, false),
+        "undelivered rejection remains historical on Done",
     );
     assert_matches_history(&store, &task.id);
-    task.read_through = Some(note.id);
+    task.set_status("ready", support::NOW);
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_attention(
         &store,
         &task.id,
         (false, false),
-        "reading clears Done service request",
+        "reopening does not surface the old service message",
     );
 }
 
@@ -588,8 +585,8 @@ fn previous_projection_shape_rebuilds_marked_service_mentions_before_reads() {
     assert_attention(
         &store,
         &task.id,
-        (true, false),
-        "legacy projection rebuilt from marked comment",
+        (false, false),
+        "legacy projection rebuilt with terminal attention suppressed",
     );
     assert_matches_history(&store, &task.id);
 }
@@ -604,7 +601,6 @@ fn undelivered_revision_notice_counts_as_explicit_service_attention() {
         Actor::User,
         support::NOW,
     );
-    task.status = "done".into();
     task.watched = true;
     let task = store.create_tracker_task(task, &[]).unwrap();
     let mut note = comment(&task, 42, true, false);
@@ -688,9 +684,16 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         (&closed, comment(&closed, 70, true, false)),
     ];
     for (task, ask) in &asks {
-        store
-            .save_tracker_task_activity(task, std::slice::from_ref(ask), &[])
-            .unwrap();
+        if task.is_finished() {
+            store.connection().execute(
+                "INSERT INTO tracker_comments (id,task_id,created_at,record) VALUES (?1,?2,?3,?4)",
+                rusqlite::params![ask.id, task.id, ask.created_at, json!(ask).to_string()],
+            ).unwrap();
+        } else {
+            store
+                .save_tracker_task_activity(task, std::slice::from_ref(ask), &[])
+                .unwrap();
+        }
     }
     let ask_ids = asks.map(|(_, ask)| ask.id);
     read.read_through = Some(ask_ids[0].clone());
@@ -738,16 +741,23 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
     }
     for (task, number) in [(&done, 80), (&unwatched, 90), (&closed, 100)] {
         let ask = comment(task, number, true, false);
-        store
-            .save_tracker_task_activity(task, std::slice::from_ref(&ask), &[])
-            .unwrap();
-        assert!(
-            store
-                .load_tracker_comment(&ask.id)
-                .unwrap()
-                .unwrap()
-                .ask_pending
-        );
+        let saved = store.save_tracker_task_activity(task, std::slice::from_ref(&ask), &[]);
+        if task.is_finished() {
+            assert!(matches!(
+                saved,
+                Err(crate::store::StoreError::TaskTerminal(_))
+            ));
+            assert!(store.load_tracker_comment(&ask.id).unwrap().is_none());
+        } else {
+            saved.unwrap();
+            assert!(
+                store
+                    .load_tracker_comment(&ask.id)
+                    .unwrap()
+                    .unwrap()
+                    .ask_pending
+            );
+        }
     }
     store.dismiss_task_ask(&pending.id, &ask_ids[1]).unwrap();
     drop(store);

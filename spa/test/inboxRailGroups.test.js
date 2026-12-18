@@ -5,21 +5,21 @@ import { renderInboxGroups, mountInboxAdd } from "../src/core/inboxGroupView.js"
 const row = { kind: "chat", key: "a", name: "Agent <strong>", project: "Build", unreadCount: 4 };
 let list, model, change;
 const stackOf = (id) => list.querySelector(`[data-inbox-group=${id}]`).parentElement.className;
-const groupIds = (stack) => [...list.querySelectorAll(`.${stack} > [data-inbox-group]`)].map((e) => e.dataset.inboxGroup);
+const groupIds = (stack) => [...list.querySelectorAll(`.${stack} > [data-inbox-group]:not([hidden])`)].map((e) => e.dataset.inboxGroup);
 const press = (element, key) => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 
 beforeEach(() => {
   document.body.innerHTML = '<div id="inbox-list"></div><div id="inbox-add"></div>';
   list = document.querySelector("#inbox-list");
   change = vi.fn();
-  model = { groups: { unread: [row], working: [], idle: [], done: [] }, hiddenUnread: 0,
+  model = { groups: { unread: [row], working: [], idle: [], done: [], closed: [] }, hiddenUnread: 0,
     activeKey: "a", expanded: new Set(["unread"]),
     onToggle: change, onOpen: change, onClear: change, onMarkRead: change, renderTask: (_, render) => render() };
 });
 
 it("keeps keyed rows and keyboard focus on redraw, with safe names and live counts", () => {
   renderInboxGroups(list, model);
-  expect([...list.querySelectorAll("[data-inbox-group]")].map(e => e.dataset.inboxGroup))
+  expect([...list.querySelectorAll("[data-inbox-group]:not([hidden])")].map(e => e.dataset.inboxGroup))
     .toEqual(["unread", "working", "idle", "done"]);
   expect(list.querySelectorAll('[aria-expanded=true]')).toHaveLength(1);
   const button = list.querySelector(".conversation-row button");
@@ -145,7 +145,7 @@ it("keeps focus on a heading as its group changes place", () => {
 it("walks headings and rows with the arrow keys", () => {
   model.groups.unread = [row, { ...row, key: "b" }];
   renderInboxGroups(list, model);
-  const stops = [...list.querySelectorAll(".conversation-heading, .conversation-row button")];
+  const stops = [...list.querySelectorAll("[data-inbox-group]:not([hidden]) .conversation-heading, .conversation-row button")];
   stops[0].focus();
   press(stops[0], "ArrowDown");
   expect(document.activeElement).toBe(stops[1]);
@@ -163,7 +163,7 @@ it("offers Mark all read beside the open Unread heading only while something can
   expect(button().hidden).toBe(false);
   expect(button().textContent.trim()).toBe("Mark all read");
   // Group totals are the only spans directly under a group's buttons: counting them must stay numeric.
-  const counts = [...list.querySelectorAll("[data-inbox-group] > button span")].map(count => count.textContent);
+  const counts = [...list.querySelectorAll("[data-inbox-group]:not([hidden]) > button span")].map(count => count.textContent);
   expect(counts).toHaveLength(4);
   expect(counts.every(count => /^\d+$/.test(count))).toBe(true);
   button().click();

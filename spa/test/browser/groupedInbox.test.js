@@ -48,7 +48,7 @@ async function mount(page, basePath, mobile) {
   await page.locator(".conversation-row").nth(2).waitFor({ state: "visible", timeout: 5000 });
 }
 
-const groupsIn = (list, stack) => list.locator(`.${stack} > [data-inbox-group]`)
+const groupsIn = (list, stack) => list.locator(`.${stack} > [data-inbox-group]:not([hidden])`)
   .evaluateAll(nodes => nodes.map(node => node.dataset.inboxGroup));
 
 // The shared pointer feedback paints a light inset shadow over buttons; inbox surfaces paint their own shade instead.
@@ -173,6 +173,35 @@ it("opens both real editors from + with the filtered project on a phone", async 
       await modal.waitFor({ state: "hidden", timeout: 4000 });
     }
   }, { width: 390, height: 800, hasTouch: true });
+});
+
+it("shows Closed only when it has recent discarded tasks", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false);
+    const closed = page.locator('[data-inbox-group="closed"]');
+    expect(await closed.isVisible()).toBe(false);
+    await page.evaluate(async () => {
+      const { tracker } = window.__layoutModules;
+      const current = await tracker.readTasksRecord("device", "Build");
+      const common = { project_id: "Build", watched: true, state: "open", status: "done" };
+      const at = new Date().toISOString();
+      await tracker.writeTasksRecord("device", "Build", tracker.tasksRecord([
+        ...current.tasks,
+        { ...common, id: "merged", number: 13, title: "Completed work", done_at: at },
+        { ...common, id: "rejected", number: 14, title: "Discarded review", done_at: at, unread_count: 4,
+          review_summary: { task_id: "rejected", mode: "pull_request", status: "rejected", version: 2 } },
+      ], current.columns));
+    });
+    await closed.locator(".conversation-heading").waitFor({ state: "visible", timeout: 5000 });
+    await closed.locator(".conversation-heading").click();
+    const done = page.locator('[data-inbox-group="done"]');
+    await done.locator(".conversation-heading").click();
+    expect(await closed.locator(".conversation-name").allTextContents()).toEqual(["Discarded review"]);
+    expect(await done.locator(".conversation-name").allTextContents()).toEqual(["Completed work"]);
+    expect(await closed.locator(".conversation-icon").getAttribute("aria-label")).toBe("Task, Closed");
+    expect(await closed.locator(".conversation-context").textContent()).toBe("Build · #14");
+    expect(await page.locator("#group-unread .conversation-name").count()).toBe(3);
+  }, { width: 1280, height: 800 });
 });
 
 // The open chat is the one chosen in the conversation host, whatever page

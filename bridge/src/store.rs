@@ -193,6 +193,8 @@ pub enum StoreError {
     StaleTaskSecretRefs,
     #[error("{0}")]
     TaskEditRejected(String),
+    #[error("{0}")]
+    TaskTerminal(String),
     #[error("invalid waiting-on dependency: {0}")]
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]
@@ -584,6 +586,7 @@ impl Store {
             task_summaries::mark_complete(&mut conn)?;
         }
         let writer = StoreWriter::new(conn);
+        tracker::migrate_terminal_status(&writer)?;
         tracker_asks::migrate(&writer)?;
         // Recover ambiguous claims without executing any command at startup.
         writer.recover_mutations()?;

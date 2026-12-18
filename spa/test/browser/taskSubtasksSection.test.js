@@ -426,7 +426,10 @@ for (const width of [390, 1280]) {
       expect(await done.textContent()).toBe("Done 26");
       await done.click();
       await page.keyboard.press("ArrowRight");
+      expect(await sheet.getByRole("tab", { name: "Closed 0" }).getAttribute("aria-selected")).toBe("true");
+      await page.keyboard.press("ArrowRight");
       expect(await sheet.getByRole("tab", { name: "Later 0" }).getAttribute("aria-selected")).toBe("true");
+      await page.keyboard.press("ArrowLeft");
       await page.keyboard.press("ArrowLeft");
       expect(await done.getAttribute("aria-selected")).toBe("true");
       await field.fill("Keep this draft");

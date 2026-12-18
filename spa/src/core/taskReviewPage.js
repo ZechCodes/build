@@ -1,3 +1,4 @@
+import { isFinished } from "./trackerModel.js";
 import "../styles/taskReview.css";
 import { readCached, subscribeCache } from "./localCache.js";
 import { reviewSupportAddress, readReviewSupport, reviewSupportFor, NO_REVIEW_SUPPORT } from "./taskReviewSupport.js";
@@ -194,6 +195,7 @@ export function mountTaskReviewPage(host, options) {
   }
 
 
+  const isTerminal = () => isFinished(currentTask()) || ["merged", "closed", "rejected"].includes(review()?.pull_request?.status);
   const feedbackAvailable = (saved) => isPr() && support.comments && saved;
   function paintFeedback(saved) {
     const allowOpinion = support.pullRequests;
@@ -206,7 +208,7 @@ export function mountTaskReviewPage(host, options) {
     target.innerHTML = "";
     if (key) feedback = mountTaskReviewFeedback(target, {
       ...scope, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost: node("verdict-host"), feed: options.feed, projectKey: options.projectKey,
-      keepReadingPlace: options.keepReadingPlace,
+      keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal(), onTerminal: options.onTaskChanged,
       onSent: async () => { await repository.refresh(); await options.onTaskChanged?.(); },
       latestSnapshotId: () => review()?.snapshots.at(-1)?.id,
       priorAnchors: () => postedBatchAnchors(rows, saved.id),
@@ -277,7 +279,7 @@ export function mountTaskReviewPage(host, options) {
     return { mode: "changes" };
   }
 
-  const canCompose = () => isPr() && support.comments && (selection.view === "files" || selection.mode !== "commit" || support.anchorCommit);
+  const canCompose = () => !isTerminal() && isPr() && support.comments && (selection.view === "files" || selection.mode !== "commit" || support.anchorCommit);
   function commentCallbacks() {
     if (!canCompose()) return {};
     return {
@@ -427,7 +429,7 @@ export function mountTaskReviewPage(host, options) {
     paintCommitNotice();
     paintNewRevision(saved);
     const commentNotice = node("comment-unavailable");
-    commentNotice.hidden = !isPr() || canCompose() || !support.comments;
+    commentNotice.hidden = isTerminal() || !isPr() || canCompose() || !support.comments;
     commentNotice.textContent = "Update this device’s bridge to comment on individual commits. You can still comment on All changes.";
     const error = node("error");
     error.textContent = notice || record?.error || "";
@@ -518,6 +520,7 @@ export function mountTaskReviewPage(host, options) {
       return true;
     },
     async reply(comment) {
+      if (isTerminal()) return;
       const available = comment.anchor && await this.openAnchor(comment.anchor);
       if (disposed) return;
       choose({ view: available ? "changes" : "comments" });

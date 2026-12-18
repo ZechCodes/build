@@ -495,7 +495,7 @@ fn completion_fence_survives_close_then_reopen() {
     let mut task = DispatchedTask::new();
     task.consume_turn();
     task.call("tasks.close", json!({}));
-    task.call("tasks.reopen", json!({}));
+    task.call("tasks.update", json!({"status":"in_progress"}));
     task.assert_complete_leaves_task("in_progress");
 }
 

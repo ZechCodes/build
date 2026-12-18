@@ -147,11 +147,7 @@
 
 /* ---- the marks a task wears -------------------------------------------- */
 
-/* Open/closed is NOT the Done column: one says whether the work is live, the
-   other where it stands. They are drawn as two different things on purpose.
-   The mark is a checkbox (#190) in the space the old dot had. Its shape says
-   how far the work got (`.task-mark-*`: empty, checked or slashed); its colour
-   says open or closed, whatever the shape, as the dot's did. */
+/* Open tasks use an empty mark. Done uses a check and Closed uses a slash. */
 .task-state {
   flex:0 0 9px; width:9px; height:9px;
   color:var(--green); display:inline-block;
@@ -175,20 +171,6 @@
 .task-priority {
   font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
   border-radius:999px; padding:1px 7px; background:var(--line2); color:var(--ink2);
-}
-/* A closed task on a list row (#33). Quiet, and the only state word drawn —
-   "Open" on every other row is a word the reader learns to skip. It leads line
-   two because it changes how the rest of it reads.
-
-   #45 took its pill away with every other pill on the row: the column is the
-   one chip there now. What is left is the violet — what closed has always been
-   here, and what the state dot wore before the dots went (#28) — because a
-   closed row that cannot be told from an open one is the thing #33 was for. */
-.task-closed {
-  font-size:11px; font-weight:600; letter-spacing:.01em;
-  background:none; padding:0;
-  color:var(--violet);
-  white-space:nowrap;
 }
 .task-priority-medium { background:var(--panel2); color:var(--ink2); }
 .task-priority-high { background:var(--amber-bg); color:var(--amber); }
@@ -830,6 +812,12 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 }
 .task-composer { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .task-composer > [role="status"] { margin:0; }
+.task-comment-terminal:not([hidden]) {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px;
+  padding:7px 9px; border:1px solid var(--line); border-radius:10px; background:var(--panel);
+}
+.task-comment-terminal > p { margin:0; }
+.task-composer .composer-attach[hidden] { display:none; }
 .task-composer > [data-comment-recovery]:empty { display:none; }
 .task-composer > [data-comment-recovery] { max-height:20dvh; overflow:auto; }
 /* Keep the controls in the bottom right and grow a row underneath the same

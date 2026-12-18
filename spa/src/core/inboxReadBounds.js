@@ -16,7 +16,7 @@ import { matchesTaskRecord, timelineRows } from "./trackerTimeline.js";
 import { latestTaskMark, taskUnreadKey, taskUnreadRules } from "./trackerUnread.js";
 
 /** A finished conversation is never unread, whatever its count says. */
-export const isBulkReadTarget = (row) => !row.done && row.unreadCount > 0;
+export const isBulkReadTarget = (row) => !row.done && !row.closed && row.unreadCount > 0;
 
 const isTask = (row) => row.kind === "task";
 

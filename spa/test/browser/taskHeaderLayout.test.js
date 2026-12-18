@@ -450,3 +450,41 @@ it("keeps a focused status menu open when a repaint adjusts the task scroll posi
       && document.activeElement === window.__taskHeader.statusChoice)).toBe(true);
   }, headerViewport(390));
 }, 30_000);
+
+it.each([[390, "closed"], [1280, "done"]])("keeps the draft and reachable status controls at %spx", async (width, status) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountTaskHeaderFixture(page, basePath, { longTimeline: true, reopen: true });
+    const draft = "Keep this draft until the task is active again.";
+    const field = page.locator("#task-comment");
+    await field.fill(draft);
+    await overwriteCachedTask(page, { status, state: status === "closed" ? "closed" : "open" });
+    const outcome = status === "closed" ? "Closed" : "Done";
+    await page.getByText(`This task is ${outcome}. Change its status to an active status to comment.`, { exact: true }).waitFor();
+    expect(await field.inputValue()).toBe(draft);
+    expect(await page.getByRole("button", { name: "Comment", exact: true }).isDisabled()).toBe(true);
+    await page.mouse.move(160, 430);
+    await page.mouse.wheel(0, 680);
+    await expect.poll(() => page.locator(headerSelector).getAttribute("data-collapsed")).not.toBeNull();
+    await captureLayout(page, `task-${status}-${width}.png`);
+    const opener = page.getByRole("button", { name: "Change status" });
+    await opener.click();
+    const dialog = page.getByRole("dialog", { name: "Task info" });
+    await dialog.waitFor();
+    expect(await dialog.getByLabel("Status").inputValue()).toBe(status);
+    await focusedField(page, "task-status");
+    await captureLayout(page, `task-${status}-status-${width}.png`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await dialog.getByLabel("Status").selectOption("in_progress");
+    await dialog.getByRole("button", { name: "Close Task info", exact: true }).click();
+    await expect.poll(() => page.getByRole("button", { name: "Comment", exact: true }).isEnabled()).toBe(true);
+    expect(await field.inputValue()).toBe(draft);
+    const writes = await page.evaluate(() => window.__taskHeader.writes);
+    expect(writes).toEqual([{ method: "tasks.update", params: expect.objectContaining({ status: "in_progress" }) }]);
+    await page.mouse.move(160, 430);
+    await page.mouse.wheel(0, -900);
+    await page.getByRole("button", { name: statusName }).waitFor();
+    await captureLayout(page, `task-reopened-from-${status}-${width}.png`);
+  }, headerViewport(width));
+}, 30_000);

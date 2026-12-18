@@ -56,6 +56,7 @@
 .inbox-scroll { position:relative; box-sizing:border-box; flex:1 1 auto; min-height:0; height:100%;
   display:flex; flex-direction:column; overflow-y:auto; overflow-anchor:none; background:var(--inbox, var(--panel)); }
 .inbox-open { flex:none; display:flex; flex-direction:column; padding:8px 0 10px; }
+#inbox-list [data-inbox-group][hidden] { display:none; }
 .inbox-anchored { flex:none; position:sticky; bottom:0; z-index:2; margin-top:auto;
   padding-bottom:env(safe-area-inset-bottom, 0px); background:var(--inbox, var(--panel)); }
 .inbox-anchored:empty { display:none; }

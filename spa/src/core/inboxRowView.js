@@ -6,7 +6,7 @@ import { ICON_MESSAGE_CIRCLE, ICON_SQUARE_CHECK } from "./icons.js";
 import { inboxClock } from "./inboxRelativeTime.js";
 import { esc } from "./text.js";
 
-export const GROUP_LABELS = Object.freeze({ unread: "Unread", working: "Working", idle: "Idle", done: "Done" });
+export const GROUP_LABELS = Object.freeze({ unread: "Unread", working: "Working", idle: "Idle", done: "Done", closed: "Closed" });
 
 const numbered = (number) => (Number.isSafeInteger(number) ? `#${number}` : null);
 const taskPlace = (row) => [numbered(row.parent?.number), numbered(row.number)].filter(Boolean).join(" › ");
@@ -20,6 +20,7 @@ const KINDS = Object.freeze({
 const kindOf = (row) => KINDS[row.kind] || KINDS.chat;
 
 function statusOf(row) {
+  if (row.closed) return "Closed";
   if (row.done) return "Done";
   return row.working ? "Working" : "Idle";
 }

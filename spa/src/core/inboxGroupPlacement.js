@@ -1,4 +1,4 @@
-// Where the Inbox's four groups stand (#1666).
+// Where the Inbox's groups stand (#1666).
 //
 // One scroller holds two stacks. Expanded groups read downwards from the top
 // of the content; collapsed groups rest against the foot, and stay in reach
@@ -10,8 +10,7 @@
 // reader's place in the scroller where it was.
 
 import { inboxMotion } from "./inboxMotion.js";
-
-export const GROUP_ORDER = Object.freeze(["unread", "working", "idle", "done"]);
+import { GROUP_NAMES } from "./inboxGroups.js";
 const STOPS = ".conversation-heading, .conversation-row";
 
 function put(stack, section, before) {
@@ -37,11 +36,11 @@ const stackOf = (frame, expanded, id) => (expanded.has(id) ? frame.open : frame.
 
 /** The groups standing in the wrong stack for `expanded`. */
 export function misplacedGroups(frame, expanded) {
-  return GROUP_ORDER.filter((id) => frame.sections[id].parentNode !== stackOf(frame, expanded, id));
+  return GROUP_NAMES.filter((id) => frame.sections[id].parentNode !== stackOf(frame, expanded, id));
 }
 
 export function placeGroups(frame, expanded) {
-  const standing = (stack) => GROUP_ORDER.filter((id) => stackOf(frame, expanded, id) === stack).map((id) => frame.sections[id]);
+  const standing = (stack) => GROUP_NAMES.filter((id) => stackOf(frame, expanded, id) === stack).map((id) => frame.sections[id]);
   fill(frame.open, standing(frame.open));
   fill(frame.anchored, standing(frame.anchored));
 }
@@ -65,7 +64,7 @@ function reveal(frame, section) {
  * sends every group from where it stood to where it stands.
  */
 export function groupTravel(frame, moved, expanded) {
-  const sections = GROUP_ORDER.map((id) => frame.sections[id]);
+  const sections = GROUP_NAMES.map((id) => frame.sections[id]);
   const play = inboxMotion.capture(sections);
   return () => {
     clearTheFoot(frame);

@@ -26,10 +26,11 @@ describe("subtaskLists", () => {
       child("d", 5, { legacy_review: true }),
       child("e", 6, { labels: ["review"] }),
     ];
-    const { open, done, later } = subtaskLists([...children, child("f", 7, { status: "done" }),
+    const { open, done, closed, later } = subtaskLists([...children, child("f", 7, { status: "done" }),
       child("g", 8, { state: "closed" }), child("h", 9, { later: true, status: "done" })]);
     expect(open.map((task) => task.id)).toEqual(["a", "e"]);
-    expect(done.map((task) => task.id)).toEqual(["f", "g"]);
+    expect(done.map((task) => task.id)).toEqual(["f"]);
+    expect(closed.map((task) => task.id)).toEqual(["g"]);
     expect(later.map((task) => task.id)).toEqual(["b", "h"]);
     expect(isReviewChild(children[2])).toBe(true);
     expect(isReviewChild(children[4])).toBe(false);
@@ -83,7 +84,7 @@ describe("the strip and sheet frames", () => {
     expect(strip.querySelector("[data-subtask-add]")).toBeNull();
     const sheet = host(subtaskSheetHtml()).firstElementChild;
     expect(sheet.getAttribute("role")).toBe("dialog");
-    expect([...sheet.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim())).toEqual(["Open 0", "Done 0", "Later 0"]);
+    expect([...sheet.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim())).toEqual(["Open 0", "Done 0", "Closed 0", "Later 0"]);
     expect(sheet.querySelector("[data-subtasks-reviews]")).not.toBeNull();
     expect(sheet.querySelector("form[data-subtask-add] input[data-subtask-title]")).not.toBeNull();
     expect(sheet.querySelector("[data-subtask-submit]").textContent).toBe("Add sub-task");

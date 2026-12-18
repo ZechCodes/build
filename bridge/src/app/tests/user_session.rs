@@ -63,6 +63,7 @@ fn agent_work_never_starts_a_session_and_a_user_comment_does() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "night-shift");
+    let active = filed(&mut state, &project_id, "Follow-up discussion");
     // Setting up the project and the agent was the user; forget it, so what
     // follows is only the agent working.
     state.user_session.restore(UserSession::default());
@@ -114,10 +115,17 @@ fn agent_work_never_starts_a_session_and_a_user_comment_does() {
     assert_eq!(done["status"], "done");
     assert!(done["done_at"].is_string(), "{done:?}");
 
+    let refused = state.handle(req(
+        "tasks.comment",
+        json!({ "task_id": task, "body": "Thanks" }),
+    ));
+    assert_eq!(refused["error_code"], "task_terminal", "{refused:?}");
+    assert_eq!(state.user_session(), UserSession::default());
+
     let before = crate::agent::now_ms() as i64;
     let commented = state.handle(req(
         "tasks.comment",
-        json!({ "task_id": task, "body": "Thanks" }),
+        json!({ "task_id": active["id"], "body": "Thanks" }),
     ));
     assert_eq!(commented["ok"], true, "{commented:?}");
     let session = &listed(&mut state, &project_id)["user_session"];
@@ -411,7 +419,7 @@ async fn a_new_session_on_one_client_is_pushed_to_another() {
 /// The answers the dashboard reads around an absence, end to end over two
 /// clients. The user left eight hours before a task was finished; a laptop
 /// holds that. The user comes back on a phone, and the laptop is pushed the
-/// new session and reads it. Then they comment on the finished task.
+/// new session and reads it. Then they comment on an active task.
 ///
 /// With `BUILD_PRINT_DONE_SINCE_LEFT` set it prints the three `tasks.list`
 /// answers and the push item, which `spa/test/doneSinceLeftWiring.test.js`
@@ -443,6 +451,14 @@ async fn the_answers_the_dashboard_reads_around_an_absence() {
         ),
     );
     assert_eq!(subscribed["ok"], true, "{subscribed:?}");
+    let active = handler.call(
+        phone.clone(),
+        req(
+            "tasks.create",
+            json!({ "project_id": project_id, "title": "Discuss next steps" }),
+        ),
+    );
+    assert_eq!(active["ok"], true, "{active:?}");
     let filed = handler.call(
         phone.clone(),
         req(
@@ -477,7 +493,7 @@ async fn the_answers_the_dashboard_reads_around_an_absence() {
         phone,
         req(
             "tasks.comment",
-            json!({ "task_id": task["id"], "body": "Seen it" }),
+            json!({ "task_id": active["result"]["task"]["id"], "body": "Seen it" }),
         ),
     );
     assert_eq!(said["ok"], true, "{said:?}");

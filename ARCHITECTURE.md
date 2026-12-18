@@ -3563,6 +3563,46 @@ interrupted maintenance turn preserves the work clock, including any
 automatic compaction that prepares the notice. A resumed ordinary work turn
 or delivery of ordinary unread work counts as activity.
 
+### Task status and comments
+
+The tracker's `status` is authoritative. Done records completion and Closed
+records discard. Both are terminal. The legacy `state` reads as `closed` only
+for Closed. Each outcome carries its corresponding terminal timestamp.
+Ordinary tasks reopen with an explicit move to an active column, subject to
+the waiting-on rules. `tasks.close` and MCP `close_task` select Closed.
+`tasks.reopen` returns an ordinary Closed task to Backlog. PR outcomes follow
+the review record. Merged maps to Done, and Closed or Rejected maps to Closed.
+An eligible unmerged PR reopens through the versioned review operation.
+
+The startup repair in `store/tracker/terminal_migration.rs` maps old ordinary
+Done-plus-Closed rows to Done and other legacy closures to Closed. Review
+metadata takes precedence for a task's own PR. A bounded checkpoint lets the
+repair resume, refresh persisted task summaries and reconcile existing waiting
+assignments without replaying timeline entries or dependency notices.
+Done and Closed both release ordinary waits.
+The dependency record says `resolved_by: "done"` for completion and
+`resolved_by: "close"` for discard. Reopening recomputes retained edges.
+
+New comments and replies through device RPC or MCP check the task's stored
+status after exact receipt replay. Terminal tasks return `task_terminal`
+through the device RPC and an actionable message through both paths, for
+example “Task #45 is Closed. Change its status to an active status before
+commenting.” The writer checks status again before importing attachments or
+recording a comment, including deferred review and secret-bearing comments.
+Terminal refusal leaves the timeline, watch, notification and delivery state
+untouched. The task page and Inbox chat refresh the cached task on refusal
+and keep the draft. Both stop new replies, attachment uploads and retries for
+finished tasks, while allowing the user to check unresolved sends.
+
+`tasks.columns` advertises Closed. The SPA uses this to select canonical
+`tasks.update` writes and terminal list queries. On older bridges it uses the
+legacy close and reopen verbs and classifies broad list pages for Open and Done,
+Done, and Closed. It uses the task's own versioned PR summary to classify review
+outcomes in both full and compact reads. The board and list use one status
+selector with preserved saved choices. A current bridge's transient attention
+flag includes review notices and applies the reopening cutoff before the SPA
+decides what belongs in Needs you.
+
 ### Task reviews
 
 Reviews have one creation flow: Request review in a managed workspace publishes
@@ -7628,8 +7668,8 @@ same unread calculation as Inbox, so an accepted task-page read clears both
 before the next list refresh. The task page's New divider also starts after
 the watch baseline (`watch_started_after`, or the legacy watch event).
 
-Explicit agent asks (#1464) keep their task in Needs you until the user
-posts a later comment on the task or dismisses the individual ask. Reading
+Explicit agent asks (#1464) keep an active task in Needs you until the user
+posts a later comment, dismisses the individual ask or the task finishes. Reading
 updates the unread counters independently. The bridge stores `ask_pending`
 on the comment and matches replies by timeline order (`created_at,id`). The
 one-time upgrade carries forward unread, unanswered agent asks on watched,
@@ -7637,16 +7677,18 @@ unfinished tasks. The same transactions publish the task, its timeline and the p
 task's ask count. Task rows carry `has_pending_asks` and
 `has_unread_transient_mentions` separately. The latter covers read-scoped
 creation mentions, notifications and review service mentions. A task's
-`ask_resolution` changes when an answer or dismissal resolves an ask, letting
-the cache refresh earlier timeline windows. The task page draws Dismiss from
-the cached comment and applies the acknowledgment to the cache.
+`ask_resolution` changes when an answer, dismissal or terminal transition
+retires an ask, letting the cache refresh earlier timeline windows. Finish
+clears persisted pending asks and the parent count in the same write. Reopen
+retains the resolution so past asks stay retired. The task page draws Dismiss
+from the cached comment and applies the acknowledgment to the cache.
 
 Review service attention (wire 3.30.0, `tasks.review.verdictDelivery`) uses a
 bridge-only `review_notice` field on task comments. `revision_ready`, `verdict_undelivered` and
 `revision_undelivered` are the only marked Build notices that can raise Needs you
 when `mentions_user` is true. Ordinary Build-authored mentions stay ignored.
-Summary rows carry `unread_service_mentions`; those unread marked asks remain
-visible even on a Done review and clear when read. For PRs in Changes requested
+Summary rows carry `unread_service_mentions`. Those notices raise Needs you on
+active tasks and clear when read. For PRs in Changes requested
 or Approved, the user assignment alone stops raising attention because action
 is with the author. Pending agent asks and unread service asks still count.
 Publishing a new Open revision restores user review attention. Ordinary task assignment keeps its
@@ -7675,13 +7717,15 @@ summaries, including completed tasks. In each group the latest sent message
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
-`inboxGroups.js` excludes Done and closed tasks and completed agent chats
-from Unread, including its counts and active-row holds. Done shows the last
-72 hours of completions using `done_at` or `closed_at` for tasks and `ended_at`
-for chats. Older or undated completions drop out. Open rows with unseen
+`inboxGroups.js` excludes Done and Closed tasks and completed agent chats
+from Unread, including its counts and active-row holds. Done shows recent
+completions and Closed shows recent discards, both for 72 hours. The SPA uses
+the terminal timestamp, including the legacy timestamp fallback, or `ended_at`
+for chats. Older or undated finishes drop out. Open rows with unseen
 messages go to Unread before Working or Idle.
 The selected row stays in its expanded group if it would move into a folded
-group or age out. Navigation starts a five-second grace period. Returning
+group or age out, except that terminal tasks leave Unread immediately and
+closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
 `conversationInbox.js` owns these holds, open groups and device, project and type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts

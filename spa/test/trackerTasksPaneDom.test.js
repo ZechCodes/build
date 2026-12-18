@@ -41,7 +41,7 @@ vi.mock("../src/core/changeEvents.js", () => ({
     changes: { subscriptions: true, kinds: carriedKinds },
     // #57: whether this bridge can carry files on a task. A case that sets
     // it false is an older bridge answering, not another machine.
-    tasks: { attachments: carriesAttachments, waitingOn: deviceId === "dev-1" && carriesWaitingOn },
+    tasks: { attachments: carriesAttachments, listPaged: carriesTaskPages, waitingOn: deviceId === "dev-1" && carriesWaitingOn },
   }),
   watchChanges: (registration) => {
     const named = RETIRED.filter((option) => option in registration);
@@ -59,6 +59,7 @@ let carriedKinds = EVERY_KIND;
 /** Whether the bridge under test has `tasks.attach` (1.8). */
 let carriesAttachments = true;
 let carriesWaitingOn = true;
+let carriesTaskPages = false;
 
 const notifyError = vi.fn();
 vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(...args) }));
@@ -235,7 +236,7 @@ it.each(["initial mount", "view change"])("reports unread display hydration fail
     expect(unhandled).toEqual([]);
     expect(notifyError).toHaveBeenCalledWith("Could not read this project's tasks", failure.message);
     expect(notifyError).toHaveBeenCalledTimes(1);
-    expect(columnNames()).toEqual(columns().map((column) => column.name));
+    expect(columnNames()).toEqual([...columns().map((column) => column.name), "Closed"]);
     expect(cardsIn("backlog")).toEqual(["cached-hydration"]);
   } finally {
     spy.mockRestore();
@@ -252,7 +253,7 @@ it.each([false, true])("keeps selected wire spelling and canonical aggregate add
   try {
     await mount();
     await chooseFilter("label", "API");
-    const canonical = { project_id: "proj-1", state: "open", label: "api" };
+    const canonical = { project_id: "proj-1", label: "api" };
     await vi.waitFor(async () => expect((await trackerCache.readTasksQueryRecord("dev-1", "proj-1", canonical))?.tasks
       .map(({ id }) => id)).toEqual([row.id]));
     expect(listed("tasks.list").some(([, params]) => params.label === "API")).toBe(true);
@@ -268,9 +269,9 @@ it.each([false, true])("keeps selected wire spelling and canonical aggregate add
 
 it("paints one engine-owned canonical query for Bug then bug mounts without a whole list", async () => {
   durable.owns = true;
-  const params = { project_id: "proj-1", state: "open", label: "bug" };
+  const params = { project_id: "proj-1", label: "bug" };
   const { projectSyncScope } = await vi.importActual("../src/core/scopedSyncRegistry.js");
-  const scope = projectSyncScope("proj-1", { state: "open", label: "Bug" });
+  const scope = projectSyncScope("proj-1", { label: "Bug" });
   const { createScopedTaskSyncCache } = await import("../src/core/scopedTaskSyncCache.js");
   const { createScopedSyncEngine } = await import("../src/core/scopedSyncEngine.js");
   const { body: _body, attachments, ...row } = task({ id: "engine-alias-task", title: "Engine alias task", labels: ["Bug"], attachments: [] });
@@ -334,7 +335,8 @@ it.each([false, true])("keeps a newer canonical query over a matching pre-upgrad
 
 it("lets a canonical publication overtake an in-flight pre-upgrade raw query fallback", async () => {
   durable.owns = true;
-  const raw = { project_id: "proj-1", state: "open", label: "Bug" }, canonical = { ...raw, label: "bug" };
+  const raw = { project_id: "proj-1", state: "open", label: "Bug" };
+  const canonical = { project_id: "proj-1", label: "bug" };
   await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", raw,
     trackerCache.tasksRecord([task({ id: "held-bug", title: "Held legacy Bug", labels: ["Bug"] })], columns(), 100));
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
@@ -410,7 +412,7 @@ it("bounds legacy fallback storage scans, record attempts and concurrency while 
 
 it("leaves legacy matches beyond the bounded key window for normal canonical recovery", async () => {
   durable.owns = true;
-  const canonical = { project_id: "proj-1", state: "open", label: "zzz" };
+  const canonical = { project_id: "proj-1", label: "zzz" };
   for (let index = 0; index < 40; index += 1) {
     await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", { ...canonical, label: `A${String(index).padStart(3, "0")}` }), { tasks: [] });
   }
@@ -483,6 +485,7 @@ beforeEach(async () => {
   carriedKinds = EVERY_KIND;
   carriesAttachments = true;
   carriesWaitingOn = true;
+  carriesTaskPages = false;
   away = true;
   reconnecting = true;
   movedListeners = new Set();
@@ -539,7 +542,8 @@ describe("device-scoped waiting assignments from the pane", () => {
     const actual = await vi.importActual("../src/core/trackerAssigneePicker.js");
     openAssigneePicker.mockImplementationOnce(actual.openAssigneePicker);
     await mount({ view });
-    host.querySelector("[data-task-assign]").click();
+    const assign = await painted((root) => root.querySelector(`[data-task="${held.id}"] [data-task-assign]`), host);
+    assign.click();
     await flush();
     const select = document.querySelector("[data-assignee-select]");
     select.value = "new_workspace";
@@ -602,9 +606,8 @@ describe("device-scoped waiting assignments from the pane", () => {
     await openRealPicker(held, view, { holdDetail: true });
     const authority = contexts.greetingInFlight(context);
     document.querySelector("[data-assign-go]").click();
-    await flush();
+    await vi.waitFor(() => expect(document.querySelector("[data-assign-go]").disabled).toBe(true));
     expect(listed("tasks.assign")).toEqual([]);
-    expect(document.querySelector("[data-assign-go]").disabled).toBe(true);
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [{ ...held,
       updated_at: "2026-08-21T10:01:00Z",
       dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] },
@@ -1185,9 +1188,10 @@ describe("the list", () => {
 describe("the filters", () => {
   // A filter is a param, not a client-side pass over everything.
   it("sends each one to tasks.list", async () => {
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: [...columns(), { id: "closed", name: "Closed" }] });
     await mount();
     call.mockClear();
-    await chooseFilter("state", "open");
+    await chooseFilter("status", "open");
     await called(call, () => listed("tasks.list").length > 0);
     expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1", state: "open" });
   });
@@ -1197,7 +1201,7 @@ describe("the filters", () => {
     await mount();
     await openMenu("status");
     expect(menuRows("status").map((one) => one.dataset.value))
-      .toEqual(["", "backlog", "ready", "in_progress", "in_review", "done"]);
+      .toEqual(["", "open", "backlog", "ready", "in_progress", "in_review", "done", "closed"]);
   });
 
   it("offers a clear only once something is narrowed", async () => {
@@ -1210,7 +1214,7 @@ describe("the filters", () => {
   it("says the filter is why the list is empty, not the project", async () => {
     call = vi.fn(async () => ({ tasks: [] }));
     await mount();
-    await chooseFilter("state", "closed");
+    await chooseFilter("status", "closed");
     await painted(holds(() => expect(host.querySelector(".task-empty").textContent)
       .toContain("No task matches these filters")), host);
   });
@@ -1224,7 +1228,7 @@ describe("the board", () => {
   it("draws one column per column the project has, in their order", async () => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
     await board();
-    expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done"]);
+    expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
   });
 
   // A column is what `status` says, not a filter somebody typed.
@@ -1234,15 +1238,15 @@ describe("the board", () => {
     expect(cardsIn("in_progress")).toEqual(["task-12"]);
   });
 
-  // The columns ARE the statuses, so narrowing by one would empty the rest.
-  // The state filter still rides — the board opens on open tasks like the
-  // list does (#33) — but the column does not: the board's columns ARE the
-  // statuses, so narrowing by one would empty every other column.
-  it("does not send the column filter while the board is open", async () => {
+  it("uses the single status selector on the board", async () => {
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: [...columns(), { id: "closed", name: "Closed" }] });
     await board();
+    expect(menu("state")).toBeNull();
     call.mockClear();
     await chooseFilter("status", "done");
-    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1", state: "open" });
+    await called(call, () => listed("tasks.list").some(([, params]) => params.status === "done"));
+    expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1", status: "done" });
+    expect(cardsIn("in_progress")).toEqual([]);
   });
 
   // Hover for a pointer, an info glyph for everything without one — the same
@@ -1250,13 +1254,13 @@ describe("the board", () => {
   it("says what each column means, on hover and behind a glyph", async () => {
     await board();
     const head = host.querySelector('[data-column="in_review"] .task-column-head');
-    expect(head.getAttribute("title")).toContain("ready to be looked at, not that it is accepted");
+    expect(head.getAttribute("title")).toContain("Ready for review");
     const why = head.querySelector(".task-column-why");
     expect(why.open).toBe(false);
     why.querySelector("summary").click();
     expect(why.open).toBe(true);
     expect(why.querySelector(".task-column-note").textContent)
-      .toContain("ready to be looked at, not that it is accepted");
+      .toContain("Ready for review");
   });
 
   it("puts the glyph on every column, empty ones included", async () => {
@@ -1266,15 +1270,11 @@ describe("the board", () => {
     expect(columns.every((one) => one.querySelector(".task-column-why"))).toBe(true);
   });
 
-  // The other half of the complaint: five columns and an open/closed mark with
-  // no legend. The list row dropped its mark with the dots (#28), so the board
-  // — where the mark still is — is where this is now asked.
-  it("says on the open/closed mark that it moves independently of the column", async () => {
-    await mount();
-    host.querySelector('[data-task-view="board"]').click();
-    await flush();
-    expect(host.querySelector(".task-card .task-state").getAttribute("title"))
-      .toContain("The two move independently");
+  it("labels Done and Closed separately on the board", async () => {
+    await board();
+    const done = await painted((root) => root.querySelector('[data-column="done"] .task-state'), host);
+    expect(done.getAttribute("title")).toBe("Done");
+    expect(host.querySelector('[data-column="closed"] .task-column-head').getAttribute("title")).toContain("discarded");
   });
 
   it("switches between the two views", async () => {
@@ -1304,6 +1304,19 @@ describe("moving a card", () => {
     drop("task-12", "in_review");
     await vi.waitFor(() => expect(listed("tasks.update")).toHaveLength(1));
     expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-12", status: "in_review" });
+  });
+
+  it.each([false, true])("moves a board card to Closed using the advertised protocol (%s)", async (canonical) => {
+    const advertised = canonical ? [...columns(), { id: "closed", name: "Closed" }] : columns();
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: advertised });
+    await mount({ view: "board" });
+    call.mockClear();
+    drop("task-12", "closed");
+    const method = canonical ? "tasks.update" : "tasks.close";
+    await vi.waitFor(() => expect(listed(method)).toHaveLength(1));
+    expect(listed(method)[0][1]).toEqual({ task_id: "task-12", ...(canonical ? { status: "closed" } : {}) });
+    await painted(holds(() => expect(cardsIn("closed")).toEqual(["task-12"])), host);
+    expect(cardsIn("done")).not.toContain("task-12");
   });
 
   // The card moves now and the column repaints from the push.
@@ -1336,6 +1349,36 @@ describe("moving a card", () => {
     // The refusal follows the rollback write; its subscribed repaint follows later.
     await painted(holds(() => expect(cardsIn("backlog")).toEqual(["task-12"])), host);
     expect(cardsIn("backlog")).toEqual(["task-12"]);
+  });
+
+  it("keeps a successful reopen when the follow-up board move fails", async () => {
+    const original = task({ number: 12, id: "task-12", status: "ready", state: "closed" });
+    const reopened = { ...original, status: "backlog", state: "open" };
+    const refresh = Promise.withResolvers();
+    let moved = false;
+    call = vi.fn(async (method) => {
+      if (method === "tasks.list") return moved ? refresh.promise : { tasks: [original] };
+      if (method === "tasks.reopen") return { task: reopened };
+      if (method === "tasks.update") {
+        moved = true;
+        throw new Error("Choose a different column");
+      }
+      return {};
+    });
+    await mount({ view: "board" });
+    call.mockClear();
+    drop(original.id, "in_progress");
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not move this task", "Choose a different column"));
+    await vi.waitFor(() => expect(listed("tasks.list")).toHaveLength(1));
+    try {
+      await vi.waitFor(() => expect(cardsIn("backlog")).toEqual([original.id]), { timeout: 3000 });
+      expect(cardsIn("closed")).toEqual([]);
+      expect(listed("tasks.close")).toEqual([]);
+    } finally {
+      refresh.resolve({ tasks: [reopened] });
+    }
+    await flush();
+    expect(cardsIn("backlog")).toEqual([original.id]);
   });
 
   // Dragging is one way to move a card; the arrow keys are the other.
@@ -1512,6 +1555,7 @@ describe("the two presses", () => {
         : new Promise(() => {}), // the list never answers
     );
     await fileIt();
+    await painted((root) => root.querySelector('[data-task="task-20"]'), host);
   };
 
   it("puts the new row in the list without rebuilding the rows around it", async () => {
@@ -1710,7 +1754,7 @@ describe("the filter bar, mounted once", () => {
   it("is the same DOM nodes through ten paints and a push", async () => {
     await mount();
     const before = controls();
-    expect(before).toHaveLength(5); // four filters and the Clear press
+    expect(before).toHaveLength(4); // three filters and the Clear press
     for (let i = 0; i < 5; i++) pane.feedMoved();
     call.mockImplementation(async (method) =>
       method === "tasks.list" ? { tasks: [task({ id: "task-9", number: 9, title: "Fresh" })], columns: columns() } : {});
@@ -1777,7 +1821,7 @@ describe("the filter bar, mounted once", () => {
     });
     // A narrowed read is what sends the tab back to the cache for the whole
     // list, which is where the menus are built from.
-    await chooseFilter("state", "closed");
+    await chooseFilter("status", "closed");
     await openMenu("label");
     await painted(holds(() => expect(menuRows("label").map((one) => one.dataset.value)).toEqual(["bug", "spa"])), host);
     expect(menuPress("label")).toBe(press);
@@ -1795,11 +1839,11 @@ describe("the filter bar, mounted once", () => {
     expect(host.querySelector("[data-task-filter-clear]")).toBe(press);
   });
 
-  it("uses one control for all four filters, and no native select", async () => {
+  it("uses one control per filter and no native select", async () => {
     await mount();
     expect(host.querySelectorAll(".task-filters select")).toHaveLength(0);
     expect([...host.querySelectorAll("[data-filter-menu]")].map((one) => one.dataset.filterMenu))
-      .toEqual(["state", "status", "assignee", "label"]);
+      .toEqual(["status", "assignee", "label"]);
   });
 
   it("survives a switch to the board and back", async () => {
@@ -1948,10 +1992,132 @@ describe("a read that fails because the session dropped", () => {
 
 // #33. The maintainer, deciding the question #28 raised: "If closed means
 // done we shouldn't show them in the default view."
+describe("legacy paged Closed filtering", () => {
+  it.each([false, true])("reads later matches without leaking into Done after a switch (%s)", async (switchToDone) => {
+    carriesTaskPages = true;
+    const completed = task({ id: "bookkeeping", number: 1549, title: "Completed before bookkeeping", status: "done", state: "closed" });
+    const discarded = task({ id: "old-close", number: 1548, title: "Discarded from Ready", status: "ready", state: "closed" });
+    const rejected = task({ id: "old-pr", number: 1547, title: "Rejected pull request", status: "done",
+      review_summary: { mode: "pull_request", task_id: "old-pr", status: "rejected", version: 2 } });
+    const active = task({ id: "active", number: 1550, title: "Still active", status: "ready" });
+    const later = Promise.withResolvers();
+    call = vi.fn(async (method, params) => {
+      if (method !== "tasks.list") return {};
+      if (params.cursor === "later") return later.promise;
+      return { tasks: [active, completed], next_cursor: "later" };
+    });
+    await mount();
+    await chooseFilter("status", "closed");
+    await vi.waitFor(() => expect(listed("tasks.list").some(([, params]) => params.cursor === "later")).toBe(true));
+    expect(titles()).toEqual([]);
+    if (switchToDone) {
+      await chooseFilter("status", "done");
+      expect(titles()).toEqual(["Completed before bookkeeping"]);
+      const count = () => [...host.querySelectorAll(".task-group-count")].reduce((sum, node) => sum + Number(node.textContent), 0);
+      expect(count()).toBe(1);
+      later.resolve({ tasks: [completed, discarded, rejected] });
+      await flush();
+      expect(titles()).toEqual(["Completed before bookkeeping"]);
+      expect(count()).toBe(1);
+      await chooseFilter("status", "closed");
+    } else {
+      later.resolve({ tasks: [completed, discarded, rejected] });
+    }
+    await painted(holds(() => expect(titles()).toEqual(["Discarded from Ready", "Rejected pull request"])), host);
+    expect(listed("tasks.list").every(([, params]) => !params.status && params.limit === 100)).toBe(true);
+  });
+});
+
+it("keeps a merged legacy PR in Done after the bridge answers the selected filter", async () => {
+  const merged = task({ number: 13, id: "task-merged", title: "Merged review", status: "ready",
+    review_summary: { task_id: "task-merged", workspace_id: "workspace-1", version: 2, status: "merged" } });
+  const done = task({ number: 12, id: "task-done", title: "Completed task", status: "done" });
+  const discarded = task({ number: 11, id: "task-discarded", title: "Discarded", status: "ready", state: "closed" });
+  let refreshed = false;
+  call = vi.fn(async (method, params) => {
+    if (method !== "tasks.list") return {};
+    return { tasks: [merged, done, discarded]
+      .filter((row) => (!params.status || row.status === params.status) && (!params.state || row.state === params.state))
+      .map((row) => refreshed ? { ...row, title: `${row.title} after refresh` } : row) };
+  });
+  await mount();
+  await painted(holds(() => expect(titles()).toEqual(["Merged review", "Completed task"])), host);
+  refreshed = true;
+  call.mockClear();
+  await chooseFilter("status", "done");
+  await painted(() => titles().includes("Completed task after refresh"), host);
+  expect(titles()).toEqual(["Merged review after refresh", "Completed task after refresh"]);
+  expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1" });
+});
+
+it.each([null, "closed", ["closed"]])("selects Closed then Done from one status control (saved legacy filter: %j)", async (saved) => {
+  const closed = task({ id: "discarded", title: "Discarded", status: "closed", state: "closed" });
+  const done = task({ id: "completed", title: "Completed", status: "done" });
+  const advertised = [...columns(), { id: "closed", name: "Closed" }];
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [closed, done], columns: advertised });
+  if (saved) {
+    const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+    const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
+    await updateUiState(address, () => ({ view: "list", filters: { state: saved }, stateFilterTouched: true }));
+  }
+  call = vi.fn(async (method, params) => {
+    if (method !== "tasks.list") return {};
+    return { tasks: [closed, done].filter((row) =>
+      (!params.state || row.state === params.state) && (!params.status || row.status === params.status)) };
+  });
+  await mount();
+  expect(menu("state")).toBeNull();
+  if (!saved) await chooseFilter("status", "closed");
+  await painted(holds(() => expect(titles()).toEqual(["Discarded"])), host);
+  expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1", status: "closed" });
+  await chooseFilter("status", "done");
+  await painted(holds(() => expect(titles()).toEqual(["Completed"])), host);
+  expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1", status: "done" });
+});
+
+it.each([
+  { state: "open", status: "ready" },
+  { state: "open", status: "done" },
+  { state: "closed" },
+  { status: "done" },
+])("paints the old scoped rows for a saved status selection while offline (%j)", async (filters) => {
+  const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+  const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
+  const oldRow = task({ state: filters.state, status: filters.status || "ready", title: "Cached from the previous selector" });
+  await updateUiState(address, () => ({ view: "list", filters, stateFilterTouched: true }));
+  await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", ...filters },
+    trackerCache.tasksRecord([oldRow], columns(), 120));
+  call = vi.fn(() => new Promise(() => {}));
+  await mount();
+  await vi.waitFor(() => expect(titles()).toEqual([oldRow.title]), { timeout: 3000 });
+});
+
+it("replaces the combined legacy Done preview with the live broad list", async () => {
+  const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+  const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
+  const filters = { state: "open", status: "done" };
+  await updateUiState(address, () => ({ view: "list", filters, stateFilterTouched: true }));
+  const oldRow = task({ id: "old-done", status: "done", title: "Cached Done task" });
+  await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", ...filters },
+    trackerCache.tasksRecord([oldRow], columns(), 120));
+  const live = Promise.withResolvers();
+  call = vi.fn(async (method) => method === "tasks.list" ? live.promise : {});
+  await mount();
+  await painted(holds(() => expect(titles()).toEqual([oldRow.title])), host);
+  await called(call, () => listed("tasks.list").length > 0);
+  expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1" });
+  const merged = task({ number: 13, id: "merged", status: "ready", title: "Merged review",
+    review_summary: { task_id: "merged", workspace_id: "workspace-1", version: 2, status: "merged" } });
+  const complete = task({ number: 12, id: "done", status: "done", title: "Live Done task" });
+  const discarded = task({ number: 11, id: "discarded", status: "ready", state: "closed" });
+  live.resolve({ tasks: [merged, complete, discarded] });
+  await painted(holds(() => expect(titles()).toEqual([merged.title, complete.title])), host);
+});
+
 describe("what the tab opens on", () => {
   const OPEN_AND_CLOSED = [
     task({ number: 12, id: "task-12", title: "Still open", state: "open", status: "in_progress" }),
-    task({ number: 11, id: "task-11", title: "Finished with", state: "closed", status: "done" }),
+    task({ number: 11, id: "task-11", title: "Finished with", state: "closed", status: "ready" }),
   ];
 
   /** The bridge, narrowing the way the real one does. */
@@ -1962,26 +2128,31 @@ describe("what the tab opens on", () => {
       return { tasks: wanted ? OPEN_AND_CLOSED.filter((one) => one.state === wanted) : OPEN_AND_CLOSED };
     });
 
-  const chooseState = (value) => chooseFilter("state", value);
+  const chooseStatus = (value) => chooseFilter("status", value);
 
-  it("asks the bridge for open tasks, and draws only those", async () => {
-    call = listing();
+  it("keeps a legacy Done task whose stored state is closed after a live read", async () => {
+    const done = task({ number: 13, id: "task-13", title: "Completed before bookkeeping", state: "closed", status: "done" });
+    call = vi.fn(async (method, params) => {
+      if (method !== "tasks.list") return {};
+      return { tasks: [done, ...OPEN_AND_CLOSED].filter((row) => !params.state || row.state === params.state) };
+    });
     await mount();
-    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1", state: "open" });
-    expect(titles()).toEqual(["Still open"]);
+    expect(titles()).toEqual(["Completed before bookkeeping", "Still open"]);
+    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1" });
   });
 
-  it("offers Open and closed, and Closed, and shows them when asked", async () => {
+  it("offers Any status and Closed through the same selector", async () => {
     call = listing();
     await mount();
-    await openMenu("state");
-    const options = menuRows("state").map((one) => one.dataset.value);
-    expect(options).toEqual(["", "open", "closed"]);
+    await openMenu("status");
+    expect(menuRows("status").map((one) => one.dataset.value)).toEqual([
+      "", "open", "backlog", "ready", "in_progress", "in_review", "done", "closed",
+    ]);
 
-    await chooseState("");
+    await chooseStatus("");
     await painted(holds(() => expect(titles()).toEqual(["Still open", "Finished with"])), host);
 
-    await chooseState("closed");
+    await chooseStatus("closed");
     await painted(holds(() => expect(titles()).toEqual(["Finished with"])), host);
   });
 
@@ -1990,11 +2161,11 @@ describe("what the tab opens on", () => {
   it("marks a closed row Closed once one is on screen", async () => {
     call = listing();
     await mount();
-    await chooseState("closed");
+    await chooseStatus("closed");
     await painted(holds(() => {
       const row = host.querySelector(".task-row");
-      expect(row.querySelector(".task-closed").textContent).toBe("Closed");
-      expect(row.querySelector(".task-row-facts").firstElementChild.className).toBe("task-closed");
+      expect(row.querySelector(".task-status").textContent).toBe("Closed");
+      expect(row.querySelector(".task-row-facts").firstElementChild.className).toBe("task-status");
     }), host);
   });
 
@@ -2010,14 +2181,14 @@ describe("what the tab opens on", () => {
     call = listing();
     await mount();
     expect(clearPress()).toBeNull();
-    await chooseState("closed");
+    await chooseStatus("closed");
     await painted(holds(() => expect(clearPress()).not.toBeNull()), host);
   });
 
   it("goes back to open tasks on Clear, not to everything", async () => {
     call = listing();
     await mount();
-    await chooseState("");
+    await chooseStatus("");
     await painted(holds(() => expect(titles()).toEqual(["Still open", "Finished with"])), host);
     clearPress().click();
     await painted(holds(() => {
@@ -2113,7 +2284,7 @@ it("registers a changed durable query before releasing the previous mounted quer
   durable.owns = true;
   await mount();
   const registrations = durable.register.mock.calls.length, releases = durable.release.mock.calls.length;
-  await chooseFilter("state", "closed");
+  await chooseFilter("status", "ready");
   await called(durable.register, () => durable.register.mock.calls.length >= registrations + 1);
   expect(durable.register).toHaveBeenCalledTimes(registrations + 1);
   expect(durable.release).toHaveBeenCalledTimes(releases + 1);
@@ -2124,13 +2295,13 @@ it("repaints mounted board columns from a columns-only cache publication", async
   await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
   call = vi.fn(() => new Promise(() => {}));
   await mount({ view: "board" });
-  expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done"]);
+  expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
   call.mockClear();
   const { projectColumnsAddress } = await import("../src/core/projectColumnsCache.js");
   await cache.writeCached(projectColumnsAddress("dev-1", "proj-1"), {
     columns: [{ id: "custom", name: "New column" }, { id: "backlog", name: "Queued" }], columns_read_order: Date.now(),
   });
-  await vi.waitFor(() => expect(columnNames()).toEqual(["New column", "Queued"]), { timeout: 5000 });
+  await vi.waitFor(() => expect(columnNames()).toEqual(["New column", "Queued", "Closed"]), { timeout: 5000 });
   expect(cardsIn("backlog")).toEqual([held.id]);
   expect(listed("tasks.list")).toHaveLength(0);
 });
@@ -2159,7 +2330,7 @@ it("keeps an offline filtered catalogue through columns-only updates without a w
   expect(menuLabels("label")).toContain("docs");
   host.querySelector('[data-task-view="board"]').click();
   await flush();
-  expect(columnNames()).toEqual(["New column", "Queued"]);
+  expect(columnNames()).toEqual(["New column", "Queued", "Closed"]);
   expect(cardsIn("backlog")).toEqual([bug.id, docs.id]);
   await chooseFilter("label", "bug");
   expect(cardsIn("backlog")).toEqual([bug.id]);

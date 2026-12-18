@@ -60,7 +60,7 @@ function wireTabs(tabs, select) {
   });
 }
 
-const EMPTY_LABELS = { open: "No open sub-tasks", done: "No done sub-tasks", later: "No sub-tasks for later" };
+const EMPTY_LABELS = { open: "No open sub-tasks", done: "No done sub-tasks", closed: "No closed sub-tasks", later: "No sub-tasks for later" };
 
 function openSubtaskModal(dialogHtml, opener, onClose) {
   const modal = openModal({

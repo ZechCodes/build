@@ -15,6 +15,7 @@ const STEPS = Object.freeze({
 const headingOf = (scroll, group) => scroll.querySelector(`[data-inbox-group="${group}"] .conversation-heading`);
 const rowButton = (scroll, key) => [...scroll.querySelectorAll(".conversation-row")]
   .find((row) => row.dataset.key === key)?.querySelector("button");
+const visibleControl = (control) => control.isConnected && !control.closest("[hidden]") && control;
 const groupHolding = (groups, key) => Object.keys(groups).find((id) => groups[id].some((row) => row.key === key));
 
 /** Call before a paint; call what it returns after it. */
@@ -25,11 +26,11 @@ export function holdInboxFocus(scroll, groups) {
   const key = focused.closest(".conversation-row")?.dataset.key;
   const group = focused.closest("[data-inbox-group]")?.dataset.inboxGroup;
   return () => {
-    const kept = page.activeElement === focused && !focused.hidden;
-    if (kept) return;
-    const follow = key ? rowButton(scroll, key) : !focused.hidden && focused.isConnected && focused;
-    const target = follow || headingOf(scroll, (key && groupHolding(groups, key)) || group);
-    target?.focus({ preventScroll: true });
+    if (page.activeElement === focused && !focused.closest("[hidden]")) return;
+    const row = key ? rowButton(scroll, key) : visibleControl(focused);
+    const target = row || headingOf(scroll, (key && groupHolding(groups, key)) || group);
+    const visible = target?.closest("[hidden]") ? headingOf(scroll, "done") : target;
+    visible?.focus({ preventScroll: true });
   };
 }
 
@@ -39,7 +40,7 @@ export function walkInboxWithArrows(scroll) {
     const step = STEPS[event.key];
     const from = event.target.closest?.(STOPS);
     if (!step || !from || event.altKey || event.ctrlKey || event.metaKey) return;
-    const stops = [...scroll.querySelectorAll(STOPS)];
+    const stops = [...scroll.querySelectorAll(STOPS)].filter((stop) => !stop.closest("[hidden]"));
     const next = step(stops, stops.indexOf(from));
     event.preventDefault();
     next?.focus();

@@ -34,11 +34,13 @@ export function mountTaskReviewFeedback(host, options) {
   const { deviceId, projectId, taskId, snapshot, callRpc, writeOperations, taskNumber, priorAnchors,
     verdictHost = host, allowOpinion = true, reviewMode, support = {}, task = null, reviewer = { kind: "user" }, latestSnapshotId = () => null, onSent, onJump,
     onCount = () => {}, placeComposer } = options;
+  const allowComments = () => options.allowComments?.() !== false;
   const canReject = support.reject && reviewMode === "pull_request";
   let disposed = false;
   let sending = false;
   let confirming = false;
   let state = { drafts: [], summary: "" };
+  const refreshedFailures = new Set();
   host.innerHTML = `<section class="task-review-pending" data-review-pending aria-label="Pending review comments">
     <h3>Pending <span data-review-count>0</span></h3><p class="sub" data-review-draft-revision></p>
     <table data-review-reply-composer><tbody></tbody></table><ol data-review-drafts></ol><label class="create-label">Summary (optional)<textarea rows="2" data-review-summary ${fieldTraits("prose")} placeholder="Summarize your review"></textarea></label>
@@ -51,7 +53,11 @@ export function mountTaskReviewFeedback(host, options) {
   const summary = host.querySelector('[data-review-summary]');
   const historical = () => Boolean(latestSnapshotId()) && latestSnapshotId() !== snapshotIdOf(snapshot);
   const batch = createTaskReviewBatch({ deviceId, projectId, taskId, taskNumber, snapshot, callRpc, writeOperations, priorAnchors,
-    onChange: (saved) => { state = saved; paint(); } });
+    onChange: (saved) => {
+      state = saved;
+      if (saved.failure) refreshTerminalFailure(saved.failure.code, saved.failure.operationId);
+      paint();
+    } });
   const composer = createReviewInlineComposer({ batch, snapshotNumber: snapshot.number, placeComposer: (row, anchor) => {
     if (!placeComposer?.(row, anchor)) host.querySelector('[data-review-reply-composer] tbody').append(row);
   } });
@@ -61,7 +67,7 @@ export function mountTaskReviewFeedback(host, options) {
     host.querySelector('[data-review-submit-status]').textContent = submissionMessage(state, sending);
     host.querySelector('[data-review-recover]').hidden = state.submission?.status !== 'failed' || Boolean(state.submission?.enqueueError);
     host.querySelector('[data-review-retry]').hidden = !state.submission?.enqueueError;
-    host.querySelector('[data-review-retry]').disabled = sending;
+    host.querySelector('[data-review-retry]').disabled = sending || !allowComments();
   }
 
   function paint() {
@@ -83,24 +89,39 @@ export function mountTaskReviewFeedback(host, options) {
       button.disabled = !verdictAllowed(button.dataset.reviewVerdict) || busy() || confirming;
       button.title = historical() ? "Choose the latest revision to submit a verdict." : "";
     });
-    commentButton.disabled = busy() || !hasComments(drafts, state.summary);
-    summary.disabled = busy();
+    commentButton.disabled = !allowComments() || busy() || !hasComments(drafts, state.summary);
+    summary.disabled = !allowComments() || busy();
     paintSubmission();
     onCount(drafts.length);
   }
 
-  const opinionAllowed = () => allowOpinion && !historical();
+  const opinionAllowed = () => allowComments() && allowOpinion && !historical();
   const verdictAllowed = (verdict) => opinionAllowed() && (verdict !== "reject" || canReject && decidingReviewer(reviewer, task));
   const busy = () => sending || Boolean(state.submission);
+  function refreshTerminalFailure(code, operationId) {
+    if (disposed || code !== "task_terminal" || refreshedFailures.has(operationId)) return;
+    if (operationId) refreshedFailures.add(operationId);
+    void Promise.resolve(options.onTerminal?.()).catch(() => {});
+  }
+
+  function reportFailure(error) {
+    if (disposed) return;
+    notifyError("Could not submit review", messageOf(error));
+    refreshTerminalFailure(error.error_code || error.code, error.operation_id);
+  }
+
+  function canSend(verdict) {
+    return !disposed && allowComments() && !busy() && (!verdict || verdictAllowed(verdict));
+  }
+
   async function send(verdict = "") {
-    if (disposed || busy()) return;
-    if (verdict && !verdictAllowed(verdict)) return;
+    if (!canSend(verdict)) return;
     sending = true; composer.close(); paint();
     try {
       await batch.submit(verdict);
       if (!disposed) void Promise.resolve(onSent?.()).catch(() => {});
     } catch (error) {
-      if (!disposed) notifyError("Could not submit review", messageOf(error));
+      reportFailure(error);
     } finally { sending = false; paint(); }
   }
   async function confirmVerdict(verdict) {
@@ -121,10 +142,10 @@ export function mountTaskReviewFeedback(host, options) {
     button.onclick = () => void confirmVerdict(button.dataset.reviewVerdict);
   });
   host.querySelector('[data-review-retry]').onclick = async () => {
-    if (sending) return;
+    if (sending || !allowComments()) return;
     sending = true; paint();
     try { await batch.retry(); }
-    catch (error) { notifyError("Could not submit review", messageOf(error)); }
+    catch (error) { reportFailure(error); }
     finally { sending = false; paint(); }
   };
   host.querySelector('[data-review-recover]').onclick = async () => {
@@ -150,7 +171,7 @@ export function mountTaskReviewFeedback(host, options) {
     placeComposer: composer.place,
     captureComposerFocus: composer.captureFocus,
     comment(anchor = null, replyTo = null, view = "changes") {
-      if (disposed || !validAnchor(anchor, snapshotIdOf(snapshot))) return;
+      if (disposed || !allowComments() || !validAnchor(anchor, snapshotIdOf(snapshot))) return;
       return composer.comment(anchor, replyTo, view);
     },
     dispose() { disposed = true; composer.dispose(); batch.dispose(); bar.remove(); host.onclick = null; },

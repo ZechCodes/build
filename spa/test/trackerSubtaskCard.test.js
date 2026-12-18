@@ -41,7 +41,9 @@ describe("a parent's card", () => {
   });
 
   it("hints Sub-tasks done, the open review and the question waiting on the user", () => {
-    const drawn = card(parent({ subtasks: counts({ required: 2, required_done: 2, reviews_open: 1, asks_open: 1 }) }));
+    const task = parent({ subtasks: counts({ required: 2, required_done: 2, reviews_open: 1, asks_open: 1 }) });
+    const drawn = card(task, { activeChildAsks: new Map([[task.id, 1]]) });
+    expect(card(task).querySelector(".task-subtask-asks")).toBeNull();
     const notes = [...drawn.querySelectorAll(".task-subtask-facts > *")].map((one) => one.textContent);
     expect(notes).toEqual(["Sub-tasks done", "Review open", "1 question for you"]);
   });

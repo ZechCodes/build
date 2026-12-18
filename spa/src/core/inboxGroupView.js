@@ -3,7 +3,8 @@
 // folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
-import { GROUP_ORDER, clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
+import { GROUP_NAMES } from "./inboxGroups.js";
+import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { GROUP_LABELS, inboxRowHtml } from "./inboxRowView.js";
 import { patchList } from "./patchList.js";
@@ -11,8 +12,8 @@ import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import "../styles/inboxGroups.css";
 
 const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
-  done: "Nothing completed in the last 72 hours" });
-const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours" });
+  done: "Nothing completed in the last 72 hours", closed: "Nothing closed in the last 72 hours" });
+const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", closed: "Closed in the last 72 hours" });
 // The label is bare text: a group's direct `button span` is always a count.
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
     ${ICON_CHECK_CHECK}Mark all read</button>`;
@@ -68,7 +69,7 @@ function mount(list) {
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
   const holder = list.ownerDocument.createElement("template");
-  holder.innerHTML = GROUP_ORDER.map(sectionHtml).join("");
+  holder.innerHTML = GROUP_NAMES.map(sectionHtml).join("");
   const sections = Object.fromEntries([...holder.content.children].map((section) => [section.dataset.inboxGroup, section]));
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
     sections, model: null };
@@ -103,6 +104,7 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
 function paintSection(section, model) {
   const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
+  section.hidden = id === "closed" && !rows.length;
   const expanded = model.expanded.has(id);
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
@@ -127,7 +129,11 @@ function paintSection(section, model) {
 function holdView(frame, model, fresh) {
   const moved = fresh ? [] : misplacedGroups(frame, model.expanded);
   if (moved.length) return groupTravel(frame, moved, model.expanded);
-  return fresh ? () => clearTheFoot(frame) : holdReaderPlace(frame);
+  const restorePlace = fresh ? null : holdReaderPlace(frame);
+  return () => {
+    clearTheFoot(frame);
+    restorePlace?.();
+  };
 }
 
 export function renderInboxGroups(list, model) {
@@ -138,7 +144,7 @@ export function renderInboxGroups(list, model) {
   const restoreView = holdView(frame, model, fresh);
   paintStatus(frame, model);
   placeGroups(frame, model.expanded);
-  for (const id of GROUP_ORDER) paintSection(frame.sections[id], model);
+  for (const id of GROUP_NAMES) paintSection(frame.sections[id], model);
   paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
   restoreFocus();
   restoreView();

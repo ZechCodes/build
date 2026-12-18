@@ -96,9 +96,7 @@ pub fn new_event_id() -> String {
     mint_id(EVENT_ID_PREFIX)
 }
 
-/// Whether a task is still open. Independent of [`Task::status`]: one says
-/// where the card is on the board, the other whether anyone is still expected
-/// to do something about it.
+/// Compatibility state. Only the Closed board status projects to Closed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
@@ -295,6 +293,7 @@ pub struct Task {
     pub number: u64,
     pub title: String,
     pub body: String,
+    #[serde(default)]
     pub state: TaskState,
     /// The kanban column, as a slug — see [`COLUMNS`]. A string and not an
     /// enum, so a per-project column set later is a record change rather than a
@@ -377,6 +376,10 @@ pub struct Task {
     /// flag somebody has to remember to unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed_through: Option<String>,
+    /// The last transient mention from a previous active period. Ordinary
+    /// unread history uses the independent read cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_attention_after: Option<String>,
     /// Activity checkpoint for silent title/body/priority edits. Read marks
     /// never update it. A read folds later meaningful timeline entries over
     /// this saved interval, preserving edit-sustained streaks after restart.
@@ -574,6 +577,7 @@ impl Task {
             watch_started_after: None,
             read_through: None,
             dismissed_through: None,
+            ask_attention_after: None,
             activity_session: None,
             created_by,
             created_at: now.to_string(),
@@ -584,13 +588,40 @@ impl Task {
     }
 
     pub fn is_open(&self) -> bool {
-        self.state == TaskState::Open
+        !matches!(self.terminal_status(), Some(CLOSED_STATUS))
+    }
+
+    pub fn set_status(&mut self, status: &str, now: &str) {
+        self.status = status.into();
+        self.state = if status == CLOSED_STATUS {
+            TaskState::Closed
+        } else {
+            TaskState::Open
+        };
+        self.closed_at = (status == CLOSED_STATUS).then(|| now.into());
+        self.done_at = (status == DONE_STATUS).then(|| now.into());
     }
 
     /// Done or closed: a task no total counts (#183), whatever its unread.
     /// The SPA's `isFinished` (`core/trackerAgentTasks.js`) says the same.
     pub fn is_finished(&self) -> bool {
-        !self.is_open() || self.status == DONE_STATUS
+        self.terminal_status().is_some()
+    }
+
+    pub fn terminal_status(&self) -> Option<&'static str> {
+        terminal_status(&self.status, self.state == TaskState::Closed)
+    }
+
+    pub(crate) fn require_commentable(&self) -> Result<(), String> {
+        let status = match self.terminal_status() {
+            Some(DONE_STATUS) => "Done",
+            Some(_) => "Closed",
+            None => return Ok(()),
+        };
+        Err(format!(
+            "Task #{} is {status}. Change its status to an active status before commenting.",
+            self.number
+        ))
     }
 }
 
@@ -893,7 +924,7 @@ pub struct Column {
 }
 
 /// Phase 1's fixed columns, in board order.
-pub const COLUMNS: [Column; 5] = [
+pub const COLUMNS: [Column; 6] = [
     Column {
         id: "backlog",
         name: "Backlog",
@@ -911,8 +942,12 @@ pub const COLUMNS: [Column; 5] = [
         name: "In review",
     },
     Column {
-        id: "done",
+        id: DONE_STATUS,
         name: "Done",
+    },
+    Column {
+        id: CLOSED_STATUS,
+        name: "Closed",
     },
 ];
 
@@ -920,9 +955,19 @@ pub const COLUMNS: [Column; 5] = [
 pub const DEFAULT_STATUS: &str = "backlog";
 /// Where an agent's Complete moves the task it holds.
 pub const IN_REVIEW_STATUS: &str = "in_review";
-/// The column that means an agent is finished with a task, whether or not
-/// anybody has closed it.
+/// Successful completion.
 pub const DONE_STATUS: &str = "done";
+/// Discarded without completion.
+pub const CLOSED_STATUS: &str = "closed";
+
+pub(crate) fn terminal_status(status: &str, legacy_closed: bool) -> Option<&'static str> {
+    match status {
+        DONE_STATUS => Some(DONE_STATUS),
+        CLOSED_STATUS => Some(CLOSED_STATUS),
+        _ if legacy_closed => Some(CLOSED_STATUS),
+        _ => None,
+    }
+}
 /// Where a dispatch moves a task that has not started.
 pub const IN_PROGRESS_STATUS: &str = "in_progress";
 

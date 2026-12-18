@@ -16,6 +16,7 @@
 //
 // Files go up through `tasks.attach` and ride on the comment, as on the page.
 
+import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
@@ -99,6 +100,10 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const form = host.querySelector("[data-task-composer]");
   const field = form.querySelector("textarea");
   const send = form.querySelector("[data-task-chat-send]");
+  const terminalNotice = form.querySelector("[data-task-comment-terminal]");
+  const attachControl = form.querySelector(".composer-attach");
+  const mentionControl = form.querySelector(".task-chat-mention");
+  const terminal = () => isFinished(state.task);
   const reply = { draft: "", operationId: null, files: [], sending: false };
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
@@ -119,18 +124,21 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   const attachments = mountComposerAttachments(form, {
     ids: { input: inputId },
-    upload: (file, base64) => state.callRpc("tasks.attach", {
-      project_id: state.projectId, filename: file.name, content_b64: base64,
-    }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); }),
+    upload: (file, base64) => {
+      if (terminal()) throw new Error(taskCommentRestriction(state.task));
+      return state.callRpc("tasks.attach", {
+        project_id: state.projectId, filename: file.name, content_b64: base64,
+      }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); });
+    },
     onError: (message) => notifyError("Could not attach that file", message),
-    accepting: () => !reply.sending,
+    accepting: () => !terminal() && !reply.sending,
     readAttachments: () => reply.files,
     writeAttachments: (entries) => { reply.files = entries; },
     onChange: changed,
   });
 
   const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
-  const canSend = () => hasContent() && !reply.sending && !submitted.held() && !attachments?.busy();
+  const canSend = () => !terminal() && hasContent() && !reply.sending && !submitted.held() && !attachments?.busy();
 
   function sync() {
     if (state.disposed) return;
@@ -140,10 +148,23 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       selection.drawn();
     }
     submitted.resolve();
-    field.readOnly = reply.sending;
+    syncTerminalControls();
     send.disabled = !canSend();
     consumeSubmitted();
     recovery.sync();
+  }
+
+  function syncTerminalControls() {
+    const finished = terminal();
+    field.readOnly = finished || reply.sending;
+    terminalNotice.hidden = !finished;
+    attachControl.hidden = mentionControl.hidden = finished;
+    const message = taskCommentRestriction(state.task);
+    if (terminalNotice.textContent !== message) terminalNotice.textContent = message;
+    if (finished) {
+      field.setAttribute("aria-describedby", terminalNotice.id);
+      mentionMenu.close();
+    } else field.removeAttribute("aria-describedby");
   }
 
   async function clearDraft() {
@@ -204,6 +225,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     const operationId = crypto.randomUUID();
     if (reply.draft.trim() === params.body) await saved.write({ body: reply.draft, submittedOperationId: operationId });
     try {
+      if (terminal()) throw new Error(taskCommentRestriction(state.task));
       return await state.callRpc("tasks.comment", params, {
         operationId,
         owner: { kind: "task-comment", taskId: state.taskId, projectId: state.projectId },
@@ -218,7 +240,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   async function sendReply() {
-    if (!await prepare()) return;
+    if (terminal() || !await prepare()) return;
     const params = toSend();
     if (!params) return;
     reply.sending = true;
@@ -229,7 +251,10 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       if (result?.phase === "ack") void refresh();
       else await refresh();
     } catch (error) {
-      if (!state.disposed && !failures.get(error)) notifyError(SEND_FAILED, messageOf(error));
+      if (!state.disposed && !failures.get(error)) {
+        if (error.code === "task_terminal" || error.error_code === "task_terminal") void refresh();
+        notifyError(SEND_FAILED, messageOf(error));
+      }
     } finally {
       reply.sending = false;
       sync();
@@ -247,7 +272,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   async function retry(row) {
+    if (terminal()) throw new Error(taskCommentRestriction(state.task));
     await refresh();
+    if (terminal()) throw new Error(taskCommentRestriction(state.task));
     const draft = row.draft || {};
     const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
     await post(params, draft);
@@ -256,6 +283,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   function typed() {
+    if (terminal()) return;
     reply.draft = field.value;
     reply.operationId = null;
     saved.schedule({ body: field.value });
@@ -264,7 +292,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   const recovery = mountTaskCommentRecovery({
     host, service: state.writeOperations, taskId: state.taskId, projectId: state.projectId,
-    restoreDraft, retry, onChange: changed,
+    restoreDraft, retry, onChange: changed, canRetry: () => !terminal(), onTerminal: () => void refresh(),
   });
   const mentionMenu = mountTaskChatMentions(form, { field, options: mentions, onInsert: typed });
 

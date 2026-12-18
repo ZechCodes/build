@@ -382,6 +382,67 @@ describe("reading", () => {
 });
 
 describe("replying", () => {
+  it.each([
+    [{ status: "done" }, "Done"],
+    [{ status: "closed" }, "Closed"],
+    [{ status: "in_progress", state: "closed" }, "Closed"],
+  ])("keeps a draft while replies and attachments are locked for %j", async (status, label) => {
+    await mounted();
+    type(field(), "Keep this draft.");
+    await writeRecord(status);
+    await vi.waitFor(() => expect(field().readOnly).toBe(true));
+    expect(send().disabled).toBe(true);
+    expect(host.querySelector("[data-task-comment-terminal]").textContent).toContain(label);
+    const form = field().form;
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { files: [new File(["draft"], "draft.txt")] } });
+    form.dispatchEvent(drop);
+    form.requestSubmit();
+    await vi.waitFor(async () => expect((await savedDraft()).body).toBe("Keep this draft."));
+    expect(listed("tasks.attach")).toEqual([]);
+    expect(listed("tasks.comment")).toEqual([]);
+
+    await writeRecord({ status: "backlog", state: "open" });
+    await vi.waitFor(() => expect(send().disabled).toBe(false));
+    expect(field().value).toBe("Keep this draft.");
+    expect(listed("tasks.comment")).toEqual([]);
+    form.requestSubmit();
+    await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
+    expect(listed("tasks.comment")[0][1].body).toBe("Keep this draft.");
+  });
+
+  it("refreshes on a terminal refusal, blocks Retry, and allows checking unknown outcomes", async () => {
+    let completion;
+    call = vi.fn(async (method) => (method === "tasks.get" ? record(completion) : {}));
+    const operations = [];
+    let update;
+    const checkAgain = vi.fn();
+    await mounted({ writeOperations: {
+      readOperations: () => operations,
+      subscribe: (notify) => { update = notify; return () => {}; },
+      checkAgain, dismiss: vi.fn(),
+    } });
+    const owner = { kind: "task-comment", taskId: "task-1", projectId: "proj-1" };
+    completion = { status: "done" };
+    operations.push(
+      { operationId: "refused", owner, state: "failed", effect: "unapplied",
+        error: { code: "task_terminal" }, draft: { body: "Please keep this." } },
+      { operationId: "unknown", owner, state: "outcome_unknown" },
+    );
+    update();
+    const refused = host.querySelector('[data-write-operation="refused"] [data-write-action="retry"]');
+    await vi.waitFor(() => expect(field().readOnly).toBe(true));
+    expect(host.querySelector('[data-write-operation="refused"] [data-write-action="retry"]').disabled).toBe(true);
+    // Even an old Retry control must recheck the current task state before posting.
+    refused.click();
+    const unknown = host.querySelector('[data-write-operation="unknown"] [data-write-action="retry"]');
+    expect(unknown.disabled).toBe(false);
+    unknown.click();
+    expect(checkAgain).toHaveBeenCalledWith("unknown");
+    expect(listed("tasks.comment")).toEqual([]);
+    await vi.waitFor(() => expect(field().value).toBe("Please keep this."));
+  });
+
   it("sends the reply as a task comment and empties the box", async () => {
     await mounted();
     expect(send().disabled).toBe(true);

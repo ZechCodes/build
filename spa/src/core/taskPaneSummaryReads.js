@@ -6,7 +6,7 @@ import { subscribeCache } from "./localCache.js";
 import { chosenOf } from "./trackerFilters.js";
 import { assigneeFromKey, assigneeKey } from "./trackerModel.js";
 
-const DIMENSIONS = { state: "states", status: "statuses", label: "labels", assignee: "assignees" };
+const DIMENSIONS = { status: "statuses", label: "labels", assignee: "assignees" };
 const usable = (record) => record && (record.complete || typeof record.next_cursor === "string");
 const unique = (options) => {
   const seen = new Set();

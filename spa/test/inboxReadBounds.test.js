@@ -18,6 +18,7 @@ describe("isBulkReadTarget", () => {
     expect(isBulkReadTarget(chat())).toBe(true);
     expect(isBulkReadTarget(chat({ unreadCount: 0 }))).toBe(false);
     expect(isBulkReadTarget(chat({ done: true }))).toBe(false);
+    expect(isBulkReadTarget(task({ closed: true }))).toBe(false);
   });
 });
 

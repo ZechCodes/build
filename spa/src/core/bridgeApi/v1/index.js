@@ -46,6 +46,7 @@ export const ERROR_CODES = Object.freeze([
   "locked",
   "project_archived",
   "conflict",
+  "task_terminal",
   "stale_version",
   "stale_body",
   "stale_secret_refs",

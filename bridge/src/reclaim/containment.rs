@@ -4,6 +4,7 @@
 
 use super::artifacts::Artifact;
 use super::Budget;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::Metadata;
@@ -30,10 +31,10 @@ impl FileId {
     }
 }
 
-fn cleanup_marker(identity: FileId) -> OsString {
+fn cleanup_marker(root_name: &OsStr) -> OsString {
     OsString::from(format!(
-        ".build-workspace-removing-{:x}-{:x}",
-        identity.device, identity.inode
+        ".build-workspace-removing-{:x}",
+        Sha256::digest(root_name.as_bytes())
     ))
 }
 
@@ -68,24 +69,27 @@ impl StorageAnchor {
     }
 
     /// Whether removal started on the managed workspace containing this
-    /// physical path. The marker lives beside the root, past the tree walk,
-    /// and identifies the directory by its inode even across a restart.
+    /// path. The marker lives beside the root and reserves its name until
+    /// durable settlement, even once the root is gone.
     pub(crate) fn checkout_cleanup_started(&self, path: &Path) -> bool {
-        let Ok(relative) = path.strip_prefix(&self.canonical) else {
+        let Ok(relative) = path
+            .strip_prefix(&self.canonical)
+            .or_else(|_| path.strip_prefix(&self.raw))
+        else {
             return false;
         };
+        if !normal_components(relative) {
+            return false;
+        }
         let mut parts = relative.iter();
         let Some((project, workspace)) = parts.next().zip(parts.next()) else {
             return false;
         };
-        let parent = self.canonical.join(project);
-        let Ok(root) = std::fs::symlink_metadata(parent.join(workspace)) else {
-            return false;
-        };
-        match std::fs::symlink_metadata(parent.join(cleanup_marker(FileId::of(&root)))) {
-            Ok(_) => true,
-            Err(error) => error.kind() != io::ErrorKind::NotFound,
-        }
+        self.canonical
+            .join(project)
+            .join(cleanup_marker(workspace))
+            .symlink_metadata()
+            .is_ok()
     }
 
     /// Remember an existing registered root once. Reloading the registry
@@ -257,6 +261,17 @@ pub struct ValidatedBoundary {
     expected_root: PathBuf,
 }
 
+pub(crate) struct CheckoutCleanupMarker {
+    project: std::fs::File,
+    name: OsString,
+}
+
+impl CheckoutCleanupMarker {
+    pub(crate) fn clear(self) -> io::Result<()> {
+        unlink_child(self.project.as_raw_fd(), &self.name, true)
+    }
+}
+
 impl ValidatedBoundary {
     pub fn expected_root(&self) -> &Path {
         &self.expected_root
@@ -420,18 +435,13 @@ impl ValidatedBoundary {
 
     /// Persist the delivery hold before the first destructive step. A
     /// retry can reopen the same marker through the pinned project directory.
-    pub(crate) fn mark_cleanup_started(&self) -> io::Result<()> {
+    pub(crate) fn mark_cleanup_started(&self) -> io::Result<CheckoutCleanupMarker> {
         self.ensure_current()?;
-        let marker = cleanup_marker(file_id(self.root.as_raw_fd())?);
-        child_directory(self.project.as_raw_fd(), &marker, true)?;
-        std::fs::File::from(self.project.try_clone()?).sync_all()
-    }
-
-    /// Release the marker after complete cleanup. The open descriptor still
-    /// identifies the removed directory even if its former name is reused.
-    pub(crate) fn clear_cleanup_marker(&self) -> io::Result<()> {
-        let marker = cleanup_marker(file_id(self.root.as_raw_fd())?);
-        unlink_child(self.project.as_raw_fd(), &marker, true)
+        let name = cleanup_marker(&self.root_name);
+        let project = std::fs::File::from(self.project.try_clone()?);
+        child_directory(project.as_raw_fd(), &name, true)?;
+        project.sync_all()?;
+        Ok(CheckoutCleanupMarker { project, name })
     }
 
     /// Remove the tree while leaving its manifest discoverable if cleanup

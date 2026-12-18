@@ -670,9 +670,7 @@ pub(in crate::app) fn open_agent_session(
         Ok(context) => context,
         Err(error) => return Err(holding.abandon(state, StartFailure::Failed(error), timer)),
     };
-    if !crate::router::is_router_agent(agent_id)
-        && (!plan.root.is_dir() || storage.checkout_cleanup_started(&key.root))
-    {
+    if !crate::router::is_router_agent(agent_id) && storage.checkout_cleanup_started(&key.root) {
         // Filesystem removal can finish even when the owner's durable delete
         // fails. Keep its turn available for recovery without recreating files.
         let deferred = StartFailure::Deferred("Agent checkout is unavailable".into());

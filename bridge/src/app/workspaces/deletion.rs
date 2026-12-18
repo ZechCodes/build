@@ -19,11 +19,11 @@ use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{CheckoutCleanupMarker, WorkspaceBoundary};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{ManifestPublication, TopologyRevision, Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -47,7 +47,7 @@ pub(super) struct DeleteWorkspaceFiles {
     /// The workspace as it stood when the removal was decided.
     workspace: Workspace,
     removal: Removal,
-    cleanup_started: Cell<bool>,
+    cleanup_marker: RefCell<Option<CheckoutCleanupMarker>>,
     _manifest_publications: Vec<ManifestPublication>,
 }
 
@@ -156,13 +156,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             std::time::Duration::from_secs(24 * 60 * 60),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
-        guard.mark_cleanup_started().map_err(|error| {
+        let marker = guard.mark_cleanup_started().map_err(|error| {
             format!(
                 "Workspace cleanup could not mark {}: {error}. Retry the deletion",
                 self.root.display()
             )
         })?;
-        self.cleanup_started.set(true);
+        *self.cleanup_marker.borrow_mut() = Some(marker);
         guard
             .remove_contents_preserving_manifest(&budget)
             .map_err(|error| {
@@ -211,17 +211,11 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 self.root.display()
             )
         })?;
-        if let Err(error) = guard.clear_cleanup_marker() {
-            eprintln!(
-                "clear workspace cleanup marker at {}: {error}",
-                self.root.display()
-            );
-        }
         Ok(self.take_branches(finished))
     }
 
     fn wake_delivery_after_refusal(&self, app: &AppState) -> bool {
-        !self.cleanup_started.get()
+        self.cleanup_marker.borrow().is_none()
             && !app
                 .workspaces
                 .storage_anchor()
@@ -253,6 +247,16 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         }
         let _cleanup =
             app.complete_workspace_delete(&self.workspace, &self.run_ids, &self.aliases)?;
+        // A failed durable delete leaves its owner's checkout held even
+        // after the filesystem worker has removed the root.
+        if let Some(marker) = self.cleanup_marker.take() {
+            if let Err(error) = marker.clear() {
+                eprintln!(
+                    "clear workspace cleanup marker at {}: {error}",
+                    self.root.display()
+                );
+            }
+        }
         match &self.removal {
             Removal::Finish(finishing) if result["branch_deleted"] == true => {
                 for branch in finishing.branches.iter().map(BranchDeletion::branch) {
@@ -492,7 +496,7 @@ impl AppState {
                 physical_aliases: RemovalAliases::capture(self, &workspace.id, &root),
                 workspace: workspace.clone(),
                 removal,
-                cleanup_started: Cell::new(false),
+                cleanup_marker: RefCell::new(None),
                 _manifest_publications: manifest_publications,
             }),
             params: params.clone(),

@@ -551,6 +551,12 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
         "{failure:?}"
     );
     assert!(!root.exists());
+    let storage = root.parent().unwrap().parent().unwrap();
+    let reopened = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
+    assert!(
+        reopened.storage_anchor().checkout_cleanup_started(&root),
+        "the missing checkout must still be held after reopening the registry"
+    );
     let persisted = store.load_all_runs().unwrap();
     assert_eq!(persisted.len(), 1);
     let survivor = &persisted[0].id;
@@ -594,6 +600,41 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
     );
     assert!(!root.exists());
     assert_eq!(retained_turns(&state.lock().unwrap(), survivor), 2);
+
+    let agent = (survivor.clone(), persisted[0].agents[0].id.clone());
+    post_during_removal(&state, &agent);
+    drop(state);
+    drop(store);
+
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut reopened = super::super::project_agent::rooted(&state_root)
+        .with_config(state_root.join("config.json"))
+        .unwrap()
+        .with_task_store(state_root.join("store"))
+        .unwrap();
+    assert_eq!(retained_turns(&reopened, survivor), 1);
+    let opened = observe_agent_open(&mut reopened);
+    let reopened = reopened.shared();
+    let replacement = routed(
+        &reopened,
+        "workspace.create",
+        json!({"project_id": project, "name": "quiet", "isolation": "worktree"}),
+    );
+    assert_eq!(replacement["ok"], true, "{replacement:?}");
+    assert_ne!(replacement["result"]["root"], json!(root));
+    let replacement_id = replacement["result"]["workspace_id"].as_str().unwrap();
+    let written = write_readme(&reopened, replacement_id);
+    assert_eq!(written["ok"], true, "{written:?}");
+    crate::app::DeliveryRunner::drain(
+        &reopened,
+        &crate::timing::FrameClock::new().frame("test.restart_drain"),
+    );
+    assert_eq!(retained_turns(&reopened.lock().unwrap(), survivor), 1);
+    assert!(
+        opened.try_recv().is_err(),
+        "restart woke the retired checkout"
+    );
+    assert!(!root.exists(), "the surviving owner still names this root");
 }
 
 fn retained_turns(app: &AppState, owner: &str) -> usize {

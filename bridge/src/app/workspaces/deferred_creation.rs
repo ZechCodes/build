@@ -9,7 +9,9 @@ impl AppState {
     ) -> Result<DeferredGit, String> {
         self.mark_device_lifecycle_dirty()?;
         self.project_for(&reserved.project_id)?;
-        if self.workspace_reserved(&reserved.id) {
+        if self.workspace_reserved(&reserved.id)
+            || self.checkout_removal_blocks_writers(&Self::canonical_root(&reserved.root))
+        {
             return Err(crate::reclaim::BUSY.to_string());
         }
         let secret_sources = self.workspace_secret_source_policy();

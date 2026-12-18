@@ -1846,29 +1846,22 @@ async fn a_git_flush_re_sends_the_rows_of_the_entities_that_moved() {
     settled_pushes(&mut rx, &key).await;
 
     std::fs::write(git_dir.join("noted.txt"), "hello").unwrap();
-    let mut row = None;
-    for _ in 0..60 {
-        let pushes = settled_pushes(&mut rx, &key).await;
-        row = pushes
+    let mut updated = None;
+    pushes_until(&mut rx, &key, |pushes| {
+        updated = pushes
             .iter()
             .filter(|push| push["type"] == "changes" && push["subscription_id"] == "s-inbox")
-            .flat_map(|frame| frame["items"].as_array().cloned().unwrap_or_default())
-            .find(|item| item["entity_id"] == run_id)
-            .map(|item| item["state"].clone());
-        if row
-            .as_ref()
-            .is_some_and(|row| row["stat"]["uncommitted"]["files_changed"] == json!(1))
-        {
-            break;
-        }
-    }
-    let row = row.expect("the write re-sent the run's row on the state subscription");
+            .filter_map(|frame| frame["items"].as_array())
+            .flatten()
+            .filter(|item| item["entity_id"] == run_id)
+            .map(|item| &item["state"])
+            .find(|row| row["stat"]["uncommitted"]["files_changed"] == json!(1))
+            .cloned();
+        updated.is_some()
+    })
+    .await;
+    let row = updated.expect("the write re-sent the run's row on the state subscription");
     assert_eq!(row["run_id"], json!(run_id), "{row:?}");
-    assert_eq!(
-        row["stat"]["uncommitted"]["files_changed"],
-        json!(1),
-        "{row:?}"
-    );
 }
 
 /// The inbox line under a workspace's row is its work summary, which rides

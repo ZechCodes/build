@@ -286,7 +286,7 @@ fn tracker_notices_keep_the_earlier_move_when_the_next_move_finishes_tracking() 
     assert_tracker_notices_keep_move_order("done");
 }
 
-fn assert_tracker_notices_keep_move_order(next: &str) {
+fn assert_tracker_notices_keep_move_order(next: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(dir.path());
     let (task, [(_, first_tracker), (_, second_tracker)]) = tracked_task(&mut app, &project);

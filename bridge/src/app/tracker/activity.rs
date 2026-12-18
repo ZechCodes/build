@@ -244,11 +244,15 @@ impl AppState {
         }) else {
             return Ok(None);
         };
-        Ok(store
+        Ok((!self.task_has_review(task_id)?).then_some(task))
+    }
+
+    fn task_has_review(&self, task_id: &str) -> Result<bool, String> {
+        Ok(self
+            .tracker_store()?
             .load_review(task_id)
             .stored()?
-            .is_none()
-            .then_some(task))
+            .is_some())
     }
 
     /// Every task of the project that links the workspace or the branch,

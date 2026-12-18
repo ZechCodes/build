@@ -131,17 +131,7 @@ impl TaskWrite {
     /// Whether this write moves a task that links a workspace to Done or
     /// closes it: that workspace may have just become reclaimable.
     fn finishes_a_workspace_task(&self) -> bool {
-        !self.task.links.workspace_ids.is_empty()
-            && self.events.iter().any(|event| match event.kind {
-                TaskEventKind::Closed => true,
-                TaskEventKind::Moved => {
-                    matches!(
-                        event.payload.get("to").and_then(Value::as_str),
-                        Some(crate::tracker::DONE_STATUS | crate::tracker::CLOSED_STATUS)
-                    )
-                }
-                _ => false,
-            })
+        !self.task.links.workspace_ids.is_empty() && self.events.iter().any(notices::finishes)
     }
 
     pub(in crate::app) fn event(

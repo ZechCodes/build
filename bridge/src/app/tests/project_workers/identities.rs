@@ -99,6 +99,7 @@ fn stored_project_worker_purpose_backfills_older_task_identities() {
     let mut saved = store.load_tracker_task(&task).unwrap().unwrap();
     saved.identities.clear();
     store.save_tracker_task_activity(&saved, &[], &[]).unwrap();
+    let before = store.load_tracker_task(&task).unwrap().unwrap();
     // The roster is now available only from the durable run, and this task
     // predates identity snapshots. Reading it must restore the worker's role.
     project.state.runs.remove(&project.owner);
@@ -117,7 +118,7 @@ fn stored_project_worker_purpose_backfills_older_task_identities() {
             .load_tracker_task(&task)
             .unwrap()
             .unwrap(),
-        saved,
+        before,
         "reads derive legacy fields without persisting them"
     );
     project.state.migrate_task_read_fields().unwrap();
@@ -147,6 +148,7 @@ fn stored_project_purpose_removes_legacy_workspace_identity_fields() {
         identity.workspace_name = Some("project-scratch".into());
     }
     store.save_tracker_task_activity(&saved, &[], &[]).unwrap();
+    let before = store.load_tracker_task(&task).unwrap().unwrap();
     project.state.runs.remove(&project.owner);
     let read = project
         .state
@@ -164,7 +166,7 @@ fn stored_project_purpose_removes_legacy_workspace_identity_fields() {
             .load_tracker_task(&task)
             .unwrap()
             .unwrap(),
-        saved,
+        before,
         "reads normalize old workspace fields without persisting them"
     );
     project.state.migrate_task_read_fields().unwrap();

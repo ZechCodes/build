@@ -93,6 +93,7 @@ fn blocked_two_revision_handoffs_compare_from_last_accepted_message() {
         Some((first.to_string(), 1)),
         "neither waiting revision is a received baseline"
     );
+    let mut blocker = store.load_tracker_task(&blocker.id).unwrap().unwrap();
     blocker.status = "done".into();
     store
         .save_tracker_task_activity(&blocker, &[], &[])

@@ -277,10 +277,25 @@ fn waiting_on_rpc_mcp_contract_retry_preserves_saved_intent_and_refuses_replacem
         .load_delivery_intent(intent_id)
         .unwrap()
         .unwrap();
-    app.tracker_store()
-        .unwrap()
+    rpc(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"done"}),
+    );
+    let store = app.tracker_store().unwrap().clone();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    assert!(store
         .fail_delivery_intent(intent_id, saved.generation, "injected failure")
-        .unwrap();
+        .unwrap());
+    rpc(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"backlog"}),
+    );
+    assert_eq!(
+        rpc(&mut app, "tasks.get", json!({"task_id":id}))["task"]["dependencies"]["blocked"],
+        true
+    );
     for extra in [
         json!({"assignee":null}),
         json!({"note":"forged"}),
@@ -531,8 +546,9 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
         details["task"]["identities"][&reviewer.1]["agent_id"],
         reviewer.1
     );
-    assert_pending_review_reassignment(&mut app, &store, &review, dependent_id, &author.1);
+    assert_pending_review_reassignment(&mut app, &store, review_id, dependent_id, &author.1);
 
+    let review = store.load_tracker_task(review_id).unwrap().unwrap();
     let comment: TaskComment = serde_json::from_value(json!({
         "id":"comment-current-approval","task_id":review_id,"author":{"kind":"agent","agent_id":reviewer.1},
         "body":"Approved", "created_at":review.updated_at, "opinion":{"snapshot_id":"revision-1","verdict":"approve"}
@@ -565,7 +581,7 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
 fn assert_pending_review_reassignment(
     app: &mut AppState,
     store: &crate::store::Store,
-    review: &crate::tracker::Task,
+    review_id: &str,
     dependent_id: &str,
     author: &str,
 ) {
@@ -573,7 +589,8 @@ fn assert_pending_review_reassignment(
 
     reconcile_custody_changes(store);
 
-    let mut reassigned = review.clone();
+    let mut reassigned = store.load_tracker_task(review_id).unwrap().unwrap();
+    let original_assignee = reassigned.assignee.clone();
     reassigned.assignee = Some(Assignee::Agent {
         agent_id: author.to_owned(),
     });
@@ -591,7 +608,11 @@ fn assert_pending_review_reassignment(
         pending["responsible_actor"],
         json!({"kind":"agent","agent_id":author})
     );
-    store.save_tracker_task_activity(review, &[], &[]).unwrap();
+    let mut restored = store.load_tracker_task(review_id).unwrap().unwrap();
+    restored.assignee = original_assignee;
+    store
+        .save_tracker_task_activity(&restored, &[], &[])
+        .unwrap();
     reconcile_custody_changes(store);
 }
 

@@ -860,17 +860,20 @@ fn deferred_reviewer_resolution_recomputes_status_and_returns_lifecycle_events()
     let home = tempfile::tempdir().unwrap();
     let store = Store::new(home.path()).unwrap();
     let review = publish(&store);
-    let mut task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
+    let task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
+    let owner = "owner-resolved-reviewer";
+    let reviewer = crate::agent::derived_agent_id(owner);
     let verdict = opinion(
         &task.id,
         Actor::Agent {
-            agent_id: "resolved-reviewer".into(),
+            agent_id: reviewer.clone(),
         },
         ReviewVerdict::RequestChanges,
     );
     store
         .save_tracker_task_activity(&task, std::slice::from_ref(&verdict), &[])
         .unwrap();
+    let task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
     let intent = crate::store::DeliveryIntent {
         id: String::new(),
         task_id: task.id.clone(),
@@ -905,18 +908,14 @@ fn deferred_reviewer_resolution_recomputes_status_and_returns_lifecycle_events()
         .claim_delivery_intent(&intent.id, intent.generation)
         .unwrap()
         .unwrap();
+    let mut task = store.load_tracker_task(&task.id).unwrap().unwrap();
+    let (plan, receipt) =
+        super::super::delivery_intents::freeze_post(&store, &task, &intent, owner);
+    assert_eq!(receipt.agent_id, reviewer);
     store
-        .checkpoint_delivery_intent(
-            &intent.id,
-            intent.generation,
-            serde_json::Value::Null,
-            Some(serde_json::json!({"target":"resolved-reviewer"})),
-        )
+        .accept_thread_post(owner, &plan.agents, &receipt)
         .unwrap();
-    task = store.load_tracker_task(&task.id).unwrap().unwrap();
-    task.assignee = Some(crate::tracker::Assignee::Agent {
-        agent_id: "resolved-reviewer".into(),
-    });
+    task.assignee = Some(crate::tracker::Assignee::Agent { agent_id: reviewer });
     let dispatched = TaskEvent::new(
         &task.id,
         Actor::Build,

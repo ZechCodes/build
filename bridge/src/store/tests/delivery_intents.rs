@@ -41,7 +41,7 @@ fn assignment(store: &Store) -> (Task, DeliveryIntent) {
     (store.load_tracker_task(&task.id).unwrap().unwrap(), intent)
 }
 
-fn freeze_post(
+pub(super) fn freeze_post(
     store: &Store,
     task: &Task,
     intent: &DeliveryIntent,

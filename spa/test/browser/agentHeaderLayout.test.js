@@ -33,33 +33,44 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
         const within = (inner, outer) => inner.left >= outer.left && inner.right <= outer.right
           && inner.top >= outer.top && inner.bottom <= outer.bottom;
         const panel = rect("#side-panel");
+        const host = rect("#conversation-host");
+        const chat = rect("#agent-rail");
+        const head = rect(".rail-head");
+        const headerButtons = [".rail-head [data-chat-back]", ".rail-head [data-chat-layout-menu]"];
         return {
           layout: document.body.dataset.layout, face: document.body.dataset.panelFace,
           open: document.body.classList.contains("panel-open"),
           inbox: rect("#inbox-open svg").left, panelLeft: panel.left, panelRight: panel.right,
           toolbarBottom: rect("#toolbar").bottom, panelTop: panel.top,
-          headInPanel: within(rect(".rail-head"), panel),
-          harnessInHead: within(rect(".rail-head .rail-harness-icon svg"), rect(".rail-head")),
-          reachable: ["#inbox-open", ".rail-head [data-chat-back]", ".rail-head [data-chat-layout-menu]", "#railinput"].map(reachable),
-          order: [rect(".rail-head [data-chat-back]").right <= rect(".rail-head .chat-head-crumbs").left,
-            rect(".rail-head .chat-head-crumbs").right <= rect(".rail-head [data-chat-layout-menu]").left,
+          chatInset: chat.left - host.left, headingInset: head.left - host.left,
+          hostInPanel: within(host, panel),
+          chatInHost: within(chat, host),
+          headInChat: within(head, chat),
+          headerButtonsInHead: headerButtons.map((selector) => within(rect(selector), head)),
+          harnessInHead: within(rect(".rail-head .rail-harness-icon svg"), head),
+          reachable: ["#inbox-open", ...headerButtons, "#railinput"].map(reachable),
+          order: [rect(headerButtons[0]).right <= rect(".rail-head .chat-head-crumbs").left,
+            rect(".rail-head .chat-head-crumbs").right <= rect(headerButtons[1]).left,
             rect(".rail-head .chat-head-bar").bottom <= rect(".rail-head .rail-who").top],
           overflow: document.documentElement.scrollWidth > innerWidth,
           // Back joined a head that was already full: the name keeps room to
           // be read, and no control is pushed out past the head's end.
           name: rect(".rail-head .rail-who-name").width,
           controlsInHead: [...document.querySelectorAll(".rail-head > :not([hidden])")]
-            .every((control) => within(control.getBoundingClientRect(), rect(".rail-head"))),
+            .every((control) => within(control.getBoundingClientRect(), head)),
         };
       });
       expect(facts).toMatchObject({ layout: "workspace", face: "detail", open: true });
       expect(facts.name).toBeGreaterThanOrEqual(40);
       expect(facts.controlsInHead).toBe(true);
       expect(facts.inbox).toBe(21.5 + (directory ? 0 : inset));
-      expect(facts.panelLeft).toBeGreaterThanOrEqual(inset);
+      expect(facts.panelLeft).toBe(0);
       expect(facts.panelRight).toBeLessThanOrEqual(390);
       expect(facts.panelTop).toBeGreaterThanOrEqual(facts.toolbarBottom);
-      expect(facts.headInPanel).toBe(true);
+      expect(facts).toMatchObject({
+        chatInset: inset, headingInset: inset, hostInPanel: true, chatInHost: true, headInChat: true,
+        headerButtonsInHead: [true, true],
+      });
       expect(facts.harnessInHead).toBe(true);
       expect(facts.reachable).toEqual([true, true, true, true]);
       expect(facts.order).toEqual([true, true, true]);

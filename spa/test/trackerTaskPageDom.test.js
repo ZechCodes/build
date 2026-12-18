@@ -1388,9 +1388,10 @@ describe("the composer", () => {
 });
 
 describe("task metadata", () => {
-  const metadataWrite = async (act) => {
+  const metadataWrite = async (act, method = "tasks.update") => {
     call.mockClear();
     await act();
+    await called(call, () => listed(method).length > 0);
     await flush();
   };
 
@@ -1406,15 +1407,15 @@ describe("task metadata", () => {
       });
     }
     await mount();
-    await metadataWrite(() => chooseStatus("closed"));
     const expected = canonical ? "tasks.update" : "tasks.close";
+    await metadataWrite(() => chooseStatus("closed"), expected);
     expect(listed(expected)[0][1]).toEqual({ task_id: "task-1", ...(canonical ? { status: "closed" } : {}) });
   });
 
   it("reopens a legacy closed task by choosing its active status", async () => {
     call = vi.fn(async () => answerFor({ state: "closed" }));
     await mount();
-    await metadataWrite(() => chooseStatus("in_progress"));
+    await metadataWrite(() => chooseStatus("in_progress"), "tasks.reopen");
     expect(listed("tasks.reopen")[0][1]).toEqual({ task_id: "task-1" });
   });
 

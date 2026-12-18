@@ -251,6 +251,8 @@ function openAgent(row, projectOrigin) {
   return opened || (!projectOrigin && host.navigate(row.route));
 }
 
+const originWithScroll = (origin) => ({ ...origin, scrollTop: $("#inbox-list")?.scrollTop ?? 0 });
+
 /**
  * Open a row of the list. The page behind stays where it is.
  *
@@ -261,7 +263,7 @@ function openAgent(row, projectOrigin) {
  */
 export function openConversation(row, { focus = true, projectOrigin = null } = {}) {
   if (!host || !row) return false;
-  const origin = projectOrigin && { ...projectOrigin, scrollTop: $("#inbox-list")?.scrollTop ?? 0 };
+  const origin = projectOrigin && originWithScroll(projectOrigin);
   const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row, origin);
   if (opened !== true) return opened;
   sync();

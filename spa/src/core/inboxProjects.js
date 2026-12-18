@@ -99,10 +99,7 @@ const blockStands = (block, rows, nowMs) => block.running || block.unread
 const listedOnProjectsFace = (nowMs) => (entry) => entry.kind !== PROJECT_AGENT
   || entryIsRunning(entry) || entry.unreadCount > 0 || !!entry.descendantUnread || rowHasFreshActivity(entry, nowMs);
 
-/** One project's block: every listed entry shares the anchor ordering and
- * Recent partition, including a project-agent conversation with news. */
-function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, heldActiveKey, origin) {
-  const agentEntry = rows.find((entry) => entry.kind === PROJECT_AGENT) || null;
+function partitionProjectRows(rows, nowMs, heldActiveKey, origin) {
   const visible = listedOnProjectsFace(nowMs);
   const heldChat = origin && !origin.heading ? origin.key : null;
   const grouped = rows.filter((entry) => entry.key === heldChat || visible(entry)).sort(byAnchor);
@@ -112,6 +109,13 @@ function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, he
   for (const entry of grouped) {
     (workspaceIsRecent(entry, nowMs, heldRow) ? recent : entries).push(entry);
   }
+  return { grouped, entries, recent };
+}
+
+/** Every listed row shares anchor ordering and Recent, including the agent. */
+function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, heldActiveKey, origin) {
+  const agentEntry = rows.find((entry) => entry.kind === PROJECT_AGENT) || null;
+  const { grouped, entries, recent } = partitionProjectRows(rows, nowMs, heldActiveKey, origin);
   const block = {
     key: `project:${project.projectKey}`,
     id: project.id,

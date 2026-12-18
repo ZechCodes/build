@@ -88,6 +88,11 @@ function pinnedAgent(project, row, agents) {
   return agents.some((agent) => Object.hasOwn(agent, "project_role")) ? undefined : agents[0];
 }
 
+function projectAgentIdentity(project, row, agents, projectName) {
+  const pin = pinnedAgent(project, row, agents);
+  return { name: pin?.topic?.trim() || projectName, agentId: pin?.id ?? null };
+}
+
 function toProjectAgentEntry(project, rows, rosterOf, taskUnreadOf) {
   const { entityId, row, agents, complete } = conversationOf(project, rows, rosterOf);
   const hasRoster = complete || agents.length > 0;
@@ -97,7 +102,6 @@ function toProjectAgentEntry(project, rows, rosterOf, taskUnreadOf) {
   const working = hasRoster ? agents.some(agentIsRunning) : agentIsRunning(row);
   const watchedWorking = hasRoster ? watchedAgentsRunning(agents) : working;
   const name = projectNameOf(project);
-  const pin = pinnedAgent(project, row, agents);
   return {
     key: projectAgentEntryKey(project.projectKey),
     kind: PROJECT_AGENT,
@@ -105,9 +109,8 @@ function toProjectAgentEntry(project, rows, rosterOf, taskUnreadOf) {
     projectId: project.id,
     projectKey: project.projectKey,
     project: name,
-    name: pin?.topic?.trim() || name,
+    ...projectAgentIdentity(project, row, agents, name),
     title: "Project agent",
-    agentId: pin?.id || null,
     entityId,
     state: agentState(unreadCount > 0 || descendantUnread, working),
     ownUnreadCount: agentUnread,

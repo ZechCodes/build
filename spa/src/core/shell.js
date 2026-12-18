@@ -270,13 +270,20 @@ function opensChat(route, standing, asked, moved) {
   return !(chatStandsOn(standing) && stoodAt && samePlace(route, routeFromHash(stoodAt)));
 }
 
-/** The conversation's half of a stand. One the reader chose stays where it is
- *  unless the route asks for another; one nobody chose follows the page. */
+function standOverProjectsChat(route, parts, standing, asked) {
+  if (!chat?.chosen || !chat.projectOrigin) return false;
+  if (asked.opens) {
+    moveChat(route, parts, standing, { ...asked, pageChanged: false });
+    chat.chosen = true;
+  }
+  return true;
+}
+
+/** A chosen conversation stays until the route explicitly opens another. */
 function standChat(route, parts, standing, asked) {
+  if (standOverProjectsChat(route, parts, standing, asked)) return;
   const asks = Boolean(standing.key) && asksForChat(route, asked);
-  if (chat?.chosen && chat.projectOrigin) {
-    if (asked.opens) moveChat(route, parts, standing, { ...asked, pageChanged: false });
-  } else if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
+  if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
   else if (asks || !chat?.chosen) moveChat(route, parts, standing, asked);
   if (chat && asks) chat.chosen = true;
 }

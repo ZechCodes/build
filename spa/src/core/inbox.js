@@ -1069,15 +1069,20 @@ function twoLineRowHtml(entry, ui, extra = [], facts = entry.facts || GETTING_ST
   </div>`;
 }
 
-/** The element every row stands in: its classes, the key the reconciler
- *  matches it by, its entity, and the tooltip saying what its lines leave out.
- *  `extra` is the classes of a row's own shape. */
 const projectChatControl = ' role="button" tabindex="0" data-project-conversation';
 
-function rowOpenHtml(entry, ui, extra = []) {
+function rowSelection(entry, ui) {
   const origin = ui.projectsOrigin;
-  const selected = origin?.key === entry.key && origin?.projectKey === entry.projectKey;
-  const active = origin ? selected : entry.key === ui.activeKey;
+  if (!origin) return { active: entry.key === ui.activeKey, current: "" };
+  const selected = origin.key === entry.key && origin.projectKey === entry.projectKey;
+  return { active: selected, current: selected ? ' aria-current="true"' : "" };
+}
+
+const projectAgentControl = (entry) => entry.kind === PROJECT_AGENT && entry.route ? projectChatControl : "";
+
+/** The row's key and shape, with the tooltip carrying its remaining context. */
+function rowOpenHtml(entry, ui, extra = []) {
+  const { active, current } = rowSelection(entry, ui);
   const classes = [
     "srow",
     "inbox-entry",
@@ -1088,9 +1093,7 @@ function rowOpenHtml(entry, ui, extra = []) {
   ]
     .filter(Boolean)
     .join(" ");
-  const navigation = entry.kind === PROJECT_AGENT && entry.route ? projectChatControl : "";
-  const current = selected ? ' aria-current="true"' : "";
-  return `<div class="${classes}"${navigation}${current} data-key="${esc(entry.key)}"${
+  return `<div class="${classes}"${projectAgentControl(entry)}${current} data-key="${esc(entry.key)}"${
     entry.entityId ? ` data-entity="${esc(entry.entityId)}"` : ""
   } title="${esc(rowTooltip(entry))}">`;
 }

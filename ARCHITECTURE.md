@@ -3594,8 +3594,8 @@ untouched. The SPA refreshes the cached task on refusal and keeps the draft.
 
 `tasks.columns` advertises Closed. The SPA uses this to select canonical
 `tasks.update` writes and terminal list queries. On older bridges it uses the
-legacy close and reopen verbs and classifies broad list pages for Open and Done
-and Closed. It uses the task's own versioned PR summary to classify review
+legacy close and reopen verbs and classifies broad list pages for Open and Done,
+Done, and Closed. It uses the task's own versioned PR summary to classify review
 outcomes in both full and compact reads. The board and list use one status
 selector with preserved saved choices. A current bridge's transient attention
 flag includes review notices and applies the reopening cutoff before the SPA

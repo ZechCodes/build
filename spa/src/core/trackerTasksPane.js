@@ -588,6 +588,7 @@ export function mountTasksPane(host, options) {
       const { status: _status, ...rest } = params;
       return { ...rest, state: "closed" };
     }
+    if (selectedStatus === "done" && !params.status) return { ...params, status: "done" };
     if (selectedVisibility) return { ...params, state: selectedVisibility };
     return params.status || state.view === BOARD_VIEW ? { ...params, state: "open" } : null;
   }

@@ -72,10 +72,10 @@ function statusParams(filters, advertisedColumns) {
   const status = onlyOne(filters.status);
   const state = onlyOne(filters.state);
   const canonical = supportsClosedStatus(advertisedColumns);
-  // Legacy raw state can exclude ordinary Done rows and miss discarded PRs.
-  // Paint broad pages through taskStatus after caching.
-  if (!canonical && (status === "closed" || (!status && state))) return {};
-  if (status === "closed" || status === "done") return { status };
+  // An older bridge filters raw state and columns. Read broad pages so the
+  // SPA can classify old ordinary tasks and PR outcomes after caching.
+  if (status === "closed" || status === "done") return canonical ? { status } : {};
+  if (!canonical && !status && state) return {};
   return { ...(status ? { status } : {}), ...(state ? { state } : {}) };
 }
 

@@ -2749,6 +2749,10 @@ it("keeps the cold whole-project cache current when only the mounted open query 
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   configureScopedProject();
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
+  const { projectColumnsAddress } = await import("../src/core/projectColumnsCache.js");
+  const columns = [{ id: "backlog", name: "Backlog" }, { id: "closed", name: "Closed" }];
+  script["tasks.columns"] = () => ({ columns });
+  await cache.writeCached(projectColumnsAddress("dev-1", "p1"), { columns, columns_read_order: 1 });
   const registry = await import("../src/core/scopedSyncRegistry.js");
   const host = document.createElement("div");
   document.body.append(host);

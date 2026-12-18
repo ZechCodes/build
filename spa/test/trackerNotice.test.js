@@ -241,30 +241,25 @@ describe("the row, in the timeline", () => {
     expect(row.querySelector("details.thread-notice-more")).not.toBeNull();
   });
 
-  it("is one line, with the comment body nowhere on it", () => {
+  it("shows a compact card without the comment body", () => {
     const row = paint([item()]);
     expect(row.querySelectorAll("a, span").length).toBeGreaterThan(0);
     expect(row.querySelector(".thread-body")).toBeNull();
     expect(row.textContent).not.toContain("this reproduces on a phone too");
   });
 
-  // The maintainer asked for "X did Y", and X has to be a name they recognise.
-  // The names come off the feed, so the timeline is handed them.
-  it("names the agent the way the rest of the project names it", () => {
+  it.each([
+    ["agent-01M2XXGQ", { "agent-01M2XXGQ": "tasks-spa · Agent 1" }],
+    ["agent-01M2XXGQ", {}],
+    ["project-01M2SCB", {}],
+  ])("keeps actor names and marks out of the comment card (%s, %j)", (actor, agentLabels) => {
     document.body.innerHTML = threadHtml(
-      { id: "conversation-3", items: [item({ task_notice: { actor: "agent-01M2XXGQ", action: "commented" } })] },
-      { place: PLACE, agentLabels: { "agent-01M2XXGQ": "tasks-spa · Agent 1" } },
+      { id: "conversation-3", items: [item({ task_notice: { actor, action: "commented" } })] },
+      { place: { ...PLACE, projectName: "Build" }, agentLabels },
     );
-    expect(document.querySelector(".thread-notice").textContent.replace(/\s+/g, " ").trim())
-      .toBe("#32 comment from Agent 1");
-  });
-
-  // Not a blank where a name should be: an agent this client cannot name is
-  // still said, by the four characters it wears everywhere else.
-  it("falls back to the agent's short name when the feed has none for it", () => {
-    expect(paint([item({ task_notice: { actor: "agent-01M2XXGQ", action: "commented" } })])
-      .textContent.replace(/\s+/g, " ").trim())
-      .toBe("#32 comment from Agent 01M2");
+    const card = document.querySelector(".thread-task-notice-card");
+    expect(card.textContent.replace(/\s+/g, " ").trim()).toBe("Comment #32 Kanban drag does not persist");
+    expect(card.querySelector(".thread-task-actor-mark, .thread-task-agent-name")).toBeNull();
   });
 
   it("carries its sequence, so it reads in order and counts as unread", () => {
@@ -317,30 +312,13 @@ describe("the shape of the row", () => {
     expect(said(action_()).classList.contains("thread-task-line")).toBe(true);
   });
 
-  // The title is the part that can be any length, so it is the part that
-  // gives; nothing else on the row is allowed to wrap.
-  // #49: the title was the longest part of the line and the first to be cut
-  // off, so it is not on the line at all any more — it is the heading of the
-  // page the link opens, and it stays as hover text where length costs
-  // nothing.
-  // #323: a notice from elsewhere leads with the number ("#111 moved to …");
-  // this conversation's own agent leads with its verb ("Moved #111 to …"),
-  // covered in trackerActionLine.test.js. Neither carries the title.
-  it("leads a notice with the number and carries no title on either row", () => {
-    const line = said(notice_()).querySelector("[data-task-notice]");
-    expect(line.firstElementChild.matches(".thread-task-number")).toBe(true);
+  it("includes the title in the comment card and keeps the agent action compact", () => {
+    const card = said(notice_()).querySelector("[data-task-notice]");
+    expect(card.firstElementChild.textContent).toBe("Comment");
+    expect(card.querySelector(".thread-task-notice-target").textContent.trim()).toBe("#32 Kanban drag does not persist");
     const action = said(action_({ action: "commented" })).querySelector(".thread-task-action");
     expect(action.firstElementChild.matches(".thread-task-said")).toBe(true);
-    for (const row of [line, action]) {
-      expect(row.querySelector(".thread-task-line-title")).toBeNull();
-      expect(row.textContent).not.toContain("Kanban drag does not persist");
-      expect(row.textContent).not.toContain("A title");
-    }
-  });
-
-  it("keeps the title as hover text, so a number can still be identified", () => {
-    const line = said(notice_()).querySelector("a, span");
-    expect(line.getAttribute("title")).toBe("#32 comment from Agent 01M2 — Kanban drag does not persist");
+    expect(action.textContent).not.toContain("A title");
   });
 
   it("carries no indent of its own, so it starts where message text starts", () => {
@@ -362,19 +340,6 @@ describe("the shape of the row", () => {
     );
     expect(shell).toContain("--thread-gap:18px");
     expect(shell).toContain("--thread-gap:20px");
-  });
-
-  // The actor the maintainer saw as "Agent 01M2": Build's own agent for the
-  // project.
-  it("names the project's agent after its project", () => {
-    document.body.innerHTML = threadHtml(
-      { id: "c-3", items: [notice_({ task_notice: { actor: "project-01M2SCB", action: "commented" } })] },
-      { place: { ...PLACE, projectName: "Build" } },
-    );
-    const line = document.querySelector(".thread-notice").cloneNode(true);
-    expect(line.querySelector(".thread-task-actor-mark.is-project").textContent).toBe("B");
-    line.querySelectorAll('[aria-hidden="true"]').forEach((mark) => mark.remove());
-    expect(line.textContent.replace(/\s+/g, " ").trim()).toBe("#32 comment from Build");
   });
 });
 

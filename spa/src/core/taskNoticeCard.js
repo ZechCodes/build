@@ -46,9 +46,7 @@ function trackingCard(message, line) {
   const task = taskNoticeOf(message);
   const action = actionPhrase(task.action);
   if (task.comment_id || action === "commented on") {
-    // Older comment notices without an anchor retain their attribution,
-    // which helps the reader find the comment after opening the task.
-    return task.comment_id ? { ...task, label: "Comment" } : null;
+    return { ...task, label: "Comment" };
   }
   if (/^moved\b/.test(action)) {
     const column = FALLBACK_COLUMNS.find(({ id, name }) => task.to === id || action === `moved to ${name}`);

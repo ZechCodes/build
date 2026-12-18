@@ -8873,7 +8873,7 @@ describe("cached project worker rail", () => {
 });
 
 
-describe("cached project worker notice labels", () => {
+describe("cached project worker task rows", () => {
   const workerId = "project-notice-worker";
   const projectKey = "dev-1/p1";
   const rosterProject = (key, name) => ({ projectKey: key, name: "Build", projectRoster: {
@@ -8887,20 +8887,27 @@ describe("cached project worker notice labels", () => {
     rosterProject("dev-2/p1", "Other device worker"),
   ] });
 
-  it("uses the exact complete roster and repaints its cached worker name", async () => {
+  it("repaints the action's assignee and keeps the comment card stable", async () => {
+    const task = { task_id: "task-worker", number: 536, title: "Worker identity" };
     const notice = { type: "message", data: { id: "worker-notice", sequence: 1, role: "user", from_build: true,
-      body: "", from_task: { task_id: "task-worker", number: 536, title: "Worker identity" },
+      body: "Please keep the saved comment text on the task.", from_task: task,
       task_notice: { actor: workerId, action: "commented" } } };
-    payload = branchRow({ run: { run_id: "run-3", thread: { items: [notice], sessions: [] } } });
+    const action = { type: "message", data: { id: "worker-action", sequence: 2, role: "agent", body: "",
+      task_action: { ...task, action: "assigned", assignee: { kind: "agent", agent_id: workerId } } } };
+    payload = branchRow({ run: { run_id: "run-3", thread: { items: [notice, action], sessions: [] } } });
     await pushFeed(snapshot("Astra"));
     await mount({ openAgentId: "ag-1", panelOpen: true });
-    const name = () => panel()?.querySelector('[data-task-notice="task-worker"] .thread-task-agent-name');
+    const name = () => panel()?.querySelector('[data-task-action="task-worker"] .thread-task-who');
+    const expectCommentCard = () => {
+      const card = panel().querySelector('a.thread-task-notice-card[data-task-notice="task-worker"]');
+      expect(card?.getAttribute("href")).toBe("#/device/dev-1/project/p1/tasks/task-worker");
+      expect(card.textContent.replace(/\s+/g, " ").trim()).toBe("Comment #536 Worker identity");
+    };
     await vi.waitFor(() => expect(name()?.textContent).toBe("Astra"));
-    expect(panel().querySelector('[data-task-notice="task-worker"] [data-harness-icon="codex_app_server"]')).toBeTruthy();
-    expect(panel().querySelector('[data-task-notice="task-worker"] .is-project')).toBeNull();
+    expectCommentCard();
     await pushFeed(snapshot("Sol"));
     await vi.waitFor(() => expect(name()?.textContent).toBe("Sol"));
-    expect(panel().querySelector('[data-task-notice="task-worker"]').textContent).not.toContain("Other");
+    expectCommentCard();
   });
 });
 

@@ -101,7 +101,11 @@ describe("the opening landing's bounded read wait", () => {
     height += 18;
     end(); // The floating composer reserves more space and follows the new end.
     resize();
-    height += 663;
+    // Another layout write is still queued when the image grows the scroll range.
+    height += 3;
+    end();
+    height += 660;
+    body.dispatchEvent(new Event("scroll"));
     resize();
     expect(body.scrollTop).toBe(1381);
 

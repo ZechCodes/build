@@ -100,6 +100,7 @@ fn stored_project_worker_purpose_backfills_older_task_identities() {
     saved.identities.clear();
     store.save_tracker_task_activity(&saved, &[], &[]).unwrap();
     let before = store.load_tracker_task(&task).unwrap().unwrap();
+    assert!(before.identities.is_empty());
     // The roster is now available only from the durable run, and this task
     // predates identity snapshots. Reading it must restore the worker's role.
     project.state.runs.remove(&project.owner);
@@ -149,6 +150,7 @@ fn stored_project_purpose_removes_legacy_workspace_identity_fields() {
     }
     store.save_tracker_task_activity(&saved, &[], &[]).unwrap();
     let before = store.load_tracker_task(&task).unwrap().unwrap();
+    assert_eq!(before.identities, saved.identities);
     project.state.runs.remove(&project.owner);
     let read = project
         .state

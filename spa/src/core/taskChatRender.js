@@ -89,13 +89,21 @@ const timeHtml = (at) => {
   return said ? `<time class="task-chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(said)}</time>` : "";
 };
 
-function headHtml(item, at, context) {
-  if (!item.head) return "";
+function commentHeadHtml(item, context) {
   const name = actorName(item.actor, context);
-  const avatar = item.type === "message" && item.actor?.kind === "user"
+  const avatar = item.actor?.kind === "user"
     ? chatAvatarHtml({ kind: "user", title: name })
     : taskAvatarHtml(item.actor, context);
-  return `<div class="task-chat-head">${avatar}<strong class="task-chat-name">${esc(name)}</strong>${chatTimeHtml(at, context.now)}</div>`;
+  return `<div class="task-entry-head">
+    <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
+    ${chatTimeHtml(item.row.at, context.now)}
+  </div>`;
+}
+
+function actionHeadHtml(item, context) {
+  if (!item.head) return "";
+  const name = actorName(item.actor, context);
+  return `<div class="task-chat-head">${taskAvatarHtml(item.actor, context)}<strong class="task-chat-name">${esc(name)}</strong>${chatTimeHtml(item.rows[0].at, context.now)}</div>`;
 }
 const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
 
@@ -112,17 +120,11 @@ const questionHtml = (row, context) => `<div class="task-chat-question">
     <div class="task-chat-question-actions"><button type="button" class="btn mini" data-task-chat-dismiss="${esc(row.key)}"${context.dismissingAsks.has(row.key) ? " disabled" : ""}>Dismiss</button></div>
   </div>`;
 
-function messageBodyHtml(item, context) {
-  if (item.question) return questionHtml(item.row, context);
-  const body = bodyHtml(item.row, context);
-  return item.actor?.kind === "user" ? `<div class="task-chat-user-body">${body}</div>` : body;
-}
-
 const messageHtml = (item, context) =>
   `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}>
-  <div class="task-chat-column">
-    ${headHtml(item, item.row.at, context)}
-    ${messageBodyHtml(item, context)}
+  <div class="task-comment-card${item.actor?.kind === "user" ? " task-chat-user-body" : ""}">
+    ${commentHeadHtml(item, context)}
+    ${item.question ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
   </div>
 </li>`;
 
@@ -137,7 +139,7 @@ function actionsHtml(item, context) {
   const region = `${context.domId}-${item.key.replace(/[^\w-]/g, "-")}`;
   return `<li class="task-chat-item task-chat-actions${item.head ? " has-head" : ""}${open ? " is-open" : ""}"${rowsAttribute(item)}>
   <div class="task-chat-column">
-    ${headHtml(item, item.rows[0].at, context)}
+    ${actionHeadHtml(item, context)}
     <button type="button" class="task-chat-run" data-task-chat-run="${esc(item.key)}" aria-expanded="${open}" aria-controls="${esc(region)}">
       <span class="task-chat-run-glyph" aria-hidden="true">${ICON_TERMINAL}</span>
       <span class="task-chat-run-label">${esc(actionRunLabel(item))}</span>

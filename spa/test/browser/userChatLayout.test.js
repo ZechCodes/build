@@ -9,6 +9,7 @@ async function paintChat(page, basePath, theme) {
   await loadBrowserModules(page, {
     thread: "src/core/thread.js",
     task: "src/core/taskChatRender.js",
+    cardStyles: "src/styles/tasks.css",
     taskStyles: "src/styles/taskChat.css",
   }, basePath);
   await page.evaluate((theme) => {

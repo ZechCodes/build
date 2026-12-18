@@ -86,8 +86,13 @@
 /* A new speaker, or the same one after a divider or a pause, opens a block. */
 .task-chat-item.has-head { padding-top: 14px; }
 .task-chat-column { min-width: 0; }
+.task-chat-message { padding-top: 10px; }
+.task-chat-message > .task-chat-user-body { --task-comment-background: color-mix(in srgb, var(--mint) 12%, var(--chat)); }
+.task-chat-message .task-entry-head { top: 0; }
+.task-chat-message .task-entry-head .chat-time { font-size: 11px; }
+.task-chat-message .task-comment-author > .chat-avatar { flex: 0 0 18px; width: 18px; height: 18px; }
 .task-chat-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
-.task-chat-head > :is(.task-avatar, .chat-avatar) {
+.task-chat-head > .task-avatar {
   flex: none; width: var(--task-chat-avatar); height: var(--task-chat-avatar); font-size: 9px;
 }
 .task-chat-head .task-avatar :is(.rail-harness-icon, svg) { width: 12px; height: 12px; }
@@ -99,7 +104,7 @@
 
 /* What the agent asked the reader: the same message, marked at its left edge. */
 .task-chat-question {
-  margin-top: 6px; margin-inline-start: -14px; padding: 8px 12px;
+  margin-top: 6px; padding: 8px 12px;
   border-inline-start: 2px solid var(--mint, var(--accent)); border-radius: 0 8px 8px 0;
   background: color-mix(in srgb, var(--mint, var(--accent)) 7%, transparent);
 }

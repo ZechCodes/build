@@ -65,14 +65,16 @@ async function expectTaskTranscript(page, titleX) {
     text.selectNodeContents(row.querySelector(".task-chat-body p"));
     const avatar = row.querySelector(".task-avatar, .chat-avatar");
     const box = avatar?.getBoundingClientRect();
-    const head = row.querySelector(".task-chat-head");
+    const head = row.querySelector(".task-entry-head");
     return {
+      cardX: row.querySelector(".task-comment-card").getBoundingClientRect().x,
       x: text.getBoundingClientRect().x,
       speaker: box ? { x: box.x, width: box.width, height: box.height, inline: head?.contains(avatar) } : null,
     };
   }));
-  const speaker = { x: titleX, width: 16, height: 16, inline: true };
-  expect(geometry).toEqual([{ x: titleX, speaker }, { x: titleX, speaker: null }, { x: titleX, speaker }]);
+  const x = titleX + 13;
+  const speaker = { x, width: 18, height: 18, inline: true };
+  expect(geometry).toEqual(Array.from({ length: 3 }, () => ({ cardX: titleX, x, speaker })));
 }
 
 async function roundTrip(page, row, heading, name, kind, before, split, { capture = true } = {}) {

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { LAYOUT_DEVICE, disposeInboxLayout, mountInboxLayout, showInboxLayoutFace } from "./inboxLayoutSeed.mjs";
+import { LAYOUT_DEVICE, disposeInboxLayout, inboxLayoutModules, mountInboxLayout, showInboxLayoutFace } from "./inboxLayoutSeed.mjs";
 
 let session;
-beforeAll(async () => { session = await openLayoutSession(); });
+beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(inboxLayoutModules)] }); });
 afterAll(async () => { await session?.close(); });
 
 // Project agent rows live on Projects only: the grouped Inbox lists each
@@ -11,7 +11,7 @@ afterAll(async () => { await session?.close(); });
 const face = "projects";
 
 it("lets Tab reach a project agent and Enter open the click destination in projects", async () => {
-  const routes = [];
+  const origins = [];
   for (const activate of ["keyboard", "click"]) {
     await session.withPage(async ({ page, basePath }) => {
       await mountInboxLayout(page, basePath);
@@ -26,16 +26,16 @@ it("lets Tab reach a project agent and Enter open the click destination in proje
         });
         await page.keyboard.press("Tab");
         expect(await row.evaluate((element) => document.activeElement === element)).toBe(true);
-        expect(await row.getAttribute("role")).toBe("link");
+        expect(await row.getAttribute("role")).toBe("button");
         await page.keyboard.press("Enter");
       } else await row.click();
-      await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "project");
-      routes.push(await page.evaluate(() => window.__layoutModules.app.App.route));
-      expect(routes.at(-1)).toEqual({ name: "project", deviceId: LAYOUT_DEVICE, projectId: "live-project" });
+      await page.locator('#conversation-host[data-conversation="agent"][data-from-projects]').waitFor();
+      origins.push(await row.getAttribute("aria-current"));
+      expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual({ name: "inbox" });
       await disposeInboxLayout(page);
     }, { width: 1280, height: 960 });
   }
-  expect(routes[0]).toEqual(routes[1]);
+  expect(origins).toEqual(["true", "true"]);
 }, 30_000);
 
 it("keeps project navigation focused across a live reorder in projects", async () => {
@@ -59,9 +59,9 @@ it("keeps project navigation focused across a live reorder in projects", async (
     expect(await row.evaluate((element) => document.activeElement === element)).toBe(true);
     expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual(routeBefore);
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "project");
-    expect(await page.evaluate(() => window.__layoutModules.app.App.route))
-      .toEqual({ name: "project", deviceId: LAYOUT_DEVICE, projectId: "live-project" });
+    await page.locator('#conversation-host[data-conversation="agent"][data-from-projects]').waitFor();
+    expect(await row.getAttribute("aria-current")).toBe("true");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual(routeBefore);
     await disposeInboxLayout(page);
   }, { width: 1280, height: 960 });
 }, 30_000);

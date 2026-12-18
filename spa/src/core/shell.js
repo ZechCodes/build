@@ -169,6 +169,7 @@ let stopLayoutWatch = null;
 const standsOn = (held, { context, key }) => Boolean(key && held?.key === key && held.context === context);
 const chatStandsOn = (standing) => standsOn(chat, standing);
 const chatIsOnPage = () => Boolean(page && chatStandsOn(page));
+const chatBindsRoute = () => chatIsOnPage() && !chat.projectOrigin;
 
 /** The handle the rail and the page's own body both read, so a surface's polls
  *  and its review comments name the agent whose conversation is open. Minted by
@@ -191,7 +192,7 @@ export const chatIsShown = () => Boolean(chat?.chosen) && paneShown("detail");
 /** The conversation the reader chose, as the route that opens it, or null. */
 export function chosenChat() {
   if (!chat?.chosen || !stoodAt) return null;
-  return { route: routeFromHash(stoodAt), agentId: chat.selection.get() || stoodAgent };
+  return { route: routeFromHash(stoodAt), agentId: chat.selection.get() || stoodAgent, projectOrigin: chat.projectOrigin };
 }
 
 /** `listener()` whenever the chosen conversation or its visibility may have changed. */
@@ -228,9 +229,9 @@ export function standShell(route) {
   if (asked.secretIntent) parts.rail.secretEnvironmentIntent = asked.secretIntent.environmentId;
   const arriving = chat === null && pageAt === null;
   const moved = pageMoved(route);
-  const opens = opensChat(route, standing, asked);
+  const opens = opensChat(route, standing, asked, moved);
   const pageChanged = standPage(parts, standing);
-  standChat(route, parts, standing, { ...asked, pageChanged });
+  standChat(route, parts, standing, { ...asked, pageChanged, opens });
   if (opens) revealFace("detail", { still: arriving });
   else if (moved) collapseChatOverPage();
   chatChanged();
@@ -243,7 +244,7 @@ function standPage(parts, standing) {
   page?.console?.dispose?.();
   page = {
     ...standing, late: {}, console: null,
-    selection: chatStandsOn(standing) ? chat.selection : createAgentSelection(),
+    selection: !chat?.projectOrigin && chatStandsOn(standing) ? chat.selection : createAgentSelection(),
   };
   if (standing.key && parts.console) {
     page.console = mountConsole($("#console-region"), {
@@ -262,15 +263,25 @@ const samePlace = (left, right) => (left.agent || null) === (right.agent || null
 /** Whether this stand brings a conversation forward: a notification, a secrets
  *  link, or a link naming a conversation other than the one already up. The
  *  same link painting again (a tab change carries it) opens nothing. */
-function opensChat(route, standing, asked) {
+function opensChat(route, standing, asked, moved) {
   if (!standing.key || !asksForChat(route, asked)) return false;
   if (asked.fromNotification || asked.secretIntent) return true;
+  if (chat?.projectOrigin && !moved) return false;
   return !(chatStandsOn(standing) && stoodAt && samePlace(route, routeFromHash(stoodAt)));
 }
 
-/** The conversation's half of a stand. One the reader chose stays where it is
- *  unless the route asks for another; one nobody chose follows the page. */
+function standOverProjectsChat(route, parts, standing, asked) {
+  if (!chat?.chosen || !chat.projectOrigin) return false;
+  if (asked.opens) {
+    moveChat(route, parts, standing, { ...asked, pageChanged: false });
+    chat.chosen = true;
+  }
+  return true;
+}
+
+/** A chosen conversation stays until the route explicitly opens another. */
 function standChat(route, parts, standing, asked) {
+  if (standOverProjectsChat(route, parts, standing, asked)) return;
   const asks = Boolean(standing.key) && asksForChat(route, asked);
   if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
   else if (asks || !chat?.chosen) moveChat(route, parts, standing, asked);
@@ -294,12 +305,12 @@ function moveChat(route, parts, standing, asked) {
 
 /** Put the rail on a standing it is not on, over the selection that standing's
  *  page reads when the page is the one on screen. */
-function placeChat(parts, standing) {
+function placeChat(parts, standing, projectOrigin = null) {
   disposeChat();
   if (!standing.key) return;
   chat = {
-    ...standing, rail: null, chosen: false,
-    selection: standsOn(page, standing) ? page.selection : createAgentSelection(),
+    ...standing, rail: null, chosen: false, projectOrigin,
+    selection: !projectOrigin && standsOn(page, standing) ? page.selection : createAgentSelection(),
   };
   standRail(parts, standing.context);
 }
@@ -403,15 +414,19 @@ function standWaitingHead() {
  * URL names the conversation only while it is the page's own, so a reload or a
  * tab change of a page never drags another page's conversation along.
  */
-export function openChatRoute(route) {
+export function openChatRoute(route, { projectOrigin = null } = {}) {
   watchLayout();
   const parts = shellPartsForRoute(route);
   const standing = shellStanding(route, parts);
   if (!standing.key) return false;
-  if (chatStandsOn(standing)) showStandingChat(route, parts, standing.context);
-  else placeChat(parts, standing);
+  if (chatStandsOn(standing) && Boolean(chat.projectOrigin) === Boolean(projectOrigin)) {
+    showStandingChat(route, parts, standing.context);
+  } else {
+    placeChat(parts, standing, projectOrigin);
+  }
   chat.chosen = true;
-  writeChatPlace(route);
+  chat.projectOrigin = projectOrigin;
+  if (!projectOrigin) writeChatPlace(route);
   recordChatRoute(route);
   revealFace("detail");
   chatChanged();
@@ -433,10 +448,10 @@ function writeChatPlace(route) {
 
 /** The reader turned to something that is not this conversation (a task's
  *  discussion): it is no longer the chosen one, and follows the page again. */
-export function releaseChat() {
+export function releaseChat({ preserveRoute = false } = {}) {
   if (!chat?.chosen) return;
   chat.chosen = false;
-  if (chatIsOnPage() && hasChatPlace(App.route)) replaceChatSelection({});
+  if (!preserveRoute && chatBindsRoute() && hasChatPlace(App.route)) replaceChatSelection({});
   chatChanged();
 }
 
@@ -625,7 +640,7 @@ function mountRail(descriptor, context) {
     // rail's to write only while the page stands where the conversation does.
     hosted: true,
     hostShown: chatIsShown,
-    routeBound: chatIsOnPage,
+    routeBound: chatBindsRoute,
     navigateChat: openChatRoute,
     ...CHAT_PLACE,
     headerLayout: () => (layoutState().effective === "two" ? "two-column" : "single"),
@@ -643,7 +658,7 @@ const chatRoute = () => routeFromHash(stoodAt);
 /** The conversation stays where it is and names something else: another agent,
  *  the overview, a new agent. Only the page's own conversation is in the URL. */
 function replaceChatPlace(place) {
-  if (chatIsOnPage()) replaceChatSelection(place);
+  if (chatBindsRoute()) replaceChatSelection(place);
   else recordChatRoute({ ...chatRoute(), ...chatPlaceOf(place) });
   chatChanged();
 }
@@ -651,7 +666,7 @@ function replaceChatPlace(place) {
 /** Turn the conversation to a view of an agent (its grants) or back from one.
  *  Over another page that is no history entry: the URL is not this one's. */
 function setChatView(agent, agentView) {
-  if (chatIsOnPage()) return setChatAgentView(agent, agentView);
+  if (chatBindsRoute()) return setChatAgentView(agent, agentView);
   const route = { ...chatRoute(), agent, agentView, newAgent: undefined };
   const parts = shellPartsForRoute(route);
   if (!chat.rail?.setAgentView?.(parts.rail)) standRail(parts, chat.context);
@@ -661,7 +676,7 @@ function setChatView(agent, agentView) {
 
 /** Where the hosted rail stands and how it moves (core/agentRail.js `hostSeamOf`). */
 const CHAT_PLACE = {
-  place: () => (chatIsOnPage() ? App.route : chatRoute()),
+  place: () => (chatBindsRoute() ? App.route : chatRoute()),
   replacePlace: replaceChatPlace,
   setAgentView: setChatView,
   projectHref: () => stoodAt,
@@ -759,7 +774,7 @@ export function refineShell(facts) {
  * else is not the page's to take down.
  */
 export function dropShell() {
-  if (!chat?.chosen || chatIsOnPage()) disposeChat();
+  if (!chat?.chosen || chatBindsRoute()) disposeChat();
   page?.console?.dispose?.();
   page = { key: null, context: null, selection: createAgentSelection(), late: {}, console: null };
   chatChanged();

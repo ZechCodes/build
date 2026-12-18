@@ -23,7 +23,7 @@ import {
   recentIsOpen,
   recentToggleHtml,
   workspaceEntryKey,
-  TRACKER_TASK,
+  PROJECT_AGENT, TRACKER_TASK,
 } from "./inbox.js";
 import { navigationUnreadEntries } from "./navigationUnread.js";
 import { NO_TASK_UNREAD } from "./taskUnread.js";
@@ -41,7 +41,9 @@ import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
 import { contextFor, deviceContextIdentity, deviceFeedView, whenGreeted } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { filterByDevice, onlyDeviceRows, rememberDeviceFilter } from "./deviceFilter.js";
-import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
+import { openConversation, selectedConversationKey, selectedProjectsOrigin, subscribeConversation } from "./conversationHost.js";
+import { CHAT_ROW, TASK_ROW } from "./inboxConversations.js";
+import { conversationRoute } from "./router.js";
 import { openJumpFrom } from "./toolbar.js";
 import { awayRefusal, creationCall, paintOfflineRows, verbCall } from "./inboxDevices.js";
 import { CAPTURE_CONTROLS, captureError, disposeCaptureRows, initCaptureRows, onCaptureInput, onCaptureKeydown,
@@ -153,7 +155,7 @@ function heldAway(entry) {
 function preserveRowFocus(list) {
   const focused = document.activeElement;
   const retained = focused?.closest(".inbox-project")
-    || focused?.matches("input, .reroute-branch [data-reroute-kind='branch'], .inbox-project-agent[role='link']");
+    || focused?.matches("input, .reroute-branch [data-reroute-kind='branch'], .inbox-project-agent[data-project-conversation]");
   if (!list.contains(focused) || !retained) return () => {};
   const { selectionStart, selectionEnd, selectionDirection } = focused;
   return () => {
@@ -312,6 +314,7 @@ function rowUi(showProject) {
   const activeKey = activeEntryKey(App.route, entries);
   return {
     activeKey,
+    projectsOrigin: selectedProjectsOrigin(),
     openMenuKey,
     projects: destinations.projects,
     ...picker,
@@ -322,7 +325,7 @@ function rowUi(showProject) {
     folded: new Set(),
     // The block holding the branch or task the route stands on. A capture's
     // route names no project; the row it stands on does.
-    activeProjectId: activeProjectKey(activeKey),
+    activeProjectId: selectedProjectsOrigin()?.projectKey || activeProjectKey(activeKey),
     finishingWorkspaces: workspacesBeingFinished,
   };
 }
@@ -342,7 +345,7 @@ function activeProjectKey(activeKey) {
 function drawProjects(list, shown, heldActiveKey, offlineDeviceIds) {
   const { unsorted, blocks } = workspaceProjectBlocks(
     shown, projects, App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
-    heldActiveKey, environmentNavigation,
+    heldActiveKey, environmentNavigation, selectedProjectsOrigin(),
   );
   entries = [...unsorted, ...blocks.flatMap((block) => [...block.entries, ...block.recent])];
   blocksPainted = new Map(blocks.map((block) => [block.projectKey, block]));
@@ -439,7 +442,10 @@ function paintErrors(list) {
 /** The two things the wiring keeps of what it last painted, looked up the same
  *  way: a row by its key, and a block by its project key. Nothing is ever found
  *  by a selector built out of an id the daemon minted. */
-const entryOf = (key) => entries.find((entry) => entry.key === key) || null;
+function entryOf(key, control) {
+  const projectKey = control?.closest(".inbox-project")?.dataset.project;
+  return entries.find((entry) => entry.key === key && (!projectKey || entry.projectKey === projectKey)) || null;
+}
 const blockOf = (projectKey) => blocksPainted.get(projectKey) || null;
 
 function closeMenu() {
@@ -495,7 +501,7 @@ function pressed(controls, target) {
  *  name they sit beside. Each is handed the element that was pressed. */
 const BLOCK_CONTROLS = [
   ["data-project-fold", (control) => toggleFold(control.dataset.projectFold)],
-  ["data-project-chat", (control) => chatInBlock(control.dataset.projectChat)],
+  ["data-project-chat", (control) => chatInBlock(control)],
   ["data-project-create", (control) => createInBlock(control.dataset.projectCreate)],
   ["data-project-hide", (control) => hideBlock(control.dataset.projectHide)],
   ["data-new-project", () => openNewProject()],
@@ -516,7 +522,7 @@ function onListClick(event) {
   if (target.closest("a") || pressed(LIST_CONTROLS, target)) return;
   // The row's own controls answer for themselves; everything else on it opens.
   const row = target.closest(".inbox-entry");
-  if (row && !target.closest(".inbox-actions")) openEntry(entryOf(row.dataset.key));
+  if (row && !target.closest(".inbox-actions")) openEntry(entryOf(row.dataset.key, row), row);
 }
 
 /** The row's menu, one step behind the row: it opens, and the next press
@@ -592,11 +598,13 @@ function menuKey(event) {
   return Boolean(act);
 }
 
-/** Project navigation remains reachable after the heading became a disclosure.
- * Only the focused row answers Enter; keys on nested controls stay their own. */
+/** Enter and Space activate the focused conversation row. Nested controls
+ * retain their own keyboard behavior. */
 function projectRowKey(event) {
-  if (event.key !== "Enter" || !event.target.matches('.inbox-project-agent[role="link"]')) return false;
-  openEntry(entryOf(event.target.dataset.key));
+  if (!event.target.matches("[data-project-conversation]")) return false;
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  const row = event.target.closest(".inbox-entry");
+  openEntry(entryOf(row.dataset.key, row), row);
   return true;
 }
 
@@ -616,9 +624,11 @@ function onListKeydown(event) {
 /** Chat opens the project agent's conversation by its row's own path, listed
  *  or not (#1215). A block no project listing names has no agent entry; its
  *  route is the same project destination. */
-function chatInBlock(projectKey) {
-  const block = blockOf(projectKey);
-  if (block) openEntry(block.agentEntry || { route: block.route });
+function chatInBlock(control) {
+  const block = blockOf(control.dataset.projectChat);
+  if (!block) return;
+  const entry = block.agentEntry || { ...block, kind: PROJECT_AGENT, projectId: block.id };
+  openEntry(entry, control);
 }
 
 /** The + opens the create surface on this block's project, with the block
@@ -707,9 +717,25 @@ function expandFold(projectKey) {
   else draw();
 }
 
-/** Opening an entry reads it — every agent on it — and goes where it lives. */
-function openEntry(entry) {
+function openProjectsConversation(entry, control) {
+  const projectOrigin = {
+    key: entry.key,
+    projectKey: entry.projectKey,
+    heading: control.hasAttribute("data-project-chat"),
+    recent: Boolean(control.closest(".inbox-recent")),
+  };
+  const row = entry.kind === PROJECT_AGENT
+    ? { ...entry, kind: CHAT_ROW, route: conversationRoute({ ...entry, kind: "project" }) }
+    : { ...entry, kind: TASK_ROW };
+  return openConversation(row, { projectOrigin });
+}
+
+function openEntry(entry, control) {
   if (!entry) return;
+  if ([PROJECT_AGENT, TRACKER_TASK].includes(entry.kind)) {
+    if (entry.route) openProjectsConversation(entry, control);
+    return;
+  }
   void markSeen(entry.entityId);
   if (entry.route) goFromInbox(entry.route);
 }

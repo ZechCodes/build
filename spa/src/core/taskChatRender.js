@@ -9,6 +9,7 @@
 //
 // Pure: HTML in, no DOM.
 
+import { projectsBackHtml } from "./hostedChatHead.js";
 import { esc } from "./text.js";
 import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
@@ -26,6 +27,7 @@ export const REPLY_PLACEHOLDER = "Reply to task…";
 export const OPEN_IN_PROJECT = "Open in project";
 
 const headerHtml = () => `<header class="task-chat-header">
+  ${projectsBackHtml("task-chat-back")}
   <button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
   <span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
   <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>

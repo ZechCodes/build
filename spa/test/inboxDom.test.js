@@ -18,6 +18,13 @@ import { task } from "./trackerWireFixture.js";
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 const navigate = vi.fn();
+const openChat = vi.fn();
+vi.mock("../src/core/conversationHost.js", () => ({
+  openConversation: (...args) => openChat(...args),
+  selectedConversationKey: () => null,
+  selectedProjectsOrigin: () => null,
+  subscribeConversation: () => () => {},
+}));
 const createWorkspace = vi.fn();
 // Every reader of the feed, not just the rail: the compose box reads it too.
 let subscribers = [];
@@ -169,6 +176,7 @@ beforeEach(async () => {
   subscribers = [];
   hidden = [];
   navigate.mockReset();
+  openChat.mockReset();
   createWorkspace.mockReset();
   newRepoSheet.mockReset();
   projectSettings.mockReset();
@@ -599,22 +607,28 @@ describe("the projects face", () => {
     // Never talked to, Website's agent is not listed (#1215); Chat opens it.
     expect(block.querySelector(".inbox-project-agent")).toBeNull();
     block.querySelector('[data-project-chat="dev-1/project-2"]').click();
-    expect(navigate).toHaveBeenCalledWith({ name: "project", deviceId: "dev-1", projectId: "project-2" });
+    expect(openChat).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat",
+      route: { name: "project", deviceId: "dev-1", projectId: "project-2" } }),
+    { projectOrigin: expect.objectContaining({ heading: true }) });
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("opens a focused project-agent row with Enter, matching click", () => {
     feedTalkingWebsite();
     const agent = document.querySelector('.inbox-project-agent[data-key="project-agent:dev-1/project-2"]');
-    expect(agent.getAttribute("role")).toBe("link");
+    expect(agent.getAttribute("role")).toBe("button");
     expect(agent.tabIndex).toBe(0);
     agent.focus();
     expect(document.activeElement).toBe(agent);
     agent.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    const destination = { name: "project", deviceId: "dev-1", projectId: "project-2" };
-    expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
-    navigate.mockClear();
+    const request = openChat.mock.calls[0];
+    expect(request).toEqual([expect.objectContaining({ kind: "chat",
+      route: expect.objectContaining({ name: "project", deviceId: "dev-1", projectId: "project-2" }) }),
+    { projectOrigin: expect.objectContaining({ projectKey: "dev-1/project-2", heading: false }) }]);
     agent.click();
-    expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+    expect(openChat.mock.calls).toEqual([request, request]);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(workshopCall).not.toHaveBeenCalledWith("entity.seen", expect.anything());
   });
 
   it("keeps a project with no workspaces foldable around its own agent row", async () => {
@@ -656,11 +670,15 @@ describe("the projects face", () => {
       expect(Boolean(block.querySelector(".inbox-project-agent"))).toBe(talking);
       if (talking) {
         block.querySelector('[data-key="project-agent:dev-1/project-2"]').click();
-        expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
-        navigate.mockClear();
+        expect(openChat).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "chat", route: expect.objectContaining(destination),
+        }), { projectOrigin: expect.objectContaining({ heading: false }) });
       }
       block.querySelector("[data-project-chat]").click();
-      expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+      expect(openChat).toHaveBeenLastCalledWith(expect.objectContaining({
+        kind: "chat", route: expect.objectContaining(destination),
+      }), { projectOrigin: expect.objectContaining({ heading: true }) });
+      expect(navigate).not.toHaveBeenCalled();
       expect(block.classList.contains("inbox-folded")).toBe(false);
     },
   );

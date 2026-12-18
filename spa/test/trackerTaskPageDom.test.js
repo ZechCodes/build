@@ -1363,6 +1363,8 @@ describe("the composer", () => {
     select.value = "ready";
     select.dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(host.querySelector("#task-comment").readOnly).toBe(false));
+    // The optimistic paint can unlock the composer before the queued RPC starts.
+    await called(call, () => listed("tasks.update").length > 0);
     expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", status: "ready" });
     const field = host.querySelector("#task-comment");
     field.value = "My follow-up";

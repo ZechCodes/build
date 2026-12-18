@@ -73,8 +73,8 @@ with its evidence. The board already shows the task's column and assignee; do
 not comment to say you are still working.
 
 Move it to In review with `move_task` when you report Complete. In review means
-the work is ready to be looked at, not that it is accepted. Done (`done`) means
-completed. Closed (`closed`) means discarded. Move an ordinary finished task to
+the work is ready to be looked at, not that it is accepted. Done means
+completed. Closed means discarded. Move an ordinary finished task to
 Done with `move_task`; this also closes an open review as “Marked done”,
 attributed to whoever made that move. This applies to legacy reviews. For PRs,
 use the lifecycle tools below. The legacy `close_task` tool also moves a task

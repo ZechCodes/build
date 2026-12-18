@@ -10,7 +10,7 @@ use crate::mcp::BridgeAction;
 use crate::store::Store;
 use crate::test_support::off_lock::OffLockGate;
 use crate::thread::ThreadItem;
-use crate::tracker::{TaskEventKind, TimelineEntry};
+use crate::tracker::{TaskEventKind, TaskPriority, TimelineEntry};
 use serde_json::json;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -194,6 +194,16 @@ fn delayed_parent_notice_does_not_wake_a_replacement_waiting_assignment() {
     assert_parent_notice_after_child_done(ParentHolderChange::WaitingSameAgent, 0);
 }
 
+#[test]
+fn inline_parent_notice_does_not_wake_a_replacement_waiting_assignment() {
+    assert_inline_parent_notice(true, 0);
+}
+
+#[test]
+fn inline_parent_notice_wakes_the_delivered_parent_holder() {
+    assert_inline_parent_notice(false, 1);
+}
+
 enum ParentHolderChange {
     None,
     AssignedToUser,
@@ -204,28 +214,9 @@ fn assert_parent_notice_after_child_done(change: ParentHolderChange, expected_no
     let dir = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(dir.path());
     let (_owner, agent) = coding_agent(&mut app, &project, "parent holder");
-    let parent = filed(&mut app, &project, "Parent");
-    let parent = parent["id"].as_str().unwrap();
-    let assigned = app.handle(req(
-        "tasks.assign",
-        json!({
-            "task_id": parent, "assignee": {"kind": "agent", "agent_id": agent}
-        }),
-    ));
-    assert_eq!(assigned["ok"], true, "{assigned}");
     let store = app.require_store().unwrap().clone();
-    let accepted = store.current_delivery_intent(parent).unwrap().unwrap();
-    assert_eq!(accepted.state, "delivered");
-    assert!(store.operation(&accepted.operation_id).unwrap().is_some());
-    app.delivery_queue.clear_queued();
-    let child = app.handle(req(
-        "tasks.create",
-        json!({
-            "project_id": project, "title": "Required child", "parent_task_id": parent,
-        }),
-    ));
-    assert_eq!(child["ok"], true, "{child}");
-    let child = child["result"]["task"]["id"].as_str().unwrap().to_owned();
+    let (parent, child) = parent_notice_tasks(&mut app, &store, &project, &agent);
+    let parent = parent.as_str();
     let state = app.shared();
     let handler = AppState::handler(state.clone());
     let (gate, parked) = OffLockGate::new();
@@ -270,7 +261,85 @@ fn assert_parent_notice_after_child_done(change: ParentHolderChange, expected_no
     parked.release();
     let result = mover.join().unwrap();
     assert_eq!(result["ok"], true, "{result}");
-    let history = store.thread_items(&agent).unwrap();
+    assert_parent_notice_delivery(
+        &mut state.lock().unwrap(),
+        &store,
+        &agent,
+        parent,
+        expected_notices,
+    );
+}
+
+fn assert_inline_parent_notice(replace_holder: bool, expected_notices: usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let (_owner, agent) = coding_agent(&mut app, &project, "parent holder");
+    let store = app.require_store().unwrap().clone();
+    let (parent, child) = parent_notice_tasks(&mut app, &store, &project, &agent);
+    if replace_holder {
+        replace_parent_assignment_with_wait(&mut app, &store, &project, &parent, &agent);
+    }
+    app.delivery_queue.lapse_settle_windows();
+    app.delivery_queue.take_ready(|_| false);
+    let state = app.shared();
+    let result = AppState::handler(state.clone()).call(
+        SessionSender::detached("finish and reprioritize required child"),
+        req(
+            "tasks.update",
+            json!({"task_id": child, "status": "done", "priority": "high"}),
+        ),
+    );
+    assert_eq!(result["ok"], true, "{result}");
+    let finished = store.load_tracker_task(&child).unwrap().unwrap();
+    assert_eq!(finished.status, "done");
+    assert_eq!(finished.priority, TaskPriority::High);
+    assert_parent_notice_delivery(
+        &mut state.lock().unwrap(),
+        &store,
+        &agent,
+        &parent,
+        expected_notices,
+    );
+}
+
+fn parent_notice_tasks(
+    app: &mut AppState,
+    store: &Store,
+    project: &str,
+    agent: &str,
+) -> (String, String) {
+    let parent = filed(app, project, "Parent");
+    let parent = parent["id"].as_str().unwrap();
+    let assigned = app.handle(req(
+        "tasks.assign",
+        json!({
+            "task_id": parent, "assignee": {"kind": "agent", "agent_id": agent}
+        }),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+    let accepted = store.current_delivery_intent(parent).unwrap().unwrap();
+    assert_eq!(accepted.state, "delivered");
+    assert!(store.operation(&accepted.operation_id).unwrap().is_some());
+    app.delivery_queue.clear_queued();
+    let child = app.handle(req(
+        "tasks.create",
+        json!({
+            "project_id": project, "title": "Required child", "parent_task_id": parent,
+        }),
+    ));
+    assert_eq!(child["ok"], true, "{child}");
+    let child = child["result"]["task"]["id"].as_str().unwrap();
+    (parent.to_owned(), child.to_owned())
+}
+
+fn assert_parent_notice_delivery(
+    app: &mut AppState,
+    store: &Store,
+    agent: &str,
+    parent: &str,
+    expected_notices: usize,
+) {
+    let history = store.thread_items(agent).unwrap();
     let count = history
         .iter()
         .filter(|item| {
@@ -281,7 +350,6 @@ fn assert_parent_notice_after_child_done(change: ParentHolderChange, expected_no
             )
         })
         .count();
-    let mut app = state.lock().unwrap();
     app.delivery_queue.lapse_settle_windows();
     let holder_wakes = app
         .delivery_queue

@@ -742,7 +742,23 @@ fn posted_assignment_cannot_replay_after_reset_and_prerequisite_change() {
         "tasks.assign",
         json!({"assignee":{"kind":"agent","agent_id":task.agent_id}}),
     );
-    let fresh_operation = task.operation_id();
-    assert_ne!(&fresh_operation, operation);
-    assert!(store.operation(&fresh_operation).unwrap().is_some());
+    let fresh = store
+        .current_delivery_intent(&task.task_id)
+        .unwrap()
+        .unwrap();
+    assert_ne!(&fresh.operation_id, operation);
+    assert_eq!(fresh.state, "delivered");
+    assert_eq!(fresh.admitted.unwrap()["params"]["thread_id"], replacement);
+    let fresh_receipt = store
+        .operation(&fresh.operation_id)
+        .unwrap()
+        .expect("fresh accepted post");
+    assert!(store
+        .thread_items(&fresh_receipt.conversation_id)
+        .unwrap()
+        .iter()
+        .any(|item| matches!(
+            item, ThreadItem::Message(message)
+                if message.operation_id.as_deref() == Some(fresh.operation_id.as_str())
+        )));
 }

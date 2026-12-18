@@ -101,7 +101,7 @@ const columnHtml = (column, context) => {
   return `<section class="task-column" data-column="${esc(column.id)}" aria-label="${esc(column.name)}">
     <header class="task-column-head" title="${esc(note)}">
       <h3>${esc(column.name)}</h3>
-      ${columnWhyHtml(column, note)}
+      ${note ? columnWhyHtml(column, note) : ""}
       <span class="task-column-count">${column.tasks.length}</span>
     </header>
     ${column.groups ? column.groups.map((group) => `<div class="task-backlog-group" data-backlog-group="${group.id}">

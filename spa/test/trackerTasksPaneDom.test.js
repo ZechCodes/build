@@ -1312,7 +1312,7 @@ describe("moving a card", () => {
     const method = canonical ? "tasks.update" : "tasks.close";
     await vi.waitFor(() => expect(listed(method)).toHaveLength(1));
     expect(listed(method)[0][1]).toEqual({ task_id: "task-12", ...(canonical ? { status: "closed" } : {}) });
-    expect(cardsIn("closed")).toEqual(["task-12"]);
+    await painted(holds(() => expect(cardsIn("closed")).toEqual(["task-12"])), host);
     expect(cardsIn("done")).not.toContain("task-12");
   });
 

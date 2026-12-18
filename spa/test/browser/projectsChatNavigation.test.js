@@ -96,7 +96,7 @@ it.each([
     await loadChatOverviewModules(page, basePath, modules);
     await page.evaluate(seedProjects, { devices, preferred, path: PAGE });
     await page.locator('[data-inbox-view="projects"]').click();
-    await page.locator("#projects-header").waitFor();
+    await page.locator("#inbox-list[data-view=projects]").waitFor();
     const before = await readPage(page);
     expect(before.url.endsWith(PAGE)).toBe(true);
     const block = (id) => page.locator(`.inbox-project[data-project="${id}/build"]`);

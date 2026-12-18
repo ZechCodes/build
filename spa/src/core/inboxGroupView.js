@@ -1,7 +1,7 @@
 // The grouped Inbox owns no connection state. Its frame and its controls stay
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
-import { ICON_CHEVRON_RIGHT, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_CHEVRON_RIGHT, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
@@ -19,13 +19,19 @@ const MARK_READ = `<button type="button" class="conversation-mark-read" data-inb
     ${ICON_CHECK_CHECK}Mark all read</button>`;
 const frames = new WeakMap(); // #inbox-list -> its mounted frame
 
+const CREATE_ACTIONS = [
+  { id: "agent", label: "New Agent", icon: ICON_MESSAGE_CIRCLE },
+  { id: "task", label: "New Task", icon: ICON_SQUARE_CHECK },
+  { id: "project", label: "New Project", icon: ICON_FOLDER_PLUS },
+];
+
 export function mountInboxAdd(host, onChoose) {
-  host.innerHTML = menuButtonMarkup("", [
-    { id: "agent", label: "New Agent" }, { id: "task", label: "New Task" },
-  ], { title: "New agent or task", iconHtml: ICON_PLUS });
-  for (const option of host.querySelectorAll("[data-action]")) {
-    option.dataset.inboxCreate = option.dataset.action;
-    option.insertAdjacentHTML("afterbegin", option.dataset.action === "agent" ? ICON_MESSAGE_CIRCLE : ICON_SQUARE_CHECK);
+  host.innerHTML = menuButtonMarkup("", CREATE_ACTIONS, { title: "Create an agent, task, or project", iconHtml: ICON_PLUS });
+  for (const { id, icon } of CREATE_ACTIONS) {
+    const option = host.querySelector(`[data-action="${id}"]`);
+    option.dataset.inboxCreate = id;
+    option.insertAdjacentHTML("afterbegin", icon);
+    option.querySelector("svg").setAttribute("aria-hidden", "true");
   }
   return mountSplitMenu(host, { onChoose, liftFromScroller: false });
 }

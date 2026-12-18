@@ -80,6 +80,47 @@ it.each(combinations)('submits a fixed-project workspace through its own support
 it.each(combinations.filter(flags=>flags.createProject))('submits the offered existing-environment target for %j',async flags=>{
  await bind(flags);await open({deviceId:'d1',fixedProject:false});click('[data-create-target][data-kind="environment"]');input('#create-work-input','Ship');click('[data-create-go]');await expectDurable('environment.create_project');
 });
+it.each([false, true])('creates and opens a new project with newEnvironment=%s', async fresh => {
+ const deviceId = 'd1';
+ const method = fresh ? 'environment.create' : 'environment.create_project';
+ if (fresh) await writeCached({deviceId, entityId:'', kind:'environments'}, []);
+ App.devices.push({id:'d2', name:'Other machine'});
+ await rememberEnvironmentSupport('d2', {environments:{list:true, create:true, createProject:true}});
+ await writeCached({deviceId:'d2', entityId:'', kind:'environments'}, [{environment_id:'e1', name:'Other sources'}]);
+ await bind({create:true, createProject:true});
+ await open({deviceId, projectOnly:true});
+ expect(query('[data-kind="project"]')).toBeNull();
+ expect(document.body.textContent).not.toContain('Other sources');
+ if (fresh) {
+  expect(query('[data-create-target]')).toBeNull();
+  click('[data-create-new-environment]');
+  expect(query('#create-environment-device')).toBeNull();
+  click('[data-folder-add="remote"]');
+  input('[data-folder-value]', 'https://github.com/example/docs.git');
+  click('[data-create-next]');
+ } else {
+  click('[data-create-target][data-kind="environment"]');
+ }
+ input('#create-work-input', 'Documentation');
+ click('[data-create-go]');
+ await vi.waitFor(() => expect(raw.mock.calls.filter(([name]) => name === method)).toHaveLength(1));
+ const [, params, options] = raw.mock.calls.find(([name]) => name === method);
+ const projectParams = {name:'Documentation', workspace:{name:'Documentation'}};
+ if (fresh) expect(params).toMatchObject({sources:[{remote:'https://github.com/example/docs.git'}], project:projectParams});
+ else expect(params).toMatchObject({environment_id:'e1', ...projectParams});
+ expect(raw.mock.calls.filter(([name]) => !name.startsWith('writes.')).map(([name]) => name)).toEqual([method]);
+
+ const operationId = options.write.operation_id;
+ const result = {project:{project_id:'new-project', name:'Documentation'},
+  workspace:{id:'first-workspace', project_id:'new-project'}};
+ await mocks.service.handleFrame({type:'writes.confirmed', bridge_epoch:'epoch', operation_id:operationId,
+  state:'succeeded', revision:2, result});
+ await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalledWith(expect.objectContaining({deviceId, operationId})));
+ await mocks.progress.mock.calls.at(-1)[0].onOpenWorkspace({record:await cache.get(operationId), workspace:result.workspace});
+ expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({deviceId, name:'workspace',
+  projectId:'new-project', workspaceId:'first-workspace'}));
+});
+
 it('retains bounded admission source details in the rejected promise, durable cache and reloaded wizard',async()=>{
  const creation={step:'sources',source_scope:'project'};
  const refusal=Object.assign(new Error('managed source destination overlaps a project or workspace location'),{error_code:'internal',retryable:false,details:{creation:{...creation,private_payload:'discard me'},unrelated:'x'.repeat(100000)}});

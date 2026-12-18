@@ -182,6 +182,7 @@ function listTarget(key) {
 
 function projectsTarget({ projectKey, key, heading }) {
   const list = $("#inbox-list");
+  if (!list) return null;
   const block = [...list.querySelectorAll(".inbox-project")].find((node) => node.dataset.project === projectKey);
   const chat = block?.querySelector("[data-project-chat]");
   if (heading) return chat;
@@ -260,7 +261,8 @@ function openAgent(row, projectOrigin) {
  */
 export function openConversation(row, { focus = true, projectOrigin = null } = {}) {
   if (!host || !row) return false;
-  const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row, projectOrigin);
+  const origin = projectOrigin && { ...projectOrigin, scrollTop: $("#inbox-list")?.scrollTop ?? 0 };
+  const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row, origin);
   if (opened !== true) return opened;
   sync();
   if (focus && singlePanel()) focusDetail();
@@ -274,6 +276,8 @@ export function closeConversation() {
   const origin = selectedProjectsOrigin();
   if (origin) host.showProjects();
   revealFace("list");
+  const list = $("#inbox-list");
+  if (origin && list) list.scrollTop = origin.scrollTop;
   focusList(origin);
 }
 

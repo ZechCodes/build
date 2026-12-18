@@ -4,7 +4,7 @@ import { hostedShellHtml } from "./hostedChatShell.mjs";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { sidePanelModules } from "./sidePanelSeed.mjs";
 
-const modules = { ...sidePanelModules, tracker: "src/core/trackerCache.js", inbox: "src/core/inboxView.js",
+const modules = { ...sidePanelModules, tracker: "src/core/trackerCache.js",
   filter: "src/core/deviceFilter.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 const PAGE = "#/inbox";
@@ -45,7 +45,6 @@ async function seedProjects({ devices, preferred, path }) {
   await feed.startFeed();
   app.initRouter();
   app.render();
-  window.__layoutModules.inbox.setInboxView("projects");
   if (preferred === "workspace") layout.revealFace("list", { still: true });
 }
 
@@ -74,6 +73,10 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
     expect(await row.getAttribute("aria-current")).toBe("true");
   }
   if (capture) await captureLayout(page, `projects-${name}-${kind}-${split ? "two" : "narrow"}.png`);
+  if (split && kind === "agent" && !capture) {
+    await page.locator('[data-inbox-view="inbox"]').click();
+    await page.locator("#inbox-list[data-view=inbox]").waitFor();
+  }
   await up.focus();
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.activeElement?.closest('.inbox-entry[aria-current="true"]'));
@@ -92,6 +95,8 @@ it.each([
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
     await loadChatOverviewModules(page, basePath, modules);
     await page.evaluate(seedProjects, { devices, preferred, path: PAGE });
+    await page.locator('[data-inbox-view="projects"]').click();
+    await page.locator("#projects-header").waitFor();
     const before = await readPage(page);
     expect(before.url.endsWith(PAGE)).toBe(true);
     const block = (id) => page.locator(`.inbox-project[data-project="${id}/build"]`);

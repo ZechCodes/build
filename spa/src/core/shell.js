@@ -169,7 +169,7 @@ let stopLayoutWatch = null;
 const standsOn = (held, { context, key }) => Boolean(key && held?.key === key && held.context === context);
 const chatStandsOn = (standing) => standsOn(chat, standing);
 const chatIsOnPage = () => Boolean(page && chatStandsOn(page));
-const chatBindsRoute = () => chatIsOnPage() && !chat.projectOrigin;
+const chatBindsRoute = () => chatIsOnPage() && !chat.preservePageRoute;
 
 /** The handle the rail and the page's own body both read, so a surface's polls
  *  and its review comments name the agent whose conversation is open. Minted by
@@ -244,7 +244,7 @@ function standPage(parts, standing) {
   page?.console?.dispose?.();
   page = {
     ...standing, late: {}, console: null,
-    selection: !chat?.projectOrigin && chatStandsOn(standing) ? chat.selection : createAgentSelection(),
+    selection: !chat?.preservePageRoute && chatStandsOn(standing) ? chat.selection : createAgentSelection(),
   };
   if (standing.key && parts.console) {
     page.console = mountConsole($("#console-region"), {
@@ -266,12 +266,12 @@ const samePlace = (left, right) => (left.agent || null) === (right.agent || null
 function opensChat(route, standing, asked, moved) {
   if (!standing.key || !asksForChat(route, asked)) return false;
   if (asked.fromNotification || asked.secretIntent) return true;
-  if (chat?.projectOrigin && !moved) return false;
+  if (chat?.preservePageRoute && !moved) return false;
   return !(chatStandsOn(standing) && stoodAt && samePlace(route, routeFromHash(stoodAt)));
 }
 
-function standOverProjectsChat(route, parts, standing, asked) {
-  if (!chat?.chosen || !chat.projectOrigin) return false;
+function standOverPanelChat(route, parts, standing, asked) {
+  if (!chat?.chosen || !chat.preservePageRoute) return false;
   if (asked.opens) {
     moveChat(route, parts, standing, { ...asked, pageChanged: false });
     chat.chosen = true;
@@ -281,7 +281,7 @@ function standOverProjectsChat(route, parts, standing, asked) {
 
 /** A chosen conversation stays until the route explicitly opens another. */
 function standChat(route, parts, standing, asked) {
-  if (standOverProjectsChat(route, parts, standing, asked)) return;
+  if (standOverPanelChat(route, parts, standing, asked)) return;
   const asks = Boolean(standing.key) && asksForChat(route, asked);
   if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
   else if (asks || !chat?.chosen) moveChat(route, parts, standing, asked);
@@ -305,12 +305,12 @@ function moveChat(route, parts, standing, asked) {
 
 /** Put the rail on a standing it is not on, over the selection that standing's
  *  page reads when the page is the one on screen. */
-function placeChat(parts, standing, projectOrigin = null) {
+function placeChat(parts, standing, { projectOrigin = null, preservePageRoute = false } = {}) {
   disposeChat();
   if (!standing.key) return;
   chat = {
-    ...standing, rail: null, chosen: false, projectOrigin,
-    selection: !projectOrigin && standsOn(page, standing) ? page.selection : createAgentSelection(),
+    ...standing, rail: null, chosen: false, projectOrigin, preservePageRoute,
+    selection: !preservePageRoute && standsOn(page, standing) ? page.selection : createAgentSelection(),
   };
   standRail(parts, standing.context);
 }
@@ -411,22 +411,22 @@ function standWaitingHead() {
  * Open a conversation in the host, wherever the page is.
  *
  * The page does not move: its console, its body and its selection stay. The
- * URL names the conversation only while it is the page's own, so a reload or a
- * tab change of a page never drags another page's conversation along.
+ * URL names the conversation only while it is the page's own. Projects rows
+ * and task author links keep their chat local to the panel.
  */
-export function openChatRoute(route, { projectOrigin = null } = {}) {
+export function openChatRoute(route, { projectOrigin = null, preservePageRoute = Boolean(projectOrigin) } = {}) {
   watchLayout();
   const parts = shellPartsForRoute(route);
   const standing = shellStanding(route, parts);
   if (!standing.key) return false;
-  if (chatStandsOn(standing) && Boolean(chat.projectOrigin) === Boolean(projectOrigin)) {
+  if (chatStandsOn(standing) && chat.preservePageRoute === preservePageRoute) {
     showStandingChat(route, parts, standing.context);
   } else {
-    placeChat(parts, standing, projectOrigin);
+    placeChat(parts, standing, { projectOrigin, preservePageRoute });
   }
   chat.chosen = true;
   chat.projectOrigin = projectOrigin;
-  if (!projectOrigin) writeChatPlace(route);
+  if (!preservePageRoute) writeChatPlace(route);
   recordChatRoute(route);
   revealFace("detail");
   chatChanged();

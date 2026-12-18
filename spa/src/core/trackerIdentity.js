@@ -49,8 +49,13 @@ const actorMarkHtml = (actor, context, id) => {
   return provider ? harnessIconHtml(provider) : "";
 };
 
+function actorLinkHtml(href, label, openChat) {
+  const chat = openChat ? " data-task-author-chat" : "";
+  return `<a class="task-actor-link" href="${esc(href)}"${chat}>${label}</a>`;
+}
+
 /** A named actor, linked only while its destination still exists. */
-export function actorIdentityHtml(actor, context = {}, { icon = false } = {}) {
+export function actorIdentityHtml(actor, context = {}, { icon = false, openChat = false } = {}) {
   const name = esc(actorName(actor, context));
   const id = agentIdOf(actor);
   const artwork = icon ? actorMarkHtml(actor, context, id) : "";
@@ -59,5 +64,5 @@ export function actorIdentityHtml(actor, context = {}, { icon = false } = {}) {
   const badge = agentModelBadgeHtml(agent);
   const label = `<span class="task-actor-identity">${mark}<span class="task-actor-name">${name}</span>${badge}</span>`;
   const href = actorHref(actor, context);
-  return href ? `<a class="task-actor-link" href="${esc(href)}">${label}</a>` : label;
+  return href ? actorLinkHtml(href, label, openChat) : label;
 }

@@ -141,7 +141,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && !context.ta
 
 const commentHeaderHtml = (row, context) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
-    <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context)}</strong></div>
+    <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
     ${whenHtml(row)}${commentReplyButtonHtml(row, context)}${commentDismissButtonHtml(row, context)}
   </div>`;
 

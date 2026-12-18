@@ -107,6 +107,7 @@ function toProjectAgentEntry(project, rows, rosterOf, taskUnreadOf) {
     project: name,
     name: pin?.topic?.trim() || name,
     title: "Project agent",
+    agentId: pin?.id || null,
     entityId,
     state: agentState(unreadCount > 0 || descendantUnread, working),
     ownUnreadCount: agentUnread,

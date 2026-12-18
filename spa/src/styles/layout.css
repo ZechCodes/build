@@ -192,3 +192,8 @@ body.layout-still :is(#shell, #side-panel, #inbox-rail, #conversation-host, .too
      inside the panel transitions at all. */
   #side-panel *, #side-panel *::before, #side-panel *::after { transition:none !important; }
 }
+
+/* Projects has a return control in either panel layout. */
+[data-projects-back]:not(#conversation-host[data-from-projects] [data-projects-back]),
+#conversation-host[data-from-projects] :is([data-chat-back], [data-task-chat-back]) { display:none; }
+#conversation-host[data-from-projects] [data-projects-back] { display:inline-flex; }

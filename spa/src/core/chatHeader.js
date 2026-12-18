@@ -1,3 +1,4 @@
+import { projectsBackHtml } from "./hostedChatHead.js";
 // The head of one agent conversation (#1664, under #1661).
 //
 // Three forms, picked by where the conversation is standing:
@@ -126,6 +127,7 @@ function crumbsHtml(crumbs) {
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">
+    ${projectsBackHtml("chat-head-back")}
     <button type="button" class="chat-head-back" data-chat-back aria-label="Back to Inbox">${ICON_CHEVRON_LEFT}<span>${BACK_TO}</span></button>
     ${crumbsHtml(head.crumbs)}
     <button type="button" class="chat-head-layout" data-chat-layout-menu aria-haspopup="menu" aria-expanded="false" title="${LAYOUT_MENU}" aria-label="${LAYOUT_MENU}">${ICON_COLUMNS}</button>
@@ -134,7 +136,7 @@ const barHtml = (head) => `<div class="chat-head-bar">
 
 const FORMS = Object.freeze({
   plain: (head) => `${railWhoHtml(head.name, null)}${head.controlsHtml}`,
-  compact: (head) => `${whoHtml(head)}${head.controlsHtml}${openHtml(head.openHref)}`,
+  compact: (head) => `${projectsBackHtml("chat-head-back")}${whoHtml(head)}${head.controlsHtml}${openHtml(head.openHref)}`,
   single: (head) => `${barHtml(head)}${whoHtml(head)}${head.controlsHtml}`,
 });
 

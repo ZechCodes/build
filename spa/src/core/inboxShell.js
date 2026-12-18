@@ -78,6 +78,12 @@ function chooseView(view) {
   else showView(view);
 }
 
+function showProjects() {
+  if ($("#inbox-list")?.dataset.view === "projects" && !$("#projects-header")?.hidden) return;
+  showView("projects");
+  chooseView("projects");
+}
+
 function wireViewSwitch() {
   $("#inbox-views").onclick = (event) => {
     const button = event.target.closest("[data-inbox-view]");
@@ -159,7 +165,7 @@ export function initInboxRail() {
   paintBridgeUpdateMark();
   const layoutReady = initLayout();
   mountLayoutMenu();
-  initConversationHost();
+  initConversationHost({ showProjects });
   wireOpener();
   wireNewProject();
   wireAgentsButton();

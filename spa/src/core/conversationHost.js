@@ -29,6 +29,7 @@ const LIST_ROWS = "#inbox-list [data-conversation-key], #inbox-list .conversatio
 let host = null; // { element, mountTaskChat, navigate, stop }
 let task = null; // { key, row, chat, snapshot, header, stopFeed }
 let toldKey = null;
+let toldOrigin = null;
 let focusIntent = 0;
 // Focus resting on the panel itself until its conversation has somewhere to
 // put it: a project's rail stands up only once its owner is read from the
@@ -53,7 +54,12 @@ export function selectedConversationKey() {
   return projectKey ? chatRowKey(projectKey, chosen.agentId) : null;
 }
 
-/** `listener()` whenever another conversation, or none, becomes the chosen one. */
+/** The scoped Projects control that opened the chosen conversation. */
+export function selectedProjectsOrigin() {
+  return (task ? task.projectOrigin : chosenChat()?.projectOrigin) ?? null;
+}
+
+/** `listener()` whenever the chosen conversation or its Projects origin changes. */
 export function subscribeConversation(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -61,8 +67,10 @@ export function subscribeConversation(listener) {
 
 function tellListeners() {
   const key = selectedConversationKey();
-  if (key === toldKey) return;
+  const origin = selectedProjectsOrigin();
+  if (key === toldKey && origin === toldOrigin) return;
   toldKey = key;
+  toldOrigin = origin;
   for (const listener of [...listeners]) listener();
 }
 
@@ -87,6 +95,7 @@ function sync() {
   if (task && chosenChat()) dropTask();
   host.element.dataset.header = headerFor();
   host.element.dataset.conversation = shownKind();
+  host.element.toggleAttribute("data-from-projects", Boolean(selectedProjectsOrigin()));
   followTaskHeader();
   // The task stays mounted on Back. Stop reads as soon as its pane is
   // inert and reconsider visible comments when the pane returns.
@@ -171,9 +180,21 @@ function listTarget(key) {
   return (row && rowControl(row)) || $("#inbox-rail")?.querySelector(FOCUSABLE);
 }
 
-function focusList() {
+function projectsTarget({ projectKey, key, heading }) {
+  const list = $("#inbox-list");
+  const block = [...list.querySelectorAll(".inbox-project")].find((node) => node.dataset.project === projectKey);
+  const chat = block?.querySelector("[data-project-chat]");
+  if (heading) return chat;
+  const rows = (block || list).querySelectorAll(".inbox-entry");
+  const row = [...rows].find((node) => node.dataset.key === key && node.getClientRects().length);
+  const control = row && rowControl(row);
+  return control || block?.querySelector("[data-project-fold]:enabled") || chat;
+}
+
+function focusList(origin) {
   const key = selectedConversationKey();
-  moveFocus(() => focusQuietly(listTarget(key)), () => Boolean($("#inbox-rail")?.contains(document.activeElement)));
+  const target = () => (origin && projectsTarget(origin)) || listTarget(key);
+  moveFocus(() => focusQuietly(target()), () => Boolean($("#inbox-rail")?.contains(document.activeElement)));
 }
 
 function dropTask() {
@@ -185,13 +206,13 @@ function dropTask() {
   leaving.chat.dispose();
 }
 
-function mountTask(row, context) {
+function mountTask(row, context, projectOrigin) {
   dropTask();
-  releaseChat();
+  releaseChat({ preserveRoute: Boolean(projectOrigin) });
   // The discussion refuses changes while its own project is archived, whatever
   // page stands beside it.
   const lock = mountArchivedProjectLock($("#task-chat"), { deviceId: row.deviceId, projectId: row.projectId });
-  const mounted = { key: row.key, row, chat: null, snapshot: null, header: headerFor(), visible: detailShown(), stopFeed: null, lock };
+  const mounted = { key: row.key, row, projectOrigin, chat: null, snapshot: null, header: headerFor(), visible: detailShown(), stopFeed: null, lock };
   mounted.stopFeed = subscribeFeed((snapshot) => {
     mounted.snapshot = snapshot;
     mounted.chat?.feedMoved();
@@ -214,17 +235,18 @@ function mountTask(row, context) {
   fillTaskHeaderSlot();
 }
 
-function openTask(row) {
+function openTask(row, projectOrigin) {
   const context = host.mountTaskChat && surfaceContext(row);
-  if (!context) return host.navigate(row.route);
-  if (task?.key !== row.key) mountTask(row, context);
+  if (!context) return projectOrigin ? false : host.navigate(row.route);
+  if (task?.key === row.key && task.row.projectKey === row.projectKey) task.projectOrigin = projectOrigin;
+  else mountTask(row, context, projectOrigin);
   revealFace("detail");
   return true;
 }
 
-function openAgent(row) {
-  dropTask();
-  return openChatRoute(row.route) || host.navigate(row.route);
+function openAgent(row, projectOrigin) {
+  const opened = openChatRoute(row.route, { projectOrigin });
+  return opened || (!projectOrigin && host.navigate(row.route));
 }
 
 /**
@@ -235,9 +257,9 @@ function openAgent(row) {
  * Returns true, or the outcome of the page navigation where a row has no
  * conversation to stand here (its machine is unknown, or no task chat is built).
  */
-export function openConversation(row, { focus = true } = {}) {
+export function openConversation(row, { focus = true, projectOrigin = null } = {}) {
   if (!host || !row) return false;
-  const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row);
+  const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row, projectOrigin);
   if (opened !== true) return opened;
   sync();
   if (focus && singlePanel()) focusDetail();
@@ -248,8 +270,10 @@ export function openConversation(row, { focus = true } = {}) {
  *  stays chosen and mounted. */
 export function closeConversation() {
   if (!host) return;
+  const origin = selectedProjectsOrigin();
+  if (origin) host.showProjects();
   revealFace("list");
-  focusList();
+  focusList(origin);
 }
 
 const taskPageRoute = ({ deviceId, projectId, taskId }) => ({ name: "trackerTask", deviceId, projectId, taskId });
@@ -279,7 +303,7 @@ export function openConversationInProject() {
 }
 
 const HEADER_ACTIONS = [
-  ["[data-chat-back]", closeConversation],
+  ["[data-chat-back], [data-projects-back]", closeConversation],
   ["[data-chat-open-project]", openConversationInProject],
 ];
 // A modified press on a link is the browser's: a new tab, a new window.
@@ -299,13 +323,13 @@ function onHeaderPress(event) {
  * `mountTaskChat` and `navigate` are the task chat and the router; a test
  * passes its own.
  */
-export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate = go } = {}) {
+export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate = go, showProjects = () => {} } = {}) {
   const element = $("#conversation-host");
   if (!element) return () => {};
   element.tabIndex = -1;
   element.addEventListener("click", onHeaderPress);
   const stops = [subscribeLayout(sync), subscribeChat(sync)];
-  host = { element, mountTaskChat, navigate };
+  host = { element, mountTaskChat, navigate, showProjects };
   sync();
   return () => {
     dropTask();
@@ -314,6 +338,7 @@ export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate
     element.removeEventListener("click", onHeaderPress);
     host = null;
     toldKey = null;
+    toldOrigin = null;
     listeners.clear();
   };
 }

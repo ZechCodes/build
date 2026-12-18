@@ -6,7 +6,7 @@ use crate::app::mcp::McpConversationGeneration;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState};
-use crate::store::Store;
+use crate::store::{DeliveryIntent, Store};
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::timing::{FrameTimer, LockedFor};
 use crate::tracker::{Task, TaskEvent, TaskEventKind};
@@ -158,24 +158,25 @@ impl PlannedParentNotice {
         let delivered = self
             .address
             .revalidate(state, timer, app, project, || {
-                store
-                    .parent_notice_is_current(
-                        child,
-                        &self.parent.id,
-                        &generation.agent_id,
-                        &self.move_event,
-                    )
-                    .map(|current| current.then_some(()))
+                store.parent_notice_candidate(
+                    child,
+                    &self.parent.id,
+                    &generation.agent_id,
+                    &self.move_event,
+                )
             })
             .and_then(|app| {
-                if let Some((app, ())) = app {
-                    AgentWrite::reserved(state, timer, app).post_parent_notice(
-                        &generation.entity_id,
-                        &generation.agent_id,
-                        &self.parent,
-                    )?;
+                let Some((app, (parent, pending))) = app else {
+                    return Ok(());
+                };
+                if is_pending_holder(&app, &parent, pending.as_ref(), &generation.agent_id) {
+                    return Ok(());
                 }
-                Ok(())
+                AgentWrite::reserved(state, timer, app).post_parent_notice(
+                    &generation.entity_id,
+                    &generation.agent_id,
+                    &parent,
+                )
             });
         if let Err(error) = delivered {
             eprintln!(
@@ -367,10 +368,7 @@ impl Recipient {
             return Ok(());
         };
         if content.suppress_pending_holder
-            && pending.as_ref().is_some_and(|intent| {
-                app.pending_delivery_recipient(&current, intent).as_deref()
-                    == Some(generation.agent_id.as_str())
-            })
+            && is_pending_holder(&app, &current, pending.as_ref(), &generation.agent_id)
         {
             return Ok(());
         }
@@ -382,6 +380,17 @@ impl Recipient {
             self.body,
         )
     }
+}
+
+fn is_pending_holder(
+    app: &AppState,
+    task: &Task,
+    pending: Option<&DeliveryIntent>,
+    agent: &str,
+) -> bool {
+    pending.is_some_and(|intent| {
+        app.pending_delivery_recipient(task, intent).as_deref() == Some(agent)
+    })
 }
 
 impl RecipientAddress {

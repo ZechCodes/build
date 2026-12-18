@@ -145,27 +145,27 @@ impl ReadTransaction<'_> {
 }
 
 impl Store {
-    pub(crate) fn parent_notice_is_current(
+    pub(crate) fn parent_notice_candidate(
         &self,
         child: &Task,
         parent: &str,
         agent: &str,
         move_event: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let read = ReadTransaction::new(&transaction);
         let Some(current) = read.load_tracker_task(&child.id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if current.project_path != child.project_path
             || current.status != DONE_STATUS
             || current.links.parent_task_id.as_deref() != Some(parent)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(holder) = read.load_tracker_task(parent)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if holder.project_path != child.project_path
             || holder.assignee.as_ref().and_then(Assignee::agent_id) != Some(agent)
@@ -173,7 +173,7 @@ impl Store {
                 .as_deref()
                 != Some(parent)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let latest: Option<String> = transaction
             .query_row(
@@ -183,8 +183,12 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
+        if latest.as_deref() != Some(move_event) {
+            return Ok(None);
+        }
+        let pending = pending_notice_intent(&read, &holder.id)?;
         transaction.commit()?;
-        Ok(latest.as_deref() == Some(move_event))
+        Ok(Some((holder, pending)))
     }
 
     /// Explicit untracking retires earlier notices even after re-tracking.
@@ -227,15 +231,7 @@ impl Store {
         if !eligible {
             return Ok(None);
         }
-        let pending = match read.current_delivery_intent(&task.id)? {
-            Some(intent)
-                if intent.state != "delivered"
-                    && read.operation(&intent.operation_id)?.is_none() =>
-            {
-                Some(intent)
-            }
-            _ => None,
-        };
+        let pending = pending_notice_intent(&read, &task.id)?;
         transaction.commit()?;
         Ok(Some((current, pending)))
     }
@@ -274,6 +270,20 @@ impl Store {
             ReadTransaction::new(&transaction).watched_tracker_task_observations(project)?;
         transaction.commit()?;
         Ok(observations)
+    }
+}
+
+fn pending_notice_intent(
+    read: &ReadTransaction<'_>,
+    task_id: &str,
+) -> Result<Option<DeliveryIntent>, StoreError> {
+    match read.current_delivery_intent(task_id)? {
+        Some(intent)
+            if intent.state != "delivered" && read.operation(&intent.operation_id)?.is_none() =>
+        {
+            Ok(Some(intent))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -321,8 +331,9 @@ mod tests {
         let done = move_task(&store, ready, DONE_STATUS, LATER);
 
         assert!(store
-            .parent_notice_is_current(&child, &parent.id, AGENT, &done.id)
-            .unwrap());
+            .parent_notice_candidate(&child, &parent.id, AGENT, &done.id)
+            .unwrap()
+            .is_some());
     }
 
     #[test]

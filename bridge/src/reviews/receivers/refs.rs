@@ -122,12 +122,12 @@ impl<'a> PackedReferenceLease<'a> {
     }
 }
 
-/// Hold the exact working branch tip while an explicit publication imports and
-/// publishes that immutable commit. Native Git writers honor these locks too.
+/// Hold a branch at the expected tip, or keep an unpublished branch absent.
+/// Native Git writers honor these locks too.
 pub(crate) fn with_expected_reference_locked<T>(
     repository: &git2::Repository,
     reference: &str,
-    expected: git2::Oid,
+    expected: Option<git2::Oid>,
     locked: impl FnOnce(&PackedReferenceLease<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     validate_reference(reference)?;
@@ -136,8 +136,13 @@ pub(crate) fn with_expected_reference_locked<T>(
     let (guard, _) = acquire_git_lock(directory, Path::new(&format!("{reference}.lock")))?;
     packed_guard.verify_owned()?;
     guard.verify_owned()?;
-    if reference_target(repository, reference)? != Some(expected) {
-        return Err(format!("stale: review working branch changed: {reference}"));
+    if reference_target(repository, reference)? != expected {
+        let side = if expected.is_some() {
+            "working"
+        } else {
+            "receiving"
+        };
+        return Err(format!("stale: review {side} branch changed: {reference}"));
     }
     let lease = PackedReferenceLease::new(repository, &packed_guard)?;
     let result = locked(&lease);

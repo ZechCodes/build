@@ -207,7 +207,23 @@ fn prepare_directory(
     save(store, opening)?;
     drop(source_lock);
 
-    let _source_lock = checked_source_lock(request, hooks, &source, deadline)?;
+    let _source_lock = match checked_source_lock(request, hooks, &source, deadline) {
+        Ok(lock) => lock,
+        Err(refusal) => {
+            let task_id = &opening.task.id;
+            let request_id = &opening.request_id;
+            let binding = &mut opening.bindings[index];
+            if let Err(error) =
+                recovery::undo_unreceived_remote(task_id, request_id, binding, deadline)
+            {
+                eprintln!("preserve review opening {request_id} remote: {error}");
+                return Err(format!(
+                    "{refusal}. Local review remote cleanup remains pending"
+                ));
+            }
+            return Err(refusal);
+        }
+    };
     git::validate_current(
         &opening.bindings[index],
         ReviewPreparationState::RemoteConfigured,

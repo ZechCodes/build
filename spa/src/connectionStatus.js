@@ -18,13 +18,19 @@
 // built once and only their classes and text change, so every move
 // between states is a CSS transition rather than a redraw (spa/src/styles.css).
 
+import { onBridgeUpdatesChanged } from "./core/bridgeUpdates.js";
 import { App } from "./app.js";
 import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
-import { esc } from "./core/text.js";
+import { connectionRowHtml, settingsAvailable } from "./core/connectionMenuRows.js";
+import { nothingAnswersMark } from "./core/text.js";
+import { goFromInbox } from "./core/inboxShell.js";
+import { isPairingConnecting, onPairingChanged } from "./core/pendingPairing.js";
+import { onUsageLimitsChanged, readCachedUsageLimits, untilAnyTextChanges } from "./core/usageLimits.js";
+import { deviceFor, onDevicesChanged, readCachedDevices } from "./devices.js";
 import { deviceRecoverySnapshot, onDeviceRecoveryChanged } from "./connection.js";
-import { liveContexts, onDeviceStateChanged } from "./core/deviceContexts.js";
-import { connectionStatus, isRestoringInPlace } from "./core/connectionStatusModel.js";
+import { liveContexts, onDeviceStateChanged, openedContext } from "./core/deviceContexts.js";
+import { CONNECTED, connectionStatus, isRestoringInPlace } from "./core/connectionStatusModel.js";
 import { cachedTerminalTransport, onHttpPreferencesChanged } from "./core/httpConnections.js";
 import { uiAddress, watchUiState } from "./core/localUiState.js";
 
@@ -33,10 +39,10 @@ const TICK_MS = 1000;
 
 const STATE_CLASSES = ["is-connected", "is-attempting", "is-waiting"];
 
-let stopRecoveryWatch = null;
-let stopDeviceWatch = null;
-let stopTerminalWatch = null;
-let stopSyncWatch = null;
+let stopWatching = [];
+let limitTimer = null;
+let nothingAnswers = false;
+let paintedRows = "";
 let countdownTimer = null;
 let menuRecord = null;
 let restoreMenuFocus = false;
@@ -48,27 +54,50 @@ let painted = "";
 let shownState = "";
 let syncActive = false;
 
-/** The account's machines, each said to be holding a session or not. "Live"
- *  is `canAnswer` — the same question every surface asks before it calls a
- *  machine — so the number in the ring is the number of machines that would
- *  answer if something asked them now. */
+const customHttpSources = new Set(["personal", "manual"]);
+
+function activePath(context) {
+  const session = context?.session;
+  if (session?.transport !== "http") return context?.peerLink?.transportPath?.() || null;
+  if (session.transportSource === "hosted") return "tunnel";
+  return customHttpSources.has(session.transportSource) ? "custom" : null;
+}
+
+function idleLabel(device) {
+  if (isPairingConnecting(device)) return "Connecting…";
+  if (!settingsAvailable(device)) return "Offline";
+  const unsupported = openedContext(device.id)?.unsupported;
+  if (unsupported === "bridge") return "Update required";
+  if (unsupported === "app") return "Reload required";
+  return "Offline";
+}
+
 function devicesNow() {
   const live = new Map(liveContexts().map((context) => [context.deviceId, context]));
   return App.devices.map((device) => {
     const context = live.get(device.id);
-    const session = context?.session;
     return {
       id: device.id,
       name: device.name,
       live: live.has(device.id),
-      // Its link is putting a failed path right in place (#123): held, but not
-      // answering until the restart lands.
       restoring: isRestoringInPlace(context),
-      // The peer path stays unknown until its first sample.
-      path: session?.transport === "http" ? "https" : context?.peerLink?.transportPath?.() || null,
-      terminalTransport: cachedTerminalTransport(device.id),
+      path: activePath(context),
+      hostname: context?.session?.transportHostname,
+      idleLabel: context ? undefined : idleLabel(device),
     };
   });
+}
+
+function terminalFallback(id) {
+  const session = openedContext(id)?.session;
+  if (session?.transport !== "http") return false;
+  const mode = session.transportSelectionKey && cachedTerminalTransport(id, session.transportSelectionKey);
+  return (mode ?? session.terminalTransport) === "webrtc";
+}
+
+export function markNothingAnswers(on) {
+  nothingAnswers = Boolean(on);
+  if (stopWatching.length) paint();
 }
 
 /** The ring's parts, made once and then kept: the button the ring is drawn on,
@@ -80,9 +109,9 @@ function partsOf(host) {
   let button = host.querySelector(".connection-status");
   if (!button) {
     host.innerHTML = `<button type="button" class="connection-status" data-state="" data-from=""
-        aria-haspopup="menu" aria-expanded="false"
+        aria-controls="connection-device-menu" aria-expanded="false"
       ><span class="connection-radiate" aria-hidden="true"></span><span class="connection-centre" aria-hidden="true"></span></button>
-      <div class="connection-menu" role="menu" aria-label="Devices" hidden></div>`;
+      <div class="connection-menu" id="connection-device-menu" role="group" aria-label="Devices" hidden></div>`;
     button = host.querySelector(".connection-status");
     mountBuildChannel(button);
     wirePress(host, button);
@@ -94,23 +123,27 @@ function partsOf(host) {
   };
 }
 
-/** One row per machine: what it is called, and what is true of it. Rows are
- *  not pressable — there is nothing to do to a machine from here, and a row
- *  that looks like a button and does nothing is a worse answer than a line of
- *  text. */
-const rowHtml = (row) =>
-  `<div class="mi" role="menuitem" data-device="${esc(row.id)}" data-status="${esc(row.status)}"><span class="mt">${esc(row.name)}</span><span class="md">${esc(row.label)}</span></div>`;
+function paintMenu(menu, status) {
+  const notice = nothingAnswers && status.connectedCount === 0
+    ? `<div class="connection-device-detail connection-account-offline">${nothingAnswersMark}</div>` : "";
+  const html = notice + status.rows.map((row) =>
+    connectionRowHtml(row, deviceFor(row.id), row.status === CONNECTED && terminalFallback(row.id))).join("");
+  if (html === paintedRows) return;
+  paintedRows = html;
+  const focusRow = document.activeElement.closest(".mi");
+  const focusedDevice = menu.contains(focusRow) ? focusRow.dataset.device : null;
+  const scrollTop = menu.scrollTop;
+  menu.innerHTML = html;
+  if (menu.hidden) return;
+  positionOpenMenu();
+  menu.scrollTop = scrollTop;
+  if (focusedDevice) restoreRowFocus(menu, focusedDevice);
+}
 
-/** What the menu is showing, so a tick that moves a countdown redraws it and a
- *  repaint that moves nothing leaves it alone. */
-const rowsSignature = (rows) => rows.map((row) => `${row.id}:${row.status}:${row.label}`).join("|");
-
-function paintMenu(menu, rows) {
-  const signature = rowsSignature(rows);
-  if (menu.dataset.rows === signature) return;
-  menu.dataset.rows = signature;
-  menu.innerHTML = rows.map(rowHtml).join("");
-  if (!menu.hidden) positionOpenMenu();
+function restoreRowFocus(menu, deviceId) {
+  const row = [...menu.querySelectorAll(".mi")].find((item) => item.dataset.device === deviceId);
+  const target = row?.querySelector("button") || row || menu.previousElementSibling;
+  target.focus({ preventScroll: true });
 }
 
 // ─── The press ───────────────────────────────────────────────────────────────
@@ -142,10 +175,10 @@ const menuIsOpen = (button) => button.getAttribute("aria-expanded") === "true";
 function setMenuOpen(host, open, { restoreFocus = false } = {}) {
   if (menuRecord) {
     restoreMenuFocus = restoreFocus;
-    void menuRecord.write({ open });
-    return;
+    return menuRecord.write({ open });
   }
   paintMenuOpen(host, open, restoreFocus);
+  return Promise.resolve();
 }
 
 function paintMenuOpen(host, open, restoreFocus = false) {
@@ -161,11 +194,13 @@ function paintMenuOpen(host, open, restoreFocus = false) {
     window.addEventListener("resize", positionOpenMenu);
     host.ownerDocument.addEventListener("keydown", onMenuKey, true);
     host.ownerDocument.addEventListener("pointerdown", onOutsidePress, true);
+    host.ownerDocument.addEventListener("focusin", onOutsidePress, true);
     return;
   }
   window.removeEventListener("resize", positionOpenMenu);
   host.ownerDocument.removeEventListener("keydown", onMenuKey, true);
   host.ownerDocument.removeEventListener("pointerdown", onOutsidePress, true);
+  host.ownerDocument.removeEventListener("focusin", onOutsidePress, true);
   // Only where the reader shut it themselves: an outside press has already put
   // the focus where they meant it to go.
   if (restoreFocus) button?.focus();
@@ -176,6 +211,7 @@ function onMenuKey(event) {
   const host = document.getElementById("connection-status");
   if (!host) return;
   event.preventDefault();
+  event.stopPropagation();
   setMenuOpen(host, false, { restoreFocus: true });
 }
 
@@ -185,10 +221,38 @@ function onOutsidePress(event) {
   setMenuOpen(host, false);
 }
 
-/** The press itself. A `<button>`, so Enter and Space are the browser's own
- *  and nothing here re-implements them. */
+const navigationKeys = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+
+function nextSettingIndex(key, index, length) {
+  if (key === "Home") return 0;
+  if (key === "End" || (key === "ArrowUp" && index < 0)) return length - 1;
+  return (index + (key === "ArrowUp" ? -1 : 1) + length) % length;
+}
+
+async function moveSettingsFocus(event, host, button) {
+  if (!navigationKeys.has(event.key)) return;
+  event.preventDefault();
+  if (!menuIsOpen(button)) await setMenuOpen(host, true);
+  if (!menuIsOpen(button)) return;
+  const settings = [...host.querySelectorAll("[data-settings-device]")];
+  const index = settings.indexOf(document.activeElement);
+  settings[nextSettingIndex(event.key, index, settings.length)]?.focus();
+}
+
 function wirePress(host, button) {
   button.onclick = () => setMenuOpen(host, !menuIsOpen(button), { restoreFocus: true });
+  host.onkeydown = (event) => { void moveSettingsFocus(event, host, button); };
+  host.querySelector(".connection-menu").onclick = (event) => {
+    const id = event.target.closest("[data-settings-device]")?.dataset.settingsDevice;
+    if (!id) return;
+    if (!settingsAvailable(deviceFor(id))) {
+      paint();
+      return;
+    }
+    button.focus({ preventScroll: true });
+    void setMenuOpen(host, false);
+    goFromInbox({ name: "device", id });
+  };
 }
 
 /** Tell a screen reader what the ring now says — once per state, never once
@@ -203,10 +267,16 @@ function paint() {
   const host = document.getElementById("connection-status");
   if (!host) return;
   const status = connectionStatus({ devices: devicesNow(), recoveries: deviceRecoverySnapshot() });
-  const signature = `${status.visible}|${status.state}|${status.centre}|${status.label}|${rowsSignature(status.rows)}`;
+  const { button, centre, menu } = partsOf(host);
+  paintMenu(menu, status);
+  paintRing(host, button, centre, status);
+  keepTime(status.ticking);
+}
+
+function paintRing(host, button, centre, status) {
+  const signature = `${status.visible}|${status.state}|${status.centre}|${status.label}`;
   if (signature === painted) return;
   painted = signature;
-  const { button, centre, menu } = partsOf(host);
   if (status.state !== shownState) {
     // Where the change is coming from, for the stylesheet to animate out of.
     button.dataset.from = shownState;
@@ -221,11 +291,9 @@ function paint() {
   button.setAttribute("aria-label", status.label);
   button.setAttribute("title", status.label);
   centre.textContent = status.centre;
-  paintMenu(menu, status.rows);
   // A machine that has gone takes its menu with it: a menu standing over an
   // account with nothing in it is a menu about nothing.
   if (!status.visible && menuIsOpen(button)) setMenuOpen(host, false);
-  keepTime(status.ticking);
 }
 
 /** The countdown's own clock. Only a wait has one: a ring that is not counting
@@ -243,19 +311,38 @@ function paintSync(button) {
   button?.classList.toggle("connection-status--syncing", syncActive && shownState === "connected");
 }
 
+function paintUsageLimits() {
+  clearTimeout(limitTimer);
+  const wait = untilAnyTextChanges(App.devices.map((device) => device.id));
+  limitTimer = wait === null ? null : setTimeout(paintUsageLimits, wait);
+  paint();
+}
+
+function takeUpDevices() {
+  for (const device of App.devices) void readCachedUsageLimits(device.id);
+  paintUsageLimits();
+}
+
 export function mountConnectionStatus() {
   unmountConnectionStatus();
-  stopRecoveryWatch = onDeviceRecoveryChanged(paint);
-  stopDeviceWatch = onDeviceStateChanged(paint);
-  stopTerminalWatch = onHttpPreferencesChanged(paint);
-  paint();
-  stopSyncWatch = subscribeConnectionSync((active) => {
-    syncActive = active;
-    paintSync(document.querySelector("#connection-status .connection-status"));
-  });
+  stopWatching = [
+    onDeviceRecoveryChanged(paint),
+    onDeviceStateChanged(paint),
+    onHttpPreferencesChanged(paint),
+    onBridgeUpdatesChanged(paint),
+    onPairingChanged(paint),
+    onDevicesChanged(takeUpDevices),
+    onUsageLimitsChanged(paintUsageLimits),
+    subscribeConnectionSync((active) => {
+      syncActive = active;
+      paintSync(document.querySelector("#connection-status .connection-status"));
+    }),
+  ];
+  void readCachedDevices();
+  takeUpDevices();
   menuRecord = watchUiState(uiAddress({ view: "connection", kind: "menu" }), (saved) => {
     const host = document.getElementById("connection-status");
-    if (host) paintMenuOpen(host, Boolean(saved?.open), restoreMenuFocus);
+    if (host) paintMenuOpen(host, Boolean(saved?.open) && !host.hidden, restoreMenuFocus);
     restoreMenuFocus = false;
   });
   return unmountConnectionStatus;
@@ -264,14 +351,13 @@ export function mountConnectionStatus() {
 export function unmountConnectionStatus() {
   menuRecord?.dispose();
   menuRecord = null;
-  stopRecoveryWatch?.();
-  stopRecoveryWatch = null;
-  stopDeviceWatch?.();
-  stopDeviceWatch = null;
-  stopTerminalWatch?.();
-  stopTerminalWatch = null;
-  stopSyncWatch?.();
-  stopSyncWatch = null;
+  for (const stop of stopWatching) stop();
+  stopWatching = [];
+  clearTimeout(limitTimer);
+  limitTimer = null;
+  nothingAnswers = false;
+  paintedRows = "";
+  restoreMenuFocus = false;
   keepTime(false);
   painted = "";
   shownState = "";
@@ -281,6 +367,7 @@ export function unmountConnectionStatus() {
     paintMenuOpen(host, false);
     host.hidden = true;
     host.innerHTML = "";
+    host.onkeydown = null;
     host.classList.remove("is-open");
   }
   const live = document.getElementById("connection-announcement");

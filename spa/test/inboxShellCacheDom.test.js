@@ -164,7 +164,7 @@ describe("the shared list header", () => {
     expect(document.querySelectorAll("#inbox-header [data-layout-menu]")).toHaveLength(1);
     expect($(".inbox-foot [data-inbox-view]")).toBeNull();
     expect($(".inbox-foot #nav-account")).not.toBeNull();
-    expect($(".inbox-foot #devpick")).not.toBeNull();
+    expect($(".inbox-foot #devpick")).toBeNull();
   });
 });
 

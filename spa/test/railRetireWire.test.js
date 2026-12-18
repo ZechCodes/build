@@ -285,7 +285,7 @@ async function standWithFirstReadHeld() {
   const asked = whenAsked("settings.get");
   await warmCache();
   app.initRouter();
-  devices.initDevicePicker();
+  await (await import("../src/core/deviceFilter.js")).mountDeviceFilterCache();
   await gate.boot();
   await asked;
   await vi.waitFor(() => expect(contexts.liveContexts()).toHaveLength(wire.listed.length));

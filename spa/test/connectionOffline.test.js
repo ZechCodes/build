@@ -104,7 +104,7 @@ const {
   syncDeviceRecoveryPresence,
   syncHome,
 } = await import("../src/connection.js");
-const { initDevicePicker, paintDevicePicker, stopWatchingPresence } = await import("../src/devices.js");
+const { stopWatchingPresence } = await import("../src/devices.js");
 const { clearMemoryCacheRecords, DEVICES_ADDRESS, readCached, writeCached } = await import("./memoryCache.js");
 const { startFeed, stopFeed, subscribeFeed } = await import("../src/core/taskFeed.js");
 const { startCacheSync, stopCacheSync, syncDevice } = await import("../src/core/cacheSync.js");
@@ -314,7 +314,7 @@ beforeEach(async () => {
   resetApplication();
   stopFeed();
   document.body.innerHTML =
-    '<div id="root"></div><div id="devpick"></div><div id="compose"></div><div id="inbox-list"></div>' +
+    '<div id="root"></div><div id="compose"></div><div id="inbox-list"></div>' +
     '<div id="connection-status" hidden></div><div id="connection-announcement" aria-live="polite"></div>';
   document.body.className = "";
   App.gated = false;
@@ -597,8 +597,8 @@ async function projectsOffered(expected) {
  *  below instead (plan stage 6). */
 const held = () => document.body.classList.contains("gated");
 
-/** What the picker says while nothing the account has can answer. */
-const nothingAnswersOnPicker = () => Boolean(document.querySelector(".device-picker-unreachable"));
+/** What the connection menu says while nothing the account has can answer. */
+const nothingAnswersInMenu = () => Boolean(document.querySelector(".connection-account-offline"));
 
 /** The account with nothing that can answer and no shell painted yet: a cold
  *  boot whose cache had nothing in it, which is the one state the whole-page
@@ -1037,10 +1037,10 @@ describe("per-device connections", () => {
 
   // The reader keeps their page when the last machine goes. Everything on it
   // came off the cache and is still true of the last thing Build saw, so the
-  // account running out of machines is said on the picker rather than by
+  // account running out of machines is said on the connection menu rather than by
   // taking the app away (plan stage 6).
-  it("keeps the painted app when the last device goes, and says so on the picker", async () => {
-    initDevicePicker();
+  it("keeps the painted app when the last device goes, and says so on the connection menu", async () => {
+    mountConnectionStatus();
     await connectEveryDevice();
     // The bridges went, so the account stopped calling them online — which is
     // what "offline" on this screen means.
@@ -1054,7 +1054,7 @@ describe("per-device connections", () => {
 
     expect(held()).toBe(false);
     expect(document.getElementById("waitlist")).toBeNull();
-    expect(nothingAnswersOnPicker()).toBe(true);
+    expect(nothingAnswersInMenu()).toBe(true);
   });
 
   it("keeps the shell mounted and schedules recovery when every online machine is unreachable", async () => {
@@ -1322,7 +1322,7 @@ describe("per-device connections", () => {
   // reader the app back, with the feed reading it again — no reload, and no
   // remount of the route the hold kept standing (#170).
   it("hands the app back the moment one device answers again", async () => {
-    initDevicePicker();
+    mountConnectionStatus();
     await connectEveryDevice();
     await paintFeed();
     devices = [away("dev-a", "Laptop"), away("dev-b", "Desktop")];
@@ -1330,17 +1330,17 @@ describe("per-device connections", () => {
     syncDeviceRecoveryPresence(devices);
     await loseTheLink("dev-a");
     await loseTheLink("dev-b");
-    expect(nothingAnswersOnPicker()).toBe(true);
+    expect(nothingAnswersInMenu()).toBe(true);
     routes.renderInbox.mockClear();
 
     await connectDevice("dev-a");
     await flush();
 
     expect(held()).toBe(false);
-    expect(nothingAnswersOnPicker()).toBe(false);
+    expect(nothingAnswersInMenu()).toBe(false);
     expect(routes.renderInbox).not.toHaveBeenCalled(); // the page the hold kept is the route
 
-    expect(document.getElementById("devpick").hidden).toBe(false);
+    expect(document.getElementById("connection-status").hidden).toBe(false);
     expect(feed.items.map((item) => item.deviceId)).toContain("dev-a");
   });
 
@@ -1350,7 +1350,7 @@ describe("per-device connections", () => {
   // shell's one hand-back — feed, sync, route — is still owed to the first
   // machine that answers.
   it("still hands the app back when a page stood on a machine's records before it answered", async () => {
-    initDevicePicker();
+    mountConnectionStatus();
     knownDeviceContext("dev-a");
     holdAppWhileNoDeviceAnswers();
     await flush();
@@ -1679,9 +1679,7 @@ describe("per-device connections", () => {
     expect(contexts.map((context) => context.deviceId)).toEqual(["dev-a", "dev-b"]);
   });
 
-  // The pick is where creation goes and what the picker names, so a race
-  // between two bridges must not decide it. The quicker device holds home only
-  // until the picked one lands.
+  // The creation device can land after another device has temporarily taken home.
   it("hands home to the picked device even when another one answers first", async () => {
     App.selectedDeviceId = "dev-b";
     slowMs.set("dev-b", 20);
@@ -1718,10 +1716,8 @@ describe("per-device connections", () => {
     expect(terminals.followTerminalDevice).toHaveBeenCalled();
   });
 
-  // Home is not a pointer anybody holds: it is what the account list and the
-  // pick say. The picked machine's bridge going is news about home, so
-  // everything that follows home — the terminals, the picker, the surfaces
-  // about here — moves to the device that can still answer.
+  // When the preferred device goes away, home-facing surfaces follow a device
+  // that can still answer.
   it("home falls back to the first online device when the picked one goes away", async () => {
     App.selectedDeviceId = "dev-b";
     await connectEveryDevice();
@@ -1758,21 +1754,17 @@ describe("per-device connections", () => {
     expect(liveIds()).toEqual(["dev-a", "dev-b"]);
   });
 
-  // The account has one control for home — Settings → Creation device — and it
-  // is the only writer of the pick. The picker is a filter over the account's
-  // list and says nothing about where creation goes, so a home move must not
-  // shut it in the reader's hand.
-  it("leaves an open device picker open when home moves", async () => {
+  // Changing the creation device leaves an open connection menu usable.
+  it("leaves the connection menu open when home moves", async () => {
     await connectEveryDevice();
-    initDevicePicker();
-    paintDevicePicker();
-    document.querySelector(".device-picker-toggle").click();
-    await vi.waitFor(() => expect(document.querySelector(".device-picker-menu").hidden).toBe(false));
+    mountConnectionStatus();
+    document.querySelector(".connection-status").click();
+    await vi.waitFor(() => expect(document.querySelector(".connection-menu").hidden).toBe(false));
 
     chooseCreationDevice("dev-b");
     await flush();
 
-    expect(document.querySelector(".device-picker-menu").hidden).toBe(false);
+    expect(document.querySelector(".connection-menu").hidden).toBe(false);
   });
 
   it("remembers the creation device the account picked, and follows it", async () => {
@@ -1821,8 +1813,7 @@ describe("per-device connections", () => {
 
   // The picked device coming back opens a session, and the landing already
   // names it home. Taking it in hand a second time on the way out re-points
-  // what is already pointed, repaints the picker, delivers a second identical
-  // snapshot and offers the capture queue twice.
+  // it, delivers a second identical snapshot and offers the capture queue twice.
   it("takes a newly opened home device in hand once, not twice", async () => {
     devices = [online("dev-a", "Laptop"), away("dev-b", "Desktop")];
     App.devices = devices;

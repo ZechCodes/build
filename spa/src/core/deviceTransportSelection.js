@@ -17,7 +17,7 @@ function httpsSelection(device, transport) {
 function legacySelection(preference) {
   if (preference?.selected !== "http") return webrtc;
   return { kind: "http", key: JSON.stringify(["manual", preference.origin]),
-    origin: preference.origin, wssOnly: false };
+    origin: preference.origin, source: "manual", wssOnly: false };
 }
 
 const bySource = new Map([

@@ -39,7 +39,7 @@ import { createReadRetry } from "./transientRead.js";
 import { deviceSession, deviceWatch } from "./deviceReconnect.js";
 import { trailingRead } from "./trailingRead.js";
 import { onReaderReturns, readerIsHere } from "./readerPresence.js";
-import { isFinished, taskOutcomeLabel } from "./trackerModel.js";
+import { isFinished, isPullRequestTask, taskOutcomeLabel } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
 import { taskLinkRows } from "./trackerLinks.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
@@ -827,7 +827,7 @@ export function mountTaskPage(host, options) {
     const task = state.task;
     const terminal = isFinished(task);
     const notice = field.form.querySelector("[data-task-comment-terminal]");
-    const pr = task?.review_summary?.mode === "pull_request";
+    const pr = isPullRequestTask(task);
     const message = terminal ? `This task is ${taskOutcomeLabel(task)}. ${pr
       ? taskOutcomeLabel(task) === "Closed" ? "Reopen the review to comment." : ""
       : "Change its status to an active status to comment."}`.trim() : "";

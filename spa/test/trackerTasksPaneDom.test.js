@@ -253,7 +253,7 @@ it.each([false, true])("keeps selected wire spelling and canonical aggregate add
   try {
     await mount();
     await chooseFilter("label", "API");
-    const canonical = { project_id: "proj-1", state: "open", label: "api" };
+    const canonical = { project_id: "proj-1", label: "api" };
     await vi.waitFor(async () => expect((await trackerCache.readTasksQueryRecord("dev-1", "proj-1", canonical))?.tasks
       .map(({ id }) => id)).toEqual([row.id]));
     expect(listed("tasks.list").some(([, params]) => params.label === "API")).toBe(true);
@@ -269,9 +269,9 @@ it.each([false, true])("keeps selected wire spelling and canonical aggregate add
 
 it("paints one engine-owned canonical query for Bug then bug mounts without a whole list", async () => {
   durable.owns = true;
-  const params = { project_id: "proj-1", state: "open", label: "bug" };
+  const params = { project_id: "proj-1", label: "bug" };
   const { projectSyncScope } = await vi.importActual("../src/core/scopedSyncRegistry.js");
-  const scope = projectSyncScope("proj-1", { state: "open", label: "Bug" });
+  const scope = projectSyncScope("proj-1", { label: "Bug" });
   const { createScopedTaskSyncCache } = await import("../src/core/scopedTaskSyncCache.js");
   const { createScopedSyncEngine } = await import("../src/core/scopedSyncEngine.js");
   const { body: _body, attachments, ...row } = task({ id: "engine-alias-task", title: "Engine alias task", labels: ["Bug"], attachments: [] });
@@ -335,7 +335,8 @@ it.each([false, true])("keeps a newer canonical query over a matching pre-upgrad
 
 it("lets a canonical publication overtake an in-flight pre-upgrade raw query fallback", async () => {
   durable.owns = true;
-  const raw = { project_id: "proj-1", state: "open", label: "Bug" }, canonical = { ...raw, label: "bug" };
+  const raw = { project_id: "proj-1", state: "open", label: "Bug" };
+  const canonical = { project_id: "proj-1", label: "bug" };
   await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", raw,
     trackerCache.tasksRecord([task({ id: "held-bug", title: "Held legacy Bug", labels: ["Bug"] })], columns(), 100));
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
@@ -411,7 +412,7 @@ it("bounds legacy fallback storage scans, record attempts and concurrency while 
 
 it("leaves legacy matches beyond the bounded key window for normal canonical recovery", async () => {
   durable.owns = true;
-  const canonical = { project_id: "proj-1", state: "open", label: "zzz" };
+  const canonical = { project_id: "proj-1", label: "zzz" };
   for (let index = 0; index < 40; index += 1) {
     await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", { ...canonical, label: `A${String(index).padStart(3, "0")}` }), { tasks: [] });
   }
@@ -541,7 +542,8 @@ describe("device-scoped waiting assignments from the pane", () => {
     const actual = await vi.importActual("../src/core/trackerAssigneePicker.js");
     openAssigneePicker.mockImplementationOnce(actual.openAssigneePicker);
     await mount({ view });
-    host.querySelector("[data-task-assign]").click();
+    const assign = await painted((root) => root.querySelector(`[data-task="${held.id}"] [data-task-assign]`), host);
+    assign.click();
     await flush();
     const select = document.querySelector("[data-assignee-select]");
     select.value = "new_workspace";
@@ -604,9 +606,8 @@ describe("device-scoped waiting assignments from the pane", () => {
     await openRealPicker(held, view, { holdDetail: true });
     const authority = contexts.greetingInFlight(context);
     document.querySelector("[data-assign-go]").click();
-    await flush();
+    await vi.waitFor(() => expect(document.querySelector("[data-assign-go]").disabled).toBe(true));
     expect(listed("tasks.assign")).toEqual([]);
-    expect(document.querySelector("[data-assign-go]").disabled).toBe(true);
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [{ ...held,
       updated_at: "2026-08-21T10:01:00Z",
       dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] },
@@ -1187,6 +1188,7 @@ describe("the list", () => {
 describe("the filters", () => {
   // A filter is a param, not a client-side pass over everything.
   it("sends each one to tasks.list", async () => {
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: [...columns(), { id: "closed", name: "Closed" }] });
     await mount();
     call.mockClear();
     await chooseFilter("status", "open");
@@ -1268,7 +1270,8 @@ describe("the board", () => {
 
   it("labels Done and Closed separately on the board", async () => {
     await board();
-    expect(host.querySelector('[data-column="done"] .task-state').getAttribute("title")).toBe("Done");
+    const done = await painted((root) => root.querySelector('[data-column="done"] .task-state'), host);
+    expect(done.getAttribute("title")).toBe("Done");
     expect(host.querySelector('[data-column="closed"] .task-column-head').getAttribute("title")).toContain("discarded");
   });
 
@@ -1550,6 +1553,7 @@ describe("the two presses", () => {
         : new Promise(() => {}), // the list never answers
     );
     await fileIt();
+    await painted((root) => root.querySelector('[data-task="task-20"]'), host);
   };
 
   it("puts the new row in the list without rebuilding the rows around it", async () => {
@@ -2082,11 +2086,15 @@ describe("what the tab opens on", () => {
 
   const chooseStatus = (value) => chooseFilter("status", value);
 
-  it("asks the bridge for open tasks, and draws only those", async () => {
-    call = listing();
+  it("keeps a legacy Done task whose stored state is closed after a live read", async () => {
+    const done = task({ number: 13, id: "task-13", title: "Completed before bookkeeping", state: "closed", status: "done" });
+    call = vi.fn(async (method, params) => {
+      if (method !== "tasks.list") return {};
+      return { tasks: [done, ...OPEN_AND_CLOSED].filter((row) => !params.state || row.state === params.state) };
+    });
     await mount();
-    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1", state: "open" });
-    expect(titles()).toEqual(["Still open"]);
+    expect(titles()).toEqual(["Completed before bookkeeping", "Still open"]);
+    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1" });
   });
 
   it("offers Any status and Closed through the same selector", async () => {
@@ -2232,7 +2240,7 @@ it("registers a changed durable query before releasing the previous mounted quer
   durable.owns = true;
   await mount();
   const registrations = durable.register.mock.calls.length, releases = durable.release.mock.calls.length;
-  await chooseFilter("status", "closed");
+  await chooseFilter("status", "done");
   await called(durable.register, () => durable.register.mock.calls.length >= registrations + 1);
   expect(durable.register).toHaveBeenCalledTimes(registrations + 1);
   expect(durable.release).toHaveBeenCalledTimes(releases + 1);

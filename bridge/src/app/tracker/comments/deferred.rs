@@ -17,6 +17,7 @@ pub(in crate::app::tracker) struct DeferredCommentWrite {
     pub check: AnchorCommitCheck,
     pub post: Option<DeferredCommentPost>,
     pub secret_request: Option<TaskSecretRequest>,
+    pub device_files: Option<Value>,
     pub agent_files: Vec<Value>,
 }
 
@@ -45,6 +46,7 @@ impl DeferredGitWork for DeferredCommentWrite {
             write,
             &now,
             self.secret_request.as_ref(),
+            self.device_files.as_ref(),
             &self.agent_files,
         )?;
         match &self.post {

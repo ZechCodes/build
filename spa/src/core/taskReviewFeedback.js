@@ -40,6 +40,7 @@ export function mountTaskReviewFeedback(host, options) {
   let sending = false;
   let confirming = false;
   let state = { drafts: [], summary: "" };
+  const refreshedFailures = new Set();
   host.innerHTML = `<section class="task-review-pending" data-review-pending aria-label="Pending review comments">
     <h3>Pending <span data-review-count>0</span></h3><p class="sub" data-review-draft-revision></p>
     <table data-review-reply-composer><tbody></tbody></table><ol data-review-drafts></ol><label class="create-label">Summary (optional)<textarea rows="2" data-review-summary ${fieldTraits("prose")} placeholder="Summarize your review"></textarea></label>
@@ -52,7 +53,11 @@ export function mountTaskReviewFeedback(host, options) {
   const summary = host.querySelector('[data-review-summary]');
   const historical = () => Boolean(latestSnapshotId()) && latestSnapshotId() !== snapshotIdOf(snapshot);
   const batch = createTaskReviewBatch({ deviceId, projectId, taskId, taskNumber, snapshot, callRpc, writeOperations, priorAnchors,
-    onChange: (saved) => { state = saved; paint(); } });
+    onChange: (saved) => {
+      state = saved;
+      if (saved.failure) refreshTerminalFailure(saved.failure.code, saved.failure.operationId);
+      paint();
+    } });
   const composer = createReviewInlineComposer({ batch, snapshotNumber: snapshot.number, placeComposer: (row, anchor) => {
     if (!placeComposer?.(row, anchor)) host.querySelector('[data-review-reply-composer] tbody').append(row);
   } });
@@ -93,10 +98,16 @@ export function mountTaskReviewFeedback(host, options) {
   const opinionAllowed = () => allowComments() && allowOpinion && !historical();
   const verdictAllowed = (verdict) => opinionAllowed() && (verdict !== "reject" || canReject && decidingReviewer(reviewer, task));
   const busy = () => sending || Boolean(state.submission);
+  function refreshTerminalFailure(code, operationId) {
+    if (disposed || code !== "task_terminal" || refreshedFailures.has(operationId)) return;
+    if (operationId) refreshedFailures.add(operationId);
+    void Promise.resolve(options.onTerminal?.()).catch(() => {});
+  }
+
   function reportFailure(error) {
     if (disposed) return;
     notifyError("Could not submit review", messageOf(error));
-    if (error.code === "task_terminal" || error.error_code === "task_terminal") void options.onTerminal?.();
+    refreshTerminalFailure(error.error_code || error.code, error.operation_id);
   }
 
   function canSend(verdict) {

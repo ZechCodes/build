@@ -47,6 +47,7 @@ fn repair_batch(tx: &Transaction<'_>, after: &str) -> Result<String, StoreError>
     for (id, old_status, old_state, status, review_completed_at) in &tasks {
         repair(tx, id, status, review_completed_at.as_deref())?;
         if status != old_status || (status == CLOSED_STATUS) != (old_state == "closed") {
+            crate::store::waiting_on::reconcile_repaired_terminal(tx, id)?;
             task_summaries::task_dependents_refresh(tx, id)?;
             task_summaries::task_prerequisites_refresh(tx, id)?;
         }

@@ -186,6 +186,108 @@ fn terminal_startup_repair_uses_the_pr_outcome_over_the_old_board_column() {
 }
 
 #[test]
+fn terminal_startup_repair_releases_a_waiting_assignment_without_a_historical_notice() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(home.path()).unwrap();
+    let review = publish(&store);
+    store
+        .finish_review(&review.task_id, review.version, &Actor::User, "Integrated")
+        .unwrap();
+    {
+        let db = store.connection();
+        db.execute(
+            "DELETE FROM meta WHERE key='tracker_terminal_status_v1'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE reviews SET record=json_set(record,'$.pull_request.status','merged')
+            WHERE task_id=?1",
+            [&review.task_id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE tracker_tasks SET status='ready',state='open',
+            record=json_set(record,'$.status','ready','$.state','open','$.closed_at',NULL)
+            WHERE id=?1",
+            [&review.task_id],
+        )
+        .unwrap();
+    }
+    let dependent = store
+        .create_tracker_task(
+            Task::drafted("/repo", "Waits on legacy review", Actor::User, NOW),
+            &[],
+        )
+        .unwrap();
+    store
+        .edit_waiting_on(
+            "/repo",
+            &dependent.id,
+            &[review.task_id],
+            &[],
+            &Actor::User,
+            NOW,
+        )
+        .unwrap();
+    let intent = store
+        .accept_delivery_intent(
+            &dependent,
+            &[],
+            crate::store::DeliveryIntent {
+                id: String::new(),
+                task_id: dependent.id.clone(),
+                project_path: dependent.project_path.clone(),
+                generation: 0,
+                target: serde_json::json!({"kind":"new_agent"}),
+                actor: Actor::User,
+                sender: None,
+                note: Some("Existing assignment".into()),
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: serde_json::Value::Null,
+                admitted: None,
+                error: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(intent.state, "waiting");
+    while store.reconcile_waiting_on(20).unwrap().pending {}
+    let history = store.load_tracker_timeline(&dependent.id).unwrap();
+    let notices = delivery_notice_count(&store);
+    drop(store);
+
+    let reopened_store = Store::new(home.path()).unwrap();
+    let ready = reopened_store.delivery_intents_ready(10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].operation_id, intent.operation_id);
+    assert_eq!(ready[0].state, "queued");
+    let blocked: bool = reopened_store
+        .connection()
+        .query_row(
+            "SELECT blocked FROM tracker_dependency_readiness WHERE task_id=?1",
+            [&dependent.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!blocked);
+    assert_eq!(
+        reopened_store.load_tracker_timeline(&dependent.id).unwrap(),
+        history
+    );
+    assert_eq!(delivery_notice_count(&reopened_store), notices);
+}
+
+fn delivery_notice_count(store: &Store) -> i64 {
+    store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM tracker_delivery_notices", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+#[test]
 fn opinion_on_closed_pr_is_rejected_without_writing_a_comment() {
     let home = tempfile::tempdir().unwrap();
     let store = Store::new(home.path()).unwrap();

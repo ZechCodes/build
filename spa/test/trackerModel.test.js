@@ -16,6 +16,7 @@ import {
   priorityLabel,
   sameAssignee,
   taskStatus,
+  taskStatusChoices,
 } from "../src/core/trackerModel.js";
 
 describe("the columns a board draws", () => {
@@ -73,6 +74,18 @@ describe("legacy task status", () => {
   it("preserves completed work and reads legacy discards as Closed", () => {
     expect(taskStatus({ state: "closed", status: "done" })).toBe("done");
     expect(taskStatus({ state: "closed", status: "ready" })).toBe("closed");
+  });
+
+  describe.each([{}, { mode: "pull_request" }])("own PR summary with mode fields %j", (mode) => {
+    it.each([["rejected", "done", "closed"], ["closed", "done", "closed"], ["merged", "ready", "done"]])(
+      "uses the %s outcome for placement and status choices", (reviewStatus, oldStatus, status) => {
+        const task = { id: "task-1", state: "open", status: oldStatus,
+          review_summary: { ...mode, task_id: "task-1", workspace_id: "workspace-1", version: 2, status: reviewStatus } };
+        expect(taskStatus(task)).toBe(status);
+        expect(taskStatusChoices(task).map(({ id }) => id)).toEqual([status]);
+        expect(taskStatus({ ...task, id: "task-2" })).toBe(oldStatus);
+      },
+    );
   });
 });
 

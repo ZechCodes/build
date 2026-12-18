@@ -814,6 +814,7 @@ impl AppState {
                 check,
                 post: asks.post,
                 secret_request: asks.secret,
+                device_files: None,
                 agent_files: attachments.to_vec(),
             });
         }
@@ -824,6 +825,7 @@ impl AppState {
             write,
             &now,
             asks.secret.as_ref(),
+            None,
             attachments,
         )
     }

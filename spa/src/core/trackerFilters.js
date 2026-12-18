@@ -1,5 +1,5 @@
-// The Tasks tab's filters: status, assignee and label. The Open and Done
-// selection uses the existing wire state filter.
+// The Tasks tab's filters: status, assignee and label. Open and Done uses
+// canonical state where the bridge advertises Closed and a local pass otherwise.
 //
 // They match `tasks.list`'s params one for one, so a filter is a PARAM and not
 // a client-side pass over everything — the bridge answers the narrowed list.
@@ -72,9 +72,9 @@ function statusParams(filters, advertisedColumns) {
   const status = onlyOne(filters.status);
   const state = onlyOne(filters.state);
   const canonical = supportsClosedStatus(advertisedColumns);
-  // The old bridge cannot select both legacy forms of a Closed task in one
-  // request. Its broad pages are filtered through taskStatus after caching.
-  if (!canonical && (status === "closed" || advertisedColumns && state === "closed")) return {};
+  // Legacy raw state can exclude ordinary Done rows and miss discarded PRs.
+  // Paint broad pages through taskStatus after caching.
+  if (!canonical && (status === "closed" || (!status && state))) return {};
   if (status === "closed" || status === "done") return { status };
   return { ...(status ? { status } : {}), ...(state ? { state } : {}) };
 }

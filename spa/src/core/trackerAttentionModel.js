@@ -84,7 +84,8 @@ export const unreadAsks = (task, detail, askedOnly = false, reviewSupport = {}) 
 };
 
 const isReadScopedAsk = (entry, task, reviewSupport) =>
-  isTimelineAsk(entry, task) || (reviewSupport.verdictDelivery && isServiceAsk(entry));
+  task?.has_unread_transient_mentions !== false
+  && (isTimelineAsk(entry, task) || (reviewSupport.verdictDelivery && isServiceAsk(entry)));
 
 const isKnownPendingAsk = (entry, task, held) => task?.has_pending_asks === true && entry.ask_pending === true
   && (task.ask_resolution ?? null) === timelineAskResolution(held);
@@ -156,7 +157,7 @@ const holdingAgentOf = (task, knownAgents, projectAgent) => {
 const serviceHistoryIsCurrent = (task, detail) => !timelineNeedsCounters(detail) && !changedSince(task, detail);
 const taskReadMark = (task, detail) => latestTaskMark(detail?.task?.read_through, task?.read_through) || "";
 
-export function hasUnreadReviewServiceAsk(task, detail, reviewSupport = {}) {
+function hasLegacyReviewServiceAsk(task, detail, reviewSupport = {}) {
   if (isFinished(task) || !reviewSupport.verdictDelivery || task?.watched !== true) return false;
   if (timelineNeedsCounters(detail)) {
     const count = partialTimelineCount(task, detail, "unread_service_mentions");
@@ -217,8 +218,9 @@ const attentionReasonsOf = (task, detail, inboxRow, askedOnly, reviewSupport) =>
     : reasonsOf(task, hasUnreadAsk(task, detail, inboxRow, askedOnly, reviewSupport), askedOnly,
         requiresReply(task, detail, reviewSupport), reviewSupport);
 
-const requiresReply = (task, detail, reviewSupport) =>
-  task?.has_pending_asks === true || hasUnreadReviewServiceAsk(task, detail, reviewSupport);
+// Current bridges include service notices in the transient flag, with the reopen cutoff applied.
+const requiresReply = (task, detail, reviewSupport) => task?.has_pending_asks === true
+  || (typeof task?.has_unread_transient_mentions !== "boolean" && hasLegacyReviewServiceAsk(task, detail, reviewSupport));
 
 /** Why a watched task is in the inbox (#125): the same reasons as Needs you,
  *  read from the cached task records alone. The task's own `watched` is the

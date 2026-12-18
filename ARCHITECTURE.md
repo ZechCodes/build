@@ -3577,8 +3577,9 @@ An eligible unmerged PR reopens through the versioned review operation.
 The startup repair in `store/tracker/terminal_migration.rs` maps old ordinary
 Done-plus-Closed rows to Done and other legacy closures to Closed. Review
 metadata takes precedence for a task's own PR. A bounded checkpoint lets the
-repair resume and refresh persisted task summaries without replaying timeline
-entries or dependency notices. Done and Closed both release ordinary waits.
+repair resume, refresh persisted task summaries and reconcile existing waiting
+assignments without replaying timeline entries or dependency notices.
+Done and Closed both release ordinary waits.
 The dependency record says `resolved_by: "done"` for completion and
 `resolved_by: "close"` for discard. Reopening recomputes retained edges.
 
@@ -3592,10 +3593,13 @@ Terminal refusal leaves the timeline, watch, notification and delivery state
 untouched. The SPA refreshes the cached task on refusal and keeps the draft.
 
 `tasks.columns` advertises Closed. The SPA uses this to select canonical
-`tasks.update` writes and a Closed list query. On older bridges it uses the
-legacy close and reopen verbs and finds Closed tasks by classifying broad list
-pages. It uses PR summaries to resolve old review rows before task detail loads.
-The board and list use one status selector with preserved saved choices.
+`tasks.update` writes and terminal list queries. On older bridges it uses the
+legacy close and reopen verbs and classifies broad list pages for Open and Done
+and Closed. It uses the task's own versioned PR summary to classify review
+outcomes in both full and compact reads. The board and list use one status
+selector with preserved saved choices. A current bridge's transient attention
+flag includes review notices and applies the reopening cutoff before the SPA
+decides what belongs in Needs you.
 
 ### Task reviews
 

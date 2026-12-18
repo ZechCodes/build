@@ -109,7 +109,7 @@ const validLegacyPaneQuery = (cached) => Array.isArray(cached?.value?.tasks)
 
 async function readLegacyPaneQueries(deviceId, projectId, aliases) {
   let newest;
-  for (const params of aliases.slice(0, LEGACY_QUERY_RECORD_LIMIT)) {
+  for (const params of aliases) {
     const cached = await readTasksQueryCached(deviceId, projectId, params);
     if (!validLegacyPaneQuery(cached)) continue;
     if (!newest || listAskedAt(cached) > listAskedAt(newest.cached)) newest = { cached, params };
@@ -117,16 +117,25 @@ async function readLegacyPaneQueries(deviceId, projectId, aliases) {
   return newest;
 }
 
-async function readCachedPaneQuery(deviceId, projectId, params) {
+async function readCachedPaneQuery(deviceId, projectId, params, visibilityPreview) {
   const canonical = await readTasksQueryCached(deviceId, projectId, params);
   if (canonical) return { cached: canonical, params };
   // Read matching pre-canonical cache addresses without copying their bytes
   // into a newer authority. Their read order and actual origin remain intact.
   // The fallback window bounds both storage enumeration and deserialization:
-  // at most 32 keys and eight matching record attempts, read one at a time.
+  // at most 32 keys and eight alias records, read one at a time.
   const subs = await cachedSubKeys(deviceId, projectId, TRACKER_TASKS_QUERY_KIND, LEGACY_QUERY_KEY_LIMIT);
-  const aliases = subs.map((sub) => legacyPaneQueryParams(sub, params)).filter(Boolean);
-  const legacy = await readLegacyPaneQueries(deviceId, projectId, aliases);
+  const aliases = subs.map((sub) => legacyPaneQueryParams(sub, params)).filter(Boolean).slice(0, LEGACY_QUERY_RECORD_LIMIT);
+  let legacy = await readLegacyPaneQueries(deviceId, projectId, aliases);
+  if (!legacy && visibilityPreview) {
+    const preview = await readTasksQueryCached(deviceId, projectId, visibilityPreview);
+    if (validLegacyPaneQuery(preview)) legacy = { cached: preview, params: visibilityPreview };
+    else {
+      const remaining = LEGACY_QUERY_RECORD_LIMIT - aliases.length;
+      const scopedAliases = subs.map((sub) => legacyPaneQueryParams(sub, visibilityPreview)).filter(Boolean).slice(0, remaining);
+      legacy = await readLegacyPaneQueries(deviceId, projectId, scopedAliases);
+    }
+  }
   // A journal publication may have arrived while a legacy read was waiting.
   const current = await readTasksQueryCached(deviceId, projectId, params);
   return current ? { cached: current, params } : legacy;
@@ -573,31 +582,26 @@ export function mountTasksPane(host, options) {
 
   const currentQuery = (serial) => !state.disposed && serial === querySerial;
 
-  function legacyVisibilityParams(params, selectedStatus) {
+  function legacyVisibilityParams(params, selectedStatus, selectedVisibility) {
     if (params.state) return null;
     if (selectedStatus === "closed") {
       const { status: _status, ...rest } = params;
       return { ...rest, state: "closed" };
     }
+    if (selectedVisibility) return { ...params, state: selectedVisibility };
     return params.status || state.view === BOARD_VIEW ? { ...params, state: "open" } : null;
   }
 
-  async function readPaneQuery(params, selectedStatus) {
+  async function readPaneQuery(params, selectedStatus, selectedVisibility) {
     const { deviceId, projectId } = state;
-    const query = await readCachedPaneQuery(deviceId, projectId, params);
-    if (query) return query;
-    const legacy = legacyVisibilityParams(params, selectedStatus);
-    if (!legacy) return null;
-    const preview = await readCachedPaneQuery(deviceId, projectId, taskListCacheParams(legacy));
-    if (!preview) return null;
-    const current = await readTasksQueryCached(deviceId, projectId, params);
-    return current ? { cached: current, params } : preview;
+    const legacy = legacyVisibilityParams(params, selectedStatus, selectedVisibility);
+    return readCachedPaneQuery(deviceId, projectId, params, legacy && taskListCacheParams(legacy));
   }
 
   async function paintFromQuery(params, serial = querySerial) {
-    const selectedStatus = state.filters.status;
-    const accepts = () => currentQuery(serial) && selectedStatus === state.filters.status;
-    const query = await readPaneQuery(params, selectedStatus);
+    const { status, state: visibility } = state.filters;
+    const accepts = () => currentQuery(serial) && status === state.filters.status && visibility === state.filters.state;
+    const query = await readPaneQuery(params, status, visibility);
     if (!accepts() || !query) return;
     const { cached, params: cachedParams } = query;
     const record = cached.value;
@@ -649,7 +653,10 @@ export function mountTasksPane(host, options) {
     const serial = querySerial;
     const address = tasksQueryAddress(state.deviceId, state.projectId, params);
     queryUnsubscribe = subscribeCache({ ...address, sub: undefined }, (changed) => {
-      if (!changed.sub || changed.sub === address.sub || legacyPaneQueryParams(changed.sub, params)) void paintFromQuery(params, serial);
+      const legacy = legacyVisibilityParams(params, state.filters.status, state.filters.state);
+      if (!changed.sub || changed.sub === address.sub || legacyPaneQueryParams(changed.sub, params)
+          || (legacy && (changed.sub === tasksQueryAddress(state.deviceId, state.projectId, legacy).sub
+            || legacyPaneQueryParams(changed.sub, taskListCacheParams(legacy))))) void paintFromQuery(params, serial);
     });
     void paintFromQuery(params, serial);
   }

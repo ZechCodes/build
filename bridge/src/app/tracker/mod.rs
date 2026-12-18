@@ -260,7 +260,10 @@ impl AppState {
         task.require_commentable()?;
         let body = edits::comment_body(params, secret_request.is_some())?;
         let refs = refs::fenced_refs(params, &task, &self.task_checkout_ids(&task))?;
-        let attachments = self.parse_task_attachments(params)?;
+        let device_files = params
+            .get("attachments")
+            .filter(|files| !files.is_null())
+            .map(|files| json!({"attachments": files}));
         let metadata = comments::CommentMetadata::from_params(self, &task.id, params)?;
         let now = crate::store::now_rfc3339();
         let comment = TaskComment {
@@ -276,7 +279,7 @@ impl AppState {
             ask_pending: false,
             notifies_user: false,
             refs,
-            attachments,
+            attachments: Vec::new(),
             created_at: now.clone(),
             author_context: None,
         };
@@ -288,11 +291,19 @@ impl AppState {
                 check,
                 post: None,
                 secret_request,
+                device_files,
                 agent_files: Vec::new(),
             });
         }
         let write = comments::comment_write(task, comment, metadata.expected_review_version, &now);
-        self.commit_comment_write(&project_id, write, &now, secret_request.as_ref(), &[])
+        self.commit_comment_write(
+            &project_id,
+            write,
+            &now,
+            secret_request.as_ref(),
+            device_files.as_ref(),
+            &[],
+        )
     }
 
     /// What the retired `tasks.link` did (#207), for the tests that link a

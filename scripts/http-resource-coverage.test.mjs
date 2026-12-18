@@ -543,7 +543,7 @@ const sourceFingerprintParts = {
   "core/taskMutationFence.js": ["8fc6118d", "0a181d23", "1500081f", "13028d1e", "76a00e03", "b134ec62", "91472ba0", "5c77ddae"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
-  "core/taskReviewBatch.js": ["fc2f7cbe", "2ead7274", "41b47492", "2284e88a", "57cfa35f", "c5247a57", "2d78ccd0", "49e11c3e"],
+  "core/taskReviewBatch.js": ["f53c5d6b", "7d8e4f80", "243d1b95", "2cd3b64d", "1d4e69da", "a1dd21f4", "92ab491a", "486fe95d"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
@@ -568,11 +568,11 @@ const sourceFingerprintParts = {
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
-  "core/trackerTaskPage.js": ["0bda985c", "b195b062", "0cfd1740", "38ac5589", "bdb3343e", "438af95c", "2e86bcb2", "3ab7e74a"],
+  "core/trackerTaskPage.js": ["1d2f3820", "7e5a7bcd", "12e4203e", "045a7c81", "32daa55e", "e0ab7bfd", "758b0437", "bd1fce09"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
-  "core/trackerTasksPane.js": ["9dd57a8f", "4f8954f4", "8daec6bd", "1fc57dd1", "98a0077f", "68c528d4", "7c9e94fb", "92ecd629"],
+  "core/trackerTasksPane.js": ["e9088658", "b92ee2c5", "3059cb6b", "00874600", "b30d6c3a", "da71faa8", "b6e7e477", "d4c2a960"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["cbe761e1", "c2d640df", "6e5ae232", "9e8d4fc2", "a7930685", "8b573640", "7c618763", "9155c84b"],

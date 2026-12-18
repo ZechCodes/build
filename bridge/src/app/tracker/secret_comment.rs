@@ -85,6 +85,7 @@ impl AppState {
         mut write: TaskWrite,
         now: &str,
         request: Option<&TaskSecretRequest>,
+        device_files: Option<&Value>,
         agent_files: &[Value],
     ) -> Result<Value, String> {
         let checked = if agent_files.is_empty() {
@@ -100,21 +101,23 @@ impl AppState {
                 request,
                 |snapshot| {
                     let mut comments = std::borrow::Cow::Borrowed(write.comments.as_slice());
-                    if !checked.is_empty() {
+                    recheck_reply(snapshot, &comments[0])?;
+                    if device_files.is_some() || !checked.is_empty() {
                         let active = snapshot
                             .load_tracker_task_bounded(&write.task.id)?
                             .ok_or(StoreError::TaskSecretUnavailable)?;
                         active
                             .require_commentable()
                             .map_err(StoreError::TaskTerminal)?;
-                        let files = self
-                            .store_agent_files(checked)
-                            .map_err(StoreError::TaskEditRejected)?;
-                        comments.to_mut()[0].attachments = self
-                            .parse_task_attachments(&json!({"attachments": files}))
-                            .map_err(StoreError::TaskEditRejected)?;
+                        let files = match device_files {
+                            Some(params) => self.parse_task_attachments(params),
+                            None => self.store_agent_files(checked).and_then(|files| {
+                                self.parse_task_attachments(&json!({"attachments": files}))
+                            }),
+                        }
+                        .map_err(StoreError::TaskEditRejected)?;
+                        comments.to_mut()[0].attachments = files;
                     }
-                    recheck_reply(snapshot, &comments[0])?;
                     Ok(ObservedTaskActivity {
                         task: std::borrow::Cow::Borrowed(&write.task),
                         comments,

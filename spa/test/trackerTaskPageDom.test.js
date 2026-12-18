@@ -1329,6 +1329,24 @@ describe("the composer", () => {
     for (const method of ["tasks.update", "tasks.close", "tasks.reopen"]) expect(listed(method)).toHaveLength(0);
   });
 
+  describe.each([{}, { mode: "pull_request" }])("terminal PR composer with mode fields %j", (mode) => {
+    it.each([
+      ["rejected", "This task is Closed. Reopen the review to comment."],
+      ["closed", "This task is Closed. Reopen the review to comment."],
+      ["merged", "This task is Done."],
+    ])("keeps %s read-only with review-specific guidance", async (status, message) => {
+      const taskReply = answerFor({ status: "done", review_summary: {
+        ...mode, task_id: "task-1", workspace_id: "workspace-1", version: 2, status,
+      } });
+      call = vi.fn(async (method) => method === "tasks.get" ? taskReply : {});
+      await mount();
+      const notice = host.querySelector("[data-task-comment-terminal]");
+      expect(notice.textContent).toBe(message);
+      expect(host.querySelector("#task-comment").readOnly).toBe(true);
+      expect(host.querySelector("[data-task-comment-status]").hidden).toBe(true);
+    });
+  });
+
   it("allows comments after an explicit move from Closed to Ready", async () => {
     let status = "closed";
     await trackerCache.writeTasksRecord("dev-1", "proj-1", {

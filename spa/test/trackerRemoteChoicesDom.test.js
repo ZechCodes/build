@@ -14,6 +14,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 }));
 
 const scope = { deviceId: "choice-device", projectId: "choice-project" };
+const currentColumns = () => [...columns(), { id: "closed", name: "Closed" }];
 const nulActor = { kind: "agent", agent_id: "AgentA\0suffix" };
 const replacementActor = { kind: "agent", agent_id: "AgentA\uFFFDsuffix" };
 const nulLabel = "remote\0label";
@@ -61,7 +62,7 @@ beforeEach(async () => {
     title: `Task ${30 - index}`, labels: [index === 0 ? nulLabel : index === 1 ? replacementLabel : "cached-only"],
     assignee: index === 0 ? nulActor : index === 1 ? replacementActor : null }));
   const tracker = await import("../src/core/trackerCache.js");
-  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: columns() });
+  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: currentColumns() });
   choices = await import("../src/core/taskFilterChoices.js");
   remote = async ({ dimension, cursor }) => {
     if (dimension === "label") {
@@ -194,7 +195,7 @@ it("uses the remote label representative for every ASCII-equivalent task without
     return {};
   });
   const tracker = await import("../src/core/trackerCache.js");
-  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: columns() });
+  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: currentColumns() });
   await mount(); await open("label");
   await vi.waitFor(() => expect(labels("label")).toContain("API"), { timeout: 10_000 });
   rows("label")[labels("label").indexOf("API")].click();
@@ -227,7 +228,7 @@ it("keeps a remote pending-only any choice canonical through assignment and unas
   const tracker = await import("../src/core/trackerCache.js");
   const { nextTaskRead } = await import("../src/core/taskReadOrder.js");
   const save = async () => tracker.writeTasksRecord(scope.deviceId, scope.projectId,
-    tracker.tasksRecord(tasks, columns(), await nextTaskRead()));
+    tracker.tasksRecord(tasks, currentColumns(), await nextTaskRead()));
   await save(); await mount(); await open("assignee");
   await vi.waitFor(async () => expect((await choices.readFilterChoices(scope, "assignee"))?.complete).toBe(true), { timeout: 10_000 });
   expect(rows("assignee").some((row) => row.dataset.key === `option:agent:${nulActor.agent_id}`)).toBe(false);

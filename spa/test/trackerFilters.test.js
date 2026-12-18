@@ -254,8 +254,10 @@ describe("what the tab opens on", () => {
     expect(NO_FILTERS.state).toBe("");
   });
 
-  it("asks the bridge for open tasks by default", () => {
-    expect(taskListParams("proj-1", DEFAULT_FILTERS)).toEqual({ project_id: "proj-1", state: "open" });
+  it("uses the canonical state selector only when the bridge advertises Closed", () => {
+    expect(taskListParams("proj-1", DEFAULT_FILTERS)).toEqual({ project_id: "proj-1" });
+    expect(taskListParams("proj-1", DEFAULT_FILTERS, [{ id: "closed" }]))
+      .toEqual({ project_id: "proj-1", state: "open" });
   });
 
   // "Narrowed" has to mean "narrowed beyond the default", or the Clear press

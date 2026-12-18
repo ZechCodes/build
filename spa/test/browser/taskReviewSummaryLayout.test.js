@@ -45,9 +45,10 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "mob
     await withLayoutPage(async ({ page, basePath }) => {
       await mountCachedBoard(page, basePath);
       expect((await page.locator(".task-review-summary").allTextContents()).map((text) => text.trim())).toEqual([
-        "Changes requested", "Approved", "Open", "Closed", "Merged",
+        "Changes requested", "Approved", "Open", "Merged", "Closed",
       ]);
-      expect((await page.locator('[data-column="done"] .task-review-summary').allTextContents()).map((text) => text.trim())).toEqual(["Closed", "Merged"]);
+      expect((await page.locator('[data-column="done"] .task-review-summary').allTextContents()).map((text) => text.trim())).toEqual(["Merged"]);
+      expect((await page.locator('[data-column="closed"] .task-review-summary').allTextContents()).map((text) => text.trim())).toEqual(["Closed"]);
       const size = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth }));
       expect(size.page, JSON.stringify(size)).toBeLessThanOrEqual(size.viewport + 1);
       await page.locator('.task-card[data-task="task-layout-0"]').scrollIntoViewIfNeeded();

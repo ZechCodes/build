@@ -97,8 +97,12 @@ export const priorityIsPressing = (priority) => priority === "high" || priority 
 
 export const taskOutcomeLabel = (task) => isFinished(task) ? columnName(null, taskStatus(task)) : "Open";
 
-export const isPullRequestTask = (task) => task?.review_summary?.mode === "pull_request"
-  && task.review_summary.task_id === task.id && Boolean(task.id);
+export function isPullRequestTask(task) {
+  const review = task?.review_summary;
+  if (!task?.id || review?.task_id !== task.id) return false;
+  // Full task reads supply a versioned ReviewSummary without the SQL summary's mode.
+  return review.mode === "pull_request" || (review.mode == null && Number.isSafeInteger(review.version));
+}
 
 export const supportsClosedStatus = (columns) => columns?.some(({ id }) => id === "closed") === true;
 

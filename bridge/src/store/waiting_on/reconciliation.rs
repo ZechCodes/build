@@ -180,6 +180,39 @@ fn save_readiness(
     Ok(())
 }
 
+fn refresh_readiness(
+    tx: &Transaction,
+    task_id: &str,
+    blocked: bool,
+) -> Result<(bool, Vec<String>), StoreError> {
+    let (before, removed) = readiness(tx, task_id)?;
+    save_readiness(tx, task_id, blocked, if blocked { &removed } else { &[] })?;
+    Ok((before, removed))
+}
+
+/// Startup can repair an old review whose task was moved out of a terminal
+/// status. Recheck its saved assignments without publishing old transitions.
+pub(in crate::store) fn reconcile_repaired_terminal(
+    tx: &Transaction,
+    task_id: &str,
+) -> Result<(), StoreError> {
+    let mut statement = tx.prepare_cached(
+        "SELECT id, record FROM tracker_tasks WHERE id=?1 OR id IN
+         (SELECT task_id FROM tracker_task_dependencies WHERE waiting_on_task_id=?1)",
+    )?;
+    let rows = statement.query_map([task_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, raw) = row?;
+        let task: Task = crate::store::tracker::decode(&raw, "tracker_tasks", &id)?;
+        let blocked = !task.is_finished() && reads::is_blocked(tx, &id, &task.project_path)?;
+        refresh_readiness(tx, &id, blocked)?;
+        crate::store::delivery_intents::reconcile_task(tx, &task, blocked, None)?;
+    }
+    Ok(())
+}
+
 pub(super) fn reconcile_task(
     tx: &Transaction,
     task: &Task,
@@ -189,8 +222,7 @@ pub(super) fn reconcile_task(
     let forward = reads::forward(tx, &task.id)?;
     let blocked = !task.is_finished() && forward.iter().any(|d| !d.resolved);
     super::super::delivery_intents::notices::requeue_held(tx, &task.id)?;
-    let (before, removed) = readiness(tx, &task.id)?;
-    save_readiness(tx, &task.id, blocked, if blocked { &removed } else { &[] })?;
+    let (before, removed) = refresh_readiness(tx, &task.id, blocked)?;
     if before == blocked || task.is_finished() {
         super::super::delivery_intents::reconcile_task(tx, task, blocked, None)?;
         return Ok(None);

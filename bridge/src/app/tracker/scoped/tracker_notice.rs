@@ -9,7 +9,9 @@ use crate::app::{AppMutex, AppState};
 use crate::store::Store;
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::timing::{FrameTimer, LockedFor};
-use crate::tracker::{Task, TaskEvent, TaskEventKind};
+use crate::tracker::{Task, TaskEventKind};
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 pub(super) struct PlannedNotices {
     content: NoticeContent,
@@ -23,7 +25,7 @@ struct NoticeContent {
 
 struct Recipient {
     address: RecipientAddress,
-    event: TaskEvent,
+    event_id: String,
     finishing: bool,
     body: String,
 }
@@ -40,7 +42,10 @@ pub(super) struct PlannedParentNotice {
 }
 
 pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Option<PlannedNotices> {
-    let last = write.events.last()?;
+    let moved = write
+        .events
+        .iter()
+        .find(|event| event.kind == TaskEventKind::Moved)?;
     let TrackerNotices {
         envelope,
         notice,
@@ -55,7 +60,7 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
                 .find(|event| finished_untrack(event) == Some(&agent));
             Some(Recipient {
                 address: RecipientAddress::capture(app, project, &write.task.id, None, &agent)?,
-                event: finished.unwrap_or(last).clone(),
+                event_id: finished.unwrap_or(moved).id.clone(),
                 finishing: finished.is_some(),
                 body,
             })
@@ -121,15 +126,17 @@ impl PlannedParentNotice {
         let delivered = self
             .address
             .revalidate(state, timer, app, project, || {
-                store.parent_notice_is_current(
-                    child,
-                    &self.parent.id,
-                    &generation.agent_id,
-                    &self.move_event,
-                )
+                store
+                    .parent_notice_is_current(
+                        child,
+                        &self.parent.id,
+                        &generation.agent_id,
+                        &self.move_event,
+                    )
+                    .map(|current| current.then_some(()))
             })
             .and_then(|app| {
-                if let Some(app) = app {
+                if let Some((app, ())) = app {
                     AgentWrite::reserved(state, timer, app).post_parent_notice(
                         &generation.entity_id,
                         &generation.agent_id,
@@ -147,21 +154,119 @@ impl PlannedParentNotice {
     }
 }
 
+/// Keep committed moves in order per task and recipient generation.
+/// Release the queue lock before admitting or delivering any notice.
+#[derive(Default)]
+pub(in crate::app) struct BoardNoticeQueue {
+    pending: Mutex<HashMap<NoticeKey, VecDeque<QueuedNotice>>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct NoticeKey {
+    task_id: String,
+    agent_id: String,
+    thread_id: String,
+}
+
+struct NoticeContext {
+    project: String,
+    task: Task,
+    content: NoticeContent,
+}
+
+struct QueuedNotice {
+    context: Arc<NoticeContext>,
+    recipient: Recipient,
+}
+
+pub(super) struct NoticeDrain<'a> {
+    queue: &'a BoardNoticeQueue,
+    key: NoticeKey,
+    finished: bool,
+}
+
 impl PlannedNotices {
-    pub(super) fn deliver(
+    /// Register notices before releasing exclusive task admission. An active
+    /// drainer picks up later commits while the later request can return.
+    pub(super) fn stage<'a>(
         self,
-        state: &AppMutex,
-        timer: &FrameTimer,
-        store: &Store,
+        queue: &'a BoardNoticeQueue,
         project: &str,
         task: &Task,
-    ) {
-        for recipient in self.recipients {
-            let agent = recipient.address.generation.agent_id.clone();
-            if let Err(error) = recipient.deliver(state, timer, store, project, task, &self.content)
-            {
-                eprintln!("notify {agent} about task #{}: {error}", task.number);
+    ) -> Vec<NoticeDrain<'a>> {
+        let context = Arc::new(NoticeContext {
+            project: project.to_owned(),
+            task: task.clone(),
+            content: self.content,
+        });
+        let mut pending = queue.pending.lock().unwrap();
+        self.recipients
+            .into_iter()
+            .filter_map(|recipient| {
+                let generation = &recipient.address.generation;
+                let key = NoticeKey {
+                    task_id: task.id.clone(),
+                    agent_id: generation.agent_id.clone(),
+                    thread_id: generation.thread_id.clone(),
+                };
+                let job = QueuedNotice {
+                    context: Arc::clone(&context),
+                    recipient,
+                };
+                match pending.entry(key) {
+                    Entry::Occupied(mut entry) => {
+                        entry.get_mut().push_back(job);
+                        None
+                    }
+                    Entry::Vacant(entry) => {
+                        let key = entry.key().clone();
+                        entry.insert(VecDeque::from([job]));
+                        Some(NoticeDrain {
+                            queue,
+                            key,
+                            finished: false,
+                        })
+                    }
+                }
+            })
+            .collect()
+    }
+}
+
+impl NoticeDrain<'_> {
+    pub(super) fn deliver(mut self, state: &AppMutex, timer: &FrameTimer, store: &Store) {
+        while let Some(QueuedNotice { context, recipient }) = self.next() {
+            if let Err(error) = recipient.deliver(
+                state,
+                timer,
+                store,
+                &context.project,
+                &context.task,
+                &context.content,
+            ) {
+                eprintln!(
+                    "notify {} about task #{}: {error}",
+                    self.key.agent_id, context.task.number
+                );
             }
+        }
+    }
+
+    fn next(&mut self) -> Option<QueuedNotice> {
+        let mut pending = self.queue.pending.lock().unwrap();
+        let next = pending.get_mut(&self.key).and_then(VecDeque::pop_front);
+        if next.is_none() {
+            pending.remove(&self.key);
+            self.finished = true;
+        }
+        next
+    }
+}
+
+impl Drop for NoticeDrain<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.queue.pending.lock().unwrap().remove(&self.key);
         }
     }
 }
@@ -178,12 +283,24 @@ impl Recipient {
     ) -> Result<(), String> {
         let generation = &self.address.generation;
         let app = self.address.claim(state, timer, project, &task.id, None);
-        let Some(app) = self.address.revalidate(state, timer, app, project, || {
-            store.tracker_notice_is_current(task, &self.event, &generation.agent_id, self.finishing)
-        })?
+        let Some((app, (current, pending))) =
+            self.address.revalidate(state, timer, app, project, || {
+                store.tracker_notice_candidate(
+                    task,
+                    &self.event_id,
+                    &generation.agent_id,
+                    self.finishing,
+                )
+            })?
         else {
             return Ok(());
         };
+        if pending.as_ref().is_some_and(|intent| {
+            app.pending_delivery_recipient(&current, intent).as_deref()
+                == Some(generation.agent_id.as_str())
+        }) {
+            return Ok(());
+        }
         AgentWrite::reserved(state, timer, app).deliver_tracker_notice(
             &generation.entity_id,
             &generation.agent_id,
@@ -208,22 +325,22 @@ impl RecipientAddress {
         Some(Self { generation, scope })
     }
 
-    fn revalidate<'a>(
+    fn revalidate<'a, T>(
         &self,
         state: &'a AppMutex,
         timer: &'a FrameTimer,
         app: LockedFor<'a, AppState>,
         project: &str,
-        current: impl FnOnce() -> Result<bool, crate::store::StoreError>,
-    ) -> Result<Option<LockedFor<'a, AppState>>, String> {
+        current: impl FnOnce() -> Result<Option<T>, crate::store::StoreError>,
+    ) -> Result<Option<(LockedFor<'a, AppState>, T)>, String> {
         self.guard(&app, project)?;
         let grant = ActiveReservation::enter(Reservation::from(app));
-        if !current().map_err(|error| error.to_string())? {
+        let Some(current) = current().map_err(|error| error.to_string())? else {
             return Ok(None);
-        }
+        };
         let app = timer.lock_reserved(state, grant.leave());
         self.guard(&app, project)?;
-        Ok(Some(app))
+        Ok(Some((app, current)))
     }
 
     fn guard(&self, app: &AppState, project: &str) -> Result<(), String> {

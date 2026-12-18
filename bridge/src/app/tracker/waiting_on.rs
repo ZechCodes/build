@@ -108,21 +108,29 @@ impl AppState {
         if intent.state == "delivered" || self.operation_receipt(&intent.operation_id)?.is_some() {
             return Ok(None);
         }
+        Ok(self.pending_delivery_recipient(task, &intent))
+    }
+
+    pub(super) fn pending_delivery_recipient(
+        &self,
+        task: &Task,
+        intent: &crate::store::DeliveryIntent,
+    ) -> Option<String> {
         if let Some(agent) = intent.reservation["agent_id"].as_str().or_else(|| {
             task.assignee
                 .as_ref()
                 .and_then(crate::tracker::Assignee::agent_id)
         }) {
-            return Ok(Some(agent.to_string()));
+            return Some(agent.to_string());
         }
         if intent.target["kind"] == "project_agent" {
             let project = self.project_by_key(&task.project_path);
-            return Ok(project
+            return project
                 .and_then(|project| self.project_conversation_run(&project.id))
                 .and_then(|entity| self.project_pin(&entity))
-                .map(str::to_string));
+                .map(str::to_string);
         }
-        Ok(None)
+        None
     }
 
     pub(in crate::app) fn spawn_waiting_on_service(state: &Arc<AppMutex>) {

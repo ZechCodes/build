@@ -5,7 +5,7 @@ use super::{
     TaskFilter,
 };
 use crate::reviews::model::ReviewSummary;
-use crate::tracker::{Assignee, Task, TaskEvent, TimelineEntry, DONE_STATUS};
+use crate::tracker::{Assignee, Task, TimelineEntry, DONE_STATUS};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeSet;
 
@@ -187,42 +187,57 @@ impl Store {
         Ok(latest.as_deref() == Some(move_event))
     }
 
-    /// Revalidate a committed tracker event without tying its notice to
-    /// unrelated edits to the task. Finishing already removed its recipients.
-    pub(crate) fn tracker_notice_is_current(
+    /// Explicit untracking retires earlier notices even after re-tracking.
+    /// Automatic end of tracking preserves earlier notices queued for that watch.
+    pub(crate) fn tracker_notice_candidate(
         &self,
         task: &Task,
-        event: &TaskEvent,
+        event_id: &str,
         agent: &str,
         finishing: bool,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let read = ReadTransaction::new(&transaction);
         let Some(current) = read.load_tracker_task(&task.id)? else {
-            return Ok(false);
+            return Ok(None);
         };
-        if current.project_path != task.project_path
-            || (!finishing && !current.trackers.iter().any(|tracker| tracker == agent))
-        {
-            return Ok(false);
+        if current.project_path != task.project_path {
+            return Ok(None);
         }
-        let current = transaction
+        let still_tracking = finishing || current.trackers.iter().any(|tracker| tracker == agent);
+        let eligible: bool = transaction
             .query_row(
                 "SELECT NOT EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
                      WHERE newer.task_id = planned.task_id AND newer.sequence > planned.sequence
-                       AND newer.kind = 'untracked' AND newer.agent_id = ?3
-                 )
+                       AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
+                 ) AND (?4 OR EXISTS (
+                     SELECT 1 FROM tracker_notice_events AS newer
+                     WHERE newer.task_id = planned.task_id AND newer.sequence > planned.sequence
+                       AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
+                 ))
                  FROM tracker_notice_events AS planned
                  WHERE planned.task_id = ?1 AND planned.event_id = ?2",
-                params![task.id, event.id, agent],
+                params![task.id, event_id, agent, still_tracking],
                 |row| row.get(0),
             )
             .optional()?
             .unwrap_or(false);
+        if !eligible {
+            return Ok(None);
+        }
+        let pending = match read.current_delivery_intent(&task.id)? {
+            Some(intent)
+                if intent.state != "delivered"
+                    && read.operation(&intent.operation_id)?.is_none() =>
+            {
+                Some(intent)
+            }
+            _ => None,
+        };
         transaction.commit()?;
-        Ok(current)
+        Ok(Some((current, pending)))
     }
 
     pub(crate) fn board_move_inputs(
@@ -265,7 +280,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tracker::{Actor, TaskEventKind};
+    use crate::tracker::{Actor, TaskEvent, TaskEventKind};
     use serde_json::json;
 
     const EARLIER: &str = "2026-12-16T21:31:12.1Z";
@@ -330,14 +345,16 @@ mod tests {
         store.append_tracker_task_event(&untrack(EARLIER)).unwrap();
         let moved = move_task(&store, task.clone(), "ready", LATER);
         assert!(store
-            .tracker_notice_is_current(&task, &moved, AGENT, false)
-            .unwrap());
+            .tracker_notice_candidate(&task, &moved.id, AGENT, false)
+            .unwrap()
+            .is_some());
 
         store
             .append_tracker_task_event(&untrack("2026-12-16T21:31:12.125Z"))
             .unwrap();
-        assert!(!store
-            .tracker_notice_is_current(&task, &moved, AGENT, false)
-            .unwrap());
+        assert!(store
+            .tracker_notice_candidate(&task, &moved.id, AGENT, false)
+            .unwrap()
+            .is_none());
     }
 }

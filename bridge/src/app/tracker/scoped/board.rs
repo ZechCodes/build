@@ -219,17 +219,22 @@ impl<'a> ClaimedMove<'a> {
         app.push_task_news(&write);
         let reply = json!({ "task": app.observed_task_json(&project, &publication.current) });
         let activity = app.observe_user_activity(now_ms());
+        #[cfg(test)]
+        let has_notices = notices.is_some() || parent.is_some();
+        let drains = notices
+            .map(|notices| notices.stage(&state.board_notices, &project, &write.task))
+            .unwrap_or_default();
         drop(app);
         persist_activity(Some(&store), activity);
         #[cfg(test)]
-        if let Some(gate) = (notices.is_some() || parent.is_some())
+        if let Some(gate) = has_notices
             .then(|| BEFORE_BOARD_NOTICES.with_borrow_mut(Option::take))
             .flatten()
         {
             gate.arrive();
         }
-        if let Some(notices) = notices {
-            notices.deliver(state, timer, &store, &project, &write.task);
+        for drain in drains {
+            drain.deliver(state, timer, &store);
         }
         if let Some(parent) = parent {
             parent.deliver(state, timer, &store, &project, &write.task);

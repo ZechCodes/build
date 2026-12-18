@@ -1,11 +1,12 @@
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 import { SHELL_HTML, SHELL_STYLES } from "./filesExplorerSeed.mjs";
+import { hostedShellHtml, savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 
 export const PROJECT_KEY = "layout-device/layout-project";
 export const ROW_KEYS = ["workspace:layout-device/attention", "workspace:layout-device/running",
   "task:layout-device/layout-project/380", "capture:failed", "capture:routing",
   "project-agent:layout-device/layout-project", "workspace:layout-device/read", "branch:quiet"];
-const statusDotModules = { rows: "src/core/inbox.js", projects: "src/core/inboxProjects.js" };
+const statusDotModules = { rows: "src/core/inbox.js", projects: "src/core/inboxProjects.js", ...savedLayoutModules };
 const waitingStatusDotModules = { ...statusDotModules, agents: "src/core/inboxProjectAgent.js" };
 const reclaimStatusDotModules = {
   app: "src/app.js", project: "src/views/projectView.js", contexts: "src/core/deviceContexts.js",
@@ -13,15 +14,17 @@ const reclaimStatusDotModules = {
 };
 export const statusDotModuleGroups = [statusDotModules, waitingStatusDotModules, reclaimStatusDotModules].map(Object.values);
 
-/** An isolated inbox using the production row, project model and head painters.
+/** An isolated inbox using the production row, project model and head painters,
+ * in the product's own shell under the real layout controller (#1667): docked
+ * as One column from 901px, the floating panel opened below it, and opened at
+ * every width when `floating` (the saved Workspace layout).
  * No account, device session, pairing or bridge is involved. */
 export async function mountStatusDotInbox(page, basePath, {
-  grouped = false, folded = false, ownUnread = 2, ownWorking = false,
+  grouped = false, folded = false, ownUnread = 2, ownWorking = false, floating = false,
 } = {}) {
-  await mountLayout(page, `<div id="shell"><aside id="inbox-rail" aria-label="Inbox">
-    <div class="inbox-head"><span class="dim">Inbox</span></div><div id="inbox-list"></div>
-    </aside><main id="view"></main></div>`, { basePath });
+  await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
   await loadBrowserModules(page, statusDotModules, basePath);
+  await page.evaluate(standSavedLayout, { preferred: floating ? "workspace" : "one", open: true });
   await page.evaluate(({ grouped, folded, ownUnread, ownWorking, projectKey }) => {
     const { rows, projects } = window.__layoutModules;
     const now = Date.now();
@@ -57,6 +60,7 @@ export async function mountStatusDotInbox(page, basePath, {
         state: "unread", unreadCount: 1, lastActivityMs: now - 2 * 86_400_000,
       }),
     ];
+    document.querySelector("#inbox-header").innerHTML = '<span class="dim">Inbox</span>';
     const host = document.querySelector("#inbox-list");
     const ui = { showProject: !grouped };
     const paint = (row) => rows.inboxRowHtml(row, { ...ui, quiet: row.key === "branch:quiet" });
@@ -69,7 +73,6 @@ export async function mountStatusDotInbox(page, basePath, {
       host.innerHTML = `<div class="inbox-projects">${projects.projectBlockHtml(blocks[0], fold)}</div>`;
       host.querySelector(".inbox-project-rows").innerHTML = entries.map(paint).join("");
     }
-    if (innerWidth <= 900) document.body.classList.add("inbox-collapsed", "inbox-popover-open");
     window.__statusDotEntries = entries;
   }, { grouped, folded, ownUnread, ownWorking, projectKey: PROJECT_KEY });
   await page.evaluate(() => document.fonts.ready);

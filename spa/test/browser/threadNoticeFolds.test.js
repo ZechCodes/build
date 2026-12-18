@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
-  motion: "src/core/motion.js",
+  motion: "src/core/motion.js", ...hostedLayoutModule,
 };
 const { withPage: withLayoutPage } = await useLayoutSession([], [Object.values(modules)]);
 
@@ -34,7 +35,7 @@ async function seedThread(history = 0) {
     taskAction(18, "moved", { to: "in_progress" }), activity,
     notice(20, "commented", { comment_id: "comment-20" }),
     taskAction(21, "assigned", { assignee: { kind: "agent", agent_id: "agent-01M9" } }),
-    notice(22, "moved", { to: "done" }),
+    notice(22, "commented"),
   ];
   const paint = (rows) => writeCached(address, { items: rows, deliveredSequence: rows.at(-1).data.sequence });
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
@@ -47,7 +48,7 @@ async function seedThread(history = 0) {
   await paint(items);
   await startFeed();
   mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, panelOpen: true,
+    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method) => method === "models.list" ? { providers: [] } : {},
   });
 
@@ -90,6 +91,7 @@ async function seedThread(history = 0) {
 async function mountNoticeThread(page, basePath, history = 0) {
   await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, modules, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedThread, history);
   page.setDefaultTimeout(5000);
 }
@@ -108,7 +110,11 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
 
     expect(await sequences(preview)).toEqual([17, 18, 20, 21, 22]);
     expect(await head.count()).toBe(1);
-    expect(await preview.locator('[data-task-notice="tracked-task"]').first().getAttribute("href")).toContain("#comment-comment-20");
+    const taskHref = "#/device/fold-device/project/fold-project/tasks/tracked-task";
+    const comment = (rows, sequence) => rows.and(page.locator(`[data-sequence="${sequence}"]`))
+      .getByRole("link", { name: "Comment #1414 Review sign-in card" });
+    expect(await comment(preview, 20).getAttribute("href")).toBe(`${taskHref}#comment-comment-20`);
+    expect(await comment(preview, 22).getAttribute("href")).toBe(taskHref);
     expect(await preview.last().isVisible()).toBe(true);
 
     await page.evaluate(() => window.__noticeFold.grow());
@@ -116,6 +122,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await sequences(preview)).toEqual([18, 20, 21, 22, 23]);
     await head.click();
     await full.first().waitFor();
+    expect(await comment(full, 22).getAttribute("href")).toBe(taskHref);
     expect(await timeline.locator(".thread-activity-group-list").evaluate((list) => getComputedStyle(list).marginLeft)).toBe("0px");
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     await head.click();

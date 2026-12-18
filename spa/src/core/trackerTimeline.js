@@ -19,6 +19,10 @@ import { placedSentence, subtaskAddedSentence, subtaskFinishedSentence } from ".
 
 export { eventTaskLink } from "./trackerSubtaskWords.js";
 
+/** Whether a cached record is this project's copy of this task. */
+export const matchesTaskRecord = (record, { taskId, projectId }) =>
+  Boolean(record?.task) && record.task.id === taskId && record.task.project_id === projectId;
+
 const COMMENT = "comment";
 const EVENT = "event";
 

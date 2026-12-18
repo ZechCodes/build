@@ -3,7 +3,8 @@ import { takeEnvironmentSecretNavigation } from "./environmentSecretNavigation.j
 //
 // The shell is one thing, mounted once. index.html carries its regions and they
 // are never torn down; core/toolbar.js repaints the bar from the route. This
-// file is the other half — what goes INSIDE #agent-rail and #console-region —
+// file is the other half — what goes INSIDE #agent-rail (the conversation
+// host's agent chat, core/conversationHost.js) and #console-region —
 // and it is here rather than in the pages for one reason: a page that mounts
 // its own rail is a page that can forget one, and one did. The tracker's task
 // page (views/trackerTaskView.js) mounted none, so opening a task on a phone
@@ -22,15 +23,17 @@ import { takeEnvironmentSecretNavigation } from "./environmentSecretNavigation.j
 // reader sees when the page swaps inside the shell.
 
 import { $ } from "../dom.js";
-import { App } from "../app.js";
+import { App, replaceChatSelection, setChatAgentView } from "../app.js";
 import { mountAgentRail } from "./agentRail.js";
-import { chatOverlaysPage } from "./railLayout.js";
+import { mountArchivedProjectLock } from "./archivedProjectView.js";
+import { waitingHead, waitingHeadHtml } from "./hostedChatHead.js";
+import { layoutFloats, layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { mountConsole } from "./console.js";
 import { createAgentSelection } from "./agentSelection.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { canAnswer, onDeviceStateChanged, whenGreeted } from "./deviceContexts.js";
 import { deviceKey } from "./deviceKey.js";
-import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost } from "./router.js";
+import { chatPlaceOf, hashFromRoute, hasChatPlace, routeFromHash, sameChatHost } from "./router.js";
 import { secretInventoryEditor } from "./secretEditDialog.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { notifyError } from "./notify.js";
@@ -147,27 +150,63 @@ export function shellPartsForRoute(route = {}) {
   };
 }
 
-// What is mounted, and what it was mounted for. `key` is null where the route
-// stands nowhere — the selection is still minted, because a page may share one
-// with its body whether or not there are bubbles beside it.
-let live = null;
-// Invalidates an async mint: a navigation away while `project.ensure_conversation`
-// is in flight must not stand a rail up on the project the reader has left.
+// What the page stands on, and what the conversation host stands on. They are
+// two things since #1661: a conversation opens without moving the page, and the
+// page moves without closing the conversation. `key` is null where a route
+// stands nowhere — the page's selection is still minted, because a page may
+// share one with its body whether or not there is a conversation beside it.
+let page = null;
+// The one conversation rail. Until the reader chooses a conversation it follows
+// the page, unseen, so the page's body still shares a selection with it; once
+// chosen it stays where it was put until something asks for another.
+let chat = null;
+// Invalidates an async mint: a move while `project.ensure_conversation` is in
+// flight must not stand a rail up on the project the conversation has left.
 let generation = 0;
+const chatListeners = new Set();
+let stopLayoutWatch = null;
+
+const standsOn = (held, { context, key }) => Boolean(key && held?.key === key && held.context === context);
+const chatStandsOn = (standing) => standsOn(chat, standing);
+const chatIsOnPage = () => Boolean(page && chatStandsOn(page));
 
 /** The handle the rail and the page's own body both read, so a surface's polls
- *  and its review comments name the agent whose bubble is open. Minted by the
- *  shell, because the rail is the shell's — a page that minted its own would be
- *  talking to a rail that never heard of it. */
+ *  and its review comments name the agent whose conversation is open. Minted by
+ *  the shell, and shared only while the conversation is the page's own. */
 export function shellSelection() {
-  return live ? live.selection : createAgentSelection();
+  return page ? page.selection : createAgentSelection();
 }
 
 /** Initial project chrome comes from cache. The task scroller can measure as
- *  soon as its console size and the project rail's first strip are known. */
+ *  soon as its console size and the project conversation's owner are known. */
 export function taskShellLayoutReady() {
-  if (!live?.console?.ready) return null;
-  return Promise.all([live.console.ready, live.projectRailReady]);
+  if (!page?.console?.ready) return null;
+  return Promise.all([page.console.ready, chatIsOnPage() ? chat.projectRailReady : undefined]);
+}
+
+/** Whether the reader is looking at the conversation: one they chose, on the
+ *  detail pane while it is on screen. A rail following the page is not seen. */
+export const chatIsShown = () => Boolean(chat?.chosen) && paneShown("detail");
+
+/** The conversation the reader chose, as the route that opens it, or null. */
+export function chosenChat() {
+  if (!chat?.chosen || !stoodAt) return null;
+  return { route: routeFromHash(stoodAt), agentId: chat.selection.get() || stoodAgent };
+}
+
+/** `listener()` whenever the chosen conversation or its visibility may have changed. */
+export function subscribeChat(listener) {
+  chatListeners.add(listener);
+  return () => chatListeners.delete(listener);
+}
+
+function chatChanged() {
+  chat?.rail?.hostChanged?.();
+  for (const listener of [...chatListeners]) listener();
+}
+
+function watchLayout() {
+  stopLayoutWatch ??= subscribeLayout(chatChanged);
 }
 
 /**
@@ -177,52 +216,115 @@ export function taskShellLayoutReady() {
  * selection it has to share. Returns that selection.
  */
 export function standShell(route) {
-  const fromNotification = takeNotificationOpen();
-  const parts = shellPartsForRoute(route, { fromNotification });
+  watchLayout();
+  const asked = { fromNotification: takeNotificationOpen() };
+  const parts = shellPartsForRoute(route);
   // The rail and the console page what they show out of the records, so they
   // stand beside a surface whether or not its machine can answer, exactly as
   // the surface does (core/surfaceContext.js). Only a machine nothing here has
   // ever held stands the reader nowhere; the page names it (core/deviceNotice.js).
-  const { context, key } = shellStanding(route, parts);
-  const reopensAgent = reopenAgentOnStand(route, fromNotification, context, key);
-  const secretIntent = parts && takeEnvironmentSecretNavigation(parts.rail);
-  if (secretIntent) parts.rail.secretEnvironmentIntent = secretIntent.environmentId;
-  if (keepCurrentChat(route, parts, context, key, { fromNotification, secretIntent })) {
-    stoodAt = hashFromRoute(route);
-    return live.selection;
+  const standing = shellStanding(route, parts);
+  asked.secretIntent = parts && takeEnvironmentSecretNavigation(parts.rail);
+  if (asked.secretIntent) parts.rail.secretEnvironmentIntent = asked.secretIntent.environmentId;
+  const arriving = chat === null && pageAt === null;
+  const moved = pageMoved(route);
+  const opens = opensChat(route, standing, asked);
+  const pageChanged = standPage(parts, standing);
+  standChat(route, parts, standing, { ...asked, pageChanged });
+  if (opens) revealFace("detail", { still: arriving });
+  else if (moved) collapseChatOverPage();
+  chatChanged();
+  return page.selection;
+}
+
+/** The page's own parts: its console, the facts it refines, its selection. */
+function standPage(parts, standing) {
+  if (standsOn(page, standing)) return false;
+  page?.console?.dispose?.();
+  page = {
+    ...standing, late: {}, console: null,
+    selection: chatStandsOn(standing) ? chat.selection : createAgentSelection(),
+  };
+  if (standing.key && parts.console) {
+    page.console = mountConsole($("#console-region"), {
+      ...parts.console, call: standing.context.rpc, cacheScope: standing.context.cacheScope,
+    });
   }
+  return true;
+}
+
+/** Whether the route itself asks for a conversation, rather than a page. */
+const asksForChat = (route, asked) => Boolean(asked.fromNotification || asked.secretIntent || hasChatPlace(route));
+
+const samePlace = (left, right) => (left.agent || null) === (right.agent || null)
+  && (left.agentView || null) === (right.agentView || null) && Boolean(left.newAgent) === Boolean(right.newAgent);
+
+/** Whether this stand brings a conversation forward: a notification, a secrets
+ *  link, or a link naming a conversation other than the one already up. The
+ *  same link painting again (a tab change carries it) opens nothing. */
+function opensChat(route, standing, asked) {
+  if (!standing.key || !asksForChat(route, asked)) return false;
+  if (asked.fromNotification || asked.secretIntent) return true;
+  return !(chatStandsOn(standing) && stoodAt && samePlace(route, routeFromHash(stoodAt)));
+}
+
+/** The conversation's half of a stand. One the reader chose stays where it is
+ *  unless the route asks for another; one nobody chose follows the page. */
+function standChat(route, parts, standing, asked) {
+  const asks = Boolean(standing.key) && asksForChat(route, asked);
+  if (chatStandsOn(standing)) keepStandingChat(route, parts, standing.context, asked);
+  else if (asks || !chat?.chosen) moveChat(route, parts, standing, asked);
+  if (chat && asks) chat.chosen = true;
+}
+
+function keepStandingChat(route, parts, context, asked) {
+  const reopensAgent = reopenAgentOnStand(route, asked.fromNotification);
+  const kept = !asked.secretIntent && !asked.fromNotification && keepChatSubview(route, parts.rail);
   const reveal = !returningWithOverview(route);
-  collapseChatOnNavigation(route);
-  if (sameStanding(context, key)) {
-    reconcileStandingRail(parts, context, reopensAgent || secretIntent, reveal);
-    return live.selection;
-  }
-  teardown();
-  live = { key, context, selection: createAgentSelection(), late: {}, rail: null, console: null };
-  if (!key) return live.selection;
-  mountShellParts(parts, context);
-  return live.selection;
+  stoodAt = hashFromRoute(route);
+  if (!kept) reconcileStandingRail(parts, context, reopensAgent || asked.secretIntent, reveal);
+}
+
+function moveChat(route, parts, standing, asked) {
+  stoodAgent = route.agent || null;
+  stoodAt = hashFromRoute(route);
+  if (asked.pageChanged && !asked.secretIntent && retargetChat(parts, standing)) return;
+  placeChat(parts, standing);
+}
+
+/** Put the rail on a standing it is not on, over the selection that standing's
+ *  page reads when the page is the one on screen. */
+function placeChat(parts, standing) {
+  disposeChat();
+  if (!standing.key) return;
+  chat = {
+    ...standing, rail: null, chosen: false,
+    selection: standsOn(page, standing) ? page.selection : createAgentSelection(),
+  };
+  standRail(parts, standing.context);
+}
+
+function disposeChat() {
+  generation += 1;
+  dropChatLock();
+  waitingHead($("#agent-rail"))?.remove();
+  chat?.rail?.dispose?.();
+  chat = null;
 }
 
 /** Restore a chat history entry while keeping the neighboring page mounted. */
 export function standChatSubview(route) {
   const parts = shellPartsForRoute(route);
-  const { context, key } = shellStanding(route, parts);
-  if (agentAsked || !sameStanding(context, key)) return standShell(route);
-  if (!live.rail?.setAgentView?.(parts.rail)) standRail(parts, context);
+  const standing = shellStanding(route, parts);
+  if (agentAsked || !chatStandsOn(standing)) return standShell(route);
+  if (!chat.rail?.setAgentView?.(parts.rail)) standRail(parts, standing.context);
   recordChatRoute(route);
-  return live.selection;
+  return shellSelection();
 }
 
 export function recordChatRoute(route) {
   stoodAgent = route.agent || null;
   stoodAt = hashFromRoute(route);
-}
-
-function keepCurrentChat(route, parts, context, key, { fromNotification, secretIntent }) {
-  if (secretIntent) return false;
-  if (keepLinkedPin(parts, context, key)) return true;
-  return !fromNotification && sameStanding(context, key) && keepChatSubview(route, parts.rail);
 }
 
 function returningWithOverview(route) {
@@ -235,23 +337,22 @@ function reconcileStandingRail(parts, context, reopen, reveal) {
   // An explicit link can name another agent on the same host. Other
   // navigations dismiss a grant view with the rest of the chat panel.
   const linked = parts.rail.agentView || parts.rail.addingAgent;
-  if (reopen || (linked && !live.rail?.setAgentView?.(parts.rail, { reveal }))) standRail(parts, context);
-  else if (!linked) live.rail?.setAgentView?.();
+  if (reopen || (linked && !chat.rail?.setAgentView?.(parts.rail, { reveal }))) standRail(parts, context);
+  else if (!linked) chat.rail?.setAgentView?.();
 }
 
 function keepChatSubview(route, rail) {
-  if (!stoodAt || !live.rail) return false;
+  if (!stoodAt || !chat.rail) return false;
   const previous = routeFromHash(stoodAt);
   if (!(route.agentView || previous.agentView) || !sameChatHost(previous, route)) return false;
-  return live.rail.setAgentView?.(rail);
+  return chat.rail.setAgentView?.(rail);
 }
 
-const sameStanding = (context, key) => Boolean(key && live?.key === key && live.context === context);
-
-function reopenAgentOnStand(route, fromNotification, context, key) {
+/** Over a standing that is already up. */
+function reopenAgentOnStand(route, fromNotification) {
   // An unqualified settings URL inside this project keeps its conversation.
   // Back to the linked agent then has no reason to rebuild the composer.
-  if (isProjectSettings(route) && !hasChatPlace(route) && !fromNotification && sameStanding(context, key)) return false;
+  if (isProjectSettings(route) && !hasChatPlace(route) && !fromNotification) return false;
   return linkReopensAgent(route, fromNotification);
 }
 
@@ -260,44 +361,83 @@ function shellStanding(route, parts) {
   return { context, key: parts && context ? parts.key : null };
 }
 
-function keepLinkedPin(parts, context, key) {
-  if (!key || !live || live.key === key || live.context !== context) return false;
-  const kept = live.rail?.retarget?.({ agentView: null, ...parts.rail, call: context.rpc,
+/** A project's pinned conversation rides along to the next page of its project
+ *  instead of being rebuilt, and that page then reads the selection it kept. */
+function retargetChat(parts, { context, key }) {
+  if (!key || !chat || chat.context !== context) return false;
+  const kept = chat.rail?.retarget?.({ agentView: null, ...parts.rail, call: context.rpc,
     cacheScope: context.cacheScope, chatRepository: context.chatRepository,
     secretMetadataCache: context.secretMetadataCache });
   if (!kept) return false;
   ++generation;
-  live.key = key;
-  live.late = {};
-  retargetConsole(parts, context);
+  chat.key = key;
+  page.selection = chat.selection;
   return true;
-}
-
-function retargetConsole(parts, context) {
-  live.console?.dispose?.();
-  live.console = parts.console ? mountConsole($("#console-region"), {
-    ...parts.console, call: context.rpc, cacheScope: context.cacheScope,
-  }) : null;
-}
-
-function mountShellParts(parts, context) {
-  if (parts.console) {
-    live.console = mountConsole($("#console-region"), {
-      ...parts.console,
-      call: context.rpc,
-      cacheScope: context.cacheScope,
-    });
-  }
-  standRail(parts, context);
 }
 
 /** The rail over this standing, replacing whatever rail is up. */
 function standRail(parts, context) {
   const mine = ++generation;
-  live.rail?.dispose?.();
-  live.rail = null;
-  if (parts.mintsProjectConversation) live.projectRailReady = standProjectRail(parts, context, mine);
-  else live.rail = mountRail(parts.rail, context);
+  dropChatLock();
+  chat.rail?.dispose?.();
+  chat.rail = null;
+  if (!parts.mintsProjectConversation) {
+    chat.rail = mountRail(parts.rail, context);
+    return;
+  }
+  standWaitingHead();
+  chat.projectRailReady = standProjectRail(parts, context, mine);
+}
+
+/** A project's rail goes up only once its owner is found. Until then the pane
+ *  wears a head with the way back, so a single panel is never a dead end. */
+function standWaitingHead() {
+  const host = $("#agent-rail");
+  if (host) host.innerHTML = waitingHeadHtml();
+}
+
+/**
+ * Open a conversation in the host, wherever the page is.
+ *
+ * The page does not move: its console, its body and its selection stay. The
+ * URL names the conversation only while it is the page's own, so a reload or a
+ * tab change of a page never drags another page's conversation along.
+ */
+export function openChatRoute(route) {
+  watchLayout();
+  const parts = shellPartsForRoute(route);
+  const standing = shellStanding(route, parts);
+  if (!standing.key) return false;
+  if (chatStandsOn(standing)) showStandingChat(route, parts, standing.context);
+  else placeChat(parts, standing);
+  chat.chosen = true;
+  writeChatPlace(route);
+  recordChatRoute(route);
+  revealFace("detail");
+  chatChanged();
+  return true;
+}
+
+const namesOpenAgent = (route) => Boolean(route.agent) && !route.agentView && !route.newAgent
+  && route.agent === (chat.selection.get() || stoodAgent);
+
+function showStandingChat(route, parts, context) {
+  if (namesOpenAgent(route)) chat.rail?.setAgentView?.();
+  else reconcileStandingRail(parts, context, Boolean(route.agent), true);
+}
+
+function writeChatPlace(route) {
+  if (chatIsOnPage()) replaceChatSelection(chatPlaceOf(route));
+  else if (hasChatPlace(App.route)) replaceChatSelection({});
+}
+
+/** The reader turned to something that is not this conversation (a task's
+ *  discussion): it is no longer the chosen one, and follows the page again. */
+export function releaseChat() {
+  if (!chat?.chosen) return;
+  chat.chosen = false;
+  if (chatIsOnPage() && hasChatPlace(App.route)) replaceChatSelection({});
+  chatChanged();
 }
 
 // A notification click asked for the conversation its link names, even where
@@ -371,8 +511,8 @@ async function standProjectRail(parts, context, mine) {
   // bridge is about to mint a conversation for is still a project with a name,
   // and its bubbles should wear its initial the moment they appear.
   const named = { ...parts, rail: { ...parts.rail, projectName: row?.name || "" } };
-  if (ownerOf(row)) live.rail = mountRail({ ...named.rail, entityId: ownerOf(row) }, context);
-  else live.rail = standWhenAsked(named, context, mine);
+  if (ownerOf(row)) chat.rail = mountRail({ ...named.rail, entityId: ownerOf(row) }, context);
+  else chat.rail = standWhenAsked(named, context, mine);
 }
 
 /** The rail over a project whose list names no owner: whichever comes first,
@@ -416,11 +556,11 @@ async function standOnAnswer(parts, context, mine) {
   try {
     const answer = await context.rpc("project.ensure_conversation", { project_id: parts.rail.projectId });
     if (generation !== mine) return;
-    live.rail = mountRail({ ...parts.rail, entityId: answer?.entity_id || answer?.run_id || null }, context);
+    chat.rail = mountRail({ ...parts.rail, entityId: answer?.entity_id || answer?.run_id || null }, context);
   } catch (error) {
     if (generation !== mine) return;
     notifyError("No conversation for this project", error.message || String(error));
-    live.rail = standWhenListed(parts, context, mine);
+    chat.rail = standWhenListed(parts, context, mine);
   }
 }
 
@@ -454,8 +594,22 @@ function standWhenListed(parts, context, mine) {
   };
 }
 
+/** The conversation refuses changes while its OWN project is archived: the
+ *  page beside it may be another project's, so no page holds this lock. One
+ *  at a time, as there is one conversation. */
+let chatLock = null;
+
+function dropChatLock() {
+  chatLock?.dispose();
+  chatLock = null;
+}
+
 function mountRail(descriptor, context) {
-  return mountAgentRail($("#agent-rail"), {
+  const host = $("#agent-rail");
+  dropChatLock();
+  waitingHead(host)?.remove();
+  chatLock = mountArchivedProjectLock(host, { deviceId: context.deviceId, projectId: descriptor.projectId });
+  return mountAgentRail(host, {
     ...descriptor,
     // The device's caller, not the session's: the machine can drop and resume
     // under a mounted shell, and the rail goes on asking the machine rather
@@ -466,7 +620,16 @@ function mountRail(descriptor, context) {
     secretMetadataCache: context.secretMetadataCache,
     secretManagementCache: context.secretManagementCache,
     onSecretEdit: secretInventoryEditor(context),
-    selection: live.selection,
+    selection: chat.selection,
+    // The one conversation host (#1661): no strip, no pin, and the URL is the
+    // rail's to write only while the page stands where the conversation does.
+    hosted: true,
+    hostShown: chatIsShown,
+    routeBound: chatIsOnPage,
+    navigateChat: openChatRoute,
+    ...CHAT_PLACE,
+    headerLayout: () => (layoutState().effective === "two" ? "two-column" : "single"),
+    standingPlace: pagePlace,
     // One-shot, set right before navigating to a branch just cut from the
     // toolbar's create form. Read here because the rail is mounted here now,
     // and cleared in the same breath so the next mount does not steal focus.
@@ -474,6 +637,35 @@ function mountRail(descriptor, context) {
     ...adoptingSupplier(descriptor),
   });
 }
+
+const chatRoute = () => routeFromHash(stoodAt);
+
+/** The conversation stays where it is and names something else: another agent,
+ *  the overview, a new agent. Only the page's own conversation is in the URL. */
+function replaceChatPlace(place) {
+  if (chatIsOnPage()) replaceChatSelection(place);
+  else recordChatRoute({ ...chatRoute(), ...chatPlaceOf(place) });
+  chatChanged();
+}
+
+/** Turn the conversation to a view of an agent (its grants) or back from one.
+ *  Over another page that is no history entry: the URL is not this one's. */
+function setChatView(agent, agentView) {
+  if (chatIsOnPage()) return setChatAgentView(agent, agentView);
+  const route = { ...chatRoute(), agent, agentView, newAgent: undefined };
+  const parts = shellPartsForRoute(route);
+  if (!chat.rail?.setAgentView?.(parts.rail)) standRail(parts, chat.context);
+  recordChatRoute(route);
+  return chatChanged();
+}
+
+/** Where the hosted rail stands and how it moves (core/agentRail.js `hostSeamOf`). */
+const CHAT_PLACE = {
+  place: () => (chatIsOnPage() ? App.route : chatRoute()),
+  replacePlace: replaceChatPlace,
+  setAgentView: setChatView,
+  projectHref: () => stoodAt,
+};
 
 /** Whether this mount is the one that was asked to open with the composer
  *  focused — true at most once per navigation. */
@@ -499,88 +691,89 @@ function takeComposerFocus() {
  */
 function adoptingSupplier(descriptor) {
   if (descriptor.kind !== "branch") return {};
-  const held = live.late;
-  return { adopting: () => held.adopting?.() || null };
+  return { adopting: () => (chatIsOnPage() && page.late.adopting?.()) || null };
+}
+
+/** The device and project the page stands on, and the workspace where the page
+ *  is one's, for what a conversation may be told about what the reader is
+ *  looking at (core/contextShare.js). */
+function pagePlace() {
+  const { deviceId = null, projectId = null, workspaceId = null } = App.route || {};
+  return projectId ? { deviceId, projectId, workspaceId } : null;
 }
 
 /**
- * Put the chat away when it is covering the page, and say whether it was.
+ * Put the panel away when it is covering the page, and say whether it was.
  *
- * On a phone the chat is laid OVER the page, so a press that changes the page
- * changes something the reader cannot see: they tap Tasks, or a task line
- * inside the conversation, and the same chat is still there (#62). Beside the
- * page — any desktop width — the chat costs the page nothing and stays.
+ * Floating, the inbox panel is laid OVER the page, so a press that changes the
+ * page changes something the reader cannot see: they tap Tasks, or a task line
+ * inside the conversation, and the same chat is still there (#62). Docked
+ * beside the page the panel costs the page nothing and stays.
  *
- * The rail is not remounted, only collapsed: the bubbles stay, so the same
- * conversation is one press away at the place it was left.
+ * Nothing is unmounted: the same conversation is one press away, where it was.
  */
 export function collapseChatOverPage() {
-  if (!chatOverlaysPage()) return false;
-  live?.rail?.collapse?.();
+  if (!layoutFloats()) return false;
+  setPanelOpen(false);
   return true;
 }
 
-// The place the shell last stood, as the URL names it. Two routes that write
+// The place the page last stood, as the URL names it. Two routes that write
 // one hash are one place, which is the question being asked: did the reader go
 // somewhere, or is this the same page painting again?
+let pageAt = null;
+// The route the conversation last stood on, and the agent it named.
 let stoodAt = null;
-// The agent the last stand's route named.
 let stoodAgent = null;
 
 /**
- * The chat gets out of the way of a NAVIGATION, whatever made it.
+ * Whether this stand is a NAVIGATION, whatever made it.
  *
- * Enforced here rather than on each link because the links are not a list
- * anybody can keep: a notice line, an action line, a task card, a surfaces
- * pill, whatever the markdown renderer produced (#56). One rule at the one
- * place every route change passes through means a link nobody thought of
- * behaves like the rest.
+ * The panel gets out of the way of one, and that is enforced at the one place
+ * every route change passes through rather than on each link, because the
+ * links are not a list anybody can keep: a notice line, an action line, a task
+ * card, a surfaces pill, whatever the markdown renderer produced (#56).
  *
- * The live rail is collapsed BEFORE the new standing is reconciled, which is
- * what keeps a link that names a conversation working: `?agent=…` mounts its
- * own rail with the panel out (core/agentRail.js `panelStartsOut`), and that
- * mount comes after this.
- *
- * Not on the first stand — there is nothing open to put away, and a URL that
- * arrived naming an agent is asking for exactly the panel this would shut.
+ * Not the first stand — there is nothing open to put away.
  */
-function collapseChatOnNavigation(route) {
+function pageMoved(route) {
   const here = hashFromRoute(route);
-  const moved = stoodAt !== null && stoodAt !== here;
-  stoodAt = here;
-  if (moved) collapseChatOverPage();
+  const moved = pageAt !== null && pageAt !== here;
+  pageAt = here;
+  return moved;
 }
 
 /** A fact only the standing page knows, handed to the shell part that needs it.
  *  Read lazily by the rail, so this may land after the mount — which it does:
  *  the page paints after the shell stands. */
 export function refineShell(facts) {
-  if (live) Object.assign(live.late, facts);
+  if (page) Object.assign(page.late, facts);
 }
 
 /**
- * Take the shell's parts down and leave the regions empty.
+ * Take the page's parts down and leave its regions empty.
  *
  * For the page that knows the route is standing on something that is not there
  * — a branch whose folder is not a repository yet has no conversation and no
- * checkout to open terminals in — and for the gate, which takes the whole frame.
+ * checkout to open terminals in. A conversation the reader chose from somewhere
+ * else is not the page's to take down.
  */
 export function dropShell() {
-  teardown();
-  live = { key: null, selection: createAgentSelection(), late: {}, rail: null, console: null };
-}
-
-function teardown() {
-  generation += 1;
-  live?.rail?.dispose();
-  live?.console?.dispose();
-  live = null;
+  if (!chat?.chosen || chatIsOnPage()) disposeChat();
+  page?.console?.dispose?.();
+  page = { key: null, context: null, selection: createAgentSelection(), late: {}, console: null };
+  chatChanged();
 }
 
 /** Teardown for tests and for a gate that tears the session down. */
 export function stopShell() {
+  pageAt = null;
   stoodAt = null;
   stoodAgent = null;
   agentAsked = false;
-  teardown();
+  disposeChat();
+  page?.console?.dispose?.();
+  page = null;
+  stopLayoutWatch?.();
+  stopLayoutWatch = null;
 }

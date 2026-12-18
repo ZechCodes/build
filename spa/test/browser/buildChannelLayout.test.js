@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
 import { mountNavigationBreadcrumbs, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { changeWindowControls, installWindowControls } from "./windowControlsSeed.mjs";
+import { changeWindowControls, chooseLayout, installWindowControls } from "./windowControlsSeed.mjs";
 
 const connectionFixture = {
   name: "channel-connection-fixture", enforce: "pre",
@@ -56,7 +56,6 @@ for (const width of [375, 1280]) {
         await mountNavigationBreadcrumbs(page, basePath, { inboxHeader: true, theme });
         await page.evaluate(() => {
           window.__channelState = { live: ["nav-device"], recoveries: [] };
-          window.__shellModules = window.__layoutModules;
           Object.defineProperty(navigator, "windowControlsOverlay", { configurable: true, value: Object.assign(new EventTarget(), {
             visible: true, getTitlebarAreaRect: () => new DOMRect(84, 0, innerWidth - 84, 44),
           }) });
@@ -75,10 +74,13 @@ for (const width of [375, 1280]) {
         expect(await badge.textContent()).toBe("D");
         for (const overlay of [true, false]) {
           await changeWindowControls(page, { visible: overlay });
-          for (const collapsed of [false, true]) {
-            await page.evaluate(async (collapsed) => {
-              await window.__shellModules.inbox.setInboxCollapsed(collapsed, { animate: false, persist: false, reveal: false });
-            }, collapsed);
+          // Docked where the width allows it, then floating; a floating panel
+          // is put away again, so the page is measured as it stands under it.
+          for (const layout of ["One column", "Workspace"]) {
+            await chooseLayout(page, layout);
+            if (await page.evaluate(() => document.body.classList.contains("panel-open"))) await page.locator("#inbox-open").click();
+            expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")]))
+              .toEqual([layout === "One column" && width > 900 ? "one" : "workspace", false]);
             for (const state of ["connected", "attempting", "waiting", "offline"]) {
               await page.evaluate((state) => {
                 window.__channelState.live = state === "connected" ? ["nav-device"] : [];

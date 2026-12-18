@@ -4,6 +4,10 @@ import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 import { assertEdgeInput, mountJump } from "./chevronHitTargetHarness.mjs";
 
+// The conversation floats over the page in the Workspace layout (#1667). Open,
+// its head lies just under the toolbar, as the pinned rail's did; closed, the
+// page is clear, as it was unpinned.
+
 let session;
 beforeAll(async () => {
   session = await openLayoutSession({
@@ -13,14 +17,15 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-for (const width of [390, 1280]) for (const pinned of [false, true]) for (const badge of [false, true])
+for (const width of [390, 1280]) for (const panel of ["closed", "open"]) for (const badge of [false, true])
   for (const deviceScaleFactor of [1, 2]) for (const input of ["touch", "mouse"]) {
-  it(`opens Jump near each corner and edge with ${input} at ${width}px, pinned ${pinned}, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump near each corner and edge with ${input} at ${width}px, conversation ${panel}, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { pinned, badge });
+      const switcher = await mountJump(page, basePath, { panel, badge });
       expect(await page.evaluate(() => devicePixelRatio)).toBe(deviceScaleFactor);
-      expect(await page.locator(".rail-head .pinbtn").getAttribute("aria-pressed")).toBe(String(pinned));
-      await assertEdgeInput(page, switcher, input);
+      expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
+        .toEqual({ layout: "workspace", open: panel === "open" });
+      await assertEdgeInput(page, switcher, input, panel);
     }, { width, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }

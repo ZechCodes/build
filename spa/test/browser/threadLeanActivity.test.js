@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession(); });
@@ -99,7 +100,9 @@ async function seedLeanThread({ warm, mixed, sparse, short, cachedPreview, previ
   watcher.observe(document.querySelector("#agent-rail"), { childList: true, subtree: true, attributes: true });
   window.__stopPreviewFrames = () => watcher.disconnect();
   window.__mountLeanRail = () => mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "workspace", deviceId, entityId, projectId: "lean-project", workspaceId: "lean-workspace", openAgentId: agentId, panelOpen: true,
+    kind: "workspace", deviceId, entityId, projectId: "lean-project", workspaceId: "lean-workspace", openAgentId: agentId, hosted: true,
+    // Seen while the panel shows the conversation, as the shell tells it.
+    hostShown: () => window.__layoutModules.layout.paneShown("detail"),
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
       if (method !== "thread.activity") return {};
@@ -113,6 +116,7 @@ async function seedLeanThread({ warm, mixed, sparse, short, cachedPreview, previ
     },
   });
   window.__leanRail = window.__mountLeanRail();
+  window.__layoutModules.layout.subscribeLayout(() => window.__leanRail.hostChanged());
 }
 
 async function mountLeanThread(page, basePath, options = {}) {
@@ -121,8 +125,9 @@ async function mountLeanThread(page, basePath, options = {}) {
   await loadBrowserModules(page, {
     app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js", events: "src/core/changeEvents.js",
     feed: "src/core/taskFeed.js", merge: "src/core/feedMerge.js",
-    sync: "src/core/threadSync.js",
+    sync: "src/core/threadSync.js", ...hostedLayoutModule,
   }, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedLeanThread, options);
   await page.locator(".thread-activity-run").waitFor();
 }
@@ -292,9 +297,12 @@ it("tries a failed preview once per newest row or visit", async () => {
 
     await page.evaluate(() => window.__updateSparse(104, 104));
     await page.waitForFunction(() => window.__previewCalls.length === 2);
-    await page.evaluate(() => window.__leanRail.collapse());
+    // A visit ends when the reader turns the panel back to the inbox and
+    // begins again when they return to the conversation (#1667).
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
     await page.locator("#rail-panel").waitFor({ state: "hidden" });
-    await page.locator('.rail-bubble[data-agent="lean-agent"]').click();
+    expect(await page.evaluate(() => window.__previewCalls.length)).toBe(2);
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("detail", { still: true }));
     await page.waitForFunction(() => window.__previewCalls.length === 3);
   }, { width: 390, height: 844 });
 }, 30_000);

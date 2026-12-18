@@ -3,13 +3,13 @@
 .workspace-review-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .workspace-review-heading h2 { font-size: 16px; margin: 0 auto 0 0; }
 .workspace-review-heading a { overflow-wrap: anywhere; }
-.workspace-review-heading > span { font-size: 12px; color: var(--muted); }
+.workspace-review-heading > span { font-size: 12px; color: var(--secondary); }
 .workspace-review-badge { padding: 3px 8px; border: 1px solid var(--line); border-radius: 20px; }
 .workspace-review-publication { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; min-width: 0; font-size: 12px; }
-.workspace-review-publication > span { color: var(--muted); overflow-wrap: anywhere; }
+.workspace-review-publication > span { color: var(--secondary); overflow-wrap: anywhere; }
 .workspace-review-publication p { margin: 0; overflow-wrap: anywhere; }
 .workspace-review-publication .btn { text-align: left; white-space: normal; max-width: 100%; }
-.workspace-review-destination { display: block; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
+.workspace-review-destination { display: block; font-size: 11px; color: var(--secondary); overflow-wrap: anywhere; user-select: text; }
 .workspace-review-modal { max-height: calc(100dvh - 32px); overflow-y: auto; min-width: 0; }
 .workspace-review-modal p, .workspace-review-modal code { overflow-wrap: anywhere; user-select: text; }
 .workspace-review-form { display: grid; gap: 12px; }

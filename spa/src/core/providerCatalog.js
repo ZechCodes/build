@@ -2,6 +2,7 @@ const PROVIDER_FAMILIES = [
   {
     key: "claude",
     genericLabel: "Claude Code",
+    shortName: "Claude",
     fallbackCarrierId: "claude_adk",
     modeCarrierIds: { headless: "claude_adk", tui: "claude" },
     carriers: [
@@ -12,6 +13,7 @@ const PROVIDER_FAMILIES = [
   {
     key: "codex",
     genericLabel: "Codex",
+    shortName: "Codex",
     fallbackCarrierId: "codex",
     modeCarrierIds: { headless: "codex_app_server", tui: "codex" },
     carriers: [
@@ -22,6 +24,7 @@ const PROVIDER_FAMILIES = [
   {
     key: "pi",
     genericLabel: "Pi",
+    shortName: "Pi",
     fallbackCarrierId: "pi",
     modeCarrierIds: {},
     requiresInstalled: true,
@@ -46,6 +49,13 @@ function providerFamilyForCarrier(providerId) {
   return PROVIDER_FAMILIES.find((family) =>
     family.carriers.some((carrier) => carrier.id === providerId),
   );
+}
+
+/** What a conversation calls the harness on the other side of it: the family's
+ *  one-word name, whichever carrier runs it. A carrier's label says how the
+ *  agent is run ("Claude Code TUI"); a reader is talking to "Claude". */
+export function providerShortName(providerId) {
+  return providerFamilyForCarrier(providerId)?.shortName || providerLabel(providerId);
 }
 
 /** The family a carrier belongs to — the key a per-harness preference is kept

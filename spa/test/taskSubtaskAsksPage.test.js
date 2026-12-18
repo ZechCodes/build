@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { painted } from "./waits.js";
 
 vi.mock("../src/core/changeEvents.js", () => ({
   onBridgeGreeted: () => () => {},
@@ -22,7 +23,7 @@ const asking = task({ id: "c-20", number: 1220, title: "Board shows asks",
   assignee: { kind: "user" }, links: { parent_task_id: "p-1" } });
 const params = { project_id: "proj-1", parent_task_id: "p-1", attention_rule: "asked" };
 
-let host, page, cache, trackerCache;
+let host, page, cache, trackerCache, mountTaskPage;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -37,12 +38,12 @@ beforeEach(async () => {
   await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", params), trackerCache.tasksRecord([asking], columns(), 100));
   const { rememberSubtaskSupport } = await import("../src/core/taskSubtaskSupport.js");
   await rememberSubtaskSupport("dev-1", { tasks: { subtasks: true, listSubtasks: true } });
+  ({ mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
 });
 
 afterEach(() => page?.dispose());
 
-async function mount(taskId) {
-  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+function mount(taskId) {
   page = mountTaskPage(host, {
     deviceId: "dev-1", projectId: "proj-1", projectKey: "dev-1|proj-1", taskId,
     callRpc: () => new Promise(() => {}),
@@ -53,12 +54,14 @@ async function mount(taskId) {
 
 const strip = () => host.querySelector("[data-subtasks-strip]");
 const stripRows = () => [...strip().querySelectorAll("[data-subtask-ask]")];
+const firstAsk = () => painted(() => strip()?.querySelector("[data-subtask-ask]"), host);
 const showAll = () => strip().querySelector("[data-subtasks-show]");
 const sheet = () => document.querySelector('[role="dialog"]');
 
 it("links the asking sub-task from the strip and keeps its context in the sheet", async () => {
-  await mount("p-1");
-  await vi.waitFor(() => expect(stripRows()).toHaveLength(1));
+  mount("p-1");
+  await firstAsk();
+  expect(stripRows()).toHaveLength(1);
   const [link] = stripRows();
   expect(link.querySelector(".subtask-ask-number").textContent).toBe("#1220");
   expect(link.querySelector(".subtask-ask-title").textContent).toBe("Board shows asks");
@@ -73,8 +76,9 @@ it("links the asking sub-task from the strip and keeps its context in the sheet"
 it("keeps review task asks accessible without exposing child management", async () => {
   const review = { ...parent, review_summary: { status: "open" } };
   await trackerCache.writeTaskRecord("dev-1", "proj-1", parent.id, { task: review, timeline: [] });
-  await mount("p-1");
-  await vi.waitFor(() => expect(stripRows()).toHaveLength(1));
+  mount("p-1");
+  await firstAsk();
+  expect(stripRows()).toHaveLength(1);
   expect(strip().closest(".task-page-head")).not.toBeNull();
   expect(stripRows()[0].getAttribute("href")).toContain("c-20");
   expect(strip().querySelector("progress").hidden).toBe(true);
@@ -98,7 +102,7 @@ it("keeps review task asks accessible without exposing child management", async 
 });
 
 it("hides the strip on a child with no sub-tasks and opens an empty sheet from More task actions", async () => {
-  await mount("c-20");
+  mount("c-20");
   await vi.waitFor(() => expect(strip()?.hidden).toBe(true));
   const menu = host.querySelector("[data-task-more]");
   menu.click();
@@ -109,7 +113,7 @@ it("hides the strip on a child with no sub-tasks and opens an empty sheet from M
 
 it("keeps the strip and its two ask rows while a 29-child task grows to five asks", async () => {
   const children = Array.from({ length: 29 }, (_, index) => ({
-    ...asking, id: `child-${index}`, number: 1300 + index, status: index < 3 ? "ready" : "done",
+    ...asking, id: `child-${index}`, number: 1300 + index, status: index < 5 ? "ready" : "done",
   }));
   const askingChildren = (count) => children.slice(0, count);
   const writeAsks = (count) => cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", params),
@@ -119,8 +123,9 @@ it("keeps the strip and its two ask rows while a 29-child task grows to five ask
   });
   await writeParent(2, 26);
   await writeAsks(2);
-  await mount("p-1");
-  await vi.waitFor(() => expect(stripRows()).toHaveLength(2));
+  mount("p-1");
+  await firstAsk();
+  expect(stripRows()).toHaveLength(2);
   const standing = strip();
   const head = standing.querySelector("[data-subtasks-head]");
   const count = standing.querySelector(".task-progress-count");

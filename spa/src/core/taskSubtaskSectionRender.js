@@ -5,17 +5,23 @@ import { isReviewChild } from "./taskSubtaskUnread.js";
 import { modalDialogHtml } from "./modal.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { hashFromRoute } from "./router.js";
+import { taskStatus } from "./trackerModel.js";
 import { numberHtml, statusChipHtml } from "./trackerChips.js";
 
 export { isReviewChild };
 
-export const isDoneSubtask = (task) => task.status === "done" || task.state === "closed";
-const SUBTASK_FILTER_LABELS = { open: "Open", done: "Done", later: "Later" };
+export const isDoneSubtask = (task) => taskStatus(task) === "done";
+const SUBTASK_FILTER_LABELS = { open: "Open", done: "Done", closed: "Closed", later: "Later" };
 export const subtaskFilterLabel = (filter) => SUBTASK_FILTER_LABELS[filter];
-const subtaskFilter = (task) => task.later === true ? "later" : isDoneSubtask(task) ? "done" : "open";
+export function subtaskFilter(task) {
+  const status = taskStatus(task);
+  if (status === "closed") return status;
+  if (task.later === true) return "later";
+  return status === "done" ? status : "open";
+}
 
 export function subtaskLists(children) {
-  const lists = { open: [], done: [], later: [] };
+  const lists = { open: [], done: [], closed: [], later: [] };
   for (const child of children) {
     if (isReviewChild(child)) continue;
     lists[subtaskFilter(child)].push(child);
@@ -59,7 +65,7 @@ export function subtaskRowHtml(child, { place, columns, list, pending = false, a
   const badges = subtaskUnreadHtml(unread, ask);
   return `<li class="task-subtask-row" data-subtask-row="${esc(child.id)}">
     <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span>${badges.link}</a>
-    ${statusChipHtml(columns, child.status)}
+    ${statusChipHtml(columns, taskStatus(child))}
     <span class="task-subtask-actions">${PLACE_ACTIONS[list].map((action) => actionHtml(child, action, pending)).join("")}</span>
     <div class="task-subtask-ask-context"${ask ? "" : " hidden"}>${ask ? subtaskAskReasonHtml(ask) + badges.ask : ""}</div>
   </li>`;
@@ -115,13 +121,19 @@ export const subtaskSheetHtml = () => subtaskDialogHtml("Sub-tasks", `<div class
   <p class="sub task-subtasks-error" data-subtasks-error role="status" hidden></p>
 </footer>`);
 
-/** Where a sub-task sits, from the cached `parent` digest on its detail. */
-export function parentBreadcrumbHtml(task, context = {}) {
+function parentBreadcrumbContents(task, context) {
   const parent = task?.parent;
   if (context.subtaskSupport?.subtasks !== true || !parent?.id) return "";
   const place = { deviceId: context.deviceId, projectId: context.projectId };
-  return `<nav class="task-page-breadcrumb" aria-label="Parent task">
-      <a href="${esc(subtaskHref(place, parent.id))}">${numberHtml(parent)}<span class="task-breadcrumb-title">${esc(parent.title || "")}</span></a>
-      <span class="task-breadcrumb-sep" aria-hidden="true">›</span>
-    </nav>`;
+  return `<a href="${esc(subtaskHref(place, parent.id))}">${numberHtml(parent)}<span class="task-breadcrumb-title">${esc(parent.title || "")}</span></a><span class="task-breadcrumb-sep" aria-hidden="true">›</span>`;
+}
+
+/** Where a sub-task sits, from the cached `parent` digest on its detail. */
+export function parentBreadcrumbHtml(task, context = {}) {
+  const parent = parentBreadcrumbContents(task, context);
+  return parent ? `<nav class="task-page-breadcrumb" aria-label="Parent task">${parent}</nav>` : "";
+}
+
+export function compactTaskBreadcrumbContents(task, context) {
+  return `${parentBreadcrumbContents(task, context)}<span aria-current="page">${numberHtml(task)}</span>`;
 }

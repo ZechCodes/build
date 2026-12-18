@@ -41,7 +41,7 @@ import { globalPickerEntries } from "./navigationPickerRender.js";
 import { pickerArrowTarget, pickerGridRows } from "./pickerGridFocus.js";
 import { mountNavigationVisits } from "./navigationVisits.js";
 import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
-import { setInboxCollapsed } from "./inboxShell.js";
+import { setPanelOpen } from "./layoutController.js";
 import { navigationSelectionTarget, projectReturnTarget } from "./navigationRoutes.js";
 import { leaveProjectSettings } from "./projectSettingsHistory.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
@@ -372,14 +372,29 @@ function wireToolbar(host) {
   };
 }
 
-function activateSwitcher(control) {
+/** Open the picker from a control, or close the one that control opened.
+ *  Says whether it is open now. */
+function toggleJumpMenu(anchor, list) {
   closeWorkspaceActions();
-  if (open?.anchor === control) return closeMenu({ restoreFocus: true });
+  if (open?.anchor === anchor) {
+    closeMenu({ restoreFocus: true });
+    return false;
+  }
   removeMenu(false);
-  if (window.innerWidth <= 900) setInboxCollapsed(true, { animate: false, persist: false, reveal: false });
   // Focus precedes IndexedDB and animation to summon the touch keyboard.
-  openJumpMenu(control, { list: MENU_FOR_SELECTOR[control.dataset.select], focus: true });
-  saveOpenMenu();
+  openJumpMenu(anchor, { list, focus: true });
+  return true;
+}
+
+function activateSwitcher(control) {
+  // The bar's switcher is the page's: a panel floating over the page gives way.
+  setPanelOpen(false);
+  if (toggleJumpMenu(control, MENU_FOR_SELECTOR[control.dataset.select])) saveOpenMenu();
+}
+
+/** The same picker from a control outside the bar (the inbox header's Jump). */
+export function openJumpFrom(anchor) {
+  toggleJumpMenu(anchor, "projects");
 }
 
 const globalShortcut = (event) => (event.ctrlKey || event.metaKey) && ["k", "n"].includes(event.key.toLowerCase())
@@ -389,7 +404,7 @@ function onGlobalShortcut(event) {
   if (!globalShortcut(event)) return;
   const editable = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .cm-editor, .monaco-editor, .xterm, .terminal, .term-screen, .console-pane, [data-terminal]';
   if (event.target.closest?.(editable) || document.activeElement?.closest(editable)) return;
-  if (document.querySelector('[role="dialog"], dialog[open]')) return;
+  if (document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')) return;
   dispatchGlobalShortcut(event);
 }
 

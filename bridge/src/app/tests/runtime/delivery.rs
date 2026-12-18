@@ -1168,12 +1168,16 @@ fn prepared_agent_spec_carries_the_done_mcp_server_and_the_owner_id() {
         args.contains(r#"mcp_servers.build.env.BRIDGE_MCP_SOCKET="/tmp/build mcp.sock""#),
         "{args}"
     );
-    assert!(
-        args.contains(&format!(
-            r#"projects."{}".trust_level="trusted""#,
-            cwd.display()
-        )),
-        "{args}"
+    let trust = spec
+        .spec
+        .args
+        .iter()
+        .find(|arg| arg.starts_with("projects="))
+        .expect("Codex launch includes project trust");
+    let config: toml::Table = toml::from_str(trust).unwrap();
+    assert_eq!(
+        config["projects"][cwd.to_str().unwrap()]["trust_level"].as_str(),
+        Some("trusted")
     );
     assert!(!args.ends_with("resume --last"), "{args}");
     let resumed = orch

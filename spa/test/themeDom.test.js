@@ -57,8 +57,8 @@ describe("applyTheme", () => {
       <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000" />`;
     applyTheme("dark");
     expect([...document.querySelectorAll('meta[name="theme-color"]')].map((meta) => meta.content)).toEqual([
-      "#07151b",
-      "#07151b",
+      "#131313",
+      "#131313",
     ]);
   });
 

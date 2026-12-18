@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { settled } from "./chatMenuSeed.mjs";
-import { flowTerminalShim, mountProjectFlow } from "./projectWorkspaceFlowFixture.mjs";
+import { flowTerminalShim, mountProjectFlow, openFlowAgent } from "./projectWorkspaceFlowFixture.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim, flowTerminalShim] }); });
@@ -18,9 +18,7 @@ const MIN_SAMPLES = 11;
 async function mountScrolledCommit(page, basePath) {
   await mountProjectFlow(page, basePath);
   await settled(page);
-  if (!await page.locator(".rail-composer textarea").isVisible()) {
-    await page.locator('[data-bubble="agent"][data-agent="project-pin"]').click();
-  }
+  await openFlowAgent(page, "project-pin");
   await page.locator(".rail-composer textarea").waitFor();
   await page.evaluate(async ({ sha, next }) => {
     const { app, cache, directory } = window.__layoutModules;
@@ -63,7 +61,7 @@ async function startSampling(page) {
   await page.evaluate((selector) => {
     const chip = document.querySelector(selector);
     const tray = chip.closest(".composer-context");
-    const rows = [".rail-status", ".rail-status-lead", ".rail-status-pills", ".rail-strip"].map((selector) => document.querySelector(selector));
+    const rows = [".rail-status", ".rail-status-lead", ".rail-status-pills", "#rail-panel .rail-head"].map((selector) => document.querySelector(selector));
     window.__chipSamples = [];
     window.__chipRemoved = 0;
     window.__contextEvents = [];

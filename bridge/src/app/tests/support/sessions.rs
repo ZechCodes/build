@@ -260,6 +260,12 @@ impl AgentSession for DictatedSession {
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.surfaces.clone()
     }
+    fn surface_activity_inputs(&self) -> Vec<crate::harness::surfaces::RunningSurface> {
+        self.surfaces
+            .as_ref()
+            .map(AgentSurfaces::activity_inputs)
+            .unwrap_or_default()
+    }
     fn surfaces_changed(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.watched_surface_revision.clone()
     }

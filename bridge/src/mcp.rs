@@ -1244,8 +1244,8 @@ impl DoneServer {
         });
         let status = json!({
             "type": "string",
-            "enum": ["backlog", "ready", "in_progress", "in_review", "done"],
-            "description": "A column of the board."
+            "enum": ["backlog", "ready", "in_progress", "in_review", "done", "closed"],
+            "description": "The task status. Done means completed. Closed means discarded."
         });
         // Every write carries it, so following a task is never a second
         // call. `create_task` describes its own default, which is the other
@@ -1267,7 +1267,7 @@ impl DoneServer {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "state": { "type": "string", "enum": ["open", "closed"], "description": "Omit for both." },
+                        "state": { "type": "string", "enum": ["open", "closed"], "description": "Legacy state filter. Use status for exact task statuses. Omit state for both legacy states." },
                         "status": status,
                         "label": { "type": "string" },
                         "limit": { "type": "integer", "minimum": 1, "maximum": MCP_TASK_LIST_MAX, "default": MCP_TASK_LIST_MAX },
@@ -1309,7 +1309,7 @@ impl DoneServer {
                         "attachments": attachments.clone(),
                         "track": {
                             "type": "boolean",
-                            "description": "Follow this task: every later change to it arrives as a message here. Defaults to TRUE — a task you filed is one you almost always want to hear about. Pass false for one you are filing for somebody else. Following ends on its own when the task reaches Done or is closed: you hear that last change and nothing after it, and a task filed straight into Done is not followed."
+                            "description": "Follow this task: every later change to it arrives as a message here. Defaults to TRUE — a task you filed is one you almost always want to hear about. Pass false for one you are filing for somebody else. Following ends when the task reaches Done or Closed. You hear that last change. Tasks filed directly into either status start without trackers."
                         },
                         "notify_user": {
                             "type": "boolean",
@@ -1317,7 +1317,7 @@ impl DoneServer {
                         },
                         "mention_user": {
                             "type": "boolean",
-                            "description": "Put this new task in the user's Needs you until they read it, and watch it for them. Off by default: use it only when the body asks the user for a decision or feedback; leave it off for bookkeeping. The creation mention lasts until the user reads the creation event. Post the actual request in a separate task comment with `mention_user: true`."
+                            "description": "For an active task, put this new task in the user's Needs you until they read it, and watch it for them. Off by default: use it only when the body asks the user for a decision or feedback; leave it off for bookkeeping. The creation mention lasts until the user reads the creation event. Post the actual request in a separate task comment with `mention_user: true`."
                         },
                         "parent_task_id": {
                             "type": "string",
@@ -1330,7 +1330,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "comment_task",
-                "description": format!("Say something on a task. When the user comments on a task an agent holds, that agent answers. If you only track it, you are woken with a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. Pass mention_user: true for a decision or feedback you need from the user now; it keeps the task in Needs you until they comment on the task or dismiss the ask. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. Use `mention_user` for requests to the user. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question left only in the task body does not ask them.\n\n{}", USER_ASK_NOTE.trim()),
+                "description": format!("Say something on an active task. Done and Closed refuse new comments and replies with a message such as “Task #45 is Closed. Change its status to an active status before commenting.” The device RPC code is `task_terminal`. Post evidence and handoffs while the task is active. Move an ordinary task to an active status before commenting only when work genuinely resumes. Leave finished tasks finished for cleanup. Never change a task status to bypass a review rejection. When the user comments on a task an agent holds, that agent answers. If you only track it, you are woken with a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. Pass mention_user: true for a decision or feedback you need from the user now; it keeps the active task in Needs you until they comment on the task, dismiss the ask, or the task becomes Done or Closed. Reading the comment leaves the request pending. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. Use `mention_user` for requests to the user. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question left only in the task body does not ask them.\n\n{}", USER_ASK_NOTE.trim()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1354,7 +1354,7 @@ impl DoneServer {
                         },
                         "mention_user": {
                             "type": "boolean",
-                            "description": "Watch this task for the user and keep it in Needs you until the user posts a later comment or dismisses the ask. Use it for a decision or feedback the user must give. Leave it off for progress and bookkeeping. Use it for each request the user must answer, approve or carry out."
+                            "description": "Watch this task for the user and keep it in Needs you until the user posts a later comment, dismisses the ask, or the task becomes Done or Closed. Use it for a decision or feedback the user must give. Leave it off for progress and bookkeeping. Use it for each request the user must answer, approve or carry out."
                         },
                         "refs": {
                             "type": "array",
@@ -1414,7 +1414,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "move_task",
-                "description": "Move a task to another column. Move it to In review when you report Complete: that says the work is ready to be looked at, not that it is accepted. Moving a task with an open review to Done also records review completion as 'Marked done', attributed to the mover. When the next step needs the user, post a comment with `mention_user: true` as soon as you start waiting. Assign hands-on work to the user before you stop.",
+                "description": "Change the status of a task. Move it to In review when you report Complete and it is ready for review. Done means completed. Closed means discarded. Post evidence and handoffs before either transition. Explicitly move an ordinary task to an active status before commenting when work genuinely resumes. Moving a task with an open legacy review to Done records review completion as 'Marked done', attributed to the mover. Use merge_review, close_review, and reopen_review for PR lifecycle actions. Never change a task status to bypass a review rejection. When the next step needs the user, post a comment with `mention_user: true` as soon as you start waiting. Assign hands-on work to the user before you stop.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id, "status": status, "track": track },
@@ -1437,7 +1437,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "close_task",
-                "description": "Close a task. Closing is not the Done column: one says whether anyone is still expected to act, the other says where the card is. Closing a task that is already closed is refused.",
+                "description": "Discard a task by setting its status to Closed. This is the compatibility tool for move_task with status `closed`. Post evidence and handoffs while the task is active. Use close_review to close a PR without merging.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id, "reason": { "type": "string", "description": "One line on why." }, "track": track },
@@ -1484,7 +1484,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "track_task",
-                "description": "Start hearing about a task. Every later change to it — a move, a comment, an assignment, an edit — arrives as a message in your conversation, and starts your turn if you are idle. Use it on a task you depend on or are collaborating around; you are tracked automatically on anything assigned to you. Your own changes are never echoed back to you. Tracking ends on its own when the task reaches Done or is closed: you hear that move or close, then nothing more, and reopening it does not bring you back. Track it again if you still want to hear about it after that. A comment from the user on a task another agent holds arrives as a short notice that it is not for you; the holder answers it unless the user replied to your comment.",
+                "description": "Start hearing about a task. Every later change to it — a move, a comment, an assignment, an edit — arrives as a message in your conversation, and starts your turn if you are idle. Use it on a task you depend on or are collaborating around; you are tracked automatically on anything assigned to you. Your own changes are never echoed back to you. Tracking ends on its own when the task reaches Done or Closed. You hear that final move. Reopening leaves it untracked. Track it again if you still want to hear about it after that. A comment from the user on a task another agent holds arrives as a short notice that it is not for you; the holder answers it unless the user replied to your comment.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id.clone() },
@@ -1493,7 +1493,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "untrack_task",
-                "description": "Stop hearing about a task before it is finished. A task that reaches Done or is closed drops its trackers on its own, so this is for a live task you no longer need. Being unassigned does not do it — handing work on is often exactly when you still want to know how it went — so say so when you no longer do.",
+                "description": "Stop hearing about a task before it is finished. Use this on an active task you no longer need. Reaching Done or Closed drops its trackers automatically. Being unassigned does not do it — handing work on is often exactly when you still want to know how it went — so say so when you no longer do.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id.clone() },
@@ -1905,7 +1905,7 @@ impl DoneServer {
             }
         }), json!({
             "name": "reclaim_workspace",
-            "description": "Remove a workspace whose work is safe somewhere else: every commit is pushed, nothing is uncommitted, no agent is working in it, and every task linked to it is Done or closed. Its agents and terminals stop, its checkouts are handed back, the folder goes, and each linked task records the reclaim. The local branch each checkout carried goes too, unless it is a default branch, is checked out elsewhere or has commits no remote has; then it stays and the task says why. Refused, with the reasons, while anything still holds it. That refusal is the difference from delete_workspace, which removes whatever is there.",
+            "description": "Remove a workspace whose work is safe somewhere else: every commit is pushed, nothing is uncommitted, no agent is working in it, and every task linked to it is Done or Closed. Its agents and terminals stop, its checkouts are handed back, the folder goes, and each linked task records the reclaim. The local branch each checkout carried goes too, unless it is a default branch, is checked out elsewhere or has commits no remote has; then it stays and the task says why. Refused, with the reasons, while anything still holds it. That refusal is the difference from delete_workspace, which removes whatever is there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4515,9 +4515,128 @@ mod tests {
                 comment["inputSchema"]["properties"]["mention_user"]["description"]
                     .as_str()
                     .unwrap()
-                    .contains("until the user posts a later comment or dismisses the ask")
+                    .contains("until the user posts a later comment, dismisses the ask, or the task becomes Done or Closed")
             );
         }
+    }
+
+    #[test]
+    fn task_status_tools_advertise_closed_and_terminal_comment_guidance() {
+        for owner in ["agent-01H", "project-01H"] {
+            let tools = DoneServer::for_owner(owner).tools();
+            let tool = |name: &str| {
+                tools
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == name)
+                    .unwrap()
+            };
+            let statuses = json!([
+                "backlog",
+                "ready",
+                "in_progress",
+                "in_review",
+                "done",
+                "closed"
+            ]);
+            for name in ["list_tasks", "create_task", "move_task"] {
+                assert_eq!(
+                    tool(name)["inputSchema"]["properties"]["status"]["enum"],
+                    statuses
+                );
+            }
+            assert_eq!(
+                tool("list_tasks")["inputSchema"]["properties"]["state"]["enum"],
+                json!(["open", "closed"])
+            );
+            assert!(tool("close_task")["description"]
+                .as_str()
+                .unwrap()
+                .contains("status `closed`"));
+            let comment = tool("comment_task")["description"].as_str().unwrap();
+            for guidance in [
+                "Done and Closed refuse new comments and replies",
+                "Task #45 is Closed. Change its status to an active status before commenting.",
+                "Reading the comment leaves the request pending.",
+            ] {
+                assert!(comment.contains(guidance), "{owner}: {guidance}");
+            }
+        }
+    }
+
+    #[test]
+    fn task_status_tools_forward_closed_and_legacy_arguments() {
+        for surface in [server(), project()] {
+            let call = |name: &str, arguments: Value| {
+                surface
+                    .handle_message(
+                        &json!({
+                            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": { "name": name, "arguments": arguments },
+                        })
+                        .to_string(),
+                    )
+                    .action
+            };
+            assert!(matches!(
+                call("list_tasks", json!({ "status": "closed" })),
+                Some(BridgeAction::TrackerListTasks { state: None, status: Some(status), .. })
+                    if status == "closed"
+            ));
+            assert!(matches!(
+                call("list_tasks", json!({ "state": "closed" })),
+                Some(BridgeAction::TrackerListTasks { state: Some(state), status: None, .. })
+                    if state == "closed"
+            ));
+            assert!(matches!(
+                call("create_task", json!({ "title": "Discarded work", "status": "closed" })),
+                Some(BridgeAction::TrackerCreateTask { status: Some(status), .. })
+                    if status == "closed"
+            ));
+            let Some(BridgeAction::TrackerMoveTask {
+                task_id, status, ..
+            }) = call(
+                "move_task",
+                json!({ "task_id": "task-1", "status": "closed" }),
+            )
+            else {
+                panic!("move_task must forward a task move");
+            };
+            assert_eq!(task_id, "task-1");
+            assert_eq!(status, "closed");
+            let Some(BridgeAction::TrackerCloseTask {
+                task_id, reason, ..
+            }) = call(
+                "close_task",
+                json!({ "task_id": "task-1", "reason": "Superseded" }),
+            )
+            else {
+                panic!("close_task must forward the compatibility action");
+            };
+            assert_eq!(task_id, "task-1");
+            assert_eq!(reason.as_deref(), Some("Superseded"));
+        }
+    }
+
+    #[test]
+    fn task_prompts_put_handoffs_and_retention_decisions_on_active_tasks() {
+        use crate::test_support::user_involvement::says;
+
+        let templates = crate::templates::Templates::default();
+        for prompt in [&templates.build, &templates.project_agent] {
+            for guidance in [
+                "Post evidence and handoffs while the task is active",
+                "reopen an ordinary task only when work genuinely resumes",
+                "Never change a task status to bypass a review rejection",
+            ] {
+                assert!(says(prompt, guidance), "{guidance}");
+            }
+        }
+        assert!(says(
+            crate::templates::MESSAGE_WORKSPACES_QUIET,
+            "If it is Done or Closed, file an active task for the decision."
+        ));
     }
 
     /// Every write the tracker offers takes `track`, so following a task is

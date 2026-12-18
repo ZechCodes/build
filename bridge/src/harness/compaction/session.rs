@@ -139,6 +139,9 @@ impl AgentSession for PolicySession {
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.inner.surfaces()
     }
+    fn surface_activity_inputs(&self) -> Vec<crate::harness::surfaces::RunningSurface> {
+        self.inner.surface_activity_inputs()
+    }
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {
         self.inner.surfaces_changed()
     }

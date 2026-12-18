@@ -14,6 +14,7 @@ import { PROJECT_AGENTS_KIND, PROJECT_AGENTS_SUPPORT_KIND } from "./projectAgent
 import { projectRosterRows } from "./projectRosterFeed.js";
 import { subscribeCache } from "./localCache.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
+import { entityIdOf } from "./entityId.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
 import { AGENT_LINEAGE_SUPPORT_KIND } from "./agentLineageSupport.js";
 import { agentIsRunning, agentWorkTime } from "./agentRunning.js";
@@ -22,7 +23,13 @@ import { agentLineage, buildAgentEntries, lineageMembers, lineagePrint, withRoll
 /** The cache writes a read answers to: a row, the workspace and project lists
  *  that say whose run a row is (#226), or what a greeting said about whether
  *  the bridge names makers. */
-const REREAD_KINDS = new Set([ROW_RECORD_KIND, "workspaces", "projects", AGENT_LINEAGE_SUPPORT_KIND, PROJECT_AGENTS_KIND, PROJECT_AGENTS_SUPPORT_KIND]);
+const REREAD_KINDS = new Set([ROW_RECORD_KIND, "feed", "workspaces", "projects", AGENT_LINEAGE_SUPPORT_KIND, PROJECT_AGENTS_KIND, PROJECT_AGENTS_SUPPORT_KIND]);
+
+function lineageRows(feed, runs = []) {
+  const owners = new Set(feed.items.map(entityIdOf));
+  const unwatched = runs.filter((row) => Array.isArray(row.agents) && !owners.has(entityIdOf(row)));
+  return projectRosterRows({ ...feed, items: [...unwatched, ...feed.items] });
+}
 
 function clockWithoutReport(agent, held) {
   const background = !agent.working || agent.turn_open === false;
@@ -70,9 +77,9 @@ export function mountAgentLineage({ deviceId, projectId, onChanged } = {}) {
   /** The rows, the lists that say where each lives, and whether the bridge
    *  that wrote them names makers (`agents.createdBy`, #221): all off the cache. */
   async function readOnce() {
-    const { view: feed, namesMakers } = await cacheReader.refresh();
+    const { record, view: feed, namesMakers } = await cacheReader.refresh();
     if (state.disposed) return;
-    const members = lineageMembers(projectRosterRows(feed), { projectId, workspaces: feed.workspaces, projects: feed.projects });
+    const members = lineageMembers(lineageRows(feed, record?.value?.runs), { projectId, workspaces: feed.workspaces, projects: feed.projects });
     const print = `${namesMakers}${lineagePrint(members)}`;
     if (print === state.print) return;
     state.print = print;

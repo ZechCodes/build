@@ -558,7 +558,7 @@ export async function renderWorkspace() {
   });
   root.innerHTML = `<div id="tabbody" class="flush"><div class="empty">loading…</div></div>`;
   const archiveView = mountArchivedProjectView(root, { deviceId: route.deviceId, projectId: route.projectId,
-    callRpc: workspaceResultRpc(state), archiveMutationHosts: [$("#agent-rail"), $("#tb-verb")], onArchiveChanged: () => state.pane?.refreshReadOnly?.() });
+    callRpc: workspaceResultRpc(state), archiveMutationHosts: [$("#tb-verb")], onArchiveChanged: () => state.pane?.refreshReadOnly?.() });
   state.callRpc = archiveView.callRpc;
   state.readOnly = archiveView.readOnly;
   // The rail is the workspace's, not a directory's: it stands on the route

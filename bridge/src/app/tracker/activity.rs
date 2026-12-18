@@ -133,7 +133,7 @@ impl AppState {
         Some((project_id, task))
     }
 
-    /// A merged workspace is being finished: close every open task linking it.
+    /// A merged workspace is being finished: complete its active ordinary tasks.
     ///
     /// Called when Done is ACCEPTED rather than after the folder is gone,
     /// because the merged run state is already durable and a removal that
@@ -141,7 +141,7 @@ impl AppState {
     ///
     /// Quiet about its own failure, for the reason the report is: Done is the
     /// user's action and it succeeded.
-    pub(in crate::app) fn close_tasks_of_finished_workspace(
+    pub(in crate::app) fn complete_tasks_of_finished_workspace(
         &mut self,
         project_id: &str,
         workspace_id: &str,
@@ -166,7 +166,7 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         for task in open
             .into_iter()
-            .filter(|task| task.links.links_workspace(workspace_id))
+            .filter(|task| !task.is_finished() && task.links.links_workspace(workspace_id))
         {
             match self.task_has_review(&task.id) {
                 Ok(true) => continue,
@@ -180,16 +180,15 @@ impl AppState {
                 }
             }
             let mut write = TaskWrite::by(Actor::User, task);
-            write.task.state = TaskState::Closed;
-            write.task.closed_at = Some(now.clone());
-            write.event(
+            super::edits::move_to(
+                &mut write,
+                crate::tracker::DONE_STATUS,
                 &Actor::User,
-                TaskEventKind::Closed,
                 json!({ "reason": "workspace_finished", "workspace_id": workspace_id }),
                 &now,
             );
             if let Err(error) = self.commit_task_write(project_id, write, &now) {
-                eprintln!("close task for finished workspace {workspace_id}: {error}");
+                eprintln!("complete task for finished workspace {workspace_id}: {error}");
             }
         }
     }

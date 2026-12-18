@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import manifest from "../../../fixtures/api/http/resource-manifest.json";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 import { mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const execute = promisify(execFile);
@@ -115,11 +116,11 @@ async function mountProject({ page, basePath }, fixture) {
   await loadChatOverviewModules(page, basePath, {
     endpoint: "src/core/httpBrowserEndpoint.js", routes: "src/core/httpRoutes.js", session: "src/core/httpSession.js",
     contexts: "src/core/deviceContexts.js", api: "src/core/bridgeApi/index.js", rosters: "src/core/projectAgentsCache.js",
-    inbox: "src/core/inbox.js", projectAgent: "src/core/inboxProjectAgent.js",
-    ui: "src/core/localUiStore.js", uiState: "src/core/localUiState.js",
+    inbox: "src/core/inbox.js", projectAgent: "src/core/inboxProjectAgent.js", ...hostedLayoutModule,
   });
+  await page.evaluate(standHostedLayout, "list");
   await page.evaluate(async ({ origin, manifest }) => {
-    const { app, cache, contexts, api, endpoint, routes, session, rosters, feed, inbox, projectAgent, rail, ui, uiState } = window.__layoutModules;
+    const { app, cache, contexts, api, endpoint, routes, session, rosters, feed, inbox, projectAgent, rail, layout } = window.__layoutModules;
     const deviceId = "https-device", projectId = "project", entityId = "project-owner";
     const address = (kind, entityId = "") => ({ deviceId, entityId, kind });
     app.App.devices = [{ id: deviceId, name: "Fixture computer" }];
@@ -139,16 +140,20 @@ async function mountProject({ page, basePath }, fixture) {
     await rosters.syncProjectAgents({ deviceId, entityId, capabilities: adapter.capabilities, call: context.rpc });
     feed.subscribeFeed((view) => {
       const entries = projectAgent.projectAgentEntries(view.projects, view.items, view.runs);
-      document.querySelector("#inbox-rail").innerHTML = entries.map((entry) => inbox.inboxRowHtml(entry)).join("");
+      document.querySelector("#inbox-list").innerHTML = entries.map((entry) => inbox.inboxRowHtml(entry)).join("");
     });
     await feed.startFeed();
-    // A wide window docks the rail, and a docked rail opens the pinned agent's
-    // conversation by itself; the click below would then close it. Undocked,
-    // the rail holds its first paint until it has read this choice, so the
-    // thread is unseen until the click opens it.
-    await ui.writeUiRecord(uiState.uiAddress({ view: "agent-rail", kind: "fold", sub: "pinned" }), { pinned: false });
-    rail.mountAgentRail(document.querySelector("#agent-rail"), {
+    // The conversation is mounted behind the inbox, as the shell mounts it
+    // (core/shell.js): the host says whether it is seen, and tells the rail
+    // when that changes. Unseen, the thread is unread until the row opens it.
+    const hosted = rail.mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId, projectId, entityId, cacheScope: context.cacheScope, chatRepository: context.chatRepository,
+      hosted: true, hostShown: () => layout.paneShown("detail"),
+    });
+    layout.subscribeLayout(() => hosted.hostChanged());
+    // No inbox shell is mounted here, so the row's press is answered in its place.
+    document.querySelector("#inbox-list").addEventListener("click", (event) => {
+      if (event.target.closest(".inbox-project-agent")) layout.revealFace("detail");
     });
   }, { origin: fixture.origin, manifest });
 }
@@ -162,8 +167,7 @@ it("clears the HTTPS project tile from a viewed thread and a fresh pull without 
     fixture = await serveProject(directory);
     layout = await openLayoutSession();
     const badge = ".inbox-project-agent .inbox-status-unread";
-    const pin = '[data-bubble="agent"][data-agent="pin"]';
-    const count = `${pin} .rail-count:not([hidden])`;
+    const row = ".inbox-project-agent";
     // The self-signed certificate belongs only to the loopback fixture.
     await layout.withPage(async (view) => {
       const { page } = view;
@@ -171,25 +175,26 @@ it("clears the HTTPS project tile from a viewed thread and a fresh pull without 
       page.on("requestfailed", (request) => browserErrors.push(`${request.url()} ${request.failure()?.errorText}`));
       await mountProject(view, fixture);
       await page.locator(badge).waitFor({ timeout: 5000 });
-      expect(await page.locator(count).textContent({ timeout: 5000 })).toBe("1");
-      await page.locator(pin).click({ timeout: 5000 });
+      // The conversation is loaded behind the inbox and has reported nothing read.
+      await page.locator("#agent-rail .rail-head").waitFor({ state: "attached", timeout: 5000 });
+      expect(await page.locator("#conversation-host").evaluate((host) => getComputedStyle(host).visibility)).toBe("hidden");
+      expect(fixture.seen).toEqual([]);
+      await page.locator(row).click({ timeout: 5000 });
       await page.getByText("Ready for review", { exact: true }).waitFor({ timeout: 5000 });
       await page.waitForFunction(async () => {
         const roster = await window.__layoutModules.cache.readCached({ deviceId: "https-device", entityId: "project-owner", kind: "project-agents" });
         return roster?.value.agents[0].unread_count === 0;
       }, null, { timeout: 5000 });
       await page.locator(badge).waitFor({ state: "detached", timeout: 5000 });
-      await page.locator(count).waitFor({ state: "detached", timeout: 5000 });
       expect(fixture.seen).toEqual([{ session: "session-1", body: {
         agent_id: "pin", thread_id: "thread", read_from_sequence: 1, read_through_sequence: 1,
       } }]);
     }, { ignoreHTTPSErrors: true });
     await layout.withPage(async (view) => {
       await mountProject(view, fixture);
-      await view.page.locator(".inbox-project-agent").waitFor({ timeout: 5000 });
-      await view.page.locator(pin).waitFor({ timeout: 5000 });
+      await view.page.locator(row).waitFor({ timeout: 5000 });
+      await view.page.locator("#agent-rail .rail-head").waitFor({ state: "attached", timeout: 5000 });
       expect(await view.page.locator(badge).count()).toBe(0);
-      expect(await view.page.locator(count).count()).toBe(0);
       expect(fixture.requests).toContainEqual({ method: "POST", url: `${prefix}/agent-queries`, session: "session-2" });
       expect(fixture.seen).toHaveLength(1);
     }, { ignoreHTTPSErrors: true });

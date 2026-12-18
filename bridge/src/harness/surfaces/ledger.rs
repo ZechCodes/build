@@ -167,6 +167,10 @@ impl SurfaceLedger {
         self.pending_checklist_creates.len()
     }
 
+    pub(crate) fn activity_inputs(&self) -> Vec<RunningSurface> {
+        RunningSurface::capture(self.subagents.iter(), &self.shells, &self.workflows).collect()
+    }
+
     pub fn snapshot(&self) -> Option<AgentSurfaces> {
         let (workflows, workflow_omissions) =
             bounded_terminal_entries(&self.workflows, |workflow| {

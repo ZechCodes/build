@@ -658,6 +658,8 @@ pub struct AgentDigest {
     pub turn_open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_time: Option<WorkingTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_activity: Option<crate::harness::surfaces::SurfaceActivity>,
     pub choice_revision: u64,
     /// Whether the rail offers this agent a basement.
     pub has_terminal: bool,

@@ -77,6 +77,32 @@ impl Scene {
     }
 }
 
+#[test]
+fn a_task_finished_during_attachment_validation_refuses_the_comment_without_a_copy() {
+    let mut scene = scene();
+    let shot = scene.made("terminal.png", PNG);
+    let store = scene.state.tracker_store().unwrap().clone();
+    let mut task = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
+    let watched = task.watched;
+    let before = store.load_tracker_timeline(&scene.task_id).unwrap();
+    crate::app::tracker::between_check_and_copy::set(move || {
+        task.set_status("closed", &crate::store::now_rfc3339());
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    });
+    let refusal = scene.comment(vec![json!({"path":shot})]).unwrap_err();
+    assert_eq!(
+        refusal,
+        "Task #1 is Closed. Change its status to an active status before commenting."
+    );
+    assert!(store_leaves(&scene.state).is_empty());
+    let store = scene.state.tracker_store().unwrap();
+    assert_eq!(store.load_tracker_timeline(&scene.task_id).unwrap(), before);
+    let current = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
+    assert_eq!(current.status, "closed");
+    assert_eq!(current.watched, watched);
+    assert!(current.trackers.is_empty());
+}
+
 /// A screenshot and a recording the agent made are copied into the store and
 /// typed from what they are, named after the file the agent pointed at.
 #[test]

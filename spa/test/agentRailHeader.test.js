@@ -32,3 +32,47 @@ describe("agent conversation headers", () => {
     });
   }
 });
+
+describe("the head a conversation is given", () => {
+  const paint = (given) => {
+    const host = document.createElement("div");
+    host.innerHTML = panelHeadHtml("Agent 1", "chat", { provider: "claude_adk", heading: { text: "Refine agent chat" }, ...given });
+    return host.querySelector(".rail-head");
+  };
+
+  it("is the compact head, titled by the topic with the agent named beneath, wherever nothing says otherwise", () => {
+    const head = paint();
+    expect(head.dataset.chatHeader).toBe("compact");
+    expect(head.querySelector(".chat-head-title").textContent).toBe("Refine agent chat");
+    expect(head.querySelector(".chat-head-meta .rail-who-name").textContent).toBe("Agent 1");
+    expect(head.querySelector("[data-chat-back]")).toBeNull();
+    expect(head.querySelector("[data-chat-open-project]")).toBeNull();
+  });
+
+  it("keeps every control it had, in the order it had them", () => {
+    const head = paint({ removable: true, watch: { watching: true, watchers: 1, pending: false } });
+    const order = [...head.querySelectorAll(".rail-tui, .rail-remove, .rail-watch, .pinbtn")]
+      .map((control) => control.className.split(" ").find((name) => /^(rail-tui|rail-remove|rail-watch|pinbtn)$/.test(name)));
+    expect(order).toEqual(["rail-tui", "rail-remove", "rail-watch", "pinbtn"]);
+  });
+
+  it("says where the conversation is and opens its page, from the place the rail hands it", () => {
+    const head = paint({
+      place: { layout: "single", scope: { kind: "workspace", label: "mint-agent" }, crumbs: ["Build", "mint-agent"], openHref: "#/project/p1/workspace/w1/changes?agent=a1" },
+    });
+    expect(head.dataset.chatHeader).toBe("single");
+    expect(head.querySelector("[data-chat-back]")).not.toBeNull();
+    expect([...head.querySelectorAll(".chat-head-crumb")].map((crumb) => crumb.textContent)).toEqual(["Build", "mint-agent"]);
+    expect(head.querySelector(".chat-head-scope").textContent.trim()).toBe("mint-agent");
+    expect(head.querySelector("a[data-chat-open-project]").getAttribute("href")).toBe("#/project/p1/workspace/w1/changes?agent=a1");
+  });
+
+  it("leaves a list's head the one row it was", () => {
+    const host = document.createElement("div");
+    host.innerHTML = panelHeadHtml("Agents", "chat", { hasTerminal: false, showHarnessIcon: false });
+    const head = host.querySelector(".rail-head");
+    expect(head.dataset.chatHeader).toBe("plain");
+    expect(head.querySelector(".rail-who-name").textContent).toBe("Agents");
+    expect(head.querySelector(".rail-harness-icon")).toBeNull();
+  });
+});

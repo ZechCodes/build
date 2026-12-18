@@ -123,14 +123,11 @@ async function measure(width, label) {
         lines: lines.map((el) => {
           const anchor = el.querySelector("a, span, summary") || el;
           return {
-            kind: el.classList.contains("thread-task-line") ? "line" : "activity",
+            kind: anchor.matches(".thread-task-notice-card") ? "card" : "line",
             text: el.textContent.replace(/\s+/g, " ").trim().slice(0, 40),
             left: Math.round(box(el).left - timeline.left),
             height: Math.round(box(el).height),
             rows: Math.round(box(el).height / parseFloat(getComputedStyle(anchor).lineHeight)),
-            // #49 took the title off the line so it would fit: whether it
-            // actually does is the thing to measure now, and a clipped span is
-            // the line not fitting.
             clipped: [...el.querySelectorAll("span")].some((one) => one.scrollWidth > one.clientWidth + 1),
             overflows: anchor ? anchor.scrollWidth > Math.ceil(box(anchor).width) + 1 : false,
           };
@@ -182,7 +179,8 @@ async function measure(width, label) {
 
     if (found.error) return record(false, `${label}: ${found.error}`);
     record(found.lines.length > 0, `${label}: there are lines to measure — ${found.lines.length}`);
-    record(found.lines.every((l) => l.rows === 1), `${label}: every line is ONE line — heights ${found.lines.map((l) => l.height).join(", ")}`);
+    const textRows = found.lines.filter((line) => line.kind === "line");
+    record(textRows.every((line) => line.rows === 1), `${label}: action and activity lines stay on one line`);
     record(
       found.lines.every((l) => l.left === found.messageTextLeft),
       `${label}: lines align with message text — lines at ${[...new Set(found.lines.map((l) => l.left))].join("/")}, message text at ${found.messageTextLeft}`,
@@ -202,7 +200,6 @@ async function measure(width, label) {
       found.code.every((c) => !c.cardGrew && !c.columnGrew && !c.widerThanColumn),
       `${label}: and nothing around it grew — card ${found.code.map((c) => c.cardGrew)}, column ${found.code.map((c) => c.columnGrew)}, past the edge ${found.code.map((c) => c.widerThanColumn)}`,
     );
-    // The point of #49: with the title gone the whole line fits, even at 390.
     record(
       !found.lines.some((l) => l.clipped),
       `${label}: every line fits whole, nothing clipped — ${found.lines.map((l) => l.text.slice(0, 28)).join(" | ")}`,

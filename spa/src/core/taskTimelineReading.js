@@ -71,13 +71,21 @@ export function unreadJumpBelow(host, task, rows, markedThrough) {
 
 // The RPC stores a prefix. Preserve an unseen gap when a link or fast scroll
 // takes the reader further down, and bridge it once those rows have been seen.
-function observeRows(host, seen) {
-  const { top, bottom } = taskReadingViewport(host);
-  for (const element of entries(host)) {
+function observeRows(host, seen, reading) {
+  const { top, bottom } = reading.viewport(host);
+  for (const element of reading.entries(host)) {
     const box = element.getBoundingClientRect();
-    if (box.height > 0 && box.bottom > top && box.bottom <= bottom + 1) seen.add(element.dataset.key);
+    if (box.height > 0 && box.bottom > top && box.bottom <= bottom + 1) reading.keysOf(element).forEach((key) => seen.add(key));
   }
 }
+
+/** How the task page is read: one timeline entry per row, under its header
+ *  and above its comment bar. */
+const PAGE_READING = Object.freeze({
+  viewport: taskReadingViewport,
+  entries,
+  keysOf: (element) => [element.dataset.key],
+});
 
 function seenThrough(rows, seen, { committed, read, floor }) {
   // The timeline is displayed by timestamp, but imported rows can have IDs
@@ -95,12 +103,15 @@ function seenThrough(rows, seen, { committed, read, floor }) {
   }, null);
 }
 
-export function createTaskViewportRead(host) {
+/** `reading` names another surface's rows (core/taskChat.js): where its
+ *  reading area is, which elements are rows, and the row keys each stands for
+ *  — a collapsed run of actions stands for all of them. */
+export function createTaskViewportRead(host, reading = PAGE_READING) {
   const seen = new Set();
   return (timeline, markedThrough) => {
     const { task, rows } = timeline;
     const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
-    observeRows(host, seen);
+    observeRows(host, seen, reading);
     // A first visit to an unwatched task can establish its mark from the
     // loaded window. Once a mark exists, keep any missing prefix unread.
     if ((task.watched || task.read_through) && needsEarlierRows(timeline, keyOf(floorOf(task, rows)))) return null;

@@ -513,6 +513,12 @@ pub trait AgentSession: Send + Sync {
         None
     }
 
+    /// Sessions with live surface activity capture the compact roster inputs
+    /// separately from the full detail snapshot.
+    fn surface_activity_inputs(&self) -> Vec<crate::harness::surfaces::RunningSurface> {
+        Vec::new()
+    }
+
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {
         None
     }

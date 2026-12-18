@@ -16,14 +16,14 @@ const savedTask = (status, over = {}) => task({
   review_summary: { task_id: "task-01K5Z1", workspace_id: "ws-1", version: 3, status, latest_published_snapshot_id: "snapshot-1" },
   ...over,
 });
-const watchedRow = (one, detail = null) => watchedTaskEntries([{
+const watchedRow = (one, detail = null, options) => watchedTaskEntries([{
   project, tasks: [one], details: detail ? new Map([[one.id, detail]]) : new Map(),
-}])[0];
+}], options)[0];
 const renderers = {
   list: (one) => taskRowHtml(one, context),
   board: (one) => taskCardHtml(one, context),
   head: taskHeadHtml,
-  inbox: (one) => inboxRowHtml(watchedRow(one)),
+  inbox: (one) => inboxRowHtml(watchedRow(one, null, { includeFinished: true })),
 };
 
 describe.each(Object.entries(renderers))("cached PR summary on the %s", (_name, render) => {
@@ -43,6 +43,12 @@ describe.each(Object.entries(renderers))("cached PR summary on the %s", (_name, 
     const one = task({ watched: true, assignee: { kind: "user" }, status: "in_review", labels: ["PR", "merged"] });
     expect(parse(render(one)).querySelector(".task-review-summary")).toBeNull();
   });
+});
+
+it.each(["merged", "closed"])("keeps a %s PR out of the default watched feed", (status) => {
+  const finished = savedTask(status, { status: "in_progress" });
+  expect(watchedRow(finished)).toBeUndefined();
+  expect(watchedRow(finished, null, { includeFinished: true })).toMatchObject({ quiet: true, facts: "" });
 });
 
 it("retains the exact cached list summary through the watched-task row seam", () => {

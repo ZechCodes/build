@@ -36,6 +36,56 @@ fn defer(shared: &Arc<AppMutex>, method: &str, params: &Value) -> Option<Deferre
     job
 }
 
+#[test]
+fn terminal_review_refuses_deferred_attachment_without_refreshing_retention() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace = workspace(&mut app, &project, "deferred attachment");
+    let working = app.workspaces.get(&workspace).unwrap().directories[0]
+        .path
+        .clone();
+    std::fs::write(working.join("README.md"), "Review this change\n").unwrap();
+    git_in(&working, &["add", "README.md"]);
+    git_in(&working, &["commit", "-m", "Add review fixture"]);
+    let opened = wire_actions::open(&mut app, &workspace);
+    let task = opened["task"]["id"].as_str().unwrap();
+    let root = app.local_attachments_dir();
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("review-note.txt");
+    std::fs::write(&path, "attachment").unwrap();
+    std::fs::File::open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100))
+        .unwrap();
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let snapshot = &opened["review"]["snapshots"][0];
+    let directory = &snapshot["directories"][0];
+    let comment = json!({"task_id":task,"body":"Comment with a commit anchor",
+        "attachments":[{"path":path}],
+        "anchor":{"snapshot_id":snapshot["id"],"directory_id":directory["id"],
+            "path":"README.md","line":1,"side":"new","commit":directory["head"]}});
+    let shared = app.shared();
+    let job = defer(&shared, "tasks.comment", &comment).expect("the commit is validated off lock");
+    let done = job.run();
+    let mut app = shared.lock().unwrap();
+    review_call(
+        &mut app,
+        "tasks.review.close",
+        params("tasks.review.close", &opened),
+    );
+    let store = app.store.as_ref().unwrap().clone();
+    let timeline = store.load_tracker_timeline(task).unwrap();
+    let refusal = app
+        .apply_deferred("tasks.comment", &comment, done)
+        .unwrap_err();
+    assert_eq!(
+        crate::api::ApiError::classify(refusal).code(),
+        "task_terminal"
+    );
+    assert_eq!(store.load_tracker_timeline(task).unwrap(), timeline);
+    assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+}
+
 fn gates(shared: &Arc<AppMutex>) -> (OffLockGateHandle, OffLockGateHandle) {
     let (before, waiting) = OffLockGate::new();
     let (after, loaded) = OffLockGate::new();
@@ -388,7 +438,7 @@ fn close_projection_failure_acknowledges_durable_completion_once() {
     let actions = task_actions(&mut app, &owner, &agent);
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert_eq!(actions[0]["action"], "moved");
-    assert_eq!(actions[0]["to"], "done");
+    assert_eq!(actions[0]["to"], "closed");
     let review = store
         .load_review(opened["task"]["id"].as_str().unwrap())
         .unwrap()

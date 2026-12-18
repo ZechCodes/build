@@ -1,7 +1,7 @@
 .tbmenu {
   position:fixed; z-index:60; box-sizing:border-box; display:flex; flex-direction:column;
   width:min(380px, calc(100vw - 16px)); max-height:min(var(--tbmenu-max-h, 70dvh), 580px);
-  border:1px solid var(--line); border-radius:12px; background:var(--panel);
+  border:1px solid var(--line); border-radius:12px; background:var(--raised);
   box-shadow:0 10px 30px var(--shadow); overflow:hidden;
 }
 .tbmenu .mi {
@@ -59,7 +59,7 @@
 .tb-jump-section-recent { border-top:1px solid var(--line); }
 .tb-jump-section-other:not(:first-child) { border-top:1px solid var(--line); }
 .tb-jump-section-recent, .tb-project-row:has(~ .tb-jump-section-other) {
-  background:color-mix(in srgb, var(--accent) 5%, var(--panel));
+  background:color-mix(in srgb, var(--accent) 5%, var(--raised));
 }
 .tb-project-row { display:flex; align-items:stretch; border-radius:7px; }
 .tb-project-row .mi { flex:1 1 auto; }

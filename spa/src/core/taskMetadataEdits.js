@@ -2,6 +2,7 @@
 // canonical record while the optimistic view continues to paint queued fields.
 // The projection belongs to this browser tab, so reopening after a lost
 // session starts from canonical data without replaying unconfirmed edits.
+import { movedTaskFields, writeTaskStatus } from "./trackerBoardModel.js";
 import { randomToken } from "./idbRecords.js";
 import { DELETE_CACHED_RECORD, mergeCachedRecordsTogether, readCanonicalCached } from "./localCache.js";
 import { createTaskReadQueue } from "./serialTaskReads.js";
@@ -29,18 +30,11 @@ function valueAfter(task, edit) {
 export function projectTaskMetadata(record, edits) {
   if (!record?.task || !edits?.length) return record;
   const task = { ...record.task };
-  for (const edit of edits) task[edit.field] = valueAfter(task, edit);
+  for (const edit of edits) {
+    if (edit.field === "status") Object.assign(task, movedTaskFields(edit.value));
+    else task[edit.field] = valueAfter(task, edit);
+  }
   return { ...record, task };
-}
-
-function paramsFor(task, edit) {
-  const base = { task_id: task.id };
-  return edit.field === "state" ? base : { ...base, [edit.field]: valueAfter(task, edit) };
-}
-
-function methodFor(edit) {
-  if (edit.field !== "state") return "tasks.update";
-  return edit.value === "closed" ? "tasks.close" : "tasks.reopen";
 }
 
 function appendEdit(base, address, edit, accept) {
@@ -64,13 +58,14 @@ async function sendEdit({ admission, base, edit, method, owner, dispatch }) {
   const record = await readCanonicalCached(base);
   const task = record?.value?.task;
   if (!task) throw new Error("This task is no longer in the cache.");
-  await dispatch(owner, method, paramsFor(task, edit));
+  if (edit.field === "status") return writeTaskStatus((verb, params) => dispatch(owner, verb, params), task, edit.value, edit.columns);
+  await dispatch(owner, method, { task_id: task.id, [edit.field]: valueAfter(task, edit) });
 }
 
 export function enqueueTaskMetadataEdit({ owner, base, edit, dispatch, onFailure }) {
   const { deviceId, projectId, taskId, accept } = owner;
   const address = taskMetadataEditsAddress(deviceId, projectId, taskId);
-  const method = methodFor(edit);
+  const method = "tasks.update";
   const pending = { ...edit, id: randomToken() };
 
   return wrapTaskMutationCall(deviceId, method, () => {

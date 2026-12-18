@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
+import { hostedShellHtml } from "./hostedChatShell.mjs";
+import { openFlowOverview } from "./projectWorkspaceFlowFixture.mjs";
 
 let session;
 const workspaceAgentModules = {
@@ -9,20 +11,27 @@ const workspaceAgentModules = {
   scope: "src/core/cacheScope.js", shell: "src/core/shell.js", viewing: "src/core/viewingContext.js",
   router: "src/core/router.js", rosterCache: "src/core/projectAgentsCache.js",
   sync: "src/core/cacheSync.js", visible: "src/core/syncVisibleScopes.js",
+  // The page as it ships since #1667: the inbox shell starts the layout, the
+  // conversation host and the page's Agents button.
+  inboxShell: "src/core/inboxShell.js",
 };
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(workspaceAgentModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
-const WORKER = '[data-bubble="agent"][data-agent="project-worker"]';
-const PIN = '[data-bubble="agent"][data-agent="project-pin"]';
+// The rail's strip of bubbles is gone (#1667): an agent is found on its row of
+// the Agents overview, which the page's own Agents button opens.
+const overviewRow = (agentId) => `[data-overview-agent="${agentId}"]`;
+const WORKER = overviewRow("project-worker");
+const PIN = overviewRow("project-pin");
+const NAMES = { "project-pin": "Build coordinator", "project-worker": "Project worker", "workspace-agent": "Workspace editor" };
+const HEAD_NAME = ".rail-who-name";
 const INPUT = ".thread-composer textarea";
 const VIEWPORTS = [{ width: 390, height: 844 }, { width: 1280, height: 900 }];
-const tooltipFacts = async (page, selector) => JSON.parse(await page.locator(selector).getAttribute("data-rail-tooltip"));
 
 // This fixture has no real bridge, pairing or account. The replica and the
 // device repository are production objects; only RPC answers are stood in.
-async function seedProjectWorkers({ scoped = false } = {}) {
-  const { app, cache, contexts, events, scope, feed, merge, rail, sync } = window.__layoutModules;
+async function seedProjectWorkers({ scoped = false, activity = false } = {}) {
+  const { app, cache, contexts, events, feed, inboxShell, merge, router, shell, sync } = window.__layoutModules;
   const deviceId = "workers-device";
   const projectId = "workers-project";
   const entityId = "project-owner";
@@ -38,6 +47,15 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   const pin = agent("project-pin", "Build coordinator", "coordinator");
   const worker = agent("project-worker", "Project worker", "worker");
   const own = agent("workspace-agent", "Workspace editor", null);
+  const workspaceOwner = { id: "workers-workspace", project_id: projectId, entity_id: "workspace-owner", name: "Workspace" };
+  if (activity) {
+    pin.turn_open = false;
+    for (const [child, seconds] of [[worker, 90], [own, 30]]) {
+      Object.assign(child, { created_by: pin.id, watched: false, working: true, turn_open: true,
+        working_time: { since: new Date(Date.now() - seconds * 1000).toISOString() } });
+    }
+  }
+  window.__workspaceDigest = own;
   window.__workerRoster = { entity_id: entityId, pinned_agent_id: pin.id, agents: [worker, pin] };
   window.__workerCalls = [];
   const provider = scoped ? "claude_adk" : "codex";
@@ -47,13 +65,14 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   const syncReply = (revision) => ({ status: "ok", scope: { kind: "device" },
     incarnation: "journal", bridge_epoch: "epoch", cursor: `workers-${revision}`, watermark: revision, head: revision });
   const record = (kind, key, row, revision = "1") => ({ kind, key, row, revision });
-  const agentRecords = (digest, revision) => {
+  const agentRecords = (digest, revision, owner = entityId, workspaceId = null) => {
     // The device journal owns durable identities. Full RPC digests also
     // carry runtime fields that are absent from a first journal projection.
-    const { id, ordinal, provider, name, topic, conversation_id, thread_id, thread_generation_revision, project_role } = digest;
+    const { id, ordinal, provider, name, topic, conversation_id, thread_id, thread_generation_revision, project_role,
+      created_by, watched } = digest;
     return [
       record("agent", id, { id, ordinal, provider, name, topic, conversation_id, thread_id,
-        thread_generation_revision, owner_id: entityId, project_id: projectId }, revision),
+        thread_generation_revision, owner_id: owner, project_id: projectId, workspace_id: workspaceId, created_by, watched }, revision),
       record("identity", id, { agent_id: id, ordinal, name, provider, project_role }, revision),
     ];
   };
@@ -61,9 +80,14 @@ async function seedProjectWorkers({ scoped = false } = {}) {
     window.__workerCalls.push({ method, params });
     if (method === "session.hello") return { api_version: scoped ? "3.49.0" : "3.24.0", push_events: scoped,
       ...(scoped ? { bridge_epoch: "epoch" } : {}), capabilities: window.__legacyWorkers ? [] : ["agents.projectWorkers", "tasks.assignProjectAgent",
-        ...(scoped ? ["bridge.epoch", "changes.subscriptions", "sync.device", "sync.projectTasks", "sync.task"] : [])] };
+        ...(scoped ? ["bridge.epoch", "changes.subscriptions", "sync.device", "sync.projectTasks", "sync.task"] : []),
+        ...(activity ? ["agents.createdBy"] : [])] };
     if (method === "models.list") return catalog;
     if (method === "agent.list") return window.__workerRoster;
+    if (activity && method === "board.list") return { items: [], runs: [
+      { run_id: entityId, project_id: projectId, agents: [pin] },
+      { run_id: "workspace-owner", project_id: projectId, agents: [window.__workspaceDigest] },
+    ] };
     if (method === "agent.add") {
       if (scoped) await new Promise((resolve) => { window.__finishWorkerAdd = resolve; });
       const created = { ...agent("created-worker", params.name, "worker"), provider: params.provider,
@@ -83,6 +107,11 @@ async function seedProjectWorkers({ scoped = false } = {}) {
       record("project", projectId, { id: projectId, project_id: projectId, name: "Build", path: "/fixture" }),
       record("owner_session", entityId, { owner_id: entityId, project_id: projectId, pinned_agent_id: pin.id }),
       ...agentRecords(pin, "1"), ...agentRecords(worker, "1"),
+      ...(activity ? [
+        record("workspace", workspaceOwner.id, workspaceOwner),
+        record("owner_session", "workspace-owner", { owner_id: "workspace-owner", project_id: projectId, workspace_id: workspaceOwner.id }),
+        ...agentRecords(own, "1", "workspace-owner", workspaceOwner.id),
+      ] : []),
     ] };
     if (method === "sync.changes") {
       const created = createdWorker();
@@ -97,6 +126,7 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   };
   await cache.writeCached({ deviceId, entityId: "", kind: "project-agents-support" },
     { projectWorkers: true, assignProjectAgent: true });
+  if (activity) await cache.writeCached({ deviceId, entityId: "", kind: "agent-lineage-support" }, { namesMakers: true });
   await cache.writeCached({ deviceId, entityId, kind: "project-agents" }, window.__workerRoster);
   // Legacy rows and lists retain only the pin. The full roster is a separate
   // replica, intentionally ordered worker-first to expose first-agent aliases.
@@ -107,9 +137,7 @@ async function seedProjectWorkers({ scoped = false } = {}) {
   await cache.writeCached({ deviceId, entityId: "workspace-owner", kind: "row" }, {
     kind: "workspace", entity_id: "workspace-owner", workspace_id: "workers-workspace", project_id: projectId, agents: [own],
   });
-  await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, [merge.stampWorkspace({
-    id: "workers-workspace", project_id: projectId, entity_id: "workspace-owner", name: "Workspace",
-  }, deviceId)]);
+  await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, [merge.stampWorkspace(workspaceOwner, deviceId)]);
   for (const held of [pin, worker]) {
     await cache.writeCached({ deviceId, entityId, kind: "thread", sub: held.conversation_id }, { items: [
       { type: "message", data: { sequence: 1, role: "agent", body: `Cached ${held.name} conversation`,
@@ -117,9 +145,6 @@ async function seedProjectWorkers({ scoped = false } = {}) {
     ] });
   }
   await feed.startFeed();
-  const context = contexts.knownDeviceContext(deviceId);
-  const dependencies = { cacheScope: scope.scopeFor(deviceId), chatRepository: context.chatRepository };
-  const project = { kind: "project", deviceId, projectId, entityId, ...dependencies };
   window.__greetWorkers = async (legacy = false) => {
     window.__legacyWorkers = legacy;
     const epoch = { bridge_epoch: "epoch", journal_incarnation: "journal" };
@@ -132,7 +157,17 @@ async function seedProjectWorkers({ scoped = false } = {}) {
       return adapter;
     } });
   };
-  window.__workerRail = rail.mountAgentRail(document.querySelector("#agent-rail"), project);
+  // The page moves the way the router moves it: the route, its URL, then the
+  // shell and the page's Agents button standing on it.
+  window.__standRoute = (route) => {
+    app.App.route = route;
+    history.replaceState(null, "", router.hashFromRoute(route));
+    shell.standShell(route);
+    inboxShell.inboxRouteChanged();
+  };
+  app.App.gated = false;
+  await inboxShell.initInboxRail();
+  window.__standRoute(app.App.route);
   if (scoped) {
     sync.startCacheSync();
     window.__pushWorkerReply = (body) => {
@@ -148,102 +183,140 @@ async function seedProjectWorkers({ scoped = false } = {}) {
 
 async function mountWorkers(page, basePath, options) {
   page.setDefaultTimeout(5000);
-  const desktop = page.viewportSize().width > 760;
-  const markup = `<div id="shell">${desktop ? '<aside id="inbox-rail"></aside>' : ""}<div id="view">
-    <header id="toolbar">Build / Project workspace</header><div id="view-body"><nav id="dir-rail"></nav>
-    <main id="root"><h1>Build</h1><p>Project changes</p></main><aside id="agent-rail" aria-label="Agents"></aside>
-    </div><div id="console-region"></div></div></div>`;
+  const markup = hostedShellHtml({ toolbar: "Build / Project workspace", root: "<h1>Build</h1><p>Project changes</p>",
+    conversation: "none" });
   await mountLayout(page, markup, { basePath, styles: SHELL_STYLES });
   await loadChatOverviewModules(page, basePath, workspaceAgentModules);
   await page.evaluate(seedProjectWorkers, options);
+  await openFlowOverview(page);
   await page.locator(WORKER).waitFor();
 }
 
-async function selectWithKeyboard(page, selector) {
-  await page.locator(selector).focus();
+const headNamed = (page, name) => page.locator(HEAD_NAME).getByText(name, { exact: true });
+
+/** Choose an agent from the Agents overview with the keyboard alone. */
+async function selectWithKeyboard(page, agentId) {
+  await openFlowOverview(page);
+  await page.locator(overviewRow(agentId)).focus();
   await page.keyboard.press("Enter");
+  await headNamed(page, NAMES[agentId]).waitFor();
   await settled(page);
-  expect(await page.locator(selector).getAttribute("aria-expanded")).toBe("true");
 }
 
-for (const { state, news } of [
-  { state: "done", news: "The agent finished — review the work" },
-  { state: "blocked", news: "Blocked — the agent needs you" },
-  { state: "working", news: "working" },
+/** The project's new-agent form. Nothing on the page opens it since the strip's
+ *  Add bubble went; its link (`?newAgent=1`) still does. */
+async function followNewAgentLink(page) {
+  await page.evaluate(() => window.__standRoute({ ...window.__layoutModules.app.App.route,
+    agent: undefined, agentView: undefined, newAgent: true }));
+  await headNamed(page, "New agent").waitFor();
+}
+
+const writeRoster = (page, change) => page.evaluate(async (change) => {
+  const { cache } = window.__layoutModules;
+  window.__workerRoster.agents = window.__workerRoster.agents.map((agent) => ({ ...agent, ...change,
+    working: Boolean(change.workingAgent) && agent.id === change.workingAgent }));
+  await cache.writeCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" },
+    window.__workerRoster);
+}, change);
+const rowState = async (page, selector) => ({
+  state: await page.locator(selector).getAttribute("data-state"),
+  word: await page.locator(`${selector} .rail-overview-state`).textContent(),
+});
+
+// The strip's bubbles carried an agent's unread count in their accessible
+// names and tooltips. The Agents overview's rows say what is waiting instead:
+// the state a row is in, and the one word it wears for it.
+for (const { state, worker, pin } of [
+  { state: "done", worker: { state: "waiting", word: "Finished" }, pin: { state: "waiting", word: "Finished" } },
+  { state: "blocked", worker: { state: "waiting", word: "Blocked" }, pin: { state: "waiting", word: "Blocked" } },
+  { state: "working", worker: { state: "working", word: "Working" }, pin: { state: "waiting", word: "Finished" } },
 ]) {
-  it(`announces the project worker's unread badge in its accessible name (${state})`, async () => {
+  it(`says what the project worker's unread news is on its Agents overview row (${state})`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkers(page, basePath);
-      await page.evaluate(async (state) => {
-        const { cache } = window.__layoutModules;
-        window.__workerRoster.agents = window.__workerRoster.agents.map((agent) => ({ ...agent,
-          unread_count: 2, unread_reason: state === "working" ? "done" : state,
-          working: agent.id === "project-worker" && state === "working",
-        }));
-        await cache.writeCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" },
-          window.__workerRoster);
-      }, state);
-      await page.locator(`${WORKER} .rail-count:not([hidden])`).waitFor();
-      expect(await page.locator(`${WORKER} .rail-count`).textContent()).toBe("2");
-      const title = `Project worker · Project worker — ${news}`;
-      expect(await page.locator(WORKER).getAttribute("title")).toBeNull();
-      expect(await tooltipFacts(page, WORKER)).toMatchObject({ name: "Project worker", work: "Project worker",
-        status: state === "working" ? "working" : "idle" });
-      expect(await page.getByRole("button", { name: `${title}, 2 unread`, exact: true }).count()).toBe(1);
-      expect(await page.getByRole("button", { name: "Project agent, 2 unread", exact: true }).count()).toBe(1);
-      expect(await page.locator(PIN).getAttribute("title")).toBeNull();
-      expect(await tooltipFacts(page, PIN)).toMatchObject({ name: "Build coordinator", purpose: "Project agent" });
-      await page.evaluate(async () => {
-        const { cache } = window.__layoutModules;
-        window.__workerRoster.agents = window.__workerRoster.agents.map((agent) => ({ ...agent, unread_count: 0 }));
-        await cache.writeCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" },
-          window.__workerRoster);
-      });
-      await page.locator(`${WORKER} .rail-count`).waitFor({ state: "hidden" });
-      const readTitle = `Project worker · Project worker${state === "working" ? " — working" : ""}`;
-      expect(await page.getByRole("button", { name: readTitle, exact: true }).count()).toBe(1);
-      expect(await page.getByRole("button", { name: "Project agent", exact: true }).count()).toBe(1);
-      expect(await page.getByRole("button", { name: /unread/ }).count()).toBe(0);
+      await writeRoster(page, { unread_count: 2, unread_reason: state === "working" ? "done" : state,
+        workingAgent: state === "working" ? "project-worker" : null });
+      await page.locator(`${WORKER}[data-state="${worker.state}"]`).waitFor();
+      expect(await rowState(page, WORKER)).toEqual(worker);
+      expect(await rowState(page, PIN)).toEqual(pin);
+      expect(await page.getByRole("button", { name: new RegExp(`^Project worker.*${worker.word}`) }).count()).toBe(1);
+      await writeRoster(page, { unread_count: 0, workingAgent: state === "working" ? "project-worker" : null });
+      await page.locator(`${PIN}[data-state="idle"]`).waitFor();
+      expect(await rowState(page, PIN)).toEqual({ state: "idle", word: "Idle" });
+      expect(await rowState(page, WORKER)).toEqual(state === "working" ? worker : { state: "idle", word: "Idle" });
     });
   });
 }
 
-it("omits unread from accessible names when the worker and pin have no badge", async () => {
+it("updates visible parent and child clocks while both child conversations stay closed", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountWorkers(page, basePath);
-    expect(await page.getByRole("button", { name: "Project worker · Project worker", exact: true }).count()).toBe(1);
-    expect(await page.getByRole("button", { name: "Project agent", exact: true }).count()).toBe(1);
-    expect(await page.getByRole("button", { name: /unread/ }).count()).toBe(0);
-    expect(await page.locator(`${WORKER} .rail-count`).isHidden()).toBe(true);
-    expect(await page.locator(`${PIN} .rail-count`).isHidden()).toBe(true);
-  });
-});
+    await mountWorkers(page, basePath, { scoped: true, activity: true });
+    await selectWithKeyboard(page, "project-pin");
+    await page.locator('[data-surface-kind="subagents"]').click();
+    const parentClock = page.locator(".rail-status-working .rail-status-text");
+    const clock = (id) => page.locator(`[data-build-agent="${id}"] [data-running-since]`);
+    const workerClock = clock("project-worker");
+    const workspaceClock = clock("workspace-agent");
+    await Promise.all([parentClock.waitFor(), workerClock.waitFor(), workspaceClock.waitFor()]);
+    await captureLayout(page, "1627-clocks-running.png");
 
-it("announces a workspace agent's unread badge through the same accessible name", async () => {
+    await page.evaluate(async () => {
+      const { events, sync } = window.__layoutModules;
+      const [worker, pin] = window.__workerRoster.agents;
+      window.__workerRoster.agents = [{ ...worker, working: false, turn_open: false, working_time: null }, pin];
+      await window.__greetWorkers();
+      await sync.syncDevice("workers-device", "connection");
+      return events.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
+        items: [{ entity_id: "project-owner", state: { kind: "branch", run_id: "project-owner", agents: [pin] } }] }, "workers-device");
+    });
+    await workerClock.waitFor({ state: "detached" });
+    expect(await workspaceClock.isVisible()).toBe(true);
+    expect(await parentClock.isVisible()).toBe(true);
+    await captureLayout(page, "1627-one-child-running.png");
+
+    await page.evaluate(async () => {
+      const { events } = window.__layoutModules;
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.__workspaceDigest = { ...window.__workspaceDigest, working: false, turn_open: false, working_time: null };
+      return events.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
+        items: [{ entity_id: "board", state: { revision: 4 } }] }, "workers-device");
+    });
+    await page.waitForFunction(async () => {
+      const record = await window.__layoutModules.cache.readCached({ deviceId: "workers-device",
+        entityId: "workspace-owner", kind: "row" });
+      return document.hidden && record?.value.agents[0]?.working === false;
+    });
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await workspaceClock.waitFor({ state: "detached" });
+    await parentClock.waitFor({ state: "hidden" });
+    expect(await page.locator("#rail-panel").getAttribute("data-conversation")).toBe("project-owner:project-pin:thread-project-pin");
+    expect(await page.evaluate(() => window.__workerCalls.filter(({ method, params }) =>
+      method.startsWith("thread.") && (params.agent_id === "project-worker" || params.agent_id === "workspace-agent")))).toEqual([]);
+    await captureLayout(page, "1627-clocks-cleared.png");
+  });
+}, 40_000);
+
+it("says a workspace agent's unread news on its Agents overview row", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
     await page.evaluate(async () => {
-      const { cache, contexts, rail, scope } = window.__layoutModules;
+      const { app, cache } = window.__layoutModules;
       const address = { deviceId: "workers-device", entityId: "workspace-owner", kind: "row" };
       const row = (await cache.readCached(address)).value;
       await cache.writeCached(address, { ...row, agents: row.agents.map((agent) => ({ ...agent,
         unread_count: 2, unread_reason: "blocked",
       })) });
-      window.__workerRail.dispose();
-      window.__workerRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
-        kind: "workspace", deviceId: "workers-device", projectId: "workers-project",
-        workspaceId: "workers-workspace", entityId: "workspace-owner",
-        cacheScope: scope.scopeFor("workers-device"),
-        chatRepository: contexts.knownDeviceContext("workers-device").chatRepository,
-      });
+      window.__standRoute({ ...app.App.route, name: "workspace", workspaceId: "workers-workspace" });
     });
-    const selector = '[data-bubble="agent"][data-agent="workspace-agent"]';
-    await page.locator(`${selector} .rail-count:not([hidden])`).waitFor();
-    expect(await page.locator(`${selector} .rail-count`).textContent()).toBe("2");
-    const title = "Workspace editor · Workspace editor — Blocked — the agent needs you";
-    expect(await page.locator(selector).getAttribute("title")).toBeNull();
-    expect(await tooltipFacts(page, selector)).toMatchObject({ name: "Workspace editor", work: "Workspace editor" });
-    expect(await page.getByRole("button", { name: `${title}, 2 unread`, exact: true }).count()).toBe(1);
+    await openFlowOverview(page);
+    const selector = overviewRow("workspace-agent");
+    await page.locator(`${selector}[data-state="waiting"]`).waitFor();
+    expect(await rowState(page, selector)).toEqual({ state: "waiting", word: "Blocked" });
+    expect(await page.locator(`${selector} .rail-overview-state`).getAttribute("title")).toBe("Blocked — the agent needs you");
   });
 });
 
@@ -251,16 +324,14 @@ for (const viewport of VIEWPORTS) {
   it(`paints cached workers before greeting, selects by keyboard and falls back on downgrade (${viewport.width})`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkers(page, basePath);
-      const bubbles = await page.locator(".rail-strip > *").evaluateAll((nodes) => nodes.map((node) =>
-        node.getAttribute("role") === "separator" ? "separator" : node.dataset.agent || node.dataset.bubble));
-      expect(bubbles.slice(0, 4)).toEqual(["project-pin", "separator", "project-worker", "add"]);
+      const rows = await page.locator("[data-overview-agent]").evaluateAll((nodes) => nodes.map((node) => node.dataset.overviewAgent));
+      expect(rows).toEqual(expect.arrayContaining(["project-pin", "project-worker"]));
       expect(await page.evaluate(() => window.__workerCalls)).toEqual([]);
-      expect(await page.locator(PIN).evaluate((node) => node.classList.contains("active"))).toBe(true);
-      await selectWithKeyboard(page, WORKER);
+      await selectWithKeyboard(page, "project-worker");
       await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Project worker conversation"));
-      await selectWithKeyboard(page, PIN);
+      await selectWithKeyboard(page, "project-pin");
       await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Build coordinator conversation"));
-      await selectWithKeyboard(page, WORKER);
+      await selectWithKeyboard(page, "project-worker");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
       for (const theme of ["light", "dark"]) {
         await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
@@ -268,9 +339,13 @@ for (const viewport of VIEWPORTS) {
         await captureLayout(page, `536-${viewport.width}-${theme}.png`);
       }
       await page.evaluate(() => window.__greetWorkers(true));
+      // A bridge without project workers leaves the coordinator alone in the
+      // project: its conversation takes the worker's place, and the overview
+      // lists only it.
+      await headNamed(page, NAMES["project-pin"]).waitFor();
+      await openFlowOverview(page);
       await page.locator(WORKER).waitFor({ state: "detached" });
       expect(await page.locator(PIN).count()).toBe(1);
-      expect(await page.locator('[data-bubble="add"]').count()).toBe(0);
       expect(await page.evaluate(() => window.__workerCalls.some(({ params }) => params?.include_project_workers || params?.project_role))).toBe(false);
     }, viewport);
   }, 40_000);
@@ -280,14 +355,14 @@ it("names a worker through Add and sends only to each exact project conversation
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
     await page.evaluate(() => window.__greetWorkers());
-    await selectWithKeyboard(page, WORKER);
+    await selectWithKeyboard(page, "project-worker");
     await page.locator(INPUT).fill("Work on the project sources");
     await page.locator(".composer-send").click();
     await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "thread.post"));
     const firstPost = await page.evaluate(() => window.__workerCalls.find(({ method }) => method === "thread.post").params);
     expect(firstPost).toMatchObject({ entity_id: "project-owner", agent_id: "project-worker",
       conversation_id: "conversation-project-worker", body: "Work on the project sources" });
-    await selectWithKeyboard(page, '[data-bubble="add"]');
+    await followNewAgentLink(page);
     expect(await page.locator(".rail-worker-notice").textContent()).toContain("Files, Git index and current branch are shared");
     await page.locator('.rail-harness-picker [data-provider="codex"]').click();
     await page.locator("[data-new-agent-name]").fill("Release helper");
@@ -297,7 +372,7 @@ it("names a worker through Add and sends only to each exact project conversation
     await page.locator(".composer-send").click();
     await page.waitForFunction(() => window.__workerCalls.filter(({ method }) => method === "thread.post").length === 2).catch(async (error) => {
       const details = await page.evaluate(() => ({ calls: window.__workerCalls, text: document.body.textContent.slice(-300),
-        bubbles: [...document.querySelectorAll("[data-bubble]")].map((node) => ({ agent: node.dataset.agent, type: node.dataset.bubble, active: node.classList.contains("active") })) }));
+        head: document.querySelector(".rail-who-name")?.textContent }));
       throw new Error(`${error.message} ${JSON.stringify(details)}`);
     });
     const added = await page.evaluate(() => window.__workerCalls.find(({ method }) => method === "agent.add").params);
@@ -307,7 +382,9 @@ it("names a worker through Add and sends only to each exact project conversation
     expect(createdPost).toMatchObject({ entity_id: "project-owner", agent_id: "created-worker",
       conversation_id: "conversation-created-worker", body: "Check the release notes" });
     expect(createdPost.operation_id).not.toBe(firstPost.operation_id);
-    await page.locator('[data-agent="created-worker"]').waitFor();
+    await headNamed(page, "Release helper").waitFor();
+    await openFlowOverview(page);
+    await page.locator(overviewRow("created-worker")).waitFor();
   }, { width: 390, height: 844 });
 }, 40_000);
 
@@ -317,12 +394,12 @@ async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}
   await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "sync.changes")).catch(async (error) => {
     throw new Error(`${error.message} ${JSON.stringify(await page.evaluate(() => window.__workerCalls))}`);
   });
-  await selectWithKeyboard(page, WORKER);
+  await selectWithKeyboard(page, "project-worker");
   if (leaveTuiOpen) {
     await page.locator(".rail-tui").click();
     await page.locator(".rail-body-tui").waitFor();
   }
-  await page.locator('[data-bubble="add"]').click();
+  await followNewAgentLink(page);
   await page.locator('.rail-harness-choice[data-provider="claude_adk"].chosen').waitFor();
   expect(await page.locator(".rail-tui").count()).toBe(0);
   await page.locator("[data-new-agent-name]").fill("Headless worker");
@@ -350,7 +427,7 @@ async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}
     const record = await cache.readCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" });
     return record?.value.agents.some(({ id }) => id === "created-worker");
   });
-  await page.locator('[data-bubble="agent"][data-agent="created-worker"].active').waitFor();
+  await headNamed(page, "Headless worker").waitFor();
   await settled(page);
 }
 
@@ -370,7 +447,7 @@ it("keeps the same chat face when a headless worker replaces the provisional age
   }, { width: 1280, height: 900 });
 }, 40_000);
 
-it.each([true, false])("paints the created worker's reply without switching bubbles (remembered TUI: %s)", async (leaveTuiOpen) => {
+it.each([true, false])("paints the created worker's reply without choosing it again (remembered TUI: %s)", async (leaveTuiOpen) => {
   await session.withPage(async ({ page, basePath }) => {
     await createHeadlessWorker(page, basePath, { leaveTuiOpen });
     expect(await page.evaluate(() => window.__pushWorkerReply("The worker's live reply"))).toBe(true);
@@ -387,68 +464,82 @@ it.each([true, false])("paints the created worker's reply without switching bubb
   }, { width: 1280, height: 900 });
 }, 40_000);
 
+const overviewAgents = async (page) => {
+  await openFlowOverview(page);
+  return page.locator("[data-overview-agent]").evaluateAll((nodes) => nodes.map((node) => node.dataset.overviewAgent));
+};
+
 it("keeps project task workers and draft, while a named workspace shows its pin and own agents", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
-    await page.evaluate(() => {
-      window.__workerRail.dispose();
-      window.__layoutModules.shell.standShell(window.__layoutModules.app.App.route);
-    });
-    await page.locator(WORKER).waitFor();
-    await selectWithKeyboard(page, WORKER);
+    await selectWithKeyboard(page, "project-worker");
     await page.locator(INPUT).fill("Keep this worker draft");
     const sameRail = await page.evaluate(() => {
-      const { app, shell } = window.__layoutModules;
-      const strip = document.querySelector(".rail-strip");
+      const { app } = window.__layoutModules;
+      const panel = document.querySelector("#rail-panel");
       const composer = document.querySelector(".thread-composer textarea");
-      app.App.route = { ...app.App.route, name: "trackerTask", id: "project-task" };
-      shell.standShell(app.App.route);
-      return strip === document.querySelector(".rail-strip") && composer === document.querySelector(".thread-composer textarea");
+      window.__standRoute({ ...app.App.route, name: "trackerTask", id: "project-task" });
+      return panel === document.querySelector("#rail-panel") && composer === document.querySelector(".thread-composer textarea");
     });
     expect(sameRail).toBe(true);
     expect(await page.locator(INPUT).inputValue()).toBe("Keep this worker draft");
-    await selectWithKeyboard(page, PIN);
+    await selectWithKeyboard(page, "project-pin");
     await page.locator(INPUT).fill("Keep the coordinator draft across surfaces");
     await page.evaluate(() => {
-      const { app, shell } = window.__layoutModules;
-      app.App.route = { ...app.App.route, name: "workspace", workspaceId: "workers-workspace" };
-      shell.standShell(app.App.route);
+      const { app } = window.__layoutModules;
+      window.__standRoute({ ...app.App.route, name: "workspace", workspaceId: "workers-workspace" });
     });
-    await page.locator('[data-agent="workspace-agent"]').waitFor();
-    expect(await page.locator(WORKER).count()).toBe(0);
-    expect(await page.locator('[data-bubble="project"]').count()).toBe(1);
+    // The chosen conversation stays where it is while the page moves under it.
+    expect(await page.locator(INPUT).inputValue()).toBe("Keep the coordinator draft across surfaces");
+    // A workspace's overview shows that workspace beside the project's agents (#117).
+    expect(await overviewAgents(page)).toEqual(expect.arrayContaining(["workspace-agent", "project-pin", "project-worker"]));
     const sameWorkspaceRail = await page.evaluate(() => {
-      const { app, shell } = window.__layoutModules;
-      const strip = document.querySelector(".rail-strip");
-      app.App.route = { ...app.App.route, taskId: "workspace-task" };
-      shell.standShell(app.App.route);
-      return strip === document.querySelector(".rail-strip");
+      const { app } = window.__layoutModules;
+      const panel = document.querySelector("#rail-panel");
+      window.__standRoute({ ...app.App.route, taskId: "workspace-task" });
+      return panel === document.querySelector("#rail-panel");
     });
     expect(sameWorkspaceRail).toBe(true);
-    expect(await page.locator(WORKER).count()).toBe(0);
-    await selectWithKeyboard(page, '[data-bubble="project"]');
-    expect(await page.locator(WORKER).count()).toBe(0);
+    expect(await overviewAgents(page)).toContain("workspace-agent");
+    await selectWithKeyboard(page, "project-pin");
     await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Build coordinator conversation"));
     expect(await page.locator(INPUT).inputValue()).toBe("Keep the coordinator draft across surfaces");
-    await page.evaluate(() => {
-      const { app, shell } = window.__layoutModules;
-      app.App.route = { name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" };
-      shell.standShell(app.App.route);
-    });
-    await page.locator(WORKER).waitFor();
+    await page.evaluate(() => window.__standRoute({ name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" }));
     await page.waitForFunction(() => document.querySelector(".thread-composer textarea")?.value === "Keep the coordinator draft across surfaces");
+    expect(await overviewAgents(page)).toContain("project-worker");
     await page.evaluate(() => window.__layoutModules.shell.stopShell());
   }, { width: 1280, height: 900 });
 }, 40_000);
 
+const PROJECT_PAGE = { name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" };
+
+// This fixture's bridge offers no message context, which turns the app's shared
+// store off. A fresh one stands in, and the shell stands again so that the rail
+// it mounts is the one holding it.
+const standWithSharedContext = (page) => page.evaluate((route) => {
+  const { app, shell, viewing } = window.__layoutModules;
+  app.App.viewingContext = viewing.createViewingContext();
+  shell.stopShell();
+  window.__standRoute(route);
+}, PROJECT_PAGE);
+
+const workspaceChips = (page) => page.locator('.thread-composer [data-context-kind="workspace"]').allTextContents();
+
+/** A native navigation to another page: the hash moves, then the app stands on it. */
+const movePage = (page, destination) => page.evaluate(async (destination) => {
+  const { router } = window.__layoutModules;
+  const changed = new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
+  location.hash = router.hashFromRoute(destination);
+  await changed;
+  window.__standRoute(router.routeFromHash(location.hash));
+}, destination);
 
 for (const viewport of VIEWPORTS) {
   it(`keeps the exact focused pin conversation mounted throughout native hash host changes (${viewport.width})`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkers(page, basePath);
       await page.evaluate(async () => {
-        const { app, cache, merge, shell, viewing } = window.__layoutModules;
-        app.App.viewingContext = viewing.createViewingContext();
+        const { cache, merge } = window.__layoutModules;
         await cache.writeCached({ deviceId: "workers-device", entityId: "workspace-b-owner", kind: "row" }, {
           kind: "workspace", entity_id: "workspace-b-owner", workspace_id: "workspace-b", project_id: "workers-project",
           agents: [{ id: "workspace-b-agent", name: "B editor", state: "live", provider: "codex" }],
@@ -457,11 +548,9 @@ for (const viewport of VIEWPORTS) {
         const rows = (await cache.readCached(address)).value;
         await cache.writeCached(address, [...rows, merge.stampWorkspace({ id: "workspace-b", project_id: "workers-project",
           entity_id: "workspace-b-owner", name: "Workspace B" }, "workers-device")]);
-        window.__workerRail.dispose();
-        app.App.route.agent = "project-pin";
-        history.replaceState(null, "", window.__layoutModules.router.hashFromRoute(app.App.route));
-        shell.standShell(app.App.route);
       });
+      await standWithSharedContext(page);
+      await selectWithKeyboard(page, "project-pin");
       await page.waitForFunction(() => document.querySelector(".thread-items")?.textContent.includes("Cached Build coordinator"));
       await page.locator(INPUT).fill("Keep my exact mounted draft");
       await page.locator(INPUT).focus();
@@ -486,13 +575,13 @@ for (const viewport of VIEWPORTS) {
               if (held.some((node) => removed === node || removed.contains?.(node))) failures.push("mutation: held conversation removed");
             if (!record.target.contains?.(held[0])) continue;
             const wasHidden = record.attributeName === "aria-hidden" && record.oldValue === "true"
-              || record.attributeName === "inert" && record.oldValue !== null
-              || record.attributeName === "class" && record.oldValue?.split(" ").includes("rail-collapsed");
+              || record.attributeName === "inert" && record.oldValue !== null;
             if (wasHidden) failures.push("mutation: held conversation temporarily hidden");
           }
           sample("mutation");
         });
-        observer.observe(document.querySelector("#agent-rail"), { subtree: true, childList: true, attributes: true, attributeOldValue: true });
+        // The whole side panel: the host and its panel can hide a conversation as well as the rail can.
+        observer.observe(document.querySelector("#side-panel"), { subtree: true, childList: true, attributes: true, attributeOldValue: true });
         const focusout = () => failures.push("focusout: composer blurred");
         held[0].addEventListener("focusout", focusout);
         let running = true;
@@ -502,12 +591,12 @@ for (const viewport of VIEWPORTS) {
         window.__continuity.stop = () => { running = false; observer.disconnect(); held[0].removeEventListener("focusout", focusout); };
       });
       for (const step of [
-        { name: "workspace", workspaceId: "workers-workspace", own: "workspace-agent", stamp: "from Workspace" },
-        { name: "workspace", workspaceId: "workspace-b", own: "workspace-b-agent", stamp: "from Workspace B" },
-        { name: "project", own: "project-worker", stamp: null },
+        { name: "workspace", workspaceId: "workers-workspace", stamp: "from Workspace" },
+        { name: "workspace", workspaceId: "workspace-b", stamp: "from Workspace B" },
+        { name: "project", stamp: null },
       ]) {
         await page.evaluate(async (step) => {
-          const { app, router, shell } = window.__layoutModules;
+          const { router } = window.__layoutModules;
           const destination = { name: step.name, workspaceId: step.workspaceId, deviceId: "workers-device",
             projectId: "workers-project", agent: "project-pin", tab: "changes" };
           const changed = new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
@@ -519,16 +608,13 @@ for (const viewport of VIEWPORTS) {
           window.__continuity.sample("native hashchange");
           await new Promise(requestAnimationFrame);
           window.__continuity.sample("before destination render");
-          app.App.route = router.routeFromHash(location.hash);
-          shell.standShell(app.App.route);
+          window.__standRoute(router.routeFromHash(location.hash));
           window.__continuity.sample("synchronous destination render");
         }, step);
-        await page.locator(`[data-agent="${step.own}"]`).waitFor();
+        // What the page shares with the conversation says which page stands:
+        // the workspace's name on a workspace, nothing on the project's own.
+        await expect.poll(() => workspaceChips(page)).toEqual(step.stamp ? [step.stamp] : []);
         await settled(page);
-        if (step.stamp) {
-          expect(await page.locator('.thread-composer [data-context-kind="workspace"]').textContent()).toBe(step.stamp);
-          expect(await page.locator(WORKER).count()).toBe(0);
-        } else expect(await page.locator('.thread-composer [data-context-kind="workspace"]').count()).toBe(0);
         expect(await page.locator(INPUT).inputValue()).toBe("Keep my exact mounted draft");
         expect(await page.evaluate(() => window.__continuity.failures)).toEqual([]);
       }
@@ -551,7 +637,19 @@ for (const viewport of VIEWPORTS) {
 it("refuses continuity for workers, unknown identity and unrelated navigation", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath);
-    await page.locator(INPUT).waitFor();
+    // The rail's own answer, asked of a rail this test holds: the shell keeps
+    // its rail to itself, so it steps aside and one stands in the host.
+    await page.evaluate(() => {
+      const { contexts, rail, scope, shell } = window.__layoutModules;
+      shell.stopShell();
+      window.__mountRail = (openAgentId) => rail.mountAgentRail(document.querySelector("#agent-rail"), {
+        kind: "project", deviceId: "workers-device", projectId: "workers-project", entityId: "project-owner",
+        hosted: true, openAgentId, cacheScope: scope.scopeFor("workers-device"),
+        chatRepository: contexts.knownDeviceContext("workers-device").chatRepository,
+      });
+      window.__workerRail = window.__mountRail("project-pin");
+    });
+    await page.locator(INPUT).waitFor({ state: "attached" });
     const decisions = await page.evaluate(() => {
       const { contexts, scope } = window.__layoutModules;
       const context = contexts.knownDeviceContext("workers-device");
@@ -566,7 +664,11 @@ it("refuses continuity for workers, unknown identity and unrelated navigation", 
       return { results, same: textarea === document.querySelector(".thread-composer textarea") };
     });
     expect(decisions).toEqual({ results: [false, false, false, false, false, false], same: true });
-    await selectWithKeyboard(page, WORKER);
+    await page.evaluate(() => {
+      window.__workerRail.dispose();
+      window.__workerRail = window.__mountRail("project-worker");
+    });
+    await headNamed(page, NAMES["project-worker"]).waitFor({ state: "attached" });
     expect(await page.evaluate(() => window.__workerRail.retarget({ kind: "project", deviceId: "workers-device",
       projectId: "workers-project", openAgentId: "project-worker",
       chatRepository: window.__layoutModules.contexts.knownDeviceContext("workers-device").chatRepository }))).toBe(false);
@@ -586,38 +688,51 @@ it("refuses continuity for workers, unknown identity and unrelated navigation", 
 }, 40_000);
 
 
-it("dismisses the default mobile panel when native navigation leaves the canonical pin", async () => {
-  for (const destination of [
-    { agent: "project-worker" }, { agent: null }, { agent: null, newAgent: true },
-    { projectId: "other-project" }, { deviceId: "other-device" }, { name: "inbox" },
-  ]) {
+// An unpinned phone panel used to be dismissed when native navigation left the
+// pin. There is no pin now (#1667). The conversation the reader chose stays
+// mounted with its draft while the page moves under it: docked it stays in
+// view with its focus, floating it gets out of the page's way (#62) and is one
+// press from where it was. Over a workspace of its project it says which one.
+for (const viewport of VIEWPORTS) {
+  it(`keeps the chosen conversation and its draft while the page moves, and says which workspace it moved to (${viewport.width})`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWorkers(page, basePath);
-      await page.evaluate(() => {
-        const { app, router, shell } = window.__layoutModules;
-        window.__workerRail.dispose();
-        app.App.route.agent = "project-pin";
-        history.replaceState(null, "", router.hashFromRoute(app.App.route));
-        shell.standShell(app.App.route);
-      });
+      await standWithSharedContext(page);
+      await selectWithKeyboard(page, "project-pin");
       await page.locator(INPUT).fill("Draft on the pin");
       await page.locator(INPUT).focus();
-      expect(await page.locator(".rail-head .pinbtn").getAttribute("aria-pressed")).toBe("false");
-      await page.evaluate(async (destination) => {
-        const { app, router } = window.__layoutModules;
-        const changed = new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
-        location.hash = router.hashFromRoute({ ...app.App.route, ...destination });
-        await changed;
-      }, destination);
+      await page.evaluate(() => { window.__heldComposer = document.querySelector(".thread-composer textarea"); });
+      const facts = () => page.evaluate(() => ({
+        same: window.__heldComposer === document.querySelector(".thread-composer textarea"),
+        focused: document.activeElement === window.__heldComposer,
+        // A docked panel is always out; only the floating one opens and closes.
+        open: document.body.dataset.layout !== "workspace" || document.body.classList.contains("panel-open"),
+        floats: document.body.dataset.layout === "workspace",
+        draft: window.__heldComposer.value,
+      }));
+      const floats = (await facts()).floats;
+      expect(floats).toBe(viewport.width < 901);
+
+      await movePage(page, { ...PROJECT_PAGE, name: "workspace", workspaceId: "workers-workspace" });
       await settled(page);
-      // Exit concealment also uses a timer, which getAnimations cannot observe.
-      await page.locator(INPUT).waitFor({ state: "hidden" });
-      expect(await page.locator(INPUT).isVisible(), JSON.stringify(destination)).toBe(false);
-      expect(await page.locator(INPUT).evaluate((node) => document.activeElement === node)).toBe(false);
+      expect(await facts()).toEqual({ same: true, focused: !floats, open: !floats, floats, draft: "Draft on the pin" });
+      expect(await page.locator(INPUT).isVisible()).toBe(!floats);
+      if (floats) {
+        await page.locator("#inbox-open").click();
+        await page.locator(INPUT).waitFor();
+        await settled(page);
+        expect(await facts()).toMatchObject({ same: true, open: true, draft: "Draft on the pin" });
+      }
+      await expect.poll(() => workspaceChips(page)).toEqual(["from Workspace"]);
+
+      await movePage(page, { name: "inbox" });
+      await settled(page);
+      expect(await facts()).toMatchObject({ same: true, focused: !floats, open: !floats, draft: "Draft on the pin" });
+      await expect.poll(() => workspaceChips(page)).toEqual([]);
       await page.evaluate(() => window.__layoutModules.shell.stopShell());
-    }, { width: 390, height: 844 });
-  }
-}, 40_000);
+    }, viewport);
+  }, 40_000);
+}
 
 // Both pages own a browser context/IndexedDB cache. Only RPC is mocked; rail
 // and overview discover workers by rereading the production roster replica.
@@ -659,7 +774,7 @@ it("discovers a created worker in two independent caches during streaming, inclu
         });
       }
       await creator.evaluate(() => window.__greetWorkers());
-      await selectWithKeyboard(creator, '[data-bubble="add"]');
+      await followNewAgentLink(creator);
       await creator.locator('.rail-harness-picker [data-provider="codex"]').click();
       await creator.locator("[data-new-agent-name]").fill("Streaming discovery");
       await creator.locator(INPUT).fill("Create while navigating");
@@ -667,7 +782,7 @@ it("discovers a created worker in two independent caches during streaming, inclu
       await creator.waitForFunction(() => window.__creating);
       await creator.evaluate(() => {
         window.__standing = false;
-        window.__workerRail.dispose();
+        window.__layoutModules.shell.stopShell();
         window.__layoutModules.app.App.route = { name: "inbox" };
         window.__finishCreation();
       });
@@ -686,17 +801,10 @@ it("discovers a created worker in two independent caches during streaming, inclu
           window.__listReleases.shift()(roster);
           await Promise.all(window.__pushRosters);
         }, authoritative);
-        if (page === creator) await page.evaluate(() => {
-          const { app, rail, contexts, scope } = window.__layoutModules;
-          app.App.route = { name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" };
-          window.__workerRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
-            kind: "project", deviceId: "workers-device", projectId: "workers-project", entityId: "project-owner",
-            cacheScope: scope.scopeFor("workers-device"), chatRepository: contexts.knownDeviceContext("workers-device").chatRepository,
-          });
-        });
-        await page.locator('[data-bubble="agent"][data-agent="created-worker"]').waitFor();
-        await selectWithKeyboard(page, '[data-bubble="overview"]');
-        await page.locator('[data-overview-agent="created-worker"]').waitFor();
+        if (page === creator) await page.evaluate(() => window.__standRoute(
+          { name: "project", deviceId: "workers-device", projectId: "workers-project", tab: "changes" }));
+        await openFlowOverview(page);
+        await page.locator(overviewRow("created-worker")).waitFor();
         const facts = await page.evaluate(async () => {
           const { cache, rosterCache } = window.__layoutModules;
           return { roster: await rosterCache.readProjectAgents("workers-device", "project-owner"),
@@ -707,7 +815,7 @@ it("discovers a created worker in two independent caches during streaming, inclu
         expect(facts.roster.agents.some((agent) => agent.id === "created-worker")).toBe(true);
         expect(facts.sequence).toBeGreaterThan(2);
         expect(facts.queued).toBe(0);
-        await page.evaluate(() => { clearInterval(window.__stream); window.__workerRail.dispose(); });
+        await page.evaluate(() => { clearInterval(window.__stream); window.__layoutModules.shell.stopShell(); });
       }
     }, { width: 390, height: 844 });
   }, { width: 1280, height: 900 });

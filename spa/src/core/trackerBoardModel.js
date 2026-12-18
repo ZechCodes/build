@@ -7,13 +7,10 @@
 // a column of its own at the end, under its slug, because losing a card is
 // worse than drawing one the client cannot name.
 //
-// Closing does not move a task to Done and moving it to Done does not close
-// it, so nothing here reads `state`. The card says both; the board arranges one.
-//
 // No DOM, no app imports.
 
 import { taskHasReadiness, taskReadinessGroups } from "./trackerTaskReadiness.js";
-import { columnsOf } from "./trackerModel.js";
+import { columnsOf, supportsClosedStatus, taskStatus } from "./trackerModel.js";
 
 /** The board: one entry per column, in the columns' own order, each carrying
  *  the tasks standing in it in the order they were given (newest first, the
@@ -23,7 +20,7 @@ export function boardColumns(columns, tasks) {
   const buckets = new Map(listed.map((column) => [column.id, []]));
   const strays = new Map();
   for (const task of tasks || []) {
-    const status = String(task?.status || "");
+    const status = String(taskStatus(task) || "");
     if (buckets.has(status)) buckets.get(status).push(task);
     else strays.set(status, [...(strays.get(status) || []), task]);
   }
@@ -61,6 +58,27 @@ export function nextColumn(columns, status, steps) {
  *  touched. */
 export const moveParams = (taskId, status) => ({ task_id: taskId, status });
 
+/** Legacy bridges use lifecycle verbs and keep the previous raw column. */
+export async function writeTaskStatus(call, task, status, columns, onReopened) {
+  if (taskStatus(task) === status) return;
+  const id = { task_id: task.id };
+  if (supportsClosedStatus(columns) || status !== "closed" && task.state !== "closed") {
+    return call("tasks.update", moveParams(task.id, status));
+  }
+  if (status === "closed") {
+    if (task.status === "done") throw new Error("Choose an active status before closing this task on this bridge.");
+    return call("tasks.close", id);
+  }
+  return reopenThenMove(call, task, status, onReopened);
+}
+
+async function reopenThenMove(call, task, status, onReopened) {
+  const reopened = await call("tasks.reopen", { task_id: task.id });
+  const reopenedStatus = reopened?.task?.status ?? task.status;
+  onReopened?.(reopenedStatus);
+  if (reopenedStatus !== status) return call("tasks.update", moveParams(task.id, status));
+}
+
 /**
  * The board as it will be once a move lands.
  *
@@ -69,5 +87,7 @@ export const moveParams = (taskId, status) => ({ task_id: taskId, status });
  * Applying it to the task list rather than to the columns keeps the two passes
  * identical: both are "this task's status is now that".
  */
+export const movedTaskFields = (status) => ({ status, state: status === "closed" ? "closed" : "open" });
+
 export const withMovedTask = (tasks, taskId, status) =>
-  (tasks || []).map((task) => (task.id === taskId ? { ...task, status } : task));
+  (tasks || []).map((task) => (task.id === taskId ? { ...task, ...movedTaskFields(status) } : task));

@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use crate::harness::surfaces::{AgentSurfaces, RunningSurface, SurfaceActivity};
 use crate::harness::{AgentSession, AgentStatus, SessionOutput, SessionStatusSnapshot};
 use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
@@ -300,7 +301,67 @@ pub(in crate::app) struct AgentDigestFacts {
     pub has_terminal: bool,
     pub can_interrupt: bool,
     pub surface_session_generation: Option<String>,
-    pub surfaces: Option<Box<dyn FnOnce() -> Value + Send>>,
+    pub surfaces: CapturedAgentSurfaces,
+}
+
+#[derive(Default)]
+pub(in crate::app) enum CapturedAgentSurfaces {
+    #[default]
+    Empty,
+    Activity(Vec<RunningSurface>),
+    Detail {
+        snapshot: Box<AgentSurfaces>,
+        sequences: HashMap<String, u64>,
+        live: bool,
+    },
+}
+
+impl CapturedAgentSurfaces {
+    pub(in crate::app) fn render(self) -> (SurfaceActivity, Option<Value>) {
+        match self {
+            Self::Empty => (SurfaceActivity::default(), None),
+            Self::Activity(inputs) => (SurfaceActivity::from_running(inputs), None),
+            Self::Detail {
+                mut snapshot,
+                sequences,
+                live,
+            } => {
+                let activity = if live {
+                    snapshot.activity_summary()
+                } else {
+                    snapshot.retain_finished_execution();
+                    SurfaceActivity::default()
+                };
+                let surfaces = snapshot.wire_value(&|id| sequences.get(id).copied());
+                (activity, Some(surfaces))
+            }
+        }
+    }
+}
+
+fn capture_agent_surfaces(tab: &Tab, live: bool, include_surfaces: bool) -> CapturedAgentSurfaces {
+    if !include_surfaces {
+        return if live {
+            CapturedAgentSurfaces::Activity(tab.session.surface_activity_inputs())
+        } else {
+            CapturedAgentSurfaces::Empty
+        };
+    }
+    let Some(snapshot) = tab.session.surfaces() else {
+        return CapturedAgentSurfaces::Empty;
+    };
+    // Only the referenced call sequences travel with the snapshot.
+    let sequences = snapshot
+        .subagents
+        .iter()
+        .filter_map(|agent| agent.spawning_call_id.as_ref())
+        .filter_map(|id| Some((id.clone(), tab.call_sequences.get(id)?.sequence)))
+        .collect();
+    CapturedAgentSurfaces::Detail {
+        snapshot: Box::new(snapshot),
+        sequences,
+        live,
+    }
 }
 
 pub(in crate::app) enum IdleObservation {
@@ -1139,26 +1200,6 @@ impl SessionRegistry {
         let (status, turn_open) = tab.session.work_state();
         let live = tab.live && !matches!(status, AgentStatus::Ended { .. });
         let working = live && matches!(status, AgentStatus::Working);
-        let surfaces = include_surfaces
-            .then(|| {
-                let mut snapshot = tab.session.surfaces()?;
-                if !live {
-                    snapshot.retain_finished_execution();
-                }
-                // Snapshot just the call ids the surface references. The
-                // session and full sequence map stay in the registry.
-                let sequences = snapshot
-                    .subagents
-                    .iter()
-                    .filter_map(|agent| agent.spawning_call_id.as_ref())
-                    .filter_map(|id| Some((id.clone(), tab.call_sequences.get(id)?.sequence)))
-                    .collect::<HashMap<_, _>>();
-                Some(
-                    Box::new(move || snapshot.wire_value(&|id| sequences.get(id).copied()))
-                        as Box<dyn FnOnce() -> Value + Send>,
-                )
-            })
-            .flatten();
         Some(AgentDigestFacts {
             compaction: tab.session.compaction_policy().cloned(),
             admitted_between_turn_compaction: tab
@@ -1178,7 +1219,7 @@ impl SessionRegistry {
                 .session_instance
                 .as_ref()
                 .map(|instance| instance.id.clone()),
-            surfaces,
+            surfaces: capture_agent_surfaces(tab, live, include_surfaces),
         })
     }
 

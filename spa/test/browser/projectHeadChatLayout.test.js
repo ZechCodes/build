@@ -137,7 +137,14 @@ it("truncates a long project name in a 320px inbox without wrapping the head's b
   await withLayoutPage(async ({ page, basePath }) => {
     await mountProjectsFace(page, basePath,
       { buildName: "An exceptionally long project name that cannot possibly fit the rail" });
-    await page.evaluate(() => document.documentElement.style.setProperty("--inbox-rail", "320px"));
+    // The docked panel is a share of the window; hold it at a narrow 320px,
+    // and measure once the shell's columns have moved there.
+    await page.evaluate(() => {
+      const shell = document.querySelector("#shell");
+      shell.style.setProperty("--side-space", "320px");
+      void shell.offsetWidth;
+      return Promise.all(shell.getAnimations().map((moving) => moving.finished.catch(() => {})));
+    });
     const resting = await headGeometry(page);
     expect(resting.actions[0].shown).toBe(false);
     expect(resting.nameTruncated).toBe(true);

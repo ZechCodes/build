@@ -298,7 +298,7 @@ async function seedInputSurface({ name, theme }) {
 }
 
 async function mountExtraSurface(page, basePath, name, theme) {
-  await mountLayout(page, '<div id="shell"><div id="view"><div id="toolbar"></div><main id="root" class="surface"></main></div></div><div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>', {
+  await mountLayout(page, '<div id="shell"><div id="view"><div id="toolbar"></div><div id="view-body"><main id="root" class="surface"></main></div></div></div><div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>', {
     basePath, preserveDocument: true, styles: '#root{padding:16px;overflow:auto;min-width:0} #view{min-width:0}',
   });
   page.setDefaultTimeout(15_000);

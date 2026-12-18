@@ -2,7 +2,19 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { hoverNavigationControl, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { assertEdgeInput, mountJump, targetPixels } from "./chevronHitTargetHarness.mjs";
+import { assertEdgeInput, mountJump, standPanel, targetPixels } from "./chevronHitTargetHarness.mjs";
+
+// The conversation floats over the page in the Workspace layout (#1667). Open,
+// its head lies just under the toolbar, where the old rail's did; closed, the
+// page is clear. The Agents overview is the page's own Agents button: the
+// strip's bubble is gone. On a phone the open panel covers that button, so the
+// panel is put away first, as a press on the page would.
+const openOverview = async (page) => {
+  await standPanel(page, "closed");
+  await page.locator("#agents-open").click();
+  await page.locator(".rail-overview-section-head h2").first().waitFor();
+  await page.locator("body.panel-open").waitFor({ state: "attached" });
+};
 
 let session;
 beforeAll(async () => {
@@ -27,11 +39,12 @@ async function appearance(switcher) {
   });
 }
 
-for (const width of [390, 1280]) for (const pinned of [false, true]) for (const badge of [false, true]) {
-  it(`owns every pixel of the Jump target at ${width}px, agent ${pinned ? "pinned" : "unpinned"}, badge ${badge}`, async () => {
+for (const width of [390, 1280]) for (const panel of ["closed", "open"]) for (const badge of [false, true]) {
+  it(`owns every pixel of the Jump target at ${width}px, conversation ${panel}, badge ${badge}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { pinned: !pinned && width <= 760 ? undefined : pinned, badge });
-      expect(await page.locator(".rail-head .pinbtn").getAttribute("aria-pressed")).toBe(String(pinned));
+      const switcher = await mountJump(page, basePath, { panel, badge });
+      expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
+        .toEqual({ layout: "workspace", open: panel === "open" });
       const pixels = await targetPixels(switcher);
       expect(pixels.width).toBeGreaterThanOrEqual(44);
       expect(pixels.height).toBe(44);
@@ -60,16 +73,16 @@ async function populateConversation(page) {
 }
 
 for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`opens Jump beside an empty pinned phone workspace, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump beside an empty phone workspace conversation, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { pinned: true, badge, kind: "workspace" });
+      const switcher = await mountJump(page, basePath, { badge, kind: "workspace" });
       await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
-  it(`routes edge taps with scrolled activity behind the pinned phone glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`routes edge taps with scrolled activity behind the phone conversation's glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { pinned: true, badge, kind: "workspace" });
+      const switcher = await mountJump(page, basePath, { badge, kind: "workspace" });
       await populateConversation(page);
       await page.evaluate(() => {
         const body = document.querySelector(".rail-body");
@@ -84,11 +97,10 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
 
 
 for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`opens Jump beside the pinned phone ${kind} overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`opens Jump beside the phone ${kind} Agents overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { pinned: true, badge, kind });
-      await page.locator('[data-bubble="overview"]').click();
-      await page.locator(".rail-overview-section-head h2").first().waitFor();
+      const switcher = await mountJump(page, basePath, { badge, kind });
+      await openOverview(page);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await assertEdgeInput(page, switcher, "touch");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
@@ -96,13 +108,10 @@ for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1,
 }
 
 for (const kind of ["project", "workspace"]) for (const view of ["conversation", "overview"]) {
-  it(`keeps the pinned phone ${kind} ${view} scrolling under the glass header`, async () => {
+  it(`keeps the phone ${kind} ${view} scrolling under the glass header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountJump(page, basePath, { pinned: true, kind });
-      if (view === "overview") {
-        await page.locator('[data-bubble="overview"]').click();
-        await page.locator(".rail-overview-section-head h2").first().waitFor();
-      }
+      await mountJump(page, basePath, { kind });
+      if (view === "overview") await openOverview(page);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const bounds = await page.evaluate(() => {
         const head = document.querySelector(".rail-head");
@@ -121,9 +130,9 @@ for (const kind of ["project", "workspace"]) for (const view of ["conversation",
 }
 
 for (const content of ["usage banner", "terminal"]) {
-  it(`starts the pinned phone ${content} viewport immediately below its visible header`, async () => {
+  it(`starts the phone ${content} viewport immediately below its visible header`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountJump(page, basePath, { pinned: true });
+      await mountJump(page, basePath);
       await page.evaluate((content) => {
         const body = document.querySelector(".rail-body");
         if (content === "terminal") body.classList.add("rail-body-tui");
@@ -144,7 +153,7 @@ for (const content of ["usage banner", "terminal"]) {
 for (const width of [390, 1280]) {
   it(`keeps hover and keyboard focus visible across the Jump target at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountJump(page, basePath, { pinned: true });
+      const switcher = await mountJump(page, basePath);
       await hoverNavigationControl(page, switcher);
       await expect.poll(async () => {
         const hover = await appearance(switcher);

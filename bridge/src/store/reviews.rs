@@ -197,7 +197,13 @@ impl Store {
         now: &str,
     ) -> Result<Option<TaskEvent>, StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            if load_header(tx, &task.id)?.is_some_and(|review| review.state == ReviewState::Open) {
+            let before = require_task(tx, &task.id)?;
+            lifecycle::guard_terminal_comments(&before, comments)?;
+            let header = load_header(tx, &task.id)?;
+            if let Some(header) = &header {
+                lifecycle::guard_terminal_move(header, &before, task)?;
+            }
+            if header.is_some_and(|review| review.state == ReviewState::Open) {
                 return finish_review_in_tx(
                     tx,
                     CompletionWrite {
@@ -287,6 +293,11 @@ fn finish_review_in_tx(
             task_id: task_id.clone(),
         });
     }
+    if header.mode == ReviewMode::PullRequest
+        && write.terminal_status != Some(PullRequestStatus::Merged)
+    {
+        lifecycle::guard_merge_running(tx, task_id)?;
+    }
     let latest = latest_snapshot_id(tx, task_id)?;
     header.version += 1;
     header.state = ReviewState::Completed;
@@ -301,11 +312,22 @@ fn finish_review_in_tx(
         completed_at: write.now.into(),
     });
     let mut task = write.task.clone();
-    let moved = task.status != DONE_STATUS;
-    let from = task.status.clone();
-    task.status = DONE_STATUS.into();
-    if moved {
-        task.done_at = Some(write.now.into());
+    let status = match &header.pull_request {
+        Some(metadata) => crate::reviews::lifecycle::column(metadata.status),
+        None => DONE_STATUS,
+    };
+    let kept = completion_events(write.events, status);
+    let moved = before.status != status
+        && !kept
+            .iter()
+            .any(|event| matches!(event.kind, TaskEventKind::Moved | TaskEventKind::Closed));
+    if before.status == status {
+        task.status.clone_from(&before.status);
+        task.state = before.state;
+        task.done_at.clone_from(&before.done_at);
+        task.closed_at.clone_from(&before.closed_at);
+    } else {
+        task.set_status(status, write.now);
     }
     task.updated_at = write.now.into();
     let untracked = task.end_tracking_on_finish(&before, write.now);
@@ -314,7 +336,7 @@ fn finish_review_in_tx(
             task_id,
             write.actor.clone(),
             TaskEventKind::Moved,
-            json!({ "from": from, "to": DONE_STATUS }),
+            json!({ "from": before.status, "to": status }),
             write.now,
         )
     });
@@ -331,7 +353,7 @@ fn finish_review_in_tx(
     );
     write_header(tx, &header)?;
     write_tracker_task(tx, &task)?;
-    append_activity(tx, write.comments, write.events)?;
+    append_activity(tx, write.comments, &kept)?;
     let mut events = Vec::with_capacity(2 + untracked.len());
     events.extend(moved_event);
     events.extend(untracked);
@@ -341,6 +363,14 @@ fn finish_review_in_tx(
         load_review(tx, task_id)?.expect("review was written"),
         events,
     ))
+}
+
+fn completion_events(events: &[TaskEvent], status: &str) -> Vec<TaskEvent> {
+    events
+        .iter()
+        .filter(|event| event.kind != TaskEventKind::Moved || event.payload["to"] == status)
+        .cloned()
+        .collect()
 }
 
 fn validate_description(description: &str) -> Result<&str, StoreError> {

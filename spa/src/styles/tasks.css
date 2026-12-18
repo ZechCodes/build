@@ -62,7 +62,7 @@
   position:absolute; z-index:40; top:calc(100% + 5px); left:0; min-width:230px; max-width:320px;
   display:flex; flex-direction:column; gap:6px;
   padding:8px; border-radius:10px;
-  background:var(--panel); border:1px solid var(--line2);
+  background:var(--raised); border:1px solid var(--line2);
   box-shadow:0 12px 28px -12px rgb(0 0 0 / .45);
 }
 /* `display` here has to say the shut state too: `hidden` is a rule of its own
@@ -147,11 +147,7 @@
 
 /* ---- the marks a task wears -------------------------------------------- */
 
-/* Open/closed is NOT the Done column: one says whether the work is live, the
-   other where it stands. They are drawn as two different things on purpose.
-   The mark is a checkbox (#190) in the space the old dot had. Its shape says
-   how far the work got (`.task-mark-*`: empty, checked or slashed); its colour
-   says open or closed, whatever the shape, as the dot's did. */
+/* Open tasks use an empty mark. Done uses a check and Closed uses a slash. */
 .task-state {
   flex:0 0 9px; width:9px; height:9px;
   color:var(--green); display:inline-block;
@@ -175,20 +171,6 @@
 .task-priority {
   font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
   border-radius:999px; padding:1px 7px; background:var(--line2); color:var(--ink2);
-}
-/* A closed task on a list row (#33). Quiet, and the only state word drawn —
-   "Open" on every other row is a word the reader learns to skip. It leads line
-   two because it changes how the rest of it reads.
-
-   #45 took its pill away with every other pill on the row: the column is the
-   one chip there now. What is left is the violet — what closed has always been
-   here, and what the state dot wore before the dots went (#28) — because a
-   closed row that cannot be told from an open one is the thing #33 was for. */
-.task-closed {
-  font-size:11px; font-weight:600; letter-spacing:.01em;
-  background:none; padding:0;
-  color:var(--violet);
-  white-space:nowrap;
 }
 .task-priority-medium { background:var(--panel2); color:var(--ink2); }
 .task-priority-high { background:var(--amber-bg); color:var(--amber); }
@@ -543,9 +525,10 @@
 }
 
 /* A sub-task's page names its parent above its title. */
-.task-page-breadcrumb { display:flex; align-items:center; gap:6px; margin-bottom:4px; font-size:12px; }
-.task-page-breadcrumb a { display:flex; gap:5px; min-width:0; color:var(--ink2); text-decoration:none; }
-.task-page-breadcrumb a:hover .task-breadcrumb-title { text-decoration:underline; }
+:is(.task-page-breadcrumb, .task-head-compact-breadcrumb) { display:flex; align-items:center; gap:6px; font-size:12px; }
+.task-page-breadcrumb { margin-bottom:4px; }
+:is(.task-page-breadcrumb, .task-head-compact-breadcrumb) a { display:flex; gap:5px; min-width:0; color:var(--ink2); text-decoration:none; }
+:is(.task-page-breadcrumb, .task-head-compact-breadcrumb) a:hover .task-breadcrumb-title { text-decoration:underline; }
 .task-breadcrumb-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .task-breadcrumb-sep { color:var(--dim); }
 /* The `#N` a sub-task sentence on the timeline names. */
@@ -596,14 +579,17 @@
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); }
 .task-head-content { padding:var(--pane-top) var(--pane-gutter) 10px; }
-.task-head-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; margin-bottom:6px; }
+.task-head-row { position:relative; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; margin-bottom:6px; }
 .task-page-marks { display:flex; align-items:center; gap:8px; white-space:nowrap; }
 .task-head-row .task-page-marks { flex-wrap:nowrap; }
 .task-page-marks .task-when { overflow:hidden; text-overflow:ellipsis; }
-.task-head-short-title {
-  grid-row:1; grid-column:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
-  opacity:0; font-size:20px; font-weight:700; line-height:1.25; color:var(--ink);
-}
+/* Measure the compact stack without growing the expanded status row. */
+.task-head-compact { position:absolute; grid-area:1 / 1 / 2 / 2; inset:0 0 auto; opacity:0; pointer-events:none; }
+.task-head-short-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:20px; font-weight:700; line-height:1.25; color:var(--ink); }
+.task-head-compact-breadcrumb { margin-bottom:2px; line-height:1.25; white-space:nowrap; }
+.task-head-compact-breadcrumb .task-number { color:inherit; }
+.task-head-compact-breadcrumb [aria-current] { flex:none; color:var(--ink); font-weight:650; }
+.task-head-compact-breadcrumb a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
 [data-task-head-marks] { grid-row:1; grid-column:1; min-width:0; }
 .task-head-row .task-meta-actions { grid-row:1; grid-column:2; }
 .task-meta-actions .splitbtn-icon { display:flex; }
@@ -644,7 +630,8 @@
 .task-page-head[data-collapsed] [data-task-status-menu] .splitmenu { visibility:hidden; }
 .task-page-head:not([data-collapsed]) :is([data-task-head-detail], .task-page-title, .task-meta-actions),
 .task-page-head[data-collapsed] .task-meta-actions { pointer-events:auto; }
-.task-page-head[data-task-head-scroll] .task-head-short-title { opacity:max(0, calc(1 - 2 * var(--task-head-open))); }
+.task-page-head[data-task-head-scroll] .task-head-compact { opacity:max(0, calc(1 - 2 * var(--task-head-open))); }
+.task-page-head[data-collapsed] .task-head-compact-breadcrumb a { pointer-events:auto; }
 @media (prefers-reduced-motion:reduce) {
   .task-page-head[data-task-head-scroll] { transition:none; }
 }
@@ -825,6 +812,12 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 }
 .task-composer { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .task-composer > [role="status"] { margin:0; }
+.task-comment-terminal:not([hidden]) {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px;
+  padding:7px 9px; border:1px solid var(--line); border-radius:10px; background:var(--panel);
+}
+.task-comment-terminal > p { margin:0; }
+.task-composer .composer-attach[hidden] { display:none; }
 .task-composer > [data-comment-recovery]:empty { display:none; }
 .task-composer > [data-comment-recovery] { max-height:20dvh; overflow:auto; }
 /* Keep the controls in the bottom right and grow a row underneath the same

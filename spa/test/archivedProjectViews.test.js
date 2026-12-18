@@ -41,7 +41,7 @@ vi.mock("../src/core/shell.js", async original => ({ ...await original(), shellS
 
 import { App } from "../src/app.js";
 import { mountChanges } from "../src/views/workspaceChanges.js";
-import { mountArchivedProjectView } from "../src/core/archivedProjectView.js";
+import { mountArchivedProjectLock, mountArchivedProjectView } from "../src/core/archivedProjectView.js";
 import { hideCommentPop } from "../src/commentPop.js";
 import { renderProject } from "../src/views/projectView.js";
 import { rememberFileUploadSupport } from "../src/core/fileUploadSupport.js";
@@ -101,6 +101,7 @@ beforeEach(async () => {
   await cacheProject(project);
 });
 afterEach(() => { extraViews.splice(0).forEach(view => view.dispose()); hideCommentPop(); window.getSelection()?.removeAllRanges(); App.viewDispose?.(); App.viewDispose = null; });
+const lockedOrDisabled = control => Boolean(control) && (control.disabled === true || control.getAttribute("aria-disabled") === "true");
 async function mountProject() {
   App.route = { name: "project", deviceId, projectId, tab: "changes" };
   await renderProject();
@@ -135,12 +136,11 @@ it("archived task and review views disable mutations", async () => {
   await mountTask();
   await vi.waitFor(() => expect(document.querySelector("[data-task-status-chip]")?.disabled).toBe(true));
   const info = openTaskInfo(document.body);
-  for (const selector of ["#task-status", "#task-priority", "#task-labels", "[data-task-info-assign]", "[data-task-state]"]) {
+  for (const selector of ["#task-status", "#task-priority", "#task-labels", "[data-task-info-assign]"]) {
     expect(info.querySelector(selector)?.disabled, selector).toBe(true);
   }
   expect(document.querySelector("[data-task-assign]").disabled).toBe(true);
   expect(document.querySelector("#task-comment").disabled).toBe(true);
-  info.querySelector("[data-task-state]").click();
   expect(callRpc.mock.calls.some(([method]) => method === "tasks.close")).toBe(false);
   App.viewDispose(); App.viewDispose = null;
   await mountTask(true);
@@ -151,6 +151,35 @@ it("archived task and review views disable mutations", async () => {
   expect(document.querySelector("[data-review-comment-batch]").disabled).toBe(true);
   expect(document.querySelector("[data-review-view=files]").disabled).toBe(false);
 });
+// #1661: the conversation host stands apart from the page and may hold another
+// project's conversation. Its lock is its own owner's (core/shell.js), so an
+// archived page leaves it alone.
+it.each([
+  ["project", () => mountProject(), "[data-project-sync-base]"],
+  ["task", () => mountTask(), "[data-task-status-chip]"],
+  ["branch", () => mountCommentingChanges(true, "branch"), ".pcx"],
+  ["workspace", () => mountCommentingChanges(true, "workspace"), ".pcx"],
+])("an archived %s page does not lock the conversation host", async (_name, mount, lockedControl) => {
+  await mount();
+  const send = document.createElement("button");
+  send.className = "composer-send";
+  const pressed = vi.fn();
+  send.addEventListener("click", pressed);
+  document.querySelector("#agent-rail").append(send);
+  await vi.waitFor(() => expect(lockedOrDisabled(document.querySelector(lockedControl))).toBe(true));
+  await new Promise(resolve => setTimeout(resolve, 0)); // the observer's turn
+  expect(send.disabled).toBe(false);
+  send.click();
+  expect(pressed).toHaveBeenCalledTimes(1);
+});
+it("locks nothing on a page that has no surface to lock, as the rail mounts nothing there", () => {
+  // The shell asks for the conversation's lock with whatever `#agent-rail` it
+  // finds. A page stood without the shell (a gate, a bare test page) has none,
+  // and the rail's own answer there is a mount that does nothing.
+  const lock = mountArchivedProjectLock(null, { deviceId: "dev-a", projectId: "p1" });
+  expect(() => lock.dispose()).not.toThrow();
+});
+
 it("project_archived refusal is shown verbatim", async () => {
   await mountProject(); // Direct archived links paint before any bridge read.
   await cacheProject({ ...project, archived_at: null });

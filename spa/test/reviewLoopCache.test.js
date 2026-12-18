@@ -18,33 +18,33 @@ beforeEach(async () => {
 });
 afterEach(() => { follower?.dispose(); contexts.resetDeviceContexts(); });
 
-it("paints cached Legacy and Rejected inbox facts offline, with Done service attention until read", async () => {
+it("paints cached Legacy and Rejected inbox facts offline and ignores finished service attention", async () => {
   const support = { reject: true, verdictDelivery: true };
   await cache.writeCached(address("task-review-support"), support);
   await cache.writeCached(address("needs-you-rule"), { askedOnly: true });
   await cache.writeCached(address("task-review", project.id, "legacy"), { review: { task_id: "legacy", snapshots: [] } });
-  const rejected = row("rejected", { status: "done", unread_service_mentions: 1, review_summary: { status: "rejected" } });
+  const rejected = row("rejected", { status: "done", unread_service_mentions: 1,
+    review_summary: { task_id: "rejected", mode: "pull_request", status: "rejected" } });
   const legacy = row("legacy");
   await cache.writeCached(tracker.tasksAddress(deviceId, project.id), { tasks: [rejected, legacy] });
   follower = follow({ onChange: () => {} });
   follower.follow([project]);
   const { inboxRowHtml } = await import("../src/core/inbox.js");
   await vi.waitFor(() => {
-    const entries = follower.entries();
+    const entries = follower.entries({ includeFinished: true });
     expect(entries).toHaveLength(2);
     expect(entries.map(inboxRowHtml).join("")).toContain("Legacy review");
-    expect(entries.map(inboxRowHtml).join("")).toContain("Rejected");
-    expect(entries.find(({ taskId }) => taskId === "rejected")).toMatchObject({ quiet: false, facts: "Mentioned you" });
+    expect(entries.find(({ taskId }) => taskId === "rejected"))
+      .toMatchObject({ quiet: true, closed: true, reviewSummary: { status: "rejected" } });
   });
   expect(contexts.contextFor(deviceId)).toBeNull();
-  await cache.writeCached(tracker.tasksAddress(deviceId, project.id), { tasks: [{ ...rejected, unread_service_mentions: 0 }, legacy] });
-  await vi.waitFor(() => expect(follower.entries().map(({ taskId }) => taskId)).toEqual(["legacy"]));
+  expect(follower.entries().map(({ taskId }) => taskId)).toEqual(["legacy"]);
 });
 
-it("uses cached marked notices when a finished review's older summary has no service count", async () => {
+it("uses cached marked notices when an active review's older summary has no service count", async () => {
   await cache.writeCached(address("task-review-support"), { reject: true, verdictDelivery: true });
   await cache.writeCached(address("needs-you-rule"), { askedOnly: true });
-  const value = row("older-rejected", { status: "done", review_summary: { status: "rejected" } });
+  const value = row("older-active-review", { review_summary: { status: "changes_requested" } });
   const comment = { id: "tc-02", type: "comment", author: { kind: "build" }, review_notice: "verdict_undelivered", mentions_user: true };
   await cache.writeCached(tracker.tasksAddress(deviceId, project.id), { tasks: [value] });
   await cache.writeCached(tracker.taskAddress(deviceId, project.id, value.id), { task: value, timeline: [comment] });
@@ -52,7 +52,7 @@ it("uses cached marked notices when a finished review's older summary has no ser
   follower.follow([project]);
   await vi.waitFor(() => expect(follower.entries()[0]).toMatchObject({ taskId: value.id, quiet: false }));
   await cache.writeCached(tracker.taskAddress(deviceId, project.id, value.id), { task: { ...value, read_through: "tc-02" }, timeline: [comment] });
-  await vi.waitFor(() => expect(follower.entries()).toEqual([]));
+  await vi.waitFor(() => expect(follower.entries()[0]).toMatchObject({ taskId: value.id, quiet: true }));
 });
 
 it("cannot restore Legacy metadata from an older read after cached capability revocation", async () => {

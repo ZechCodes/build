@@ -324,8 +324,8 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
       { project_id: scope.projectId, state: "open" },
       tracker.tasksRecord([full({ title: "Superseded filter A" })], columns(), 100));
     await tracker.writeTasksQueryRecord(scope.deviceId, scope.projectId,
-      { project_id: scope.projectId, state: "open", status: "ready" },
-      tracker.tasksRecord([full({ title: "Current filter B" })], columns(), 101));
+      { project_id: scope.projectId, status: "ready" },
+      tracker.tasksRecord([full({ status: "ready", title: "Current filter B" })], columns(), 101));
     await cache.deleteCached([tracker.tasksAddress(scope.deviceId, scope.projectId)]);
     const failure = new Error("Superseded unread display read failed");
     const diagnostic = vi.spyOn(console, "info").mockImplementation(() => {});

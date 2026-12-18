@@ -3,15 +3,12 @@
 // production rail mounted on it with nothing stood in. The capture script
 // draws it (captureChatMenu.mjs); the keyboard check drives it
 // (chatMenuKeyboardLayout.test.js).
+import { hostedLayoutModule, hostedShellHtml, standHostedLayout } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
-export const shellHtml = (label) => `<div id="shell">${label === "desktop" ? '<aside id="inbox-rail"></aside>' : ""}<div id="view">
-  <header id="toolbar">Build / chat-menu-groups</header>
-  <div id="view-body"><nav id="dir-rail"></nav>
-    <main id="root"><h1>chat-menu-groups</h1><p>Changes</p></main>
-    <aside id="agent-rail" aria-label="Agents"></aside>
-  </div><div id="console-region"></div>
-</div></div>`;
+/** The page the chat stands in. The width, not a label, now says whether the
+ *  panel docks or floats (core/layoutModel.js), so every caller gets one page. */
+export const shellHtml = () => hostedShellHtml({ toolbar: "Build / chat-menu-groups", root: "<h1>chat-menu-groups</h1><p>Changes</p>" });
 export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #root h1{font-size:20px;margin:0 0 8px}";
 
 /** Runs in the page: `page.evaluate(seedChatMenu, { theme, bigCounts })`.
@@ -84,34 +81,40 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     const row = (await readCached(address)).value;
     await writeCached(address, { ...row, agents: row.agents.map((held) => held.id === agent.id ? { ...held, ...patch } : held) });
   };
-  window.__menuRail = mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "workspace", deviceId, projectId, workspaceId: "menu-workspace", entityId: "menu-run",
-    openAgentId: agent.id, panelOpen: true,
-    call: async (method, params) => {
-      if (method === "conversation.settings") {
-        window.__menuSettingsAsked.push(params);
-        if (holdSettings) await new Promise((resolve, reject) => {
-          window.__releaseMenuSettings = resolve;
-          window.__refuseMenuSettings = () => reject(new Error("settings refused"));
-        });
-        if (settingsDelayMs) await new Promise((resolve) => setTimeout(resolve, settingsDelayMs));
-        window.__menuSettingsAnswered.push(params);
-        return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000, ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
-      }
-      if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] };
-      if (method === "conversation.reset" && resetCapable) {
-        window.__conversationResetCalls.push(params);
-        const threadId = "thread:conversation-menu-agent:browser-reset";
-        return { entity_id: params.entity_id, agent_id: agent.id, conversation_id: agent.conversation_id,
-          previous_thread_id: agent.thread_id, thread_id: threadId, thread_generation_revision: 1,
-          agent: { ...agent, ...params, thread_id: threadId, thread_generation_revision: 1, working: false, state: "idle", topic: null, title: null,
-            unread_count: 0, read_through_sequence: 0, start_error: null, last_context_tokens: null, last_context_at: null,
-            session_cache_read_tokens: null, surfaces: null, choice_revision: 1 },
-          thread: { thread_id: threadId, thread_generation_revision: 1, items: [], thread_total: 0, sessions: [] } };
-      }
-      return { items: [] };
-    },
-  });
+  // The shell stands the hosted rail anew for each place a link names: an
+  // agent's conversation, or the form a new one is made in (`?newAgent=1`).
+  window.__standMenuRail = (place = { openAgentId: agent.id }) => {
+    window.__menuRail?.dispose();
+    window.__menuRail = mountAgentRail(document.querySelector("#agent-rail"), {
+      kind: "workspace", deviceId, projectId, workspaceId: "menu-workspace", entityId: "menu-run",
+      ...place, hosted: true, call,
+    });
+  };
+  const call = async (method, params) => {
+    if (method === "conversation.settings") {
+      window.__menuSettingsAsked.push(params);
+      if (holdSettings) await new Promise((resolve, reject) => {
+        window.__releaseMenuSettings = resolve;
+        window.__refuseMenuSettings = () => reject(new Error("settings refused"));
+      });
+      if (settingsDelayMs) await new Promise((resolve) => setTimeout(resolve, settingsDelayMs));
+      window.__menuSettingsAnswered.push(params);
+      return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000, ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
+    }
+    if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] };
+    if (method === "conversation.reset" && resetCapable) {
+      window.__conversationResetCalls.push(params);
+      const threadId = "thread:conversation-menu-agent:browser-reset";
+      return { entity_id: params.entity_id, agent_id: agent.id, conversation_id: agent.conversation_id,
+        previous_thread_id: agent.thread_id, thread_id: threadId, thread_generation_revision: 1,
+        agent: { ...agent, ...params, thread_id: threadId, thread_generation_revision: 1, working: false, state: "idle", topic: null, title: null,
+          unread_count: 0, read_through_sequence: 0, start_error: null, last_context_tokens: null, last_context_at: null,
+          session_cache_read_tokens: null, surfaces: null, choice_revision: 1 },
+        thread: { thread_id: threadId, thread_generation_revision: 1, items: [], thread_total: 0, sessions: [] } };
+    }
+    return { items: [] };
+  };
+  window.__standMenuRail();
 }
 
 /** Every animation on the page has ended, but for the ones that never do. */
@@ -120,7 +123,7 @@ export const settled = (page) => page.waitForFunction(() => document.getAnimatio
 
 export const chatMenuModuleGroups = [{ app: "src/app.js" }, {
   rail: "src/core/agentRail.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js",
+  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js", ...hostedLayoutModule,
 }];
 
 /** The rail on the page, its menu's controls painted and its motion settled.
@@ -132,6 +135,7 @@ export async function mountChatMenu(page, basePath, label, seed, { preserveDocum
   await page.evaluate(() => { window.__appModule = window.__layoutModules.app; delete window.__layoutModules; });
   await loadBrowserModules(page, menu, basePath);
   await page.evaluate(() => { window.__layoutModules.app = window.__appModule; });
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedChatMenu, seed);
   await page.waitForSelector(".rail-surface-menu .caret", { timeout: 8000 });
   await page.waitForSelector('.rail-surface-menu [role="slider"]', { state: "attached", timeout: 8000 });

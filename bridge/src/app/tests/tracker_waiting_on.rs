@@ -99,7 +99,7 @@ fn waiting_on_manual_review_completion_and_workspace_finish_share_transitions() 
         .unwrap();
     let dependent = setup(&app, &project, "workspace dependent");
     wait(&app, &project, &dependent, &finished);
-    app.close_tasks_of_finished_workspace(&project_id, "ws-finished");
+    app.complete_tasks_of_finished_workspace(&project_id, "ws-finished");
     drain(&app);
     let summary = app
         .tracker_store()
@@ -107,7 +107,7 @@ fn waiting_on_manual_review_completion_and_workspace_finish_share_transitions() 
         .waiting_on_summary(&project, &dependent.id)
         .unwrap();
     assert!(!summary.blocked);
-    assert_eq!(summary.waiting_on[0].resolved_by.as_deref(), Some("close"));
+    assert_eq!(summary.waiting_on[0].resolved_by.as_deref(), Some("done"));
 }
 
 #[tokio::test]

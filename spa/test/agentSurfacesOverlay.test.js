@@ -211,7 +211,10 @@ describe("panelHeadHtml's surface menu", () => {
     const html = panelHeadHtml("My agent", "chat", { provider: "codex_app_server" });
     document.body.innerHTML = html;
 
-    expect(document.querySelector(".rail-who").textContent).toBe("My agent");
+    // The harness artwork now stands on the line under the title (#1664); its
+    // SVG source carries whitespace and no words.
+    expect(document.querySelector(".rail-who").textContent.trim()).toBe("My agent");
+    expect(document.querySelector(".rail-who-name").textContent).toBe("My agent");
     expect(document.querySelector(".rail-harness-icon").dataset.harnessIcon).toBe("codex_app_server");
   });
 

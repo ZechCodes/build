@@ -7,10 +7,11 @@ const SCROLL_KEYS = new Map([
 
 // Keep the expanded layout measurable while it is faded out. The CSS
 // reserves that full height independently of the visible, sticky header.
-function measureHeader(head, content, row, parent) {
+function measureHeader(head, content, row, parent, compactContent) {
   const expanded = content.getBoundingClientRect().height;
   const style = getComputedStyle(content);
-  const compact = row.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const compactRow = Math.max(row.getBoundingClientRect().height, compactContent.getBoundingClientRect().height);
+  const compact = compactRow + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
   head.style.setProperty("--task-head-full", `${expanded}px`);
   head.style.setProperty("--task-head-compact", `${compact}px`);
   head.style.setProperty("--task-head-parent-height", `${parent.getBoundingClientRect().height}px`);
@@ -41,7 +42,7 @@ function watchScrollbar(scroller) {
   };
 }
 
-export function createTaskHeaderScroll(scroller, onCollapse, onLayout) {
+export function createTaskHeaderScroll(scroller, beforeToggle, onLayout) {
   const view = scroller.ownerDocument.defaultView;
   let mounted, previousTop = scroller.scrollTop;
   let inputUntil = 0, inputDirection = 0, direction = 0, travel = 0, touchY = null;
@@ -104,7 +105,7 @@ export function createTaskHeaderScroll(scroller, onCollapse, onLayout) {
     mount(head) {
       unmount();
       previousTop = scroller.scrollTop;
-      mounted = mountHeaderMetrics(scroller, head, onCollapse, onLayout);
+      mounted = mountHeaderMetrics(scroller, head, beforeToggle, onLayout);
     },
     // The first visible frame of a deep link or unread opening already uses
     // the compact height. Report a change so the unread boundary can reland.
@@ -123,14 +124,15 @@ export function createTaskHeaderScroll(scroller, onCollapse, onLayout) {
   };
 }
 
-function mountHeaderMetrics(scroller, head, onCollapse, onLayout) {
+function mountHeaderMetrics(scroller, head, beforeToggle, onLayout) {
   const content = head.querySelector(".task-head-content");
   const row = head.querySelector(".task-head-row");
   const parent = head.querySelector("[data-task-head-parent]");
+  const compact = head.querySelector(".task-head-compact");
   const details = [...head.querySelectorAll("[data-task-head-detail]")];
   const view = scroller.ownerDocument.defaultView;
   let expanded = 0;
-  function measure() { expanded = measureHeader(head, content, row, parent); }
+  function measure() { expanded = measureHeader(head, content, row, parent, compact); }
   const measureVisible = () => {
     scroller.style.setProperty("--task-page-head-height", `${head.getBoundingClientRect().height}px`);
     onLayout();
@@ -148,6 +150,7 @@ function mountHeaderMetrics(scroller, head, onCollapse, onLayout) {
   observer?.observe(content);
   observer?.observe(row);
   observer?.observe(parent);
+  observer?.observe(compact);
   visibleObserver?.observe(head);
   measure();
   head.dataset.taskHeadScroll = "";
@@ -155,10 +158,11 @@ function mountHeaderMetrics(scroller, head, onCollapse, onLayout) {
 
   const setCollapsed = (collapsed, instant = false) => {
     if (head.hasAttribute("data-collapsed") === collapsed) return false;
-    if (collapsed) onCollapse();
+    beforeToggle(collapsed);
     head.toggleAttribute("data-task-head-instant", instant);
     head.toggleAttribute("data-collapsed", collapsed);
     details.forEach((section) => { section.inert = collapsed; });
+    compact.inert = !collapsed;
     if (instant) {
       measureVisible();
       head.removeAttribute("data-task-head-instant");

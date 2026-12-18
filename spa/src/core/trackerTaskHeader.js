@@ -3,9 +3,9 @@ import { patchParts } from "./partPatch.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import { patchSplitMenu } from "./splitMenuPatch.js";
-import { columnsOf, columnName, priorityLabel } from "./trackerModel.js";
+import { columnName, isFinished, priorityLabel, taskStatus, taskStatusChoices } from "./trackerModel.js";
 import { assigneeHtml } from "./trackerChips.js";
-import { openTaskInfo, taskAssigneeName, taskStateActionLabel } from "./trackerTaskInfo.js";
+import { openTaskInfo, taskAssigneeName } from "./trackerTaskInfo.js";
 import { openAssigneePicker } from "./trackerAssigneePicker.js";
 import { assigneeOptions, selectedOptionId } from "./trackerAssignee.js";
 import { hashFromRoute } from "./router.js";
@@ -28,12 +28,14 @@ const labelChip = (label) =>
   `<button type="button" class="task-meta-chip task-meta-label" aria-label="Label: ${esc(label)}" aria-haspopup="dialog">${esc(label)}</button>`;
 
 function statusMenu(task, context) {
-  const columns = columnsOf(context.columns).map(({ id, name }) => ({ id, label: name, selected: id === task.status }));
-  const label = columnName(context.columns, task.status);
+  const status = taskStatus(task);
+  const columns = taskStatusChoices(task, context.columns, Boolean(context.review?.pull_request) || undefined)
+    .map(({ id, name }) => ({ id, label: name, selected: id === status }));
+  const label = columnName(context.columns, status);
   return menuButtonMarkup(label, columns, { title: `Status: ${label}`, arrow: false });
 }
 
-function moreMenu(task, { canEditBody, readOnly, review, subtaskSupport }, request) {
+function moreMenu(task, { canEditBody, review, subtaskSupport }, request) {
   const canOpenSubtasks = subtaskSupport?.subtasks === true && !taskReviewSummaryFor(task, review);
   const options = [
     request && { id: "request-review", label: "Request review", description: `From @${request.label}` },
@@ -41,7 +43,6 @@ function moreMenu(task, { canEditBody, readOnly, review, subtaskSupport }, reque
     { id: "info", label: "Task info" },
     canOpenSubtasks && { id: "subtasks", label: "Sub-tasks" },
     { id: "copy-link", label: "Copy link" },
-    !readOnly && { id: "state", label: taskStateActionLabel(task) },
   ].filter(Boolean);
   return menuButtonMarkup("⋯", options, { title: "More task actions", iconHtml: ICON_ELLIPSIS });
 }
@@ -63,7 +64,7 @@ const requestLabel = (request) => `Request review from @${request.label}`;
 
 export function taskHeaderActionsHtml(task, context) {
   const watch = context.watch ? watchButtonHtml(context.watch) : "";
-  const request = taskReviewRequest(task, context);
+  const request = isFinished(task) ? null : taskReviewRequest(task, context);
   const requestAttrs = request ? ` aria-label="${esc(requestLabel(request))}" title="${esc(requestLabel(request))}"` : " hidden";
   return `<div class="task-meta-actions">
     <button type="button" class="btn mini task-review-request" data-task-request-review${requestAttrs}>Request review</button>
@@ -123,7 +124,7 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
   function syncActions(task, context) {
     menuTask = task;
     menuContext = context;
-    request = taskReviewRequest(task, context);
+    request = isFinished(task) ? null : taskReviewRequest(task, context);
     requestButton.hidden = !request;
     if (request) {
       const label = requestLabel(request);
@@ -149,10 +150,11 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       patchInnerHtml(assignee, assigneeChipContents(task, context));
       patchParts(linksHost, links, [{ name: "links", html: taskHeaderLinksHtml(task, context) }]);
     },
-    hideDetails() {
+    prepareScrollLayout(collapsed) {
       const active = host.ownerDocument.activeElement;
-      if (host.contains(active) && active.closest("[data-task-head-detail]")) more.button.focus({ preventScroll: true });
-      void status.close();
+      const hiding = collapsed ? "[data-task-head-detail]" : ".task-head-compact";
+      if (host.contains(active) && active.closest(hiding)) more.button.focus({ preventScroll: true });
+      if (collapsed) void status.close();
     },
     reposition: more.reposition,
     dispose() {
@@ -204,7 +206,6 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog, navi
       info: () => openInfo(opener),
       subtasks: () => actions.subtasks?.(opener),
       "copy-link": () => void copyTaskLink(scope),
-      state: actions.toggleState,
     };
     handlers[id]();
   };
@@ -220,7 +221,8 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog, navi
       picker?.setTask?.(task);
       picker?.setOptions?.(assigneeOptions(context.agentGroups));
     },
-    hideDetails() { mount?.hideDetails(); },
+    openStatus(opener) { openInfo(opener, "#task-status"); },
+    prepareScrollLayout(collapsed) { mount?.prepareScrollLayout(collapsed); },
     reposition() { mount?.reposition(); },
     dispose() {
       mount?.dispose();

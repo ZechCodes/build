@@ -63,7 +63,7 @@ in this document, "plan" means the legacy flow and "task" means the tracker's.
 | `number` | `12` | Per-project, sequential from 1, for `#12`. Never reused. |
 | `title` | string | Trimmed, non-empty, at most 200 characters. |
 | `body` | markdown string | May be empty. At most 32 000 bytes, the bound a thread message already carries. |
-| `state` | `"open"` \| `"closed"` | |
+| `state` | `"open"` \| `"closed"` | Compatibility projection. Only the Closed status reads as `"closed"`. |
 | `status` | `"backlog"` | The kanban column, as a **slug string** — see [Columns](#columns). |
 | `labels` | `["bug", …]` | Free strings, deduped, trimmed, at most 20, each at most 40 characters. |
 | `priority` | `"none"` \| `"low"` \| `"medium"` \| `"high"` \| `"urgent"` | `none` is the default and is a value, not an absence. |
@@ -257,7 +257,7 @@ An agent-supplied ref that fails either half refuses the whole
 
 ## Columns
 
-Phase 1 has five fixed columns, in this order:
+The task board has six fixed columns in this order.
 
 | Slug (stored) | Name (shown) |
 | --- | --- |
@@ -266,6 +266,7 @@ Phase 1 has five fixed columns, in this order:
 | `in_progress` | In progress |
 | `in_review` | In review |
 | `done` | Done |
+| `closed` | Closed |
 
 `status` is stored as the **slug string**, not as an enum, so a later
 per-project column set is a record change and not a migration. Every verb that
@@ -276,9 +277,13 @@ that exist.
 `tasks.columns {project_id}` answers the list. It takes a project so the verb
 does not have to change when columns become per-project.
 
-A closed task keeps its status. Closing does not move it to `done` and moving
-it to `done` does not close it: one is "where is this on the board", the other
-is "is this still open", and the SPA shows both.
+Done records successful completion. Closed records discard. Both are terminal.
+Ordinary tasks resume when someone explicitly chooses an active status.
+Legacy records with both Done and Closed keep Done. Legacy closures from
+other columns become Closed. A task's own PR outcome takes precedence over
+its old board status. Merged means Done. Closed or Rejected means Closed, and
+an eligible unmerged PR resumes through the versioned review reopen action.
+Closed stays out of Done results.
 
 ## The verbs
 
@@ -373,10 +378,18 @@ Notes on each:
   changes something writes its own event: `moved` for `status`, `labelled` for
   `labels`, `closed`/`reopened` for `state`. A `title`/`body`/`priority` change
   writes no event — the record's `updated_at` is the whole history those need.
+  An explicit status takes precedence when a legacy client also sends state.
 - **`tasks.link`** takes one or more of its five keys and appends each,
   writing one `linked` event per link that was not already there.
-- **`tasks.close`** on a closed task and **`tasks.reopen`** on an open one are
-  `conflict`, not silent no-ops: the caller believed something that was not true.
+- **`tasks.close`** remains a compatibility alias for selecting Closed.
+  **`tasks.reopen`** puts an ordinary Closed task in Backlog. Closing an already
+  Closed task or calling the alias to reopen a non-Closed task returns `conflict`.
+- **`tasks.comment`** refuses new comments and replies on Done and Closed
+  with `task_terminal`. The message names the task and its status and asks
+  the sender to choose an active status before commenting. `comment_task`
+  enforces the same rule. Exact write receipts still replay. The SPA keeps
+  the draft and refreshes the task. The refusal leaves history, attachments,
+  watches, notifications and assignments untouched.
 
 Errors are `not_found`, `invalid_params`, `conflict` and `internal`, named the
 way the workspace family names them.
@@ -496,9 +509,8 @@ The agent finishes its turn with Waiting when it has handed work on.
 
 **Reopening is not a second dispatch.** Readiness always follows the live
 graph: `blocked` means an open, unfinished task has an unresolved prerequisite.
-Reopen keeps a task's column. Reopening a prerequisite outside Done makes its
-retained edges unresolved; reopening one still in Done leaves them resolved.
-Moving out of Done only re-blocks when the prerequisite is also open. An
+Moving a terminal prerequisite to an active column recomputes its retained
+edges. The compatibility reopen command returns Closed tasks to Backlog. An
 open, unfinished prerequisite makes dependents Blocked again and sends an
 informational notice naming it. Before delivery this returns the
 saved assignment to waiting. After delivery its instruction is consumed:
@@ -1211,10 +1223,12 @@ somebody says they are.
 
 ### What needs the user (#144)
 
-A task with a pending agent ask stays in Needs you. A comment posted with
+An active task with a pending agent ask stays in Needs you. A comment posted with
 `mention_user` opens an ask for that comment ID. Any later comment by the
 user on the same task answers earlier asks in timeline order. Dismiss acts
-on one comment. The read cursor continues to control unread activity.
+on one comment. The read cursor continues to control unread activity. Done and
+Closed retire outstanding asks, including the parent's question count.
+Reopening leaves earlier asks retired and permits a new ask.
 
 An unfinished task also needs the user when:
 
@@ -1225,8 +1239,7 @@ An unfinished task also needs the user when:
 - it is watched and an unread agent comment **notifies them**
   (`notify_user` without `mention_user`).
 
-Marked review service mentions retain their read-scoped rules, including
-attention on finished reviews.
+Marked review service mentions retain their read-scoped rules on active reviews.
 
 The In review column alone no longer qualifies: agents review each other's
 work there, and a review round between agents has nothing for the user to
@@ -1372,9 +1385,16 @@ unresolved blockers and **Ready** lists those with none, in that order. Each
 Blocked row says “Waiting on #12, #18”, with titles available through the
 links. A prerequisite closed outside Done is resolved and is identified as
 closed without Done on the task page, rather than keeping its dependent in
-Blocked. A prerequisite in Done is shown as completed, even when also closed.
+Blocked. A prerequisite in Done is shown as completed, including migrated
+ordinary records that carried both legacy flags.
 Waiting alone does not assign work. Held tasks, including the user's, keep the Active
 rule above and do not appear again in Backlog.
+
+The board and list offer a single status selector. The board starts with Any
+status. The list starts with Open and Done. Choosing an individual status
+replaces that selection, so Closed and Done can each be selected directly.
+The bridge advertises Closed in `tasks.columns`. With legacy columns, the SPA
+keeps the compatible write verbs and classifies candidates across list pages.
 
 This reads Zech's “label” as a grouping heading within Backlog on the board and
 project Tasks face: not a stored task label and not a move to the Ready column.

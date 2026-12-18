@@ -73,7 +73,6 @@ export async function renderTrackerTask() {
     automaticReviewOpening: history.state?.taskReviewOpening === location.hash,
     layoutReady: taskShellLayoutReady(),
     callRpc: context.rpc,
-    archiveMutationHosts: [$("#agent-rail")],
     writeOperations: context.writeOperations,
     catalog: () => context.modelCatalog(),
     refreshCatalog: () => context.refreshModelCatalog(),

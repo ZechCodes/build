@@ -17,11 +17,12 @@ import { readCached, subscribeCache } from "./localCache.js";
 import { messageOf } from "./text.js";
 import { projectSyncScope, registerScopedSync } from "./scopedSyncRegistry.js";
 import { tasksAddress, tasksQueryAddress } from "./trackerCache.js";
+import { isFinished } from "./trackerModel.js";
 import { parentIdOf } from "./trackerSubtaskProgress.js";
 import { createSubtaskActions, laterListParams } from "./taskSubtaskActions.js";
 import { paintLaterList } from "./trackerLaterRender.js";
 
-export const isLaterItem = (task) => task?.later === true && task.state !== "closed" && task.status !== "done";
+export const isLaterItem = (task) => task?.later === true && !isFinished(task);
 
 const listedTasks = (cached) => (Array.isArray(cached?.value?.tasks) ? cached.value.tasks : null);
 

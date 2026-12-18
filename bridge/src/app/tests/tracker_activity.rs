@@ -481,9 +481,9 @@ fn an_agent_holding_no_task_writes_on_none() {
     assert_eq!(event_kinds(&mut state, &id), vec!["created"]);
 }
 
-/// A merged branch finish closes every open task that links its workspace.
+/// A merged branch finish completes active tasks that link its workspace.
 #[test]
-fn merged_branch_finish_closes_the_tasks_that_link_its_workspace() {
+fn merged_branch_finish_completes_active_tasks_that_link_its_workspace() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (mut state, project_id) = tracked_with_origin(&state_root);
@@ -527,13 +527,11 @@ fn merged_branch_finish_closes_the_tasks_that_link_its_workspace() {
     let read = |state: &mut AppState, id: &str| {
         state.handle(req("tasks.get", json!({ "task_id": id })))["result"]["task"].clone()
     };
-    let closed = read(&mut state, &worked);
-    assert_eq!(closed["state"], "closed", "the workspace's task closed");
-    assert!(closed["closed_at"].is_string());
-    assert_eq!(
-        closed["status"], "backlog",
-        "closing is not the Done column"
-    );
+    let done = read(&mut state, &worked);
+    assert_eq!(done["state"], "open", "Done projects the legacy open state");
+    assert_eq!(done["status"], "done");
+    assert!(done["done_at"].is_string());
+    assert_eq!(done["closed_at"], Value::Null);
     assert_eq!(
         read(&mut state, &other)["state"],
         "open",
@@ -554,15 +552,15 @@ fn merged_branch_finish_closes_the_tasks_that_link_its_workspace() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["kind"] == "closed")
+        .find(|entry| entry["kind"] == "moved" && entry["payload"]["to"] == "done")
         .cloned()
-        .unwrap_or_else(|| panic!("no closed event"));
+        .expect("workspace completion recorded a move to Done");
     assert_eq!(why["payload"]["reason"], "workspace_finished");
     assert_eq!(why["payload"]["workspace_id"], ws.as_str());
 }
 
 /// When no live run owns an adopted workspace, its merged history must agree
-/// with the branch row and with whether Done closes the linked task.
+/// with the branch row and the linked task’s successful completion.
 #[test]
 fn merged_then_abandoned_runs_show_merged_and_close_linked_task() {
     let tmp = tempfile::tempdir().unwrap();
@@ -616,9 +614,9 @@ fn merged_then_abandoned_runs_show_merged_and_close_linked_task() {
     ));
     assert_eq!(finished["ok"], true, "{finished:?}");
     let read = state.handle(req("tasks.get", json!({ "task_id": linked })));
-    assert_eq!(read["result"]["task"]["state"], "closed", "{read:?}");
-    assert!(read["result"]["task"]["closed_at"].is_string());
-    assert!(event_kinds(&mut state, &linked).contains(&"closed".to_string()));
+    assert_eq!(read["result"]["task"]["status"], "done", "{read:?}");
+    assert!(read["result"]["task"]["done_at"].is_string());
+    assert!(event_kinds(&mut state, &linked).contains(&"moved".to_string()));
 }
 
 fn assert_workspace_run_row(
@@ -710,7 +708,7 @@ fn assert_hidden_merged_run_agrees_with_finish(merged_first: bool) {
     ));
     assert_eq!(finished["ok"], true, "{finished:?}");
     let read = state.handle(req("tasks.get", json!({ "task_id": linked })));
-    assert_eq!(read["result"]["task"]["state"], "closed", "{read:?}");
+    assert_eq!(read["result"]["task"]["status"], "done", "{read:?}");
 }
 
 #[test]

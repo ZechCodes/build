@@ -8,7 +8,7 @@ use super::TaskWrite;
 use crate::app::{optional_nonempty_string, require_str};
 use crate::tracker::{
     column_names, normalize_labels, normalize_status, Actor, Assignee, Task, TaskEventKind,
-    TaskPriority, TaskState, DONE_STATUS, MAX_BODY_BYTES, MAX_TITLE_BYTES,
+    TaskPriority, TaskState, CLOSED_STATUS, DEFAULT_STATUS, MAX_BODY_BYTES, MAX_TITLE_BYTES,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -142,10 +142,7 @@ pub(super) fn drafted_task(
     let mut task = Task::drafted(project_path, &title, created_by, now);
     task.body = optional_body(params)?.unwrap_or_default();
     if let Some(status) = optional_status(params, "status")? {
-        if status == DONE_STATUS {
-            task.done_at = Some(now.to_string());
-        }
-        task.status = status;
+        task.set_status(&status, now);
     }
     if let Some(labels) = optional_labels(params)? {
         task.labels = labels;
@@ -184,11 +181,11 @@ pub(super) fn apply_update(
     if let Some(labels) = optional_labels(params)? {
         apply_labels(write, labels, actor, now);
     }
-    if let Some(status) = optional_status(params, "status")? {
-        move_to(write, &status, actor, json!({}), now);
-    }
-    if let Some(state) = optional_state(params)? {
-        apply_state(write, state, actor, now);
+    match (optional_status(params, "status")?, optional_state(params)?) {
+        (Some(status), _) => move_to(write, &status, actor, json!({}), now),
+        (None, Some(TaskState::Closed)) => close(write, actor, None, now),
+        (None, Some(TaskState::Open)) if !write.task.is_open() => reopen(write, actor, now),
+        _ => {}
     }
     Ok(())
 }
@@ -203,8 +200,7 @@ pub(super) fn move_to(write: &mut TaskWrite, status: &str, actor: &Actor, extra:
     if let (Some(payload), Some(extra)) = (payload.as_object_mut(), extra.as_object()) {
         payload.extend(extra.clone());
     }
-    write.task.status = status.to_string();
-    write.task.done_at = (status == DONE_STATUS).then(|| now.to_string());
+    write.task.set_status(status, now);
     write.event(actor, TaskEventKind::Moved, payload, now);
 }
 
@@ -227,28 +223,17 @@ fn apply_labels(write: &mut TaskWrite, labels: Vec<String>, actor: &Actor, now: 
     write.event(actor, TaskEventKind::Labelled, payload, now);
 }
 
-fn apply_state(write: &mut TaskWrite, state: TaskState, actor: &Actor, now: &str) {
-    if write.task.state == state {
-        return;
-    }
-    match state {
-        TaskState::Closed => close(write, actor, None, now),
-        TaskState::Open => {
-            write.task.state = TaskState::Open;
-            write.task.closed_at = None;
-            write.event(actor, TaskEventKind::Reopened, json!({}), now);
-        }
-    }
+pub(super) fn reopen(write: &mut TaskWrite, actor: &Actor, now: &str) {
+    write.task.set_status(DEFAULT_STATUS, now);
+    write.event(actor, TaskEventKind::Reopened, json!({}), now);
 }
 
-/// Close a task and say why, if there is a why.
-///
-/// It does NOT move the task to Done. One says where the card is on the board,
-/// the other whether anyone is still expected to do something about it, and
-/// collapsing them would lose a task closed as "not doing this".
+/// The legacy close command remains an alias for selecting Closed.
 pub(super) fn close(write: &mut TaskWrite, actor: &Actor, reason: Option<String>, now: &str) {
-    write.task.state = TaskState::Closed;
-    write.task.closed_at = Some(now.to_string());
+    if !write.task.is_open() {
+        return;
+    }
+    write.task.set_status(CLOSED_STATUS, now);
     let payload = match reason {
         Some(reason) => json!({ "reason": reason }),
         None => json!({}),

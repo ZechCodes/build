@@ -30,7 +30,7 @@ async function measureRow(row) {
 
 /** Open every grouped Inbox section the reader has not opened yet. */
 async function expandInboxGroups(page) {
-  const headings = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  const headings = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (await headings.count()) await headings.first().click();
 }
 

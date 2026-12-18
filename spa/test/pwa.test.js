@@ -36,8 +36,8 @@ describe("iPad PWA document metadata", () => {
   });
 
   it("provides theme-aware chrome and iOS install assets", () => {
-    expect(metaContent("theme-color", "(prefers-color-scheme: light)")).toBe("#f3f7f8");
-    expect(metaContent("theme-color", "(prefers-color-scheme: dark)")).toBe("#07151b");
+    expect(metaContent("theme-color", "(prefers-color-scheme: light)")).toBe("#f4f4f4");
+    expect(metaContent("theme-color", "(prefers-color-scheme: dark)")).toBe("#131313");
     expect(indexSource).toMatch(/<link\s+rel="manifest"\s+href="[^"]+"\s*\/>/);
     expect(indexSource).toMatch(/<link\s+rel="apple-touch-icon"\s+href="[^"]+"\s*\/>/);
   });
@@ -58,8 +58,8 @@ describe("installable PWA manifest", () => {
       lang: "en",
       dir: "ltr",
       orientation: "any",
-      theme_color: "#f3f7f8",
-      background_color: "#f3f7f8",
+      theme_color: "#f4f4f4",
+      background_color: "#f4f4f4",
     });
   });
 

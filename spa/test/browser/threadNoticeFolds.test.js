@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
-  motion: "src/core/motion.js",
+  motion: "src/core/motion.js", ...hostedLayoutModule,
 };
 const { withPage: withLayoutPage } = await useLayoutSession([], [Object.values(modules)]);
 
@@ -47,7 +48,7 @@ async function seedThread(history = 0) {
   await paint(items);
   await startFeed();
   mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, panelOpen: true,
+    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method) => method === "models.list" ? { providers: [] } : {},
   });
 
@@ -90,6 +91,7 @@ async function seedThread(history = 0) {
 async function mountNoticeThread(page, basePath, history = 0) {
   await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, modules, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedThread, history);
   page.setDefaultTimeout(5000);
 }

@@ -2,15 +2,17 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
+
+// The toolbar's inbox button stands on the page only where the side panel
+// floats (#1667): the Workspace layout, restored here as the saved preference
+// so it holds at every width. The agent strip's own grid column is gone.
 
 const shellMarkup = readFileSync(resolve("index.html"), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1]
   .replace('<div id="toolbar"></div>', `<div id="toolbar"><div class="toolbar">
     <button class="tb-sel tb-project" type="button"><span class="tb-name">Build</span></button>
-    <button class="tb-sel" type="button">Tasks</button></div></div>`)
-  // A project has an agent strip occupying the desktop grid's third column.
-  .replace('<aside id="agent-rail" aria-label="Agents"></aside>',
-    '<aside id="agent-rail" class="rail-collapsed" aria-label="Agents"><div class="rail-strip"></div></aside>');
+    <button class="tb-sel" type="button">Tasks</button></div></div>`);
 
 const settleLayout = (page) => page.evaluate(() => new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -19,15 +21,17 @@ const settleLayout = (page) => page.evaluate(() => new Promise((resolve) => {
 async function mountCollapsedShell(page, basePath) {
   await mountLayout(page, shellMarkup, { basePath });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await loadBrowserModules(page, { directory: "src/core/directoryRail.js" }, basePath);
+  await loadBrowserModules(page, { directory: "src/core/directoryRail.js", ...savedLayoutModules }, basePath);
+  await page.evaluate(standSavedLayout, { preferred: "workspace" });
   await page.evaluate(() => {
     const { paintDirectoryRail, PROJECT_TABS } = window.__layoutModules.directory;
     paintDirectoryRail(document.querySelector("#dir-rail"), {
       tabs: PROJECT_TABS, active: "tasks", onSelect: () => {}, sidebar: false,
     });
-    document.body.classList.add("inbox-collapsed");
   });
   await settleLayout(page);
+  expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
+    .toEqual({ layout: "workspace", open: false });
 }
 
 const geometry = (page) => page.evaluate(() => {
@@ -52,9 +56,9 @@ function expectAligned({ toggle, directory, button, toolbarPadding, project, too
   expect(project.x).toBeGreaterThan(button.right);
 }
 
-// Both grid arrangements, and both sides of the inbox overlay breakpoint.
+// Both grid arrangements, and both sides of the docking breakpoint.
 for (const width of [1280, 901, 900, 761, 760, 390]) {
-  it(`aligns the collapsed inbox toggle with the directory icons at ${width}px`, async () => {
+  it(`aligns the Workspace layout's inbox toggle with the directory icons at ${width}px`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountCollapsedShell(page, basePath);
       const beforeBadge = await geometry(page);

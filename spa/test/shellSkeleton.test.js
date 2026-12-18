@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The universal three-panel shell: the regions exist, the grid puts them where
-// the architecture says, and every route paints into the middle one.
+// The universal shell: the side panel and the page exist, the grid puts them
+// where the architecture says, and every route paints into the page.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -15,6 +15,7 @@ const bridge = { call: null };
 // package root (vitest's cwd), as the other jsdom suites do.
 const indexSource = readFileSync(resolve("index.html"), "utf8");
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
+const layoutCss = readFileSync(resolve("src/styles/layout.css"), "utf8");
 const bodyHtml = indexSource.match(/<body>([\s\S]*)<\/body>/)[1];
 
 // The feed the legacy-URL holding screen resolves against.
@@ -34,7 +35,6 @@ vi.mock("../src/core/taskFeed.js", () => ({
 
 const { App, render } = await import("../src/app.js");
 const { adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
-const { railStartsCollapsed } = await import("../src/core/inboxShell.js");
 const { consoleHeadHtml } = await import("../src/core/console.js");
 const { stopShell } = await import("../src/core/shell.js");
 const { wipeCache } = await import("../src/core/localCache.js");
@@ -104,8 +104,10 @@ afterEach(() => {
 });
 
 describe("the shell's markup", () => {
-  it("carries the three panels, the console slot and the chrome that outlives views", () => {
-    for (const id of ["shell", "inbox-rail", "inbox-list", "view", "toolbar", "view-body", "dir-rail", "root", "agent-rail", "console-region"]) {
+  it("carries the side panel, the page, the console slot and the chrome that outlives views", () => {
+    const regions = ["shell", "side-panel", "inbox-rail", "inbox-list", "conversation-host", "agent-rail", "task-chat",
+      "view", "toolbar", "view-body", "dir-rail", "root", "console-region", "status-tools"];
+    for (const id of regions) {
       expect([id, !!document.getElementById(id)]).toEqual([id, true]);
     }
     // The banners, the sheet scrim and the device picker survive the rebuild.
@@ -122,35 +124,50 @@ describe("the shell's markup", () => {
     expect(document.getElementById("fab")).toBeNull();
   });
 
-  it("nests the agent rail inside the view body, below the toolbar", () => {
-    const rail = document.getElementById("agent-rail");
-    expect(rail.parentElement.id).toBe("view-body");
-    expect(document.getElementById("root").parentElement.id).toBe("view-body");
-    // The toolbar is the view column's own row, above the body the rail rides.
-    const view = document.getElementById("view");
-    const rows = [...view.children].map((child) => child.id);
-    // The connection icon rides the view column too: it stands at the foot of
-    // the conversation rail, which is a column of this body.
-    expect(rows).toEqual(["toolbar", "view-body", "console-region", "connection-status"]);
+  it("stands the one conversation in the side panel, beside the list and outside the page", () => {
+    const host = document.getElementById("conversation-host");
+    expect(document.getElementById("agent-rail").parentElement).toBe(host);
+    expect(document.getElementById("task-chat").parentElement).toBe(host);
+    expect([...document.getElementById("side-panel").children].map((child) => child.id))
+      .toEqual(["inbox-rail", "conversation-host"]);
+    // The page is the toolbar, the body and the console, with the page's own
+    // status over the console's bar. No conversation is a column of it.
+    expect([...document.getElementById("view").children].map((child) => child.id))
+      .toEqual(["toolbar", "view-body", "console-region", "status-tools"]);
+    expect([...document.getElementById("view-body").children].map((child) => child.id)).toEqual(["dir-rail", "root"]);
+  });
+
+  it("gives the panel's opener a name, a target and a state before any script runs", () => {
+    const opener = document.getElementById("inbox-open");
+    expect(opener.getAttribute("aria-controls")).toBe("side-panel");
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
   });
 });
 
 describe("the shell's grid", () => {
-  it("lays the rail beside the view column, and the view column in three rows", () => {
+  it("lays the side panel beside the page, and the page in three rows", () => {
     expect(shellCss).toMatch(/#shell \{[^}]*display:grid/);
-    expect(shellCss).toMatch(/#shell \{[^}]*grid-template-columns:var\(--inbox-space\) minmax\(0, 1fr\)/);
+    expect(shellCss).toMatch(/#shell \{[^}]*grid-template-columns:var\(--side-space, 0px\) minmax\(0, 1fr\)/);
     expect(shellCss).toMatch(/#view \{[^}]*grid-template-rows:auto minmax\(0, 1fr\) auto/);
-    expect(shellCss).toMatch(/#view-body \{[^}]*grid-template-columns:auto minmax\(0, 1fr\) auto/);
+    // The directory rail and the work: no third track for a rail on the right.
+    expect(shellCss).toMatch(/#view-body \{[^}]*grid-template-columns:auto minmax\(0, 1fr\);/);
   });
 
-  it("pins each panel to its own track, so the view column never lands in the rail's", () => {
-    // The rail leaves the flow twice — hidden when it is collapsed, fixed below
-    // the stacking width — and auto-placement then drops the view column into
-    // the `auto` track, where it sizes to its content instead of filling the
-    // frame. Naming both tracks is what keeps the shell viewport-wide with the
-    // rail away.
-    expect(shellCss).toMatch(/#inbox-rail \{[^}]*grid-column:1/);
+  it("pins each region to its own track, so the page never lands in the panel's", () => {
+    // The panel leaves the flow where it floats, and auto-placement would then
+    // drop the page into the panel's empty track. Naming both tracks keeps the
+    // page viewport-wide with the panel away.
+    expect(layoutCss).toMatch(/#side-panel \{[^}]*grid-column:1/);
     expect(shellCss).toMatch(/#view \{[^}]*grid-column:2/);
+  });
+
+  it("sizes the panel's track by the layout, and gives a floating panel none", () => {
+    expect(layoutCss).toMatch(/body\[data-layout="one"\] #shell \{[^}]*--side-space:clamp\(/);
+    expect(layoutCss).toMatch(/body\[data-layout="two"\] #shell \{[^}]*--side-space:calc\(var\(--list-space\)/);
+    expect(layoutCss).toMatch(/body\[data-layout="workspace"\] #shell \{[^}]*--side-space:0px/);
+    const floating = layoutCss.match(/body\[data-layout="workspace"\] #side-panel \{[^}]*\}/)[0];
+    expect(floating).toMatch(/position:absolute/);
+    expect(floating).toMatch(/visibility:hidden/);
   });
 
   it("gives the view column one definite track, so the rail cannot be pushed off the frame", () => {
@@ -163,63 +180,60 @@ describe("the shell's grid", () => {
     expect(shellCss).toMatch(/#view \{[^}]*grid-template-columns:minmax\(0, 1fr\)/);
   });
 
-  it("gives the pinned rail the whole column, and drops the toggle that stands on it", () => {
-    // The reviewer's screenshot: a dead band above the docked rail with the
-    // inbox toggle floating in it. The band was the rail's own margin, and the
-    // toggle it made room for does nothing while the rail is already there —
-    // the pin in the rail's head is the control at that width.
-    const rail = shellCss.match(/\n#inbox-rail \{[^}]*\}/)[0];
-    expect(rail).toMatch(/height:100%/);
-    expect(rail).not.toMatch(/margin-top/);
-    expect(shellCss).toMatch(/body:not\(\.inbox-collapsed\):not\(\.gated\) #inbox-open \{[^}]*display:none/);
-    // Where the rail overlays the view instead of standing beside it, the
-    // toggle is still the way in and out, so it comes back. A media query adds
-    // no specificity, so the rule that brings it back must carry the same
-    // :not(.gated) as the rule that hid it, or the hiding rule keeps winning
-    // (measured: resizing a pinned rail to 900px left the toggle at display:none).
-    const narrow = shellCss.match(/@media \(max-width: 900px\) \{[\s\S]*?\n\}/)[0];
-    expect(narrow).toMatch(/body:not\(\.inbox-collapsed\):not\(\.gated\) #inbox-open \{[^}]*display:grid/);
+  it("keeps nothing of the right rail, the pins or the scrim", () => {
+    for (const gone of ["--agent-strip", "--agent-rail-space", "--agent-panel", "--inbox-space", "--console-space",
+      "#inbox-scrim", "#inbox-collapse", "inbox-transitioning", "data-panel-transition"]) {
+      expect([gone, (shellCss + layoutCss).includes(gone)]).toEqual([gone, false]);
+    }
+    for (const id of ["inbox-scrim", "inbox-collapse", "inbox-pin"]) {
+      expect([id, document.getElementById(id)]).toEqual([id, null]);
+    }
+  });
+
+  it("paints the list on the inbox surface and the conversation on the chat surface, in every layout", () => {
+    // Unconditional rules: no layout or width restyles either surface.
+    expect(shellCss).toMatch(/\n#inbox-rail \{[^}]*background:var\(--inbox, var\(--panel\)\)/);
+    expect(layoutCss).toMatch(/\n#conversation-host \{[^}]*background:var\(--chat, var\(--panel\)\)/);
+    expect(layoutCss).toMatch(/\.splitmenu\.layout-menu \{[^}]*background:var\(--raised, var\(--panel\)\)/);
+  });
+
+  it("reaches every page through the one CSS entry, after the sheets it overrides", () => {
+    const entry = readFileSync(resolve("src/styles.css"), "utf8");
+    const imports = [...entry.matchAll(/^@import "\.\/styles\/([\w-]+)\.css";$/gm)].map((found) => found[1]);
+    expect(imports).toContain("layout");
+    expect(imports.indexOf("layout")).toBeGreaterThan(imports.indexOf("shell"));
+    expect(imports.indexOf("layout")).toBeGreaterThan(imports.indexOf("toolbar"));
+    expect(imports.indexOf("layout")).toBeGreaterThan(imports.indexOf("window-controls"));
   });
 
   it("gives the gate the whole frame", () => {
     const hidden = shellCss.match(/body\.gated[^{]*\{[^}]*display:none[^}]*\}/g).join("\n");
-    for (const region of ["#inbox-open", "#toolbar", "#agent-rail", "#console-region"]) {
+    for (const region of ["#global-controls", "#side-panel", "#toolbar", "#status-tools", "#console-region"]) {
       expect([region, hidden.includes(region)]).toEqual([region, true]);
     }
-    expect(shellCss).toMatch(/body\.gated \{[^}]*--inbox-space:0px/);
-    expect(shellCss).toMatch(/body\.gated #inbox-rail \{[^}]*display:none/);
+    // One track, not a panel's track at zero: a change in the number of tracks
+    // cannot be animated, so the page does not slide over when the gate lifts.
+    expect(shellCss).toMatch(/body\.gated #shell \{[^}]*grid-template-columns:minmax\(0, 1fr\)/);
+    expect(shellCss).toMatch(/body\.gated #view \{[^}]*grid-column:1/);
   });
 
-  it("overlays the inbox on a narrow viewport, the way the rail it replaces did", () => {
-    const narrow = shellCss.match(/@media \(max-width: 900px\) \{[\s\S]*?\n\}/)[0];
-    expect(narrow).toMatch(/#inbox-rail \{[^}]*position:absolute/);
-    expect(narrow).toMatch(/body \{[^}]*--inbox-space:0px/);
-    expect(narrow).toMatch(/#inbox-scrim/);
+  it("moves nothing where motion is unwelcome or the page is only arriving", () => {
+    // `transition:none` and not a zero duration: the app's global reduced
+    // motion rule sets a .01ms duration with !important, which would leave an
+    // outgoing pane visible for a frame.
+    const still = layoutCss.match(/body\.layout-still :is\(([^)]*)\) \{[^}]*\}/);
+    expect(still[0]).toMatch(/transition:none !important/);
+    const reduced = layoutCss.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/)[0];
+    expect(reduced).toMatch(/transition:none !important/);
+    for (const moving of ["#shell", "#side-panel", "#inbox-rail", "#conversation-host"]) {
+      expect([moving, still[1].includes(moving), reduced.includes(moving)]).toEqual([moving, true, true]);
+    }
   });
 
-  it("overlays the conversation on a phone without covering the toolbar", () => {
-    const narrow = shellCss.match(/@media \(max-width: 760px\) \{[\s\S]*?\n\}/)[0];
-    const panel = narrow.match(/\.rail-panel \{[^}]*\}/)[0];
-    // Laid over the view column, not over the page: the toolbar above it keeps
-    // saying which project and branch the agent is working in, the one fact a
-    // phone cannot afford to lose.
-    expect(panel).toMatch(/position:absolute/);
-    expect(panel).toMatch(/top:var\(--toolbar-h\)/);
-    expect(panel).not.toMatch(/top:0/);
-    // The strip has left the right edge for the column's foot, so the panel
-    // takes the whole width and stops on the strip along its bottom instead.
-    expect(panel).toMatch(/right:0/);
-    expect(panel).toMatch(/bottom:calc\(var\(--console-space\) \+ var\(--agent-strip\)\)/);
-  });
-});
-
-describe("the inbox rail's docked state", () => {
-  it("starts away only where there is no room for it, and remembers a choice", () => {
-    expect(railStartsCollapsed(null, 1400)).toBe(false);
-    expect(railStartsCollapsed(null, 700)).toBe(true);
-    expect(railStartsCollapsed("1", 1400)).toBe(true);
-    expect(railStartsCollapsed("", 700)).toBe(true);
-    expect(railStartsCollapsed("", 900)).toBe(true);
+  it("ties the hidden face's delayed visibility to the slide's own duration", () => {
+    const outgoing = layoutCss.match(/\[data-panel-face="list"\] #conversation-host \{[^}]*\}/)[0];
+    expect(outgoing).toMatch(/visibility:hidden/);
+    expect(outgoing).toMatch(/transition-delay:0s, 0s, var\(--panel-motion\)/);
   });
 });
 
@@ -245,7 +259,7 @@ describe("render dispatch", () => {
     // name, and the rail is a tablist rather than a row of links.
     expect(document.querySelector("#dir-rail [role='tablist']").getAttribute("aria-orientation")).toBe("vertical");
     expect(document.querySelector('#dir-rail [data-tab="files"]').textContent.trim()).toBe("");
-    expect(document.querySelector("#agent-rail .rail-strip")).not.toBeNull();
+    expect(document.querySelector("#conversation-host #agent-rail .rail-strip")).not.toBeNull();
     expect(root().classList.contains("surface")).toBe(true);
     // The console is reserved and shut.
     const bar = document.querySelector("#console-region .console-bar");
@@ -273,7 +287,7 @@ describe("render dispatch", () => {
     App.route = { name: "task", deviceId: "dev-1", projectId: "p-1", id: "i-1" };
     render();
     await flush();
-    expect(document.querySelector("#agent-rail .rail-strip")).not.toBeNull();
+    expect(document.querySelector("#conversation-host #agent-rail .rail-strip")).not.toBeNull();
     expect(root().querySelector(".ivsplit")).toBeTruthy();
     expect(document.querySelector("#dir-rail").children).toHaveLength(0);
     expect(root().querySelector('[data-stage="s1"]').textContent).toContain("First half");
@@ -334,7 +348,7 @@ describe("render dispatch", () => {
     // The page under the scrim is still the branch's, not a rebuilt frame.
     expect(root().querySelector(".gitpane")).toBeTruthy();
     expect(document.getElementById("console-region").innerHTML).toBe(console);
-    expect(document.querySelector("#agent-rail .rail-strip")).not.toBeNull();
+    expect(document.querySelector("#conversation-host #agent-rail .rail-strip")).not.toBeNull();
   });
 });
 
@@ -346,18 +360,19 @@ describe("the console", () => {
     expect(region.querySelector(".console-head .console-tabs")).toBeTruthy();
   });
 
-  it("takes the bottom row of the view column, and overlays it at full size", () => {
+  it("takes the bottom row of the page, and overlays it at full size", () => {
     expect(shellCss).toMatch(/#console-region \{[^}]*height:var\(--console-bar\)/);
     expect(shellCss).toMatch(/#console-region\[data-size="half"\] \{[^}]*height:var\(--console-half\)/);
-    // The base rule, not the phone's narrowing of it: at that width the strip
-    // is a row at the column's foot and the overlay stops on it from below.
-    const full = shellCss
-      .match(/#console-region\[data-size="full"\] \{[^}]*\}/g)
-      .find((rule) => rule.includes("position:absolute"));
+    const full = shellCss.match(/#console-region\[data-size="full"\] \{[^}]*\}/)[0];
     expect(full).toMatch(/position:absolute/);
-    // …and never over the toolbar or the bubble strip: where you are standing
-    // and what every agent is doing stay legible under an open console.
+    // …and never over the toolbar: where you are standing stays legible under
+    // an open console. Nothing stands beside it any more, so it takes the width.
     expect(full).toMatch(/top:var\(--toolbar-h\)/);
-    expect(full).toMatch(/right:var\(--agent-strip\)/);
+    expect(full).toMatch(/left:0; right:0/);
+  });
+
+  it("leaves the end of its bar to the page's status", () => {
+    expect(layoutCss).toMatch(/#status-tools \{[^}]*position:absolute[^}]*height:var\(--console-bar\)/);
+    expect(layoutCss).toMatch(/#view \.console-head \{[^}]*padding-right:calc\(var\(--status-room\) \+ 8px\)/);
   });
 });

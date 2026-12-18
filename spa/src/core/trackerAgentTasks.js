@@ -17,16 +17,13 @@
 //
 // No DOM, no app imports.
 
+import { isFinished, taskStatus } from "./trackerModel.js";
+export { isFinished } from "./trackerModel.js";
 import { taskActivityGroup, taskHasReadiness, tasksByPriority, unresolvedTaskBlockers } from "./trackerTaskReadiness.js";
 
 /** The column a task is being worked in. The one status that means "this is
  *  happening now" rather than "this is somewhere on the board". */
 const IN_PROGRESS = "in_progress";
-
-/** The column that means the work is over. Independent of open/closed — a
- *  task can be closed anywhere on the board, and can sit in Done still open —
- *  so both are asked, and either one makes it history. */
-const DONE = "done";
 
 export const WORKING_GROUP = "working";
 export const HOLDING_GROUP = "holding";
@@ -50,11 +47,6 @@ export const assignedTo = (task, agentId) =>
  */
 export const tracks = (task, agentId) =>
   Boolean(agentId) && (task?.trackers || []).includes(agentId);
-
-/** Whether the work is over: closed anywhere, or sitting in Done. Both, because
- *  the two are independent and either one makes the task history to a reader
- *  looking at what an agent is doing now. */
-export const isFinished = (task) => task?.state === "closed" || task?.status === DONE;
 
 /**
  * Which group a task falls in for this agent, or null for one that is
@@ -163,8 +155,8 @@ function activityStateOf(task, group) {
 }
 
 function historyStateOf(task) {
-  if (task.state === "closed") return TASK_SURFACE_CLOSED;
-  if (task.status === DONE) return TASK_SURFACE_DONE;
+  const status = taskStatus(task);
+  if (status === TASK_SURFACE_CLOSED || status === TASK_SURFACE_DONE) return status;
   return task.status === IN_REVIEW ? TASK_SURFACE_IN_REVIEW : null;
 }
 

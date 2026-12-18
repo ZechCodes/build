@@ -14,6 +14,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 }));
 
 const scope = { deviceId: "choice-device", projectId: "choice-project" };
+const currentColumns = () => [...columns(), { id: "closed", name: "Closed" }];
 const nulActor = { kind: "agent", agent_id: "AgentA\0suffix" };
 const replacementActor = { kind: "agent", agent_id: "AgentA\uFFFDsuffix" };
 const nulLabel = "remote\0label";
@@ -47,7 +48,7 @@ const mount = async (options = {}) => {
 const refreshChoices = async () => {
   const before = choiceCalls().length;
   watchers.find(({ entity }) => entity === scope.projectId).refresh();
-  await vi.waitFor(() => expect(choiceCalls().length).toBe(before + 4), { timeout: 10_000 });
+  await vi.waitFor(() => expect(choiceCalls().length).toBe(before + 3), { timeout: 10_000 });
 };
 
 beforeEach(async () => {
@@ -61,7 +62,7 @@ beforeEach(async () => {
     title: `Task ${30 - index}`, labels: [index === 0 ? nulLabel : index === 1 ? replacementLabel : "cached-only"],
     assignee: index === 0 ? nulActor : index === 1 ? replacementActor : null }));
   const tracker = await import("../src/core/trackerCache.js");
-  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: columns() });
+  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: currentColumns() });
   choices = await import("../src/core/taskFilterChoices.js");
   remote = async ({ dimension, cursor }) => {
     if (dimension === "label") {
@@ -70,7 +71,7 @@ beforeEach(async () => {
       return page(dimension, [nulLabel, replacementLabel], "label-next");
     }
     if (dimension === "assignee") return page(dimension, ["any", nulActor, replacementActor], "assignee-next");
-    return page(dimension, dimension === "state" ? ["open"] : ["unknown-column"]);
+    return page(dimension, ["unknown-column"]);
   };
   call = vi.fn(async (method, params) => {
     if (method === "tasks.filterChoices") return remote(params);
@@ -84,7 +85,8 @@ afterEach(() => pane?.dispose());
 
 it("loads independent first choice pages without changing legacy list grouping, totals, or pagination", async () => {
   await mount();
-  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(4), { timeout: 10_000 });
+  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(3), { timeout: 10_000 });
+  expect(choiceCalls().map(([, params]) => params.dimension).sort()).toEqual(["assignee", "label", "status"]);
   await open("label");
   await vi.waitFor(() => expect(labels("label")).toEqual(["remotelabel", replacementLabel]), { timeout: 10_000 });
   expect(labels("label")).not.toContain("cached-only");
@@ -95,7 +97,7 @@ it("loads independent first choice pages without changing legacy list grouping, 
   expect(host.querySelector(".task-paging").textContent).toContain("Showing 25 of 30");
   host.querySelector("[data-task-more]").click();
   await vi.waitFor(() => expect(titles()).toHaveLength(30), { timeout: 10_000 });
-  expect(choiceCalls()).toHaveLength(4);
+  expect(choiceCalls()).toHaveLength(3);
 });
 
 it.each(["initial", "refresh"])("readmits choice pages after switching away during %s pages", async (phase) => {
@@ -107,7 +109,7 @@ it.each(["initial", "refresh"])("readmits choice pages after switching away duri
   remote = ({ dimension }) => new Promise((resolve) => waiting.set(dimension, resolve));
   if (phase === "initial") await mount();
   else watchers.find(({ entity }) => entity === scope.projectId).refresh();
-  await vi.waitFor(() => expect(waiting.size).toBe(4));
+  await vi.waitFor(() => expect(waiting.size).toBe(3));
   const requested = choiceCalls().length;
   host.querySelector('[data-task-view="dashboard"]').click();
   await vi.waitFor(() => expect(host.querySelector('[data-task-view="dashboard"]').getAttribute("aria-pressed")).toBe("true"));
@@ -116,7 +118,7 @@ it.each(["initial", "refresh"])("readmits choice pages after switching away duri
   await choices.readFilterChoices(scope, "label"); // wait behind the rejected page transactions
   remote = async ({ dimension }) => page(dimension, dimension === "label" ? ["returned"] : []);
   host.querySelector('[data-task-view="list"]').click();
-  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(requested + 4), { timeout: 10_000 });
+  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(requested + 3), { timeout: 10_000 });
   await open("label");
   await vi.waitFor(() => expect(labels("label")).toContain("returned"));
   expect(labels("label")).not.toContain("obsolete");
@@ -149,7 +151,7 @@ describe.each(["click", "Enter"])("remote opaque choices with %s", (gesture) => 
     }), { timeout: 10_000 });
     await vi.waitFor(() => expect(titles()).toEqual(["Task 30"]), { timeout: 10_000 });
     expect(menu("label").querySelector(".fmenu-press-label").textContent).toBe(nulLabel);
-    expect(choiceCalls()).toHaveLength(4);
+    expect(choiceCalls()).toHaveLength(3);
   });
 
   it("round-trips a NUL actor distinctly from its literal replacement-character choice", async () => {
@@ -193,7 +195,7 @@ it("uses the remote label representative for every ASCII-equivalent task without
     return {};
   });
   const tracker = await import("../src/core/trackerCache.js");
-  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: columns() });
+  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, { tasks, columns: currentColumns() });
   await mount(); await open("label");
   await vi.waitFor(() => expect(labels("label")).toContain("API"), { timeout: 10_000 });
   rows("label")[labels("label").indexOf("API")].click();
@@ -226,7 +228,7 @@ it("keeps a remote pending-only any choice canonical through assignment and unas
   const tracker = await import("../src/core/trackerCache.js");
   const { nextTaskRead } = await import("../src/core/taskReadOrder.js");
   const save = async () => tracker.writeTasksRecord(scope.deviceId, scope.projectId,
-    tracker.tasksRecord(tasks, columns(), await nextTaskRead()));
+    tracker.tasksRecord(tasks, currentColumns(), await nextTaskRead()));
   await save(); await mount(); await open("assignee");
   await vi.waitFor(async () => expect((await choices.readFilterChoices(scope, "assignee"))?.complete).toBe(true), { timeout: 10_000 });
   expect(rows("assignee").some((row) => row.dataset.key === `option:agent:${nulActor.agent_id}`)).toBe(false);

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 // The checkout's list column (the file tree, the commit rail) folds away from
 // the toggle at the foot of the directory rail, in a real browser against the
@@ -8,23 +9,26 @@ import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "
 // whatever the stored choice says.
 
 const rows = Array.from({ length: 14 }, (_, index) => `<div class="pick">file-${index}.md</div>`).join("");
-const markup = `<div id="shell"><aside id="inbox-rail"></aside><div id="view">
+// The product's own skeleton: the one conversation stands in the side panel,
+// docked beside the page from 901px and floating shut below it.
+const markup = `<div id="shell"><div id="side-panel"><aside id="inbox-rail"></aside>
+  <section id="conversation-host" data-conversation="agent"><aside id="agent-rail" aria-label="Agents"><div style="width:280px">Conversation</div></aside></section>
+</div><div id="view">
   <header id="toolbar">Build / Workspace</header>
   <div id="view-body"><nav id="dir-rail" aria-label="Directory views"></nav>
     <main id="root" class="surface"><div id="tabbody" class="flush">
       <div class="files pane-split"><div class="ftree pane-list" id="ftree"><div class="ftree-list">${rows}</div></div>
       <div class="fpreview" id="fpreview"><h1 style="padding:0 16px">AGENTS.md</h1></div></div>
     </div></main>
-    <aside id="agent-rail" aria-label="Agents"><div style="width:280px">Conversation</div></aside>
   </div><div id="console-region"></div>
 </div></div>`;
 
-// No inbox rail: below 900px it is an overlay, and nothing here opens or shuts it.
-const STYLES = "#inbox-rail{display:none} #view{height:calc(100vh - 20px)}";
+const STYLES = "#view{height:calc(100vh - 20px)}";
 
 async function mountCheckout(page, basePath, { collapsed = false } = {}) {
   await mountLayout(page, markup, { basePath, styles: STYLES });
-  await loadBrowserModules(page, { rail: "src/core/directoryRail.js", drawer: "src/core/paneDrawer.js" }, basePath);
+  await loadBrowserModules(page, { rail: "src/core/directoryRail.js", drawer: "src/core/paneDrawer.js", ...hostedLayoutModule }, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate((stored) => {
     document.documentElement.dataset.theme = "dark";
     // The pane is laid out before the rail paints — the order a surface that

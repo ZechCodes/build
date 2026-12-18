@@ -42,6 +42,7 @@ import { createReadRetry } from "./transientRead.js";
 import { trailingRead } from "./trailingRead.js";
 import { deviceSession, deviceWatch } from "./deviceReconnect.js";
 import {
+  chosenOf,
   DEFAULT_FILTERS,
   filterTasks,
   filterOptions,
@@ -50,13 +51,13 @@ import {
   narrowsTheRead,
   sortTasks,
 } from "./trackerFilters.js";
-import { columnsOf } from "./trackerModel.js";
+import { isPullRequestTask, supportsClosedStatus, taskStatus, taskStatusChoices } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
-import { boardColumns, moveParams, nextColumn, withMovedTask } from "./trackerBoardModel.js";
+import { boardColumns, movedTaskFields, nextColumn, withMovedTask, writeTaskStatus } from "./trackerBoardModel.js";
 import { agentLabels, assigneeOptions, projectName, selectedOptionId, assignableAgents } from "./trackerAssignee.js";
 import { BOARD_VIEW, DASHBOARD_VIEW, LATER_VIEW, LIST_VIEW, mountTasksChrome } from "./trackerPaneChrome.js";
 import { paintGroupedTaskRows, paintTaskBoard } from "./trackerTasksBody.js";
-import { attentionGroups, NEEDS_YOU_GROUP, REST_GROUP, WORKING_GROUP } from "./trackerAttentionModel.js";
+import { attentionGroups, NEEDS_YOU_GROUP, REST_GROUP, taskAttention, WORKING_GROUP } from "./trackerAttentionModel.js";
 import { dashboardSections, doneSessionStart, doneSinceCutoff } from "./trackerDashboardModel.js";
 import { readUserSession, userSessionAddress, writeListedUserSession } from "./userSessionCache.js";
 import { readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js";
@@ -108,7 +109,7 @@ const validLegacyPaneQuery = (cached) => Array.isArray(cached?.value?.tasks)
 
 async function readLegacyPaneQueries(deviceId, projectId, aliases) {
   let newest;
-  for (const params of aliases.slice(0, LEGACY_QUERY_RECORD_LIMIT)) {
+  for (const params of aliases) {
     const cached = await readTasksQueryCached(deviceId, projectId, params);
     if (!validLegacyPaneQuery(cached)) continue;
     if (!newest || listAskedAt(cached) > listAskedAt(newest.cached)) newest = { cached, params };
@@ -116,19 +117,44 @@ async function readLegacyPaneQueries(deviceId, projectId, aliases) {
   return newest;
 }
 
-async function readCachedPaneQuery(deviceId, projectId, params) {
+async function readCachedPaneQuery(deviceId, projectId, params, visibilityPreviews) {
   const canonical = await readTasksQueryCached(deviceId, projectId, params);
   if (canonical) return { cached: canonical, params };
   // Read matching pre-canonical cache addresses without copying their bytes
   // into a newer authority. Their read order and actual origin remain intact.
   // The fallback window bounds both storage enumeration and deserialization:
-  // at most 32 keys and eight matching record attempts, read one at a time.
+  // at most 32 keys and eight alias records, read one at a time.
   const subs = await cachedSubKeys(deviceId, projectId, TRACKER_TASKS_QUERY_KIND, LEGACY_QUERY_KEY_LIMIT);
-  const aliases = subs.map((sub) => legacyPaneQueryParams(sub, params)).filter(Boolean);
-  const legacy = await readLegacyPaneQueries(deviceId, projectId, aliases);
+  const aliases = subs.map((sub) => legacyPaneQueryParams(sub, params)).filter(Boolean).slice(0, LEGACY_QUERY_RECORD_LIMIT);
+  let legacy = await readLegacyPaneQueries(deviceId, projectId, aliases);
+  let remaining = LEGACY_QUERY_RECORD_LIMIT - aliases.length;
+  for (const previewParams of visibilityPreviews) {
+    if (legacy) break;
+    const preview = await readTasksQueryCached(deviceId, projectId, previewParams);
+    if (validLegacyPaneQuery(preview)) {
+      legacy = { cached: preview, params: previewParams };
+      break;
+    }
+    const scopedAliases = subs.map((sub) => legacyPaneQueryParams(sub, previewParams)).filter(Boolean).slice(0, remaining);
+    remaining -= scopedAliases.length;
+    legacy = await readLegacyPaneQueries(deviceId, projectId, scopedAliases);
+  }
   // A journal publication may have arrived while a legacy read was waiting.
   const current = await readTasksQueryCached(deviceId, projectId, params);
   return current ? { cached: current, params } : legacy;
+}
+
+const defaultFiltersFor = (view) => ({ ...DEFAULT_FILTERS, state: view === LIST_VIEW ? DEFAULT_FILTERS.state : "" });
+
+function restorePaneFilters(view, saved) {
+  const filters = { ...defaultFiltersFor(view), ...saved.filters };
+  const [column = ""] = chosenOf(filters.status);
+  const [visibility = ""] = chosenOf(filters.state);
+  // A saved column takes precedence over the legacy visibility selection.
+  filters.status = column || (visibility === "closed" ? "closed" : "");
+  filters.state = filters.status ? "" : visibility;
+  const statusFilterTouched = Boolean(saved.statusFilterTouched ?? (saved.stateFilterTouched || filters.status));
+  return { filters, statusFilterTouched };
 }
 
 export function mountTasksPane(host, options) {
@@ -143,10 +169,8 @@ export function mountTasksPane(host, options) {
     collapsedGroups: new Set(),
     dashboardTab: DEFAULT_DASHBOARD_TAB,
     columns: [],
-    // Open, not everything (#33): a closed task is done, and done work is not
-    // what the tab is for. It is still one press away on the state filter.
-    filters: { ...DEFAULT_FILTERS, state: initialView === DASHBOARD_VIEW ? "" : DEFAULT_FILTERS.state },
-    stateFilterTouched: false,
+    filters: defaultFiltersFor(initialView),
+    statusFilterTouched: false,
     view: initialView,
     disposed: false,
     picker: null,
@@ -165,7 +189,7 @@ export function mountTasksPane(host, options) {
   const uiSnapshot = () => ({
     view: state.view,
     filters: state.filters,
-    stateFilterTouched: state.stateFilterTouched,
+    statusFilterTouched: state.statusFilterTouched,
     collapsedGroups: [...state.collapsedGroups],
     dashboardTab: state.dashboardTab,
     visibleCount: state.visibleCount,
@@ -213,7 +237,7 @@ export function mountTasksPane(host, options) {
    *  offered. */
   const drawnView = () => (state.view === LATER_VIEW && !later.available() ? LIST_VIEW : state.view);
   const previewQuery = () => {
-    state.unscopedShown = filterTasks(state.unscoped, shownFilters());
+    state.unscopedShown = filterTasks(state.unscoped, state.filters);
     rescope();
     syncTaskDetails();
   };
@@ -241,7 +265,7 @@ export function mountTasksPane(host, options) {
 
   // ---- painting ------------------------------------------------------------
 
-  // Once. The header and the four filters are made here and are the same DOM
+  // The header and filters are mounted once and keep the same DOM
   // nodes for the life of the pane; only the body below them is ever repainted
   // (#43). Nothing that follows can take the reader's focus, their caret or
   // the menu they have open, because nothing that follows touches a control.
@@ -251,7 +275,7 @@ export function mountTasksPane(host, options) {
     onView: (view) => {
       if (state.view === view) return;
       state.view = view;
-      if (!state.stateFilterTouched) state.filters.state = view === DASHBOARD_VIEW ? "" : DEFAULT_FILTERS.state;
+      if (!state.statusFilterTouched) state.filters.state = defaultFiltersFor(view).state;
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
@@ -261,16 +285,21 @@ export function mountTasksPane(host, options) {
       subtasks.setShowSubtasks(shown);
     },
     onFilter: (name, chosen) => {
-      state.filters = { ...state.filters, [name]: chosen };
-      if (name === "state") state.stateFilterTouched = true;
+      if (name === "status") {
+        const [status = ""] = chosenOf(chosen);
+        state.filters = { ...state.filters, state: status === "open" ? "open" : "", status: status === "open" ? "" : status };
+        state.statusFilterTouched = true;
+      } else {
+        state.filters = { ...state.filters, [name]: chosen };
+      }
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
     onClear: () => {
       // Back to what the tab opens on, not to everything: Clear undoes the
       // reader's narrowing, and closed tasks were never part of it.
-      state.filters = { ...DEFAULT_FILTERS, state: state.view === DASHBOARD_VIEW ? "" : DEFAULT_FILTERS.state };
-      state.stateFilterTouched = false;
+      state.filters = defaultFiltersFor(state.view);
+      state.statusFilterTouched = false;
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
     },
@@ -295,7 +324,7 @@ export function mountTasksPane(host, options) {
     eligible: () => Boolean(state.composer?.isOpen()),
     createList: (task) => ({
       columns: state.columns,
-      query: filterTasks([task], shownFilters()).length ? queryParams() : null,
+      query: filterTasks([task], state.filters).length ? queryParams() : null,
     }),
     onAccepted: async (answer, attempt, current) => {
       state.focusTask = answer.task.id;
@@ -317,6 +346,21 @@ export function mountTasksPane(host, options) {
     state.composer?.syncSecrets?.();
   }
 
+  function activeChildAsks() {
+    const counts = new Map();
+    if (subtasks.support().listSubtasks !== true || state.view === DASHBOARD_VIEW) return counts;
+    const tasks = [...new Map([...state.unscoped, ...state.shown].map((task) => [task.id, task])).values()];
+    const detailById = details.read();
+    const options = { askedOnly: state.askedOnly, reviewSupport: state.reviewSupport };
+    for (const task of tasks) {
+      const parentId = task.links?.parent_task_id;
+      if (parentId && taskAttention(task, { ...options, detail: detailById.get(task.id) }).needsYou) {
+        counts.set(parentId, (counts.get(parentId) || 0) + 1);
+      }
+    }
+    return counts;
+  }
+
   const paintContext = () => ({
     columns: state.columns,
     reviewSupport: state.reviewSupport,
@@ -333,6 +377,7 @@ export function mountTasksPane(host, options) {
     subtaskSupport: subtasks.support(),
     subtasksExpanded: subtasks.isExpanded,
     subtaskChildren: subtasks.children,
+    activeChildAsks: activeChildAsks(),
     paging: {
       total: listed().length,
       more: () => {
@@ -499,8 +544,7 @@ export function mountTasksPane(host, options) {
     if (state.disposed || !saved) return;
     const priorView = state.view;
     state.view = VIEW_IDS.has(saved.view) ? saved.view : state.view;
-    state.filters = { ...state.filters, ...(saved.filters || {}) };
-    state.stateFilterTouched = Boolean(saved.stateFilterTouched);
+    Object.assign(state, restorePaneFilters(state.view, saved));
     state.collapsedGroups = new Set(saved.collapsedGroups || []);
     state.dashboardTab = dashboardTabIds.includes(saved.dashboardTab) ? saved.dashboardTab : DEFAULT_DASHBOARD_TAB;
     state.visibleCount = Number(saved.visibleCount) || TASK_PAGE_SIZE;
@@ -523,7 +567,7 @@ export function mountTasksPane(host, options) {
 
   /** The active wire read has its own cache record. It is separate from the
    *  project's whole list so a filtered answer can never empty the menus. */
-  const queryParams = () => taskListCacheParams(taskListParams(state.projectId, shownFilters()));
+  const queryParams = () => taskListCacheParams(taskListParams(state.projectId, state.filters, state.columns));
   let releaseSyncQuery = null;
   let watchedQueryIdentity = null;
   let queryUnsubscribe = null;
@@ -541,21 +585,42 @@ export function mountTasksPane(host, options) {
 
   const currentQuery = (serial) => !state.disposed && serial === querySerial;
 
+  function legacyVisibilityQueries(params, selectedStatus, selectedVisibility) {
+    if (params.state) return [];
+    if (selectedStatus === "closed") {
+      const { status: _status, ...rest } = params;
+      return [{ ...rest, state: "closed" }];
+    }
+    if (selectedStatus === "done" && !params.status) {
+      return [{ ...params, status: "done" }, { ...params, state: "open", status: "done" }];
+    }
+    if (selectedVisibility) return [{ ...params, state: selectedVisibility }];
+    return params.status || state.view === BOARD_VIEW ? [{ ...params, state: "open" }] : [];
+  }
+
+  async function readPaneQuery(params, selectedStatus, selectedVisibility) {
+    const { deviceId, projectId } = state;
+    const previews = legacyVisibilityQueries(params, selectedStatus, selectedVisibility).map(taskListCacheParams);
+    return readCachedPaneQuery(deviceId, projectId, params, previews);
+  }
+
   async function paintFromQuery(params, serial = querySerial) {
-    const query = await readCachedPaneQuery(state.deviceId, state.projectId, params);
-    if (!currentQuery(serial) || !query) return;
+    const { status, state: visibility } = state.filters;
+    const accepts = () => currentQuery(serial) && status === state.filters.status && visibility === state.filters.state;
+    const query = await readPaneQuery(params, status, visibility);
+    if (!accepts() || !query) return;
     const { cached, params: cachedParams } = query;
     const record = cached.value;
     queryLoaded = true;
     state.queryAsked = listAskedAt(cached);
     state.unscopedShown = wholeListIsNewer()
-      ? filterTasks(state.unscoped, shownFilters())
-      : sortTasks(record.tasks);
+      ? filterTasks(state.unscoped, state.filters)
+      : sortTasks(filterQueryRows(record.tasks));
     state.shown = kept(state.unscopedShown);
     state.displayAddress = wholeListIsNewer() ? tasksAddress(state.deviceId, state.projectId)
       : tasksQueryAddress(state.deviceId, state.projectId, cachedParams);
     await hydrateUnreadTasks();
-    if (!currentQuery(serial)) return;
+    if (!accepts()) return;
     // On a cold device the background whole-list pass may not have landed
     // yet. Until it does, this cache record is still the only cache-derived
     // source from which the menus can be built.
@@ -566,6 +631,11 @@ export function mountTasksPane(host, options) {
     syncTaskDetails();
     reads.succeeded();
     paint();
+  }
+
+  function filterQueryRows(tasks) {
+    const { state: visibility, status } = state.filters;
+    return visibility || status ? filterTasks(tasks, { state: visibility, status }) : tasks;
   }
 
   function watchQuery() {
@@ -589,7 +659,11 @@ export function mountTasksPane(host, options) {
     const serial = querySerial;
     const address = tasksQueryAddress(state.deviceId, state.projectId, params);
     queryUnsubscribe = subscribeCache({ ...address, sub: undefined }, (changed) => {
-      if (!changed.sub || changed.sub === address.sub || legacyPaneQueryParams(changed.sub, params)) void paintFromQuery(params, serial);
+      const previews = legacyVisibilityQueries(params, state.filters.status, state.filters.state).map(taskListCacheParams);
+      if (!changed.sub || changed.sub === address.sub || legacyPaneQueryParams(changed.sub, params)
+          || previews.some((preview) => changed.sub === JSON.stringify(preview) || legacyPaneQueryParams(changed.sub, preview))) {
+        void paintFromQuery(params, serial);
+      }
     });
     void paintFromQuery(params, serial);
   }
@@ -606,7 +680,7 @@ export function mountTasksPane(host, options) {
     state.all = kept(state.unscoped);
     state.wholeAsked = listAskedAt(cached);
     if (!queryLoaded || wholeListIsNewer()) {
-      state.unscopedShown = filterTasks(state.unscoped, shownFilters());
+      state.unscopedShown = filterTasks(state.unscoped, state.filters);
       state.shown = kept(state.unscopedShown);
       state.displayAddress = tasksAddress(state.deviceId, state.projectId);
     }
@@ -618,11 +692,16 @@ export function mountTasksPane(host, options) {
   }
 
   let columnsReadSerial = 0;
-  async function paintColumnsFromCache() {
+  async function paintColumnsFromCache(refreshQuery = true) {
     const serial = ++columnsReadSerial;
     const columns = await readProjectColumns(state.deviceId, state.projectId);
     if (state.disposed || serial !== columnsReadSerial) return;
-    state.columns = columnsOf(columns);
+    const priorQuery = JSON.stringify(queryParams());
+    state.columns = columns || [];
+    if (priorQuery !== JSON.stringify(queryParams())) {
+      watchQuery();
+      if (refreshQuery) void refresh();
+    }
     paint();
   }
   const wholeListWatcher = subscribeCache(tasksAddress(state.deviceId, state.projectId), () => {
@@ -685,11 +764,6 @@ export function mountTasksPane(host, options) {
   // shared index, which can learn a name after the line is drawn.
   const referencesWatcher = subscribeReferenceIndex(() => paint());
 
-  /** The board's columns ARE the statuses, so narrowing by one there would
-   *  empty every other column rather than filter anything. The three filters
-   *  that mean something on a board are sent; the status is not. */
-  const shownFilters = () => (state.view === BOARD_VIEW ? { ...state.filters, status: "" } : state.filters);
-
   /** Read the list again. A busy project pushes every flush, so a read asked
    *  for while one is out waits for it and runs once after it (#119): every
    *  answer lands, and a push is never answered by a read begun before it. */
@@ -710,28 +784,30 @@ export function mountTasksPane(host, options) {
   async function readList() {
     if (state.disposed) return;
     void remoteChoices.ensure();
-    const filters = shownFilters();
+    const filters = state.filters;
+    const selection = JSON.stringify(filters), serial = querySerial;
+    const stillSelected = () => querySerial === serial && JSON.stringify(state.filters) === selection;
     try {
-      const params = taskListParams(state.projectId, filters);
+      const params = taskListParams(state.projectId, filters, state.columns);
       const { project_id: _projectId, ...selected } = params;
       const scope = projectSyncScope(state.projectId, selected);
       if (scopedSyncOwns(state.deviceId, scope)) {
         await wakeScopedSync(state.deviceId, (tracked) => JSON.stringify(tracked) === JSON.stringify(scope));
         return;
       }
-      if (pagesTasks(state.deviceId)) await readListPages(params, filters);
-      else await readWholeList(params, filters);
+      if (pagesTasks(state.deviceId)) await readListPages(params, filters, stillSelected);
+      else await readWholeList(params, filters, stillSelected);
     } catch (error) {
       reportReadFailure(error);
     }
   }
 
-  async function readWholeList(params, filters) {
+  async function readWholeList(params, filters, stillSelected) {
     const session = deviceSession(state.deviceId);
     const cachedParams = taskListCacheParams(params);
     const { project_id: _projectId, ...selected } = params;
     const scope = projectSyncScope(state.projectId, selected);
-    const current = () => !state.disposed && deviceSession(state.deviceId) === session
+    const current = () => !state.disposed && stillSelected() && deviceSession(state.deviceId) === session
       && !scopedSyncOwns(state.deviceId, scope);
     const contentRead = await captureTaskContentRead(tasksQueryAddress(state.deviceId, state.projectId, cachedParams), { revalidate: "full" });
     // One response can update two replicas; each full-body proof needs its
@@ -763,7 +839,7 @@ export function mountTasksPane(host, options) {
    *  belongs to the session it began on: once the device reconnects, a page
    *  that session asked for is neither written nor followed, and the new
    *  session's read (#119) walks the list again. */
-  async function readListPages(params, filters) {
+  async function readListPages(params, filters, stillSelected) {
     const { deviceId, projectId } = state;
     const cachedParams = taskListCacheParams(params);
     const session = deviceSession(deviceId);
@@ -776,7 +852,7 @@ export function mountTasksPane(host, options) {
       deviceId,
       projectId,
       params,
-      active: () => !state.disposed && deviceSession(deviceId) === session
+      active: () => !state.disposed && stillSelected() && deviceSession(deviceId) === session
         && !scopedSyncOwns(deviceId, scope),
       fold: async (stretch, page) => {
         const committed = await Promise.all([
@@ -799,7 +875,11 @@ export function mountTasksPane(host, options) {
    */
   function moveTask(taskId, status) {
     const task = state.shown.find((candidate) => candidate.id === taskId);
-    if (!task || task.status === status) return;
+    if (!task || taskStatus(task) === status) return;
+    if (isPullRequestTask(task) && !taskStatusChoices(task, state.columns).some((column) => column.id === status)) {
+      notifyError("Use the review controls to change this task’s status.");
+      return;
+    }
     return wrapTaskMutationCall(state.deviceId, "tasks.update", () => writeMovedTask(task, status),
       { projectId: state.projectId, taskId });
   }
@@ -820,20 +900,24 @@ export function mountTasksPane(host, options) {
     await Promise.all([
       writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(movedQuery, state.columns, movedAs)),
       writeTasksRecord(state.deviceId, state.projectId, tasksRecord(movedCatalogue, state.columns, movedAs)),
-      writeSummaryTask(scope, { id: taskId, status }, movedAs),
+      writeSummaryTask(scope, { id: taskId, ...movedTaskFields(status) }, movedAs),
     ]);
+    let reopenedStatus;
     try {
-      await state.callRpc("tasks.update", moveParams(taskId, status));
+      await writeTaskStatus(state.callRpc, task, status, state.columns, (confirmed) => { reopenedStatus = confirmed; });
     } catch (error) {
       if (state.disposed) return;
       state.focusTask = taskId;
       const restoredAs = await noteWritten(moved, [taskId]);
+      const restore = (tasks) => retireTaskRowHeader(reopenedStatus ? withMovedTask(tasks, taskId, reopenedStatus) : tasks, taskId);
+      const restoredFields = reopenedStatus ? movedTaskFields(reopenedStatus) : { status: task.status, state: task.state };
       await Promise.all([
-        writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(retireTaskRowHeader(heldQuery, taskId), state.columns, restoredAs)),
-        writeTasksRecord(state.deviceId, state.projectId, tasksRecord(retireTaskRowHeader(heldCatalogue, taskId), state.columns, restoredAs)),
-        writeSummaryTask(scope, { id: taskId, status: task.status }, restoredAs),
+        writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(restore(heldQuery), state.columns, restoredAs)),
+        writeTasksRecord(state.deviceId, state.projectId, tasksRecord(restore(heldCatalogue), state.columns, restoredAs)),
+        writeSummaryTask(scope, { id: taskId, ...restoredFields }, restoredAs),
       ]);
       notifyError("Could not move this task", messageOf(error));
+      void refresh();
     }
   }
 
@@ -1048,7 +1132,7 @@ export function mountTasksPane(host, options) {
     paint();
     watchQuery();
     void paintUserSession();
-    void Promise.all([paintFromCache(), paintColumnsFromCache()]).then(() => refresh());
+    void Promise.all([paintFromCache(), paintColumnsFromCache(false)]).then(() => refresh());
   });
   // The view has no timer. Durable scopes use the engine's 30-second head
   // checks; legacy reads follow pushes. The tab hears that a task of

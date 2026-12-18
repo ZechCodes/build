@@ -89,6 +89,7 @@
     "not_found",
     "invalid_params",
     "conflict",
+    "task_terminal",
     "unavailable",
     "internal",
     "unsupported_feature"

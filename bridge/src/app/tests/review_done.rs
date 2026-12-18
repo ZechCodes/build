@@ -112,7 +112,7 @@ fn moving_review_tasks_to_done_completes_them_for_user_and_agent() {
 }
 
 #[test]
-fn review_tasks_allow_other_moves_closure_and_edits_after_completion() {
+fn legacy_review_allows_edits_and_refuses_comments_after_explicit_close() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
@@ -144,7 +144,7 @@ fn review_tasks_allow_other_moves_closure_and_edits_after_completion() {
     assert_eq!(completed["ok"], true, "{completed}");
     let edited = state.handle(req(
         "tasks.update",
-        json!({ "task_id": task_id, "status": "done", "body": "follow-up note" }),
+        json!({ "task_id": task_id, "body": "follow-up note" }),
     ));
     assert_eq!(edited["ok"], true, "{edited}");
     assert_eq!(edited["result"]["task"]["body"], "follow-up note");
@@ -153,7 +153,7 @@ fn review_tasks_allow_other_moves_closure_and_edits_after_completion() {
         "tasks.comment",
         json!({ "task_id": task_id, "body": "thanks" }),
     ));
-    assert_eq!(comment["ok"], true, "{comment}");
+    assert_eq!(comment["error_code"], "task_terminal", "{comment}");
 }
 
 #[test]

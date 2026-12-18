@@ -5,7 +5,7 @@ import { pendingTaskSecretChips, taskSecretChipsHtml, taskSecretFormStatusHtml }
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
-import { stateLabel } from "./trackerModel.js";
+import { isFinished, taskOutcomeLabel } from "./trackerModel.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
 import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
@@ -18,7 +18,7 @@ import { ICON_REPLY } from "./icons.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskLinkedReviewsHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
-import { parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
+import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { taskHeaderActionsHtml, taskMetaHtml } from "./trackerTaskHeader.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { toolbarTaskAncestryHtml } from "./toolbarRender.js";
@@ -34,7 +34,7 @@ export const taskHeadingMarksHtml = (task, context) => {
   const marks = review
     ? `${ancestry}<span>Review #${esc(task.number)}</span>${context.review ? "" : reviewMark}`
     : `${ancestry}${numberHtml(task)}
-      ${stateMarkHtml(task)}<span class="task-page-state">${esc(stateLabel(task.state))}</span>
+      ${stateMarkHtml(task)}<span class="task-page-state">${esc(taskOutcomeLabel(task))}</span>
       ${reviewMark}
       ${ageHtml(task.updated_at)}`;
   return `<div class="task-page-marks">${marks}${taskStalledHtml(task)}</div>`;
@@ -48,7 +48,10 @@ export const taskHeadHtml = (task, context = {}, live = false) => `<header class
     <div data-task-head-parent data-task-head-detail>${parentBreadcrumbHtml(task, context)}</div>
     <div class="task-head-row">
       <div data-task-head-marks data-task-head-detail>${taskHeadingMarksHtml(task, context)}</div>
-      <span class="task-head-short-title" aria-hidden="true">${esc(task.title)}</span>
+      <div class="task-head-compact" inert>
+        <nav class="task-head-compact-breadcrumb" aria-label="Task breadcrumb">${compactTaskBreadcrumbContents(task, context)}</nav>
+        <div class="task-head-short-title" aria-hidden="true">${esc(task.title)}</div>
+      </div>
       ${taskHeaderActionsHtml(task, context)}
     </div>
     <h1 class="task-page-title">${esc(task.title)}</h1>
@@ -128,11 +131,11 @@ const reviewMetadataHtml = (row, context) => {
 const reservesReadOnlyReply = (row, context) => context.readOnlyReview && Boolean(row.anchor || row.opinion || row.replyTo);
 
 const commentReplyButtonHtml = (row, context) =>
-  !context.readOnlyReview && (row.anchor || row.opinion || row.replyTo)
+  !context.readOnlyReview && !context.taskFinished && (row.anchor || row.opinion || row.replyTo)
     ? `<button class="task-comment-reply" type="button" data-review-reply="${esc(row.key)}" aria-label="Reply" title="Reply">${ICON_REPLY}</button>`
     : "";
 
-const commentDismissButtonHtml = (row, context) => row.askPending && !context.readOnly
+const commentDismissButtonHtml = (row, context) => row.askPending && !context.taskFinished && !context.readOnly
   ? `<button class="btn mini" type="button" data-task-ask-dismiss="${esc(row.key)}"${context.dismissingAsks?.has(row.key) ? " disabled" : ""}>Dismiss</button>`
   : "";
 
@@ -302,6 +305,10 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
     </div>
   </div>
   <form class="task-composer" data-task-composer>
+    <div class="task-comment-terminal" data-task-comment-restriction hidden>
+      <p class="sub" id="task-comment-terminal" data-task-comment-terminal role="status" hidden></p>
+      <button class="btn mini" type="button" data-task-comment-status hidden>Change status</button>
+    </div>
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
     <div class="composer-tray" id="${commentParts.tray}" hidden></div>
     ${taskSecretFormStatusHtml}
@@ -351,7 +358,7 @@ const bodyRegion = (review, parts = []) => ({
 
 function reviewPageParts(task, context) {
   const readOnlyReview = Boolean(task.legacy_review || (context.review && context.review.mode !== "pull_request"));
-  const timeline = timelineParts(context.rows, { ...context, readOnlyReview });
+  const timeline = timelineParts(context.rows, { ...context, readOnlyReview, taskFinished: isFinished(task) });
   return {
     main: [
       headPart(task, context),
@@ -374,7 +381,7 @@ const subtaskParts = (context) => (hasSubtasks(context) ? [{ name: "subtasks", h
 
 export function taskPageParts(task, context) {
   if (isReviewTask(task, context)) return reviewPageParts(task, context);
-  const timeline = timelineParts(context.rows, { ...context, parent: task.parent });
+  const timeline = timelineParts(context.rows, { ...context, parent: task.parent, taskFinished: isFinished(task) });
   return {
     main: [
       headPart(task, context),
@@ -409,7 +416,7 @@ export function taskPageHtml(task, context) {
       ${taskAttachmentsHtml(task.attachments)}
       ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>
-      ${timelineHtml(context.rows, { ...context, parent: task.parent })}
+      ${timelineHtml(context.rows, { ...context, parent: task.parent, taskFinished: isFinished(task) })}
     </div>
   </div>${bar}`;
 }

@@ -42,8 +42,7 @@ export async function renderTask() {
   let archiveView = null;
   const standOnProject = project => {
     archiveView?.dispose();
-    archiveView = mountArchivedProjectView(root, { deviceId: context.deviceId, projectId: project, callRpc: context.rpc,
-      archiveMutationHosts: [$("#agent-rail")] });
+    archiveView = mountArchivedProjectView(root, { deviceId: context.deviceId, projectId: project, callRpc: context.rpc });
   };
   if (projectId) standOnProject(projectId);
   // While the machine cannot answer, what the records hold stays on screen and

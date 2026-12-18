@@ -18,8 +18,9 @@ it("shares a cold canonical query between equivalent pane mounts after the first
   const { projectSyncScope } = await import("../src/core/scopedSyncRegistry.js");
   const { createScopedSyncEngine } = await import("../src/core/scopedSyncEngine.js");
   const { createScopedTaskSyncCache } = await import("../src/core/scopedTaskSyncCache.js");
-  const firstParams = filters.taskListCacheParams(filters.taskListParams(projectId, { state: "open", label: "Bug" }));
-  const secondParams = filters.taskListCacheParams(filters.taskListParams(projectId, { state: "open", label: "bug" }));
+  const columns = [{ id: "closed", name: "Closed" }];
+  const firstParams = filters.taskListCacheParams(filters.taskListParams(projectId, { state: "open", label: "Bug" }, columns));
+  const secondParams = filters.taskListCacheParams(filters.taskListParams(projectId, { state: "open", label: "bug" }, columns));
   const scope = projectSyncScope(projectId, { state: "open", label: "Bug" });
   const mount = (params) => {
     const { project_id: _project, ...selected } = params;

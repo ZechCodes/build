@@ -12,8 +12,8 @@
     <title>Build — review is the product</title>
     <link rel="manifest" href="/app/static/manifest.webmanifest" />
     <link rel="prefetch" href="/app/static/html-preview-shell-v2.html" />
-    <meta name="theme-color" content="#f3f7f8" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#07151b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f4f4f4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#131313" media="(prefers-color-scheme: dark)" />
     <!-- Parser-blocking and above the bundle: the module below is deferred, so
          without this the first paint is the light theme for every dark-theme
          reader. A file rather than an inline block because the production CSP
@@ -34,53 +34,67 @@
     </div>
     <section id="hosted-transport-notice" class="hosted-transport-notice" aria-label="Hosted HTTPS disclosure" hidden></section>
     <div id="connection-announcement" class="sr-only" aria-live="polite" aria-atomic="true"></div>
-    <!-- The universal shell: the inbox rail (global, persistent), the view
-         column (toolbar / view body / console), and the agent rail at the
-         right edge of the view body. Branches add their view rail beside the
-         main content. The agent rail belongs to the selected
-         branch or task, so it sits below the toolbar, beside the tab content. -->
+    <!-- The universal shell: the side panel (the inbox and the one conversation
+         host, global and persistent) and the view column (toolbar / view body
+         / console). Which of the panel's two panes is on screen, and whether
+         the panel is docked or floats, is the layout's (core/layoutController.js);
+         the page in the view column never depends on it. -->
     <div id="shell">
       <!-- The colour iOS gives the status bar (styles/shell.css, #status-edge).
            First in the shell, so every region paints over it. -->
       <div id="status-edge" aria-hidden="true"></div>
       <header id="global-controls">
-        <button class="iconbtn" id="inbox-open" title="Open the inbox" aria-label="Open the inbox" aria-controls="inbox-rail" aria-expanded="false">
+        <button class="iconbtn" id="inbox-open" title="Open the inbox" aria-label="Open the inbox" aria-controls="side-panel" aria-expanded="false">
           <span class="inbox-open-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16l2 9v5H2v-5l2-9Z"/><path d="M2 14h5l2 3h6l2-3h5"/></svg></span>
           <span class="inbox-open-count" aria-hidden="true"></span>
         </button>
       </header>
-      <aside id="inbox-rail" aria-label="Inbox">
-        <div class="inbox-head">
-          <!-- The rail's two faces: the one list, or the projects. Painted by
-               core/inboxShell.js, which remembers the choice. -->
-          <div class="inbox-views" id="inbox-views" role="group" aria-label="Rail view"></div>
-          <div id="inbox-add" hidden></div>
-          <button class="inbox-new-project" id="inbox-new-project" type="button" title="New project" aria-label="New project"></button>
-          <button class="iconbtn pinbtn" id="inbox-collapse" type="button" title="Unpin the inbox" aria-label="Unpin the inbox" aria-pressed="true"></button>
-        </div>
-        <div id="inbox-list"></div>
-        <!-- The one-tap offer to turn on push notifications (#191), painted by
-             core/pushPrompt.js from its cached record. -->
-        <div class="push-prompt" id="push-prompt" hidden></div>
-        <div class="inbox-foot">
-          <button class="inbox-account" id="nav-account" type="button" title="Settings" aria-label="Settings"></button>
-          <div id="devpick" hidden></div>
-        </div>
-      </aside>
-      <!-- Narrow viewports overlay the rail; the scrim beneath it dismisses. -->
-      <div id="inbox-scrim"></div>
+      <div id="side-panel">
+        <aside id="inbox-rail" aria-label="Inbox">
+          <!-- The Inbox face's head is the list's own (core/conversationInbox.js
+               fills it, with a slot for the layout button); the Projects face
+               wears the one below it. -->
+          <div class="inbox-head" id="inbox-header"></div>
+          <div class="inbox-head" id="projects-header" hidden>
+            <span class="inbox-title"><span>Projects</span></span>
+            <button class="inbox-new-project" id="inbox-new-project" type="button" title="New project" aria-label="New project"></button>
+            <span data-inbox-layout-slot></span>
+          </div>
+          <div id="inbox-list"></div>
+          <!-- The one-tap offer to turn on push notifications (#191), painted by
+               core/pushPrompt.js from its cached record. -->
+          <div class="push-prompt" id="push-prompt" hidden></div>
+          <div class="inbox-foot">
+            <button class="inbox-account" id="nav-account" type="button" title="Settings" aria-label="Settings"></button>
+            <!-- The rail's two faces: the one list, or the projects. Painted by
+                 core/inboxShell.js, which remembers the choice. -->
+            <div class="inbox-views" id="inbox-views" role="group" aria-label="Rail view"></div>
+            <div id="devpick" hidden></div>
+          </div>
+        </aside>
+        <!-- The one place a conversation is read (core/conversationHost.js):
+             an agent's chat in #agent-rail or a task's discussion in
+             #task-chat, whichever page stands in the view column. -->
+        <section id="conversation-host" aria-label="Conversation" data-header="single" data-conversation="none">
+          <aside id="agent-rail" aria-label="Agent conversation"></aside>
+          <div id="task-chat"></div>
+          <p class="conversation-none">Select a conversation</p>
+        </section>
+      </div>
       <div id="view">
         <div id="toolbar"></div>
         <div id="view-body">
           <nav id="dir-rail" aria-label="Directory views"></nav>
           <main id="root"></main>
-          <aside id="agent-rail" aria-label="Agents"></aside>
         </div>
         <div id="console-region"></div>
-        <!-- The connection icon: how many machines are connected, and what is
-             being done about one that is not. It stands at the foot of the
-             conversation rail, clear of the composer. -->
-        <div id="connection-status" hidden></div>
+        <!-- The foot of the view column, on the console's bar: the way to this
+             page's agents, and the connection icon — how many machines are
+             connected, and what is being done about one that is not. -->
+        <div id="status-tools">
+          <button class="status-agents" id="agents-open" type="button" hidden></button>
+          <div id="connection-status" hidden></div>
+        </div>
       </div>
     </div>
     <div class="scrim" id="scrim"><div class="sheet" id="sheet"></div></div>

@@ -1057,11 +1057,12 @@ export function inboxRowHtml(entry, ui = {}) {
  * stay absent rather than gaining the live row's getting-started prompt. */
 function twoLineRowHtml(entry, ui, extra = [], facts = entry.facts || GETTING_STARTED) {
   const projectTag = projectTagHtml(entry, ui);
+  const factsHtml = rowReviewSummaryHtml(entry) + taskInboxFactsHtml(entry, facts);
   return `${rowOpenHtml(entry, ui, extra)}
     <div class="inbox-body">
       ${projectTag}
       <div class="inbox-line inbox-name">${rowStatusDotHtml(entry)}<span class="stitle">${esc(entry.name)}</span></div>
-      ${facts ? `<div class="inbox-facts">${rowReviewSummaryHtml(entry)}${taskInboxFactsHtml(entry, facts)}</div>` : ""}
+      ${factsHtml ? `<div class="inbox-facts">${factsHtml}</div>` : ""}
       <span class="warn" data-done-error hidden></span>
     </div>
     <div class="inbox-actions">${ui.quiet || entry.quiet ? "" : workspaceDoneHtml(entry, ui)}${menuHtml(entry, ui.openMenuKey === entry.key)}</div>

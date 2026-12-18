@@ -146,7 +146,7 @@ describe("a folded run drawn from its digest", () => {
     const digests = [digest(1, 5, 5)];
     const draw = (preview) => {
       const { entries } = timelineEntries(items.slice(-3), "Agent", "thread", digests, { previewItemsOf: () => preview });
-      document.body.innerHTML = entries[0].html;
+      document.body.innerHTML = entries.map((entry) => entry.html).join("");
       return document.querySelector(".thread-activity-group");
     };
 

@@ -9,7 +9,7 @@ import { esc } from "./text.js";
 
 const mutationSelectors = [
   "#tb-verb button", "#init-git", "[data-init-git]", "[data-workspace-action]", ".dcmt", ".pcx", ".cscancel", "[data-project-sync-base]", ".gittoolbar button", ".gtstash button", ".csbox button", ".gitdiscard", "[data-ref]", ".fcmt", "textarea", "input:not([type=search])", "[contenteditable=true]", "[data-project-create]", "[data-workspace-reclaim]",
-  ".fupload-action", "[data-bubble=add]", ".rail-newagent select", "[data-clear-start]", ".composer-chip-remove", ".composer-send", ".rail-remove", ".rail-harness-choice", ".rail-watch", ".file-save", "[data-upload-action]", ".fupload-new button", "[data-task-state]", "[data-task-assign]:not(.task-meta-chip)", "#task-status", "#task-priority", "#task-labels", "[data-task-index]",
+  ".fupload-action", "[data-bubble=add]", ".rail-newagent select", "[data-clear-start]", ".composer-chip-remove", ".composer-send", ".rail-remove", ".rail-harness-choice", ".rail-watch", ".file-save", "[data-upload-action]", ".fupload-new button", "[data-task-assign]:not(.task-meta-chip)", "#task-status", "#task-priority", "#task-labels", "[data-task-index]",
   "[data-review-comment]", "[data-review-verdict]", "[data-review-comment-batch]", "[data-review-reply]", "[data-review-reviewer]", "[data-review-refresh]",
   "[data-review-request-legacy]", "[data-review-close-legacy]", "[data-review-reopen]", "[data-review-repair]", "[data-review-reclaim]",
   "[data-review-retry-delivery]", "[data-review-retry]", "[data-review-recover]", "[data-review-draft-edit]", "[data-review-draft-remove]",
@@ -22,7 +22,18 @@ function mutationControl(node) {
   return node.matches(mutationSelectors) || node.closest("[data-archived-mutation]");
 }
 
-export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, archiveMutationHosts = [], onArchiveChanged = () => {} }) {
+/** A page stood without the shell has no conversation surface. The rail mounts
+ *  nothing there, and there is as little for the lock to hold. */
+const NOTHING_LOCKED = Object.freeze({ dispose() {} });
+
+/** The lock without the notice, for a surface that stands apart from the
+ *  project's page (#1661's conversation host): its mutation controls refuse
+ *  while its own project is archived, whatever page is open beside it. */
+export const mountArchivedProjectLock = (host, { deviceId, projectId }) => (host
+  ? mountArchivedProjectView(host, { deviceId, projectId, callRpc: null, notice: false })
+  : NOTHING_LOCKED);
+
+export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, archiveMutationHosts = [], onArchiveChanged = () => {}, notice = true }) {
   host.setAttribute("data-project-archive-state", "unknown");
   let active = true, project = null, support = {}, refusal = "", reading = 0;
   let banner = null;
@@ -82,9 +93,12 @@ export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, a
     const archived = projectIsArchived(project);
     publishArchiveState(archived);
     if (!archived && !locked.size && !banner && !refusal) return;
+    if (notice) paintNotice(archived);
+    lockControls();
+  }
+  function paintNotice(archived) {
     if (archived || refusal) paintBanner(archived);
     else { banner?.remove(); banner = null; }
-    lockControls();
   }
   function paintBanner(archived) {
     if (!banner?.isConnected) {

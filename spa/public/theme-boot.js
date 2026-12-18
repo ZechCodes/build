@@ -7,8 +7,8 @@
 // key, the attribute, and the two chrome colours in step with it — theme.js
 // takes ownership of all three the moment it loads.
 (function () {
-  var LIGHT = "#f3f7f8";
-  var DARK = "#07151b";
+  var LIGHT = "#f4f4f4";
+  var DARK = "#131313";
   var dark = false;
   try {
     var preference = localStorage.getItem("build.theme");

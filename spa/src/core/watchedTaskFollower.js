@@ -17,7 +17,6 @@
 import { subscribeCache } from "./localCache.js";
 import { contextFor } from "./deviceContexts.js";
 import { readReviewRowFacts, reviewRowsAddress } from "./taskReviewRowFacts.js";
-import { hasUnreadReviewServiceAsk } from "./trackerAttentionModel.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { tasksAddress, readTasksRecord } from "./trackerCache.js";
@@ -28,10 +27,7 @@ import { trailingRead } from "./trailingRead.js";
 import { createTaskUnreadDisplayOwner } from "./taskUnreadDisplay.js";
 
 const sessionOf = (deviceId) => contextFor(deviceId)?.session || null;
-const incompleteReviewSummary = (task, support) => support.verdictDelivery &&
-  task.unread_service_mentions === undefined && Boolean(task.review_summary);
-const followsDetail = (task, reviewSupport) => task?.watched === true &&
-  (!isFinished(task) || hasUnreadReviewServiceAsk(task, null, reviewSupport) || incompleteReviewSummary(task, reviewSupport));
+const followsDetail = (task) => task?.watched === true && !isFinished(task);
 
 /** Asks the machine for whatever session it is on when the read is made. */
 const callOn = (deviceId) => (method, params) => {
@@ -78,7 +74,7 @@ function followProject(project, onChange, dependencies) {
     tasks = next;
     tasksReady = true;
     notify();
-    await details.updateTasks(tasks.filter((task) => followsDetail(task, reviewSupport)));
+    await details.updateTasks(tasks.filter(followsDetail));
   }
 
   const reread = trailingRead(readTasks, { generationOf: () => sessionOf(deviceId) });
@@ -101,7 +97,7 @@ function followProject(project, onChange, dependencies) {
     if (disposed) return;
     ({ askedOnly, reviewSupport, runningAgentIds, projectAgentId, workspaces } = next);
     void rereadReviewFacts();
-    void details.updateTasks(tasks.filter((task) => followsDetail(task, reviewSupport)));
+    void details.updateTasks(tasks.filter(followsDetail));
     dependenciesReady = true;
     notify();
   });

@@ -1,15 +1,23 @@
-// The grouped Inbox owns no connection state. Keep controls mounted across feed
-// updates, and patch only visible rows so folded history stays cheap.
-import { harnessIconHtml } from "./harnessIcon.js";
+// The grouped Inbox owns no connection state. Its frame and its controls stay
+// mounted across feed updates, and only the rows in view are patched, so
+// folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
+import { GROUP_NAMES } from "./inboxGroups.js";
+import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
+import { ICON_CHECK_CHECK } from "./inboxIcons.js";
+import { GROUP_LABELS, inboxRowHtml } from "./inboxRowView.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
-import { esc } from "./text.js";
 import "../styles/inboxGroups.css";
 
-const labels = { unread: "Unread", working: "Working", idle: "Idle", done: "Done" };
-const empty = { unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
-  done: "Nothing completed in the last 72 hours" };
+const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
+  done: "Nothing completed in the last 72 hours", closed: "Nothing closed in the last 72 hours" });
+const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", closed: "Closed in the last 72 hours" });
+// The label is bare text: a group's direct `button span` is always a count.
+const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
+    ${ICON_CHECK_CHECK}Mark all read</button>`;
+const frames = new WeakMap(); // #inbox-list -> its mounted frame
 
 export function mountInboxAdd(host, onChoose) {
   host.innerHTML = menuButtonMarkup("", [
@@ -22,135 +30,122 @@ export function mountInboxAdd(host, onChoose) {
   return mountSplitMenu(host, { onChoose, liftFromScroller: false });
 }
 
-const section = ([id, label]) => `<section data-inbox-group="${id}">
-  <button type="button" class="conversation-heading" aria-controls="group-${id}">
-    ${ICON_CHEVRON_RIGHT}${label}${id === "done" ? "<small>72h</small>" : ""}<span></span>
-  </button>
-  <div class="conversation-fold" id="group-${id}"><div>
+const sectionHtml = (id) => `<section data-inbox-group="${id}">
+  <button type="button" class="conversation-heading" aria-controls="group-${id}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
+    ${ICON_CHEVRON_RIGHT}<b>${GROUP_LABELS[id]}</b><span></span>
+  </button>${id === "unread" ? MARK_READ : ""}
+  <div class="conversation-fold" id="group-${id}">
     <div class="conversation-rows"></div>
     <p class="conversation-empty"></p>
-  </div></div>
+  </div>
 </section>`;
 
-function frame(list) {
-  list.innerHTML = `<div class="conversation-filters">
-    <select data-inbox-filter="project" aria-label="Filter by project"></select>
-    <select data-inbox-filter="kind" aria-label="Filter by type">
-      <option value="">All types</option><option value="chat">Chats</option><option value="task">Tasks</option>
-    </select>
+const FRAME = `<div class="inbox-scroll">
+  <div class="inbox-open">
+    <div class="conversation-banner" hidden><div role="status"></div>
+      <button type="button" data-inbox-clear>Clear Filters</button>
+    </div>
+    <p class="conversation-notice" role="status" hidden></p>
   </div>
-  <div class="conversation-banner" hidden><div role="status"></div>
-    <button type="button" data-inbox-clear>Clear Filters</button>
-  </div>
-  ${Object.entries(labels).map(section).join("")}`;
-}
+  <div class="inbox-anchored"></div>
+</div>`;
 
-function paintFilters(list, { projects, projectKey, kind, hiddenUnread, onFilter, onClear }) {
-  const project = list.querySelector('[data-inbox-filter="project"]');
-  const choices = [new Option("All projects", ""), ...projects.map(item =>
-    new Option(item.clash ? `${item.name} · ${item.deviceName || item.deviceId}` : item.name, item.key))];
-  const same = choices.length === project.length && choices.every((option, index) =>
-    option.value === project[index].value && option.text === project[index].text);
-  if (!same) project.replaceChildren(...choices);
-  project.value = projectKey || "";
-  list.querySelector('[data-inbox-filter="kind"]').value = kind || "";
-  for (const select of list.querySelectorAll("[data-inbox-filter]")) {
-    select.classList.toggle("filtered", Boolean(select.value));
-    select.onchange = () => onFilter(select.dataset.inboxFilter, select.value || null);
+/** One listener serves every paint: it reads the model of the moment. */
+const ACTIONS = Object.freeze([
+  [".conversation-heading", (model, hit) => model.onToggle(hit.closest("[data-inbox-group]").dataset.inboxGroup)],
+  [".conversation-row", (model, hit) => model.onOpen(hit.dataset.key)],
+  ["[data-inbox-mark-read]", (model, hit) => hit.getAttribute("aria-disabled") !== "true" && model.onMarkRead?.()],
+  ["[data-inbox-clear]", (model) => model.onClear()],
+]);
+
+function onPress(frame, event) {
+  for (const [selector, act] of ACTIONS) {
+    const hit = event.target.closest(selector);
+    if (hit) return void act(frame.model, hit);
   }
-  paintBanner(list, hiddenUnread, projectKey || kind);
-  list.querySelector("[data-inbox-clear]").onclick = () => { onClear(); project.focus(); };
 }
 
-function paintBanner(list, hiddenUnread, filtered) {
-  const banner = list.querySelector(".conversation-banner");
-  banner.hidden = !hiddenUnread && !filtered;
-  const message = hiddenUnread === 1 ? "1 unread message is not shown" : `${hiddenUnread} unread messages are not shown`;
-  const status = banner.firstElementChild;
-  status.hidden = !hiddenUnread;
-  const text = hiddenUnread ? message : "";
-  if (status.textContent !== text) status.textContent = text;
+function mount(list) {
+  list.innerHTML = FRAME;
+  const scroll = list.firstElementChild;
+  const holder = list.ownerDocument.createElement("template");
+  holder.innerHTML = GROUP_NAMES.map(sectionHtml).join("");
+  const sections = Object.fromEntries([...holder.content.children].map((section) => [section.dataset.inboxGroup, section]));
+  const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
+    sections, model: null };
+  scroll.addEventListener("click", (event) => onPress(frame, event));
+  walkInboxWithArrows(scroll);
+  frames.set(list, frame);
+  return frame;
 }
 
-const shortTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-
-function timeLabel(ms, today) {
-  if (!Number.isFinite(ms)) return "";
-  const date = new Date(ms);
-  const format = date.toDateString() === today ? shortTime : shortDate;
-  return `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString())}">${esc(format.format(date))}</time>`;
+function say(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+  element.hidden = !text;
 }
 
-function rowContext(row, group, status) {
-  const held = row.unreadCount === 0 && status !== labels[group];
-  const agent = row.name === row.agentName ? null : row.agentName;
-  return [held && status, row.project, row.deviceName, agent, row.detail || row.facts].filter(Boolean).join(" · ");
+const hiddenUnreadText = (count) => (count === 1 ? "1 unread message is not shown" : `${count} unread messages are not shown`);
+
+function paintStatus(frame, { hiddenUnread, notice }) {
+  const banner = frame.open.querySelector(".conversation-banner");
+  banner.hidden = !hiddenUnread;
+  say(banner.firstElementChild, hiddenUnread ? hiddenUnreadText(hiddenUnread) : "");
+  say(frame.open.querySelector(".conversation-notice"), notice?.text || "");
 }
 
-function rowHtml(row, current, group, today) {
-  const task = row.kind === "task";
-  const icon = task ? ICON_SQUARE_CHECK : harnessIconHtml(row.provider);
-  const status = row.done ? "Done" : row.working ? "Working" : "Idle";
-  const context = rowContext(row, group, status);
-  const badge = row.unreadCount > 0 ? `<span class="conversation-count" role="img" aria-label="${row.unreadCount} unread">${row.unreadCount}</span>` : "";
-  return `<div class="conversation-row" data-kind="${row.kind}">
-    <button type="button" ${current ? 'aria-current="page"' : ""} title="${esc(row.name)} · ${esc(context)}">
-      <span class="conversation-icon" role="img" aria-label="${task ? "Task" : "Chat"}, ${status}">${icon}</span>
-      <span class="conversation-name">${esc(row.name)}</span>${timeLabel(row.lastMessageMs, today)}
-      <span class="conversation-context">${esc(context)}</span>${badge}
-    </button></div>`;
+function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
+  const button = section.querySelector("[data-inbox-mark-read]");
+  button.hidden = !expanded || (!count && !busy);
+  button.setAttribute("aria-disabled", String(busy));
+  button.setAttribute("aria-busy", String(busy));
+  button.title = `Mark ${count} ${count === 1 ? "conversation" : "conversations"} read`;
 }
 
-function paintSection(host, model, today) {
-  const id = host.dataset.inboxGroup;
+function paintSection(section, model) {
+  const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
+  section.hidden = id === "closed" && !rows.length;
   const expanded = model.expanded.has(id);
-  const button = host.querySelector(".conversation-heading");
-  button.setAttribute("aria-expanded", String(expanded));
-  button.querySelector("span").textContent = rows.length;
-  button.onclick = () => model.onToggle(id);
-  const fold = host.querySelector(".conversation-fold");
+  const heading = section.querySelector(".conversation-heading");
+  heading.setAttribute("aria-expanded", String(expanded));
+  say(heading.querySelector("span"), String(rows.length));
+  const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));
-  const hint = host.querySelector(".conversation-empty");
+  const hint = section.querySelector(".conversation-empty");
+  say(hint, id === "unread" && model.hiddenUnread ? "No matches" : EMPTY[id]);
   hint.hidden = Boolean(rows.length);
-  hint.textContent = id === "unread" && model.hiddenUnread ? "No matches" : empty[id];
-  const container = host.querySelector(".conversation-rows");
-  patchList(container, expanded ? rows : [], {
-    keyOf: row => row.key,
-    render: row => {
-      const render = () => rowHtml(row, row.key === model.activeKey, id, today);
+  const view = { group: id, activeKey: model.activeKey, now: model.now ?? Date.now() };
+  patchList(section.querySelector(".conversation-rows"), expanded ? rows : [], {
+    keyOf: (row) => row.key,
+    render: (row) => {
+      const render = () => inboxRowHtml(row, view);
       return row.kind === "task" ? model.renderTask(row, render) : render();
     },
   });
-  container.onclick = event => {
-    const row = event.target.closest(".conversation-row");
-    if (row) model.onOpen(row.dataset.key);
-  };
 }
 
-// A group change replaces the row even when its key is unchanged. Follow it
-// to its new button, or to the disclosure that now contains it.
-function preserveConversationFocus(list, groups) {
-  const focused = list.querySelector(".conversation-row button:focus");
-  if (!focused) return () => {};
-  const key = focused.closest(".conversation-row").dataset.key;
-  const previous = focused.closest("[data-inbox-group]").dataset.inboxGroup;
+/** What to do around a paint so that nothing the reader holds is lost. */
+function holdView(frame, model, fresh) {
+  const moved = fresh ? [] : misplacedGroups(frame, model.expanded);
+  if (moved.length) return groupTravel(frame, moved, model.expanded);
+  const restorePlace = fresh ? null : holdReaderPlace(frame);
   return () => {
-    if (document.activeElement === focused) return;
-    const row = [...list.querySelectorAll(".conversation-row")].find(node => node.dataset.key === key);
-    const group = Object.keys(groups).find(id => groups[id].some(item => item.key === key)) || previous;
-    const button = row?.querySelector("button") || list.querySelector(`[data-inbox-group="${group}"] .conversation-heading`);
-    button?.focus({ preventScroll: true });
+    clearTheFoot(frame);
+    restorePlace?.();
   };
 }
 
 export function renderInboxGroups(list, model) {
-  if (!list.querySelector(".conversation-filters")) frame(list);
-  paintFilters(list, model);
-  const restoreFocus = preserveConversationFocus(list, model.groups);
-  const today = new Date(model.now ?? Date.now()).toDateString();
-  for (const host of list.querySelectorAll("[data-inbox-group]")) paintSection(host, model, today);
+  const fresh = !frames.get(list)?.scroll.isConnected;
+  const frame = fresh ? mount(list) : frames.get(list);
+  frame.model = model;
+  const restoreFocus = holdInboxFocus(frame.scroll, model.groups);
+  const restoreView = holdView(frame, model, fresh);
+  paintStatus(frame, model);
+  placeGroups(frame, model.expanded);
+  for (const id of GROUP_NAMES) paintSection(frame.sections[id], model);
+  paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
   restoreFocus();
+  restoreView();
 }

@@ -1,0 +1,319 @@
+// The one place a conversation is read (#1661): the detail pane of the side
+// panel, whichever page stands behind it.
+//
+// A row of the list opens here. An agent's chat is the shell's (`core/shell.js`
+// stands the rail in `#agent-rail`); a task's discussion is the task chat's,
+// mounted in `#task-chat`, one per chosen task. Opening either leaves the page
+// alone: only Open in project moves it. Back turns the single panel to the
+// list and keeps the conversation mounted, so its draft and scroll are there
+// when the reader returns.
+
+import { go } from "../app.js";
+import { $ } from "../dom.js";
+import { mountArchivedProjectLock } from "./archivedProjectView.js";
+import { routeProjectKey } from "./deviceKey.js";
+import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
+import { layoutState, paneShown, revealFace, subscribeLayout } from "./layoutController.js";
+import { layoutMenuButtonHtml } from "./layoutMenu.js";
+import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
+import { surfaceContext } from "./surfaceContext.js";
+import { mountTaskChat as builtInTaskChat } from "./taskChat.js";
+import { subscribeFeed } from "./taskFeed.js";
+
+/** Chromium refuses `focus()` for a frame or two after an ancestor stops being
+ *  inert, so a move of focus is asked again each frame until it lands. */
+const FOCUS_FRAMES = 12;
+const FOCUSABLE = "button:not([disabled]), a[href], textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
+const LIST_ROWS = "#inbox-list [data-conversation-key], #inbox-list .conversation-row[data-key]";
+
+let host = null; // { element, mountTaskChat, navigate, stop }
+let task = null; // { key, row, chat, snapshot, header, stopFeed }
+let toldKey = null;
+let focusIntent = 0;
+// Focus resting on the panel itself until its conversation has somewhere to
+// put it: a project's rail stands up only once its owner is read from the
+// cache, and a rail paints its composer after its head. Watched while it lasts.
+let parked = null;
+const listeners = new Set();
+
+const headerFor = () => (layoutState().effective === "two" ? "compact" : "single");
+const detailShown = () => paneShown("detail");
+const singlePanel = () => layoutState().effective !== "two";
+
+function shownKind() {
+  if (task) return "task";
+  return chosenChat() ? "agent" : "none";
+}
+
+/** The key of the chosen conversation's row in the list, or null for none. */
+export function selectedConversationKey() {
+  if (task) return task.key;
+  const chosen = chosenChat();
+  const projectKey = chosen?.agentId ? routeProjectKey(chosen.route) : null;
+  return projectKey ? chatRowKey(projectKey, chosen.agentId) : null;
+}
+
+/** `listener()` whenever another conversation, or none, becomes the chosen one. */
+export function subscribeConversation(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function tellListeners() {
+  const key = selectedConversationKey();
+  if (key === toldKey) return;
+  toldKey = key;
+  for (const listener of [...listeners]) listener();
+}
+
+function fillTaskHeaderSlot() {
+  const slot = $("#task-chat")?.querySelector("[data-task-chat-header-slot]");
+  if (slot && !slot.firstElementChild) slot.innerHTML = layoutMenuButtonHtml();
+}
+
+function followTaskHeader() {
+  const header = headerFor();
+  if (!task || task.header === header) return;
+  task.header = header;
+  task.chat.setHeader(header);
+  fillTaskHeaderSlot();
+}
+
+/** Bring the host in line with the layout and with what is chosen. An agent
+ *  conversation asked for anywhere (a link, a notification) takes the pane
+ *  from a task's discussion. */
+function sync() {
+  if (!host) return;
+  if (task && chosenChat()) dropTask();
+  host.element.dataset.header = headerFor();
+  host.element.dataset.conversation = shownKind();
+  followTaskHeader();
+  // The task stays mounted on Back. Stop reads as soon as its pane is
+  // inert and reconsider visible comments when the pane returns.
+  if (task && task.visible !== detailShown()) {
+    task.visible = detailShown();
+    task.chat.visibilityChanged();
+  }
+  tellListeners();
+}
+
+/** Focus is nowhere the reader put it: refused (the body) or parked on the panel. */
+const focusAdrift = () => [null, document.body, host.element].includes(document.activeElement);
+
+/** Ask for focus until it lands or a later move replaces this one, so a
+ *  reversed navigation never has an old pane take focus back. A reader who
+ *  put focus somewhere meanwhile keeps it. */
+function moveFocus(attempt, landed) {
+  focusIntent += 1;
+  unpark();
+  const intent = focusIntent;
+  const ask = (framesLeft) => {
+    if (intent !== focusIntent || !host) return;
+    attempt();
+    if (landed() || framesLeft === 0) return;
+    requestAnimationFrame(() => host && focusAdrift() && ask(framesLeft - 1));
+  };
+  ask(FOCUS_FRAMES);
+}
+
+const focusQuietly = (element) => element?.focus({ preventScroll: true });
+// A touch keyboard would cover the conversation the reader just opened: there
+// focus goes to the pane, and the composer waits to be tapped.
+const typesOnGlass = () => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+/** The agent's composer. Never a control of the head: the rail repaints its
+ *  head as it stands up, and focus put there would fall off the page with it.
+ *  While there is nothing to type in, focus waits on the panel. */
+const agentFocusTarget = () => $("#agent-rail")?.querySelector("textarea:not([disabled])");
+
+const DETAIL_FOCUS = {
+  task: () => task.chat.focusComposer(),
+  agent: () => focusQuietly(agentFocusTarget()),
+  none: () => {},
+};
+
+/** Into the conversation; onto the panel itself while nothing in it can take
+ *  focus yet, so focus never stays behind on a row that has gone inert. */
+function focusDetail() {
+  const onGlass = typesOnGlass();
+  const inside = () => host.element.contains(document.activeElement);
+  moveFocus(() => {
+    if (!onGlass) DETAIL_FOCUS[shownKind()]();
+    if (!inside()) focusQuietly(host.element);
+    if (!onGlass && document.activeElement === host.element) park();
+  }, () => inside() && !parked);
+}
+
+function park() {
+  if (parked) return;
+  parked = new MutationObserver(promoteParkedFocus);
+  parked.observe(host.element, { childList: true, subtree: true });
+}
+
+function unpark() {
+  parked?.disconnect();
+  parked = null;
+}
+
+/** The conversation changed under parked focus: it may have a composer now.
+ *  A reader who took focus elsewhere meanwhile keeps it. */
+function promoteParkedFocus() {
+  if (document.activeElement === host?.element) DETAIL_FOCUS[shownKind()]();
+  if (document.activeElement !== host?.element) unpark();
+}
+
+const rowKeyOf = (row) => row.dataset.conversationKey ?? row.dataset.key;
+
+/** The row's control: the list draws a row as a box around its button. */
+const rowControl = (row) => (row.matches(FOCUSABLE) ? row : row.querySelector(FOCUSABLE));
+
+function listTarget(key) {
+  const row = [...document.querySelectorAll(LIST_ROWS)].find((candidate) => rowKeyOf(candidate) === key);
+  return (row && rowControl(row)) || $("#inbox-rail")?.querySelector(FOCUSABLE);
+}
+
+function focusList() {
+  const key = selectedConversationKey();
+  moveFocus(() => focusQuietly(listTarget(key)), () => Boolean($("#inbox-rail")?.contains(document.activeElement)));
+}
+
+function dropTask() {
+  if (!task) return;
+  const leaving = task;
+  task = null;
+  leaving.stopFeed();
+  leaving.lock.dispose();
+  leaving.chat.dispose();
+}
+
+function mountTask(row, context) {
+  dropTask();
+  releaseChat();
+  // The discussion refuses changes while its own project is archived, whatever
+  // page stands beside it.
+  const lock = mountArchivedProjectLock($("#task-chat"), { deviceId: row.deviceId, projectId: row.projectId });
+  const mounted = { key: row.key, row, chat: null, snapshot: null, header: headerFor(), visible: detailShown(), stopFeed: null, lock };
+  mounted.stopFeed = subscribeFeed((snapshot) => {
+    mounted.snapshot = snapshot;
+    mounted.chat?.feedMoved();
+  });
+  mounted.chat = host.mountTaskChat($("#task-chat"), {
+    deviceId: row.deviceId,
+    projectId: row.projectId,
+    projectKey: row.projectKey,
+    taskId: row.taskId,
+    callRpc: context.rpc,
+    writeOperations: context.writeOperations,
+    feed: () => mounted.snapshot,
+    header: mounted.header,
+    shown: detailShown,
+    backLabel: "Inbox",
+    onBack: closeConversation,
+    onOpenInProject: openInProject,
+  });
+  task = mounted;
+  fillTaskHeaderSlot();
+}
+
+function openTask(row) {
+  const context = host.mountTaskChat && surfaceContext(row);
+  if (!context) return host.navigate(row.route);
+  if (task?.key !== row.key) mountTask(row, context);
+  revealFace("detail");
+  return true;
+}
+
+function openAgent(row) {
+  dropTask();
+  return openChatRoute(row.route) || host.navigate(row.route);
+}
+
+/**
+ * Open a row of the list. The page behind stays where it is.
+ *
+ * On a single panel focus follows into the conversation unless `focus` is
+ * false; side by side it stays on the list, which is still there to walk.
+ * Returns true, or the outcome of the page navigation where a row has no
+ * conversation to stand here (its machine is unknown, or no task chat is built).
+ */
+export function openConversation(row, { focus = true } = {}) {
+  if (!host || !row) return false;
+  const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row);
+  if (opened !== true) return opened;
+  sync();
+  if (focus && singlePanel()) focusDetail();
+  return true;
+}
+
+/** Back: the list again, on the row the reader came from. The conversation
+ *  stays chosen and mounted. */
+export function closeConversation() {
+  if (!host) return;
+  revealFace("list");
+  focusList();
+}
+
+const taskPageRoute = ({ deviceId, projectId, taskId }) => ({ name: "trackerTask", deviceId, projectId, taskId });
+
+function agentPageRoute(chosen) {
+  if (!chosen) return null;
+  const { route, agentId } = chosen;
+  const onAgent = agentId && !route.agentView && !route.newAgent;
+  return onAgent ? { ...route, agent: agentId } : route;
+}
+
+/** Move the page, then put a floating panel away so the page is in view. */
+function openInProject(route) {
+  const settle = (accepted) => {
+    if (accepted) collapseChatOverPage();
+    return accepted;
+  };
+  const navigation = host.navigate(route);
+  return navigation instanceof Promise ? navigation.then(settle) : settle(navigation);
+}
+
+/** Open in project: take the page to where the chosen conversation lives. */
+export function openConversationInProject() {
+  if (!host) return false;
+  const route = task ? taskPageRoute(task.row) : agentPageRoute(chosenChat());
+  return route ? openInProject(route) : false;
+}
+
+const HEADER_ACTIONS = [
+  ["[data-chat-back]", closeConversation],
+  ["[data-chat-open-project]", openConversationInProject],
+];
+// A modified press on a link is the browser's: a new tab, a new window.
+const plainPress = (event) => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+
+function onHeaderPress(event) {
+  if (!plainPress(event)) return;
+  const action = HEADER_ACTIONS.find(([selector]) => event.target.closest?.(selector));
+  if (!action) return;
+  event.preventDefault();
+  action[1]();
+}
+
+/**
+ * Stand the host on `#conversation-host`. Returns the way out.
+ *
+ * `mountTaskChat` and `navigate` are the task chat and the router; a test
+ * passes its own.
+ */
+export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate = go } = {}) {
+  const element = $("#conversation-host");
+  if (!element) return () => {};
+  element.tabIndex = -1;
+  element.addEventListener("click", onHeaderPress);
+  const stops = [subscribeLayout(sync), subscribeChat(sync)];
+  host = { element, mountTaskChat, navigate };
+  sync();
+  return () => {
+    dropTask();
+    unpark();
+    for (const stop of stops) stop();
+    element.removeEventListener("click", onHeaderPress);
+    host = null;
+    toldKey = null;
+    listeners.clear();
+  };
+}

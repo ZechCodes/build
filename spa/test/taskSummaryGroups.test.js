@@ -53,7 +53,9 @@ describe("static agent streams", () => {
 
   it.each([false, true])("matches source group and priority order with disjoint membership (working=%s)", (working) => {
     const tasks = [];
-    for (const state of ["open", "closed"]) for (const status of columns.map(({ id }) => id)) {
+    const canonical = [...columns, { id: "closed" }];
+    for (const { id: status } of canonical) {
+      const state = status === "closed" ? "closed" : "open";
       for (const blocked of [false, true]) for (const deferred of [null, "waiting", "queued", "provisioning", "failed", "delivered"]) {
         for (const assignee of [null, { kind: "agent", agent_id: "agent-1" }, { kind: "agent", agent_id: "other" }]) {
           tasks.push(task(tasks.length + 1, { state, status, assignee, trackers: ["agent-1"],
@@ -64,7 +66,7 @@ describe("static agent streams", () => {
     }
     const source = [...tasks].sort(compareTaskSummaryNumber);
     const expected = agentTaskEntries(source, "agent-1", { working }).map(({ id, state }) => [id, state]);
-    const actual = agentTaskSummaryGroups(options({ working })).flatMap(({ id, params }) =>
+    const actual = agentTaskSummaryGroups(options({ working, columns: canonical })).flatMap(({ id, params }) =>
       tasks.filter((row) => matches(row, params)).sort(compareTaskSummaryPriority).map((row) => [row.id, id]));
     expect(actual).toEqual(expected);
     expect(new Set(actual.map(([id]) => id)).size).toBe(actual.length);

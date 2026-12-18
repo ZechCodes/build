@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #628: real cache announcements move mounted rows and project blocks. Time
 // alone also moves a row into Recent; no bridge session or polling is needed.
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -356,10 +356,15 @@ it("keeps the block selected when the open project conversation goes quiet (#121
 
 it("keeps the selected chat visible until five seconds after leaving, across read pushes and returns", async () => {
   const { App } = await import("../src/app.js");
+  // The row marked current is the conversation the shell stands, not the
+  // page's route alone (#1667): the page's route asks the shell for its chat.
+  const shell = await import("../src/core/shell.js");
   const choose = (agent) => {
     App.route = { name: "workspace", workspaceId: "work", projectId: "zulu", deviceId: DEVICE, agent };
+    shell.standShell(App.route);
     modules.inboxView.inboxListRouteChanged();
   };
+  onTestFinished(() => shell.stopShell());
   const feed = count => ({ items: [{ kind: "branch", entity_id: "run", project_id: "zulu",
     projectKey: DEVICE + "/zulu", deviceId: DEVICE, agents: [{ id: "reader", watched: true, unread_count: count }] }] });
   await modules.cache.writeCached(address("workspaces"), [{ ...workspace("work", "zulu", NOW, NOW), entity_id: "run" }]);
@@ -389,10 +394,10 @@ it("keeps the selected chat visible until five seconds after leaving, across rea
   expect(document.querySelectorAll(".conversation-row")).toHaveLength(1);
 });
 
-it("changes visible message times to dates at local midnight without a cache update", async () => {
-  const midnight = new Date(2026, 9, 17).getTime();
-  const last = midnight - 60000;
-  vi.setSystemTime(midnight - 10000);
+it("moves a visible message's clock on from Now to minutes without a cache update", async () => {
+  const minuteOld = new Date(2026, 9, 17).getTime();
+  const last = minuteOld - 60000;
+  vi.setSystemTime(minuteOld - 10000);
   await modules.cache.writeCached(address("workspaces"), [{ ...workspace("work", "zulu", NOW, NOW), entity_id: "run" }]);
   await modules.cache.writeCached(address("feed"), { items: [{ kind: "branch", entity_id: "run", project_id: "zulu",
     projectKey: DEVICE + "/zulu", deviceId: DEVICE, agents: [{ id: "reader", watched: true, unread_count: 1, last_message_at: last }] }] });
@@ -401,9 +406,9 @@ it("changes visible message times to dates at local midnight without a cache upd
   await modules.taskFeed.startFeed();
   const label = () => document.querySelector("#group-unread time")?.textContent;
   await vi.waitFor(() => expect(label()).toBeDefined(), WAIT);
-  const time = label();
-  await vi.advanceTimersByTimeAsync(midnight - Date.now() - 1);
-  expect(label()).toBe(time);
+  expect(label()).toBe("Now");
+  await vi.advanceTimersByTimeAsync(minuteOld - Date.now() - 1);
+  expect(label()).toBe("Now");
   await vi.advanceTimersByTimeAsync(1);
-  expect(label()).toBe(new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(last));
+  expect(label()).toBe("1m");
 });

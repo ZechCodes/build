@@ -383,8 +383,16 @@ fn approval_waits_terminal_review_outcomes_preserve_merge_and_assess_closures() 
                 .waiting_on[0]
                 .resolved_by
                 .as_deref(),
-            Some("done")
+            Some(exact_resolution)
         );
+        if terminal != PullRequestStatus::Merged {
+            let history = store.load_tracker_timeline(&done.id).unwrap();
+            assert!(history.iter().any(|entry| matches!(
+                entry, TimelineEntry::Event(event)
+                    if event.kind == TaskEventKind::Unblocked
+                    && event.payload["closed_without_done_task_ids"] == json!([review.id])
+            )));
+        }
         if terminal == PullRequestStatus::Merged {
             let remaining = store.waiting_on_summary(PROJECT, &work_done.id).unwrap();
             assert!(remaining.blocked);

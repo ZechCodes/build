@@ -106,7 +106,7 @@ it("reconciles a real agent removal into mounted task, list and board identities
       const { cache } = window.__layoutModules;
       const { deviceId, projectId, taskId, calls } = window.__removalReplay;
       const detail = await cache.readTaskRecord(deviceId, projectId, taskId);
-      const list = await cache.readTasksQueryRecord(deviceId, projectId, { project_id: projectId, state: "open" });
+      const list = await cache.readTasksQueryRecord(deviceId, projectId, { project_id: projectId });
       return {
         detail: detail.task.identities[removed],
         list: list.tasks.find((task) => task.id === taskId).identities[removed],

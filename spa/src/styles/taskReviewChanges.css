@@ -11,7 +11,7 @@
 .task-review-diff-scroll td.ln button { width: 100%; text-align: right; }
 .task-review-diff-scroll tr.task-review-anchor { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 .task-review-note, .task-review-limit, .task-review-error { padding: 10px; }
-.task-review-error { color: var(--danger, #c33); }
+.task-review-error { color: var(--red); }
 .task-review-limit { color: var(--ink2); }
 @media (max-width: 600px) {
   .task-review-file-head { flex-wrap: wrap; }

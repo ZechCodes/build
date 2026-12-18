@@ -43,24 +43,19 @@ const VIEWS = [
 ];
 
 /**
- * The four filters, in the order they are read.
+ * The three filters, in the order they are read.
  *
  * Each names the filter it writes, what it is called, which of
  * `filterOptions`' lists it offers, and whether it takes one answer or several.
  *
- * State and Column take one: they are questions with mutually exclusive
- * answers, and a board narrowed to two columns is not a board. They use the
- * same control in single-select mode all the same, so the bar reads as one
- * family rather than as two native selects beside two of ours.
- *
+ * Status takes one.
  * Labels and Assignee take several, any-of. A selection of several is said
  * differently for each (`summary`): label names are short and interchangeable,
  * so the filter names itself and counts them; an assignee is somebody, and the
  * first one is the most useful word on the bar.
  */
 const FILTERS = [
-  { name: "state", label: "State", offer: (options) => options.states },
-  { name: "status", label: "Column", offer: (options) => options.statuses },
+  { name: "status", label: "Status", offer: (options) => options.statuses },
   { name: "assignee", label: "Assignee", multi: true, summary: "first", offer: (options) => options.assignees },
   { name: "label", label: "Labels", multi: true, summary: "count", offer: (options) => options.labels },
 ];
@@ -147,8 +142,11 @@ export function mountTasksChrome(host, {
       // (#1224), and only where the Board and List draw top-level tasks.
       showSubtasks.hidden = !subtasks.offered || view === DASHBOARD_VIEW;
       showSubtasks.setAttribute("aria-pressed", String(subtasks.shown === true));
-      menus.forEach(({ offer, name, control }) => control.update(offer(options), chosenOf(filters[name])));
-      clear.hidden = !filtersAreSet(filters, view === DASHBOARD_VIEW ? NO_FILTERS : DEFAULT_FILTERS);
+      menus.forEach(({ offer, name, control }) => {
+        const selected = name === "status" ? filters.status || filters.state : filters[name];
+        control.update(offer(options), chosenOf(selected));
+      });
+      clear.hidden = !filtersAreSet(filters, view === LIST_VIEW ? DEFAULT_FILTERS : NO_FILTERS);
     },
     dispose() {
       menus.forEach(({ control }) => control.dispose());

@@ -21,7 +21,7 @@ const { bridgeCapabilities, dispatchChangeEvent, greetBridge, resetChangeEvents 
 const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
 const { readUserSession, userSessionAddress, writeUserSession } = await import("../src/core/userSessionCache.js");
 const { deleteCached, subscribeCache } = await import("../src/core/localCache.js");
-const { tasksAddress, tasksRecord, writeTasksRecord } = await import("../src/core/trackerCache.js");
+const { tasksRecord, writeTasksRecord } = await import("../src/core/trackerCache.js");
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -141,7 +141,7 @@ it("shows work finished while the user was away, across their return on another 
   await vi.waitFor(() => expect(doneRows()).toEqual([finished.id]));
   answerLate(answers.back);
 
-  // They comment on it, then leave for seven hours; the laptop reloads.
+  // They comment on an active task, then leave for seven hours; the laptop reloads.
   listed = answers.commented;
   pushed();
   await vi.waitFor(async () => expect((await readUserSession("dev-1"))?.last_activity_ms)
@@ -212,17 +212,18 @@ it("falls back to the 24-hour Done once an older bridge answers the list", async
 // bridge carries it, so a cold start paints the Done it will keep, with no
 // greeting and nothing answered.
 it("paints Done since you left off the cache before any bridge answers", async () => {
+  const deviceId = "done-cold-device";
   const projectId = answers.away.project_id;
   const finished = answers.away.tasks[0];
-  // The cache outlives each case's fresh factory: hold only what this reload has.
-  await deleteCached([userSessionAddress("dev-1"), tasksAddress("dev-1", projectId)]);
-  await writeUserSession("dev-1", answers.away);
-  await writeTasksRecord("dev-1", projectId, tasksRecord(answers.away.tasks, []));
+  // Use a separate device so the rollback's cached query cannot override the
+  // catalogue seeded for this cold open.
+  await writeUserSession(deviceId, answers.away);
+  await writeTasksRecord(deviceId, projectId, tasksRecord(answers.away.tasks, []));
   pane = mountTasksPane(host, {
     projectId,
     projectName: "Build",
-    deviceId: "dev-1",
-    projectKey: `dev-1|${projectId}`,
+    deviceId,
+    projectKey: `${deviceId}|${projectId}`,
     callRpc: () => new Promise(() => {}),
     catalog: () => ({ providers: [] }),
     refreshCatalog: async () => ({ providers: [] }),
@@ -230,7 +231,7 @@ it("paints Done since you left off the cache before any bridge answers", async (
     defaultView: "dashboard",
     navigate: () => {},
   });
-  expect(bridgeCapabilities("dev-1").tasks.doneSinceLeft).toBe(false);
+  expect(bridgeCapabilities(deviceId).tasks.doneSinceLeft).toBe(false);
   await vi.waitFor(() => expect(doneTab()).not.toBeNull());
   doneTab().click();
   await vi.waitFor(() => expect(doneRows()).toEqual([finished.id]));

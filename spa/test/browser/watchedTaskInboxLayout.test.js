@@ -6,18 +6,19 @@ import { ASK_TASK, QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, adoptWatchedTaskSess
 const rowFor = (page, id) => page.locator(`#inbox-list [data-key="tracker_task:${id}"]`);
 
 /** The grouped Inbox lists every watched task once as a conversation row (#1610):
- *  unfinished ones outside Done, finished ones in Done, unwatched ones nowhere. */
+ *  unfinished tasks in the live groups, recent outcomes in Done or Closed. */
 async function expectInboxConversationRows(page) {
   await page.evaluate(() => window.__layoutModules.inbox.setInboxView("inbox"));
   await page.locator("#inbox-list [data-inbox-group] > button").first().waitFor();
-  const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+  const folded = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (await folded.count()) await folded.first().click();
   const keysIn = (selector) => page.locator(`#inbox-list ${selector} .conversation-row[data-kind="task"]`)
     .evaluateAll((rows) => rows.map((row) => row.dataset.key).sort());
-  expect(await keysIn('[data-inbox-group]:not([data-inbox-group="done"])')).toEqual([
+  expect(await keysIn('[data-inbox-group]:not([data-inbox-group="done"], [data-inbox-group="closed"])')).toEqual([
     `tracker_task:${ASK_TASK}`, `tracker_task:${QUIET_TASK}`, "tracker_task:review-watched-task",
   ].sort());
-  expect(await keysIn('[data-inbox-group="done"]')).toEqual(["tracker_task:closed-watched-task", "tracker_task:done-watched-task"]);
+  expect(await keysIn('[data-inbox-group="done"]')).toEqual(["tracker_task:done-watched-task"]);
+  expect(await keysIn('[data-inbox-group="closed"]')).toEqual(["tracker_task:closed-watched-task"]);
   expect(await page.locator('#inbox-list [data-key="tracker_task:unwatched-task"]').count()).toBe(0);
   const context = (id) => page.locator(`#inbox-list .conversation-row[data-key="tracker_task:${id}"] .conversation-context`).textContent();
   expect(await context(QUIET_TASK)).toContain("Build");

@@ -380,7 +380,7 @@ impl AppState {
         // this workspace. Eligibility has been accepted; a later disk failure
         // does not undo the completed work or reopen its tasks.
         if matches!(&removal, Removal::Finish(finishing) if finishing.merged) {
-            self.close_tasks_of_finished_workspace(&workspace.project_id, &workspace.id);
+            self.complete_tasks_of_finished_workspace(&workspace.project_id, &workspace.id);
         }
         let root = boundary
             .validate_removal()

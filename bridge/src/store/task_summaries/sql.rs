@@ -345,8 +345,7 @@ pub(super) fn write_dependents_progress() -> String {
     format!("UPDATE tracker_task_summaries SET record={record} WHERE task_id=?1")
 }
 
-const REQUIRED_CHILD: &str =
-    "NOT c.later AND NOT c.review AND (c.state<>'closed' OR c.status='done')";
+const REQUIRED_CHILD: &str = "NOT c.later AND NOT c.review AND c.status<>'closed'";
 
 /// Direct children only, seeked through `tracker_tasks_by_parent` within the
 /// parent's own project. Counts and dash states share these child facts.
@@ -368,7 +367,7 @@ fn subtasks(id: &str) -> String {
         'required_done',COALESCE(SUM(({REQUIRED_CHILD}) AND status='done'),0),
         'later_open',COALESCE(SUM(later AND NOT review AND state='open' AND status<>'done'),0),
         'reviews_open',COALESCE(SUM(review AND state='open' AND status<>'done'),0),
-        'asks_open',COALESCE(SUM(asked),0)) END FROM ({children}) c)"
+        'asks_open',COALESCE(SUM(asked AND state='open' AND status NOT IN ('done','closed')),0)) END FROM ({children}) c)"
     )
 }
 

@@ -142,7 +142,7 @@ for (const { label, width, height, hasTouch } of [
       await mountProjectsFace(page, basePath);
       await page.evaluate(() => window.__layoutModules.view.setInboxView("inbox"));
       expect(await page.locator("#inbox-list .inbox-recent").count()).toBe(0);
-      expect(await page.locator("[data-inbox-group] .conversation-heading").count()).toBe(4);
+      expect(await page.locator("[data-inbox-group]:visible .conversation-heading").count()).toBe(4);
       await page.evaluate(() => window.__layoutModules.view.setInboxView("projects"));
       const toggles = page.locator(".inbox-project .inbox-recent-toggle");
       expect(await toggles.count()).toBe(2);

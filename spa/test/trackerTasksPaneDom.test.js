@@ -2051,6 +2051,21 @@ it.each([null, "closed", ["closed"]])("selects Closed then Done from one status 
   expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1", status: "done" });
 });
 
+it.each([
+  { state: "open", status: "ready" },
+  { state: "closed" },
+])("paints the old scoped rows for a saved status selection while offline (%j)", async (filters) => {
+  const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+  const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
+  const oldRow = task({ state: filters.state, status: "ready", title: "Cached from the previous selector" });
+  await updateUiState(address, () => ({ view: "list", filters, stateFilterTouched: true }));
+  await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", ...filters },
+    trackerCache.tasksRecord([oldRow], columns(), 120));
+  call = vi.fn(() => new Promise(() => {}));
+  await mount();
+  await vi.waitFor(() => expect(titles()).toEqual([oldRow.title]), { timeout: 3000 });
+});
+
 describe("what the tab opens on", () => {
   const OPEN_AND_CLOSED = [
     task({ number: 12, id: "task-12", title: "Still open", state: "open", status: "in_progress" }),

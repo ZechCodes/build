@@ -573,15 +573,32 @@ export function mountTasksPane(host, options) {
 
   const currentQuery = (serial) => !state.disposed && serial === querySerial;
 
-  function readLegacyBoardPreview(params) {
-    if (state.view !== BOARD_VIEW || params.state) return null;
-    return readCachedPaneQuery(state.deviceId, state.projectId, taskListCacheParams({ ...params, state: "open" }));
+  function legacyVisibilityParams(params, selectedStatus) {
+    if (params.state) return null;
+    if (selectedStatus === "closed") {
+      const { status: _status, ...rest } = params;
+      return { ...rest, state: "closed" };
+    }
+    return params.status || state.view === BOARD_VIEW ? { ...params, state: "open" } : null;
+  }
+
+  async function readPaneQuery(params, selectedStatus) {
+    const { deviceId, projectId } = state;
+    const query = await readCachedPaneQuery(deviceId, projectId, params);
+    if (query) return query;
+    const legacy = legacyVisibilityParams(params, selectedStatus);
+    if (!legacy) return null;
+    const preview = await readCachedPaneQuery(deviceId, projectId, taskListCacheParams(legacy));
+    if (!preview) return null;
+    const current = await readTasksQueryCached(deviceId, projectId, params);
+    return current ? { cached: current, params } : preview;
   }
 
   async function paintFromQuery(params, serial = querySerial) {
-    const query = await readCachedPaneQuery(state.deviceId, state.projectId, params)
-      || await readLegacyBoardPreview(params);
-    if (!currentQuery(serial) || !query) return;
+    const selectedStatus = state.filters.status;
+    const accepts = () => currentQuery(serial) && selectedStatus === state.filters.status;
+    const query = await readPaneQuery(params, selectedStatus);
+    if (!accepts() || !query) return;
     const { cached, params: cachedParams } = query;
     const record = cached.value;
     queryLoaded = true;
@@ -593,7 +610,7 @@ export function mountTasksPane(host, options) {
     state.displayAddress = wholeListIsNewer() ? tasksAddress(state.deviceId, state.projectId)
       : tasksQueryAddress(state.deviceId, state.projectId, cachedParams);
     await hydrateUnreadTasks();
-    if (!currentQuery(serial)) return;
+    if (!accepts()) return;
     // On a cold device the background whole-list pass may not have landed
     // yet. Until it does, this cache record is still the only cache-derived
     // source from which the menus can be built.

@@ -386,7 +386,7 @@ const sourceFingerprintParts = {
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["58c7713f", "b6f445e1", "631b6014", "c5c1f688", "9518354e", "b2a5ec34", "308cce1d", "46084e6a"],
+  "core/bridgeApi/v1/index.js": ["40f2d449", "da63eba2", "19608f2d", "fea2ab63", "5fc3a8bd", "7c32ebc4", "2eda69c2", "9e265b52"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -572,7 +572,7 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
-  "core/trackerTasksPane.js": ["93d9327b", "7dc7de64", "89dcab14", "02df03f5", "998c6e8b", "ebaa8a88", "3df93c3d", "ea697be6"],
+  "core/trackerTasksPane.js": ["9dd57a8f", "4f8954f4", "8daec6bd", "1fc57dd1", "98a0077f", "68c528d4", "7c9e94fb", "92ecd629"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["cbe761e1", "c2d640df", "6e5ae232", "9e8d4fc2", "a7930685", "8b573640", "7c618763", "9155c84b"],

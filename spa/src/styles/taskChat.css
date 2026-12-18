@@ -12,8 +12,7 @@
 
 .task-chat {
   --task-chat-side: 20px;
-  --task-chat-gutter: 40px;
-  --task-chat-avatar: 28px;
+  --task-chat-avatar: 16px;
   display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%;
   background: var(--chat, var(--panel)); color: var(--text, var(--ink));
 }
@@ -23,8 +22,7 @@
 /* ── Header ─────────────────────────────────────────────────────────────
    Single panel: back, a rule, the breadcrumb, then the shell's slot and Open
    in project at the far right; the title and who it is with sit beneath as
-   their own block. Two columns (`data-header="compact"`): no back and no
-   breadcrumb, and the heading shares the row with the two icons. */
+   their own block. In two columns the title leads the header actions. */
 .task-chat-header {
   flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
   padding: 10px var(--task-chat-side) 12px; border-bottom: 1px solid var(--line);
@@ -37,6 +35,7 @@
     color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
 .task-chat-back { margin-left: -6px; }
+.task-chat[data-header="single"] [data-projects-back] { order: -1; }
 .task-chat-open { width: 28px; justify-content: center; padding: 0; }
 .task-chat-back:hover, .task-chat-open:hover { background: var(--hover, var(--row-hover)); color: var(--text, var(--ink)); }
 .task-chat-back:focus-visible, .task-chat-open:focus-visible, .task-chat-run:focus-visible,
@@ -71,6 +70,7 @@
 
 .task-chat[data-header="compact"] .task-chat-header { flex-wrap: nowrap; align-items: flex-start; }
 .task-chat[data-header="compact"] .task-chat-heading { order: 0; flex: 1 1 auto; padding-top: 0; }
+.task-chat[data-header="compact"] [data-projects-back] { margin-left: 0; }
 .task-chat[data-header="compact"] .task-chat-title { font-size: 17px; }
 
 /* ── Transcript ────────────────────────────────────────────────────────── */
@@ -82,20 +82,15 @@
 .task-chat-earlier { display: block; margin: 0 auto 8px; }
 .task-chat-transcript { list-style: none; margin: 0; padding: 0; }
 
-.task-chat-item {
-  display: grid; grid-template-columns: var(--task-chat-gutter) minmax(0, 1fr);
-  padding-top: 2px;
-}
+.task-chat-item { padding-top: 2px; }
 /* A new speaker, or the same one after a divider or a pause, opens a block. */
 .task-chat-item.has-head { padding-top: 14px; }
-.task-chat-gutter { min-width: 0; }
-.task-chat-gutter .task-avatar {
-  flex: none; width: var(--task-chat-avatar); height: var(--task-chat-avatar); font-size: 12px;
-}
-.task-chat-gutter .task-avatar .rail-harness-icon,
-.task-chat-gutter .task-avatar .rail-harness-icon svg { width: var(--task-chat-avatar); height: var(--task-chat-avatar); }
 .task-chat-column { min-width: 0; }
-.task-chat-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.task-chat-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
+.task-chat-head > :is(.task-avatar, .chat-avatar) {
+  flex: none; width: var(--task-chat-avatar); height: var(--task-chat-avatar); font-size: 9px;
+}
+.task-chat-head .task-avatar :is(.rail-harness-icon, svg) { width: 12px; height: 12px; }
 .task-chat-name { font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-chat-time { flex: none; color: var(--secondary, var(--dim)); font-size: 12px; font-variant-numeric: tabular-nums; }
 .task-chat-body { margin-top: 2px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -104,7 +99,7 @@
 
 /* What the agent asked the reader: the same message, marked at its left edge. */
 .task-chat-question {
-  margin-top: 6px; padding: 8px 12px;
+  margin-top: 6px; margin-inline-start: -14px; padding: 8px 12px;
   border-inline-start: 2px solid var(--mint, var(--accent)); border-radius: 0 8px 8px 0;
   background: color-mix(in srgb, var(--mint, var(--accent)) 7%, transparent);
 }

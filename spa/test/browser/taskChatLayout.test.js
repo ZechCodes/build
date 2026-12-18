@@ -93,7 +93,7 @@ function boxes() {
     host: box("#task-chat"), header: box(".task-chat-header"), back: box("[data-task-chat-back]"),
     crumb: box("[data-task-chat-crumb]"), title: box("[data-task-chat-title]"), identity: box("[data-task-chat-identity]"),
     open: box("[data-task-chat-open]"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
-    avatar: box(".task-chat-message.has-head .task-avatar"), name: box(".task-chat-message.has-head .task-chat-name"),
+    avatar: box(".task-chat-message .task-chat-head > :is(.task-avatar, .chat-avatar)"), name: box(".task-chat-message.has-head .task-chat-name"),
     body: box(".task-chat-message.has-head .task-chat-body"), send: box("[data-task-chat-send]"),
     unread: box("[data-task-chat-unread]"), unreadLabel: box("[data-task-chat-unread] span"),
     scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight,
@@ -125,10 +125,10 @@ it("stands the single-panel header, transcript and reply box in one column on a 
     expect(seen.overflowsSideways).toBe(false);
     // Everything is read: it opens at the end.
     expect(seen.scrollTop + seen.clientHeight).toBeGreaterThanOrEqual(seen.scrollHeight - 2);
-    // A 28px round face in a 40px gutter, the name and the words on one edge.
-    expect([seen.avatar.width, seen.avatar.height]).toEqual([28, 28]);
-    expect(seen.name.left).toBeCloseTo(seen.avatar.left + 40, 0);
-    expect(seen.body.left).toBeCloseTo(seen.name.left, 0);
+    expect([seen.avatar.width, seen.avatar.height]).toEqual([16, 16]);
+    expect(seen.avatar.left).toBeCloseTo(seen.title.left, 0);
+    expect(seen.name.left).toBeCloseTo(seen.avatar.right + 6, 0);
+    expect(seen.body.left).toBeCloseTo(seen.title.left, 0);
     expect([seen.send.width, seen.send.height]).toEqual([30, 30]);
     // An empty reply box is one line and its row of controls.
     expect(seen.composer.height).toBeLessThan(110);

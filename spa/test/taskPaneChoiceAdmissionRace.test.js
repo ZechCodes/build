@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 
 const scope = { deviceId: "choice-admission-race", projectId: "proj-1" };
-const dimensions = ["state", "status", "label", "assignee"];
-const values = { state: ["open"], status: ["ready"], label: ["returned"], assignee: ["none"] };
+const dimensions = ["status", "label", "assignee"];
+const values = { status: ["ready"], label: ["returned"], assignee: ["none"] };
 const page = (dimension, choices = values[dimension]) => ({ project_id: scope.projectId, dimension, choices });
 const deferred = () => {
   let resolve;
@@ -36,7 +36,7 @@ function afterRejectedFirstAdmission(returnToList) {
   let armed = true;
   vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (key) {
     const request = original.call(this, key);
-    if (this.transaction.mode !== "readwrite" || !armed || !String(key).endsWith("|tracker-filter-choices|state")) return request;
+    if (this.transaction.mode !== "readwrite" || !armed || !String(key).endsWith("|tracker-filter-choices|status")) return request;
     armed = false;
     let complete = false, callback;
     this.transaction.addEventListener("complete", () => { complete = true; }, { once: true });
@@ -56,12 +56,12 @@ function afterRejectedFirstAdmission(returnToList) {
 
 it.each([1, 3])("serves %i return demands after refusal but before its transaction completes with one fresh round", async (presses) => {
   const pending = new Map(dimensions.map((dimension) => [dimension, deferred()]));
-  const rpc = vi.fn((_method, { dimension }) => rpc.mock.calls.length <= 4
+  const rpc = vi.fn((_method, { dimension }) => rpc.mock.calls.length <= dimensions.length
     ? pending.get(dimension).promise : Promise.resolve(page(dimension)));
   controller = createReads(options(rpc));
   await controller.ready;
   const first = controller.refresh();
-  await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(4));
+  await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(dimensions.length));
   enabled = false;
   const returns = [];
   let completedAtReturn, callsAtReturn;
@@ -71,15 +71,15 @@ it.each([1, 3])("serves %i return demands after refusal but before its transacti
     for (let press = 0; press < presses; press += 1) returns.push(controller.ensure());
     callsAtReturn = rpc.mock.calls.length;
   });
-  for (const [dimension, reply] of pending) reply.resolve(page(dimension, dimension === "state" ? ["closed"] : values[dimension]));
+  for (const [dimension, reply] of pending) reply.resolve(page(dimension, dimension === "status" ? ["closed"] : values[dimension]));
   await first;
   await Promise.all(returns);
   expect(completedAtReturn).toBe(false);
   expect(returns).toHaveLength(presses);
-  expect(callsAtReturn).toBe(4);
-  await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(8));
-  await vi.waitFor(async () => expect(await readChoices(scope, "state")).toMatchObject({
-    choices: ["open"], complete: true, refreshing: false,
+  expect(callsAtReturn).toBe(dimensions.length);
+  await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(dimensions.length * 2));
+  await vi.waitFor(async () => expect(await readChoices(scope, "status")).toMatchObject({
+    choices: ["ready"], complete: true, refreshing: false,
   }));
   expect(rpc.mock.calls.map(([, params]) => params.dimension)).toEqual([...dimensions, ...dimensions]);
 });
@@ -95,5 +95,5 @@ it("does not reissue first pages on ensure after an RPC error", async () => {
   await controller.refresh();
   await Promise.all([controller.ensure(), controller.ensure(), controller.ensure()]);
   expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
-  expect(rpc).toHaveBeenCalledTimes(4);
+  expect(rpc).toHaveBeenCalledTimes(dimensions.length);
 });

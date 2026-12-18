@@ -3,7 +3,8 @@
 //
 // One entry per top-level row — a message under its sequence, a folded run
 // under the sequence it starts at, a lifecycle event under its own — so the
-// keyed reconciler leaves a row nobody changed exactly where it is. A folded
+// keyed reconciler leaves a row nobody changed exactly where it is. The line
+// ruled above the first entry of a day is a row too, under that day. A folded
 // run keeps its children out of the document until it is opened. The tail
 // can show five rows below its head.
 
@@ -35,7 +36,9 @@ describe("the timeline's keyed rows", () => {
   it("keys a message by its sequence, a run by its first, and an event by its own", () => {
     const built = build([message(1, "start"), toolCall(2, "Read a.js"), toolCall(3, "Read b.js"), lifecycle(4)]);
 
-    expect(keysOf(built)).toEqual(["1", "2", "4"]);
+    // The message here carries no time, so the day is ruled above the first
+    // entry that does.
+    expect(keysOf(built)).toEqual(["1", "date:2026-09-06", "2", "4"]);
     expect(built.itemCount).toBe(4);
   });
 
@@ -69,7 +72,7 @@ describe("the timeline's keyed rows", () => {
       { digests, unreadFrom: 70 });
     const timeline = drawn(built);
     const run = timeline.querySelector("[data-activity-run]");
-    expect(keysOf(built)).toEqual(["unread", "50", "81"]);
+    expect(keysOf(built)).toEqual(["date:2026-09-06", "unread", "50", "81"]);
     expect(built.entryKeyOf(70)).toBe("50");
     expect(cutRunKeyAt(timeline, 75)).toBe("50");
     expect(run.dataset.activityFrom).toBe("5");
@@ -123,7 +126,9 @@ describe("the timeline's keyed rows", () => {
   it("draws the run open without asking for children a second time", () => {
     const items = [toolCall(2, "Read a.js")];
 
-    expect(build(items, { openRuns: new Set(["2"]) }).entries[0].html).not.toBe(build(items).entries[0].html);
+    const runHtml = (built) => built.entries.find((entry) => entry.key === "2").html;
+
+    expect(runHtml(build(items, { openRuns: new Set(["2"]) }))).not.toBe(runHtml(build(items)));
   });
 });
 

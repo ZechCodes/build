@@ -27,16 +27,14 @@ for (const { label, width, floating } of [
   it.each([false, true])(`preserves main's row padding and dots in the production ${label} (grouped: %s)`, async (grouped) => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await mountStatusDotInbox(page, basePath, { grouped });
-      await page.evaluate(({ css, floating }) => {
+      await mountStatusDotInbox(page, basePath, { grouped, floating });
+      await page.evaluate(({ css }) => {
         document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => node.remove());
         const sheet = document.createElement("style");
         sheet.textContent = css;
         document.head.appendChild(sheet);
-        document.body.classList.toggle("inbox-collapsed", floating);
-        document.body.classList.toggle("inbox-popover-open", floating);
         document.querySelector('[data-key="workspace:layout-device/attention"]').classList.add("active");
-      }, { css: productionCss, floating });
+      }, { css: productionCss });
       const measurements = await page.locator(".inbox-entry").evaluateAll((rows) => rows.map((row) => {
         const rail = document.querySelector("#inbox-rail");
         const panel = rail.getBoundingClientRect();
@@ -45,9 +43,12 @@ for (const { label, width, floating } of [
         const dot = row.querySelector(".inbox-status-dot")?.getBoundingClientRect();
         const css = getComputedStyle(row);
         const innerLeft = panel.left + rail.clientLeft;
+        // The docked panel is a share of the window (34vw), so its width is
+        // seldom whole: measure its inner edge, not the rounded clientWidth.
+        const innerRight = panel.right - parseFloat(getComputedStyle(rail).borderRightWidth);
         return { key: row.dataset.key, quiet: row.classList.contains("inbox-quiet"),
           padding: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft],
-          left: bounds.left - innerLeft, right: panel.left + rail.clientLeft + rail.clientWidth - bounds.right,
+          left: bounds.left - innerLeft, right: innerRight - bounds.right,
           name: name.left - innerLeft, dot: dot && { left: dot.left - innerLeft, right: dot.right - innerLeft },
           radius: css.borderRadius };
       }));

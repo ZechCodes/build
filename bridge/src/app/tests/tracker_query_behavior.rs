@@ -217,11 +217,8 @@ fn assert_roster_streams(app: &mut AppState, project: &str) {
         assert_eq!(groups[2], vec!["blocked", "waiting"]);
         assert_eq!(groups[3], vec!["tracked"]);
         assert_eq!(groups[4], vec!["review"]);
-        assert_eq!(groups[5], vec!["done"]);
-        assert_eq!(
-            groups[6],
-            vec!["closed_done", "closed_review", "closed_backlog"]
-        );
+        assert_eq!(groups[5], vec!["closed_done", "done"]);
+        assert_eq!(groups[6], vec!["closed_review", "closed_backlog"]);
         assert_disjoint(groups);
     }
 }

@@ -33,6 +33,7 @@ vi.mock("../src/connection.js", () => ({
 vi.mock("../src/core/inboxView.js", () => ({ inboxListRouteChanged: vi.fn(), mountInboxList: vi.fn(), setInboxView: vi.fn() }));
 import { initDevicePicker, markNothingAnswers, paintDevicePicker } from "../src/devices.js";
 import { rememberDeviceFilter, resetDeviceFilterCache } from "../src/core/deviceFilter.js";
+import { disposeLayout, initLayout, setPanelOpen } from "../src/core/layoutController.js";
 import { nothingAnswersMark } from "../src/core/text.js";
 import {
   adoptBridgeSelection, adoptDeviceSession, contextFor, knownDeviceContext, resetDeviceContexts, setContextOffline,
@@ -71,11 +72,19 @@ const deviceAnswering = (deviceId) =>
   adoptDeviceSession({ deviceId, call: async () => ({}), close: () => {}, peer: () => {}, onCarrier: () => {} });
 
 describe("custom device picker", () => {
-  it("reveals device settings by closing the rail on a phone", () => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
-    document.querySelector(".device-picker-toggle").click();
-    document.querySelector('[data-settings-device="a"]').click();
-    expect(document.body.classList.contains("inbox-collapsed")).toBe(true);
+  it("reveals device settings by putting the floating panel away on a phone", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    await initLayout();
+    try {
+      setPanelOpen(true);
+      expect(document.body.classList.contains("panel-open")).toBe(true);
+      document.querySelector(".device-picker-toggle").click();
+      document.querySelector('[data-settings-device="a"]').click();
+      expect(go).toHaveBeenCalledWith({ name: "device", id: "a" });
+      expect(document.body.classList.contains("panel-open")).toBe(false);
+    } finally {
+      disposeLayout();
+    }
   });
   it("keeps an online device's cog routing to settings", () => {
     document.querySelector(".device-picker-toggle").click();

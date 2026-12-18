@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
+import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
+  ...hostedLayoutModule,
 };
 const { withPage } = await useLayoutSession([], [Object.values(modules)]);
 
@@ -39,7 +41,7 @@ async function seedActionLog({ count, earlierRun }) {
   await paint();
   await startFeed();
   mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, panelOpen: true,
+    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method) => method === "models.list" ? { providers: [] } : {},
   });
   window.repaintActionLog = () => {
@@ -68,7 +70,9 @@ function measureToggle(head) {
   const action = head.closest(".thread-activity-run").querySelector(".thread-task-action");
   const time = head.querySelector("time");
   return {
-    button: textMetrics(button), action: textMetrics(action),
+    // The disclosure label follows a rotating chevron. Its box, rather
+    // than the first letter after it, lines up with the actions below.
+    button: { ...textMetrics(button), left: button.getBoundingClientRect().left }, action: textMetrics(action),
     timestampAtRight: time.getBoundingClientRect().right === head.getBoundingClientRect().right,
     marker: getComputedStyle(head, "::before").content,
   };
@@ -81,7 +85,10 @@ function keptState() {
     sameToggle: run.querySelector("button") === toggle,
     focused: document.activeElement === toggle,
     sameRows: rows.every((row) => run.querySelector(`[data-sequence="${row.dataset.sequence}"]`) === row),
-    animations: run.getAnimations({ subtree: true }).length,
+    // The disclosure chevron rotates on a press. No transcript row should move.
+    animations: run.getAnimations({ subtree: true }).filter((animation) =>
+      !(animation.effect.target === toggle && animation.effect.pseudoElement === "::before"
+        && animation.transitionProperty === "transform")).length,
     scroll: scroller.scrollTop,
     top: head.getBoundingClientRect().top,
   };
@@ -89,9 +96,10 @@ function keptState() {
 
 async function mountActionLog(page, basePath, count, earlierRun = false) {
   page.setDefaultTimeout(5000);
-  const shell = shellHtml(page.viewportSize().width === 390 ? "phone" : "desktop").replaceAll("chat-menu-groups", "Action log");
+  const shell = shellHtml().replaceAll("chat-menu-groups", "Action log");
   await mountLayout(page, shell, { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, modules, basePath);
+  await page.evaluate(standHostedLayout);
   await page.evaluate(seedActionLog, { count, earlierRun });
 }
 
@@ -196,14 +204,15 @@ it.each(viewports)("makes the entire action disclosure row clickable at $width p
     await mountActionLog(page, basePath, 6, true);
     const head = page.locator('[data-activity-run="24"] .thread-activity-group-head');
     const toggle = head.locator("button");
-    const minimumWidth = viewport.width === 390 ? 282 : 356;
+    // Compare the hit area with the actual transcript column in this layout.
+    const rowWidth = await head.evaluate((element) => element.closest(".thread-activity-run").getBoundingClientRect().width);
 
     async function expectFullTarget(preview) {
       const target = await head.evaluate(measureHitTarget);
       expect(target).toMatchObject({ misses: 0, preview, timestamp: true });
-      expect(target.width).toBeGreaterThanOrEqual(minimumWidth);
+      expect(target.width).toBeCloseTo(rowWidth, 0);
       expect(target.height).toBeGreaterThanOrEqual(18);
-      expect(target.samples).toBeGreaterThanOrEqual(minimumWidth * 18);
+      expect(target.samples).toBeGreaterThanOrEqual(Math.floor(rowWidth) * 18);
     }
 
     await head.scrollIntoViewIfNeeded();

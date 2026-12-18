@@ -26,7 +26,7 @@ use super::protocol::{
 use super::protocol_failure::{ConnectionFailureKind, ProtocolFailure, SessionEventKind};
 use super::state::{CodexSessionState, SessionEffect, SessionEvent};
 use super::translator::CodexActivityTranslator;
-use crate::harness::surfaces::{AgentSurfaces, SurfaceRevision};
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity, SurfaceRevision};
 use crate::harness::{
     publish_context, ActivityReport, AgentSession, AgentStatus, Harness, HarnessError,
     SessionStatusSnapshot, Turn, TurnChoiceSupport, TurnContext, TurnReceiptSnapshot,
@@ -1507,6 +1507,20 @@ impl AgentSession for CodexAppServerSession {
 
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.core.surfaces.lock().unwrap().snapshot()
+    }
+
+    fn surface_activity(&self) -> SurfaceActivity {
+        self.core
+            .surfaces
+            .lock()
+            .unwrap()
+            .subagents
+            .activity_summary()
+    }
+
+    fn surfaces_with_activity(&self) -> (Option<AgentSurfaces>, SurfaceActivity) {
+        let surfaces = self.core.surfaces.lock().unwrap();
+        (surfaces.snapshot(), surfaces.subagents.activity_summary())
     }
 
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {

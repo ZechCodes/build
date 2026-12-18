@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::protocol::{
     ItemLifecycle, ServerNotification, ThreadMetadataNotification, ThreadReadResult,
 };
-use crate::harness::surfaces::{AgentSurfaces, SurfaceAgent};
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity, SurfaceAgent};
 
 const MAX_SUBAGENTS: usize = 128;
 const LABEL_LIMIT: usize = 160;
@@ -20,6 +20,7 @@ const SEEN_EVENT_LIMIT: usize = 256;
 #[derive(Debug, Default)]
 pub struct CodexSubagents {
     agents: Vec<TrackedAgent>,
+    activity: SurfaceActivity,
     seen_events: VecDeque<(ItemLifecycle, String, String, &'static str)>,
     hydration_in_flight: Option<(String, u64, u64)>,
 }
@@ -162,6 +163,18 @@ impl CodexSubagents {
         })
     }
 
+    pub(super) fn activity_summary(&self) -> SurfaceActivity {
+        self.activity
+    }
+
+    fn refresh_activity(&mut self) {
+        self.activity = SurfaceActivity::from_execution(
+            self.agents.iter().map(|agent| &agent.surface),
+            &[],
+            &[],
+        );
+    }
+
     /// Applies only descriptive/configuration metadata for a child thread.
     /// Lifecycle notifications stay isolated by the session.
     pub fn apply_thread_metadata(
@@ -229,6 +242,7 @@ impl CodexSubagents {
                 changed = true;
             }
         }
+        self.activity = SurfaceActivity::default();
         changed
     }
 
@@ -336,7 +350,11 @@ impl CodexSubagents {
             return false;
         }
         if let Some(agent) = self.agents.iter_mut().find(|agent| agent.surface.id == id) {
-            return update(agent, false);
+            let changed = update(agent, false);
+            if changed {
+                self.refresh_activity();
+            }
+            return changed;
         }
         if self.agents.len() == MAX_SUBAGENTS {
             let evicted = self
@@ -355,6 +373,7 @@ impl CodexSubagents {
         };
         update(&mut agent, true);
         self.agents.push(agent);
+        self.refresh_activity();
         true
     }
 
@@ -897,6 +916,10 @@ mod tests {
             held.snapshot().unwrap().subagents[0].state.as_deref(),
             Some("running")
         );
+        assert_eq!(
+            held.activity_summary(),
+            held.snapshot().unwrap().activity_summary()
+        );
         held.apply(&item(json!({
             "id":"finished", "type":"subAgentActivity", "agentPath":"worker",
             "agentThreadId":"child", "kind":"completed"
@@ -910,6 +933,7 @@ mod tests {
             held.snapshot().unwrap().subagents[0].state.as_deref(),
             Some("done")
         );
+        assert_eq!(held.activity_summary(), SurfaceActivity::default());
         held.apply(&item_at(
             ItemLifecycle::Started,
             json!({
@@ -923,6 +947,7 @@ mod tests {
             held.snapshot().unwrap().subagents[0].state.as_deref(),
             Some("failed")
         );
+        assert_eq!(held.activity_summary(), SurfaceActivity::default());
     }
 
     #[test]

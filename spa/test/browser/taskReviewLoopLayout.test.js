@@ -100,7 +100,8 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await mountRejectedBoard(page, basePath);
       const card = page.locator('[data-task="rejected-review"]');
       expect(await card.locator(".task-review-summary").textContent()).toContain("Rejected");
-      expect(await card.getAttribute("data-status")).toBe("done");
+      expect(await card.getAttribute("data-status")).toBe("closed");
+      expect(await page.locator('[data-column="closed"] [data-task="rejected-review"]').count()).toBe(1);
       await card.scrollIntoViewIfNeeded();
       await assertNoOverflow(page);
       await captureLayout(page, `review-rejected-board-${label}.png`);

@@ -1,8 +1,8 @@
-/* The shell positions Inbox. Reserve its space when the rail overlays the view. */
+/* The shell positions the inbox opener. Reserve its space while the side panel floats. */
 .toolbar {
   display:flex; flex-wrap:nowrap; align-items:center; gap:4px;
   min-height:44px; min-width:0; padding:0 10px 0 var(--toolbar-gutter);
-  transition:padding-left 240ms cubic-bezier(.2,.8,.2,1);
+  transition:padding-left var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
 body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 @media (max-width:900px) {

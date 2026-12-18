@@ -1,3 +1,6 @@
+import { taskNoticeCardOf } from "./taskNoticeCard.js";
+import { isTaskNotice } from "./trackerNotice.js";
+
 // How much of a conversation the reader wants drawn.
 //
 // A conversation holds four kinds of thing: what the agent DID (tool calls,
@@ -95,7 +98,7 @@ const isOwnTaskAction = (item) => Boolean(item?.data?.task_action);
  *  same reason the action line above is: the narrowest level is for what is
  *  happening to this agent's work, and whether it survives should not depend
  *  on which fields the bridge happens to set on a notice. */
-const isTrackingNotice = (item) => Boolean(item?.data?.from_build && item?.data?.from_task);
+const isTaskNotification = (item) => isTaskNotice(item.data) || Boolean(taskNoticeCardOf(item.data));
 
 /** What each level admits. One predicate per level rather than a ladder of
  *  conditionals: a level is a way of reading the thread, and adding one should
@@ -104,7 +107,7 @@ const SHOWN_AT_LEVEL = {
   all: () => true,
   messages: isMessage,
   agent: (item) =>
-    isMessage(item) && (isOwnTaskAction(item) || isTrackingNotice(item) || !isBetweenAgents(item)),
+    isMessage(item) && (isOwnTaskAction(item) || isTaskNotification(item) || !isBetweenAgents(item)),
 };
 
 const shownAt = (level) => SHOWN_AT_LEVEL[level] || SHOWN_AT_LEVEL[DEFAULT_LEVEL];

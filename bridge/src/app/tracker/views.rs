@@ -16,6 +16,7 @@ pub(in crate::app) fn task_json(project_id: &str, task: &Task) -> Value {
     let object = value.as_object_mut().expect("a task serializes as object");
     object.remove("project_path");
     object.remove("activity_session");
+    object.remove("ask_attention_after");
     object.insert("project_id".to_string(), json!(project_id));
     value
 }
@@ -42,14 +43,19 @@ pub(in crate::app) fn read_task_json(
 }
 
 pub(super) fn put_ask_attention(task: &Task, timeline: &[TimelineEntry], row: &mut Value) {
-    row["has_pending_asks"] = json!(timeline
-        .iter()
-        .any(|entry| matches!(entry, TimelineEntry::Comment(comment) if comment.ask_pending)));
+    row["has_pending_asks"] = json!(
+        !task.is_finished()
+            && timeline.iter().any(
+                |entry| matches!(entry, TimelineEntry::Comment(comment) if comment.ask_pending)
+            )
+    );
     row["has_unread_transient_mentions"] = json!(
-        task.watched
+        !task.is_finished()
+            && task.watched
             && timeline
                 .iter()
                 .filter(|entry| after(task.read_through.as_deref(), entry_id(entry)))
+                .filter(|entry| after(task.ask_attention_after.as_deref(), entry_id(entry)))
                 .any(transient_mention)
     );
 }

@@ -21,6 +21,7 @@
 // rows this gives it, by key, into a list it keeps; the filter bar above them
 // is mounted once and lives in core/trackerPaneChrome.js.
 
+import { taskStatus } from "./trackerModel.js";
 import { esc } from "./text.js";
 import { actorHref } from "./trackerIdentity.js";
 import { actorName } from "./trackerLineWords.js";
@@ -30,7 +31,6 @@ import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummary
 import {
   ageHtml,
   assignPressLabel,
-  closedChipHtml,
   numberHtml,
   priorityMarkHtml,
   rowAssigneeHtml,
@@ -56,10 +56,7 @@ import {
  */
 const factsHtml = (task, columns, nowMs, reading) =>
   [
-    // Closed leads, because it changes how everything after it reads: a column
-    // on a closed task is where it stopped, not where it is.
-    closedChipHtml(task.state),
-    statusChipHtml(columns, task.status, reviewerWords(task, reading)),
+    statusChipHtml(columns, taskStatus(task), reviewerWords(task, reading)),
     taskStalledHtml(task),
     taskReviewSummaryHtml(taskReviewSummaryFor(task, reading.reviewFacts?.get(task.id)), reading.reviewSupport),
     ageHtml(task.updated_at, nowMs),

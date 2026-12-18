@@ -8,8 +8,7 @@
 // mints in a scratch directory of its own.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const collapseChat = vi.fn();
-const mountAgentRail = vi.fn(() => ({ collapse: collapseChat, dispose: vi.fn() }));
+const mountAgentRail = vi.fn(() => ({ collapse: vi.fn(), dispose: vi.fn() }));
 vi.mock("../src/core/agentRail.js", () => ({ mountAgentRail: (...args) => mountAgentRail(...args) }));
 
 const openCreateWorkspaceWizard = vi.fn();
@@ -55,6 +54,7 @@ vi.mock("../src/core/taskFeed.js", () => ({
 import { App, render, unmountView } from "../src/app.js";
 import { renderProject } from "../src/views/projectView.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts } from "../src/core/deviceContexts.js";
+import { disposeLayout, initLayout, paneShown, setPanelOpen } from "../src/core/layoutController.js";
 import { standShell, stopShell } from "../src/core/shell.js";
 import { fakeSession } from "./deviceSessionFixture.js";
 
@@ -109,7 +109,6 @@ beforeEach(() => {
   document.body.innerHTML =
     '<div id="toolbar"><span id="tb-verb"></span></div><nav id="dir-rail"></nav><div id="root"></div><aside id="agent-rail"></aside><div id="console-region"></div>';
   mountAgentRail.mockClear();
-  collapseChat.mockClear();
   mountTasksPane.mockClear();
   renderFilesTab.mockClear();
   mountProjectChanges.mockClear();
@@ -132,6 +131,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  disposeLayout();
   expect(elsewhere).not.toHaveBeenCalled();
   App.viewDispose?.();
   App.viewDispose = null;
@@ -450,23 +450,30 @@ describe("the project's rail", () => {
   });
 
   // A press switches the tab in place, so the shell's route rule never sees a
-  // navigation (#62): where the chat lies over the page, the press puts it away
-  // itself, and beside the page it leaves it be.
-  it("puts the chat away on a press where it lies over the page", async () => {
-    widthIs(390);
+  // navigation (#62): where the inbox panel floats over the page, the press
+  // puts it away itself, and docked beside the page it leaves it be.
+  const openProjectWithPanel = async (width) => {
+    widthIs(width);
+    document.body.insertAdjacentHTML("afterbegin",
+      '<button id="inbox-open"></button><div id="side-panel"><aside id="inbox-rail"></aside><section id="conversation-host"></section></div>');
+    await initLayout();
+    setPanelOpen(true);
     await openProject();
     await vi.waitFor(() => expect(mountAgentRail).toHaveBeenCalledTimes(1));
+  };
+
+  it("puts the panel away on a press where it floats over the page", async () => {
+    await openProjectWithPanel(390);
+    expect(paneShown("panel")).toBe(true);
     pressProjectTab("workspaces");
-    expect(collapseChat).toHaveBeenCalledTimes(1);
+    expect(paneShown("panel")).toBe(false);
     expect(document.querySelector(".project-rows")).not.toBeNull();
   });
 
-  it("leaves the chat open on a press where it stands beside the page", async () => {
-    widthIs(1400);
-    await openProject();
-    await vi.waitFor(() => expect(mountAgentRail).toHaveBeenCalledTimes(1));
+  it("leaves the panel open on a press where it stands beside the page", async () => {
+    await openProjectWithPanel(1400);
     pressProjectTab("workspaces");
-    expect(collapseChat).not.toHaveBeenCalled();
+    expect(paneShown("panel")).toBe(true);
   });
 
   it("offers the Project settings cog on the project surface", async () => {

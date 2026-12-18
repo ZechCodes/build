@@ -3,7 +3,7 @@
   "since": "2.0.0",
   "params": {
     "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
-    "reason": "fixed in build/tasks-board"
+    "reason": "The old board is being retired"
   },
   "result": {
     "task": {
@@ -13,7 +13,7 @@
       "title": "Kanban drag does not persist",
       "body": "Dragging a card to In review puts it back on the next paint.",
       "state": "closed",
-      "status": "in_progress",
+      "status": "closed",
       "labels": [
         "bug",
         "ui"

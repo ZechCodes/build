@@ -50,10 +50,8 @@ const action = (sequence, title, act, assignee = null) => ({
 /**
  * A run of lines between two ordinary messages.
  *
- * Deliberately mixed: both row kinds, all three actor kinds, a title far too
- * long for a phone and one short enough to need no ellipsis, and the raw
- * `commented_on` token the bridge actually sends. The measurement is only
- * worth taking over rows that cover what goes wrong.
+ * Deliberately mixed: both row kinds, long and short titles, and the raw
+ * `commented_on` token the bridge sends for an agent's own action.
  */
 export const TASK_LINE_ITEMS = [
   message(0, "A normal message before the run, so the gap either side can be measured."),
@@ -93,7 +91,7 @@ export const TASK_LINE_ITEMS = [
   }),
   notice(45, "Workspace tasks as a tab of the workspace page, with the workspace rail beside it", { actor: "user", action: "closed" }),
   notice(47, "A named project worker retains its own identity", {
-    actor: { kind: "agent", agent_id: "project-worker", identity: workerIdentity }, action: "commented",
+    actor: { kind: "agent", agent_id: "project-worker", identity: workerIdentity }, action: "commented", comment_id: "tc-47",
   }),
   notice(48, "A cached project worker is named without an inline identity", { actor: "project-worker", action: "moved", to: "in_review" }),
   notice(49, "A project worker assignee keeps its harness", { actor: "user", action: "assigned",
@@ -169,18 +167,19 @@ describe("the markup the browser measurement is taken over", () => {
     expect(host.querySelectorAll(".thread-action")).toHaveLength(3);
   });
 
-  it("holds purpose-aware project worker names and harness marks", () => {
+  it("includes compact comment cards with and without comment anchors", () => {
     const host = document.createElement("div");
     host.innerHTML = rendered();
-    for (const [sequence, name, selector] of [[47, "Astra", ".thread-task-by"], [48, "Astra", ".thread-task-by"],
-      [49, "Astra", ".thread-task-to"], [50, "Agent 7", ".thread-task-by"]]) {
-      const section = host.querySelector(`[data-task-notice="task-${sequence}"] ${selector}`);
-      expect(section.querySelector(".thread-task-agent-name").textContent).toBe(name);
-      expect(section.querySelector('[data-harness-icon="codex_app_server"]')).toBeTruthy();
-      expect(section.querySelector(".is-project")).toBeNull();
+    for (const [sequence, label, anchor = ""] of [
+      [41, "Comment"], [47, "Comment", "#comment-tc-47"], [48, "Moved to In review"],
+      [49, "Assigned"], [50, "Comment"],
+    ]) {
+      const card = host.querySelector(`a.thread-task-notice-card[data-task-notice="task-${sequence}"]`);
+      expect(card).not.toBeNull();
+      expect(card.querySelector(".thread-task-notice-label").textContent).toBe(label);
+      expect(card.querySelector(".thread-task-agent-name")).toBeNull();
+      expect(card.getAttribute("href")).toBe(`#/device/dev-1/project/proj-1/tasks/task-${sequence}${anchor}`);
     }
-    expect(host.querySelector('[data-task-notice="task-41"] .thread-task-agent-name').textContent).toBe("Build");
-    expect(host.querySelector('[data-task-notice="task-41"] .is-project')).toBeTruthy();
   });
 
   // #42: one screenshot has to show all four, or it cannot show that no two

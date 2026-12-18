@@ -8,7 +8,8 @@ const nonempty = (draft) => Boolean(draft.body?.trim());
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const successful = (row) => row?.acknowledged && !row.unresolved && row.state === "succeeded";
 const failure = (row) => row?.state === "failed" || row?.unresolved || row?.state === "result_expired";
-const failureMessage = (row) => row?.error?.message || row?.confirmation?.error?.message || "A pending comment could not be sent. Edit the pending comments and try again.";
+const failureDetails = (row) => row.error || row.confirmation?.error;
+const failureMessage = (row) => failureDetails(row)?.message || "A pending comment could not be sent. Edit the pending comments and try again.";
 const paramsFor = (taskId, draft) => ({ task_id: taskId, body: draft.body.trim(),
   ...(draft.anchor ? { anchor: draft.anchor } : {}), ...(draft.replyTo ? { reply_to: draft.replyTo } : {}) });
 
@@ -89,7 +90,8 @@ export function createTaskReviewBatch(options) {
     const rows = operationRows();
     const bad = submission.operations.map((operation) => rows.find((row) => row.operationId === operation.operationId)).find(failure);
     const error = bad ? failureMessage(bad) : submission.enqueueError || "";
-    return { ...value, submission: { ...submission, status: error ? "failed" : "queued" }, error };
+    return { ...value, submission: { ...submission, status: error ? "failed" : "queued" }, error,
+      ...(bad ? { failure: { operationId: bad.operationId, code: failureDetails(bad)?.code } } : {}) };
   }
   async function hydrate() {
     const serial = ++readSerial;

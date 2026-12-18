@@ -280,8 +280,8 @@ mod tests {
              the user locked it.\n\n\
              Only message the user if necessary, such as a decision only they can make. \
              Otherwise handle or leave the workspace without posting to the user. If a \
-             user decision is necessary, ask one question on the linked task and leave the \
-             workspace alone.\n\n\
+             user decision is necessary, ask one question on the linked task if it is active. If it is \
+             Done or Closed, file an active task for the decision. Leave the workspace alone while you wait.\n\n\
              For each workspace that is not locked, decide: merge it (branch reviewed and \
              green: merge to main, then reclaim_workspace), delete it (abandoned or \
              superseded: delete_workspace), or leave it. Never delete a workspace with \
@@ -315,7 +315,7 @@ mod tests {
             "earlier days. This message is from Build, not from the user.\n\nLocked by the user"
         ));
         assert!(
-            digest.ends_with("ask one question on the linked task and leave the workspace alone."),
+            digest.ends_with("Leave the workspace alone while you wait."),
             "nothing to decide about when everything is locked: {digest}"
         );
     }

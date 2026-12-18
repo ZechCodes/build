@@ -824,15 +824,15 @@ async function landOwnershipList(context, kind, rows, before, fence) {
   await writeSessionList(reading, kind, incoming, before);
 }
 
-/** Board digests only include the pin. The device journal owns membership
- * but carries neither working clocks nor the inbox dates of project workers. */
-async function refreshScopedProjectRoster(context, entityId, messageFacts) {
+/** A scoped project row only observes its pin. Confirm each project's worker
+ * activity through the complete roster, keeping membership in the journal. */
+async function refreshScopedProjectRuntime(context, entityId) {
   if (!entityId) return;
   const address = projectAgentsAddress(context.deviceId, entityId);
   const held = await heldValue(context, entityId, address.kind);
-  if (!held?.agents?.some((agent) => agent.id !== held.pinned_agent_id
-    && (agent.working || (messageFacts && agent.watched !== false)))) return;
-  const active = () => context.active() && deviceScopedSyncOwns(context.deviceId);
+  if (!held?.agents?.some((agent) => agent.id !== held.pinned_agent_id)) return;
+  const active = () => context.active() && deviceScopedSyncOwns(context.deviceId)
+    && bridgeCapabilities(context.deviceId).agents?.projectWorkers;
   if (!active()) return;
   const fence = pushFence();
   const roster = await ask(context, "agent.list", { entity_id: entityId, include_project_workers: true },
@@ -848,7 +848,7 @@ async function refreshProjectAgents(context, projects, entityId = null, afterWri
   const owners = projects || await heldValue(context, "", "projects") || [];
   const targeted = owners.filter((project) => !entityId || (project.entity_id || project.run_id) === entityId);
   if (deviceScopedSyncOwns(context.deviceId)) {
-    await Promise.all(targeted.map((project) => refreshScopedProjectRoster(context, project.entity_id || project.run_id, capabilities.inbox?.messageFacts)));
+    await Promise.all(targeted.map((project) => refreshScopedProjectRuntime(context, project.entity_id || project.run_id)));
     return;
   }
   const owner = context;

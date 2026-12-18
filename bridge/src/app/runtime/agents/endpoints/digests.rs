@@ -1,6 +1,7 @@
 use super::DigestScope;
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::board::views::seconds_since;
+use crate::app::runtime::sessions::CapturedAgentSurfaces;
 use crate::app::workspaces::AgentDigestKey;
 use crate::app::{AppState, TabKey};
 use crate::harness::harness_for;
@@ -85,7 +86,7 @@ struct AgentDigest {
     compaction: Box<dyn FnOnce() -> Value + Send>,
     opening_title: Option<String>,
     inbox: InboxMessageFacts,
-    surfaces: Option<Box<dyn FnOnce() -> Value + Send>>,
+    surfaces: CapturedAgentSurfaces,
     project_role: Option<ProjectRole>,
 }
 
@@ -267,7 +268,7 @@ impl AppState {
                 .then(|| thread.first_user_line(TITLE_MAX_CHARS))
                 .flatten(),
             inbox: InboxMessageFacts::capture(thread, working),
-            surfaces: tab.and_then(|tab| tab.surfaces),
+            surfaces: tab.map(|tab| tab.surfaces).unwrap_or_default(),
             project_role: agent.project_role,
         }
     }
@@ -277,6 +278,7 @@ impl AgentDigest {
     fn render(self) -> Value {
         #[cfg(test)]
         crate::app::snapshot_projection::work_counts::agent();
+        let (surface_activity, surfaces) = self.surfaces.render();
         let mut digest = json!({
             "id": self.id,
             "watched": self.watched,
@@ -297,6 +299,7 @@ impl AgentDigest {
             "working": self.working,
             "turn_open": self.turn_open,
             "working_time": self.working_time.map(|(since, seconds)| json!({ "since": since, "seconds": seconds })),
+            "surface_activity": surface_activity,
             "choice_revision": self.choice_revision,
             "has_terminal": self.has_terminal,
             "can_interrupt": self.can_interrupt,
@@ -316,8 +319,8 @@ impl AgentDigest {
         });
         digest["compaction"] = (self.compaction)();
         self.inbox.insert(&mut digest);
-        if let Some(surfaces) = self.surfaces {
-            digest["surfaces"] = surfaces();
+        if let Some(surfaces) = surfaces {
+            digest["surfaces"] = surfaces;
         }
         if let Some(role) = self.project_role {
             digest["project_role"] = json!(role);

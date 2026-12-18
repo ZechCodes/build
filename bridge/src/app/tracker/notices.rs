@@ -337,13 +337,14 @@ fn finished_untrack(event: &TaskEvent) -> Option<&str> {
     .flatten()
 }
 
-/// Whether an event is the one that finished the task: a move to Done, or a
-/// close.
-fn finishes(event: &TaskEvent) -> bool {
+/// A lifecycle event that records a terminal board status.
+pub(super) fn finishes(event: &TaskEvent) -> bool {
     event.kind == TaskEventKind::Closed
         || (event.kind == TaskEventKind::Moved
-            && event.payload.get("to").and_then(serde_json::Value::as_str)
-                == Some(crate::tracker::DONE_STATUS))
+            && matches!(
+                event.payload.get("to").and_then(serde_json::Value::as_str),
+                Some(crate::tracker::DONE_STATUS | crate::tracker::CLOSED_STATUS)
+            ))
 }
 
 pub(super) fn notice_envelope(task: &Task) -> TaskEnvelope {

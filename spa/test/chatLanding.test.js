@@ -79,6 +79,40 @@ describe("the opening landing's bounded read wait", () => {
     landing.dispose();
   });
 
+  it("keeps following late images after the composer moves the bottom, until the reader takes over", () => {
+    const body = document.createElement("div");
+    let height = 1000;
+    Object.defineProperty(body, "scrollHeight", { get: () => height });
+    let resize;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const landing = createOpeningPosition(() => {});
+    const end = () => {
+      body.scrollTop = height - body.clientHeight;
+      return true;
+    };
+    const first = paint(landing, body);
+    end();
+    first.onLand(true, end);
+
+    height += 18;
+    end(); // The floating composer reserves more space and follows the new end.
+    resize();
+    height += 663;
+    resize();
+    expect(body.scrollTop).toBe(1381);
+
+    body.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
+    body.scrollTop -= 400;
+    height += 300;
+    resize();
+    expect(body.scrollTop).toBe(981);
+    landing.dispose();
+  });
+
   it("cancels stale frame corrections on switches and disposal", () => {
     const landing = createOpeningPosition(() => {});
     const body = document.createElement("div");

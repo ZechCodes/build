@@ -3791,7 +3791,8 @@ fn completing_an_item_releases_its_retained_key_byte_charge() {
 
 #[test]
 fn app_server_spec_reuses_codex_mcp_config_without_experimental_flags() {
-    let options = spawn_options();
+    let mut options = spawn_options();
+    options.cwd = "/home/me/.build/worktrees/project.v2".into();
     let context = harness_context();
     let choice = selected_choice();
     let app = super::CodexAppServerHarness
@@ -3817,9 +3818,9 @@ fn app_server_spec_reuses_codex_mcp_config_without_experimental_flags() {
         .iter()
         .any(|arg| arg.contains("experimental") || arg.contains("multi_agent")));
     let trust = |args: &[String]| {
-        args.iter()
-            .find(|arg| arg.starts_with("projects.") && arg.ends_with(".trust_level=\"trusted\""))
-            .cloned()
+        args.windows(2)
+            .find(|pair| pair[0] == "--config" && pair[1].starts_with("projects="))
+            .map(|pair| pair[1].clone())
     };
     assert_eq!(
         trust(&app.args),

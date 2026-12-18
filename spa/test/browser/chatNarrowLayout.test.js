@@ -3,11 +3,8 @@
 // column's width and every bubble and paragraph beside it was cut off at the
 // left. Measured in Chromium at 390px with the rail's production styles.
 //
-// #323: #217 stacked a notice too long for its line — the action, then "by"
-// and the agent, then the workspace — and the maintainer found three lines a
-// notice bad looking. Now every task notice and every action line is exactly
-// ONE line: it never wraps, and one too long for the width ends in an
-// ellipsis. The workspace is not on the line at all.
+// Task cards may wrap their titles on a small screen. The agent's own
+// action lines retain their one-line layout.
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
@@ -105,7 +102,7 @@ it("the conversation fits a 390px phone: nothing scrolls it sideways", async () 
       const overflowing = [...scroller.querySelectorAll(
         // A task line's own parts run past its end on purpose: the line
         // clips them with an ellipsis (#323), so the line is what is measured.
-        ".thread-message, .thread-task-notice, .thread-task-action, .viewing-context-chip, .thread-body > p",
+        ".thread-message, .thread-task-notice, .thread-task-notice-card, .thread-task-action, .viewing-context-chip, .thread-body > p",
       )].filter((element) => element.getBoundingClientRect().right > right + 0.5)
         .map((element) => element.className || element.tagName);
       return { scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth, overflowing,
@@ -131,6 +128,7 @@ function measureTaskLines() {
     return {
       text: line.textContent.replace(/\s+/g, " ").trim(),
       notice: line.hasAttribute("data-task-notice"),
+      card: line.matches(".thread-task-notice-card"),
       oneLine: box(line).height <= lineHeight + 1,
       // Nothing inside the line wraps onto a second one either: every part
       // sits inside the line's own band.
@@ -151,23 +149,24 @@ function measureTaskLines() {
 
 const OWN_LINES = ["Moved #320 to “Done”", "Linked #320", "Commented on #321"];
 
-it("on a phone every task line is one line, a long one ending in an ellipsis", async () => {
+it("fits full task cards and keeps agent actions on one line on a phone", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     const lines = await page.evaluate(measureTaskLines);
     expect(lines).toHaveLength(10);
     for (const line of lines) {
       expect(line, line.text).toMatchObject({
-        oneLine: true, partsOnOneLine: true, ellipsis: true, withinRow: true,
-        numberStyled: true, workspaces: 0, underlined: 0,
+        partsOnOneLine: true, withinRow: true, numberStyled: true, workspaces: 0, underlined: 0,
       });
+      if (line.card) expect(line.clipped, line.text).toBe(false);
+      else expect(line).toMatchObject({ oneLine: true, ellipsis: true });
     }
     const said = (number) => lines.find((line) => line.text.includes(`#${number} `) || line.text.endsWith(`#${number}`)).text;
-    // #323's wording: the number leads a notice from elsewhere, and the
-    // agent's own name stands for it, without its workspace.
-    expect(said(212)).toBe("#212 moved to “In review” by Consumer heartbeat");
-    expect(said(214)).toBe("#214 comment from Airlock queue hardener");
-    expect(said(218)).toBe("#218 comment from you");
+    expect(said(212)).toBe("Moved to In review #212 Fix email classification errors");
+    expect(said(214)).toBe("Comment #214 Fix email classification errors");
+    expect(said(218)).toBe("Comment #218 Fix email classification errors");
+    const olderComment = page.getByRole("link", { name: "Comment #218 Fix email classification errors" });
+    expect(await olderComment.getAttribute("href")).toBe("#/device/device-1/project/proj-1/tasks/task-218");
     expect(lines.map((line) => line.text).join("\n")).not.toContain("do-stream-consumer-heartbeat");
     // This conversation's own agent leads with its verb.
     expect(lines.filter((line) => !line.notice).map((line) => line.text)).toEqual(
@@ -175,21 +174,18 @@ it("on a phone every task line is one line, a long one ending in an ellipsis", a
     );
     // The harness mark rides the line beside the name it marks.
     for (const line of lines.filter((one) => one.notice)) expect(line.marksBesideNumber, line.text).toBe(true);
-    // The long one is cut, not wrapped: its whole name is longer than a phone.
-    const long = lines.find((line) => line.text.startsWith("#219"));
-    expect(long.text).toBe("#219 assigned to Airlock queue hardener by Consumer heartbeat");
-    expect(long.clipped).toBe(true);
+    expect(said(219)).toBe("Assigned #219 Fix email classification errors");
   }, PHONE);
 }, 30_000);
 
-it("at desktop width every task line is one line and none is cut", async () => {
+it("at desktop width task cards and lines fit without clipping", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     await captureLayout(page, "chat-desktop-1280.png");
     const lines = await page.evaluate(measureTaskLines);
     expect(lines).toHaveLength(10);
     for (const line of lines) {
-      expect(line.oneLine, line.text).toBe(true);
+      if (!line.card) expect(line.oneLine, line.text).toBe(true);
       expect(line.clipped, line.text).toBe(false);
     }
   }, DESKTOP);
@@ -213,7 +209,7 @@ it("a repaint of the same conversation changes no node", async () => {
   }, PHONE);
 }, 30_000);
 
-it("Build's own notices still wrap: only task notices are held to one line", async () => {
+it("Build's restart notice wraps without clipping", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     const restart = await page.evaluate(() => {

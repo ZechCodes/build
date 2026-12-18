@@ -1,0 +1,168 @@
+// The task conversation's markup (#1665, under #1661): the frame, the header's
+// identity line, and one element per transcript item.
+//
+// Everything here is a string made from cached data; core/taskChat.js mounts
+// the frame once and patches the transcript by key, so a cache write changes
+// only the items that say something new. Every class is under `.task-chat`:
+// agent chat (#1664) draws the same furniture with its own classes, and the
+// two agree on the metrics rather than on a stylesheet.
+//
+// Pure: HTML in, no DOM.
+
+import { esc } from "./text.js";
+import { chatTimeHtml } from "./chatPresentation.js";
+import { markdownHtml } from "./markdown.js";
+import { taskAvatarHtml } from "./taskAvatar.js";
+import { actorName } from "./trackerLineWords.js";
+import { eventSentence } from "./trackerTimeline.js";
+import { attachmentListHtml } from "./attachmentTiles.js";
+import { composerControlHtml, composerPartIds } from "./composer.js";
+import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
+import {
+  ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
+} from "./icons.js";
+
+export const REPLY_PLACEHOLDER = "Reply to task…";
+export const OPEN_IN_PROJECT = "Open in project";
+
+const headerHtml = () => `<header class="task-chat-header">
+  <button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
+  <span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
+  <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>
+  <div class="task-chat-heading">
+    <h2 class="task-chat-title" data-task-chat-title></h2>
+    <p class="task-chat-identity" data-task-chat-identity hidden></p>
+  </div>
+  <span class="task-chat-header-slot" data-task-chat-header-slot></span>
+  <button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>
+</header>`;
+
+const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
+  <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
+  <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
+  <div class="composer-tray" id="${esc(composerPartIds(inputId).tray)}" hidden></div>
+  ${composerControlHtml({
+    inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true,
+    beforeAttach: `<div class="task-chat-mention">
+        <button type="button" class="btn mini ghost task-chat-mention-press" data-task-chat-mention aria-label="Mention someone" title="Mention someone" aria-haspopup="menu" aria-expanded="false">${ICON_AT_SIGN}</button>
+        <div class="task-chat-mention-menu" data-task-chat-mention-menu role="menu" hidden></div>
+      </div>`,
+    right: `<button type="submit" class="task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
+  })}
+</form>`;
+
+/** The frame, mounted once: the header, the scrolling transcript, and the
+ *  reply box as the last child so the host's own column anchors it. */
+export const taskChatFrameHtml = ({ inputId }) => `${headerHtml()}
+<div class="task-chat-scroll" data-task-chat-scroll>
+  <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
+  <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
+  <ol class="task-chat-transcript" data-task-chat-transcript></ol>
+</div>
+${composerHtml(inputId)}`;
+
+/** `Build / #1639`, for the single-panel header. */
+export const taskChatCrumbHtml = (task, context) => {
+  const project = context.projectName ? `<span class="task-chat-crumb-project">${esc(context.projectName)}</span><span aria-hidden="true">/</span>` : "";
+  return `${project}<span class="task-chat-crumb-number">#${esc(String(task.number ?? ""))}</span>`;
+};
+
+const assigneeHtml = (assignee, context) => (assignee
+  ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>` : "");
+const branchHtml = (branch) => (branch
+  ? `<span class="task-chat-identity-branch">${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+
+/** Who the task is with and the branch its work is on, as far as the task
+ *  itself says. Empty when it says neither. */
+export const taskChatIdentityHtml = (task, context) =>
+  [assigneeHtml(task.assignee, context), branchHtml(task.links?.branches?.[0])].filter(Boolean)
+    .join('<span class="task-chat-identity-dot" aria-hidden="true">·</span>');
+
+const clock = (at) => {
+  const date = new Date(at || "");
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+};
+const timeHtml = (at) => {
+  const said = clock(at);
+  return said ? `<time class="task-chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(said)}</time>` : "";
+};
+
+const headHtml = (item, at, context) => (item.head
+  ? `<div class="task-chat-head"><strong class="task-chat-name">${esc(actorName(item.actor, context))}</strong>${chatTimeHtml(at, context.now)}</div>` : "");
+const gutterHtml = (item, context) =>
+  `<div class="task-chat-gutter">${item.head ? taskAvatarHtml(item.actor, context) : ""}</div>`;
+const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
+
+const bodyHtml = (row, context) =>
+  // markdownHtml escapes all input before adding its fixed safe tag set.
+  `<div class="task-chat-body task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
+    place: { deviceId: context.deviceId, projectId: context.projectId }, identities: context.identities,
+    taskLabelScope: JSON.stringify([context.deviceId, context.projectId, "chat", row.key]),
+  })}</div>${attachmentListHtml(row.attachments, { className: "task-chat-attachments" })}`;
+
+const questionHtml = (row, context) => `<div class="task-chat-question">
+    <p class="task-chat-question-label">Question for you</p>
+    ${bodyHtml(row, context)}
+    <div class="task-chat-question-actions"><button type="button" class="btn mini" data-task-chat-dismiss="${esc(row.key)}"${context.dismissingAsks.has(row.key) ? " disabled" : ""}>Dismiss</button></div>
+  </div>`;
+
+const messageHtml = (item, context) =>
+  `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}>
+  ${gutterHtml(item, context)}
+  <div class="task-chat-column">
+    ${headHtml(item, item.row.at, context)}
+    ${item.question ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
+  </div>
+</li>`;
+
+const actionLineHtml = (row, context) =>
+  `<li><span class="task-chat-run-text">${esc(eventSentence(row, context))}</span>${timeHtml(row.at)}</li>`;
+
+/** One run of an agent's actions: a disclosure in that agent's column. The
+ *  list is always in the document, so opening it is a height the stylesheet
+ *  animates, and closed it is inert: nothing in it takes focus or is read. */
+function actionsHtml(item, context) {
+  const open = context.openRuns.has(item.key);
+  const region = `${context.domId}-${item.key.replace(/[^\w-]/g, "-")}`;
+  return `<li class="task-chat-item task-chat-actions${item.head ? " has-head" : ""}${open ? " is-open" : ""}"${rowsAttribute(item)}>
+  ${gutterHtml(item, context)}
+  <div class="task-chat-column">
+    ${headHtml(item, item.rows[0].at, context)}
+    <button type="button" class="task-chat-run" data-task-chat-run="${esc(item.key)}" aria-expanded="${open}" aria-controls="${esc(region)}">
+      <span class="task-chat-run-glyph" aria-hidden="true">${ICON_TERMINAL}</span>
+      <span class="task-chat-run-label">${esc(actionRunLabel(item))}</span>
+      <span class="task-chat-run-chevron" aria-hidden="true">${ICON_CHEVRON_RIGHT}</span>
+    </button>
+    <div class="task-chat-run-clip" id="${esc(region)}"${open ? "" : " inert"}>
+      <ol class="task-chat-run-list">${item.rows.map((row) => actionLineHtml(row, context)).join("")}</ol>
+    </div>
+  </div>
+</li>`;
+}
+
+const eventHtml = (item, context) =>
+  `<li class="task-chat-item task-chat-event"${rowsAttribute(item)}>
+  <div class="task-chat-gutter"></div>
+  <div class="task-chat-column"><span class="task-chat-event-text"><strong>${esc(actorName(item.actor, context))}</strong> ${esc(eventSentence(item.row, context))}</span>${timeHtml(item.row.at)}</div>
+</li>`;
+
+const dayHtml = (item) => `<li class="task-chat-day" role="separator" data-chat-day="${esc(item.key)}"><span>${esc(item.label)}</span></li>`;
+const unreadHtml = () => '<li class="task-chat-unread" role="separator" data-task-chat-unread><span>Unread</span></li>';
+
+const ITEM_HTML = Object.freeze({ message: messageHtml, actions: actionsHtml, event: eventHtml, day: dayHtml, unread: unreadHtml });
+
+/** One transcript item as one element's markup. */
+export const taskChatItemHtml = (item, context) => ITEM_HTML[item.type](item, context);
+
+/** The people a reply can name: everyone the task's record carries, as the
+ *  `@agent:<id>` a comment mentions them by. */
+export function taskChatMentionOptions(task, context) {
+  const ids = new Set(Object.keys(context.identities || {}));
+  if (task?.assignee?.kind === "agent" && task.assignee.agent_id) ids.add(task.assignee.agent_id);
+  return [...ids].map((id) => ({ id, token: `@agent:${id}`, label: actorName({ kind: "agent", agent_id: id }, context) }))
+    .sort((left, right) => left.label.localeCompare(right.label));
+}
+
+export const taskChatMentionMenuHtml = (options) => (options.length
+  ? options.map((option) => `<button type="button" role="menuitem" class="task-chat-mention-option" data-task-chat-mention-option="${esc(option.token)}">${esc(option.label)}</button>`).join("")
+  : '<p class="task-chat-mention-none">No one to mention on this task yet.</p>');

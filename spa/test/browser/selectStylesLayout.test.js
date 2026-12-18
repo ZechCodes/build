@@ -119,7 +119,7 @@ async function assertOpenPicker(page, surface) {
       const box = option.getBoundingClientRect();
       return { left: box.left, right: box.right, height: box.height, background: getComputedStyle(option).backgroundColor };
     });
-    const answer = { appearance: style.appearance, background: style.backgroundColor, expectedBackground: color("--panel"),
+    const answer = { appearance: style.appearance, background: style.backgroundColor, expectedBackground: color("--raised"),
       border: style.borderColor, expectedBorder: color("--line"), radius: style.borderRadius,
       expectedRadius: root.getPropertyValue("--select-menu-radius").trim(), font: style.fontFamily,
       bodyFont: getComputedStyle(document.body).fontFamily, check: getComputedStyle(checked, "::checkmark").color,

@@ -508,8 +508,12 @@ class ChatController {
     });
   }
 
-  bindDraftContext(current) {
-    const snapshot = () => this.#draft.viewing_context ?? current.snapshot();
+  /** The composer's view of what a send would carry. A surface that can show
+   * a conversation over another page gives `share`, and nothing is offered
+   * while that says the page is not the conversation's. */
+  bindDraftContext(current, { share = null } = {}) {
+    const offered = () => this.#draft.viewing_context ?? current.snapshot();
+    const snapshot = share ? () => (share().shared ? offered() : undefined) : offered;
     const removeMany = (indices) => {
       const restored = this.#draft.viewing_context;
       if (!restored) return current.removeMany(indices);
@@ -517,6 +521,7 @@ class ChatController {
       this.writeDraft({ viewing_context: { ...restored, items } });
     };
     return {
+      ...(share ? { share } : {}),
       snapshot,
       remove: (index) => removeMany([index]),
       removeMany,
@@ -529,13 +534,16 @@ class ChatController {
     };
   }
 
-  #contextualizeDraftMessage(message) {
+  #contextualizeDraftMessage(message, shareContext) {
+    if (!shareContext) return withoutViewingContext(message);
     const restored = this.#draft.viewing_context;
     if (!restored || message.option_reply) return this.#repository.contextualize(message);
     return this.#repository.contextualize({ ...message, viewing_context: restored }, null);
   }
 
-  captureSubmission(message = this.#draft) {
+  /** `shareContext: false` sends the message with no viewing context at all:
+   * not the page's, not a restored draft's, not one the caller stamped. */
+  captureSubmission(message = this.#draft, { shareContext = true } = {}) {
     this.#repository.assertActive();
     if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
     assertAddress(this.#identity);
@@ -544,7 +552,7 @@ class ChatController {
     const captured = messageSnapshot(this.#contextualizeDraftMessage({
       ...message,
       ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
-    }));
+    }, shareContext));
     const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
     const call = this.#repository.currentCall();
     this.#draft = {
@@ -575,7 +583,7 @@ class ChatController {
   /** Capture a send whose agent does not exist yet. Its call, operation id,
    * creation choice, and provisional owner are fixed now; only the durable
    * triple made by agent.add may complete it later. */
-  captureProvisionalSubmission(message = this.#draft, creationChoice = {}) {
+  captureProvisionalSubmission(message = this.#draft, creationChoice = {}, { shareContext = true } = {}) {
     this.#repository.assertActive();
     if (this.#bound) throw new Error("Only an unresolved chat controller can capture a creation send");
     const operationId = this.#repository.createOperationId();
@@ -583,7 +591,7 @@ class ChatController {
     const captured = messageSnapshot(this.#contextualizeDraftMessage({
       ...message,
       ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
-    }));
+    }, shareContext));
     const originalDraft = {
       ...draftSnapshot(this.#draft),
       body: captured.body,

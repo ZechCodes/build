@@ -1,4 +1,5 @@
-// The Tasks tab's filters: state, status, assignee and label.
+// The Tasks tab's filters: status, assignee and label. Open and Done uses
+// canonical state where the bridge advertises Closed and a local pass otherwise.
 //
 // They match `tasks.list`'s params one for one, so a filter is a PARAM and not
 // a client-side pass over everything — the bridge answers the narrowed list.
@@ -19,7 +20,7 @@
 //
 // No DOM, no app imports.
 
-import { UNASSIGNED, assigneeFromKey, assigneeKey, columnsOf } from "./trackerModel.js";
+import { UNASSIGNED, assigneeFromKey, assigneeKey, columnsOf, supportsClosedStatus, taskStatus } from "./trackerModel.js";
 import { taskHasUndeliveredAssignment } from "./trackerTaskReadiness.js";
 import { canonicalSummaryFilters } from "./taskSummaryQuery.js";
 
@@ -50,19 +51,8 @@ const onlyOne = (value) => {
  *  only what the current narrowing left could not offer Closed at all. */
 export const NO_FILTERS = Object.freeze({ state: "", status: "", assignee: "", label: "" });
 
-/**
- * What the tab opens on, and what Clear goes back to.
- *
- * The maintainer, deciding the question #28 raised: "If closed means done we
- * shouldn't show them in the default view." So Open is the default and closed
- * tasks are a thing you ask for — the filter still offers Closed and Open and
- * closed, and a closed row wears its own chip when one is on screen
- * (core/trackerListRender.js), so it can never be misread as open.
- *
- * Not a narrowing of NO_FILTERS but a starting point beside it: "is this list
- * narrowed" is a question about what the reader asked for beyond the default,
- * which is what `filtersAreSet` answers below.
- */
+/** The list starts with Open and Done. Clear restores that default.
+ *  The board starts with Any status. */
 export const DEFAULT_FILTERS = Object.freeze({ ...NO_FILTERS, state: "open" });
 
 /** The word that means "held by somebody, no matter who", including a saved
@@ -78,16 +68,21 @@ function assigneeParam(value) {
   return assigneeFromKey(value) || undefined;
 }
 
-/** The filters as `tasks.list` params. A filter nobody set is left off rather
- *  than sent empty: the verb reads an absent param as "do not narrow on this",
- *  and an empty string is not that. */
-export function taskListParams(projectId, filters = {}) {
-  const params = {};
-  const state = onlyOne(filters.state);
+function statusParams(filters, advertisedColumns) {
   const status = onlyOne(filters.status);
+  const state = onlyOne(filters.state);
+  const canonical = supportsClosedStatus(advertisedColumns);
+  // An older bridge filters raw state and columns. Read broad pages so the
+  // SPA can classify old ordinary tasks and PR outcomes after caching.
+  if (status === "closed" || status === "done") return canonical ? { status } : {};
+  if (!canonical && !status && state) return {};
+  return { ...(status ? { status } : {}), ...(state ? { state } : {}) };
+}
+
+/** The filters as `tasks.list` params. Omit unrestricted selections. */
+export function taskListParams(projectId, filters = {}, advertisedColumns) {
+  const params = statusParams(filters, advertisedColumns);
   const label = onlyOne(filters.label);
-  if (state) params.state = state;
-  if (status) params.status = status;
   if (label) params.label = label;
   const assignee = assigneeParam(onlyOne(filters.assignee));
   if (assignee !== undefined) params.assignee = assignee;
@@ -131,8 +126,8 @@ const asciiLabel = (label) => label.replace(/[A-Z]/g, (letter) => letter.toLower
 const labelMatches = (labels, want) => (labels || []).some((label) => asciiLabel(label) === asciiLabel(want));
 
 const matches = (task, filters) =>
-  anyOf(filters.state, (want) => task.state === want) &&
-  anyOf(filters.status, (want) => task.status === want) &&
+  anyOf(filters.state, (want) => (taskStatus(task) === "closed" ? "closed" : "open") === want) &&
+  anyOf(filters.status, (want) => taskStatus(task) === want) &&
   anyOf(filters.label, (want) => labelMatches(task.labels, want)) &&
   anyOf(filters.assignee, (want) => assigneeMatches(task, want));
 
@@ -253,12 +248,11 @@ export function assigneeFilterOptions(tasks, labelFor = () => "", groups = []) {
 
 export function filterOptions(tasks, columns, labelFor = () => "", groups = []) {
   return {
-    states: [
-      { value: "", label: "Open and closed" },
-      { value: "open", label: "Open" },
-      { value: "closed", label: "Closed" },
+    statuses: [
+      { value: "", label: "Any status" },
+      { value: "open", label: "Open and Done" },
+      ...columnsOf(columns).map((column) => ({ value: column.id, label: column.name })),
     ],
-    statuses: [{ value: "", label: "Any column" }, ...columnsOf(columns).map((column) => ({ value: column.id, label: column.name }))],
     assignees: assigneeFilterOptions(tasks, labelFor, groups),
     labels: [{ value: "", label: "Any label" }, ...labelsOf(tasks).map((label) => ({ value: label, label }))],
   };

@@ -170,7 +170,7 @@ it("opens a parent's sub-tasks in place without moving focus or the other cards"
         animation: getComputedStyle(dash).animationName,
         width: dash.getBoundingClientRect().width,
       })));
-    const mint = "rgb(81, 255, 180)";
+    const mint = "rgb(90, 255, 194)";
     const grey = states[4].color;
     expect(states.map((dash) => dash.color)).toEqual(
       [mint, mint, mint, mint, grey, mint, mint, "rgb(255, 212, 71)", "rgb(255, 92, 114)", grey, mint, "rgb(88, 166, 255)", grey]);

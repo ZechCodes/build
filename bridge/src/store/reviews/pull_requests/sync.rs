@@ -219,14 +219,7 @@ pub(super) fn require_publication(
     {
         return Err(invalid("publication requires an active PR"));
     }
-    let running: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM review_merge_intents WHERE task_id = ?1 AND state = 'running')",
-        [task_id], |row| row.get(0),
-    )?;
-    if running {
-        return Err(StoreError::ReviewAction("busy: PR merge is running".into()));
-    }
-    Ok(())
+    crate::store::reviews::lifecycle::guard_merge_running(tx, task_id)
 }
 
 fn save_received(
@@ -458,8 +451,7 @@ fn move_received_task(tx: &Transaction, task_id: &str, actor: &Actor) -> Result<
         serde_json::json!({"from": task.status, "to": IN_REVIEW_STATUS}),
         &now,
     );
-    task.status = IN_REVIEW_STATUS.into();
-    task.done_at = None;
+    task.set_status(IN_REVIEW_STATUS, &now);
     task.updated_at = now;
     write_tracker_task(tx, &task)?;
     append_activity(tx, &[], &[event])

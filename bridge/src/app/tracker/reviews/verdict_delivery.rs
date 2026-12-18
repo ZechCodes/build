@@ -174,7 +174,9 @@ impl AppState {
         {
             return Ok(());
         }
-        task.set_watched(true);
+        if !task.is_finished() {
+            task.set_watched(true);
+        }
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(Actor::Build, task);
         write.comments.push(TaskComment {

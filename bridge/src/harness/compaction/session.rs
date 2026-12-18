@@ -1,6 +1,6 @@
 //! A transparent session decorator: one admitted policy for one opening.
 use super::{AppliedCompactionPolicy, CompactionEnforcement};
-use crate::harness::surfaces::AgentSurfaces;
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity};
 use crate::harness::*;
 use crate::models::ModelChoice;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,6 +138,12 @@ impl AgentSession for PolicySession {
     }
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.inner.surfaces()
+    }
+    fn surface_activity(&self) -> SurfaceActivity {
+        self.inner.surface_activity()
+    }
+    fn surfaces_with_activity(&self) -> (Option<AgentSurfaces>, SurfaceActivity) {
+        self.inner.surfaces_with_activity()
     }
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {
         self.inner.surfaces_changed()

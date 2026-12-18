@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, expect, it } from "vitest";
+import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, retainLayoutFixturesForFile, withLayoutPage } from "./layoutHarness.mjs";
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -10,22 +11,25 @@ const workspaceSelector = '[data-select="workspace"]';
 const actionsSelector = '[data-select="workspace-actions"]';
 afterAll(retainLayoutFixturesForFile());
 
-async function mountToolbar(page, basePath, { theme, pinned = false, route, names }) {
+// `docked` saves One column, which docks the inbox from 901px; otherwise the
+// saved layout is Workspace and the inbox floats, shut, behind its button.
+async function mountToolbar(page, basePath, { theme, docked = false, route, names }) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, body, { basePath, styles: `@import url("${basePath}src/styles/toolbar.css");
     @import url("${basePath}src/styles/workspace-lock.css");` });
-  await loadBrowserModules(page, { toolbar: "src/core/toolbarRender.js", theme: "src/core/theme.js" }, basePath);
-  await page.evaluate(({ theme, pinned, route, names }) => {
+  await loadBrowserModules(page, { toolbar: "src/core/toolbarRender.js", theme: "src/core/theme.js",
+    ...savedLayoutModules }, basePath);
+  await page.evaluate(standSavedLayout, { preferred: docked ? "one" : "workspace" });
+  await page.evaluate(({ theme, route, names }) => {
     const modules = window.__layoutModules;
     modules.theme.applyTheme(theme);
-    document.body.classList.toggle("inbox-collapsed", !pinned);
     document.querySelector("#toolbar").innerHTML = modules.toolbar.toolbarHtml({
       route, kind: route.name, project: names.project, label: names.workspace, platform: "MacIntel",
       workspaceLock: route.name === "workspace" ? { locked: true } : null,
     });
     if (route.taskId) document.querySelector("#root").innerHTML = `<header style="display:flex;align-items:center;gap:6px;padding:0 10px">
       ${modules.toolbar.toolbarTaskAncestryHtml({ route })}<h1 style="font-size:14px;margin:0">#241 Improve the project switcher</h1></header>`;
-  }, { theme, pinned, route, names });
+  }, { theme, route, names });
 }
 
 async function checkRow(page, selectors) {
@@ -53,20 +57,20 @@ async function checkRow(page, selectors) {
   expect(boxes.bar.x + boxes.bar.width - (jump.x + jump.width)).toBeLessThanOrEqual(10);
 }
 
-it.each([false, true])("keeps the project and Jump aligned on desktop with Inbox pinned = %s", async (pinned) => {
+it.each([false, true])("keeps the project and Jump aligned on desktop with the inbox docked = %s", async (docked) => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountToolbar(page, basePath, { theme: "light", pinned, route: project, names: { project: "Build" } });
+    await mountToolbar(page, basePath, { theme: "light", docked, route: project, names: { project: "Build" } });
     await checkRow(page, ["[data-project-return]", workspaceSelector, jumpSelector]);
     expect(await page.getByRole("button", { name: "Jump", exact: true }).locator("kbd").isVisible()).toBe(true);
-    expect(await page.locator("#inbox-open").isVisible()).toBe(!pinned);
-    if (pinned) {
-      const inbox = await page.locator(".inbox-head").boundingBox();
+    if (docked) {
+      // The docked inbox's head is level with the bar. Its layout button's
+      // place in that head is windowControlsOverlayLayout's to check.
+      const inbox = await page.locator("#inbox-header").boundingBox();
       const bar = await page.locator(".toolbar").boundingBox();
       expect(inbox.y).toBe(bar.y);
-      const pin = await page.locator("#inbox-collapse").boundingBox();
-      expect(Math.abs(pin.y + pin.height / 2 - (bar.y + bar.height / 2))).toBeLessThanOrEqual(4);
+      expect(inbox.x + inbox.width).toBeLessThanOrEqual(bar.x);
     }
-    if (!pinned) await captureLayout(page, "toolbar-desktop-light.png");
+    if (!docked) await captureLayout(page, "toolbar-desktop-light.png");
   }, { width: 1280, height: 240 });
 }, 30_000);
 

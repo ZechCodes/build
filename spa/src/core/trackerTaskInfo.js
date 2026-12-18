@@ -6,12 +6,11 @@ import { actorName } from "./trackerLineWords.js";
 import { actorHref, actorIdentityHtml } from "./trackerIdentity.js";
 import { readTasksRecord, tasksAddress } from "./trackerCache.js";
 import { subscribeCache } from "./localCache.js";
-import { columnsOf, PRIORITIES } from "./trackerModel.js";
+import { PRIORITIES, taskStatus, taskStatusChoices } from "./trackerModel.js";
 import { patchList } from "./patchList.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { esc } from "./text.js";
 
-export const taskStateActionLabel = (task) => task.state === "closed" ? "Reopen task" : "Close task";
 export const taskAssigneeName = (task, context) => task.assignee ? actorName(task.assignee, context) : "Unassigned";
 
 const optionsHtml = (options, selected) => options.map(({ id, name, label }) =>
@@ -29,7 +28,7 @@ export function taskInfoHtml(task = {}, context = {}) {
     <button class="btn mini" type="button" data-task-info-dismiss aria-label="Close Task info">Close</button>
   </header>
   <div class="task-info-fields">
-    ${taskInfoSelect("task-status", "Status", columnsOf(context.columns), task.status)}
+    ${taskInfoSelect("task-status", "Status", taskStatusChoices(task, context.columns, Boolean(context.review?.pull_request) || undefined), taskStatus(task))}
     ${taskInfoSelect("task-priority", "Priority", PRIORITIES, task.priority || "none")}
     <section class="task-info-section">
       <h3>Assignee</h3>
@@ -51,7 +50,6 @@ export function taskInfoHtml(task = {}, context = {}) {
       <h3>Links</h3>
       <div data-task-info-links>${taskInfoLinksHtml(context.links)}</div>
     </section>
-    <button class="btn" type="button" data-task-state>${taskStateActionLabel(task)}</button>
   </div>`, { className: "task-info-modal", labelledBy: "task-info-title" });
 }
 
@@ -130,12 +128,11 @@ export function openTaskInfo({ origin, initialFocus, onClose, read, actions, sco
     onClose: () => { waiting.dispose(); labels.dispose(); onClose(); },
   });
   const dialog = modal.body;
-  const elements = Object.fromEntries(["#task-status", "#task-priority", "[data-task-info-dismiss]", "[data-task-info-assign]", "[data-task-info-links]", "[data-task-state]", "[data-task-waiting-on]"]
+  const elements = Object.fromEntries(["#task-status", "#task-priority", "[data-task-info-dismiss]", "[data-task-info-assign]", "[data-task-info-links]", "[data-task-waiting-on]"]
     .map((selector) => [selector, dialog.querySelector(selector)]));
   const status = elements["#task-status"];
   const priority = elements["#task-priority"];
   const assign = elements["[data-task-info-assign]"];
-  const state = elements["[data-task-state]"];
   const waiting = mountTaskWaitingOn(elements["[data-task-waiting-on]"], scope);
   const labels = wireLabels(dialog, { task: () => read().task, readOnly: () => read().context.readOnly, write: actions.labels, scope });
 
@@ -143,23 +140,21 @@ export function openTaskInfo({ origin, initialFocus, onClose, read, actions, sco
   status.onchange = () => actions.status(status.value);
   priority.onchange = () => actions.priority(priority.value);
   assign.onclick = () => actions.assign(assign);
-  state.onclick = actions.toggleState;
   dialog.onclick = (event) => {
     if (event.target.closest("a[href]")) void modal.close();
   };
 
   return {
     sync(task, context) {
-      patchInnerHtml(status, optionsHtml(columnsOf(context.columns), task.status));
-      if (status.value !== task.status) status.value = task.status;
+      patchInnerHtml(status, optionsHtml(taskStatusChoices(task, context.columns, Boolean(context.review?.pull_request) || undefined), taskStatus(task)));
+      if (status.value !== taskStatus(task)) status.value = taskStatus(task);
       const current = task.priority || "none";
       if (priority.value !== current) priority.value = current;
-      status.disabled = priority.disabled = assign.disabled = state.disabled = Boolean(context.readOnly);
+      status.disabled = priority.disabled = assign.disabled = Boolean(context.readOnly);
       labels.paint(task.labels || []);
       paintAssignee(dialog, task, context);
       waiting.update(task, context);
       patchInnerHtml(elements["[data-task-info-links]"], taskInfoLinksHtml(context.links));
-      state.textContent = taskStateActionLabel(task);
     },
     close: modal.close,
   };

@@ -1,0 +1,276 @@
+// One task's discussion as a chat, mounted (#1665, under #1661).
+//
+// The inbox opens a task here instead of on its full page
+// (core/trackerTaskPage.js): the title, who it is with, what was said, what
+// the agent did, and a box to reply in. It is a second face on the same
+// record, so it keeps nothing of its own:
+//
+//   - it paints from the task's cache record and repaints when that record is
+//     written (core/trackerCache.js); the read path only writes there
+//     (core/taskChatReads.js);
+//   - a reply is a task comment and the draft is the task's draft
+//     (core/taskChatComposer.js);
+//   - reading is reported with the task's own verb (core/taskChatReadMarks.js);
+//   - only the task's own, attributed events are drawn as agent actions
+//     (core/taskChatModel.js).
+//
+// The shell owns where this stands and what leaving means. The chat never
+// navigates: Back and Open in project are told to the shell, which also fills
+// `[data-task-chat-header-slot]`, an element this module never paints into.
+//
+//   const chat = mountTaskChat(host, {
+//     deviceId, projectId, projectKey, taskId, callRpc, writeOperations,
+//     feed: () => snapshot,
+//     header: "single" | "compact", backLabel, onBack(),
+//     onOpenInProject(route),     // { name: "trackerTask", deviceId, projectId, taskId }
+//     shown: () => boolean,       // false while the shell keeps the chat mounted but hidden
+//   });
+//   chat.setHeader(mode); chat.feedMoved(); chat.focusComposer();
+//   chat.visibilityChanged(); chat.dispose();
+
+// The avatar and the comment body are the task page's; the chat can be the
+// first thing on screen that draws them.
+import "../styles/tasks.css";
+import "../styles/taskChat.css";
+import { messageOf } from "./text.js";
+import { notifyError } from "./notify.js";
+import { subscribeCache } from "./localCache.js";
+import { readTaskRecord, taskAddress, taskRecordAt, tasksAddress } from "./trackerCache.js";
+import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache.js";
+import { columnsOf } from "./trackerModel.js";
+import { agentLabels, agentProviders, assignableAgents, projectName } from "./trackerAssignee.js";
+import { subscribeReferenceIndex } from "./referenceIndex.js";
+import { patchInnerHtml } from "./domPatch.js";
+import { createTaskTimelineVisit } from "./taskTimelineReading.js";
+import { wrapTaskMutationCall } from "./taskMutationFence.js";
+import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK } from "./taskActionDispatch.js";
+import { matchesTaskRecord } from "./trackerTimeline.js";
+import { taskChatTimeline } from "./taskChatModel.js";
+import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
+import { createTaskChatReads } from "./taskChatReads.js";
+import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
+import { createTaskChatTranscript } from "./taskChatTranscript.js";
+import { mountTaskChatComposer } from "./taskChatComposer.js";
+import { taskChatSession } from "./taskChatSession.js";
+
+let chatsMounted = 0;
+
+const headerOf = (mode) => (mode === "compact" ? "compact" : "single");
+
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+/** The header, written in place. The shell's slot is not among its parts. */
+function createHeader(host, view) {
+  const part = (name) => host.querySelector(`[data-task-chat-${name}]`);
+  const parts = { back: part("back-label"), title: part("title"), crumb: part("crumb"), identity: part("identity") };
+  const singleOnly = [...host.querySelectorAll("[data-task-chat-single]")];
+
+  function paintTask(task, context) {
+    setText(parts.title, String(task.title || ""));
+    patchInnerHtml(parts.crumb, taskChatCrumbHtml(task, context));
+    const identity = taskChatIdentityHtml(task, context);
+    patchInnerHtml(parts.identity, identity);
+    parts.identity.hidden = !identity;
+  }
+
+  return (task, context) => {
+    host.dataset.header = view.header;
+    singleOnly.forEach((element) => { element.hidden = view.header === "compact"; });
+    setText(parts.back, view.backLabel);
+    if (task) paintTask(task, context);
+  };
+}
+
+function mountState(options) {
+  return {
+    deviceId: options.deviceId, projectId: options.projectId, projectKey: options.projectKey, taskId: options.taskId,
+    callRpc: options.callRpc, writeOperations: options.writeOperations || null, feed: options.feed || (() => null),
+    task: null, rows: [], readRows: [], cursor: null, head: null, partial: false, identities: {}, columns: columnsOf(null),
+    disposed: false,
+  };
+}
+
+export function mountTaskChat(host, options) {
+  chatsMounted += 1;
+  const domId = `task-chat-${chatsMounted}`;
+  const inputId = `${domId}-reply`;
+  const state = mountState(options);
+  const view = { header: headerOf(options.header), backLabel: options.backLabel || "Back" };
+  const openRuns = new Set();
+  const dismissingAsks = new Set();
+  const visit = createTaskTimelineVisit();
+  const shown = options.shown || (() => true);
+  // The shell mounts a new chat each time the reader chooses this task. Where
+  // they were reading and what they had selected come back with them.
+  const session = taskChatSession(state);
+
+  host.classList.add("task-chat");
+  // The frame is fixed markup; the id is this module's own counter.
+  host.innerHTML = taskChatFrameHtml({ inputId });
+
+  const groups = () => assignableAgents(state.feed(), state.projectKey);
+  const context = () => ({
+    deviceId: state.deviceId, projectId: state.projectId, domId,
+    projectName: projectName(state.feed(), state.projectKey),
+    agentLabels: agentLabels(groups()), agentProviders: agentProviders(groups()),
+    identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
+  });
+  const timeline = (rows) => (state.task
+    ? { task: state.task, rows, partial: state.partial, head: state.head } : null);
+
+  const paintHeader = createHeader(host, view);
+  const transcript = createTaskChatTranscript(host, state, {
+    visit, context, shown, session, onSettled: () => readMarks.schedule(),
+  });
+  const reads = createTaskChatReads(state, { host: transcript.scroller });
+  const readMarks = createTaskChatReadMarks(state, {
+    scroller: transcript.scroller, timeline: () => timeline(state.readRows),
+    ready: () => !transcript.landing(), shown,
+  });
+  const composer = mountTaskChatComposer(host, state, {
+    inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
+  });
+
+  /** Take a cached record as what is painted. Answers whether it was this
+   *  task's. */
+  function take(record) {
+    if (!matchesTaskRecord(record, state)) return false;
+    state.task = record.task;
+    const { visible, all } = taskChatTimeline(record, state);
+    state.rows = visible;
+    state.readRows = all;
+    state.cursor = record.next_cursor || null;
+    state.head = record.timeline_read_through || null;
+    state.partial = record.has_more === true;
+    state.identities = { ...record.timeline_identities, ...record.task.identities };
+    visit.take(timeline(state.rows));
+    return true;
+  }
+
+  function paint(how) {
+    if (state.disposed) return;
+    paintHeader(state.task, context());
+    transcript.paint(how);
+    composer.sync();
+    continueOpeningHistory();
+    readMarks.schedule();
+  }
+
+  let columnsRead = 0;
+  async function paintColumnsFromCache() {
+    const serial = ++columnsRead;
+    const columns = await readProjectColumns(state.deviceId, state.projectId);
+    if (state.disposed || serial !== columnsRead) return;
+    state.columns = columnsOf(columns);
+    paint();
+  }
+
+  async function paintFromCache() {
+    const [cached, at] = await Promise.all([
+      readTaskRecord(state.deviceId, state.projectId, state.taskId),
+      taskRecordAt(state.deviceId, state.projectId, state.taskId),
+      paintColumnsFromCache(),
+    ]);
+    if (state.disposed || state.task || !take(cached)) return;
+    reads.seen(at); // this copy is as old as the cache's stamp, not as old as now
+    paint();
+  }
+
+  /** A cache write is an announcement. Read what it named, then paint. */
+  async function repaintTask() {
+    const cached = await readTaskRecord(state.deviceId, state.projectId, state.taskId);
+    const previousFirst = state.rows[0]?.key;
+    if (state.disposed || !take(cached)) return;
+    reads.succeeded();
+    paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
+  }
+
+  /** The Unread divider may be in history the first page did not carry: read
+   *  back until the visit knows where it opens. One try per cursor. */
+  let openingCursor = null;
+  function continueOpeningHistory() {
+    const cursor = state.cursor;
+    if (visit.first() || !visit.pending() || !cursor) return;
+    if (reads.readingOlder() || cursor === openingCursor) return;
+    openingCursor = cursor;
+    void reads.readOlder(cursor, { quiet: true }).then(continueOpeningHistory);
+  }
+
+  function toggleRun(key) {
+    if (!openRuns.delete(key)) openRuns.add(key);
+    // The press stays under the pointer: nothing above it changed.
+    transcript.paint({ inPlace: true });
+  }
+
+  async function dismissAsk(commentId) {
+    if (dismissingAsks.has(commentId)) return;
+    const authority = captureTaskAction(state);
+    dismissingAsks.add(commentId);
+    paint();
+    try {
+      await wrapTaskMutationCall(state.deviceId, DISMISS_TASK_ASK, () => dispatchTaskAction(authority,
+        DISMISS_TASK_ASK, { task_id: authority.taskId, comment_id: commentId }));
+      if (!state.disposed) void reads.refresh();
+    } catch (error) {
+      if (!state.disposed) notifyError("Could not dismiss this ask", messageOf(error));
+    } finally {
+      dismissingAsks.delete(commentId);
+      paint();
+    }
+  }
+
+  const route = () => ({ name: "trackerTask", deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId });
+  const PRESSES = [
+    ["[data-task-chat-run]", (pressed) => toggleRun(pressed.dataset.taskChatRun)],
+    ["[data-task-chat-dismiss]", (pressed) => void dismissAsk(pressed.dataset.taskChatDismiss)],
+    ["[data-task-chat-earlier]", () => void reads.readOlder(state.cursor)],
+    ["[data-task-chat-back]", () => options.onBack?.()],
+    ["[data-task-chat-open]", () => options.onOpenInProject?.(route())],
+  ];
+  const onClick = (event) => {
+    for (const [selector, act] of PRESSES) {
+      const pressed = event.target.closest(selector);
+      if (pressed) return void act(pressed);
+    }
+  };
+  host.addEventListener("click", onClick);
+
+  const stops = [
+    subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask()),
+    subscribeCache(projectColumnsAddress(state.deviceId, state.projectId), () => void paintColumnsFromCache()),
+    subscribeCache(tasksAddress(state.deviceId, state.projectId), () => void paintColumnsFromCache()),
+    // A reference in a comment becomes a link once the index knows its target.
+    subscribeReferenceIndex(() => paint()),
+  ];
+
+  paint();
+  void paintFromCache().then(() => reads.refreshForMount());
+
+  return {
+    /** The shell changed layout: same chat, the other header. */
+    setHeader(mode) {
+      view.header = headerOf(mode);
+      if (!state.disposed) paintHeader(state.task, context());
+    },
+    /** The feed moved: the names agents are drawn under may have. */
+    feedMoved: () => paint(),
+    focusComposer: () => composer.focus(),
+    /** The shell showed or hid the chat without unmounting it. */
+    visibilityChanged() {
+      transcript.visibilityChanged();
+      readMarks.schedule();
+    },
+    dispose() {
+      if (state.disposed) return;
+      state.disposed = true;
+      host.removeEventListener("click", onClick);
+      stops.forEach((stop) => stop());
+      composer.dispose();
+      readMarks.dispose();
+      reads.dispose();
+      transcript.dispose();
+    },
+  };
+}

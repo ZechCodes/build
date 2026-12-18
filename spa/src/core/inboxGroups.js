@@ -1,4 +1,5 @@
-// Watched conversations grouped as Unread / Working / Idle / Done (#1614).
+// Watched conversations grouped as Unread, Working, Idle, Done and Closed,
+// narrowed by device, project and type together (#1666).
 //
 // Pure over its inputs except for one piece of memory: a row that would move
 // out of the expanded group it was shown in, into a collapsed group or out of
@@ -8,18 +9,26 @@
 // same way. Completion ends any Unread hold immediately. The caller schedules
 // a redraw at `nextAt`.
 
-export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done"]);
+export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done", "closed"]);
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;
 export const HOLD_MS = 5000;
 
-const doneExpiry = (row) => (Number.isFinite(row.doneAtMs) ? row.doneAtMs + DONE_VISIBLE_MS : null);
+const finished = (row) => row.done || row.closed;
 
-const countsAsUnread = (row) => !row.done && row.unreadCount > 0;
+function finishExpiry(row) {
+  const at = row.closed ? row.closedAtMs : row.doneAtMs;
+  return Number.isFinite(at) ? at + DONE_VISIBLE_MS : null;
+}
+
+const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
 /** The row's own group at `now`, or null once a finished row has aged out. */
 function naturalGroup(row, now) {
   if (countsAsUnread(row)) return "unread";
-  if (row.done) return (doneExpiry(row) ?? -Infinity) > now ? "done" : null;
+  if (finished(row)) {
+    if ((finishExpiry(row) ?? -Infinity) <= now) return null;
+    return row.closed ? "closed" : "done";
+  }
   return row.working ? "working" : "idle";
 }
 
@@ -36,8 +45,11 @@ function latestByKey(rows) {
   return [...latest.values()];
 }
 
-const matchesFilters = (row, { projectKey, kind }) =>
-  (projectKey == null || row.projectKey === projectKey) && (kind == null || row.kind === kind);
+const FILTERED_FIELDS = Object.freeze(["deviceId", "projectKey", "kind"]);
+
+/** Device, project and type combine: a row must agree with every one set. */
+const matchesFilters = (row, filters) =>
+  FILTERED_FIELDS.every((field) => filters[field] == null || row[field] === filters[field]);
 
 const unreadSum = (rows) => rows.reduce((sum, row) => sum + (countsAsUnread(row) ? row.unreadCount : 0), 0);
 
@@ -85,8 +97,9 @@ export function createInboxGroups() {
 
   function place(row, options) {
     const natural = naturalGroup(row, options.now);
-    // Finishing takes a row out of Unread even during the navigation grace period.
-    if (row.done && shownIn.get(row.key) === "unread") {
+    // A navigation hold cannot retain a finished row in Unread or a discarded row in Done.
+    const previous = shownIn.get(row.key);
+    if (finished(row) && previous === "unread" || row.closed && previous === "done") {
       heldIn.delete(row.key);
       return natural;
     }
@@ -116,15 +129,16 @@ export function createInboxGroups() {
       mayHold(row.key, options) && options.expanded.has(shownIn.get(row.key)));
     shownIn = placed;
     for (const name of GROUP_NAMES) groups[name].sort(byLastMessageDescending);
-    const doneExpiries = visible.filter((row) => naturalGroup(row, options.now) === "done").map(doneExpiry);
+    const finishExpiries = visible.filter(finished).map(finishExpiry).filter((at) => at > options.now);
     const holdExpiries = [...heldIn.keys()].map((key) => holdEnds(key, options));
     const totalUnread = unreadSum(all);
     return {
       groups,
+      matchCount: placed.size,
       revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
-      nextAt: earliest([...doneExpiries, ...holdExpiries]),
+      nextAt: earliest([...finishExpiries, ...holdExpiries]),
     };
   }
 

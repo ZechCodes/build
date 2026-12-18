@@ -625,10 +625,13 @@ fn project_agent_reviewers_decide_after_opening_and_generic_assignment() {
             json!({"kind":"agent","agent_id":agent}),
             "{task}"
         );
+        let watched = task["watched"].clone();
         for (verdict, expected) in [("approve", "approved"), ("reject", "rejected")] {
+            let finishing = verdict == "reject";
             let frame = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"comment_task","arguments":{"task_id":task_id,"body":"Deciding coordinator reason",
-                    "opinion":{"snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":verdict}}
+                    "opinion":{"snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":verdict},
+                    "track":finishing,"notify_user":finishing,"mention_user":finishing}
             }});
             let action = crate::mcp::DoneServer::new(&agent)
                 .handle_message(&frame.to_string())
@@ -642,7 +645,10 @@ fn project_agent_reviewers_decide_after_opening_and_generic_assignment() {
             );
         }
         let task = review_call(&mut state, "tasks.get", json!({"task_id":task_id}));
-        assert_eq!(task["task"]["status"], "done");
+        assert_eq!(task["task"]["status"], "closed");
+        assert_eq!(task["task"]["watched"], watched);
+        assert_eq!(task["task"]["trackers"], json!([]));
+        assert_eq!(task["task"]["has_pending_asks"], false);
     }
 }
 

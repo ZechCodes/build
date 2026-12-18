@@ -45,6 +45,7 @@ impl StatusPublicationProbe {
             recorded_completed_success_count: 0,
             recorded_turn_end_count: 0,
             recorded_turn_open: None,
+            recorded_working: false,
             carries_restart_clock: None,
             recorded_limit: super::super::usage_limits::UsageObservation::default(),
         };

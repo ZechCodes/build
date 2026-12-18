@@ -18,6 +18,9 @@ const PROJECT_SENDER = {
   topic: "Staffing the rail",
 };
 
+// "Staffing the rail", the conversation it was said in.
+const PROJECT_SENDER_INITIAL = "S";
+
 const WORKSPACE_SENDER = {
   id: "agent-9",
   owner: { kind: "workspace", id: "ws-3f2a91c4", name: "wire-facade" },
@@ -42,13 +45,16 @@ const sent = (sent_to, body = SENT_BODY, options = {}) =>
   );
 
 describe("a message another agent sent into this conversation", () => {
-  it("arrives on the left, in a bubble of its own, with no avatar", () => {
+  it("arrives as its sender's message, never as the reader's", () => {
     document.body.innerHTML = arrived(PROJECT_SENDER);
 
     const message = document.querySelector(".thread-message");
     expect(message.classList.contains("from-agent")).toBe(true);
     expect(message.classList.contains("user")).toBe(false);
-    expect(message.querySelector(".thread-avatar")).toBeNull();
+    // The face is the sender's (#1664): the conversation it was said in, by
+    // its first letter, squared off for the project's own agent.
+    expect(message.querySelector(".thread-avatar").textContent).toBe(PROJECT_SENDER_INITIAL);
+    expect(message.querySelector(".thread-avatar").classList.contains("is-project")).toBe(true);
     expect(message.querySelector(".thread-body").textContent).toBe("take the retry path next");
   });
 
@@ -113,7 +119,8 @@ describe("a message another agent sent into this conversation", () => {
       from_agent: PROJECT_SENDER,
       created_at: "2026-09-13T10:04:10Z",
     });
-    expect(document.querySelector(".thread-message-footer time")).not.toBeNull();
+    expect(document.querySelector(".thread-from time").dateTime).toBe("2026-09-13T10:04:10Z");
+    expect(document.querySelector(".thread-message-footer")).toBeNull();
     expect(document.querySelector(".thread-status")).toBeNull();
   });
 });
@@ -215,8 +222,9 @@ describe("a long arrival", () => {
 const USER_MESSAGE_HTML = `<section class="review-thread pane-col">
     <div class="thread-title"><span class="thread-title-text">Conversation <span>1</span></span></div>
     <nav class="thread-user-nav" aria-label="Your messages"><template class="thread-user-nav-source"><button type="button" class="thread-user-tick" data-key="38" data-user-tick-index="0" aria-label="Jump to your message from an earlier time"><span aria-hidden="true"></span></button></template><div class="thread-user-nav-list" data-window-start="0"><button type="button" class="thread-user-tick" data-key="38" data-user-tick-index="0" aria-label="Jump to your message from an earlier time"><span aria-hidden="true"></span></button></div></nav>
-    <div class="thread-items thread-timeline"><article class="thread-message thread-comment user" data-sequence="38">
-    <span class="thread-avatar" aria-hidden="true">Y</span>
+    <div class="thread-items thread-timeline"><article class="thread-message thread-comment user chat-msg" data-sequence="38">
+    <span class="thread-avatar chat-avatar" aria-hidden="true">Y</span>
+    <header class="chat-msg-head"><span class="chat-author">You</span></header>
     <div class="thread-comment-card">
       
       

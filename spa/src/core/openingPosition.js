@@ -12,6 +12,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   let first = true;
   let target;
   let expectedTop = null;
+  let atEnd = false;
   let abandoned = false;
   let expired = false;
   let awaiting = true;
@@ -45,10 +46,18 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     if (event.type === "keydown" && !TAKEOVER_KEYS.has(event.key)) return;
     takeOver();
   };
+  const scrollEnd = () => Math.max(0, body.scrollHeight - body.clientHeight);
+  const rememberPosition = () => {
+    expectedTop = body.scrollTop;
+    atEnd = Math.abs(expectedTop - scrollEnd()) < 1;
+  };
   const moved = () => {
     if (expectedTop === null || Math.abs(body.scrollTop - expectedTop) < 1) return false;
     // Layout can reduce the scroll range and clamp the last write on its own.
-    const maximum = Math.max(0, body.scrollHeight - body.clientHeight);
+    const maximum = scrollEnd();
+    // Composer clearance also follows a growing end. A scroller still on
+    // that edge has not left its place. Explicit input always takes over.
+    if (atEnd && Math.abs(body.scrollTop - maximum) < 1) return false;
     return Math.abs(body.scrollTop - Math.min(expectedTop, maximum)) >= 1;
   };
   const scroll = () => {
@@ -72,6 +81,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     resolved = false;
     target = undefined;
     expectedTop = null;
+    atEnd = false;
     abandoned = false;
     expired = false;
     awaiting = true;
@@ -87,7 +97,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   };
   const restore = () => {
     if (place && !place()) stopWatchingLayout();
-    expectedTop = body.scrollTop;
+    rememberPosition();
   };
   const watchLayout = () => {
     if (resizeObserver || abandoned || typeof ResizeObserver !== "function") return;
@@ -156,7 +166,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
         onLand: (settled, position) => {
           if (disposed || generation !== ticket) return;
           place = position;
-          expectedTop = body.scrollTop;
+          rememberPosition();
           framePending = !settled;
           if (settled && hasItems && !awaiting) {
             resolved = true;

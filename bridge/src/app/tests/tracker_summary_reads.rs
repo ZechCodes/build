@@ -95,7 +95,7 @@ fn summary_invalid_filters_limits_and_cursor_mode_are_explicit() {
         json!({"states":[]}),
         json!({"state":"open","states":["open"]}),
         json!({"state":null,"states":["open"]}),
-        json!({"statuses":["closed"]}),
+        json!({"statuses":["unknown"]}),
         json!({"labels":[""]}),
         json!({"assignees":[]}),
         json!({"limit":0}),

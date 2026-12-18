@@ -11,9 +11,8 @@ pub fn column(status: PullRequestStatus) -> &'static str {
     match status {
         PullRequestStatus::Open | PullRequestStatus::Approved => IN_REVIEW_STATUS,
         PullRequestStatus::ChangesRequested => IN_PROGRESS_STATUS,
-        PullRequestStatus::Merged | PullRequestStatus::Closed | PullRequestStatus::Rejected => {
-            DONE_STATUS
-        }
+        PullRequestStatus::Merged => DONE_STATUS,
+        PullRequestStatus::Closed | PullRequestStatus::Rejected => crate::tracker::CLOSED_STATUS,
     }
 }
 

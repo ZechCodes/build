@@ -19,7 +19,7 @@ export const SELECT_SOURCES = {
   "core/httpTransportControls.js": "device settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",
   "core/inboxCreateAgentForm.js": "groupedInbox.test.js / workspace picker",
-  "core/inboxGroupView.js": "groupedInbox.test.js / project and type filters",
+  "core/inboxFilterMenu.js": "groupedInbox.test.js / device, project and type filters",
   "core/isolation.js": "device settings / project settings",
   "core/projectAgentSetting.js": "device settings",
   "core/projectConsole.js": "project Terminal",
@@ -276,7 +276,7 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
 }
 
 async function mountProjectTerminalSelect(page, basePath, theme, preserveDocument) {
-  await mountLayout(page, '<div id="shell"><div id="view"><main id="root"></main><div id="console-region"></div></div></div>', {
+  await mountLayout(page, '<div id="shell"><div id="view"><div id="view-body"><main id="root"></main></div><div id="console-region"></div></div></div>', {
     basePath, preserveDocument, styles: '#shell{--inbox-space:0px;height:100vh} #view{min-width:0}',
   });
   await loadBrowserModules(page, appModule, basePath);
@@ -305,9 +305,22 @@ export async function mountSelectSurface(page, basePath, name, theme, { preserve
   if (name.endsWith("conversation")) {
     await mountChatMenu(page, basePath, "phone", { theme, bigCounts: false, resetCapable: true }, { preserveDocument });
     await page.evaluate(() => {
-      window.__selectDispose = () => { window.__menuRail.dispose(); window.__layoutModules.feed.stopFeed(); };
+      // The next surface is mounted in this same document on a shell of its
+      // own: the layout goes with the rail, and so does its standing on the body.
+      window.__selectDispose = () => {
+        window.__menuRail.dispose();
+        window.__layoutModules.feed.stopFeed();
+        window.__layoutModules.layout.disposeLayout();
+        for (const name of ["layout", "layoutPref", "panelFace"]) delete document.body.dataset[name];
+        document.body.classList.remove("panel-open", "inbox-collapsed", "inbox-popover-open");
+      };
     });
-    if (name === "new conversation") await page.locator('[data-bubble="add"]').click();
+    // The strip's + went with the rail: the form stands where the shell stands
+    // it for a link that asks for a new agent.
+    if (name === "new conversation") {
+      await page.evaluate(() => window.__standMenuRail({ addingAgent: true }));
+      await page.waitForSelector("[data-new-agent-role]");
+    }
     else {
       await page.locator(".rail-surface-menu .caret").click();
       await page.locator('[data-action="conversation:clear"]').click();
@@ -318,7 +331,7 @@ export async function mountSelectSurface(page, basePath, name, theme, { preserve
   }
   const markup = name === "PR merge"
     ? '<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"><div id="tabbody"></div></main></div></div></div>'
-    : '<div id="shell"><div id="view"><main id="root" class="surface"></main></div></div><div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>';
+    : '<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"></main></div></div></div><div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>';
   await mountLayout(page, markup, { basePath, preserveDocument, styles: '#root{padding:16px;overflow:auto} #view{min-width:0}' });
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [device] } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ status: 503, json: { detail: "Fixture downloads unavailable" } }));

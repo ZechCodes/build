@@ -45,6 +45,12 @@ pub(super) fn on_comment_inserted(
             }
         }
         Actor::Agent { .. } if comment.mentions_user => {
+            let active: bool = tx.prepare_cached(
+                "SELECT state='open' AND status NOT IN ('done','closed') FROM tracker_tasks WHERE id=?1",
+            )?.query_row([&comment.task_id], |row| row.get(0))?;
+            if !active {
+                return Ok(());
+            }
             let answered: bool = tx
                 .prepare_cached(HAS_LATER_REPLY)?
                 .query_row(position, |r| r.get(0))?;
@@ -53,6 +59,27 @@ pub(super) fn on_comment_inserted(
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn latest_transient_mention(
+    tx: &Transaction<'_>,
+    task: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(tx.prepare_cached(
+        "SELECT id FROM tracker_task_summary_facts WHERE task_id=?1 AND mentions=1 ORDER BY ulid DESC LIMIT 1",
+    )?.query_row([task], |row| row.get(0)).optional()?)
+}
+
+pub(super) fn clear_finished_asks(tx: &Transaction<'_>, task: &str) -> Result<(), StoreError> {
+    let resolved = tx.prepare_cached(
+        "UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending') WHERE task_id=?1
+         AND CASE WHEN json_valid(record) THEN json_extract(record,'$.ask_pending')=1 END",
+    )?.execute([task])?;
+    if resolved != 0 {
+        super::sync::touch_task(tx, task, true)?;
+        advance_resolution(tx, task)?;
     }
     Ok(())
 }

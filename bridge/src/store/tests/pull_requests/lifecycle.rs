@@ -1,7 +1,5 @@
 use super::*;
-use crate::tracker::{
-    ReviewOpinion, ReviewVerdict, TaskComment, TaskEvent, TaskEventKind, TaskState,
-};
+use crate::tracker::{ReviewOpinion, ReviewVerdict, TaskComment, TaskEvent, TaskEventKind};
 
 fn opinion(task_id: &str, author: Actor, verdict: ReviewVerdict) -> TaskComment {
     TaskComment {
@@ -116,13 +114,12 @@ fn opinions_use_latest_per_actor_and_request_changes_wins() {
 }
 
 #[test]
-fn tracker_close_closes_active_pr_and_moves_to_done_atomically() {
+fn tracker_close_closes_active_pr_atomically() {
     let home = tempfile::tempdir().unwrap();
     let store = Store::new(home.path()).unwrap();
     let review = publish(&store);
     let mut task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
-    task.state = TaskState::Closed;
-    task.closed_at = Some(NOW.into());
+    task.set_status("closed", NOW);
     let event = TaskEvent::new(
         &task.id,
         Actor::User,
@@ -141,9 +138,153 @@ fn tracker_close_closes_active_pr_and_moves_to_done_atomically() {
     assert_eq!(closed.state, ReviewState::Completed);
     assert_eq!(
         store.load_tracker_task(&task.id).unwrap().unwrap().status,
-        "done"
+        "closed"
     );
     assert_eq!(closed.completion.unwrap().description, "Task closed");
+}
+
+#[test]
+fn terminal_startup_repair_uses_the_pr_outcome_over_the_old_board_column() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(home.path()).unwrap();
+    let review = publish(&store);
+    store
+        .finish_review(&review.task_id, review.version, &Actor::User, "Discarded")
+        .unwrap();
+    let history = store.load_tracker_timeline(&review.task_id).unwrap();
+    let conn = store.connection();
+    conn.execute(
+        "DELETE FROM meta WHERE key='tracker_terminal_status_v1'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE tracker_tasks SET state='open',status='done',
+        record=json_set(record,'$.state','open','$.status','done','$.done_at',?2,'$.closed_at',NULL)
+        WHERE id=?1",
+        rusqlite::params![review.task_id, NOW],
+    )
+    .unwrap();
+    drop(conn);
+    drop(store);
+
+    let store = Store::new(home.path()).unwrap();
+    let task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
+    assert_eq!(status(&store, &task.id), PullRequestStatus::Closed);
+    assert_eq!(task.status, "closed");
+    assert!(task.done_at.is_none());
+    assert_eq!(history, store.load_tracker_timeline(&task.id).unwrap());
+    assert!(!store
+        .task_query_matches(
+            &task.id,
+            &crate::store::TaskQueryFilter {
+                done_since: Some(0),
+                ..Default::default()
+            }
+        )
+        .unwrap());
+}
+
+#[test]
+fn terminal_startup_repair_releases_a_waiting_assignment_without_a_historical_notice() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(home.path()).unwrap();
+    let review = publish(&store);
+    store
+        .finish_review(&review.task_id, review.version, &Actor::User, "Integrated")
+        .unwrap();
+    {
+        let db = store.connection();
+        db.execute(
+            "DELETE FROM meta WHERE key='tracker_terminal_status_v1'",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE reviews SET record=json_set(record,'$.pull_request.status','merged')
+            WHERE task_id=?1",
+            [&review.task_id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE tracker_tasks SET status='ready',state='open',
+            record=json_set(record,'$.status','ready','$.state','open','$.closed_at',NULL)
+            WHERE id=?1",
+            [&review.task_id],
+        )
+        .unwrap();
+    }
+    let dependent = store
+        .create_tracker_task(
+            Task::drafted("/repo", "Waits on legacy review", Actor::User, NOW),
+            &[],
+        )
+        .unwrap();
+    store
+        .edit_waiting_on(
+            "/repo",
+            &dependent.id,
+            &[review.task_id],
+            &[],
+            &Actor::User,
+            NOW,
+        )
+        .unwrap();
+    let intent = store
+        .accept_delivery_intent(
+            &dependent,
+            &[],
+            crate::store::DeliveryIntent {
+                id: String::new(),
+                task_id: dependent.id.clone(),
+                project_path: dependent.project_path.clone(),
+                generation: 0,
+                target: serde_json::json!({"kind":"new_agent"}),
+                actor: Actor::User,
+                sender: None,
+                note: Some("Existing assignment".into()),
+                operation_id: String::new(),
+                state: String::new(),
+                reservation: serde_json::Value::Null,
+                admitted: None,
+                error: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(intent.state, "waiting");
+    while store.reconcile_waiting_on(20).unwrap().pending {}
+    let history = store.load_tracker_timeline(&dependent.id).unwrap();
+    let notices = delivery_notice_count(&store);
+    drop(store);
+
+    let reopened_store = Store::new(home.path()).unwrap();
+    let ready = reopened_store.delivery_intents_ready(10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].operation_id, intent.operation_id);
+    assert_eq!(ready[0].state, "queued");
+    let blocked: bool = reopened_store
+        .connection()
+        .query_row(
+            "SELECT blocked FROM tracker_dependency_readiness WHERE task_id=?1",
+            [&dependent.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!blocked);
+    assert_eq!(
+        reopened_store.load_tracker_timeline(&dependent.id).unwrap(),
+        history
+    );
+    assert_eq!(delivery_notice_count(&reopened_store), notices);
+}
+
+fn delivery_notice_count(store: &Store) -> i64 {
+    store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM tracker_delivery_notices", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
 }
 
 #[test]
@@ -264,43 +405,24 @@ fn ordinary_done_and_tracker_close_do_not_relabel_a_merged_pr() {
             )
         })
         .unwrap();
-    let mut task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
-    task.status = "in_progress".into();
-    let event = TaskEvent::new(
-        &task.id,
-        Actor::User,
-        TaskEventKind::Moved,
-        serde_json::json!({"from":"done", "to":"in_progress"}),
-        NOW,
-    );
-    store
-        .save_tracker_task_activity(&task, &[], &[event])
-        .unwrap();
-    assert_eq!(status(&store, &task.id), PullRequestStatus::Merged);
-    task.state = TaskState::Closed;
-    let event = TaskEvent::new(
-        &task.id,
-        Actor::User,
-        TaskEventKind::Closed,
-        serde_json::json!({}),
-        NOW,
-    );
-    store
-        .save_tracker_task_activity(&task, &[], &[event])
-        .unwrap();
-    assert_eq!(status(&store, &task.id), PullRequestStatus::Merged);
-    task.status = "done".into();
-    let event = TaskEvent::new(
-        &task.id,
-        Actor::User,
-        TaskEventKind::Moved,
-        serde_json::json!({"from":"in_progress", "to":"done"}),
-        NOW,
-    );
-    store
-        .save_tracker_task_activity(&task, &[], &[event])
-        .unwrap();
-    assert_eq!(status(&store, &task.id), PullRequestStatus::Merged);
+    let current = store.load_tracker_task(&review.task_id).unwrap().unwrap();
+    for next in ["in_progress", "closed"] {
+        let mut task = current.clone();
+        task.set_status(next, NOW);
+        let event = TaskEvent::new(
+            &task.id,
+            Actor::User,
+            TaskEventKind::Moved,
+            serde_json::json!({"from":current.status, "to":next}),
+            NOW,
+        );
+        assert!(store
+            .save_tracker_task_activity(&task, &[], &[event])
+            .is_err());
+        assert_eq!(store.load_tracker_task(&task.id).unwrap().unwrap(), current);
+    }
+    assert_eq!(current.status, "done");
+    assert_eq!(status(&store, &review.task_id), PullRequestStatus::Merged);
 }
 
 #[test]
@@ -382,25 +504,14 @@ fn stale_ordinary_comment_preserves_concurrent_merge_and_tracker_closure() {
             )
         })
         .unwrap();
-    let mut closed = store.load_tracker_task(&review.task_id).unwrap().unwrap();
-    closed.state = TaskState::Closed;
-    closed.closed_at = Some(NOW.into());
-    let event = TaskEvent::new(
-        &closed.id,
-        Actor::User,
-        TaskEventKind::Closed,
-        serde_json::json!({}),
-        NOW,
-    );
-    store
-        .save_tracker_task_activity(&closed, &[], &[event])
-        .unwrap();
     let before = store.load_tracker_task(&review.task_id).unwrap().unwrap();
     let mut comment = opinion(&review.task_id, Actor::User, ReviewVerdict::Approve);
     comment.opinion = None;
-    store
-        .save_tracker_task_activity(&stale, &[comment], &[])
-        .unwrap();
+    let error = store
+        .save_tracker_task_activity(&stale, std::slice::from_ref(&comment), &[])
+        .unwrap_err();
+    assert!(matches!(error, StoreError::TaskTerminal(_)));
+    assert!(store.load_tracker_comment(&comment.id).unwrap().is_none());
     let after = store.load_tracker_task(&review.task_id).unwrap().unwrap();
     assert_eq!(after.status, before.status);
     assert_eq!(after.done_at, before.done_at);
@@ -541,14 +652,7 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
         agent_id: "reviewer".into(),
     });
     save_assignment(&store, &task);
-    record(
-        &store,
-        &review,
-        Actor::Agent {
-            agent_id: "reviewer".into(),
-        },
-        ReviewVerdict::Reject,
-    );
+    record_rejection_with_ask(&store, &task);
     let rejected = store.load_review(&task.id).unwrap().unwrap();
     assert_eq!(
         rejected.pull_request.as_ref().unwrap().status,
@@ -561,7 +665,7 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
     );
     assert_eq!(
         store.load_tracker_task(&task.id).unwrap().unwrap().status,
-        "done"
+        "closed"
     );
     assert_eq!(
         store.load_review_summary(&task.id).unwrap().unwrap().status,
@@ -598,6 +702,25 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
         PullRequestStatus::Open
     );
     assert!(reopened.completion.is_none());
+}
+
+fn record_rejection_with_ask(store: &Store, task: &Task) {
+    let mut rejection = opinion(
+        &task.id,
+        Actor::Agent {
+            agent_id: "reviewer".into(),
+        },
+        ReviewVerdict::Reject,
+    );
+    rejection.mentions_user = true;
+    rejection.notifies_user = true;
+    store
+        .save_tracker_task_activity(task, std::slice::from_ref(&rejection), &[])
+        .unwrap();
+    let saved = store.load_tracker_comment(&rejection.id).unwrap().unwrap();
+    assert!(saved.mentions_user);
+    assert!(!saved.ask_pending);
+    assert!(store.task_ask_resolution(&task.id).unwrap().is_some());
 }
 
 #[test]

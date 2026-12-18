@@ -6,7 +6,7 @@ import { attentionGroups, attentionReasonLabel } from "./trackerAttentionModel.j
 import { agentLabels, projectName, workspaceAgents } from "./trackerAssignee.js";
 import { actorName } from "./trackerLineWords.js";
 import { firstLine } from "./activityDigest.js";
-import { columnName } from "./trackerModel.js";
+import { taskStatus, columnName } from "./trackerModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskReadinessGroups, tasksByPriority } from "./trackerTaskReadiness.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { parentIdOf, subtaskProgress } from "./trackerSubtaskProgress.js";
@@ -56,7 +56,7 @@ export function latestCachedAgentActivity(window) {
  * `tasks.get` delivers the timeline in event order, so walking it backwards
  * finds the latest move without sorting tied timestamps differently. */
 export function doneMoveToday(task, detail, nowMs) {
-  if (task?.status !== "done" || !Number.isFinite(nowMs)) return null;
+  if (taskStatus(task) !== "done" || !Number.isFinite(nowMs)) return null;
   const timeline = detail?.timeline;
   if (!Array.isArray(timeline)) return null;
   const event = timeline.findLast(isDoneMove);
@@ -124,7 +124,7 @@ function sessionAt(session) {
  *  `cutoffMs`. Read from the list record alone, so a task whose timeline
  *  this client never fetched is not missed. */
 export function doneSince(task, cutoffMs) {
-  if (task?.status !== "done" || !Number.isFinite(cutoffMs)) return null;
+  if (taskStatus(task) !== "done" || !Number.isFinite(cutoffMs)) return null;
   const movedMs = Date.parse(task.done_at || "");
   return movedMs >= cutoffMs ? task.done_at : null;
 }
@@ -266,6 +266,7 @@ function rollupRow(task, children, context) {
   const { selectedIds, attentionById, unreadOf, rollupUnreadOf } = context;
   const selectedChildren = children.filter((child) => selectedIds.has(child.id));
   const childAttention = childAsks(selectedChildren, context);
+  const directAsks = children.filter((child) => parentIdOf(child) === task.id && attentionById.get(child.id).needsYou).length;
   const branches = isReviewChild(task) ? [] : [...subtaskBranches(task.id, children).values()];
   const unreadSources = [
     { task, total: unreadOf(task) },
@@ -276,7 +277,7 @@ function rollupRow(task, children, context) {
   const openChild = bestOpenChild(selectedChildren, attentionById) || bestOpenChild(children, attentionById);
   const unread = sumUnread(unreadSources);
   const laterRoot = task.later === true && !parentIdOf(task);
-  return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task) };
+  return { task, childAttention, openChild, laterRoot, unread, unreadSources, progress: subtaskProgress(task, directAsks) };
 }
 
 function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewSupport, subtaskSupport, projectTasks = [], unreadOf, reading }) {
@@ -313,7 +314,7 @@ function childActivityRow(row, holding, reading, activityOf, columns) {
     return { ...row, working: true, childWork };
   }
   const holder = group === "assigned" || group === "blocked" ? holderOf(task, reading) : null;
-  const note = [label, holder && `With ${holder}`, columnName(columns, task.status)].filter(Boolean).join(" · ");
+  const note = [label, holder && `With ${holder}`, columnName(columns, taskStatus(task))].filter(Boolean).join(" · ");
   return group === "backlog" ? { ...row, columnName: note } : { ...row, working: group === "working", childWork: note };
 }
 
@@ -326,7 +327,7 @@ function activePlacement(row, attentionById, reading, activityOf, columns) {
     return [openChild.group, childActivityRow(row, childHolder, reading, activityOf, columns)];
   }
   if (group === "working") return [group, agentWorkingRow(row, holding, reading, activityOf)];
-  const column = columnName(columns, task.status);
+  const column = columnName(columns, taskStatus(task));
   return group === "backlog" ? [group, { ...row, columnName: column }]
     : [group, { ...row, holder: holderOf(task, reading), columnName: column }];
 }
@@ -381,6 +382,7 @@ export function dashboardSections(tasks, options = {}) {
   const placement = activeAndBacklog(rows, attentionById, reading, activityReader(activityByAgent, projectKey), columns);
   const needsYou = rows.flatMap((row) => {
     const { reasons } = attentionById.get(row.task.id);
+    if (isFinished(row.task)) return (row.childAttention || []).map(needsYouChild);
     return reasons.length || row.childAttention?.length ? [needsYouRow(row, reasons)] : [];
   });
   const done = doneEntries(rows, { detailById, nowMs, doneCutoffMs });
@@ -388,6 +390,10 @@ export function dashboardSections(tasks, options = {}) {
     ...placement, needsYou,
     done, doneGroups: doneGroups(done, { nowMs, sessionStartedMs }),
   };
+}
+
+function needsYouChild({ task, labels, unread }) {
+  return { task, reasonLabels: labels, unread, unreadSources: [{ task, total: unread }] };
 }
 
 /** In Needs you, each visible link wears only its own task's unread. */

@@ -23,8 +23,9 @@ const rows = [
   [209, "Resume uploads after a dropped connection", "in_progress", "high", { kind: "agent", agent_id: "agent-b" }, agent("agent-b", "resume-uploads", "Upload fixer")],
   [208, "Search across every project's tasks", "in_review", "medium", { kind: "agent", agent_id: "agent-c" }, agent("agent-c", "task-search", "Search builder")],
   [207, "Dark theme contrast for code comments", "done", "low", null],
+  [206, "Experimental sidebar grouping", "closed", "none", null],
 ].map(([number, title, status, priority, assignee, identities = {}]) => ({
-  id: `task-${number}`, number, title, status, priority, state: "open", assignee, identities,
+  id: `task-${number}`, number, title, status, priority, state: status === "closed" ? "closed" : "open", assignee, identities,
   labels: [], links: { commits: [] },
 }));
 const feed = {
@@ -57,7 +58,7 @@ await withLayoutPage(async ({ page, basePath }) => {
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
   }, { hello, rows, feed, projectKey });
-  await page.waitForFunction(() => document.querySelectorAll("#tasks [data-task]").length >= 8);
+  await page.waitForFunction(() => document.querySelectorAll("#tasks [data-task]").length >= 9);
   await page.waitForTimeout(300);
   await page.mouse.move(0, 0);
   // Widen the pane by any horizontal overflow so every column is in frame.

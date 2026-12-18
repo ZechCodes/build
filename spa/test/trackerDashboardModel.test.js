@@ -176,15 +176,20 @@ describe("Dashboard sub-task roll-up", () => {
     expect(sections.done).toEqual([]);
   });
 
-  it.each(["backlog", "done"])("shows a Later root in %s only in Needs you when a descendant asks the user", (status) => {
+  it.each(["backlog", "done", "closed"])("shows an active descendant ask under a %s parent", (status) => {
     const later = task("later-root", { later: true, status, done_at: "2026-09-22T19:00:00Z" });
     const ask = child("ask-later", later.id, { assignee: { kind: "user" } });
     const sections = dashboardSections([later, ask], {
       subtaskSupport: support, askedOnly: true, doneCutoffMs: NOW - 7_200_000,
     });
 
-    expect(ids(sections.needsYou)).toEqual([later.id]);
-    expect(sections.needsYou[0].childAttention).toMatchObject([{ task: ask, labels: ["Assigned to you"] }]);
+    if (status === "backlog") {
+      expect(ids(sections.needsYou)).toEqual([later.id]);
+      expect(sections.needsYou[0].childAttention).toMatchObject([{ task: ask, labels: ["Assigned to you"] }]);
+    } else {
+      expect(ids(sections.needsYou)).toEqual([ask.id]);
+      expect(sections.needsYou[0].reasonLabels).toEqual(["Assigned to you"]);
+    }
     expect(sections.active).toEqual([]);
     expect(sections.backlog).toEqual([]);
     expect(sections.done).toEqual([]);

@@ -6,9 +6,7 @@
 //   • an empty column is still drawn. A column is not a filter somebody typed
 //     — it is what `status` says — so the board is the project's shape and not
 //     a summary of what happens to exist.
-//   • a card says its state as well as its column. Closing does not move a
-//     task to Done, so a closed card in In progress is a real thing and must
-//     read as one.
+//   • Done and Closed have distinct columns and checkbox marks.
 //   • every card is reachable and movable from the keyboard. Dragging is one
 //     way to move a card; the arrow keys on a focused card are the other, and
 //     neither is the accessible afterthought of the other.
@@ -24,7 +22,7 @@ import {
   assigneeHtml, labelsHtml, numberHtml, priorityChipHtml, reviewerWords, stateMarkHtml, statusChipHtml,
   taskStalledHtml,
 } from "./trackerChips.js";
-import { columnNote } from "./trackerModel.js";
+import { taskStatus, columnNote } from "./trackerModel.js";
 import { taskBubbleHtml } from "./taskUnread.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { subtaskCardHtml } from "./trackerSubtaskCardRender.js";
@@ -36,7 +34,7 @@ const cardStatusHtml = (task, columns, reading) => {
   // The column says where the task stands; PR status stays a separate fact.
   const withWhom = reviewerWords(task, reading);
   const summary = taskReviewSummaryHtml(taskReviewSummaryFor(task, reading.reviewFacts?.get(task.id)), reading.reviewSupport);
-  const column = withWhom ? statusChipHtml(columns, task.status, withWhom) : "";
+  const column = withWhom ? statusChipHtml(columns, taskStatus(task), withWhom) : "";
   const details = column + taskStalledHtml(task) + summary;
   return details ? `<div class="task-card-status">${details}</div>` : "";
 };
@@ -56,7 +54,7 @@ export const taskCardHtml = (task, { columns, href, unreadOf, ...context }) => {
   const assignButton = `<button class="task-assign" type="button" data-task-assign="${esc(task.id)}" aria-label="Assign #${esc(String(task.number ?? ""))}" title="Assign this task">${assigneeHref ? "Change" : assigneeHtml(task.assignee, reading, { nameTitle: true })}</button>`;
   return (
   `<li class="task-card" draggable="true" tabindex="0"
-      data-task="${esc(task.id)}" data-status="${esc(task.status)}"
+      data-task="${esc(task.id)}" data-status="${esc(taskStatus(task))}"
       aria-label="#${esc(String(task.number ?? ""))} ${esc(task.title)}">
     <div class="task-card-head">${stateMarkHtml(task)}${numberHtml(task)}${priorityChipHtml(task.priority)}${taskBubbleHtml(task, unreadOf)}</div>
     <a class="task-card-title" href="${esc(href(task))}">${esc(task.title)}</a>

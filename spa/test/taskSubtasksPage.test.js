@@ -106,21 +106,23 @@ describe("a cold paint", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it("counts a closed child in both progress and the Done tab", async () => {
+  it("keeps a discarded child in Closed and out of the completed progress count", async () => {
     const closed = { ...labelledOnly, state: "closed" };
     await seed({ scopedChildren: [childDone, childOpen, closed] });
     await mount();
-    expect(host.querySelector(".task-progress-count").textContent).toBe("2/3");
+    expect(host.querySelector(".task-progress-count").textContent).toBe("1/2");
     choose("done");
-    expect(dialog().querySelector('[aria-selected="true"]').textContent.trim()).toBe("Done 2");
-    expect(ids()).toEqual(["c-2", "c-6"]);
+    expect(ids()).toEqual(["c-2"]);
+    choose("closed");
+    expect(dialog().querySelector('[aria-selected="true"]').textContent.trim()).toBe("Closed 1");
+    expect(ids()).toEqual(["c-6"]);
   });
 
-  it("counts closed children in later-only progress", async () => {
+  it("keeps discarded later children in Closed and out of progress", async () => {
     await seed({ scopedChildren: [{ ...childLater, state: "closed" }] });
     await mount();
-    expect(host.querySelector(".task-progress-count").textContent).toBe("1/1");
-    choose("later");
+    expect(host.querySelector("progress").hidden).toBe(true);
+    choose("closed");
     expect(ids()).toEqual(["c-4"]);
   });
 

@@ -3,7 +3,6 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  COLUMN_NOTE_SHARED,
   FALLBACK_COLUMNS,
   UNASSIGNED,
   actorInitials,
@@ -16,30 +15,30 @@ import {
   priorityIsMarked,
   priorityLabel,
   sameAssignee,
-  stateLabel,
+  taskStatus,
 } from "../src/core/trackerModel.js";
 
 describe("the columns a board draws", () => {
-  it("draws the five of phase 1 before tasks.columns has answered", () => {
+  it("draws the built-in status columns before tasks.columns has answered", () => {
     expect(columnsOf(null).map((column) => column.id)).toEqual([
-      "backlog", "ready", "in_progress", "in_review", "done",
+      "backlog", "ready", "in_progress", "in_review", "done", "closed",
     ]);
     expect(columnsOf([]).map((column) => column.name)).toEqual(FALLBACK_COLUMNS.map((column) => column.name));
   });
 
   it("takes the bridge's own columns, in the bridge's own order", () => {
     const answered = [{ id: "icebox", name: "Icebox" }, { id: "shipping", name: "Shipping" }];
-    expect(columnsOf(answered)).toEqual(answered);
+    expect(columnsOf(answered)).toEqual([...answered, { id: "closed", name: "Closed" }]);
   });
 
   // A slug is stored, not an enum, so a later per-project column set is a
   // record change. A column with no display name is still a column.
   it("draws a column the bridge named without a name under its slug", () => {
-    expect(columnsOf([{ id: "icebox" }])).toEqual([{ id: "icebox", name: "icebox" }]);
+    expect(columnsOf([{ id: "icebox" }])).toEqual([{ id: "icebox", name: "icebox" }, { id: "closed", name: "Closed" }]);
   });
 
   it("drops a column with no slug at all — there is nothing to store on a task", () => {
-    expect(columnsOf([{ name: "Nowhere" }, { id: "ready", name: "Ready" }])).toEqual([{ id: "ready", name: "Ready" }]);
+    expect(columnsOf([{ name: "Nowhere" }, { id: "ready", name: "Ready" }])).toEqual([{ id: "ready", name: "Ready" }, { id: "closed", name: "Closed" }]);
   });
 
   it("names the column a status stands in, and says the slug for one it cannot name", () => {
@@ -70,12 +69,10 @@ describe("priorities", () => {
   });
 });
 
-describe("open and closed", () => {
-  // Independent of the Done column: one says whether the work is live, the
-  // other where it stands on the board.
-  it("says which of the two a task is", () => {
-    expect(stateLabel("open")).toBe("Open");
-    expect(stateLabel("closed")).toBe("Closed");
+describe("legacy task status", () => {
+  it("preserves completed work and reads legacy discards as Closed", () => {
+    expect(taskStatus({ state: "closed", status: "done" })).toBe("done");
+    expect(taskStatus({ state: "closed", status: "ready" })).toBe("closed");
   });
 });
 
@@ -124,36 +121,9 @@ describe("a task's links", () => {
   });
 });
 
-// The board is the one place the user meets rules the agents are told outright
-// and the user never is. Every sentence is the Tasks Spec's own; nothing is
-// invented for a column the spec only names.
 describe("what a column means", () => {
-  it("says of In review the thing a first-time reader gets wrong", () => {
-    expect(columnNote(null, "in_review")).toContain("ready to be looked at, not that it is accepted");
-  });
-
-  it("says of Done that closing is a separate question", () => {
-    expect(columnNote(null, "done")).toContain("Closing is separate");
-  });
-
-  // The spec states what a dispatch does to these two, and no more, so neither
-  // does this.
-  it("says of Backlog and Ready what assigning does to them", () => {
-    expect(columnNote(null, "backlog")).toContain("moves it to In progress");
-    expect(columnNote(null, "ready")).toContain("moves it to In progress");
-  });
-
-  // The one thing about this board that surprises people, under every column.
-  it("carries the independence rule on every column", () => {
-    for (const slug of ["backlog", "ready", "in_progress", "in_review", "done"]) {
-      expect(columnNote(null, slug)).toContain(COLUMN_NOTE_SHARED);
-    }
-  });
-
-  // A later per-project column set is a record change, and a board of
-  // unexplained columns would be worse than one with a general note on each.
-  it("still says something about a column this build has no words for", () => {
-    expect(columnNote([{ id: "icebox", name: "Icebox" }], "icebox")).toBe(COLUMN_NOTE_SHARED);
-    expect(columnNote(null, "")).toBe(COLUMN_NOTE_SHARED);
+  it("distinguishes Done and Closed", () => {
+    expect(columnNote(null, "done")).toBe("The work was completed.");
+    expect(columnNote(null, "closed")).toBe("The task was discarded without completing the work.");
   });
 });

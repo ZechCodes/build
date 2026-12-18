@@ -19,6 +19,25 @@ describe("cached task comment failures", () => {
     recovery.dispose();
   });
 
+  it("refreshes a terminal refusal after acknowledgement and preserves its draft", async () => {
+    document.body.innerHTML = '<main><form data-task-composer></form></main>';
+    const error = { code: "task_terminal", message: "Task #1 is Closed. Change its status to an active status before commenting." };
+    const row = { operationId: "closed-task", state: "failed", effect: "unapplied", error,
+      draft: { body: "keep this" }, owner: { kind: "task-comment", taskId: "task", projectId: "project" } };
+    const service = { readOperations: () => [row], subscribe: () => () => {} };
+    const restoreDraft = vi.fn();
+    const refresh = vi.fn();
+    const recovery = mountTaskCommentRecovery({ host: document.querySelector("main"), service, taskId: "task", projectId: "project",
+      restoreDraft, retry: vi.fn(), canRetry: () => false, onTerminal: refresh });
+    recovery.sync();
+    recovery.sync();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(restoreDraft).toHaveBeenCalledWith(row.draft);
+    expect(document.querySelector('[data-write-action="retry"]').disabled).toBe(true);
+    expect(document.body.textContent).toContain(error.message);
+    recovery.dispose();
+  });
+
   it("restores an unapplied draft, retries a fresh user action, checks unknown outcomes under the same ID and dismisses", async () => {
     document.body.innerHTML = '<main><form data-task-composer></form></main>';
     const listeners = new Set();

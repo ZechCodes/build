@@ -134,7 +134,7 @@ describe("the second line", () => {
 describe("a closed task, when the filter asked for one", () => {
   it("leads line two with a Closed chip", () => {
     const row = render({ state: "closed", status: "in_review", priority: "high" });
-    expect(facts(row)[0]).toBe("task-closed:Closed");
+    expect(facts(row)[0]).toBe("task-status:Closed");
   });
 
   // "Open" on every other row is a word the reader learns to skip — the
@@ -147,8 +147,9 @@ describe("a closed task, when the filter asked for one", () => {
 
   it("leaves the rest of line two in its order behind it", () => {
     const row = render({ state: "closed", status: "done", priority: "urgent", labels: ["bug"] });
+    expect(facts(row)[0]).toBe("task-status:Done");
     expect(facts(row).map((one) => one.split(":")[0])).toEqual([
-      "task-closed", "task-status", "task-age", "task-labels", "task-assign",
+      "task-status", "task-age", "task-labels", "task-assign",
     ]);
   });
 });

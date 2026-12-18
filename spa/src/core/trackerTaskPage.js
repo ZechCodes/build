@@ -39,7 +39,7 @@ import { createReadRetry } from "./transientRead.js";
 import { deviceSession, deviceWatch } from "./deviceReconnect.js";
 import { trailingRead } from "./trailingRead.js";
 import { onReaderReturns, readerIsHere } from "./readerPresence.js";
-import { columnsOf } from "./trackerModel.js";
+import { isFinished, taskOutcomeLabel } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
 import { taskLinkRows } from "./trackerLinks.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
@@ -328,7 +328,7 @@ export function mountTaskPage(host, options) {
     onChange: () => { syncChecklist(); paint(); }, onAccepted: () => { bodyEditor.accepted(); void refresh(); },
   });
   const commentSecretsForm = mountTaskSecretForm({
-    ...secretFormScope, target: "comment", eligible: () => Boolean(state.task) && !archiveView.readOnly(),
+    ...secretFormScope, target: "comment", eligible: () => Boolean(state.task) && !isFinished(state.task) && !archiveView.readOnly(),
     onChange: () => { syncCommentSecrets(); paint(); },
     onAccepted: async (_answer, attempt, current) => {
       if (state.draft.trim() === attempt.params.body && current()) await clearCommentDraft();
@@ -353,7 +353,7 @@ export function mountTaskPage(host, options) {
     busy: bodyWrites.busy,
     save: bodyWrites.save,
   });
-  const update = (field, whatFailed) => (value) => write({ field, value }, whatFailed);
+  const update = (field, whatFailed) => (value) => write({ field, value, ...(field === "status" ? { columns: state.columns } : {}) }, whatFailed);
   const header = createTaskHeader({
     scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
     catalog: state.catalog, refreshCatalog: state.refreshCatalog,
@@ -362,7 +362,6 @@ export function mountTaskPage(host, options) {
       status: update("status", "Could not move this task"),
       priority: update("priority", "Could not set the priority"),
       labels: (label, present) => write({ field: "labels", label, present }, "Could not set the labels"),
-      toggleState: () => toggleState(),
       subtasks: subtasks.open,
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
@@ -802,20 +801,44 @@ export function mountTaskPage(host, options) {
    *  cleared draft lands and a typed one is never touched. */
   function syncCommentBox() {
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
-    const send = host.querySelector('[data-task-composer] button[type="submit"]');
-    if (!field || !send) return;
+    if (!field) return;
+    const send = field.form.querySelector('button[type="submit"]');
+    const terminal = syncTerminalComment(field);
     if (field.value !== state.draft) {
       takeDraftInto(field, state.draft);
       commentBar.fit();
     }
     resolveSubmittedCommentOwnership();
-    const submitted = hasSubmittedComment() || commentSecretsForm.pending();
-    const busy = state.sending || commentSecretsForm.busy();
-    field.readOnly = busy || Boolean(commentSecretsForm.pending());
-    send.disabled = !canComment(state.draft, busy || submitted, state.files.length > 0 || commentSecretsForm.hasContent());
+    syncCommentControls(field, send, terminal);
     consumeSubmittedCommentDraft();
+  }
+
+  function syncCommentControls(field, send, terminal) {
+    const pending = Boolean(commentSecretsForm.pending());
+    const busy = state.sending || commentSecretsForm.busy();
+    field.readOnly = terminal || busy || pending;
+    const hasAttachments = state.files.length > 0 || commentSecretsForm.hasContent();
+    send.disabled = !canComment(state.draft, field.readOnly || hasSubmittedComment(), hasAttachments);
     const label = commentSendLabel(state.sending);
     if (send.textContent !== label) send.textContent = label;
+  }
+
+  function syncTerminalComment(field) {
+    const task = state.task;
+    const terminal = isFinished(task);
+    const notice = field.form.querySelector("[data-task-comment-terminal]");
+    const pr = task?.review_summary?.mode === "pull_request";
+    const message = terminal ? `This task is ${taskOutcomeLabel(task)}. ${pr
+      ? taskOutcomeLabel(task) === "Closed" ? "Reopen the review to comment." : ""
+      : "Change its status to an active status to comment."}`.trim() : "";
+    field.form.querySelector("[data-task-comment-restriction]").hidden = notice.hidden = !terminal;
+    if (notice.textContent !== message) notice.textContent = message;
+    const status = field.form.querySelector("[data-task-comment-status]");
+    status.hidden = !terminal || pr || archiveView.readOnly();
+    if (terminal) field.setAttribute("aria-describedby", notice.id);
+    else field.removeAttribute("aria-describedby");
+    field.form.querySelector(".composer-attach").hidden = terminal;
+    return terminal;
   }
 
   /** Put a draft that came from elsewhere — another tab writing the same
@@ -879,7 +902,10 @@ export function mountTaskPage(host, options) {
   }
 
   function takeTimeline(record) {
-    state.rows = timelineRows(record.timeline);
+    const resolved = record.task.has_pending_asks === false
+      || (record.task.ask_resolution ?? null) !== (timelineAskResolution(record) ?? null);
+    const rowModels = (timeline) => timelineRows(timeline).map((row) => resolved && row.askPending ? { ...row, askPending: false } : row);
+    state.rows = rowModels(record.timeline);
     state.timelineCursor = record.next_cursor || null;
     state.timelineHead = record.timeline_read_through || null;
     state.partialTimeline = record.has_more === true;
@@ -887,7 +913,7 @@ export function mountTaskPage(host, options) {
     const anchor = takeSelectedAnchor(record);
     state.timelineIdentities = { ...record.timeline_identities, ...anchor?.timeline_identities };
     const shown = new Set(state.rows.map((row) => row.key));
-    state.anchorRows = timelineRows(anchor?.timeline).filter((row) => !shown.has(row.key));
+    state.anchorRows = rowModels(anchor?.timeline).filter((row) => !shown.has(row.key));
     void referenceLookups.update({ body: record.task.body, rows: [...state.anchorRows, ...state.rows] });
     commentSecrets.refresh();
   }
@@ -968,7 +994,7 @@ export function mountTaskPage(host, options) {
     ]);
     if (state.disposed) return;
     state.checklistSupported = checklistSupported;
-    if (columnsSerial === columnsReadSerial) state.columns = columnsOf(columns);
+    if (columnsSerial === columnsReadSerial) state.columns = columns || [];
     if (!cached?.task || state.task) return;
     take(cached, { live: false });
     reads.seen(at); // this copy is as old as the cache's stamp, not as old as now
@@ -979,7 +1005,7 @@ export function mountTaskPage(host, options) {
     const serial = ++columnsReadSerial;
     const columns = await readProjectColumns(state.deviceId, state.projectId);
     if (state.disposed || serial !== columnsReadSerial) return;
-    state.columns = columnsOf(columns);
+    state.columns = columns || [];
     paint();
   }
   const onColumnsChanged = () => { void paintColumnsFromCache(); };
@@ -1288,10 +1314,6 @@ export function mountTaskPage(host, options) {
     });
   }
 
-  const toggleState = () => state.task.state === "closed"
-    ? write({ field: "state", value: "open" }, "Could not reopen this task")
-    : write({ field: "state", value: "closed" }, "Could not close this task");
-
   /// What a comment would carry, or null when there is nothing to send yet.
   /// A comment that is only a screenshot is a comment, so the tray can carry
   /// one on its own — but a file still going up is not one yet.
@@ -1300,7 +1322,7 @@ export function mountTaskPage(host, options) {
   }
 
   function commentToSend() {
-    if (commentUnavailable()) return null;
+    if (isFinished(state.task) || commentUnavailable()) return null;
     const body = state.draft.trim();
     const files = comments?.attachments() || [];
     if (!body && !files.length && !commentSecretsForm.hasContent()) return null;
@@ -1326,7 +1348,7 @@ export function mountTaskPage(host, options) {
   }
 
   async function sendComment() {
-    if (!await prepareCommentDraft()) return;
+    if (isFinished(state.task) || !await prepareCommentDraft()) return;
     const params = commentToSend();
     if (!params) return;
     state.sending = true;
@@ -1339,11 +1361,17 @@ export function mountTaskPage(host, options) {
       if (result?.phase === "ack") void refresh();
       else await refresh();
     } catch (error) {
-      if (!state.disposed && !commentFailures.get(error)) notifyError("Could not add this comment", messageOf(error));
+      if (!state.disposed) reportCommentFailure(error);
     } finally {
       state.sending = false;
       paint();
     }
+  }
+
+  function reportCommentFailure(error) {
+    const terminal = error.code === "task_terminal" || error.error_code === "task_terminal";
+    if (terminal || !commentFailures.get(error)) notifyError("Could not add this comment", messageOf(error));
+    if (terminal) void refresh();
   }
 
   async function postComment(params, draft = null) {
@@ -1444,9 +1472,15 @@ export function mountTaskPage(host, options) {
 
   async function retryComment(row) {
     await refresh();
+    if (isFinished(state.task)) throw new Error("Change the task status before retrying.");
     const draft = row.draft || {};
     const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
-    await postComment(params, draft);
+    try {
+      await postComment(params, draft);
+    } catch (error) {
+      if (!state.disposed) reportCommentFailure(error);
+      throw error;
+    }
     if (state.draft === draft.body) {
       await clearCommentDraft();
     }
@@ -1506,7 +1540,7 @@ export function mountTaskPage(host, options) {
           content_b64: base64,
         }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); }),
       onError: (message) => notifyError("Could not attach that file", message),
-      accepting: () => !state.sending && !commentSecretsForm.pending(),
+      accepting: () => !isFinished(state.task) && !state.sending && !commentSecretsForm.pending(),
       projectOnlySecrets: true, onSecret: commentSecretsForm.open, extraChipsHtml: commentSecretsForm.chipsHtml,
       wireExtraChips: commentSecretsForm.wireChips, hasExtra: commentSecretsForm.hasContent,
       readAttachments: () => state.files,
@@ -1523,6 +1557,8 @@ export function mountTaskPage(host, options) {
     const form = host.querySelector("[data-task-composer]");
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     wireCommentAttachments(form);
+    const status = form.querySelector("[data-task-comment-status]");
+    status.onclick = () => header.openStatus(status);
     form.querySelector("[data-task-comment-discard]").onclick = () => void discardSecretComment();
     syncCommentSecrets();
     field.oninput = () => {
@@ -1662,7 +1698,7 @@ export function mountTaskPage(host, options) {
   }
 
   async function dismissAsk(commentId) {
-    if (archiveView.readOnly() || dismissingAsks.has(commentId)) return;
+    if (archiveView.readOnly() || isFinished(state.task) || dismissingAsks.has(commentId)) return;
     const authority = captureTaskAction(state);
     dismissingAsks.add(commentId);
     paint();
@@ -1718,6 +1754,7 @@ export function mountTaskPage(host, options) {
   commentRecovery = mountTaskCommentRecovery({
     host, service: state.writeOperations, taskId: state.taskId, projectId: state.projectId,
     restoreDraft: restoreCommentDraft, retry: retryComment, onChange: paint,
+    canRetry: () => !isFinished(state.task), onTerminal: () => void refresh(),
   });
   const releaseSyncTask = registerScopedSync({ deviceId: state.deviceId, projectId: state.projectId,
     scope: taskSyncScope(state.taskId) });

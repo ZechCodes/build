@@ -98,6 +98,18 @@ describe("Needs you", () => {
     },
   );
 
+  it("ignores stale ask history after reopening and accepts a fresh ask", () => {
+    const old = { ...comment("tc-02", "agent", "Old question"), ask_pending: true };
+    const active = task("reopened", { watched: true, has_pending_asks: false, ask_resolution: "te-03" });
+    const stale = { task: { ...active, has_pending_asks: true }, timeline: [old], timeline_ask_resolution: null };
+    expect(taskAttention(active, { detail: stale, askedOnly: true }).needsYou).toBe(false);
+    const fresh = { ...comment("tc-04", "agent", "New question"), ask_pending: true };
+    const asking = { ...active, has_pending_asks: true, read_through: "tc-04" };
+    expect(unreadAsks(asking, stale, true)).toEqual([]);
+    expect(unreadAsks(asking, { task: asking, timeline: [fresh], timeline_ask_resolution: "te-03" }, true)).toEqual([fresh]);
+    expect(taskAttention(asking, { askedOnly: true }).needsYou).toBe(true);
+  });
+
   it("uses sticky ask facts without reinterpreting a dismissed unread ask as a mention", () => {
     const resolved = task("resolved", {
       watched: true, has_pending_asks: false, has_unread_transient_mentions: false, unread_mentions: 1,

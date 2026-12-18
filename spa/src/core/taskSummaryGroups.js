@@ -1,6 +1,6 @@
 // Exact #900 static stream specifications and cached continuation state. This
 // module admits no reads: each group advances only on an explicit caller read.
-import { columnsOf, PRIORITIES } from "./trackerModel.js";
+import { columnsOf, PRIORITIES, supportsClosedStatus } from "./trackerModel.js";
 
 export const compareTaskSummaryNumber = (left, right) => right.number - left.number;
 const priorityRank = (task) => Math.max(0, PRIORITIES.findIndex(({ id }) => id === task.priority));
@@ -42,13 +42,16 @@ export function agentTaskSummaryGroups({ projectId, agentId, columns, working = 
   const assignee = { kind: "agent", agent_id: agentId };
   const assigned = { assignee };
   const activeStatuses = [...new Set(columnsOf(columns).map(({ id }) => id))]
-    .filter((id) => id !== "in_review" && id !== "done");
+    .filter((id) => id !== "in_review" && id !== "done" && id !== "closed");
+  const canonical = supportsClosedStatus(columns);
+  const closed = canonical ? { status: "closed" } : { state: "closed" };
+  const done = canonical ? { status: "done" } : { status: "done", state: "open" };
   return [
     ...activeGroups(base, assigned, activeStatuses, working === true),
     { id: "tracked", params: { ...base, tracker_agent_id: agentId, exclude_assignee: assignee } },
     { id: "in_review", params: { ...base, ...assigned, state: "open", status: "in_review" } },
-    { id: "done", params: { ...base, ...assigned, state: "open", status: "done" } },
-    { id: "closed", params: { ...base, ...assigned, state: "closed" } },
+    { id: "done", params: { ...base, ...assigned, ...done } },
+    { id: "closed", params: { ...base, ...assigned, ...closed } },
   ];
 }
 

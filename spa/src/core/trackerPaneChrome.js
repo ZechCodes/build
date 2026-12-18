@@ -59,8 +59,8 @@ const VIEWS = [
  * first one is the most useful word on the bar.
  */
 const FILTERS = [
-  { name: "state", label: "State", offer: (options) => options.states },
-  { name: "status", label: "Column", offer: (options) => options.statuses },
+  { name: "state", label: "Visibility", offer: (options) => options.states },
+  { name: "status", label: "Status", offer: (options) => options.statuses },
   { name: "assignee", label: "Assignee", multi: true, summary: "first", offer: (options) => options.assignees },
   { name: "label", label: "Labels", multi: true, summary: "count", offer: (options) => options.labels },
 ];
@@ -148,7 +148,7 @@ export function mountTasksChrome(host, {
       showSubtasks.hidden = !subtasks.offered || view === DASHBOARD_VIEW;
       showSubtasks.setAttribute("aria-pressed", String(subtasks.shown === true));
       menus.forEach(({ offer, name, control }) => control.update(offer(options), chosenOf(filters[name])));
-      clear.hidden = !filtersAreSet(filters, view === DASHBOARD_VIEW ? NO_FILTERS : DEFAULT_FILTERS);
+      clear.hidden = !filtersAreSet(filters, view === LIST_VIEW ? DEFAULT_FILTERS : NO_FILTERS);
     },
     dispose() {
       menus.forEach(({ control }) => control.dispose());

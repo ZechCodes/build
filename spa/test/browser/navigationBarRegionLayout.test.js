@@ -11,7 +11,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-const toolbarControls = [".tb-project", ".tb-sel", ".tb-jump"];
+const toolbarControls = [".tb-project", ".tb-sel"];
 const LAYOUT_BUTTON = "[data-layout-menu]";
 
 // The side panel's three standings beside the navigation bar: floating and

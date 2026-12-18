@@ -11,7 +11,7 @@ export async function standPanel(page, panel) {
   await page.locator(panel === "open" ? "body.panel-open" : "body:not(.panel-open)").waitFor({ state: "attached" });
 }
 
-export async function mountJump(page, basePath, { panel = "open", badge = false, kind } = {}) {
+export async function mountWorkspaceSwitcher(page, basePath, { panel = "open", badge = false, kind } = {}) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountAgentHeader(page, basePath, { kind });
   await standPanel(page, panel);
@@ -20,16 +20,20 @@ export async function mountJump(page, basePath, { panel = "open", badge = false,
     button.querySelector(".inbox-open-count").textContent = badge ? "99+" : "";
   }, badge);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  return page.locator(".tb-jump");
+  return page.locator(".tb-workspace");
 }
 
 export async function targetPixels(switcher) {
   return switcher.evaluate((button) => {
     const rect = button.getBoundingClientRect();
+    const radius = parseFloat(getComputedStyle(button).borderTopLeftRadius);
     const misses = [];
     let sampled = 0;
     for (let y = 0.5; y < rect.height; y++) for (let x = 0.5; x < rect.width; x++) {
       sampled++;
+      const cornerX = Math.max(0, radius - Math.min(x, rect.width - x));
+      const cornerY = Math.max(0, radius - Math.min(y, rect.height - y));
+      if (Math.hypot(cornerX, cornerY) > radius) continue;
       const hit = document.elementFromPoint(rect.left + x, rect.top + y);
       if (!button.contains(hit)) misses.push({ x, y, hit: hit?.id || hit?.className || hit?.tagName });
     }
@@ -40,21 +44,22 @@ export async function targetPixels(switcher) {
 function edgeSamples({ width, height }, input) {
   // Native touch uses an adjusted contact area. The separate pixel check
   // measures the full DOM target, including the shared toolbar boundary.
-  const inset = input === "touch" ? 5 : 1;
+  const edge = input === "touch" ? 5 : 1;
+  const corner = 5; // Inside the switcher's rounded corners.
   return [
-    ["bottom-right", width - inset, height - inset], ["bottom-left", inset, height - inset],
-    ["top-left", inset, inset], ["top-right", width - inset, inset],
-    ["bottom", width / 2, height - inset], ["top", width / 2, inset],
-    ["left", inset, height / 2], ["right", width - inset, height / 2],
+    ["bottom-right", width - corner, height - corner], ["bottom-left", corner, height - corner],
+    ["top-left", corner, corner], ["top-right", width - corner, corner],
+    ["bottom", width / 2, height - edge], ["top", width / 2, edge],
+    ["left", edge, height / 2], ["right", width - edge, height / 2],
   ];
 }
 
 async function recordInput(page) {
   await page.evaluate(() => {
-    window.__chevronInput = [];
+    window.__switcherInput = [];
     for (const type of ["pointerdown", "pointerup", "click"]) {
-      document.addEventListener(type, (event) => window.__chevronInput.push({
-        type, chevron: Boolean(event.target.closest(".tb-jump")),
+      document.addEventListener(type, (event) => window.__switcherInput.push({
+        type, switcher: Boolean(event.target.closest(".tb-workspace")),
         railHead: Boolean(event.target.closest(".rail-head")),
         target: event.target.id || event.target.className || event.target.tagName,
       }), { capture: true });
@@ -73,7 +78,7 @@ async function dispatchTap(cdp, input, x, y) {
 }
 
 /** Every tap starts from `panel`: a press on the toolbar is a press on the
- *  page, which puts an open floating panel away as it opens Jump. */
+ *  page, which puts an open floating panel away as it opens the workspace picker. */
 export async function assertEdgeInput(page, switcher, input, panel = "open") {
   const target = await switcher.boundingBox();
   expect(target.width).toBeGreaterThanOrEqual(44);
@@ -84,12 +89,12 @@ export async function assertEdgeInput(page, switcher, input, panel = "open") {
     await standPanel(page, panel);
     await page.evaluate(() => {
       document.activeElement?.blur();
-      window.__chevronInput = [];
+      window.__switcherInput = [];
     });
     await dispatchTap(cdp, input, target.x + x, target.y + y);
-    await page.waitForFunction(() => window.__chevronInput.some((event) => event.type === "click"));
+    await page.waitForFunction(() => window.__switcherInput.some((event) => event.type === "click"));
     const { events, expanded, filters, panelOpen } = await switcher.evaluate((button) => ({
-      events: window.__chevronInput, panelOpen: document.body.classList.contains("panel-open"),
+      events: window.__switcherInput, panelOpen: document.body.classList.contains("panel-open"),
       expanded: button.getAttribute("aria-expanded"),
       filters: Array.from(document.querySelectorAll(".tb-filter"), (field) => {
         const rect = field.getBoundingClientRect();
@@ -97,9 +102,10 @@ export async function assertEdgeInput(page, switcher, input, panel = "open") {
       }),
     }));
     expect.soft(events.map((event) => event.type), edge).toEqual(["pointerdown", "pointerup", "click"]);
-    expect.soft(events.map(({ chevron, railHead }) => ({ chevron, railHead })), edge)
-      .toEqual(Array(3).fill({ chevron: true, railHead: false }));
+    expect.soft(events.map(({ switcher, railHead }) => ({ switcher, railHead })), edge)
+      .toEqual(Array(3).fill({ switcher: true, railHead: false }));
     expect.soft(expanded, edge).toBe("true");
+    expect.soft(await page.locator('.tb-picker[data-list="workspaces"]').count(), edge).toBe(1);
     expect.soft(panelOpen, edge).toBe(false);
     expect.soft(filters.length, edge).toBeLessThanOrEqual(1);
     expect.soft(filters.includes(true), edge).toBe(true);

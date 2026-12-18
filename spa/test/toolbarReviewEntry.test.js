@@ -270,7 +270,7 @@ describe("current breadcrumb and picker destinations", () => {
   it("Enter from search activates Current without calling go", async () => {
     state.App.route = { name: "project", deviceId: "device", projectId: "project", tab: "files", sourceId: "docs", file: "README.md" };
     await initToolbar();
-    document.querySelector('[data-select="project"]').click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
     const filter = menu().querySelector(".tb-filter");
     filter.value = "Build";
     filter.dispatchEvent(new Event("input"));
@@ -351,7 +351,7 @@ describe("Jump arrow keys move by row and column", () => {
   });
   const openGlobalJump = async (query = "") => {
     await initToolbar();
-    document.querySelector('[data-select="project"]').click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
     const filter = menu().querySelector(".tb-filter");
     expect(document.activeElement).toBe(filter);
     if (query) {

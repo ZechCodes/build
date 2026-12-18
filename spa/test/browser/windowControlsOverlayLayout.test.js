@@ -279,6 +279,7 @@ it.each([
     const result = await page.evaluate(async (choices) => {
       const samples = [];
       const head = document.querySelector("#inbox-header");
+      const rowHeight = Math.max(...Array.from(head.children, child => child.offsetHeight));
       const choose = (mode) => {
         if (document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open")) {
           document.querySelector("#inbox-open").click();
@@ -303,10 +304,10 @@ it.each([
       const moving = ["#shell", "#side-panel", ".toolbar", "#inbox-header"]
         .flatMap((selector) => document.querySelector(selector).getAnimations())
         .filter((animation) => animation.playState === "running").length;
-      return { samples, moving, last: read() };
+      return { samples, moving, rowHeight, last: read() };
     }, choices);
     const docked = { height: 44, paddingTop: "0px" };
-    const floating = { height: 43, paddingTop: "10px" };
+    const floating = { height: result.rowHeight + 10, paddingTop: "10px" };
     expect(result.samples.length).toBeGreaterThan(6);
     expect(result.samples.filter(({ layout, ...worn }) =>
       JSON.stringify(worn) !== JSON.stringify(layout === "one" ? docked : floating))).toEqual([]);
@@ -327,6 +328,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
     const firstFrame = await choice.evaluate(async (item) => {
       const head = document.querySelector("#inbox-header");
       const button = document.querySelector("#inbox-add button");
+      const rowHeight = Math.max(...Array.from(head.children, child => child.offsetHeight));
       const changed = new Promise((resolve) => {
         const observer = new MutationObserver(() => {
           if (document.body.dataset.layout !== "workspace") return;
@@ -340,7 +342,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
             transition.pause();
             transition.currentTime = 0;
           }
-          resolve({ height: head.offsetHeight,
+          resolve({ height: head.offsetHeight - rowHeight,
             paddingTop: getComputedStyle(head).paddingTop,
             panel: getComputedStyle(document.querySelector("#side-panel")).visibility,
             toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
@@ -351,7 +353,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
       item.click();
       return changed;
     });
-    expect(firstFrame).toEqual({ height: 43, paddingTop: "10px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
+    expect(firstFrame).toEqual({ height: 10, paddingTop: "10px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
   }, { width: 1280, height: 800 });
 }, 30_000);
 

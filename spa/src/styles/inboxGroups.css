@@ -4,6 +4,7 @@
 #inbox-add { margin-left:auto; }
 #inbox-header #inbox-add { margin-left:0; }
 :where(#inbox-add) .caret { width:30px; height:30px; color:var(--secondary, var(--ink2)); }
+#inbox-add .caret { display:grid; place-items:center; padding:0; }
 :where(#inbox-add) .caret:is(:hover,[aria-expanded=true]) { background:var(--selected, var(--accent-soft)); color:var(--accent); }
 #inbox-add svg { width:16px; height:16px; }
 #inbox-add .caret svg { width:18px; height:18px; }

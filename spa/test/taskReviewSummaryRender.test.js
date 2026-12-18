@@ -46,7 +46,9 @@ describe.each(Object.entries(renderers))("cached PR summary on the %s", (_name, 
 });
 
 it.each(["merged", "closed"])("keeps a %s PR out of the default watched feed", (status) => {
-  expect(watchedRow(savedTask(status, { status: "in_progress" }))).toBeUndefined();
+  const finished = savedTask(status, { status: "in_progress" });
+  expect(watchedRow(finished)).toBeUndefined();
+  expect(watchedRow(finished, null, { includeFinished: true })).toMatchObject({ quiet: true, facts: "" });
 });
 
 it("retains the exact cached list summary through the watched-task row seam", () => {

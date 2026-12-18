@@ -166,7 +166,7 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
     store.seed_tracker_tasks_for_test(more_tasks).unwrap();
     let parent_history = store.load_tracker_timeline(&parent.id).unwrap();
     let db = store.connection();
-    let notices_before: u64 = db
+    let notices_before: i64 = db
         .query_row("SELECT COUNT(*) FROM tracker_delivery_notices", [], |row| {
             row.get(0)
         })
@@ -273,13 +273,13 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
         dependency_history
     );
     let db = store.connection();
-    let notices_after: u64 = db
+    let notices_after: i64 = db
         .query_row("SELECT COUNT(*) FROM tracker_delivery_notices", [], |row| {
             row.get(0)
         })
         .unwrap();
     assert_eq!(notices_before, notices_after);
-    let task_count: u64 = db
+    let task_count: i64 = db
         .query_row("SELECT COUNT(*) FROM tracker_tasks", [], |row| row.get(0))
         .unwrap();
     let first_schema: i64 = db

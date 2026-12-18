@@ -131,7 +131,10 @@ impl AppState {
                     claim_descriptors(&records)
                 },
             )
-            .map_err(task_secret_store_message)?;
+            .map_err(|error| match request {
+                Some(_) => task_secret_store_message(error),
+                None => error.to_string(),
+            })?;
         let TaskSecretMutation::Applied {
             observed: (observation, events),
             acceptance,

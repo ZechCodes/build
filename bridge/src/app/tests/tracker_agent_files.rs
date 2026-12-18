@@ -84,7 +84,7 @@ fn a_task_finished_during_attachment_validation_refuses_the_comment_without_a_co
     let store = scene.state.tracker_store().unwrap().clone();
     let mut task = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
     let before = store.load_tracker_timeline(&scene.task_id).unwrap();
-    crate::app::tracker::agent_files::between_check_and_copy::set(move || {
+    crate::app::tracker::between_check_and_copy::set(move || {
         task.set_status("closed", &crate::store::now_rfc3339());
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     });

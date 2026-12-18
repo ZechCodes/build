@@ -147,7 +147,12 @@ it("preserves environment name, source fields and device selection while the env
 
     const selectedRemote = await selectText(remote, "https://example.com/release.git", "backward", true);
     const branch = page.locator("[data-folder-branch]");
-    await branch.fill("release");
+    const selectedBranch = await selectText(branch, "release", "forward", true);
+    await page.evaluate(() => window.wizardScreen.flushDraft());
+    await cacheTraffic(page);
+    await expectSelection(selectedBranch, "release", "forward");
+    await page.keyboard.type("pre");
+    expect(await branch.inputValue()).toBe("prease");
     await selectedRemote.focus();
     await selectedRemote.evaluate(element => element.setSelectionRange(0, 4, "backward"));
     await page.evaluate(async () => {
@@ -159,22 +164,27 @@ it("preserves environment name, source fields and device selection while the env
     await expect.poll(() => name.inputValue()).toBe("Updated platform");
     await expectSelection(selectedRemote, "https://example.com/release.git");
     await captureLayout(page, "creation-environment-selection.png");
-    await page.keyboard.type("http");
-    expect(await remote.inputValue()).toBe("https://example.com/release.git");
+    await page.keyboard.type("Http");
+    expect(await remote.inputValue()).toBe("Https://example.com/release.git");
 
     const device = page.getByRole("combobox", { name: "Device" });
     const mountedDevice = await device.elementHandle();
-    await device.focus();
+    await device.click();
+    expect(await device.evaluate(element => element.matches(":open"))).toBe(true);
+    await cacheTraffic(page);
+    expect(await device.evaluate(element => element.matches(":open"))).toBe(true);
     await page.evaluate(() => window.enableWizardDevice("server"));
     await device.locator('option[value="server"]').waitFor({ state: "attached" });
-    expect(await mountedDevice.evaluate(element => element === document.activeElement && element.value)).toBe("laptop");
-    await device.selectOption("server");
+    expect(await mountedDevice.evaluate(element => element.contains(document.activeElement) && element.value)).toBe("laptop");
+    expect(await device.evaluate(element => element.matches(":open"))).toBe(true);
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
     expect(await device.inputValue()).toBe("server");
     await page.getByRole("button", { name: "Use environment" }).click();
     await page.getByRole("heading", { name: "New workspace" }).waitFor();
     expect(await originalTitle.evaluate(element => element.isConnected)).toBe(false);
     await page.getByRole("button", { name: "Edit new environment" }).click();
     expect(await name.inputValue()).toBe("Updated platform");
-    expect(await branch.inputValue()).toBe("release");
+    expect(await branch.inputValue()).toBe("prease");
   });
 }, 30_000);

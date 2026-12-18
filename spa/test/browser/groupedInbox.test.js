@@ -70,6 +70,14 @@ async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-done]").click();
 }
 
+async function openAndCloseSearch(page, search) {
+  await search.press("Enter");
+  const picker = page.getByRole("dialog", { name: "Jump to project or workspace" });
+  await picker.waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "hidden" });
+}
+
 it.each([1280, 390, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
   const mobile = width < 900;
   await session.withPage(async ({ page, basePath }) => {
@@ -112,9 +120,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     expect(await filter.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Escape");
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
-    await search.press("Enter");
-    await page.getByRole("dialog", { name: "Jump to project or workspace" }).waitFor();
-    await page.keyboard.press("Escape");
+    await openAndCloseSearch(page, search);
 
     await add.press("ArrowDown");
     expect(await add.getAttribute("aria-expanded")).toBe("true");
@@ -126,6 +132,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
     await inbox.press("Space");
     await expect.poll(() => inbox.getAttribute("aria-pressed")).toBe("true");
+    await openAndCloseSearch(page, search);
     expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12", "Build · Project"]);
   }, { width, height: 800, hasTouch: mobile });
 }, 30_000);

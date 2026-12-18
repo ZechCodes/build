@@ -293,8 +293,10 @@ impl AppState {
             stop_after!(Agent);
         }
         self.guard_task_delivery(intent)?;
-        if intent.admitted.is_some() && self.reset_stale_assessment(intent)? {
-            intent.admitted = None;
+        if intent.admitted.is_some() {
+            if let Some(refreshed) = self.reset_stale_assessment(intent)? {
+                *intent = refreshed;
+            }
         }
         if intent.admitted.is_none() {
             intent.admitted = Some(self.freeze_task_delivery(intent, &task)?);
@@ -564,7 +566,10 @@ impl AppState {
         Ok(())
     }
 
-    fn reset_stale_assessment(&self, intent: &DeliveryIntent) -> Result<bool, String> {
+    fn reset_stale_assessment(
+        &self,
+        intent: &DeliveryIntent,
+    ) -> Result<Option<DeliveryIntent>, String> {
         self.tracker_store()?
             .reset_stale_assessment(&intent.id, intent.generation)
             .stored()

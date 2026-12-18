@@ -865,9 +865,10 @@ fn delivery_failure_refreshes_an_assessment_changed_without_reblocking() {
         .claim_delivery_intent(&intent.id, intent.generation)
         .unwrap();
     freeze_post(&store, &task, &intent, "owner-stale-assessment");
-    assert!(!store
+    assert!(store
         .reset_stale_assessment(&intent.id, intent.generation)
-        .unwrap());
+        .unwrap()
+        .is_none());
 
     let mut draft = Task::drafted(PROJECT, "Unmerged prerequisite", Actor::User, NOW);
     draft.state = crate::tracker::TaskState::Closed;

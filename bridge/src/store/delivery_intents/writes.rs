@@ -119,8 +119,15 @@ impl Store {
                     operation_id: intent.operation_id,
                 });
             }
-            if admitted.is_some() && intent.admitted.is_none() && !is_ready(tx, &intent)? {
-                return Err(StoreError::WaitingOnConflict);
+            if let Some(frozen) = &admitted {
+                if let Some(recipient) = intent.reservation.get("frozen_recipient") {
+                    if *recipient != frozen_recipient(frozen) {
+                        return Err(invalid("task delivery recipient conversation was reset"));
+                    }
+                }
+                if intent.admitted.is_none() && !is_ready(tx, &intent)? {
+                    return Err(StoreError::WaitingOnConflict);
+                }
             }
             intent.reservation = reservation;
             intent.admitted = admitted;
@@ -135,15 +142,15 @@ impl Store {
         &self,
         id: &str,
         generation: u64,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<DeliveryIntent>, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let Some(mut intent) = load(tx, id)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if intent.generation != generation || !authority(tx, &intent)? {
-                return Ok(false);
+                return Ok(None);
             }
-            clear_stale_assessment(tx, &mut intent)
+            Ok(clear_stale_assessment(tx, &mut intent)?.then_some(intent))
         })
     }
 
@@ -324,15 +331,35 @@ fn clear_stale_assessment(
     tx: &Transaction,
     intent: &mut DeliveryIntent,
 ) -> Result<bool, StoreError> {
-    if intent.admitted.is_none()
-        || has_receipt(tx, intent)?
-        || assesses_current_closures(tx, intent)?
-    {
+    let Some(admitted) = &intent.admitted else {
+        return Ok(false);
+    };
+    if has_receipt(tx, intent)? || assesses_current_closures(tx, intent)? {
         return Ok(false);
     }
+    // Reset deletes the acceptance receipt. Clearing the brief must retain
+    // the original address even if another worker refreezes it after restart.
+    if intent.reservation.is_null() {
+        intent.reservation = json!({});
+    }
+    intent
+        .reservation
+        .as_object_mut()
+        .ok_or_else(|| invalid("invalid saved delivery reservation"))?
+        .insert("frozen_recipient".into(), frozen_recipient(admitted));
     intent.admitted = None;
     write(tx, intent)?;
     Ok(true)
+}
+
+fn frozen_recipient(frozen: &Value) -> Value {
+    let params = &frozen["params"];
+    json!([
+        params["entity_id"],
+        params["agent_id"],
+        params["conversation_id"],
+        params["thread_id"]
+    ])
 }
 
 fn assesses_current_closures(

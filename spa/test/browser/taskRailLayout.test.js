@@ -64,16 +64,16 @@ it("keeps the task header in view as the centered desktop reading column scrolls
   }, { width: 1280, height: 800, plugins: [deviceShim] });
 }, 30_000);
 
-it("keeps Close task reachable by scrolling Task info in a short desktop window", async () => {
+it("keeps status and linked records reachable in Task info in a short desktop window", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountTask(page, basePath, { linkCount: 24, topInset: 80 });
     const info = await openTaskInfo(page);
-    const close = info.getByRole("button", { name: "Close task", exact: true });
-    expect(await close.count()).toBe(1);
-    const before = await close.evaluate((button) => button.getBoundingClientRect().bottom);
-    await close.scrollIntoViewIfNeeded();
-    const after = await close.evaluate((button) => ({
-      bottom: button.getBoundingClientRect().bottom,
+    expect(await info.getByLabel("Status").locator('option[value="closed"]').textContent()).toBe("Closed");
+    const lastLink = info.getByText("branch-24", { exact: true });
+    const before = await lastLink.evaluate((link) => link.getBoundingClientRect().bottom);
+    await lastLink.scrollIntoViewIfNeeded();
+    const after = await lastLink.evaluate((link) => ({
+      bottom: link.getBoundingClientRect().bottom,
       viewportBottom: innerHeight,
     }));
     expect(before).toBeGreaterThan(after.bottom);

@@ -141,8 +141,8 @@ it("shows Closed only when it has recent discarded tasks", async () => {
     await closed.locator(".conversation-heading").click();
     const done = page.locator('[data-inbox-group="done"]');
     await done.locator(".conversation-heading").click();
-    expect(await closed.locator(".conversation-name").allTextContents()).toEqual(["Discarded review"]);
-    expect(await done.locator(".conversation-name").allTextContents()).toEqual(["Completed work"]);
+    expect(await closed.locator(".conversation-name").allTextContents()).toEqual(["#14 Discarded review"]);
+    expect(await done.locator(".conversation-name").allTextContents()).toEqual(["#13 Completed work"]);
     expect(await page.locator("#group-unread .conversation-name").count()).toBe(3);
   }, { width: 1280, height: 800 });
 });

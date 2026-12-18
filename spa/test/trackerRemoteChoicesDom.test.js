@@ -47,7 +47,7 @@ const mount = async (options = {}) => {
 const refreshChoices = async () => {
   const before = choiceCalls().length;
   watchers.find(({ entity }) => entity === scope.projectId).refresh();
-  await vi.waitFor(() => expect(choiceCalls().length).toBe(before + 4), { timeout: 10_000 });
+  await vi.waitFor(() => expect(choiceCalls().length).toBe(before + 3), { timeout: 10_000 });
 };
 
 beforeEach(async () => {
@@ -70,7 +70,7 @@ beforeEach(async () => {
       return page(dimension, [nulLabel, replacementLabel], "label-next");
     }
     if (dimension === "assignee") return page(dimension, ["any", nulActor, replacementActor], "assignee-next");
-    return page(dimension, dimension === "state" ? ["open"] : ["unknown-column"]);
+    return page(dimension, ["unknown-column"]);
   };
   call = vi.fn(async (method, params) => {
     if (method === "tasks.filterChoices") return remote(params);
@@ -84,7 +84,8 @@ afterEach(() => pane?.dispose());
 
 it("loads independent first choice pages without changing legacy list grouping, totals, or pagination", async () => {
   await mount();
-  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(4), { timeout: 10_000 });
+  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(3), { timeout: 10_000 });
+  expect(choiceCalls().map(([, params]) => params.dimension).sort()).toEqual(["assignee", "label", "status"]);
   await open("label");
   await vi.waitFor(() => expect(labels("label")).toEqual(["remotelabel", replacementLabel]), { timeout: 10_000 });
   expect(labels("label")).not.toContain("cached-only");
@@ -95,7 +96,7 @@ it("loads independent first choice pages without changing legacy list grouping, 
   expect(host.querySelector(".task-paging").textContent).toContain("Showing 25 of 30");
   host.querySelector("[data-task-more]").click();
   await vi.waitFor(() => expect(titles()).toHaveLength(30), { timeout: 10_000 });
-  expect(choiceCalls()).toHaveLength(4);
+  expect(choiceCalls()).toHaveLength(3);
 });
 
 it.each(["initial", "refresh"])("readmits choice pages after switching away during %s pages", async (phase) => {
@@ -107,7 +108,7 @@ it.each(["initial", "refresh"])("readmits choice pages after switching away duri
   remote = ({ dimension }) => new Promise((resolve) => waiting.set(dimension, resolve));
   if (phase === "initial") await mount();
   else watchers.find(({ entity }) => entity === scope.projectId).refresh();
-  await vi.waitFor(() => expect(waiting.size).toBe(4));
+  await vi.waitFor(() => expect(waiting.size).toBe(3));
   const requested = choiceCalls().length;
   host.querySelector('[data-task-view="dashboard"]').click();
   await vi.waitFor(() => expect(host.querySelector('[data-task-view="dashboard"]').getAttribute("aria-pressed")).toBe("true"));
@@ -116,7 +117,7 @@ it.each(["initial", "refresh"])("readmits choice pages after switching away duri
   await choices.readFilterChoices(scope, "label"); // wait behind the rejected page transactions
   remote = async ({ dimension }) => page(dimension, dimension === "label" ? ["returned"] : []);
   host.querySelector('[data-task-view="list"]').click();
-  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(requested + 4), { timeout: 10_000 });
+  await vi.waitFor(() => expect(choiceCalls()).toHaveLength(requested + 3), { timeout: 10_000 });
   await open("label");
   await vi.waitFor(() => expect(labels("label")).toContain("returned"));
   expect(labels("label")).not.toContain("obsolete");
@@ -149,7 +150,7 @@ describe.each(["click", "Enter"])("remote opaque choices with %s", (gesture) => 
     }), { timeout: 10_000 });
     await vi.waitFor(() => expect(titles()).toEqual(["Task 30"]), { timeout: 10_000 });
     expect(menu("label").querySelector(".fmenu-press-label").textContent).toBe(nulLabel);
-    expect(choiceCalls()).toHaveLength(4);
+    expect(choiceCalls()).toHaveLength(3);
   });
 
   it("round-trips a NUL actor distinctly from its literal replacement-character choice", async () => {

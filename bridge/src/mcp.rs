@@ -4593,16 +4593,28 @@ mod tests {
                 Some(BridgeAction::TrackerCreateTask { status: Some(status), .. })
                     if status == "closed"
             ));
-            assert!(matches!(
-                call("move_task", json!({ "task_id": "task-1", "status": "closed" })),
-                Some(BridgeAction::TrackerMoveTask { task_id, status, .. })
-                    if task_id == "task-1" && status == "closed"
-            ));
-            assert!(matches!(
-                call("close_task", json!({ "task_id": "task-1", "reason": "Superseded" })),
-                Some(BridgeAction::TrackerCloseTask { task_id, reason: Some(reason), .. })
-                    if task_id == "task-1" && reason == "Superseded"
-            ));
+            let Some(BridgeAction::TrackerMoveTask {
+                task_id, status, ..
+            }) = call(
+                "move_task",
+                json!({ "task_id": "task-1", "status": "closed" }),
+            )
+            else {
+                panic!("move_task must forward a task move");
+            };
+            assert_eq!(task_id, "task-1");
+            assert_eq!(status, "closed");
+            let Some(BridgeAction::TrackerCloseTask {
+                task_id, reason, ..
+            }) = call(
+                "close_task",
+                json!({ "task_id": "task-1", "reason": "Superseded" }),
+            )
+            else {
+                panic!("close_task must forward the compatibility action");
+            };
+            assert_eq!(task_id, "task-1");
+            assert_eq!(reason.as_deref(), Some("Superseded"));
         }
     }
 

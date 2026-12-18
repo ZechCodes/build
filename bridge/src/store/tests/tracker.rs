@@ -92,7 +92,7 @@ fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
 
     let late = comment(&active, "Prepared while active", NOW);
     let error = store
-        .save_tracker_task_activity(&active, &[late.clone()], &[])
+        .save_tracker_task_activity(&active, std::slice::from_ref(&late), &[])
         .unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -202,6 +202,64 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
     let first = std::time::Instant::now();
     let store = Store::new(dir.path()).unwrap();
     let first_open = first.elapsed();
+    let resolution = assert_repaired_terminal_statuses(
+        &store,
+        &completed,
+        &discarded,
+        &parent,
+        &old_ask.id,
+        &active_ask.id,
+        &parent_history,
+    );
+    while store.reconcile_waiting_on(20).unwrap().pending {}
+    assert_eq!(
+        store.load_tracker_timeline(&dependent.id).unwrap(),
+        dependency_history
+    );
+    let db = store.connection();
+    let notices_after: i64 = db
+        .query_row("SELECT COUNT(*) FROM tracker_delivery_notices", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(notices_before, notices_after);
+    let task_count: i64 = db
+        .query_row("SELECT COUNT(*) FROM tracker_tasks", [], |row| row.get(0))
+        .unwrap();
+    let first_schema: i64 = db
+        .pragma_query_value(None, "schema_version", |row| row.get(0))
+        .unwrap();
+    assert!(first_schema > schema, "the old projection was rebuilt");
+    drop(db);
+    drop(store);
+    let second = std::time::Instant::now();
+    let store = Store::new(dir.path()).unwrap();
+    let second_open = second.elapsed();
+    let second_schema: i64 = store
+        .connection()
+        .pragma_query_value(None, "schema_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        second_schema, first_schema,
+        "the clean open skips projection rebuild"
+    );
+    eprintln!("terminal upgrade fixture tasks={task_count}, first_open_ms={:.1}, second_open_ms={:.1}, dependency_notices={notices_before}->{notices_after}",
+        first_open.as_secs_f64() * 1000.0, second_open.as_secs_f64() * 1000.0);
+    assert_eq!(
+        store.task_ask_resolution(&discarded.id).unwrap(),
+        Some(resolution)
+    );
+}
+
+fn assert_repaired_terminal_statuses(
+    store: &Store,
+    completed: &Task,
+    discarded: &Task,
+    parent: &Task,
+    old_ask_id: &str,
+    active_ask_id: &str,
+    parent_history: &[TimelineEntry],
+) -> String {
     let done = store.load_tracker_task(&completed.id).unwrap().unwrap();
     assert_eq!(
         (done.status.as_str(), done.state, done.closed_at),
@@ -216,7 +274,7 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
     assert!(closed.watched);
     assert!(
         !store
-            .load_tracker_comment(&old_ask.id)
+            .load_tracker_comment(old_ask_id)
             .unwrap()
             .unwrap()
             .ask_pending
@@ -224,7 +282,7 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
     let resolution = store.task_ask_resolution(&discarded.id).unwrap().unwrap();
     assert!(
         store
-            .load_tracker_comment(&active_ask.id)
+            .load_tracker_comment(active_ask_id)
             .unwrap()
             .unwrap()
             .ask_pending
@@ -267,44 +325,7 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
     assert!(!store
         .task_query_matches(&discarded.id, &done_since)
         .unwrap());
-    while store.reconcile_waiting_on(20).unwrap().pending {}
-    assert_eq!(
-        store.load_tracker_timeline(&dependent.id).unwrap(),
-        dependency_history
-    );
-    let db = store.connection();
-    let notices_after: i64 = db
-        .query_row("SELECT COUNT(*) FROM tracker_delivery_notices", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(notices_before, notices_after);
-    let task_count: i64 = db
-        .query_row("SELECT COUNT(*) FROM tracker_tasks", [], |row| row.get(0))
-        .unwrap();
-    let first_schema: i64 = db
-        .pragma_query_value(None, "schema_version", |row| row.get(0))
-        .unwrap();
-    assert!(first_schema > schema, "the old projection was rebuilt");
-    drop(db);
-    drop(store);
-    let second = std::time::Instant::now();
-    let store = Store::new(dir.path()).unwrap();
-    let second_open = second.elapsed();
-    let second_schema: i64 = store
-        .connection()
-        .pragma_query_value(None, "schema_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(
-        second_schema, first_schema,
-        "the clean open skips projection rebuild"
-    );
-    eprintln!("terminal upgrade fixture tasks={task_count}, first_open_ms={:.1}, second_open_ms={:.1}, dependency_notices={notices_before}->{notices_after}",
-        first_open.as_secs_f64() * 1000.0, second_open.as_secs_f64() * 1000.0);
-    assert_eq!(
-        store.task_ask_resolution(&discarded.id).unwrap(),
-        Some(resolution)
-    );
+    resolution
 }
 
 #[test]

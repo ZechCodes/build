@@ -37,7 +37,7 @@ pub(in crate::store) fn note_task_write(tx: &Transaction, task: &Task) -> Result
     )?;
     if affected {
         let resolution_changed =
-            terminal_status(&status, state == "closed") != task.terminal_status();
+            terminal_status(&status, state == "closed").is_some() != task.is_finished();
         tx.execute(
             "INSERT INTO tracker_dependency_reconcile(source_task_id, at, resolution_changed) VALUES (?1, ?2, ?3)",
             params![task.id, task.updated_at, resolution_changed],

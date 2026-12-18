@@ -550,22 +550,7 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
         agent_id: "reviewer".into(),
     });
     save_assignment(&store, &task);
-    let mut rejection = opinion(
-        &task.id,
-        Actor::Agent {
-            agent_id: "reviewer".into(),
-        },
-        ReviewVerdict::Reject,
-    );
-    rejection.mentions_user = true;
-    rejection.notifies_user = true;
-    store
-        .save_tracker_task_activity(&task, std::slice::from_ref(&rejection), &[])
-        .unwrap();
-    let saved = store.load_tracker_comment(&rejection.id).unwrap().unwrap();
-    assert!(saved.mentions_user);
-    assert!(!saved.ask_pending);
-    assert!(store.task_ask_resolution(&task.id).unwrap().is_some());
+    record_rejection_with_ask(&store, &task);
     let rejected = store.load_review(&task.id).unwrap().unwrap();
     assert_eq!(
         rejected.pull_request.as_ref().unwrap().status,
@@ -615,6 +600,25 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
         PullRequestStatus::Open
     );
     assert!(reopened.completion.is_none());
+}
+
+fn record_rejection_with_ask(store: &Store, task: &Task) {
+    let mut rejection = opinion(
+        &task.id,
+        Actor::Agent {
+            agent_id: "reviewer".into(),
+        },
+        ReviewVerdict::Reject,
+    );
+    rejection.mentions_user = true;
+    rejection.notifies_user = true;
+    store
+        .save_tracker_task_activity(task, std::slice::from_ref(&rejection), &[])
+        .unwrap();
+    let saved = store.load_tracker_comment(&rejection.id).unwrap().unwrap();
+    assert!(saved.mentions_user);
+    assert!(!saved.ask_pending);
+    assert!(store.task_ask_resolution(&task.id).unwrap().is_some());
 }
 
 #[test]

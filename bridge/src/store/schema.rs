@@ -296,6 +296,33 @@ CREATE TABLE IF NOT EXISTS tracker_events (
 CREATE INDEX IF NOT EXISTS tracker_events_by_task
     ON tracker_events(task_id, at, id);
 
+-- Notice plans are created for events written by the running bridge, so old
+-- timelines need no backfill. SQLite assigns this order in the event's write
+-- transaction and preserves it through VACUUM.
+CREATE TABLE IF NOT EXISTS tracker_notice_events (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE REFERENCES tracker_events(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    agent_id TEXT,
+    finished INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tracker_notice_moves
+    ON tracker_notice_events(task_id, sequence) WHERE kind = 'moved';
+CREATE INDEX IF NOT EXISTS tracker_notice_untracks
+    ON tracker_notice_events(task_id, agent_id, finished, sequence) WHERE kind = 'untracked';
+CREATE TRIGGER IF NOT EXISTS tracker_notice_event_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') IN ('moved', 'untracked')
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, agent_id, finished)
+        VALUES (NEW.id, NEW.task_id, json_extract(NEW.record, '$.kind'),
+                json_extract(NEW.record, '$.payload.agent_id'),
+                json_extract(NEW.record, '$.payload.by') IS 'finished');
+    END;
+
 -- W1: the relation is the sole writable dependency authority. Old tasks
 -- acquire neither edges nor dispatch authority when these empty tables land.
 CREATE TABLE IF NOT EXISTS tracker_task_dependencies (

@@ -177,9 +177,8 @@ impl Store {
         }
         let latest: Option<String> = transaction
             .query_row(
-                "SELECT id FROM tracker_events WHERE task_id = ?1
-                 AND json_extract(record, '$.kind') = 'moved'
-                 ORDER BY at DESC, id DESC LIMIT 1",
+                "SELECT event_id FROM tracker_notice_events WHERE task_id = ?1
+                 AND kind = 'moved' ORDER BY sequence DESC LIMIT 1",
                 [&child.id],
                 |row| row.get(0),
             )
@@ -208,16 +207,20 @@ impl Store {
         {
             return Ok(false);
         }
-        let current = transaction.query_row(
-            "SELECT EXISTS (SELECT 1 FROM tracker_events WHERE task_id = ?1 AND id = ?2)
-             AND NOT EXISTS (
-                 SELECT 1 FROM tracker_events WHERE task_id = ?1 AND (at, id) > (?3, ?2)
-                 AND json_extract(record, '$.kind') = 'untracked'
-                 AND json_extract(record, '$.payload.agent_id') = ?4
-             )",
-            params![task.id, event.id, event.at, agent],
-            |row| row.get(0),
-        )?;
+        let current = transaction
+            .query_row(
+                "SELECT NOT EXISTS (
+                     SELECT 1 FROM tracker_notice_events AS newer
+                     WHERE newer.task_id = planned.task_id AND newer.sequence > planned.sequence
+                       AND newer.kind = 'untracked' AND newer.agent_id = ?3
+                 )
+                 FROM tracker_notice_events AS planned
+                 WHERE planned.task_id = ?1 AND planned.event_id = ?2",
+                params![task.id, event.id, agent],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
         transaction.commit()?;
         Ok(current)
     }

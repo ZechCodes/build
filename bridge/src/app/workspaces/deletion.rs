@@ -216,10 +216,12 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 
     fn wake_delivery_after_refusal(&self, app: &AppState) -> bool {
         self.cleanup_marker.borrow().is_none()
-            && !app
-                .workspaces
-                .storage_anchor()
-                .checkout_cleanup_started(self.boundary.expected_root())
+            && matches!(
+                app.workspaces
+                    .storage_anchor()
+                    .checkout_cleanup_started(self.boundary.expected_root()),
+                Ok(false)
+            )
     }
 
     /// A partial removal is still a move: the in-memory index has to agree

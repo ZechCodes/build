@@ -520,10 +520,12 @@ impl AppState {
         let physical = std::fs::canonicalize(root)
             .map_err(|error| format!("workspace is unavailable: {error}"))?;
         if self.checkout_removal_blocks_writers(&physical)
-            || self
-                .workspaces
-                .storage_anchor()
-                .checkout_cleanup_started(&physical)
+            || !matches!(
+                self.workspaces
+                    .storage_anchor()
+                    .checkout_cleanup_started(&physical),
+                Ok(false)
+            )
         {
             return Err(crate::reclaim::BUSY.into());
         }

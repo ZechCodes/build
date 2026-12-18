@@ -554,7 +554,10 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
     let storage = root.parent().unwrap().parent().unwrap();
     let reopened = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
     assert!(
-        reopened.storage_anchor().checkout_cleanup_started(&root),
+        reopened
+            .storage_anchor()
+            .checkout_cleanup_started(&root)
+            .unwrap(),
         "the missing checkout must still be held after reopening the registry"
     );
     let persisted = store.load_all_runs().unwrap();
@@ -642,4 +645,73 @@ fn retained_turns(app: &AppState, owner: &str) -> usize {
         .drain_candidates()
         .filter(|turn| turn.owner == owner)
         .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn long_cleanup_marker_path_keeps_old_owner_out_of_a_reused_checkout() {
+    use crate::reclaim::containment::WorkspaceBoundary;
+    use crate::workspace::WorkspaceRegistry;
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let state_root = fs::canonicalize(temp.path()).unwrap();
+    let mut app = super::super::project_agent::rooted(&state_root)
+        .with_task_store(state_root.join("store"))
+        .unwrap();
+    let source = state_root.join("source");
+    fs::create_dir(&source).unwrap();
+    let project = super::super::project_agent::added_project(&mut app, &source);
+    let mut storage = state_root.join("managed");
+    // The checkout and manifest fit in PATH_MAX. The marker's longer name does not.
+    let storage_len = 4010 - project.len() - 1;
+    while storage.as_os_str().len() < storage_len {
+        let remaining = storage_len - storage.as_os_str().len();
+        storage.push("d".repeat(if remaining > 201 { 199 } else { remaining - 1 }));
+    }
+    app.workspaces = WorkspaceRegistry::empty(storage);
+    let workspace = super::super::project_agent::workspace(&mut app, &project, "quiet");
+    let opened = observe_agent_open(&mut app);
+    let state = app.shared();
+    let agent = agent_in(&state, &workspace);
+    let root = state.lock().unwrap().entity_agent_root(&agent.0).unwrap();
+    let anchor = state.lock().unwrap().workspaces.storage_anchor();
+    let boundary = WorkspaceBoundary::new(anchor, &root, Vec::new()).unwrap();
+    let pinned = boundary.validate_removal().unwrap();
+    pinned.mark_cleanup_started().unwrap();
+    pinned
+        .remove_workspace(&crate::reclaim::Budget::new(
+            100,
+            Duration::from_secs(30),
+            Default::default(),
+        ))
+        .unwrap();
+    assert!(!root.exists());
+
+    // Model a surviving owner after filesystem removal and a failed durable
+    // delete. Normal creation must choose a different root.
+    let replacement = routed(
+        &state,
+        "workspace.create",
+        json!({"project_id": project, "name": "quiet", "isolation": "worktree"}),
+    );
+    let allocated_held_root = root.exists();
+
+    // Also exercise delivery independently of the allocator. Even if the
+    // directory appears again on disk, the surviving owner must stay held.
+    fs::create_dir_all(&root).unwrap();
+    post_during_removal(&state, &agent);
+    let attempted_open = opened.try_recv();
+    assert!(
+        !allocated_held_root && attempted_open.is_err(),
+        "allocated held root: {allocated_held_root}, locator called: {}, replacement: {replacement:?}",
+        attempted_open.is_ok(),
+    );
+    assert_eq!(replacement["ok"], true, "{replacement:?}");
+    assert_eq!(
+        replacement["result"]["root"],
+        json!(root.with_file_name("quiet-2"))
+    );
+    assert!(!root.join(".build").exists());
+    assert_eq!(retained_turns(&state.lock().unwrap(), &agent.0), 1);
 }

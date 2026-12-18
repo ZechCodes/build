@@ -238,6 +238,9 @@ impl WorkspaceRegistry {
                 continue;
             }
             for workspace_entry in read_dirs(&project_entry.path())? {
+                if crate::reclaim::containment::is_cleanup_marker(&workspace_entry.file_name()) {
+                    continue;
+                }
                 if workspace_entry
                     .file_type()
                     .map(|kind| !kind.is_dir())
@@ -1441,26 +1444,47 @@ fn create_unique_dir(
         } else {
             parent.join(format!("{requested}-{suffix}"))
         };
-        if storage.checkout_cleanup_started(&candidate) {
+        if check_workspace_cleanup(storage, &candidate)? {
             continue;
         }
         match mkdir(&candidate) {
-            Ok(()) if !storage.checkout_cleanup_started(&candidate) => return Ok(candidate),
             Ok(()) => {
-                // Cleanup can mark and remove the old root between the first
-                // check and mkdir. Release the empty candidate before publishing it.
-                fs::remove_dir(&candidate).map_err(|error| {
-                    format!(
-                        "release workspace candidate {}: {error}",
-                        candidate.display()
-                    )
-                })?;
+                if !check_workspace_cleanup_after_mkdir(storage, &candidate, true)? {
+                    return Ok(candidate);
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(format!("create workspace {}: {error}", candidate.display())),
         }
     }
     unreachable!("an unbounded suffix sequence has an unused path")
+}
+
+fn check_workspace_cleanup(
+    storage: &crate::reclaim::containment::StorageAnchor,
+    root: &Path,
+) -> Result<bool, String> {
+    storage.checkout_cleanup_started(root).map_err(|error| {
+        format!(
+            "check workspace cleanup marker at {}: {error}",
+            root.display()
+        )
+    })
+}
+
+fn check_workspace_cleanup_after_mkdir(
+    storage: &crate::reclaim::containment::StorageAnchor,
+    root: &Path,
+    created: bool,
+) -> Result<bool, String> {
+    // Cleanup can mark and remove the old root between the first check and
+    // mkdir. Release our empty candidate when the second check cannot clear it.
+    let held = check_workspace_cleanup(storage, root);
+    if created && !matches!(held, Ok(false)) {
+        fs::remove_dir(root)
+            .map_err(|error| format!("release workspace candidate {}: {error}", root.display()))?;
+    }
+    held
 }
 
 #[cfg(test)]
@@ -1497,7 +1521,20 @@ mod tests {
         assert_eq!(created, project.join("quiet-2"));
         assert!(created.is_dir());
         assert!(!previous.exists());
-        assert!(anchor.checkout_cleanup_started(&previous));
+        assert!(anchor.checkout_cleanup_started(&previous).unwrap());
+    }
+
+    #[test]
+    fn workspace_allocator_stops_when_cleanup_lookup_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::write(&project, b"not a directory").unwrap();
+        let anchor = crate::reclaim::containment::StorageAnchor::new(temp.path());
+        let error = create_unique_dir(&anchor, &project, "quiet", |_| {
+            panic!("must confirm the cleanup marker is absent before mkdir")
+        })
+        .unwrap_err();
+        assert!(error.contains("check workspace cleanup marker"), "{error}");
     }
 
     fn source(root: &Path, id: &str, mount: &str) -> WorkspaceSource {

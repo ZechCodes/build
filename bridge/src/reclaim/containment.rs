@@ -31,9 +31,22 @@ impl FileId {
     }
 }
 
+const CLEANUP_MARKER_PREFIX: &str = ".build-workspace-removing-";
+
+pub(crate) fn is_cleanup_marker(name: &OsStr) -> bool {
+    name.as_bytes()
+        .strip_prefix(CLEANUP_MARKER_PREFIX.as_bytes())
+        .is_some_and(|digest| {
+            digest.len() == 64
+                && digest
+                    .iter()
+                    .all(|&byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 fn cleanup_marker(root_name: &OsStr) -> OsString {
     OsString::from(format!(
-        ".build-workspace-removing-{:x}",
+        "{CLEANUP_MARKER_PREFIX}{:x}",
         Sha256::digest(root_name.as_bytes())
     ))
 }
@@ -70,26 +83,37 @@ impl StorageAnchor {
 
     /// Whether removal started on the managed workspace containing this
     /// path. The marker lives beside the root and reserves its name until
-    /// durable settlement, even once the root is gone.
-    pub(crate) fn checkout_cleanup_started(&self, path: &Path) -> bool {
+    /// durable settlement, even once the root is gone. A failed observation
+    /// must be propagated to callers that need to allocate or open a checkout.
+    pub(crate) fn checkout_cleanup_started(&self, path: &Path) -> io::Result<bool> {
         let Ok(relative) = path
             .strip_prefix(&self.canonical)
             .or_else(|_| path.strip_prefix(&self.raw))
         else {
-            return false;
+            return Ok(false);
         };
         if !normal_components(relative) {
-            return false;
+            return Err(refused());
         }
         let mut parts = relative.iter();
         let Some((project, workspace)) = parts.next().zip(parts.next()) else {
-            return false;
+            return Ok(false);
         };
-        self.canonical
-            .join(project)
-            .join(cleanup_marker(workspace))
-            .symlink_metadata()
-            .is_ok()
+        let lookup = || {
+            let storage = open_absolute(&self.canonical)?;
+            if let Some(expected) = self.identity.get() {
+                if *expected != file_id(storage.as_raw_fd())? {
+                    return Err(refused());
+                }
+            }
+            let project = open_child(storage.as_raw_fd(), project)?;
+            child_stat(project.as_raw_fd(), &cleanup_marker(workspace))
+        };
+        match lookup() {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Remember an existing registered root once. Reloading the registry

@@ -173,7 +173,7 @@ fn create_owned_container(
     storage: &crate::reclaim::containment::StorageAnchor,
     reserved: &Workspace,
 ) -> Result<(), String> {
-    if storage.checkout_cleanup_started(&reserved.root) {
+    if check_workspace_cleanup(storage, &reserved.root)? {
         return Err(crate::reclaim::BUSY.into());
     }
     fs::create_dir_all(reserved.root.parent().ok_or("workspace has no parent")?)
@@ -183,10 +183,7 @@ fn create_owned_container(
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(error) => return Err(error.to_string()),
     };
-    if storage.checkout_cleanup_started(&reserved.root) {
-        if created {
-            fs::remove_dir(&reserved.root).map_err(|error| error.to_string())?;
-        }
+    if check_workspace_cleanup_after_mkdir(storage, &reserved.root, created)? {
         return Err(crate::reclaim::BUSY.into());
     }
     Ok(())

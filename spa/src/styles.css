@@ -672,9 +672,11 @@ main#root.surface { max-width:none;
   margin:0;
   padding:0 env(safe-area-inset-right, 0px) 0 0;
   /* The locked shell provides the height; the surface just fills its column
-     and hands scrolling to #tabbody. */
+     and hands scrolling to #tabbody. Snap to that geometry before a fixed
+     dock measures the first frame, including under reduced motion. */
   height:100%;
-  display:flex; flex-direction:column; overflow:hidden; }
+  display:flex; flex-direction:column; overflow:hidden;
+  transition-property:none; }
 /* The branch surface has no bar of its own any more: Changes/Files live in the
    narrow branch rail beside this surface, and
    Done lives in the toolbar's verb slot (core/toolbar.js's #tb-verb) — #tabbody

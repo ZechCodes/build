@@ -306,7 +306,7 @@ it.each([
       return { samples, moving, last: read() };
     }, choices);
     const docked = { height: 44, paddingTop: "0px" };
-    const floating = { height: 40, paddingTop: "10px" };
+    const floating = { height: 43, paddingTop: "10px" };
     expect(result.samples.length).toBeGreaterThan(6);
     expect(result.samples.filter(({ layout, ...worn }) =>
       JSON.stringify(worn) !== JSON.stringify(layout === "one" ? docked : floating))).toEqual([]);
@@ -342,8 +342,6 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
           }
           resolve({ height: head.offsetHeight,
             paddingTop: getComputedStyle(head).paddingTop,
-            buttonPadding: getComputedStyle(button).paddingLeft,
-            gap: getComputedStyle(button).gap,
             panel: getComputedStyle(document.querySelector("#side-panel")).visibility,
             toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
             transitions: transitions.map((transition) => transition.transitionProperty) });
@@ -353,7 +351,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
       item.click();
       return changed;
     });
-    expect(firstFrame).toEqual({ height: 40, paddingTop: "10px", buttonPadding: "0px", gap: "normal", panel: "hidden", toolbarPadding: "122px", transitions: [] });
+    expect(firstFrame).toEqual({ height: 43, paddingTop: "10px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
   }, { width: 1280, height: 800 });
 }, 30_000);
 

@@ -15,6 +15,8 @@
 import { openNewRepo } from "../sheets/newRepo.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { creationCall } from "./inboxDevices.js";
+import { projectRoute } from "./projectModel.js";
+import { refreshFeed } from "./taskFeed.js";
 
 /** What is on screen while a creating surface is still open. */
 const CREATING_SURFACES = "#scrim.show, #create-scrim, #create-workspace-progress-scrim";
@@ -110,4 +112,23 @@ export function startNewProject({ deviceId = "", devices = [], environmentNaviga
   if (offersWizard(support, deviceId)) return watchWizard(openWizard(deviceId, made), onDone);
   openSheet({ deviceId, devices, support }, made);
   return whenSurfacesClose(onDone);
+}
+
+/** Open creation directly from Inbox, retaining the legacy sheet for older devices. */
+export function openInboxProject({ deviceId, devices, anchor, navigate }) {
+  return openCreateWorkspaceWizard({
+    deviceId: deviceId || undefined,
+    projectOnly: true,
+    opener: anchor,
+    navigate,
+    onUnsupported: () => {
+      let created = false;
+      openSheet({ deviceId, devices, support: {} }, target => {
+        created = true;
+        navigate(projectRoute({ id: target.projectId, deviceId: target.deviceId }));
+        void refreshFeed(target.deviceId);
+      });
+      whenSurfacesClose(() => { if (!created && anchor.isConnected) anchor.focus(); });
+    },
+  });
 }

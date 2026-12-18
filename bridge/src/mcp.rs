@@ -4514,7 +4514,7 @@ mod tests {
                 comment["inputSchema"]["properties"]["mention_user"]["description"]
                     .as_str()
                     .unwrap()
-                    .contains("until the user posts a later comment or dismisses the ask")
+                    .contains("until the user posts a later comment, dismisses the ask, or the task becomes Done or Closed")
             );
         }
     }

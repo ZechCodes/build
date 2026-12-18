@@ -10,13 +10,13 @@
 #inbox-add .caret svg { width:18px; height:18px; }
 #inbox-add .splitmenu { top:calc(100% + 6px); bottom:auto; right:0; left:auto; min-width:152px; padding:4px; }
 #inbox-add .mi { flex-direction:row; align-items:center; gap:9px; border-radius:6px; color:var(--secondary, var(--ink2)); }
-#inbox-new-project[hidden], #inbox-add[hidden], .conversation-banner[hidden], .conversation-notice[hidden],
+#inbox-add[hidden], .conversation-banner[hidden], .conversation-notice[hidden],
 .conversation-mark-read[hidden], .inbox-toolbar[hidden], .inbox-filter-menu[hidden], .inbox-filter-count[hidden] { display:none; }
 
-/* Header: title, filter, jump, creation, then the shell's layout menu. */
+/* Keep the switch beside the title while the tools align at the far edge. */
 .inbox-title { display:flex; align-items:center; gap:8px; min-width:0; margin-right:auto;
   font-size:14px; font-weight:650; color:var(--text, var(--ink)); }
-.inbox-title svg { flex:none; width:16px; height:16px; color:var(--accent); }
+#inbox-header .inbox-title { display:block; margin-right:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .inbox-toolbar { flex:none; display:flex; align-items:center; gap:4px;
   padding:8px 10px 0 calc(10px + env(safe-area-inset-left, 0px)); }
 .inbox-tool { position:relative; display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0;
@@ -44,6 +44,7 @@
 [data-inbox-filter-reset] { border:0; padding:2px 0; background:none; font-size:12px; font-weight:600; color:var(--accent); }
 .inbox-filter-menu label { display:grid; grid-template-columns:60px minmax(0,1fr); align-items:center; gap:8px;
   font-size:12px; color:var(--secondary, var(--ink2)); }
+.inbox-filter-menu label[hidden] { display:none; }
 .inbox-filter-menu select { width:100%; }
 .inbox-filter-foot { padding-top:10px; border-top:1px solid var(--line); font-size:12px; color:var(--dim);
   font-variant-numeric:tabular-nums; }
@@ -126,7 +127,13 @@
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 }
 @media (pointer:coarse) {
-  .conversation-heading, .conversation-mark-read, #inbox-add .caret, .inbox-tool,
+  .conversation-heading, .conversation-mark-read, #inbox-add .caret, .inbox-tool, .inbox-views .inbox-view,
   [data-inbox-filter-done] { min-height:40px; }
-  #inbox-add .caret, .inbox-tool { min-width:40px; }
+  #inbox-add .caret, .inbox-tool, .inbox-views .inbox-view { min-width:40px; }
+}
+
+@media (pointer:coarse) and (max-width:350px) {
+  #inbox-header { gap:2px; }
+  #inbox-header .inbox-views { gap:0; margin-inline-start:2px; }
+  #inbox-header :is(.inbox-view, .inbox-tool, #inbox-add .caret) { min-width:34px; width:34px; }
 }

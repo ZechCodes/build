@@ -1389,7 +1389,6 @@ describe("cached environment inbox", () => {
     const { writeCached } = await import("../src/core/localCache.js");
     const projects = [project("project-1", "Payments", "dev-1", { environment_id: "env" }), project("project-2", "Website", "dev-1", { environment_id: "env" })];
     feed([workspace()], projects);
-    document.querySelector("#inbox-new-project").innerHTML = "<span>New project</span>";
     mountInboxList();
     setInboxView("projects");
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "environments" }, [{ environment_id: "env", name: "Shared", project_ids: ["project-1", "project-2"] }]);
@@ -1402,8 +1401,8 @@ describe("cached environment inbox", () => {
     blocks()[0].querySelector("[data-project-create]").click();
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project-1", deviceId: "dev-1", fixedProject: true }));
     createWorkspace.mockClear();
-    expect(document.querySelector("#inbox-new-project span").textContent).toBe("New workspace");
-    openNewProject();
+    expect(document.querySelector("[data-inbox-create=workspace] .mt").textContent).toBe("New workspace");
+    document.querySelector("[data-inbox-create=workspace]").click();
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false }));
     expect(newRepoSheet).not.toHaveBeenCalled();
     // Each head names its own project under the shared environment.
@@ -1413,17 +1412,17 @@ describe("cached environment inbox", () => {
 it("excludes modern devices from the legacy sheet opened on an older sidebar device",async()=>{
   const {writeCached}=await import('../src/core/localCache.js');
   App.devices=[{id:'dev-1',name:'Modern'},{id:'dev-2',name:'Older'}];feed([workspace()],[project()]);App.deviceFilter=null;
-  document.querySelector('#inbox-new-project').innerHTML='<span>New project</span>';mountInboxList();
+  mountInboxList();setInboxView("projects");
   await writeCached({deviceId:'dev-1',entityId:'',kind:'environment-support'},{list:true,createProject:true,create:true});
-  await vi.waitFor(()=>expect(document.querySelector('#inbox-new-project span').textContent).toBe('New workspace'));
+  await vi.waitFor(()=>expect(document.querySelector('[data-inbox-create=workspace] .mt').textContent).toBe('New workspace'));
   App.deviceFilter='dev-2';openNewProject();
   expect(newRepoSheet.mock.calls[0][1].devices.map(device=>device.id)).toEqual(['dev-2']);
 });
 it('opens the wizard from cached create-only support even without the environment-list flag',async()=>{
  const {writeCached}=await import('../src/core/localCache.js');
  App.devices=[{id:'dev-1',name:'Modern'}];App.deviceFilter='dev-1';feed([workspace()],[project()]);
- document.querySelector('#inbox-new-project').innerHTML='<span>New project</span>';mountInboxList();
+ mountInboxList();setInboxView("projects");
  await writeCached({deviceId:'dev-1',entityId:'',kind:'environment-support'},{create:true,createProject:false,list:false});
- await vi.waitFor(()=>expect(document.querySelector('#inbox-new-project span').textContent).toBe('New workspace'));
+ await vi.waitFor(()=>expect(document.querySelector('[data-inbox-create=workspace] .mt').textContent).toBe('New workspace'));
  openNewProject();expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({deviceId:'dev-1',fixedProject:false}));expect(newRepoSheet).not.toHaveBeenCalled();
 });

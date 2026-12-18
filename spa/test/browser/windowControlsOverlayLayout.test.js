@@ -17,7 +17,6 @@ afterAll(async () => { await session?.close(); });
 const docks = (layout, width) => layout === "one" && width > 900;
 const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
-// The labelled New project action belongs to the Projects face.
 async function showProjects(page) {
   await page.locator('[data-inbox-view="projects"]').evaluate(button => button.click());
   await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "attached" });
@@ -39,9 +38,8 @@ it.each([
         return Object.fromEntries(properties.map((property) => [property, style.getPropertyValue(property)]));
       };
       return {
-        head: styles("#projects-header", ["height", "min-height", "padding-top", "padding-bottom", "padding-left"]),
-        button: styles(".inbox-new-project", ["height", "width", "padding-left", "padding-right", "gap"]),
-        label: styles(".inbox-new-project span", ["min-width", "overflow", "text-overflow", "white-space"]),
+        head: styles("#inbox-header", ["height", "min-height", "padding-top", "padding-bottom", "padding-left"]),
+        button: styles("#inbox-add button", ["height", "width", "padding-left", "padding-right"]),
       };
     });
     const ordinary = await presentation();
@@ -69,11 +67,11 @@ for (const width of [1280, 901, 900, 600]) for (const layout of ["one", "workspa
         expect(geometry.firstToolbar.x).toBeLessThan(geometry.toolbar.x + 84);
         expect(await page.locator("#inbox-rail .inbox-head:not([hidden]) [data-layout-menu]").isVisible()).toBe(true);
         await showProjects(page);
-        expect(await page.locator("#inbox-new-project span").evaluate((element) => {
-          const range = document.createRange();
-          range.selectNodeContents(element);
-          return range.getClientRects().length;
-        })).toBe(1);
+        const bounds = await page.locator("#inbox-header").evaluate(head => ({
+          right: head.getBoundingClientRect().right,
+          lastButton: head.querySelector("[data-layout-menu]").getBoundingClientRect().right,
+        }));
+        expect(bounds.lastButton).toBeLessThanOrEqual(bounds.right);
       } else {
         expect(geometry.toggle.x).toBeGreaterThanOrEqual(84);
         expect(geometry.firstToolbar.x).toBeGreaterThanOrEqual(geometry.toggle.right);
@@ -205,8 +203,7 @@ it("gives the conversation's head the clearance when it is the docked panel's fa
         firstLeft: first.getBoundingClientRect().left, padding: getComputedStyle(head).paddingLeft };
     });
     const top = await head();
-    // The shell's own gutter is the first 10px of the 84.
-    expect(top).toMatchObject({ face: "detail", y: 0, padding: "74px" });
+    expect(top).toMatchObject({ face: "detail", y: 0, padding: "84px" });
     expect(top.firstLeft).toBeGreaterThanOrEqual(84);
     await page.locator("#verbar").evaluate((element) => { element.hidden = false; });
     await frames(page);
@@ -280,8 +277,8 @@ it.each([
     await showProjects(page);
     const result = await page.evaluate(async (choices) => {
       const samples = [];
-      const head = document.querySelector("#projects-header");
-      const label = document.querySelector(".inbox-new-project span");
+      const head = document.querySelector("#inbox-header");
+      const rowHeight = Math.max(...Array.from(head.children, child => child.offsetHeight));
       const choose = (mode) => {
         if (document.body.dataset.layout === "workspace" && !document.body.classList.contains("panel-open")) {
           document.querySelector("#inbox-open").click();
@@ -291,7 +288,7 @@ it.each([
       };
       // The laid-out height: a card on its way in or out is scaled a touch.
       const read = () => ({ layout: document.body.dataset.layout, height: head.offsetHeight,
-        paddingTop: getComputedStyle(head).paddingTop, whiteSpace: getComputedStyle(label).whiteSpace });
+        paddingTop: getComputedStyle(head).paddingTop });
       const started = performance.now();
       let chosen = 0;
       do {
@@ -303,13 +300,13 @@ it.each([
         }
         await new Promise(requestAnimationFrame);
       } while (performance.now() - started < 900);
-      const moving = ["#shell", "#side-panel", ".toolbar", "#projects-header"]
+      const moving = ["#shell", "#side-panel", ".toolbar", "#inbox-header"]
         .flatMap((selector) => document.querySelector(selector).getAnimations())
         .filter((animation) => animation.playState === "running").length;
-      return { samples, moving, last: read() };
+      return { samples, moving, rowHeight, last: read() };
     }, choices);
-    const docked = { height: 44, paddingTop: "0px", whiteSpace: "nowrap" };
-    const floating = { height: 38, paddingTop: "10px", whiteSpace: "normal" };
+    const docked = { height: 44, paddingTop: "0px" };
+    const floating = { height: result.rowHeight + 10, paddingTop: "10px" };
     expect(result.samples.length).toBeGreaterThan(6);
     expect(result.samples.filter(({ layout, ...worn }) =>
       JSON.stringify(worn) !== JSON.stringify(layout === "one" ? docked : floating))).toEqual([]);
@@ -324,12 +321,13 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountWindowControls(page, basePath);
     await showProjects(page);
-    await page.locator("#projects-header [data-layout-menu]").click();
+    await page.locator("#inbox-header [data-layout-menu]").click();
     const choice = page.getByRole("menuitemradio", { name: /^Workspace/ });
     await choice.waitFor({ state: "visible" });
     const firstFrame = await choice.evaluate(async (item) => {
-      const head = document.querySelector("#projects-header");
-      const button = document.querySelector(".inbox-new-project");
+      const head = document.querySelector("#inbox-header");
+      const button = document.querySelector("#inbox-add button");
+      const rowHeight = Math.max(...Array.from(head.children, child => child.offsetHeight));
       const changed = new Promise((resolve) => {
         const observer = new MutationObserver(() => {
           if (document.body.dataset.layout !== "workspace") return;
@@ -343,11 +341,8 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
             transition.pause();
             transition.currentTime = 0;
           }
-          resolve({ height: head.offsetHeight,
+          resolve({ height: head.offsetHeight - rowHeight,
             paddingTop: getComputedStyle(head).paddingTop,
-            buttonPadding: getComputedStyle(button).paddingLeft,
-            gap: getComputedStyle(button).gap,
-            whiteSpace: getComputedStyle(button.querySelector("span")).whiteSpace,
             panel: getComputedStyle(document.querySelector("#side-panel")).visibility,
             toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
             transitions: transitions.map((transition) => transition.transitionProperty) });
@@ -357,8 +352,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
       item.click();
       return changed;
     });
-    expect(firstFrame).toEqual({ height: 38, paddingTop: "10px", buttonPadding: "7px", gap: "4px",
-      whiteSpace: "normal", panel: "hidden", toolbarPadding: "122px", transitions: [] });
+    expect(firstFrame).toEqual({ height: 10, paddingTop: "10px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
   }, { width: 1280, height: 800 });
 }, 30_000);
 

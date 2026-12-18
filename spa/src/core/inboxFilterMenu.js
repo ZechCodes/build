@@ -34,14 +34,15 @@ function offer(select, choices, value) {
 
 const deviceChoices = (devices) => [["", "All devices"], ...devices.map((device) => [device.id, device.name || device.id])];
 const projectLabel = (project) => project.clash ? `${project.name} · ${project.deviceName || project.deviceId}` : project.name;
-const countText = (count) => `${count} ${count === 1 ? "conversation" : "conversations"}`;
+const countText = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /** Keep the popover inside the Inbox, or the window when it stands alone. */
 function keepWithin(menu) {
   menu.style.translate = "";
-  const box = menu.getBoundingClientRect();
   const bounds = menu.closest("#inbox-rail")?.getBoundingClientRect()
     || { left: 0, right: menu.ownerDocument.documentElement.clientWidth };
+  menu.style.maxWidth = `${bounds.right - bounds.left - 2 * EDGE}px`;
+  const box = menu.getBoundingClientRect();
   const shift = Math.max(bounds.left + EDGE - box.left, 0) || Math.min(bounds.right - EDGE - box.right, 0);
   if (shift) menu.style.translate = `${shift}px 0`;
 }
@@ -101,13 +102,17 @@ export function createInboxFilterMenu({ button, onChange, onReset }) {
   menu.querySelector("[data-inbox-filter-reset]").addEventListener("click", () => onReset());
   menu.querySelector("[data-inbox-filter-done]").addEventListener("click", () => close());
 
-  function paint({ devices, projects, filters, matchCount }) {
+  function paint({ devices, projects, filters, matchCount, face, label }) {
+    const projectsFace = face === "projects";
+    const title = menu.querySelector("h2");
+    if (title.textContent !== label) title.textContent = label;
     offer(select("device"), deviceChoices(devices), filters.deviceId);
     offer(select("project"), [["", "All projects"], ...projectChoices(projects, filters.deviceId)
       .map((project) => [project.key, projectLabel(project)])], filters.projectKey);
+    select("kind").closest("label").hidden = projectsFace;
     offer(select("kind"), KINDS, filters.kind);
     const count = menu.querySelector("[data-inbox-filter-count]");
-    const text = countText(matchCount);
+    const text = countText(matchCount, projectsFace ? "project" : "conversation");
     if (count.textContent !== text) count.textContent = text;
   }
 

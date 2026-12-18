@@ -17,7 +17,7 @@
 @media (prefers-reduced-motion: reduce) {
   /* The global .01ms duration still starts real padding/gap transitions.
      Switch these overlay presentations directly, including the first frame. */
-  :root[data-window-controls-overlay] :is(.inbox-head, .inbox-new-project) { transition:none; }
+  :root[data-window-controls-overlay] .inbox-head { transition:none; }
 }
 :root[data-window-controls-overlay] body.inbox-collapsed .toolbar {
   padding-left:calc(var(--inbox-open-clear) + var(--window-controls-inset));
@@ -32,12 +32,6 @@
   :root[data-window-controls-overlay] body:not(.inbox-collapsed):not(:has(> #verbar:not([hidden]))) .inbox-head {
     height:44px; min-height:44px;
     padding-top:0; padding-bottom:0;
-  }
-  :root[data-window-controls-overlay] body:not(.inbox-collapsed):not(:has(> #verbar:not([hidden]))) .inbox-new-project {
-    gap:2px; padding-inline:4px;
-  }
-  :root[data-window-controls-overlay] body:not(.inbox-collapsed):not(:has(> #verbar:not([hidden]))) .inbox-new-project span {
-    min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
   /* With one panel showing the conversation, its head is the top-left surface. */
   :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.rail-head, .task-chat-header) {

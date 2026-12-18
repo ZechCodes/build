@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The side panel's chrome on the real page: its remembered choices come from
 // the real IndexedDB cache (a remount needs no click), the opener stands only
-// where the panel floats, every list head carries the layout menu, and the
+// where the panel floats, the shared list head carries the layout menu, and the
 // page keeps a way to its own agents.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -14,7 +14,6 @@ const PHONE = 390;
 const PROJECT = { name: "project", deviceId: "dev-1", projectId: "p-1" };
 
 const setInboxView = vi.fn();
-const openNewProject = vi.fn();
 const openChatRoute = vi.fn(() => true);
 const app = { route: { name: "inbox" }, devices: [] };
 const go = vi.fn(() => true);
@@ -22,7 +21,6 @@ vi.mock("../src/app.js", () => ({ App: app, go: (...args) => go(...args) }));
 vi.mock("../src/core/inboxView.js", () => ({
   mountInboxList: vi.fn(),
   inboxListRouteChanged: vi.fn(),
-  openNewProject: (...args) => openNewProject(...args),
   setInboxView: (...args) => setInboxView(...args),
 }));
 vi.mock("../src/core/shell.js", async (original) => ({
@@ -48,7 +46,7 @@ beforeEach(async () => {
   for (const key of Object.keys(document.body.dataset)) delete document.body.dataset[key];
   window.innerWidth = DESKTOP;
   app.route = { name: "inbox" };
-  for (const spy of [setInboxView, openNewProject, openChatRoute, go]) spy.mockClear();
+  for (const spy of [setInboxView, openChatRoute, go]) spy.mockClear();
   go.mockImplementation(() => true);
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: () => {} })));
   uiStore = await import("../src/core/localUiStore.js");
@@ -66,7 +64,6 @@ describe("what the cache remembers", () => {
     await uiStore.writeUiRecord(FACE(), { view: "projects" });
     await shell.initInboxRail();
     expect(body().dataset).toMatchObject({ layout: "two", layoutPref: "two" });
-    expect($('[data-inbox-view="projects"]').getAttribute("aria-pressed")).toBe("true");
     expect(setInboxView).toHaveBeenLastCalledWith("projects");
   });
 
@@ -154,39 +151,20 @@ describe("what waits behind the opener", () => {
   });
 });
 
-describe("the list's heads", () => {
-  const layoutButton = (head) => $(`${head} [data-inbox-layout-slot] [data-layout-menu]`);
-
-  it("carry the way to the layout menu", async () => {
-    await shell.initInboxRail();
-    expect(layoutButton("#projects-header")).not.toBeNull();
-  });
-
-  it("get it again whenever the Inbox lays its own head out", async () => {
+describe("the shared list header", () => {
+  it("wires the switch and refills the layout slot after a header remount", async () => {
     await shell.initInboxRail();
     for (const round of [1, 2]) {
-      $("#inbox-header").innerHTML = "<span>Inbox</span><span data-inbox-layout-slot></span>";
-      await vi.waitFor(() => expect(layoutButton("#inbox-header"), `round ${round}`).not.toBeNull());
+      $("#inbox-header").innerHTML = '<button data-inbox-view="projects">Projects</button><span data-inbox-layout-slot></span>';
+      await vi.waitFor(() => expect($("#inbox-header [data-layout-menu]"), `round ${round}`).not.toBeNull());
     }
-    expect(document.querySelectorAll("#inbox-header [data-layout-menu]")).toHaveLength(1);
-  });
-
-  it("show one at a time, following the face", async () => {
-    await shell.initInboxRail();
-    expect($("#inbox-header").hidden).toBe(false);
-    expect($("#projects-header").hidden).toBe(true);
     $('[data-inbox-view="projects"]').click();
-    await vi.waitFor(() => expect($("#projects-header").hidden).toBe(false));
-    expect($("#inbox-header").hidden).toBe(true);
-  });
-
-  it("put the floating panel away for the new-project form", async () => {
-    window.innerWidth = PHONE;
-    await shell.initInboxRail();
-    $("#inbox-open").click();
-    $("#inbox-new-project").click();
-    expect(openNewProject).toHaveBeenCalledOnce();
-    expect(body().classList.contains("panel-open")).toBe(false);
+    await vi.waitFor(() => expect(setInboxView).toHaveBeenLastCalledWith("projects"));
+    expect((await uiStore.readUiRecord(FACE())).value.view).toBe("projects");
+    expect(document.querySelectorAll("#inbox-header [data-layout-menu]")).toHaveLength(1);
+    expect($(".inbox-foot [data-inbox-view]")).toBeNull();
+    expect($(".inbox-foot #nav-account")).not.toBeNull();
+    expect($(".inbox-foot #devpick")).not.toBeNull();
   });
 });
 

@@ -70,6 +70,66 @@ async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-done]").click();
 }
 
+it.each([1280, 390, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile);
+    const head = page.locator("#inbox-header");
+    const inbox = head.getByRole("button", { name: "Inbox", exact: true });
+    const projects = head.getByRole("button", { name: "Projects", exact: true });
+    const search = head.locator("[data-inbox-jump]");
+    const add = head.locator("#inbox-add button");
+    const filter = head.locator("[data-inbox-filter-open]");
+    const blocks = page.locator("#inbox-list .inbox-project");
+    const settings = page.locator(".inbox-foot #nav-account");
+    expect(await settings.isVisible()).toBe(true);
+    expect(await page.locator(".inbox-foot [data-inbox-view]").count()).toBe(0);
+    expect(await inbox.getAttribute("aria-pressed")).toBe("true");
+    expect(await search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
+    await expect.poll(() => head.evaluate(node => {
+      const controls = [...node.querySelectorAll(".inbox-title, button")].filter(el => el.getBoundingClientRect().width);
+      const boxes = controls.map(el => el.getBoundingClientRect());
+      return boxes.every((box, index) => box.right <= (boxes[index + 1]?.left ?? node.getBoundingClientRect().right));
+    })).toBe(true);
+    if (process.env.SHARED_HEADER_SCREENSHOTS) {
+      await head.screenshot({ path: `${process.env.SHARED_HEADER_SCREENSHOTS}/${width}-inbox.png` });
+    }
+
+    await projects.press("Enter");
+    await expect.poll(() => projects.getAttribute("aria-pressed")).toBe("true");
+    expect(await projects.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await head.locator(".inbox-title").textContent()).toBe("Projects");
+    expect(await blocks.count()).toBe(2);
+    if (process.env.SHARED_HEADER_SCREENSHOTS) {
+      await page.locator("#inbox-rail").screenshot({ path: `${process.env.SHARED_HEADER_SCREENSHOTS}/${width}-projects.png` });
+    }
+    await filter.press("Space");
+    expect(await page.getByRole("dialog", { name: "Filter projects" }).isVisible()).toBe(true);
+    expect(await page.locator("[data-inbox-filter=kind]").isVisible()).toBe(false);
+    await page.locator("[data-inbox-filter=project]").selectOption("device/Build");
+    expect(await blocks.evaluateAll(nodes => nodes.map(node => node.dataset.project))).toEqual(["device/Build"]);
+    expect(await page.locator("[data-inbox-filter-count]").textContent()).toBe("1 project");
+    expect(await filter.getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Escape");
+    expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
+    await search.press("Enter");
+    await page.getByRole("dialog", { name: "Jump to project or workspace" }).waitFor();
+    await page.keyboard.press("Escape");
+
+    await add.press("ArrowDown");
+    expect(await add.getAttribute("aria-expanded")).toBe("true");
+    await page.evaluate(() => window.__layoutModules.rail.inboxRouteChanged());
+    expect(await add.getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Enter");
+    await page.locator("#inbox-create-scrim").waitFor();
+    await page.keyboard.press("Escape");
+    expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
+    await inbox.press("Space");
+    await expect.poll(() => inbox.getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12", "Build · Project"]);
+  }, { width, height: 800, hasTouch: mobile });
+}, 30_000);
+
 for (const width of [1280, 390]) {
   it(`keeps Inbox usable at ${width}px`, async () => {
     const mobile = width < 900;

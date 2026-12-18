@@ -35,6 +35,7 @@ import { patchFeedRow, removeFeedRow } from "./cachedRows.js";
 import { notifyError } from "./notify.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { patchElement } from "./domPatch.js";
+import { paneShown, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { goFromInbox } from "./inboxShell.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
@@ -83,6 +84,7 @@ let snapshot = null;
 let wholeFeed = {};
 let workspaces = [];
 let entries = [];
+const scrollByView = new Map();
 let view = "inbox"; // which face the rail is showing: "inbox" or "projects"
 let openMenuKey = null;
 // Whether each Recent is open, once the user has said — keyed by whose Recent
@@ -245,31 +247,43 @@ const inboxFeed = () => ({
 });
 
 function draw() {
-  paintCreationLabel();
   watchedTasks?.follow(wholeFeed.projects || []);
   const list = $("#inbox-list");
   if (!list || !conversations) return;
-  if (list.dataset.view !== view) {
-    rememberCaptureDrafts(list);
-    list.dataset.view = view;
-    list.replaceChildren();
-    list.onclick = null;
-    list.oninput = null;
-    list.onkeydown = null;
-    list.removeEventListener("focusout", onCaptureBlur);
-    entries = [];
-  }
+  const switched = list.dataset.view !== view;
+  if (switched) resetListFace(list);
   const now = Date.now();
+  let painted = [];
+  const paintProjects = view === "projects" ? (projectKey) => {
+    painted = railRows().filter((row) => matchesProject(row, projectKey));
+    return paintProjectList(list, painted, projectKey);
+  } : null;
   const deadline = conversations.update({
     list, visible: view === "inbox", route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now,
     activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter || null, feed: inboxFeed(),
+    paintProjects, workspace: offersNewWorkspace(),
   });
-  const painted = view === "projects" ? railRows() : [];
   clock?.update(painted, now, deadline);
-  if (view === "projects") paintProjectList(list, painted);
+  if (switched) restoreListScroll(list);
 }
 
-function paintProjectList(list, painted) {
+const restoreListScroll = (list) => { scrollerOf(list).scrollTop = scrollByView.get(view) || 0; };
+const scrollerOf = (list) => list.querySelector(":scope > .inbox-scroll") || list;
+const matchesProject = (row, projectKey) => !projectKey || row.projectKey === projectKey;
+
+function resetListFace(list) {
+  scrollByView.set(list.dataset.view, scrollerOf(list).scrollTop);
+  rememberCaptureDrafts(list);
+  list.dataset.view = view;
+  list.replaceChildren();
+  list.onclick = null;
+  list.oninput = null;
+  list.onkeydown = null;
+  list.removeEventListener("focusout", onCaptureBlur);
+  entries = [];
+}
+
+function paintProjectList(list, painted, projectKey) {
   rememberCaptureDrafts(list);
   const restoreFocus = preserveRowFocus(list);
   const shown = withDeviceNames(painted);
@@ -280,13 +294,14 @@ function paintProjectList(list, painted) {
   list.onkeydown = onListKeydown;
   const scroll = list.scrollTop;
   const heldActiveKey = focusedActiveCapture(list);
-  drawProjects(list, shown, heldActiveKey, offlineDeviceIds);
+  const count = drawProjects(list, shown, heldActiveKey, offlineDeviceIds, projectKey);
   list.scrollTop = scroll;
   paintErrors(list);
   paintOfflineRows(list, entryOf, offlineDeviceIds);
   restoreCaptureDrafts(list);
   restoreFocus();
   placeMenuFocus(list);
+  return count;
 }
 
 /** Which machine each row is to say it is on: only where two machines use the
@@ -338,9 +353,9 @@ function activeProjectKey(activeKey) {
 /** The projects face: any workspaces whose project nothing lists, then one
  *  block per project — every machine's, each head naming its machine where two
  *  machines use that project name. */
-function drawProjects(list, shown, heldActiveKey, offlineDeviceIds) {
+function drawProjects(list, shown, heldActiveKey, offlineDeviceIds, projectKey) {
   const { unsorted, blocks } = workspaceProjectBlocks(
-    shown, projects, App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
+    shown, projects.filter((project) => matchesProject(project, projectKey)), App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
     heldActiveKey, environmentNavigation,
   );
   entries = [...unsorted, ...blocks.flatMap((block) => [...block.entries, ...block.recent])];
@@ -350,6 +365,7 @@ function drawProjects(list, shown, heldActiveKey, offlineDeviceIds) {
   const frame = projectsFrame(list);
   patchList(frame.unsorted, unsorted, { keyOf, render: (entry) => renderedInboxRow(entry, ui) });
   paintBlocks(frame.blocks, blocks, ui);
+  return blocks.length;
 }
 
 /** The projects face's frame, built once: the loose rows' container and the
@@ -657,14 +673,6 @@ function offersNewWorkspace() {
   return App.deviceFilter ? support[App.deviceFilter] === true : Object.values(support).some(Boolean);
 }
 
-function paintCreationLabel() {
-  const button = $("#inbox-new-project");
-  if (button) button.hidden = view === "inbox";
-  const label = $("#inbox-new-project span");
-  const text = offersNewWorkspace() ? "New workspace" : "New project";
-  if (label && label.textContent !== text) label.textContent = text;
-}
-
 /** The one control above every block, and the rail head's own: a project the
  * account does not have yet. The sheet honors the rail's device filter or asks
  * explicitly when the rail is showing every device. */
@@ -962,6 +970,7 @@ export function unmountInboxList() {
   environmentNavigation = {};
   conversations?.dispose();
   conversations = null;
+  scrollByView.clear();
   clock?.dispose();
   clock = null;
   document.removeEventListener("pointerdown", onOutsideMenu);
@@ -976,7 +985,7 @@ async function openCreateEditor(kind, projectKey, anchor) {
   const owner = conversations;
   try {
     const { openInboxCreate } = await import("./inboxCreate.js");
-    if (owner !== conversations || view !== "inbox" || !anchor.isConnected) return;
+    if (owner !== conversations || !anchor.isConnected || anchor.closest("[inert]")) return;
     openInboxCreate(kind, {
       projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
       getProjects: () => projects, deviceId: App.deviceFilter, navigate: openCreated,
@@ -984,6 +993,12 @@ async function openCreateEditor(kind, projectKey, anchor) {
   } catch (error) {
     notifyError("Could not open the editor", messageOf(error));
   }
+}
+
+function openHeaderCreation(kind, projectKey, anchor) {
+  if (kind !== "workspace") return openCreateEditor(kind, projectKey, anchor);
+  setPanelOpen(false);
+  return openNewProject();
 }
 
 /** What creation made is an explicit open: the page goes to it, and a floating
@@ -1007,7 +1022,7 @@ export function mountInboxList() {
   conversations = createConversationInbox({
     redraw: draw,
     open: openRow,
-    create: openCreateEditor,
+    create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
     jump: openJumpFrom,
     onDeviceFilter: id => void rememberDeviceFilter(id),
@@ -1040,6 +1055,7 @@ export function mountInboxList() {
     onDevicesChanged(draw),
     subscribePendingCaptures(draw),
     subscribeConversation(draw),
+    subscribeLayout(() => { if (!paneShown("list")) conversations?.closeMenus(); }),
     subscribeOptimistic(INBOX_SCOPE, draw),
     subscribeFeed((next) => {
       // Which machines the rail lists is the picker's, and it is answered once,

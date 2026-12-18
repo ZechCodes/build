@@ -51,24 +51,13 @@
       </header>
       <div id="side-panel">
         <aside id="inbox-rail" aria-label="Inbox">
-          <!-- The Inbox face's head is the list's own (core/conversationInbox.js
-               fills it, with a slot for the layout button); the Projects face
-               wears the one below it. -->
           <div class="inbox-head" id="inbox-header"></div>
-          <div class="inbox-head" id="projects-header" hidden>
-            <span class="inbox-title"><span>Projects</span></span>
-            <button class="inbox-new-project" id="inbox-new-project" type="button" title="New project" aria-label="New project"></button>
-            <span data-inbox-layout-slot></span>
-          </div>
           <div id="inbox-list"></div>
           <!-- The one-tap offer to turn on push notifications (#191), painted by
                core/pushPrompt.js from its cached record. -->
           <div class="push-prompt" id="push-prompt" hidden></div>
           <div class="inbox-foot">
             <button class="inbox-account" id="nav-account" type="button" title="Settings" aria-label="Settings"></button>
-            <!-- The rail's two faces: the one list, or the projects. Painted by
-                 core/inboxShell.js, which remembers the choice. -->
-            <div class="inbox-views" id="inbox-views" role="group" aria-label="Rail view"></div>
             <div id="devpick" hidden></div>
           </div>
         </aside>

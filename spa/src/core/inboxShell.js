@@ -6,11 +6,10 @@
 
 import { $ } from "../dom.js";
 import { App, go } from "../app.js";
-import { inboxListRouteChanged, mountInboxList, openNewProject, setInboxView } from "./inboxView.js";
-import { railViewSwitchHtml } from "./railMode.js";
+import { inboxListRouteChanged, mountInboxList, setInboxView } from "./inboxView.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
-import { ICON_CHAT_OVERVIEW, ICON_PLUS, ICON_SETTINGS } from "./icons.js";
+import { ICON_CHAT_OVERVIEW, ICON_SETTINGS } from "./icons.js";
 import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./bridgeUpdates.js";
 import { initConversationHost } from "./conversationHost.js";
 import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
@@ -61,30 +60,18 @@ function paintAttentionCount(count) {
   syncOpener();
 }
 
-/* The two faces of the list pane — the one inbox, or the projects — behind the
-   switch at its foot. Each has its own header. The choice is remembered on
-   this device. */
-function showView(view) {
-  const projects = view === "projects";
-  const host = $("#inbox-views");
-  if (host) host.innerHTML = railViewSwitchHtml(view);
-  $("#inbox-header")?.toggleAttribute("hidden", projects);
-  $("#projects-header")?.toggleAttribute("hidden", !projects);
-  setInboxView(view);
-}
-
 function chooseView(view) {
   if (viewRecord) void viewRecord.write({ view });
-  else showView(view);
+  else setInboxView(view);
 }
 
 function wireViewSwitch() {
-  $("#inbox-views").onclick = (event) => {
+  $("#inbox-header").onclick = (event) => {
     const button = event.target.closest("[data-inbox-view]");
     if (button) chooseView(button.dataset.inboxView);
   };
-  showView("inbox");
-  viewRecord = watchUiState(VIEW_ADDRESS, (saved) => showView(saved?.view === "projects" ? "projects" : "inbox"));
+  setInboxView("inbox");
+  viewRecord = watchUiState(VIEW_ADDRESS, (saved) => setInboxView(saved?.view === "projects" ? "projects" : "inbox"));
 }
 
 export function paintBridgeUpdateMark() {
@@ -100,21 +87,15 @@ export function paintBridgeUpdateMark() {
 
 onBridgeUpdatesChanged(paintBridgeUpdateMark);
 
-/** Every header of the list pane carries the way to the layout menu. The
- *  Inbox lays its own head out, when and as often as it likes, and leaves a
- *  slot; the button goes back in each time. */
-function fillLayoutSlots() {
-  for (const slot of document.querySelectorAll("#inbox-rail [data-inbox-layout-slot]")) {
-    if (!slot.firstElementChild) slot.innerHTML = layoutMenuButtonHtml();
-  }
-}
-
+/** The shared header can be mounted again after tearing down the list. */
 function keepLayoutSlotsFilled() {
-  fillLayoutSlots();
-  const rail = $("#inbox-rail");
-  if (!rail || typeof MutationObserver === "undefined") return;
-  const heads = new MutationObserver(fillLayoutSlots);
-  for (const head of rail.querySelectorAll(".inbox-head")) heads.observe(head, { childList: true, subtree: true });
+  const head = $("#inbox-header");
+  const fill = () => {
+    const slot = head.querySelector("[data-inbox-layout-slot]");
+    if (slot && !slot.firstElementChild) slot.innerHTML = layoutMenuButtonHtml();
+  };
+  fill();
+  new MutationObserver(fill).observe(head, { childList: true, subtree: true });
 }
 
 /* The page's own agents: everyone working where the page stands, opened in the
@@ -129,15 +110,6 @@ function wireAgentsButton() {
   agents.innerHTML = `${ICON_CHAT_OVERVIEW}<span>Agents</span>`;
   agents.title = "Agents working here";
   agents.onclick = () => openChatRoute(pageAgentsRoute());
-}
-
-function wireNewProject() {
-  const newProject = $("#inbox-new-project");
-  newProject.innerHTML = `${ICON_PLUS}<span>New project</span>`;
-  newProject.onclick = () => {
-    setPanelOpen(false);
-    openNewProject();
-  };
 }
 
 function wireOpener() {
@@ -161,7 +133,6 @@ export function initInboxRail() {
   mountLayoutMenu();
   initConversationHost();
   wireOpener();
-  wireNewProject();
   wireAgentsButton();
   wireViewSwitch();
   mountInboxList();

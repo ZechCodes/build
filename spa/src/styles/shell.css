@@ -99,9 +99,8 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
   border:0; border-radius:10px; padding:0;
 }
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
-   seam at the column edge. `[hidden]` is restated because the display would
-   beat it: the list pane shows one of its two heads at a time. */
-.inbox-head { flex:none; display:flex; align-items:center; gap:8px;
+   seam at the column edge. */
+.inbox-head { flex:none; display:flex; align-items:center; gap:4px;
   /* 10px above the controls, and the list's own 10px below them: the same
      room on both sides, rather than a fixed head that centred them short. */
   padding:10px 10px 0 calc(10px + env(safe-area-inset-left, 0px));
@@ -111,17 +110,11 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
 #inbox-open { width:var(--inbox-toggle); }
 #inbox-open svg { display:block; width:17px; height:17px;
   fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-/* The list pane's two faces, one icon each at its foot; the standing one is
-   pressed. */
-.inbox-views { display:flex; gap:2px; padding:2px; border-radius:8px; background:transparent; }
+/* One pressed control identifies the active list. */
+.inbox-views { display:flex; flex:none; gap:2px; margin-inline:4px auto; }
+.inbox-view { flex:none; }
 .inbox-view svg { width:16px; height:16px; display:block; }
 .inbox-view.on { color:var(--accent); background:color-mix(in srgb, var(--accent-soft) 65%, transparent); }
-.inbox-new-project { display:flex; align-items:center; justify-content:center; gap:4px;
-  min-width:0; height:28px; margin-left:auto; padding:0 7px; border:1px solid var(--line);
-  border-radius:7px; background:var(--panel); color:var(--dim); font:inherit;
-  font-size:11.5px; cursor:pointer; }
-.inbox-new-project:hover { color:var(--ink2); border-color:var(--dim); }
-.inbox-new-project svg { width:14px; height:14px; flex:none; }
 /* A list is a column with a gap, not a stack of ruled lines: 4px between
    siblings, and the rows themselves carry the room. */
 #inbox-list { flex:1 1 auto; min-height:0; overflow-y:auto;
@@ -646,7 +639,6 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
     color:var(--accent); box-shadow:none; }
   body:not(.inbox-collapsed) .inbox-head button:not(.on):hover:not(:disabled, [aria-disabled="true"]) {
     background:transparent; }
-  body:not(.inbox-collapsed) .inbox-new-project:hover { border-color:var(--line); }
   body:not(.inbox-collapsed) .inbox-head button:focus-visible {
     outline:2px solid var(--accent); outline-offset:-2px; }
 }

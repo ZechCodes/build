@@ -1,6 +1,6 @@
 use super::{changed, invalid, reads, require_task, WaitingOnPage};
 use crate::store::{tracker::append_activity, StoreError};
-use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, DONE_STATUS};
+use crate::tracker::{terminal_status, Actor, Task, TaskEvent, TaskEventKind};
 use rusqlite::{params, OptionalExtension, Transaction};
 
 /// Called by the common task writer, including review and workspace paths.
@@ -36,7 +36,8 @@ pub(in crate::store) fn note_task_write(tx: &Transaction, task: &Task) -> Result
         |r| r.get(0),
     )?;
     if affected {
-        let resolution_changed = (state == "closed" || status == DONE_STATUS) != task.is_finished();
+        let resolution_changed =
+            terminal_status(&status, state == "closed") != task.terminal_status();
         tx.execute(
             "INSERT INTO tracker_dependency_reconcile(source_task_id, at, resolution_changed) VALUES (?1, ?2, ?3)",
             params![task.id, task.updated_at, resolution_changed],

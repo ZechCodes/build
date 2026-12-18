@@ -61,6 +61,176 @@ fn comment(task: &Task, body: &str, at: &str) -> TaskComment {
 }
 
 #[test]
+fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let active = filed(&store, "Finish before the reply arrives");
+    let mut ask = comment(&active, "Can you decide?", NOW);
+    ask.mentions_user = true;
+    store
+        .save_tracker_task_activity(&active, &[ask.clone()], &[])
+        .unwrap();
+    assert!(
+        store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+
+    let mut done = active.clone();
+    done.status = "done".into();
+    store.save_tracker_task_activity(&done, &[], &[]).unwrap();
+    assert!(
+        !store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    let resolution = store.task_ask_resolution(&active.id).unwrap().unwrap();
+
+    let late = comment(&active, "Prepared while active", NOW);
+    let error = store
+        .save_tracker_task_activity(&active, &[late.clone()], &[])
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Task #1 is Done. Change its status to an active status before commenting."
+    );
+    assert!(store.load_tracker_comment(&late.id).unwrap().is_none());
+
+    store.save_tracker_task_activity(&active, &[], &[]).unwrap();
+    assert!(
+        !store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    assert_eq!(
+        store.task_ask_resolution(&active.id).unwrap(),
+        Some(resolution)
+    );
+    store
+        .save_tracker_task_activity(&active, &[late], &[])
+        .unwrap();
+}
+
+#[test]
+fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let parent = filed(&store, "Parent");
+    let completed = filed(&store, "Old completed and closed");
+    let mut discarded = filed(&store, "Old closed");
+    discarded.links.parent_task_id = Some(parent.id.clone());
+    discarded.watched = true;
+    store
+        .save_tracker_task_activity(&discarded, &[], &[])
+        .unwrap();
+    let active = filed(&store, "Active control");
+    let mut old_ask = comment(&discarded, "Old question", NOW);
+    old_ask.mentions_user = true;
+    let mut active_ask = comment(&active, "Live question", NOW);
+    active_ask.mentions_user = true;
+    for (task, ask) in [(&discarded, &old_ask), (&active, &active_ask)] {
+        store
+            .save_tracker_task_activity(task, std::slice::from_ref(ask), &[])
+            .unwrap();
+    }
+    let parent_history = store.load_tracker_timeline(&parent.id).unwrap();
+    let db = store.connection();
+    // A completed batch has already advanced past the parent. The remaining
+    // rows reproduce old status combinations with a completed asks backfill.
+    db.execute(
+        "UPDATE meta SET value=?1 WHERE key='tracker_terminal_status_v1'",
+        [&parent.id],
+    )
+    .unwrap();
+    db.execute("UPDATE tracker_tasks SET state='closed', status='done',
+                record=json_set(record,'$.state','closed','$.status','done','$.closed_at',?2,'$.done_at',?2) WHERE id=?1",
+        rusqlite::params![completed.id, NOW]).unwrap();
+    db.execute("UPDATE tracker_tasks SET state='closed', record=json_set(record,'$.state','closed','$.closed_at',?2) WHERE id=?1",
+        rusqlite::params![discarded.id, NOW]).unwrap();
+    drop(db);
+    drop(store);
+
+    let store = Store::new(dir.path()).unwrap();
+    let done = store.load_tracker_task(&completed.id).unwrap().unwrap();
+    assert_eq!(
+        (done.status.as_str(), done.state, done.closed_at),
+        ("done", TaskState::Open, None)
+    );
+    assert_eq!(done.done_at.as_deref(), Some(NOW));
+    let closed = store.load_tracker_task(&discarded.id).unwrap().unwrap();
+    assert_eq!(
+        (closed.status.as_str(), closed.state),
+        ("closed", TaskState::Closed)
+    );
+    assert!(closed.watched);
+    assert!(
+        !store
+            .load_tracker_comment(&old_ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    let resolution = store.task_ask_resolution(&discarded.id).unwrap().unwrap();
+    assert!(
+        store
+            .load_tracker_comment(&active_ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    assert_eq!(
+        store.load_tracker_timeline(&parent.id).unwrap(),
+        parent_history
+    );
+    assert!(!store
+        .task_query_matches(
+            &discarded.id,
+            &crate::store::TaskQueryFilter {
+                attention_rule: Some("asked".into()),
+                ..Default::default()
+            }
+        )
+        .unwrap());
+    assert_eq!(
+        store
+            .task_subtask_digest(PROJECT, &parent.id)
+            .unwrap()
+            .subtasks
+            .unwrap()["asks_open"],
+        0
+    );
+    let summary = store
+        .task_summary_by_number(PROJECT, discarded.number)
+        .unwrap()
+        .unwrap();
+    assert_eq!(summary.row["status"], "closed");
+    assert_eq!(summary.row["has_pending_asks"], false);
+    assert_eq!(summary.row["ask_resolution"], resolution);
+    let done_since = crate::store::TaskQueryFilter {
+        done_since: Some(0),
+        ..Default::default()
+    };
+    assert!(store
+        .task_query_matches(&completed.id, &done_since)
+        .unwrap());
+    assert!(!store
+        .task_query_matches(&discarded.id, &done_since)
+        .unwrap());
+    drop(store);
+    let store = Store::new(dir.path()).unwrap();
+    assert_eq!(
+        store.task_ask_resolution(&discarded.id).unwrap(),
+        Some(resolution)
+    );
+}
+
+#[test]
 fn stored_review_comment_metadata_ignores_future_fields() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
@@ -433,7 +603,7 @@ fn the_list_is_one_projects_newest_first_and_the_filters_narrow_it() {
         .unwrap();
     assert_eq!(
         open.iter().map(|task| task.id.clone()).collect::<Vec<_>>(),
-        vec![third.id.clone(), first.id.clone()]
+        vec![third.id.clone(), second.id.clone(), first.id.clone()]
     );
 
     let done = store
@@ -457,7 +627,9 @@ fn the_list_is_one_projects_newest_first_and_the_filters_narrow_it() {
             },
         )
         .unwrap();
-    assert!(both.is_empty(), "the two filters are ANDed: {both:?}");
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].id, second.id);
+    assert_eq!(both[0].closed_at, None);
 }
 
 /// Project deletion takes the project's whole tracker and leaves every other

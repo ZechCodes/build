@@ -148,7 +148,11 @@ fn a_later_change_to_a_finished_task_reaches_nobody_who_tracked_it() {
     assert_eq!(moved["ok"], true, "{moved:?}");
     assert_eq!(notices(&mut state, &watcher).len(), 1, "the Done move");
 
-    comment_as_user(&mut state, &id, "one more thing");
+    let rejected = state.handle(req(
+        "tasks.comment",
+        json!({"task_id":id,"body":"one more thing"}),
+    ));
+    assert_eq!(rejected["error_code"], "task_terminal", "{rejected}");
     let relabelled = state.handle(req(
         "tasks.update",
         json!({ "task_id": id, "labels": ["later"] }),
@@ -279,16 +283,26 @@ fn tracking_a_finished_task_on_purpose_still_follows_it() {
     .expect("track_task on a Done task");
     assert_eq!(tracking["task"]["trackers"], json!([agent.1]));
 
-    comment_as_user(&mut state, &id, "still here");
+    let rejected = state.handle(req(
+        "tasks.comment",
+        json!({"task_id":id,"body":"still here"}),
+    ));
+    assert_eq!(rejected["error_code"], "task_terminal", "{rejected}");
+    assert!(notices(&mut state, &agent).is_empty());
+    let moved = state.handle(req("tasks.update", json!({"task_id":id,"status":"ready"})));
+    assert_eq!(moved["ok"], true, "{moved}");
+    comment_as_user(&mut state, &id, "now active");
     assert_eq!(
         trackers(&mut state, &id),
         json!([agent.1]),
         "a later write keeps it"
     );
-    assert_eq!(
-        notices(&mut state, &agent).len(),
-        1,
-        "and it hears the comment"
+    assert!(
+        notices(&mut state, &agent).last().unwrap()["body"]
+            .as_str()
+            .unwrap()
+            .contains("now active"),
+        "the tracker hears the comment after reopening"
     );
 }
 

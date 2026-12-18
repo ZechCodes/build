@@ -318,6 +318,8 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_events",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_tasks",
         "tracker.rs::write_tracker_task -> tracker_tasks",
+        "tracker/terminal_migration.rs::repair -> tracker_tasks",
+        "tracker_asks.rs::clear_finished_asks -> tracker_comments",
         "tracker_asks.rs::dismiss_task_ask -> tracker_comments",
         "tracker_asks.rs::migrate_task -> tracker_comments",
         "tracker_asks.rs::on_comment_inserted -> tracker_comments",
@@ -418,6 +420,14 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         (
             "tracker.rs::append_activity",
             &["on_comment_inserted", "history_append"][..],
+        ),
+        (
+            "tracker/terminal_migration.rs::repair",
+            &["touch_task", "clear_finished_asks", "task_refresh"][..],
+        ),
+        (
+            "tracker_asks.rs::clear_finished_asks",
+            &["touch_task", "advance_resolution"][..],
         ),
         (
             "tracker_asks.rs::dismiss_task_ask",

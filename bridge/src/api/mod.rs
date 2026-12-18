@@ -340,6 +340,8 @@ pub enum ApiError {
         message: String,
         details: Option<Value>,
     },
+    /// A comment targeted a task that has finished.
+    TaskTerminal { message: String },
     /// The ordered body attachment set changed after the caller read it.
     StaleSecretRefs {
         message: String,
@@ -380,7 +382,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// Every code, as a fixture may cite it.
-    pub const CODES: [&'static str; 17] = [
+    pub const CODES: [&'static str; 18] = [
         "unknown_method",
         "invalid_params",
         "not_found",
@@ -390,6 +392,7 @@ impl ApiError {
         "conflict",
         "stale_version",
         "stale_body",
+        "task_terminal",
         "stale_secret_refs",
         "unavailable",
         "busy",
@@ -496,6 +499,7 @@ impl ApiError {
             ApiError::Conflict { .. } => "conflict",
             ApiError::StaleVersion { .. } => "stale_version",
             ApiError::StaleBody { .. } => "stale_body",
+            ApiError::TaskTerminal { .. } => "task_terminal",
             ApiError::StaleSecretRefs { .. } => "stale_secret_refs",
             ApiError::Unavailable { .. } | ApiError::RetryableUnavailable { .. } => "unavailable",
             ApiError::Busy { .. } => "busy",
@@ -518,6 +522,7 @@ impl ApiError {
     fn parts(&self) -> (&str, Option<&Value>) {
         match self {
             ApiError::UnsupportedFeature { message } => (message, None),
+            ApiError::TaskTerminal { message } => (message, None),
             ApiError::SnapshotTooLarge => ("This screen is too large to display", None),
             ApiError::SnapshotBusy => ("Terminal snapshot is busy", None),
             ApiError::UnknownMethod { message, details }
@@ -583,6 +588,11 @@ impl ApiError {
             return error;
         }
         let sentence = Self::unlabelled(&message);
+        if sentence.starts_with("Task #")
+            && sentence.ends_with("Change its status to an active status before commenting.")
+        {
+            return ApiError::TaskTerminal { message };
+        }
         if sentence == crate::workspace::LOCKED_REFUSAL {
             return ApiError::locked(message);
         }
@@ -768,6 +778,9 @@ mod tests {
             ApiError::StaleBody {
                 message: "m".into(),
                 details: None,
+            },
+            ApiError::TaskTerminal {
+                message: "m".into(),
             },
             ApiError::StaleSecretRefs {
                 message: "m".into(),

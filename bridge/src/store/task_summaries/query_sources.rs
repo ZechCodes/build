@@ -3,7 +3,7 @@ use super::{
     query_timestamps::{self, QueryTimestamp},
     StoreError,
 };
-use crate::tracker::{Actor, Assignee, Task, TaskState};
+use crate::tracker::{Actor, Assignee, Task};
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub(super) const UNSUPPORTED: &str = "!unsupported-timestamp";
@@ -79,7 +79,7 @@ pub(super) fn task_written(conn: &Connection, task: &Task) -> Result<(), StoreEr
     conn.execute("INSERT INTO tracker_task_query_sources(task_id,updated_source,created_source,input_done_source,assignee_kind,assignee_agent_id,status,status_truncated,labels_json,unfinished,in_review,status_done,dismissed_ulid,invalid_markers,creator_kind,creator_agent_id,read_through,watch_started_after,dismissed_through)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
         ON CONFLICT(task_id) DO UPDATE SET updated_source=excluded.updated_source,created_source=excluded.created_source,input_done_source=excluded.input_done_source,assignee_kind=excluded.assignee_kind,assignee_agent_id=excluded.assignee_agent_id,status=excluded.status,status_truncated=excluded.status_truncated,labels_json=excluded.labels_json,unfinished=excluded.unfinished,in_review=excluded.in_review,status_done=excluded.status_done,dismissed_ulid=excluded.dismissed_ulid,invalid_markers=excluded.invalid_markers,creator_kind=excluded.creator_kind,creator_agent_id=excluded.creator_agent_id,read_through=excluded.read_through,watch_started_after=excluded.watch_started_after,dismissed_through=excluded.dismissed_through",
-        params![task.id,bounded_timestamp(&task.updated_at),bounded_timestamp(&task.created_at),task.done_at.as_deref().map(bounded_timestamp),kind,agent,status,status_truncated,labels,task.state!=TaskState::Closed&&task.status!="done",task.status=="in_review",task.status=="done",dismissed,invalid_markers,creator_kind,creator_agent_id,task.read_through.as_deref().filter(|s|s.len()<=128),task.watch_started_after.as_deref().filter(|s|s.len()<=128),task.dismissed_through.as_deref().filter(|s|s.len()<=128)])?;
+        params![task.id,bounded_timestamp(&task.updated_at),bounded_timestamp(&task.created_at),task.done_at.as_deref().map(bounded_timestamp),kind,agent,status,status_truncated,labels,!task.is_finished(),task.status=="in_review",task.status=="done",dismissed,invalid_markers,creator_kind,creator_agent_id,task.read_through.as_deref().filter(|s|s.len()<=128),task.watch_started_after.as_deref().filter(|s|s.len()<=128),task.dismissed_through.as_deref().filter(|s|s.len()<=128)])?;
     Ok(())
 }
 pub(super) fn metadata_refresh(conn: &Connection, id: &str) -> Result<(), StoreError> {

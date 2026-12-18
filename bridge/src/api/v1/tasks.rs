@@ -397,10 +397,10 @@ pub struct TasksListFilters {
     /// to false, preserving legacy tasks.list rows and unbounded reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<bool>,
-    /// `open` or `closed`; both when absent.
+    /// Legacy state filter. Closed status has state `closed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
-    /// A column slug or its display name.
+    /// A column slug or its display name, including Closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// An assignee object, or the words `"none"` (unassigned) and `"any"`.
@@ -952,7 +952,7 @@ pub struct TaskView {
     pub number: u64,
     pub title: String,
     pub body: String,
-    /// `open` or `closed`.
+    /// Compatibility field derived from status. Only Closed has state `closed`.
     pub state: String,
     /// The column slug — one of `tasks.columns`' ids.
     pub status: String,
@@ -1174,7 +1174,7 @@ pub struct TaskSummaryLinks {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskSubtaskCounts {
-    /// Children that are not later and not reviews, less any closed short of Done.
+    /// Required ordinary children, excluding Closed.
     pub required: u64,
     /// Required children in Done.
     pub required_done: u64,

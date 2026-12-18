@@ -17,6 +17,7 @@ pub(in crate::app::tracker) struct DeferredCommentWrite {
     pub check: AnchorCommitCheck,
     pub post: Option<DeferredCommentPost>,
     pub secret_request: Option<TaskSecretRequest>,
+    pub agent_files: Vec<Value>,
 }
 
 impl DeferredGitWork for DeferredCommentWrite {
@@ -39,8 +40,13 @@ impl DeferredGitWork for DeferredCommentWrite {
         }
         let now = crate::store::now_rfc3339();
         let write = self.revalidate_write(app, &now)?;
-        let answer =
-            app.commit_comment_write(&self.project_id, write, &now, self.secret_request.as_ref())?;
+        let answer = app.commit_comment_write(
+            &self.project_id,
+            write,
+            &now,
+            self.secret_request.as_ref(),
+            &self.agent_files,
+        )?;
         match &self.post {
             Some(post) => app.finish_deferred_comment_post(post, answer),
             None => Ok(answer),
@@ -54,6 +60,7 @@ impl DeferredCommentWrite {
         if project_id != self.project_id {
             return Err(format!("unknown task_id: {}", self.comment.task_id));
         }
+        task.require_commentable()?;
         self.revalidate_metadata(app)?;
         refs::fenced_refs(
             &json!({"refs": self.comment.refs}),

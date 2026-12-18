@@ -165,9 +165,8 @@ const QUERY_FACT_REFRESH: &str = r#"INSERT INTO tracker_task_query_facts
  ?4,
  CASE json_extract(record,'$.priority') WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END,
  ?5,unfinished,watched,
- (json_extract(record,'$.has_pending_asks')=1)
- OR (unfinished AND (user_ready OR json_extract(record,'$.has_unread_transient_mentions')=1))
- OR (watched AND COALESCE(json_extract(record,'$.unread_service_mentions'),0)>0),
+ unfinished AND (json_extract(record,'$.has_pending_asks')=1 OR user_ready
+ OR json_extract(record,'$.has_unread_transient_mentions')=1),
  unfinished AND (?11 OR user_ready OR
  (watched AND COALESCE(json_extract(record,'$.unread_count'),0)>0 AND COALESCE(json_extract(record,'$.unread_agent_comments'),0)>0
  AND CASE WHEN ?9 IS NULL THEN
@@ -221,7 +220,7 @@ pub(super) fn refresh(conn: &Connection, id: &str) -> Result<bool, StoreError> {
         "DELETE FROM tracker_task_query_facts WHERE task_id=?1",
         [id],
     )?;
-    patch_ask_fields(conn, id)?;
+    patch_ask_fields(conn, id, source.unfinished)?;
     conn.prepare_cached(QUERY_FACT_REFRESH)?.execute(params![
         id,
         review_mode,
@@ -252,21 +251,24 @@ pub(super) fn refresh(conn: &Connection, id: &str) -> Result<bool, StoreError> {
     Ok(asked_before != asked_after)
 }
 
-fn patch_ask_fields(conn: &Connection, id: &str) -> Result<(), StoreError> {
+fn patch_ask_fields(conn: &Connection, id: &str, unfinished: bool) -> Result<(), StoreError> {
     conn.prepare_cached(
         "UPDATE tracker_task_summaries SET record=json_set(record,
-         '$.has_pending_asks',json(CASE WHEN EXISTS(SELECT 1 FROM tracker_comments
+         '$.has_pending_asks',json(CASE WHEN ?2 AND EXISTS(SELECT 1 FROM tracker_comments
              WHERE task_id=?1 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.ask_pending')=1 END)
              THEN 'true' ELSE 'false' END),
-         '$.has_unread_transient_mentions',json(CASE WHEN (
-             SELECT c.read_ulid IS NULL OR f.ulid>c.read_ulid FROM tracker_task_summary_context c
+         '$.has_unread_transient_mentions',json(CASE WHEN ?2 AND (
+             SELECT (c.read_ulid IS NULL OR f.ulid>c.read_ulid)
+               AND COALESCE(f.ulid>(SELECT substr(json_extract(record,'$.ask_attention_after'),4)
+                                   FROM tracker_tasks WHERE id=?1),1)
+             FROM tracker_task_summary_context c
              JOIN tracker_task_summary_facts f INDEXED BY tracker_summary_transient_mentions ON f.task_id=c.task_id
              WHERE c.task_id=?1 AND c.watched=1 AND f.mentions=1
              ORDER BY f.ulid DESC LIMIT 1)
              THEN 'true' ELSE 'false' END),
          '$.ask_resolution',(SELECT revision FROM tracker_ask_resolutions WHERE task_id=?1))
          WHERE task_id=?1",
-    )?.execute([id])?;
+    )?.execute(params![id, unfinished])?;
     Ok(())
 }
 
@@ -304,8 +306,7 @@ pub(super) fn refresh_relations(
 /// not later, `later` for a later item that is still open and not Done.
 fn placement_memberships(task: &crate::tracker::Task) -> Vec<String> {
     let parent = task.links.parent_task_id.as_ref();
-    let later_item =
-        task.later && task.state == crate::tracker::TaskState::Open && task.status != "done";
+    let later_item = task.later && !task.is_finished();
     parent
         .map(|id| format!("{PARENT_MEMBERSHIP}{id}"))
         .into_iter()

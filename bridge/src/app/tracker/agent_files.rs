@@ -90,7 +90,7 @@ const MEDIA: [Media; 6] = [
 
 /// One entry of a call, after it has been checked and before anything is
 /// copied.
-enum Intake {
+pub(in crate::app) enum Intake {
     /// Already an attachment: handed on as it came.
     PassThrough(Value),
     /// A file the agent made, read and checked, waiting to be stored: the
@@ -114,6 +114,10 @@ impl AppState {
         &self,
         listed: &[Value],
     ) -> Result<Vec<Value>, String> {
+        self.store_agent_files(self.prepare_agent_files(listed)?)
+    }
+
+    pub(super) fn prepare_agent_files(&self, listed: &[Value]) -> Result<Vec<Intake>, String> {
         if listed.len() > ATTACHMENTS_PER_MESSAGE_MAX {
             return Err(format!(
                 "Build cannot attach more than {ATTACHMENTS_PER_MESSAGE_MAX} files at once."
@@ -125,6 +129,10 @@ impl AppState {
             .collect::<Result<Vec<_>, _>>()?;
         #[cfg(test)]
         between_check_and_copy::run();
+        Ok(checked)
+    }
+
+    pub(super) fn store_agent_files(&self, checked: Vec<Intake>) -> Result<Vec<Value>, String> {
         checked
             .into_iter()
             .map(|intake| self.copy_in(intake))

@@ -99,8 +99,10 @@ impl AppState {
         else {
             return Ok(());
         };
-        task.set_watched(true);
-        task.dismissed_through = None;
+        if !task.is_finished() {
+            task.set_watched(true);
+            task.dismissed_through = None;
+        }
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(Actor::Build, task);
         write.comments.push(TaskComment {

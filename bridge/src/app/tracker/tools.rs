@@ -324,7 +324,7 @@ impl AppState {
     ) -> Result<Value, String> {
         let mut answered = answered?;
         let to_the_top = watches_the_top(action);
-        if !to_the_top && !wants_the_user_told(action) {
+        if finished_by(action, &answered["task"]) || (!to_the_top && !wants_the_user_told(action)) {
             return Ok(answered);
         }
         let Some(task_id) = answered["task"]["id"].as_str().map(str::to_string) else {
@@ -431,6 +431,12 @@ impl AppState {
             _ => return Ok(None),
         };
         let task = self.task_of_this_agents_project(scope, task_id)?;
+        if matches!(
+            action,
+            BridgeAction::TrackerCommentTask { .. } | BridgeAction::TrackerReviewCommentTask { .. }
+        ) {
+            task.require_commentable()?;
+        }
         self.latest_timeline_entry(&task)
     }
 
@@ -773,12 +779,10 @@ impl AppState {
         asks: CommentAsks,
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
+        task.require_commentable()?;
         let params = json!({ "body": body, "refs": refs });
         let body = edits::comment_body(&params, asks.secret.is_some())?;
         let refs = super::refs::fenced_refs(&params, &task, &self.task_checkout_ids(&task))?;
-        let attachments = self.parse_task_attachments(
-            &json!({ "attachments": self.take_in_agent_files(attachments)? }),
-        )?;
         let metadata =
             super::comments::CommentMetadata::from_params(self, &task.id, &asks.metadata)?;
         let now = crate::store::now_rfc3339();
@@ -795,7 +799,7 @@ impl AppState {
             ask_pending: false,
             notifies_user: asks.notifies_user,
             refs,
-            attachments,
+            attachments: Vec::new(),
             created_at: now.clone(),
             author_context: scope
                 .actor
@@ -810,11 +814,18 @@ impl AppState {
                 check,
                 post: asks.post,
                 secret_request: asks.secret,
+                agent_files: attachments.to_vec(),
             });
         }
         let write =
             super::comments::comment_write(task, comment, metadata.expected_review_version, &now);
-        self.commit_comment_write(&scope.project_id, write, &now, asks.secret.as_ref())
+        self.commit_comment_write(
+            &scope.project_id,
+            write,
+            &now,
+            asks.secret.as_ref(),
+            attachments,
+        )
     }
 
     fn assign_task_as_agent(
@@ -1098,7 +1109,7 @@ fn wants_the_user_told(action: &BridgeAction) -> bool {
 
 /// A Done or closed task: an ask the user has seen finish.
 fn is_finished(task: &Task) -> bool {
-    task.state == crate::tracker::TaskState::Closed || task.status == crate::tracker::DONE_STATUS
+    task.is_finished()
 }
 
 /// Whether this write also asks the user something on the piece itself: a
@@ -1167,8 +1178,17 @@ fn finished_by(action: &BridgeAction, task: &Value) -> bool {
         BridgeAction::TrackerCreateTask { .. }
             | BridgeAction::TrackerMoveTask { .. }
             | BridgeAction::TrackerCloseTask { .. }
+            | BridgeAction::TrackerCommentTask { .. }
+            | BridgeAction::TrackerReviewCommentTask { .. }
     );
-    finishing && (task["state"] == "closed" || task["status"] == crate::tracker::DONE_STATUS)
+    finishing && terminal_reply(task)
+}
+
+fn terminal_reply(task: &Value) -> bool {
+    matches!(
+        task["status"].as_str(),
+        Some(crate::tracker::DONE_STATUS | crate::tracker::CLOSED_STATUS)
+    )
 }
 
 fn is_a_task_tool(action: &BridgeAction) -> bool {

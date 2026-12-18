@@ -219,24 +219,25 @@ pub(in crate::store) fn save_activity_in_tx(
     now: &str,
 ) -> Result<(Task, Vec<TaskEvent>), StoreError> {
     let before = require_task(tx, &task.id)?;
-    let task = preserve_unmoved_lifecycle(&before, task, events);
+    guard_terminal_comments(&before, comments)?;
+    let mut task = preserve_unmoved_lifecycle(&before, task, events);
+    if before.is_finished() && !comments.is_empty() {
+        task.watched = before.watched;
+        task.watch_started_after
+            .clone_from(&before.watch_started_after);
+        task.dismissed_through.clone_from(&before.dismissed_through);
+    }
     let header = load_header(tx, &task.id)?;
     if let Some(header) = &header {
         if let Some(expected) = expected_review_version {
             check_version(header, expected)?;
         }
-        if header.mode == ReviewMode::PullRequest
-            && events
-                .iter()
-                .any(|event| event.kind == TaskEventKind::Reopened)
-        {
-            return Err(invalid("reopen a closed PR through the review lifecycle service; its original workspace and bindings must be recoverable"));
+        guard_terminal_move(header, &before, &task)?;
+        if header.mode == ReviewMode::PullRequest && before.status != task.status {
+            guard_merge_running(tx, &task.id)?;
         }
         if should_complete(header, events) {
-            let description = if events
-                .iter()
-                .any(|event| event.kind == TaskEventKind::Closed)
-            {
+            let description = if task.status == crate::tracker::CLOSED_STATUS {
                 "Task closed"
             } else {
                 "Marked done"
@@ -263,7 +264,7 @@ pub(in crate::store) fn save_activity_in_tx(
     write_tracker_task(tx, &saved)?;
     append_activity(tx, comments, events)?;
     append_activity(tx, &[], &additional)?;
-    let saved = if before.stalled.is_some() || saved.stalled.is_some() {
+    let saved = if before.stalled.is_some() || saved.stalled.is_some() || before.is_finished() {
         require_task(tx, &saved.id)?
     } else {
         saved
@@ -273,17 +274,14 @@ pub(in crate::store) fn save_activity_in_tx(
 
 fn preserve_unmoved_lifecycle(current: &Task, task: &Task, events: &[TaskEvent]) -> Task {
     let mut saved = task.clone();
-    if !events
-        .iter()
-        .any(|event| event.kind == TaskEventKind::Moved)
-    {
+    if !events.iter().any(|event| {
+        matches!(
+            event.kind,
+            TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
+        )
+    }) {
         saved.status = current.status.clone();
         saved.done_at = current.done_at.clone();
-    }
-    if !events
-        .iter()
-        .any(|event| matches!(event.kind, TaskEventKind::Closed | TaskEventKind::Reopened))
-    {
         saved.state = current.state;
         saved.closed_at = current.closed_at.clone();
     }
@@ -322,6 +320,45 @@ fn reconciled_trackers(current: &Task, events: &[TaskEvent]) -> Vec<String> {
     task.trackers
 }
 
+pub(super) fn guard_terminal_comments(
+    before: &Task,
+    comments: &[TaskComment],
+) -> Result<(), StoreError> {
+    if comments
+        .iter()
+        .any(|comment| !matches!(comment.author, Actor::Build))
+    {
+        before
+            .require_commentable()
+            .map_err(StoreError::TaskTerminal)?;
+    }
+    Ok(())
+}
+
+pub(super) fn guard_merge_running(tx: &Transaction, task_id: &str) -> Result<(), StoreError> {
+    let running: bool = tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM review_merge_intents WHERE task_id=?1 AND state='running')",
+    )?.query_row([task_id], |row| row.get(0))?;
+    if running {
+        return Err(StoreError::ReviewAction("busy: PR merge is running".into()));
+    }
+    Ok(())
+}
+
+fn guard_terminal_move(
+    header: &ReviewHeader,
+    before: &Task,
+    after: &Task,
+) -> Result<(), StoreError> {
+    if header.state != ReviewState::Completed || before.status == after.status {
+        return Ok(());
+    }
+    if header.mode == ReviewMode::PullRequest {
+        return Err(invalid("change a terminal PR only through the review lifecycle service; only unmerged Closed or Rejected PRs can reopen"));
+    }
+    Err(invalid("a completed legacy snapshot review is read-only"))
+}
+
 fn should_complete(header: &ReviewHeader, events: &[TaskEvent]) -> bool {
     if header.state != ReviewState::Open {
         return false;
@@ -329,7 +366,11 @@ fn should_complete(header: &ReviewHeader, events: &[TaskEvent]) -> bool {
     events.iter().any(|event| {
         (event.kind == TaskEventKind::Closed && header.mode == ReviewMode::PullRequest)
             || (event.kind == TaskEventKind::Moved
-                && event.payload.get("to").and_then(serde_json::Value::as_str) == Some(DONE_STATUS))
+                && match event.payload.get("to").and_then(serde_json::Value::as_str) {
+                    Some(DONE_STATUS) => true,
+                    Some(crate::tracker::CLOSED_STATUS) => header.mode == ReviewMode::PullRequest,
+                    _ => false,
+                })
     })
 }
 
@@ -361,6 +402,7 @@ fn apply_opinions(
             Ok(vec![])
         };
     }
+    guard_merge_running(tx, &task.id)?;
     append_activity(tx, comments, &[])?;
     crate::store::reviews::verdict_delivery::enqueue_verdict_deliveries(tx, task, comments)?;
     let opinions = load_opinions(tx, &task.id, snapshot_id)?;
@@ -550,8 +592,8 @@ fn move_column(
     if task.status == column {
         return None;
     }
-    let from = std::mem::replace(&mut task.status, column.into());
-    task.done_at = (column == DONE_STATUS).then(|| now.into());
+    let from = task.status.clone();
+    task.set_status(column, now);
     task.updated_at = now.into();
     Some(TaskEvent::new(
         &task.id,

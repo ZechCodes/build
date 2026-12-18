@@ -641,7 +641,7 @@ fn project_agent_reviewers_decide_after_opening_and_generic_assignment() {
             );
         }
         let task = review_call(&mut state, "tasks.get", json!({"task_id":task_id}));
-        assert_eq!(task["task"]["status"], "done");
+        assert_eq!(task["task"]["status"], "closed");
     }
 }
 

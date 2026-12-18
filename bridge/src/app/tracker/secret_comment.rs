@@ -82,41 +82,42 @@ impl AppState {
     pub(super) fn commit_comment_write(
         &mut self,
         project_id: &str,
-        write: TaskWrite,
-        now: &str,
-        request: Option<&TaskSecretRequest>,
-    ) -> Result<Value, String> {
-        let comment = &write.comments[0];
-        let advisory = is_advisory_opinion(comment, &write.task);
-        let comment = json!(comment);
-        let reply = if let Some(request) = request {
-            self.commit_secret_comment(write, now, request, comment)?
-        } else {
-            let mut reply = self.commit_task_write(project_id, write, now)?;
-            reply["comment"] = comment;
-            reply
-        };
-        Ok(with_opinion_guidance(reply, advisory))
-    }
-
-    fn commit_secret_comment(
-        &mut self,
         mut write: TaskWrite,
         now: &str,
-        request: &TaskSecretRequest,
-        comment_json: Value,
+        request: Option<&TaskSecretRequest>,
+        agent_files: &[Value],
     ) -> Result<Value, String> {
+        let checked = if agent_files.is_empty() {
+            Vec::new()
+        } else {
+            self.prepare_agent_files(agent_files)?
+        };
         self.prepare_task_write(&mut write, now)?;
         let mut records = Vec::new();
         let result = self
             .tracker_store()?
             .save_review_task_activity_with_receipt(
-                Some(request),
+                request,
                 |snapshot| {
-                    recheck_reply(snapshot, &write.comments[0])?;
+                    let mut comments = std::borrow::Cow::Borrowed(write.comments.as_slice());
+                    if !checked.is_empty() {
+                        let active = snapshot
+                            .load_tracker_task_bounded(&write.task.id)?
+                            .ok_or(StoreError::TaskSecretUnavailable)?;
+                        active
+                            .require_commentable()
+                            .map_err(StoreError::TaskTerminal)?;
+                        let files = self
+                            .store_agent_files(checked)
+                            .map_err(StoreError::TaskEditRejected)?;
+                        comments.to_mut()[0].attachments = self
+                            .parse_task_attachments(&json!({"attachments": files}))
+                            .map_err(StoreError::TaskEditRejected)?;
+                    }
+                    recheck_reply(snapshot, &comments[0])?;
                     Ok(ObservedTaskActivity {
                         task: std::borrow::Cow::Borrowed(&write.task),
-                        comments: write.comments.as_slice().into(),
+                        comments,
                         events: write.events.as_slice().into(),
                         actor: &write.actor,
                         expected_review_version: write.expected_review_version,
@@ -125,6 +126,7 @@ impl AppState {
                 },
                 |tx, task, comment| {
                     let comment = comment.ok_or(StoreError::TaskSecretInvalid)?;
+                    let request = request.ok_or(StoreError::TaskSecretInvalid)?;
                     records = request.claim_comment(tx, task, comment)?;
                     claim_descriptors(&records)
                 },
@@ -135,16 +137,34 @@ impl AppState {
             acceptance,
         } = result
         else {
+            let request = request.expect("comment replay requires a receipt request");
             return self
                 .replay_secret_comment(request)?
                 .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnavailable));
         };
-        let accepted = acceptance.expect("secret-bearing comment has a receipt");
-        let mut reply = self.finish_task_write(request.project_id(), write, observation, events);
-        reply["comment"] = comment_json;
-        reply["comment"]["secrets"] = json!(accepted.secrets);
-        self.publish_task_secret_claims(request.project_id(), records);
-        Ok(reply)
+        let saved = observation
+            .current
+            .timeline
+            .iter()
+            .find_map(|entry| match entry {
+                crate::tracker::TimelineEntry::Comment(comment)
+                    if comment.id == write.comments[0].id =>
+                {
+                    Some(comment)
+                }
+                _ => None,
+            })
+            .expect("accepted comment appears in the observed timeline");
+        let advisory = is_advisory_opinion(saved, &observation.current.task);
+        write.comments[0] = saved.clone();
+        let comment = json!(saved);
+        let mut reply = self.finish_task_write(project_id, write, observation, events);
+        reply["comment"] = comment;
+        if let Some(accepted) = acceptance {
+            reply["comment"]["secrets"] = json!(accepted.secrets);
+            self.publish_task_secret_claims(project_id, records);
+        }
+        Ok(with_opinion_guidance(reply, advisory))
     }
 }
 

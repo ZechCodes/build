@@ -4,6 +4,7 @@ import {IDBFactory,IDBKeyRange} from 'fake-indexeddb';
 const mocks=vi.hoisted(()=>({service:null,liveFlags:{},progress:vi.fn(),legacy:vi.fn(),navigate:vi.fn()}));
 vi.mock('../src/core/changeEvents.js',async original=>({...await original(),bridgeCapabilities:()=>({environments:mocks.liveFlags})}));
 vi.mock('../src/app.js',()=>({go:mocks.navigate}));
+vi.mock('../src/devices.js',()=>({onDevicesChanged:()=>()=>{}}));
 vi.mock('../src/core/writeOperationRuntime.js',async original=>({...await original(),deviceWriteOperations:()=>mocks.service}));
 vi.mock('../src/core/inboxDevices.js',()=>({deviceCall:()=>mocks.legacy}));
 vi.mock('../src/core/createWorkspaceProgress.js',()=>({openCreateWorkspaceProgress:mocks.progress}));

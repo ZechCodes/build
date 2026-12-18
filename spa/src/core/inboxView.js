@@ -730,10 +730,13 @@ function openProjectsConversation(entry, control) {
 }
 
 function openEntry(entry, control) {
-  if (!entry?.route) return;
-  if ([PROJECT_AGENT, TRACKER_TASK].includes(entry.kind)) return openProjectsConversation(entry, control);
+  if (!entry) return;
+  if ([PROJECT_AGENT, TRACKER_TASK].includes(entry.kind)) {
+    if (entry.route) openProjectsConversation(entry, control);
+    return;
+  }
   void markSeen(entry.entityId);
-  return goFromInbox(entry.route);
+  if (entry.route) goFromInbox(entry.route);
 }
 
 async function toggleMute(entry) {

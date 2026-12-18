@@ -63,7 +63,7 @@ beforeEach(async () => {
   pane = mountTasksPane(host, { deviceId: "device", projectId: "project", projectKey: "device|project",
     callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }), defaultView: "list", navigate() {} });
   await expectShown(true);
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", { project_id: "project", state: "open" }), { timeout: 10_000 });
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", { project_id: "project" }), { timeout: 10_000 });
 });
 
 afterEach(() => {
@@ -84,7 +84,7 @@ describe.each(["click", "Enter"])("a rendered %s choice through the Tasks pane",
       key("Enter");
     }
     await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.list", {
-      project_id: "project", state: "open", assignee: selector.wire,
+      project_id: "project", assignee: selector.wire,
     }), { timeout: 10_000 });
     expect(reply).toBeTypeOf("function");
     await expectShown(selector.visible[0]);
@@ -98,7 +98,7 @@ describe.each(["click", "Enter"])("a rendered %s choice through the Tasks pane",
     await expectShown(selector.visible[2]);
 
     const stop = cache.subscribeCache(listCache.tasksQueryAddress("device", "project", {
-      project_id: "project", state: "open", assignee: selector.wire,
+      project_id: "project", assignee: selector.wire,
     }), () => { committed = true; });
     // Complete the narrowed read after the newer whole-list cache updates.
     reply({ tasks: selector.visible[0] ? [task({ id: "pending", title: held.title,

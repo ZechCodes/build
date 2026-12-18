@@ -1244,7 +1244,8 @@ describe("the board", () => {
     expect(menu("state")).toBeNull();
     call.mockClear();
     await chooseFilter("status", "done");
-    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1", status: "done" });
+    await called(call, () => listed("tasks.list").some(([, params]) => params.status === "done"));
+    expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1", status: "done" });
     expect(cardsIn("in_progress")).toEqual([]);
   });
 
@@ -2076,6 +2077,7 @@ it.each([null, "closed", ["closed"]])("selects Closed then Done from one status 
 
 it.each([
   { state: "open", status: "ready" },
+  { state: "open", status: "done" },
   { state: "closed" },
   { status: "done" },
 ])("paints the old scoped rows for a saved status selection while offline (%j)", async (filters) => {
@@ -2088,6 +2090,28 @@ it.each([
   call = vi.fn(() => new Promise(() => {}));
   await mount();
   await vi.waitFor(() => expect(titles()).toEqual([oldRow.title]), { timeout: 3000 });
+});
+
+it("replaces the combined legacy Done preview with the live broad list", async () => {
+  const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+  const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
+  const filters = { state: "open", status: "done" };
+  await updateUiState(address, () => ({ view: "list", filters, stateFilterTouched: true }));
+  const oldRow = task({ id: "old-done", status: "done", title: "Cached Done task" });
+  await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", ...filters },
+    trackerCache.tasksRecord([oldRow], columns(), 120));
+  const live = Promise.withResolvers();
+  call = vi.fn(async (method) => method === "tasks.list" ? live.promise : {});
+  await mount();
+  await painted(holds(() => expect(titles()).toEqual([oldRow.title])), host);
+  await called(call, () => listed("tasks.list").length > 0);
+  expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1" });
+  const merged = task({ number: 13, id: "merged", status: "ready", title: "Merged review",
+    review_summary: { task_id: "merged", workspace_id: "workspace-1", version: 2, status: "merged" } });
+  const complete = task({ number: 12, id: "done", status: "done", title: "Live Done task" });
+  const discarded = task({ number: 11, id: "discarded", status: "ready", state: "closed" });
+  live.resolve({ tasks: [merged, complete, discarded] });
+  await painted(holds(() => expect(titles()).toEqual([merged.title, complete.title])), host);
 });
 
 describe("what the tab opens on", () => {

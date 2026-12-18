@@ -84,7 +84,9 @@ const ANSWERS = {
   "project.list": () => ({ projects: [{ project_id: "p1", name: "build" }] }),
   "workspace.list": () => ({ workspaces: [] }),
   "tasks.list": tasksList,
-  "tasks.columns": () => ({ project_id: "p1", columns: [{ id: "backlog", name: "Backlog" }] }),
+  "tasks.columns": () => ({ project_id: "p1", columns: [
+    { id: "backlog", name: "Backlog" }, { id: "closed", name: "Closed" },
+  ] }),
 };
 
 const bridge = { call: vi.fn(async (method, params) => (ANSWERS[method] || (() => ({})))(params || {})) };
@@ -189,14 +191,27 @@ describe("a tracker synced from a bridge that pages", () => {
     // survive as the final list state, with no later page masking the race.
     tracker = new Map([[250, tracker.get(250)]]);
     await boot(PAGING_GREETING);
+    await passesSettled(sync, "dev-1");
     await settle();
     sync.stopCacheSync();
-    await mountPane("list");
-    await settle();
-    const newerPane = pane;
-    const newerHost = document.querySelector("#tasks");
     const params = { project_id: "p1", state: "open" };
     const openList = trackerCache.tasksQueryAddress("dev-1", "p1", params);
+    const { projectColumnsAddress } = await import("../src/core/projectColumnsCache.js");
+    await cache.writeCached(projectColumnsAddress("dev-1", "p1"), ANSWERS["tasks.columns"]());
+    const pages = await import("../src/core/trackerPages.js");
+    const pullTaskPages = pages.pullTaskPages;
+    const mountedWalks = [];
+    const pull = vi.spyOn(pages, "pullTaskPages").mockImplementation((options) => {
+      const completed = pullTaskPages(options);
+      if (options.params.state === "open") mountedWalks.push(completed);
+      return completed;
+    });
+    await mountPane("list");
+    const newerHost = document.querySelector("#tasks");
+    await vi.waitFor(() => expect(mountedWalks).toHaveLength(1), { timeout: 5000 });
+    expect(await mountedWalks[0]).toBe(true);
+    await changeEvents.subscriptionsSettled();
+    const priorPages = new Set(await cache.cachedSubKeys("dev-1", "p1", trackerCache.TRACKER_TASKS_PAGE_KIND));
 
     // Another tab reserves its read and holds the bridge's old answer. It
     // uses the real page pull and list fold over the same IndexedDB as the
@@ -210,6 +225,7 @@ describe("a tracker synced from a bridge that pages", () => {
     const oldDone = otherPages.pullTaskPages({
       deviceId: "dev-1", projectId: "p1", params, limit: 100,
       ask: (pageParams) => {
+        expect(pageParams).toEqual({ ...params, limit: 100 });
         const answer = listAnswer(pageParams);
         return new Promise((resolve) => {
           release = () => resolve(answer);
@@ -218,29 +234,34 @@ describe("a tracker synced from a bridge that pages", () => {
       },
       fold: (stretch) => otherPages.foldTasksPage(openList, stretch, () => []),
     });
-    await asked;
-    let pageAddress;
-    changeBridge();
-    const published = Promise.withResolvers();
-    const pagePrefix = { deviceId: "dev-1", entityId: "p1", kind: trackerCache.TRACKER_TASKS_PAGE_KIND };
-    const stopWatching = cache.subscribeCache(pagePrefix, (address) => {
-      const pageParams = JSON.parse(address.sub);
-      if (pageParams.state !== "open" || pageParams.limit !== 100) return;
-      if (pageAddress) return;
-      pageAddress = address;
+    try {
+      await asked;
+      const callsBefore = lists().length;
+      changeBridge();
+      expect(changeEvents.dispatchChangeEvent({
+        type: "changes",
+        items: [{ entity_id: "p1", tasks: { task_ids: ["task-250"], truncated: false } }],
+      }, "dev-1")).toBe(true);
+      await vi.waitFor(() => expect(mountedWalks).toHaveLength(2), { timeout: 5000 });
+      expect(await mountedWalks[1]).toBe(true);
+      expect(lists().slice(callsBefore)).toContainEqual({ ...params, limit: 100 });
+      const published = await cache.cachedSubKeys("dev-1", "p1", trackerCache.TRACKER_TASKS_PAGE_KIND);
+      const pageSub = published.find((sub) => {
+        const { read_order: _read, ...askedParams } = JSON.parse(sub);
+        return !priorPages.has(sub) && JSON.stringify(askedParams) === JSON.stringify({ ...params, limit: 100 });
+      });
+      expect(pageSub).toBeDefined();
+      const pageAddress = { deviceId: "dev-1", entityId: "p1", kind: trackerCache.TRACKER_TASKS_PAGE_KIND, sub: pageSub };
       release();
-      published.resolve();
-    });
-    expect(changeEvents.dispatchChangeEvent({
-      type: "changes",
-      items: [{ entity_id: "p1", tasks: { task_ids: ["task-250"], truncated: false } }],
-    }, "dev-1")).toBe(true);
-    await published.promise;
-    await oldDone;
-    await settle();
-    stopWatching();
-    newerPane.dispose();
-    return { pageAddress, otherCache, newerHost };
+      await oldDone;
+      await settle();
+      return { pageAddress, otherCache, newerHost };
+    } finally {
+      release?.();
+      await oldDone;
+      pull.mockRestore();
+      pane.dispose();
+    }
   }
 
   it("keeps a newer pane's page when an older tab answers the same page parameters", async () => {
@@ -415,6 +436,7 @@ describe("a tracker synced from a bridge that pages", () => {
   it("stops the Tasks tab's page walk when the device's session is replaced", async () => {
     await boot(PAGING_GREETING);
     await settle();
+    sync.stopCacheSync();
     // The tab's second page is held: asked on this session, answered later.
     holdNext = (params) => params.cursor === cursorFor(151);
     await mountPane();

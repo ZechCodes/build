@@ -117,7 +117,7 @@ async function readLegacyPaneQueries(deviceId, projectId, aliases) {
   return newest;
 }
 
-async function readCachedPaneQuery(deviceId, projectId, params, visibilityPreview) {
+async function readCachedPaneQuery(deviceId, projectId, params, visibilityPreviews) {
   const canonical = await readTasksQueryCached(deviceId, projectId, params);
   if (canonical) return { cached: canonical, params };
   // Read matching pre-canonical cache addresses without copying their bytes
@@ -127,14 +127,17 @@ async function readCachedPaneQuery(deviceId, projectId, params, visibilityPrevie
   const subs = await cachedSubKeys(deviceId, projectId, TRACKER_TASKS_QUERY_KIND, LEGACY_QUERY_KEY_LIMIT);
   const aliases = subs.map((sub) => legacyPaneQueryParams(sub, params)).filter(Boolean).slice(0, LEGACY_QUERY_RECORD_LIMIT);
   let legacy = await readLegacyPaneQueries(deviceId, projectId, aliases);
-  if (!legacy && visibilityPreview) {
-    const preview = await readTasksQueryCached(deviceId, projectId, visibilityPreview);
-    if (validLegacyPaneQuery(preview)) legacy = { cached: preview, params: visibilityPreview };
-    else {
-      const remaining = LEGACY_QUERY_RECORD_LIMIT - aliases.length;
-      const scopedAliases = subs.map((sub) => legacyPaneQueryParams(sub, visibilityPreview)).filter(Boolean).slice(0, remaining);
-      legacy = await readLegacyPaneQueries(deviceId, projectId, scopedAliases);
+  let remaining = LEGACY_QUERY_RECORD_LIMIT - aliases.length;
+  for (const previewParams of visibilityPreviews) {
+    if (legacy) break;
+    const preview = await readTasksQueryCached(deviceId, projectId, previewParams);
+    if (validLegacyPaneQuery(preview)) {
+      legacy = { cached: preview, params: previewParams };
+      break;
     }
+    const scopedAliases = subs.map((sub) => legacyPaneQueryParams(sub, previewParams)).filter(Boolean).slice(0, remaining);
+    remaining -= scopedAliases.length;
+    legacy = await readLegacyPaneQueries(deviceId, projectId, scopedAliases);
   }
   // A journal publication may have arrived while a legacy read was waiting.
   const current = await readTasksQueryCached(deviceId, projectId, params);
@@ -582,21 +585,23 @@ export function mountTasksPane(host, options) {
 
   const currentQuery = (serial) => !state.disposed && serial === querySerial;
 
-  function legacyVisibilityParams(params, selectedStatus, selectedVisibility) {
-    if (params.state) return null;
+  function legacyVisibilityQueries(params, selectedStatus, selectedVisibility) {
+    if (params.state) return [];
     if (selectedStatus === "closed") {
       const { status: _status, ...rest } = params;
-      return { ...rest, state: "closed" };
+      return [{ ...rest, state: "closed" }];
     }
-    if (selectedStatus === "done" && !params.status) return { ...params, status: "done" };
-    if (selectedVisibility) return { ...params, state: selectedVisibility };
-    return params.status || state.view === BOARD_VIEW ? { ...params, state: "open" } : null;
+    if (selectedStatus === "done" && !params.status) {
+      return [{ ...params, status: "done" }, { ...params, state: "open", status: "done" }];
+    }
+    if (selectedVisibility) return [{ ...params, state: selectedVisibility }];
+    return params.status || state.view === BOARD_VIEW ? [{ ...params, state: "open" }] : [];
   }
 
   async function readPaneQuery(params, selectedStatus, selectedVisibility) {
     const { deviceId, projectId } = state;
-    const legacy = legacyVisibilityParams(params, selectedStatus, selectedVisibility);
-    return readCachedPaneQuery(deviceId, projectId, params, legacy && taskListCacheParams(legacy));
+    const previews = legacyVisibilityQueries(params, selectedStatus, selectedVisibility).map(taskListCacheParams);
+    return readCachedPaneQuery(deviceId, projectId, params, previews);
   }
 
   async function paintFromQuery(params, serial = querySerial) {
@@ -654,10 +659,11 @@ export function mountTasksPane(host, options) {
     const serial = querySerial;
     const address = tasksQueryAddress(state.deviceId, state.projectId, params);
     queryUnsubscribe = subscribeCache({ ...address, sub: undefined }, (changed) => {
-      const legacy = legacyVisibilityParams(params, state.filters.status, state.filters.state);
+      const previews = legacyVisibilityQueries(params, state.filters.status, state.filters.state).map(taskListCacheParams);
       if (!changed.sub || changed.sub === address.sub || legacyPaneQueryParams(changed.sub, params)
-          || (legacy && (changed.sub === tasksQueryAddress(state.deviceId, state.projectId, legacy).sub
-            || legacyPaneQueryParams(changed.sub, taskListCacheParams(legacy))))) void paintFromQuery(params, serial);
+          || previews.some((preview) => changed.sub === JSON.stringify(preview) || legacyPaneQueryParams(changed.sub, preview))) {
+        void paintFromQuery(params, serial);
+      }
     });
     void paintFromQuery(params, serial);
   }
@@ -686,15 +692,15 @@ export function mountTasksPane(host, options) {
   }
 
   let columnsReadSerial = 0;
-  async function paintColumnsFromCache() {
+  async function paintColumnsFromCache(refreshQuery = true) {
     const serial = ++columnsReadSerial;
     const columns = await readProjectColumns(state.deviceId, state.projectId);
     if (state.disposed || serial !== columnsReadSerial) return;
-    const changed = supportsClosedStatus(columns) !== supportsClosedStatus(state.columns);
+    const priorQuery = JSON.stringify(queryParams());
     state.columns = columns || [];
-    if (changed) {
+    if (priorQuery !== JSON.stringify(queryParams())) {
       watchQuery();
-      void refresh();
+      if (refreshQuery) void refresh();
     }
     paint();
   }
@@ -1126,7 +1132,7 @@ export function mountTasksPane(host, options) {
     paint();
     watchQuery();
     void paintUserSession();
-    void Promise.all([paintFromCache(), paintColumnsFromCache()]).then(() => refresh());
+    void Promise.all([paintFromCache(), paintColumnsFromCache(false)]).then(() => refresh());
   });
   // The view has no timer. Durable scopes use the engine's 30-second head
   // checks; legacy reads follow pushes. The tab hears that a task of

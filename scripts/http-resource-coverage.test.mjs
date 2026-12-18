@@ -572,7 +572,7 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
-  "core/trackerTasksPane.js": ["1237b222", "fb34f20e", "54eb4822", "51046ea4", "eb750e38", "681a5c25", "46df1bea", "087b877f"],
+  "core/trackerTasksPane.js": ["cd8b584a", "315bf3ad", "fb775d60", "08d8f660", "2d5a7572", "05517e33", "1920985d", "e73464b5"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["cbe761e1", "c2d640df", "6e5ae232", "9e8d4fc2", "a7930685", "8b573640", "7c618763", "9155c84b"],

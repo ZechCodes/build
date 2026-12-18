@@ -35,7 +35,12 @@ async function seedProjects({ devices, preferred, path }) {
       ...task, id: `extra-${index}`, number: index + 20, title: `Follow-up ${index + 1}`,
     }));
     await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord([task, ...backlog], []));
-    await tracker.writeTaskRecord(deviceId, projectId, task.id, tracker.taskRecord(task, []));
+    const timeline = ["Please check the alignment.", "This is a continuation with enough text to wrap in a narrow panel.", "The transcript is aligned."].map((body, index) => ({
+      type: "comment", id: `tc-${index}`, task_id: task.id, body,
+      author: index === 2 ? { kind: "agent", agent_id: agent.id, identity: { provider: agent.provider } } : { kind: "user" },
+      created_at: new Date(Date.parse(now) - (3 - index) * 10_000).toISOString(),
+    }));
+    await tracker.writeTaskRecord(deviceId, projectId, task.id, tracker.taskRecord(task, timeline));
     contexts.knownDeviceContext(deviceId);
   }
   await ui.writeUiRecord(layout.LAYOUT_ADDRESS, { mode: preferred });
@@ -52,22 +57,44 @@ async function readPage(page) {
   return page.evaluate(() => ({ url: location.href, route: window.__layoutModules.app.App.route }));
 }
 
+async function expectTaskTranscript(page, titleX) {
+  const messages = page.locator(".task-chat-message");
+  await messages.nth(2).waitFor();
+  const geometry = await messages.evaluateAll((rows) => rows.map((row) => {
+    const text = new Range();
+    text.selectNodeContents(row.querySelector(".task-chat-body p"));
+    const avatar = row.querySelector(".task-avatar, .chat-avatar");
+    const box = avatar?.getBoundingClientRect();
+    const head = row.querySelector(".task-chat-head");
+    return {
+      x: text.getBoundingClientRect().x,
+      speaker: box ? { x: box.x, width: box.width, height: box.height, inline: head?.contains(avatar) } : null,
+    };
+  }));
+  const speaker = { x: titleX, width: 16, height: 16, inline: true };
+  expect(geometry).toEqual([{ x: titleX, speaker }, { x: titleX, speaker: null }, { x: titleX, speaker }]);
+}
+
 async function roundTrip(page, row, heading, name, kind, before, split, { capture = true } = {}) {
   await row.waitFor();
   const scroll = () => page.locator("#inbox-list").evaluate((list) => list.scrollTop);
   await row.scrollIntoViewIfNeeded();
   const scrollBefore = await scroll();
-  if (kind === "agent") await row.click();
-  else {
-    await row.locator("[data-project-conversation]").focus();
-    await page.keyboard.press("Enter");
-  }
+  const trigger = kind === "agent" ? row : row.locator("[data-project-conversation]");
+  await trigger.focus();
+  await page.keyboard.press(kind === "agent" ? "Space" : "Enter");
   await page.locator(`#conversation-host[data-conversation="${kind}"]`).waitFor({ timeout: 4000 });
   expect(await readPage(page)).toEqual(before);
   await heading.waitFor({ timeout: 4000 });
+  const title = await page.locator(kind === "agent" ? "#agent-rail .chat-head-title" : "#task-chat .task-chat-title").boundingBox();
+  if (kind === "agent") expect((await heading.boundingBox()).x).toBe(title.x);
+  else await expectTaskTranscript(page, title.x);
   const up = page.getByRole("button", { name: "Back to Projects" });
   await up.waitFor({ timeout: 4000 });
   expect(await up.locator("svg.lucide-arrow-up").count()).toBe(1);
+  const arrow = await up.boundingBox();
+  if (split) expect(arrow.x).toBeGreaterThanOrEqual(title.x + title.width);
+  else expect(arrow.y + arrow.height).toBeLessThanOrEqual(title.y);
   if (split) {
     expect(await row.isVisible()).toBe(true);
     expect(await row.getAttribute("aria-current")).toBe("true");

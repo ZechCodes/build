@@ -27,7 +27,6 @@ export const REPLY_PLACEHOLDER = "Reply to task…";
 export const OPEN_IN_PROJECT = "Open in project";
 
 const headerHtml = () => `<header class="task-chat-header">
-  ${projectsBackHtml("task-chat-back")}
   <button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
   <span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
   <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>
@@ -35,6 +34,7 @@ const headerHtml = () => `<header class="task-chat-header">
     <h2 class="task-chat-title" data-task-chat-title></h2>
     <p class="task-chat-identity" data-task-chat-identity hidden></p>
   </div>
+  ${projectsBackHtml("task-chat-back")}
   <span class="task-chat-header-slot" data-task-chat-header-slot></span>
   <button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>
 </header>`;
@@ -89,14 +89,13 @@ const timeHtml = (at) => {
   return said ? `<time class="task-chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(said)}</time>` : "";
 };
 
-const headHtml = (item, at, context) => (item.head
-  ? `<div class="task-chat-head"><strong class="task-chat-name">${esc(actorName(item.actor, context))}</strong>${chatTimeHtml(at, context.now)}</div>` : "");
-function gutterHtml(item, context) {
-  if (!item.head) return '<div class="task-chat-gutter"></div>';
+function headHtml(item, at, context) {
+  if (!item.head) return "";
+  const name = actorName(item.actor, context);
   const avatar = item.type === "message" && item.actor?.kind === "user"
-    ? chatAvatarHtml({ kind: "user", title: actorName(item.actor, context) })
+    ? chatAvatarHtml({ kind: "user", title: name })
     : taskAvatarHtml(item.actor, context);
-  return `<div class="task-chat-gutter">${avatar}</div>`;
+  return `<div class="task-chat-head">${avatar}<strong class="task-chat-name">${esc(name)}</strong>${chatTimeHtml(at, context.now)}</div>`;
 }
 const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
 
@@ -121,7 +120,6 @@ function messageBodyHtml(item, context) {
 
 const messageHtml = (item, context) =>
   `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}>
-  ${gutterHtml(item, context)}
   <div class="task-chat-column">
     ${headHtml(item, item.row.at, context)}
     ${messageBodyHtml(item, context)}
@@ -131,14 +129,13 @@ const messageHtml = (item, context) =>
 const actionLineHtml = (row, context) =>
   `<li><span class="task-chat-run-text">${esc(eventSentence(row, context))}</span>${timeHtml(row.at)}</li>`;
 
-/** One run of an agent's actions: a disclosure in that agent's column. The
+/** One run of an agent's actions: a disclosure under the speaker heading. The
  *  list is always in the document, so opening it is a height the stylesheet
  *  animates, and closed it is inert: nothing in it takes focus or is read. */
 function actionsHtml(item, context) {
   const open = context.openRuns.has(item.key);
   const region = `${context.domId}-${item.key.replace(/[^\w-]/g, "-")}`;
   return `<li class="task-chat-item task-chat-actions${item.head ? " has-head" : ""}${open ? " is-open" : ""}"${rowsAttribute(item)}>
-  ${gutterHtml(item, context)}
   <div class="task-chat-column">
     ${headHtml(item, item.rows[0].at, context)}
     <button type="button" class="task-chat-run" data-task-chat-run="${esc(item.key)}" aria-expanded="${open}" aria-controls="${esc(region)}">
@@ -155,7 +152,6 @@ function actionsHtml(item, context) {
 
 const eventHtml = (item, context) =>
   `<li class="task-chat-item task-chat-event"${rowsAttribute(item)}>
-  <div class="task-chat-gutter"></div>
   <div class="task-chat-column"><span class="task-chat-event-text"><strong>${esc(actorName(item.actor, context))}</strong> ${esc(eventSentence(item.row, context))}</span>${timeHtml(item.row.at)}</div>
 </li>`;
 

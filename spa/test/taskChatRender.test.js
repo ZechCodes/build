@@ -103,7 +103,7 @@ describe("a message", () => {
       comment({ id: "tc-2", task_id: TASK, author: agent, created_at: "2026-08-21T10:13:00", body: "Second" }),
     ]);
 
-    expect(first.querySelector(".task-chat-gutter .task-avatar")).not.toBeNull();
+    expect(first.querySelector(".task-chat-head .task-avatar")).not.toBeNull();
     expect(first.querySelector("strong.task-chat-name").textContent).toBe("Atlas");
     expect(first.querySelector("time[data-chat-clock]").textContent).toBe("10:12 AM");
     expect(first.querySelector(".task-chat-body strong").textContent).toBe("point");
@@ -120,8 +120,8 @@ describe("a message", () => {
       comment({ id: "tc-3", task_id: TASK, author: agent, created_at: "2026-08-21T10:14:00", body: "Reply" }),
       event({ id: "te-1", task_id: TASK, actor: user, at: "2026-08-21T10:15:00", kind: "moved" }),
     ]);
-    expect(first.querySelector(".task-chat-gutter .chat-avatar.is-user svg.lucide-user")).not.toBeNull();
-    expect(second.querySelector(".task-chat-gutter .chat-avatar")).toBeNull();
+    expect(first.querySelector(".task-chat-head .chat-avatar.is-user svg.lucide-user")).not.toBeNull();
+    expect(second.querySelector(".chat-avatar, .task-chat-head")).toBeNull();
     expect(first.querySelector(".task-chat-user-body").textContent.trim()).toBe("First");
     expect(second.querySelector(".task-chat-user-body").textContent.trim()).toBe("Second");
     for (const row of [reply, activity]) {

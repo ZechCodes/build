@@ -1294,11 +1294,14 @@ const userMessageNavHtml = (built) => {
 function nearestUserMessageIndex(rows, boundary) {
   let previous = -1;
   for (const [index, row] of [...rows].entries()) {
-    if (row.getBoundingClientRect().top <= boundary) previous = index;
+    // Chromium can round the jump's scroll offset to a whole CSS pixel.
+    if (row.getBoundingClientRect().top < boundary + 1) previous = index;
     else break;
   }
   return previous;
 }
+
+const userMessageTopInset = (scroller) => Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
 
 function userTickWindowStart(count, active) {
   if (count <= USER_TICK_WINDOW || active < 0) return 0;
@@ -1340,8 +1343,7 @@ export function syncUserMessageTicks(scroller) {
   const list = scroller?.querySelector(".thread-user-nav-list");
   const source = scroller?.querySelector(".thread-user-nav-source")?.content;
   if (!timeline || !list || !source) return;
-  const scrollPadding = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
-  const boundary = scroller.getBoundingClientRect().top + scrollPadding;
+  const boundary = scroller.getBoundingClientRect().top + scroller.clientTop + userMessageTopInset(scroller);
   const rows = timeline.querySelectorAll(":scope > .thread-message.user");
   // The ticks map every message the conversation holds and the rows are the
   // drawn slice of them, whose top is cut (core/timelineSlice.js): the first
@@ -1395,7 +1397,7 @@ export function jumpToUserMessage(event, { reveal = null } = {}) {
   const row = userMessageRowDrawn(thread, tick, reveal);
   if (!row) return false;
   const scroller = tick.closest(".rail-body, #tabbody") || thread.parentElement;
-  if (scroller) scrollWithin(scroller, row);
+  if (scroller) scrollWithin(scroller, row, { insets: { top: userMessageTopInset(scroller), bottom: 0 } });
   return true;
 }
 

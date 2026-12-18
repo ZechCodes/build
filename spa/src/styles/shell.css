@@ -893,14 +893,14 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    to the bottom edge: the thread runs under it rather than carrying it along,
    and a box grown by what is being typed takes its room from the thread above
    instead of pushing itself off the panel. */
-.rail-panel { position:relative; flex:1 1 auto; min-width:0; min-height:0;
+.rail-panel { --chat-inline-inset:16px; position:relative; flex:1 1 auto; min-width:0; min-height:0;
   display:flex; flex-direction:column;
   background:var(--panel); border:0; border-radius:10px; }
 .rail-panel[aria-hidden="true"], .rail-panel.rail-panel-concealed { display:none; }
 
 .rail-head { position:absolute; z-index:5; top:0; right:0; left:0;
   height:var(--surface-head); min-height:var(--surface-head);
-  display:flex; align-items:center; gap:8px; padding:8px 9px 8px 16px;
+  display:flex; align-items:center; gap:8px; padding:8px 9px; padding-inline-start:var(--chat-inline-inset);
   border:0; border-top-left-radius:inherit; border-top-right-radius:inherit;
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); }
@@ -983,9 +983,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    head. */
 .rail-body-tui { overflow:hidden; margin-top:var(--surface-head); padding:0; }
 .rail-body-tui .agentwrap, .rail-body-tui .termpane { height:100%; }
-/* Inside the rail the conversation is a column, not a page: the avatar gutter
-   the wide surfaces rule is too much of 400px to give away, and the panel head
-   has already said whose conversation this is. */
+/* The transcript shares the panel heading's inset. */
+.rail-body:has(> .review-thread) { padding-inline:var(--chat-inline-inset, 16px) 0; }
 .rail-body .review-thread { padding:0; }
 .rail-body .thread-title { display:none; }
 .rail-body .thread-revision-view { margin-left:0; }
@@ -993,8 +992,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    pull back against this number to sit tight (styles/tasks.css), and a rule
    that set one without the other is how they drifted — the rail said 22 and
    the variable said 18, so the lines sat 8 px apart instead of 4. */
-.rail-body .thread-timeline { --thread-gap:22px; gap:var(--thread-gap); padding:4px 12px 16px; }
-.rail-body .thread-message.agent .thread-body { padding-right:12px; }
+.rail-body .thread-timeline { --thread-gap:22px; gap:var(--thread-gap); padding:4px 16px 16px 0; }
 /* Where the conversation would be, on a branch that has no agent yet: which
    agent to start one on. Only the layout is said here — the cards stack,
    because the rail is a column 400px wide and three names side by side would

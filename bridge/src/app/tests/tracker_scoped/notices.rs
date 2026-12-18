@@ -402,7 +402,7 @@ fn replace_parent_assignment_with_wait(
     );
 }
 
-fn move_and_close_notices(store: &Store, agent: &str, task: &str) -> Vec<String> {
+fn task_notice_history(store: &Store, agent: &str, task: &str) -> Vec<String> {
     store
         .thread_items(agent)
         .unwrap()
@@ -415,11 +415,7 @@ fn move_and_close_notices(store: &Store, agent: &str, task: &str) -> Vec<String>
                 return None;
             }
             let notice = message.task_notice?;
-            match notice.action.as_str() {
-                "moved" => notice.to,
-                "closed" => Some(notice.action),
-                _ => None,
-            }
+            Some(notice.to.unwrap_or(notice.action))
         })
         .collect()
 }
@@ -449,6 +445,73 @@ fn tracker_notices_keep_the_earlier_move_when_the_task_closes() {
     let committed = assert_tracker_notice_order("tasks.close", json!({}), "closed");
     assert!(!committed.is_open());
     assert!(committed.trackers.is_empty());
+}
+
+#[test]
+fn tracker_notices_keep_done_close_and_reopen_in_commit_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let (task, [(owner, tracker), (_, other)]) = tracked_task(&mut app, &project);
+    let store = app.require_store().unwrap().clone();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let (gate, parked) = OffLockGate::new();
+    let mover = std::thread::spawn({
+        let (task, handler) = (task.clone(), handler.clone());
+        move || {
+            crate::app::tracker::scoped::pause_before_board_notices(gate);
+            handler.call(
+                SessionSender::detached("move to Done"),
+                req("tasks.update", json!({"task_id": task, "status": "done"})),
+            )
+        }
+    });
+    parked.wait_for_arrival();
+    let done = store.load_tracker_task(&task).unwrap().unwrap();
+    assert_eq!(done.status, "done");
+    assert!(done.trackers.is_empty());
+
+    state
+        .lock()
+        .unwrap()
+        .on_agent_mcp_action(
+            &owner,
+            &tracker,
+            BridgeAction::TrackerTrackTask {
+                task_id: task.clone(),
+            },
+        )
+        .unwrap();
+    let (send, answer) = mpsc::channel();
+    let lifecycle = std::thread::spawn({
+        let task = task.clone();
+        move || {
+            let results = ["tasks.close", "tasks.reopen"].map(|method| {
+                handler.call(
+                    SessionSender::detached("change the Done task's lifecycle"),
+                    req(method, json!({"task_id": task})),
+                )
+            });
+            send.send(results).unwrap();
+        }
+    });
+    let answers = answer.recv_timeout(Duration::from_secs(5));
+    let current = store.load_tracker_task(&task).unwrap().unwrap();
+    parked.release();
+    let moved = mover.join().unwrap();
+    lifecycle.join().unwrap();
+
+    assert_eq!(moved["ok"], true, "{moved}");
+    for result in answers.expect("the close and reopen waited for notice delivery") {
+        assert_eq!(result["ok"], true, "{result}");
+    }
+    assert!(current.is_open());
+    assert_eq!(current.trackers, [tracker.clone()]);
+    assert_eq!(
+        task_notice_history(&store, &tracker, &task),
+        ["done", "closed", "reopened"]
+    );
+    assert_eq!(task_notice_history(&store, &other, &task), ["done"]);
 }
 
 fn assert_tracker_notices_keep_move_order(next: &'static str, priority: Option<&'static str>) {
@@ -509,7 +572,7 @@ fn assert_tracker_notice_order(
     assert_eq!(result["ok"], true, "{result}");
     for agent in [first_tracker, second_tracker] {
         assert_eq!(
-            move_and_close_notices(&store, &agent, &task),
+            task_notice_history(&store, &agent, &task),
             ["ready", expected]
         );
     }

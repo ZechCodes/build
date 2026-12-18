@@ -2,8 +2,9 @@
 //!
 //! The parent's column stays manual. When a write takes its last open
 //! required child to Done, Build tells the parent's assignee once, and only
-//! when that assignee is an agent other than whoever made the write. The
-//! parent's trackers hear nothing: the child events on the parent are quiet.
+//! when that assignee is an agent other than whoever made the write and is
+//! not waiting on assignment delivery. The parent's trackers hear nothing:
+//! the child events on the parent are quiet.
 
 use super::{StoredAnswer, TaskWrite};
 use crate::app::transactions::AgentWrite;
@@ -30,6 +31,14 @@ impl AppState {
         let Some(agent_id) = parent_notice_agent(&parent, &write.actor) else {
             return;
         };
+        match self.pending_task_delivery_holder(&parent) {
+            Ok(holder) if holder.as_deref() == Some(agent_id) => return,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("read pending holder of parent #{}: {error}", parent.number);
+                return;
+            }
+        }
         let Some(entity_id) = self.entity_of_agent(agent_id) else {
             return;
         };

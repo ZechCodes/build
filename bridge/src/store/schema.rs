@@ -322,6 +322,17 @@ CREATE TRIGGER IF NOT EXISTS tracker_notice_event_insert
                 json_extract(NEW.record, '$.payload.agent_id'),
                 json_extract(NEW.record, '$.payload.by') IS 'finished');
     END;
+-- A tracker can subscribe again on Done and receive a later close without an
+-- automatic untrack. Its close event is the notice's eligibility anchor.
+CREATE TRIGGER IF NOT EXISTS tracker_notice_close_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') = 'closed'
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
+        VALUES (NEW.id, NEW.task_id, 'closed', 0);
+    END;
 
 -- W1: the relation is the sole writable dependency authority. Old tasks
 -- acquire neither edges nor dispatch authority when these empty tables land.

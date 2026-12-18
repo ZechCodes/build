@@ -10,7 +10,6 @@ use std::sync::{Arc, TryLockResult};
 pub struct AppMutex {
     state: ScopedMutex<AppState>,
     owners: ReadContextSlot,
-    pub(in crate::app) board_notices: tracker::scoped::BoardNoticeQueue,
 }
 
 impl AppMutex {
@@ -18,7 +17,6 @@ impl AppMutex {
         Self {
             owners: Arc::clone(&app.read_context),
             state: ScopedMutex::new(app),
-            board_notices: Default::default(),
         }
     }
 

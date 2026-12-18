@@ -9,7 +9,7 @@ use crate::app::{AppMutex, AppState};
 use crate::store::Store;
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::timing::{FrameTimer, LockedFor};
-use crate::tracker::{Task, TaskEventKind};
+use crate::tracker::{Task, TaskEvent, TaskEventKind};
 use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +21,7 @@ pub(super) struct PlannedNotices {
 struct NoticeContent {
     envelope: TaskEnvelope,
     notice: TaskNotice,
+    suppress_pending_holder: bool,
 }
 
 struct Recipient {
@@ -53,23 +54,54 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
     } = app.prepare_tracker_notices(write)?;
     let recipients = recipients
         .into_iter()
-        .filter_map(|(agent, body)| {
-            let finished = write
-                .events
-                .iter()
-                .find(|event| finished_untrack(event) == Some(&agent));
-            Some(Recipient {
-                address: RecipientAddress::capture(app, project, &write.task.id, None, &agent)?,
-                event_id: finished.unwrap_or(moved).id.clone(),
-                finishing: finished.is_some(),
-                body,
-            })
-        })
+        .filter_map(|(agent, body)| Recipient::capture(app, project, write, moved, &agent, body))
         .collect();
     Some(PlannedNotices {
-        content: NoticeContent { envelope, notice },
+        content: NoticeContent {
+            envelope,
+            notice,
+            suppress_pending_holder: write.comments.is_empty(),
+        },
         recipients,
     })
+}
+
+/// A Device write can commit while a scoped move is between task publication
+/// and recipient admission. Join its active queue while still publishing the
+/// later write. The existing drainer delivers after the Device grant releases.
+pub(in crate::app::tracker) fn defer_inline_notices(
+    app: &AppState,
+    project: &str,
+    write: &TaskWrite,
+    notices: &mut TrackerNotices,
+) {
+    let Some(event) = write
+        .events
+        .iter()
+        .find(|event| matches!(event.kind, TaskEventKind::Moved | TaskEventKind::Closed))
+    else {
+        return;
+    };
+    let queue = &app.board_notices;
+    if queue.pending.lock().unwrap().is_empty() {
+        return;
+    }
+    let context = Arc::new(NoticeContext {
+        project: project.to_owned(),
+        task: write.task.clone(),
+        content: NoticeContent {
+            envelope: notices.envelope.clone(),
+            notice: notices.notice.clone(),
+            suppress_pending_holder: write.comments.is_empty(),
+        },
+    });
+    notices.recipients.retain(|(agent, body)| {
+        let Some(recipient) = Recipient::capture(app, project, write, event, agent, body.clone())
+        else {
+            return true;
+        };
+        !queue.append_if_active(&context, recipient)
+    });
 }
 
 impl PlannedParentNotice {
@@ -185,6 +217,20 @@ pub(super) struct NoticeDrain<'a> {
     finished: bool,
 }
 
+impl BoardNoticeQueue {
+    fn append_if_active(&self, context: &Arc<NoticeContext>, recipient: Recipient) -> bool {
+        let mut pending = self.pending.lock().unwrap();
+        let Some(jobs) = pending.get_mut(&recipient.key(&context.task.id)) else {
+            return false;
+        };
+        jobs.push_back(QueuedNotice {
+            context: Arc::clone(context),
+            recipient,
+        });
+        true
+    }
+}
+
 impl PlannedNotices {
     /// Register notices before releasing exclusive task admission. An active
     /// drainer picks up later commits while the later request can return.
@@ -203,12 +249,7 @@ impl PlannedNotices {
         self.recipients
             .into_iter()
             .filter_map(|recipient| {
-                let generation = &recipient.address.generation;
-                let key = NoticeKey {
-                    task_id: task.id.clone(),
-                    agent_id: generation.agent_id.clone(),
-                    thread_id: generation.thread_id.clone(),
-                };
+                let key = recipient.key(&task.id);
                 let job = QueuedNotice {
                     context: Arc::clone(&context),
                     recipient,
@@ -255,6 +296,8 @@ impl NoticeDrain<'_> {
     fn next(&mut self) -> Option<QueuedNotice> {
         let mut pending = self.queue.pending.lock().unwrap();
         let next = pending.get_mut(&self.key).and_then(VecDeque::pop_front);
+        // Keep the entry until its last notice completes so a concurrent
+        // writer can append while the deque is empty and that notice is in flight.
         if next.is_none() {
             pending.remove(&self.key);
             self.finished = true;
@@ -272,6 +315,34 @@ impl Drop for NoticeDrain<'_> {
 }
 
 impl Recipient {
+    fn capture(
+        app: &AppState,
+        project: &str,
+        write: &TaskWrite,
+        event: &TaskEvent,
+        agent: &str,
+        body: String,
+    ) -> Option<Self> {
+        let finished = write
+            .events
+            .iter()
+            .find(|event| finished_untrack(event) == Some(agent));
+        Some(Self {
+            address: RecipientAddress::capture(app, project, &write.task.id, None, agent)?,
+            event_id: finished.unwrap_or(event).id.clone(),
+            finishing: finished.is_some(),
+            body,
+        })
+    }
+
+    fn key(&self, task: &str) -> NoticeKey {
+        NoticeKey {
+            task_id: task.to_owned(),
+            agent_id: self.address.generation.agent_id.clone(),
+            thread_id: self.address.generation.thread_id.clone(),
+        }
+    }
+
     fn deliver(
         self,
         state: &AppMutex,
@@ -295,10 +366,12 @@ impl Recipient {
         else {
             return Ok(());
         };
-        if pending.as_ref().is_some_and(|intent| {
-            app.pending_delivery_recipient(&current, intent).as_deref()
-                == Some(generation.agent_id.as_str())
-        }) {
+        if content.suppress_pending_holder
+            && pending.as_ref().is_some_and(|intent| {
+                app.pending_delivery_recipient(&current, intent).as_deref()
+                    == Some(generation.agent_id.as_str())
+            })
+        {
             return Ok(());
         }
         AgentWrite::reserved(state, timer, app).deliver_tracker_notice(

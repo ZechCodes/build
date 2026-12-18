@@ -221,8 +221,9 @@ impl<'a> ClaimedMove<'a> {
         let activity = app.observe_user_activity(now_ms());
         #[cfg(test)]
         let has_notices = notices.is_some() || parent.is_some();
+        let queue = app.board_notices.clone();
         let drains = notices
-            .map(|notices| notices.stage(&state.board_notices, &project, &write.task))
+            .map(|notices| notices.stage(&queue, &project, &write.task))
             .unwrap_or_default();
         drop(app);
         persist_activity(Some(&store), activity);

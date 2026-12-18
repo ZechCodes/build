@@ -465,7 +465,7 @@ impl AppState {
         publication: &crate::store::TrackerTaskPublication,
     ) {
         self.publish_task_write_observation(project, write, publication);
-        self.deliver_task_write(write);
+        self.deliver_task_write(project, write);
     }
 
     fn publish_task_write_observation(
@@ -551,7 +551,7 @@ impl AppState {
     fn publish_task_write(&mut self, project_id: &str, write: &TaskWrite) {
         self.note_tasks_changed(project_id, &write.task.id);
         self.invalidate_task_parents(project_id, write);
-        self.deliver_task_write(write);
+        self.deliver_task_write(project_id, write);
     }
 
     fn invalidate_task_parents(&self, project: &str, write: &TaskWrite) {
@@ -566,13 +566,13 @@ impl AppState {
         }
     }
 
-    fn deliver_task_write(&mut self, write: &TaskWrite) {
+    fn deliver_task_write(&mut self, project: &str, write: &TaskWrite) {
         if write.finishes_a_workspace_task() {
             self.nudge_workspace_reclaim();
         }
         // A failed conversation write cannot turn a durable task change into
         // a refusal.
-        self.notify_trackers(write);
+        self.notify_trackers(project, write);
         self.tell_parent_when_required_done(write);
         self.push_task_news(write);
         self.say_what_the_agent_did(write);

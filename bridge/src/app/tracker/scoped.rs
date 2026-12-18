@@ -14,6 +14,7 @@ mod board;
 mod tracker_notice;
 #[cfg(test)]
 pub(in crate::app) use board::pause_before_board_notices;
+pub(super) use tracker_notice::defer_inline_notices;
 pub(in crate::app) use tracker_notice::BoardNoticeQueue;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";

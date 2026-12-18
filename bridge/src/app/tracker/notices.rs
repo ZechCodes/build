@@ -101,10 +101,11 @@ impl AppState {
     }
 
     /// Tell everyone watching, except whoever did it.
-    pub(in crate::app) fn notify_trackers(&mut self, write: &TaskWrite) {
-        let Some(notices) = self.prepare_tracker_notices(write) else {
+    pub(super) fn notify_trackers(&mut self, project: &str, write: &TaskWrite) {
+        let Some(mut notices) = self.prepare_tracker_notices(write) else {
             return;
         };
+        super::scoped::defer_inline_notices(self, project, write, &mut notices);
         for (agent_id, body) in notices.recipients {
             let delivered = self
                 .entity_of_agent(&agent_id)

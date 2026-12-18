@@ -134,6 +134,17 @@ async function readCachedPaneQuery(deviceId, projectId, params) {
 
 const defaultFiltersFor = (view) => ({ ...DEFAULT_FILTERS, state: view === LIST_VIEW ? DEFAULT_FILTERS.state : "" });
 
+function restorePaneFilters(view, saved) {
+  const filters = { ...defaultFiltersFor(view), ...saved.filters };
+  const [column = ""] = chosenOf(filters.status);
+  const [visibility = ""] = chosenOf(filters.state);
+  // A saved column takes precedence over the legacy visibility selection.
+  filters.status = column || (visibility === "closed" ? "closed" : "");
+  filters.state = filters.status ? "" : visibility;
+  const statusFilterTouched = Boolean(saved.statusFilterTouched ?? (saved.stateFilterTouched || filters.status));
+  return { filters, statusFilterTouched };
+}
+
 export function mountTasksPane(host, options) {
   const initialView = VIEW_IDS.has(options.view) ? options.view : options.defaultView || DASHBOARD_VIEW;
   const state = {
@@ -521,12 +532,7 @@ export function mountTasksPane(host, options) {
     if (state.disposed || !saved) return;
     const priorView = state.view;
     state.view = VIEW_IDS.has(saved.view) ? saved.view : state.view;
-    state.filters = { ...defaultFiltersFor(state.view), ...(saved.filters || {}) };
-    // Both legacy controls could be saved together. An explicit column takes
-    // precedence, and legacy Closed becomes the single Closed selection.
-    if (state.filters.state === "closed" && !state.filters.status) state.filters.status = "closed";
-    if (state.filters.status) state.filters.state = "";
-    state.statusFilterTouched = Boolean(saved.statusFilterTouched ?? (saved.stateFilterTouched || state.filters.status));
+    Object.assign(state, restorePaneFilters(state.view, saved));
     state.collapsedGroups = new Set(saved.collapsedGroups || []);
     state.dashboardTab = dashboardTabIds.includes(saved.dashboardTab) ? saved.dashboardTab : DEFAULT_DASHBOARD_TAB;
     state.visibleCount = Number(saved.visibleCount) || TASK_PAGE_SIZE;

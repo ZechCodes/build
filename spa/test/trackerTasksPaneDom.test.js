@@ -1996,7 +1996,7 @@ describe("legacy paged Closed filtering", () => {
   });
 });
 
-it.each([false, true])("selects Closed then Done from one status control (saved legacy filter: %s)", async (saved) => {
+it.each([null, "closed", ["closed"]])("selects Closed then Done from one status control (saved legacy filter: %j)", async (saved) => {
   const closed = task({ id: "discarded", title: "Discarded", status: "closed", state: "closed" });
   const done = task({ id: "completed", title: "Completed", status: "done" });
   const advertised = [...columns(), { id: "closed", name: "Closed" }];
@@ -2004,7 +2004,7 @@ it.each([false, true])("selects Closed then Done from one status control (saved 
   if (saved) {
     const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
     const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
-    await updateUiState(address, () => ({ view: "list", filters: { state: "closed" }, stateFilterTouched: true }));
+    await updateUiState(address, () => ({ view: "list", filters: { state: saved }, stateFilterTouched: true }));
   }
   call = vi.fn(async (method, params) => {
     if (method !== "tasks.list") return {};

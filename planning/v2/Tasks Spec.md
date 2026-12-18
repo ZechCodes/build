@@ -378,6 +378,7 @@ Notes on each:
   changes something writes its own event: `moved` for `status`, `labelled` for
   `labels`, `closed`/`reopened` for `state`. A `title`/`body`/`priority` change
   writes no event — the record's `updated_at` is the whole history those need.
+  An explicit status takes precedence when a legacy client also sends state.
 - **`tasks.link`** takes one or more of its five keys and appends each,
   writing one `linked` event per link that was not already there.
 - **`tasks.close`** remains a compatibility alias for selecting Closed.

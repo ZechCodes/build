@@ -351,7 +351,7 @@ const sourceFingerprintParts = {
   // and environment edits require a fresh capable greeting and publish cache
   // projections. Archive retries retain only an opening-owned in-flight latch;
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
-  "core/archivedProjectView.js": ["750c2ef4", "80f99138", "07d07c5f", "50836742", "77dc2434", "c5b5022e", "be1d039a", "6237bb6c"],
+  "core/archivedProjectView.js": ["9190d91e", "7d4f35e8", "d75ec8b7", "bee0ed0e", "5ca86063", "6f494244", "8a50d330", "b1215dec"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -548,9 +548,9 @@ const sourceFingerprintParts = {
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
   "core/taskReviewFiles.js": ["7884c9df", "8c767910", "6f8a37a7", "f0964c8d", "2f74fab7", "3d35ce90", "05351bba", "9ef38f26"],
-  "core/taskReviewLifecycle.js": ["78fb3824", "b3ac9dfd", "66316264", "05b68766", "b9e58ec0", "bb6d661a", "fc072202", "b23e50f3"],
+  "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
-  "core/taskReviewPage.js": ["2dea656c", "ba7f14bd", "d00c3bc3", "23f892c8", "e6cc3255", "3c4fd91a", "7e5d1d21", "f3950630"],
+  "core/taskReviewPage.js": ["4053874b", "912f96f1", "3a9b9d38", "b114d4c3", "e91d2b0f", "b578b301", "08557378", "74a39f82"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
@@ -567,13 +567,15 @@ const sourceFingerprintParts = {
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
-  "core/taskMetadataEdits.js": ["a926ee83", "c867a7fd", "a76a864b", "c3a7b1d4", "61bb2f5e", "9a8e6667", "dbd084ce", "0f7b7487"],
-  "core/trackerTaskPage.js": ["c1921ef3", "87e724d8", "daeb8d28", "041dd93c", "8e01784d", "23f74a50", "f2849bab", "12bc2b14"],
+  "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
+  "core/trackerTaskPage.js": ["9dc37045", "da77b7ee", "cdf5191c", "2b2c9162", "e6cd78e1", "32015a9d", "6d9005dc", "c4f95e2b"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
-  "core/trackerTasksPane.js": ["c8be88cb", "eff13ec7", "0c3b7cb3", "925680f5", "cdb0eee3", "72bd69d0", "d68dd382", "13a20c56"],
+  // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
+  "core/trackerBoardModel.js": ["2d077472", "f5c566a1", "909b93b8", "300cc164", "f82db92a", "2858140b", "50816b79", "bd8f0c09"],
+  "core/trackerTasksPane.js": ["5ac542fa", "7ecf65a0", "a7f881ad", "fed92933", "196ada7d", "39aa7ef8", "0cdcfc03", "e94f5de5"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
-  "core/watchedTaskFollower.js": ["3eaa2e62", "fb984610", "8af17265", "48384a79", "0d38f22b", "fe951a3e", "f824049c", "37e1cec7"],
+  "core/watchedTaskFollower.js": ["cbe761e1", "c2d640df", "6e5ae232", "9e8d4fc2", "a7930685", "8b573640", "7c618763", "9155c84b"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],

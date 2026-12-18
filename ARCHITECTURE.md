@@ -7711,8 +7711,10 @@ limits page context to the conversation's own project and device.
 
 The Inbox face (#1610) shows one row per watched agent chat
 or watched task. `inboxConversations.js` reads individual agents from cached
-project and workspace rosters. `watchedTaskFollower.js` supplies watched
-summaries, including completed tasks. In each group the latest sent message
+project and workspace rosters. Chat rows use the saved agent name, with
+`Project Agent` for an unnamed coordinator and the usual agent label for
+other unnamed agents. Topic changes leave the heading stable.
+`watchedTaskFollower.js` supplies watched summaries, including completed tasks. In each group the latest sent message
 (`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.

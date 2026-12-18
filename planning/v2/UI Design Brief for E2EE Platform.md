@@ -57,9 +57,11 @@ the first unread item.
 
 Inbox opens with Unread expanded and Working, Idle and Done folded at the
 foot of the rail. Each watched agent chat and task appears once, ordered
-within its group by the latest sent message or comment. Completed chats and
-Done or closed tasks leave Unread and its counts immediately. Done retains
-the last 72 hours of completions. When reading would hide an open row in a
+within its group by the latest sent message or comment. Chat headings show
+the agent’s name, with Project Agent for an unnamed coordinator. The project
+and workspace stay underneath as the topic changes. Completed chats and
+Done or closed tasks leave Unread and its counts immediately. Done shows
+recent completions and Closed shows recent discards, both for 72 hours. When reading would hide an open row in a
 folded group, it stays visible until five seconds after leaving. Project
 and type filters show the number of hidden unread messages with Clear Filters.
 

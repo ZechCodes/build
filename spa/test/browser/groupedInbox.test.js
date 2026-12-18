@@ -27,7 +27,8 @@ async function mount(page, basePath, mobile) {
       deviceId, projectKey: project.projectKey, run_id: project.entity_id,
       agents: [
         { id: "a" + i, watched: true, unread_count: i + 1, provider: i ? "claude_adk" : "codex_app_server",
-          name: i ? "Design review" : "Bridge reconnect", last_message_at: ago(8 + i) },
+          name: i ? "Designer" : null, project_role: "coordinator",
+          topic: i ? "Design review" : "Ship dev changes", last_message_at: ago(8 + i) },
         { id: "w" + i, watched: true, working: true, provider: i ? "pi" : "opencode",
           name: i ? "Timeline" : "File previews", last_message_at: ago(24) },
         { id: "i" + i, watched: true, name: "Drafts", last_message_at: ago(31) },
@@ -76,7 +77,7 @@ for (const width of [1280, 390]) {
       await mount(page, basePath, mobile);
       const list = page.locator("#inbox-list");
       const names = list.locator(".conversation-name");
-      expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Bridge reconnect", "Design review"]);
+      expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Project Agent", "Designer"]);
       expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const background = el => getComputedStyle(el).backgroundColor;
       expect(await list.locator(".inbox-anchored").evaluate(background))
@@ -214,27 +215,28 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await page.getByRole("menuitemradio", { name: /^Two columns/ }).click();
     await page.locator('body[data-layout="two"]').waitFor({ state: "attached", timeout: 4000 });
     await page.clock.install();
-    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Bridge reconnect" });
+    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Project Agent" });
     await unread.locator("button").first().click();
     await page.locator('#conversation-host[data-conversation="agent"]').waitFor({ state: "attached", timeout: 4000 });
     await page.evaluate(async () => {
       const { cache } = window.__layoutModules;
       const key = { kind: "feed", deviceId: "device", entityId: "" };
       const record = await cache.readCached(key);
+      record.value.items[0].agents[0].topic = "Check deployment";
       record.value.items[0].agents[0].unread_count = 0;
       await cache.writeCached(key, record.value);
     });
     await unread.locator(".conversation-count").waitFor({ state: "detached", timeout: 4000 });
     await page.clock.fastForward(30000);
     expect(await unread.count()).toBe(1);
-    await page.locator("#group-unread .conversation-row").filter({ hasText: "Design review" }).locator("button").first().click();
+    await page.locator("#group-unread .conversation-row").filter({ hasText: "Designer" }).locator("button").first().click();
     expect(await page.evaluate(() => location.hash)).toBe("");
     await page.clock.fastForward(4500);
     expect(await unread.count()).toBe(1);
     await page.clock.fastForward(600);
     expect(await unread.count()).toBe(0);
     await page.locator("[data-inbox-group=idle] .conversation-heading").click();
-    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Bridge reconnect" }).count()).toBe(1);
+    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Project Agent" }).count()).toBe(1);
   }, { width: 1280, height: 800 });
 });
 

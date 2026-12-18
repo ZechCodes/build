@@ -902,6 +902,14 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
   background:var(--panel2); border:1px solid var(--line2);
   border-left:3px solid var(--accent); border-radius:8px; padding:8px 10px;
 }
+.thread-task.thread-task-notice-card {
+  flex-direction:row; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin:0;
+  color:var(--ink); font-size:12px; line-height:1.5; text-decoration:none;
+}
+.thread-task-notice-label { font-weight:650; }
+.thread-task-notice-target { min-width:0; overflow-wrap:anywhere; }
+a.thread-task-notice-card:hover .thread-task-notice-target { text-decoration:underline; }
+a.thread-task-notice-card:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .thread-task-head { display:flex; align-items:baseline; gap:7px; min-width:0; }
 .thread-task-link { color:var(--accent); text-decoration:none; font-weight:650; font-size:12px; }
 .thread-task-link:hover { text-decoration:underline; }

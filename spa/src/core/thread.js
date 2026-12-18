@@ -35,6 +35,7 @@ import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
 import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
 import { isTaskNotice, noticeLineText, taskNoticeLineHtml, taskNoticeOf } from "./trackerNotice.js";
+import { taskNoticeCardHtml, taskNoticeCardOf, taskNoticeCardText } from "./taskNoticeCard.js";
 import { isTransientTransportError } from "./transientRead.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { scrollWithin } from "./scrollWithin.js";
@@ -1129,6 +1130,9 @@ function noticeMessageHtml(message, context) {
   const row = (inner) =>
     `<article class="thread-message thread-task-line thread-notice thread-quiet-row"${sequenceAttribute(message)}>${inner}</article>`;
 
+  const card = taskNoticeCardOf(message);
+  if (card) return row(taskNoticeCardHtml(card, context.place));
+
   if (isTaskNotice(message)) {
     return row(taskNoticeLineHtml(taskNoticeOf(message), {
       place: context.place,
@@ -1209,7 +1213,7 @@ export const INCOMING_KINDS = Object.freeze({
  * the reader wrote. A sender outranks the role for the same reason.
  */
 export function incomingKindOf(message) {
-  if (message?.from_build) return INCOMING_KINDS.notice;
+  if (message?.from_build || taskNoticeCardOf(message)) return INCOMING_KINDS.notice;
   if (message?.from_agent) return INCOMING_KINDS.agent;
   return INCOMING_KINDS.user;
 }
@@ -1948,6 +1952,11 @@ const drawsNoRow = (message) =>
 const foldableTaskMessage = (message) =>
   Boolean(message.task_action) || (isTaskNotice(message) && message.task_notice?.mentions_user !== true);
 
+function noticeActivityText(message, reading) {
+  const card = taskNoticeCardOf(message);
+  return card ? taskNoticeCardText(card) : noticeLineText(taskNoticeOf(message), reading);
+}
+
 function taskMessageActivity(message, { place, agentLabels }) {
   const reading = { agentLabels, projectName: place?.projectName || "" };
   const { sequence } = message;
@@ -1955,7 +1964,7 @@ function taskMessageActivity(message, { place, agentLabels }) {
     sequence,
     meat: message.task_action
       ? taskActionLineText(message.task_action, reading)
-      : noticeLineText(taskNoticeOf(message), reading),
+      : noticeActivityText(message, reading),
     createdAt: message.created_at,
     rows: [{ sequence }],
     toolCalls: [],

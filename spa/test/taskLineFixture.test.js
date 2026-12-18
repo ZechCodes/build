@@ -169,15 +169,19 @@ describe("the markup the browser measurement is taken over", () => {
     expect(host.querySelectorAll(".thread-action")).toHaveLength(3);
   });
 
-  it("holds purpose-aware project worker names and harness marks", () => {
+  it("keeps legacy comment attribution alongside compact task cards", () => {
     const host = document.createElement("div");
     host.innerHTML = rendered();
-    for (const [sequence, name, selector] of [[47, "Astra", ".thread-task-by"], [48, "Astra", ".thread-task-by"],
-      [49, "Astra", ".thread-task-to"], [50, "Agent 7", ".thread-task-by"]]) {
-      const section = host.querySelector(`[data-task-notice="task-${sequence}"] ${selector}`);
+    for (const [sequence, name] of [[47, "Astra"], [50, "Agent 7"]]) {
+      const section = host.querySelector(`[data-task-notice="task-${sequence}"] .thread-task-by`);
       expect(section.querySelector(".thread-task-agent-name").textContent).toBe(name);
       expect(section.querySelector('[data-harness-icon="codex_app_server"]')).toBeTruthy();
       expect(section.querySelector(".is-project")).toBeNull();
+    }
+    for (const [sequence, label] of [[48, "Moved to In review"], [49, "Assigned"]]) {
+      const card = host.querySelector(`a.thread-task-notice-card[data-task-notice="task-${sequence}"]`);
+      expect(card.querySelector(".thread-task-notice-label").textContent).toBe(label);
+      expect(card.querySelector(".thread-task-agent-name")).toBeNull();
     }
     expect(host.querySelector('[data-task-notice="task-41"] .thread-task-agent-name').textContent).toBe("Build");
     expect(host.querySelector('[data-task-notice="task-41"] .is-project')).toBeTruthy();

@@ -258,7 +258,7 @@ fn finishing_the_last_required_child_rechecks_the_parent_holder() {
     }
 }
 
-fn moved_to(store: &Store, agent: &str, task: &str) -> Vec<String> {
+fn move_and_close_notices(store: &Store, agent: &str, task: &str) -> Vec<String> {
     store
         .thread_items(agent)
         .unwrap()
@@ -271,22 +271,62 @@ fn moved_to(store: &Store, agent: &str, task: &str) -> Vec<String> {
                 return None;
             }
             let notice = message.task_notice?;
-            (notice.action == "moved").then_some(notice.to).flatten()
+            match notice.action.as_str() {
+                "moved" => notice.to,
+                "closed" => Some(notice.action),
+                _ => None,
+            }
         })
         .collect()
 }
 
 #[test]
 fn tracker_notices_keep_move_order_when_the_next_board_move_commits() {
-    assert_tracker_notices_keep_move_order("in_progress");
+    assert_tracker_notices_keep_move_order("in_progress", None);
 }
 
 #[test]
 fn tracker_notices_keep_the_earlier_move_when_the_next_move_finishes_tracking() {
-    assert_tracker_notices_keep_move_order("done");
+    assert_tracker_notices_keep_move_order("done", None);
 }
 
-fn assert_tracker_notices_keep_move_order(next: &'static str) {
+#[test]
+fn tracker_notices_keep_move_order_when_a_later_move_also_changes_priority() {
+    assert_tracker_notices_keep_move_order("in_progress", Some("high"));
+}
+
+#[test]
+fn tracker_notices_keep_the_earlier_move_when_done_also_changes_priority() {
+    assert_tracker_notices_keep_move_order("done", Some("high"));
+}
+
+#[test]
+fn tracker_notices_keep_the_earlier_move_when_the_task_closes() {
+    let committed = assert_tracker_notice_order("tasks.close", json!({}), "closed");
+    assert!(!committed.is_open());
+    assert!(committed.trackers.is_empty());
+}
+
+fn assert_tracker_notices_keep_move_order(next: &'static str, priority: Option<&'static str>) {
+    let mut params = json!({"status": next});
+    if let Some(priority) = priority {
+        params["priority"] = json!(priority);
+    }
+    let committed = assert_tracker_notice_order("tasks.update", params, next);
+    assert_eq!(committed.status, next);
+    if next == "done" {
+        assert!(committed.trackers.is_empty());
+    }
+    if let Some(priority) = priority {
+        assert_eq!(committed.priority.as_str(), priority);
+    }
+}
+
+fn assert_tracker_notice_order(
+    method: &'static str,
+    mut params: serde_json::Value,
+    expected: &str,
+) -> crate::tracker::Task {
     let dir = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(dir.path());
     let (task, [(_, first_tracker), (_, second_tracker)]) = tracked_task(&mut app, &project);
@@ -306,29 +346,30 @@ fn assert_tracker_notices_keep_move_order(next: &'static str) {
     parked.wait_for_arrival();
 
     let (send, answer) = mpsc::channel();
-    let second = std::thread::spawn({
-        let task = task.clone();
-        move || {
-            let result = handler.call(
-                SessionSender::detached("move from Ready"),
-                req("tasks.update", json!({"task_id": task, "status": next})),
-            );
-            send.send(result).unwrap();
-        }
+    params["task_id"] = json!(task);
+    let second = std::thread::spawn(move || {
+        let result = handler.call(
+            SessionSender::detached("update tracked task after Ready"),
+            req(method, params),
+        );
+        send.send(result).unwrap();
     });
     let result = answer.recv_timeout(Duration::from_secs(5));
-    let status = store.load_tracker_task(&task).unwrap().unwrap().status;
+    let committed = store.load_tracker_task(&task).unwrap().unwrap();
     parked.release();
     let ready = first.join().unwrap();
     second.join().unwrap();
 
     assert_eq!(ready["ok"], true, "{ready}");
-    let result = result.expect("the later row move waited for notice delivery");
+    let result = result.expect("the later task update waited for notice delivery");
     assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(status, next);
     for agent in [first_tracker, second_tracker] {
-        assert_eq!(moved_to(&store, &agent, &task), ["ready", next]);
+        assert_eq!(
+            move_and_close_notices(&store, &agent, &task),
+            ["ready", expected]
+        );
     }
+    committed
 }
 
 #[test]

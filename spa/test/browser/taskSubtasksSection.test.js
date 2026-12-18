@@ -159,9 +159,10 @@ async function mountFixture(page, basePath, expanded = false, unread = "") {
       await cache.writeTaskRecord(deviceId, projectId, id, { task: structuredClone(detail(byId(id))), timeline: structuredClone(timelines[id]) });
     }
     fixture.repaintParent = async () => {
-      const parent = detail(byId("p-1"));
+      const parent = byId("p-1");
       parent.title += " updated";
-      await cache.writeTaskRecord(deviceId, projectId, parent.id, { task: parent, timeline: timelines[parent.id] });
+      parent.updated_at = new Date().toISOString();
+      await cache.writeTaskRecord(deviceId, projectId, parent.id, { task: detail(parent), timeline: timelines[parent.id] });
     };
     fixture.pushChildList = async () => {
       const child = byId("sub-20");

@@ -1346,6 +1346,36 @@ describe("moving a card", () => {
     expect(cardsIn("backlog")).toEqual(["task-12"]);
   });
 
+  it("keeps a successful reopen when the follow-up board move fails", async () => {
+    const original = task({ number: 12, id: "task-12", status: "ready", state: "closed" });
+    const reopened = { ...original, status: "backlog", state: "open" };
+    const refresh = Promise.withResolvers();
+    let moved = false;
+    call = vi.fn(async (method) => {
+      if (method === "tasks.list") return moved ? refresh.promise : { tasks: [original] };
+      if (method === "tasks.reopen") return { task: reopened };
+      if (method === "tasks.update") {
+        moved = true;
+        throw new Error("Choose a different column");
+      }
+      return {};
+    });
+    await mount({ view: "board" });
+    call.mockClear();
+    drop(original.id, "in_progress");
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not move this task", "Choose a different column"));
+    await vi.waitFor(() => expect(listed("tasks.list")).toHaveLength(1));
+    try {
+      await vi.waitFor(() => expect(cardsIn("backlog")).toEqual([original.id]), { timeout: 3000 });
+      expect(cardsIn("closed")).toEqual([]);
+      expect(listed("tasks.close")).toEqual([]);
+    } finally {
+      refresh.resolve({ tasks: [reopened] });
+    }
+    await flush();
+    expect(cardsIn("backlog")).toEqual([original.id]);
+  });
+
   // Dragging is one way to move a card; the arrow keys are the other.
   it("moves a focused card with the arrow keys", async () => {
     await mount({ view: "board" });

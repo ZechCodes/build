@@ -59,7 +59,7 @@ export function nextColumn(columns, status, steps) {
 export const moveParams = (taskId, status) => ({ task_id: taskId, status });
 
 /** Legacy bridges use lifecycle verbs and keep the previous raw column. */
-export async function writeTaskStatus(call, task, status, columns) {
+export async function writeTaskStatus(call, task, status, columns, onReopened) {
   if (taskStatus(task) === status) return;
   const id = { task_id: task.id };
   if (supportsClosedStatus(columns) || status !== "closed" && task.state !== "closed") {
@@ -69,8 +69,13 @@ export async function writeTaskStatus(call, task, status, columns) {
     if (task.status === "done") throw new Error("Choose an active status before closing this task on this bridge.");
     return call("tasks.close", id);
   }
-  const reopened = await call("tasks.reopen", id);
+  return reopenThenMove(call, task, status, onReopened);
+}
+
+async function reopenThenMove(call, task, status, onReopened) {
+  const reopened = await call("tasks.reopen", { task_id: task.id });
   const reopenedStatus = reopened?.task?.status ?? task.status;
+  onReopened?.(reopenedStatus);
   if (reopenedStatus !== status) return call("tasks.update", moveParams(task.id, status));
 }
 

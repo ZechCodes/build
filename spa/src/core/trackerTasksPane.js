@@ -871,16 +871,19 @@ export function mountTasksPane(host, options) {
       writeTasksRecord(state.deviceId, state.projectId, tasksRecord(movedCatalogue, state.columns, movedAs)),
       writeSummaryTask(scope, { id: taskId, ...movedTaskFields(status) }, movedAs),
     ]);
+    let reopenedStatus;
     try {
-      await writeTaskStatus(state.callRpc, task, status, state.columns);
+      await writeTaskStatus(state.callRpc, task, status, state.columns, (confirmed) => { reopenedStatus = confirmed; });
     } catch (error) {
       if (state.disposed) return;
       state.focusTask = taskId;
       const restoredAs = await noteWritten(moved, [taskId]);
+      const restore = (tasks) => retireTaskRowHeader(reopenedStatus ? withMovedTask(tasks, taskId, reopenedStatus) : tasks, taskId);
+      const restoredFields = reopenedStatus ? movedTaskFields(reopenedStatus) : { status: task.status, state: task.state };
       await Promise.all([
-        writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(retireTaskRowHeader(heldQuery, taskId), state.columns, restoredAs)),
-        writeTasksRecord(state.deviceId, state.projectId, tasksRecord(retireTaskRowHeader(heldCatalogue, taskId), state.columns, restoredAs)),
-        writeSummaryTask(scope, { id: taskId, status: task.status, state: task.state }, restoredAs),
+        writeTasksQueryRecord(state.deviceId, state.projectId, queryParams(), tasksRecord(restore(heldQuery), state.columns, restoredAs)),
+        writeTasksRecord(state.deviceId, state.projectId, tasksRecord(restore(heldCatalogue), state.columns, restoredAs)),
+        writeSummaryTask(scope, { id: taskId, ...restoredFields }, restoredAs),
       ]);
       notifyError("Could not move this task", messageOf(error));
       void refresh();

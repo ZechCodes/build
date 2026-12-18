@@ -65,6 +65,11 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
   await page.locator(`#conversation-host[data-conversation="${kind}"]`).waitFor({ timeout: 4000 });
   expect(await readPage(page)).toEqual(before);
   await heading.waitFor({ timeout: 4000 });
+  if (kind === "agent") {
+    const title = await page.locator("#conversation-host .chat-head-title").boundingBox();
+    const message = await heading.boundingBox();
+    expect(message.x).toBe(title.x);
+  }
   const up = page.getByRole("button", { name: "Back to Projects" });
   await up.waitFor({ timeout: 4000 });
   expect(await up.locator("svg.lucide-arrow-up").count()).toBe(1);

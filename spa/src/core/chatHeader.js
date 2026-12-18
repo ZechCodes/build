@@ -136,7 +136,7 @@ const barHtml = (head) => `<div class="chat-head-bar">
 
 const FORMS = Object.freeze({
   plain: (head) => `${railWhoHtml(head.name, null)}${head.controlsHtml}`,
-  compact: (head) => `${projectsBackHtml("chat-head-back")}${whoHtml(head)}${head.controlsHtml}${openHtml(head.openHref)}`,
+  compact: (head) => `${whoHtml(head)}${projectsBackHtml("chat-head-back")}${head.controlsHtml}${openHtml(head.openHref)}`,
   single: (head) => `${barHtml(head)}${whoHtml(head)}${head.controlsHtml}`,
 });
 

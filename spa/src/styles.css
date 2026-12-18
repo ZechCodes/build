@@ -2496,18 +2496,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-attachment-play svg { width:18px; height:18px; margin-left:2px; fill:currentColor; }
 .thread-attachment-video-figure .thread-attachment-preview:hover .thread-attachment-play { background:rgb(0 0 0 / 0.8); }
 
-/* The conversation (#1661). One column, read top to bottom: a face in the
-   gutter, a head naming who spoke and when, and what they said under the head.
-   Nobody's words wear a bubble. The reader and the agent are told apart by
-   face and name, and every other row keeps the shape that says what it is: an
-   action is a quiet line, a question is ruled in the accent, and what another
-   agent sent in is a card.
-
-   `--chat-gutter` is the face's column. Every row that is not a message starts
-   past it, on the edge the words start on. */
-/* The task lines pull back against this gap by name (styles/tasks.css) rather
-   than guessing at it. */
-.thread-timeline { --thread-gap:20px; --chat-gutter:40px; gap:var(--thread-gap); padding:20px 12px; }
+/* Quiet rows read the timeline gap to sit closer together. */
+.thread-timeline { --thread-gap:20px; gap:var(--thread-gap); padding:20px 16px; }
 .thread-timeline::before { display:none; }
 .thread-message { margin-left:0; }
 .thread-comment-card { min-width:0; overflow:visible; border-radius:0; background:transparent; }
@@ -2519,13 +2509,14 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .chat-enter { animation:chat-enter var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 @keyframes chat-enter { from { opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .chat-enter { animation:none; } }
-.chat-msg { display:grid; grid-template-columns:var(--chat-gutter) minmax(0, 1fr); align-items:start; }
-.chat-msg > * { grid-column:2; min-width:0; }
-.chat-msg > .chat-avatar { grid-column:1; grid-row:1 / span 2; }
-.chat-avatar { display:grid; place-items:center; width:28px; height:28px; overflow:hidden;
+/* The icon shares the heading row. The body and its actions use both columns. */
+.chat-msg { display:grid; grid-template-columns:16px minmax(0, 1fr); column-gap:6px; }
+.chat-msg > * { grid-column:1 / -1; min-width:0; }
+.chat-msg > .chat-avatar { grid-column:1; grid-row:1; align-self:center; }
+.chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
-  color:var(--text, var(--ink)); font-size:12px; font-weight:700; line-height:1; text-transform:uppercase; }
-.chat-avatar svg { width:16px; height:16px; }
+  color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
+.chat-avatar :is(.rail-harness-icon, svg) { width:12px; height:12px; }
 .chat-avatar.is-user { background:var(--mint); border-color:var(--mint); color:var(--on-mint); }
 /* Extend the tint around the content while keeping the shared text edge. */
 .chat-msg.user > .thread-comment-card, .task-chat .task-chat-user-body {
@@ -2533,10 +2524,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   background:color-mix(in srgb, var(--mint) 12%, var(--chat));
 }
 /* The project's own agent is not a person or a harness: a squared face. */
-.chat-avatar.is-project { border-radius:8px; }
-/* The head is as tall as the face, so the name sits on the face's middle and
-   the words start on one line under both. */
-.chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:28px; line-height:28px; }
+.chat-avatar.is-project { border-radius:4px; }
+.chat-msg > :is(.chat-msg-head, .thread-from) { grid-column:2; grid-row:1; }
+.chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:20px; line-height:20px; }
 .chat-author { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   color:var(--text, var(--ink)); font-size:14px; font-weight:650; }
 .chat-time { flex:none; color:var(--secondary, var(--ink2)); font-size:12px; font-variant-numeric:tabular-nums; }
@@ -2544,25 +2534,28 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
    the face and the head are dropped and the words close up under the last. */
 .chat-msg.thread-continues > :is(.chat-avatar, .chat-msg-head) { display:none; }
 .thread-timeline > .chat-msg.thread-continues { margin-top:calc(8px - var(--thread-gap)); }
-.thread-timeline > :is(.thread-quiet-row, .thread-sent, .thread-event) { margin-left:var(--chat-gutter); }
-/* The group floats in the container's existing left padding. Its zero-size
-   sticky anchor leaves the message column exactly where it was. */
-.thread-user-nav { position:sticky; top:50%; z-index:4; width:0; height:0; }
-.thread-user-nav-list { position:absolute; top:0; left:-20px; transform:translateY(-50%);
+/* Reserve the hit area plus space for card paint and wide Markdown content.
+   The sticky anchor uses the scroller's content width, inside its scrollbar. */
+.review-thread { --thread-tick-width:28px; --thread-tick-inset:4px; }
+.review-thread:has(> .thread-user-nav .thread-user-tick) > :is(.thread-timeline, .thread-actions) {
+  padding-inline-end:calc(var(--thread-tick-width) + var(--thread-tick-inset) + 12px);
+}
+.thread-user-nav { position:sticky; top:50%; z-index:4; width:0; height:0; margin-inline-start:auto; }
+.thread-user-nav-list { position:absolute; top:0; inset-inline-end:var(--thread-tick-inset); transform:translateY(-50%);
   display:flex; flex-direction:column; max-height:min(60vh, 480px); overflow-y:auto;
   scrollbar-width:none; overscroll-behavior:contain; }
 .thread-user-nav-list::-webkit-scrollbar { display:none; }
-.thread-user-tick { flex:none; display:grid; place-items:center; width:28px; height:24px; padding:0;
+.thread-user-tick { flex:none; display:grid; place-items:center; width:var(--thread-tick-width); height:24px; padding:0;
   border:0; border-radius:4px; background:transparent; color:var(--dim); cursor:pointer; }
 .thread-user-tick span { display:block; width:10px; height:3px; border-radius:999px;
   background-color:var(--dim); transition:width 200ms ease-out, background-color 200ms ease-out; }
 .thread-user-tick:is(:hover, .active) span { width:20px;
   background-color:color-mix(in srgb, var(--dim) 55%, var(--accent)); }
-.thread-user-tick:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.thread-user-tick:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 @media (prefers-reduced-motion: reduce) { .thread-user-tick span { transition:none; } }
 /* What another agent sent in is not one of this conversation's two voices: a
    report laid into it, so it keeps a card of its own under its sender's line. */
-.thread-message.from-agent .thread-comment-card { overflow:hidden; margin-top:2px;
+.thread-message.from-agent .thread-comment-card { overflow:hidden; margin-top:2px; margin-inline-start:-13px;
   border:1px solid var(--line); border-radius:10px; background:var(--input, var(--panel2)); }
 .thread-message.from-agent .thread-body { padding:8px 12px 10px; }
 .thread-message.from-agent .message-viewing-context { padding:7px 12px 0; }
@@ -2570,8 +2563,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* Where it came from, in the place a head stands: the workspace or project,
    and the conversation it was said in. Both are links, so the other side of an
    exchange is one press away. */
-.thread-from { display:flex; align-items:baseline; gap:4px; min-width:0; min-height:28px;
-  color:var(--secondary, var(--ink2)); font-size:12px; line-height:28px; }
+.thread-from { display:flex; align-items:baseline; gap:4px; min-width:0; min-height:20px;
+  color:var(--secondary, var(--ink2)); font-size:12px; line-height:20px; }
 .thread-from .chat-time { margin-left:4px; }
 .thread-from a { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   color:var(--ink2); text-decoration:none; }
@@ -2597,7 +2590,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
    the reader wrote neither the words nor the send — and the whole of what was
    said is one press away on the second. */
 .thread-sent { display:flex; flex-direction:column; gap:1px; min-width:0;
-  border-left:2px solid var(--line); padding:1px 0 1px 10px; }
+  border-inline-start:2px solid var(--line); padding:1px 0; padding-inline-start:10px; margin-inline-start:-12px; }
 .thread-sent-head { display:flex; align-items:baseline; gap:6px; min-width:0;
   color:var(--dim); font-size:11.5px; }
 .thread-sent-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

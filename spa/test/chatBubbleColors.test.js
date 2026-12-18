@@ -61,24 +61,10 @@ describe("the conversation's rows", () => {
     expect(styles).not.toMatch(/\.thread-message\.(?:user|agent) \.thread-comment-card/);
   });
 
-  it("stands a face in a gutter beside the head and the words", () => {
-    expect(ruleOf(".chat-msg")).toMatch(/display:grid; grid-template-columns:var\(--chat-gutter\) minmax\(0, 1fr\)/);
-    expect(ruleOf(".chat-msg > *")).toMatch(/grid-column:2/);
-    expect(ruleOf(".chat-msg > .chat-avatar")).toMatch(/grid-column:1/);
-    expect(ruleOf(".chat-avatar")).toMatch(/width:28px; height:28px/);
-    expect(styles).toMatch(/\.thread-timeline \{[^}]*--chat-gutter:40px/);
-    expect(styles).not.toMatch(/\.thread-avatar \{ display:none/);
-  });
-
   it("drops the face and the head of a speaker going on", () => {
     expect(ruleOf(".chat-msg.thread-continues > :is(.chat-avatar, .chat-msg-head)")).toMatch(/display:none/);
     expect(ruleOf(".thread-timeline > .chat-msg.thread-continues"))
       .toMatch(/margin-top:calc\(8px - var\(--thread-gap\)\)/);
-  });
-
-  it("starts every other row on the edge the words start on", () => {
-    expect(ruleOf(".thread-timeline > :is(.thread-quiet-row, .thread-sent, .thread-event)"))
-      .toMatch(/margin-left:var\(--chat-gutter\)/);
   });
 
   it("keeps what another agent sent in as a ruled card", () => {

@@ -39,7 +39,7 @@ for (const { preferred, width, railWidth } of [
       if (preferred === "two") expect.soft(inbox.detailGap).toBe(10);
 
       await page.locator('[data-inbox-view="projects"]').click();
-      await page.locator("#projects-header").waitFor({ state: "visible" });
+      await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "visible" });
       await captureLayout(page, `inbox-edge-projects-${preferred}.png`);
       expect(await geometry(page)).toEqual(inbox);
     }, { width, height: 820 });

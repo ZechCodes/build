@@ -6161,7 +6161,8 @@ subscriptions do not cover those paths.
 
 Automated task deliveries render from cached messages as cards with an
 action and the linked task number and title. Comment and verdict cards
-open the original comment. Assignment messages with an authored note
+open the original comment when its ID is available. Older comment notices
+without an ID open the task. Assignment messages with an authored note
 retain the full text in chat, and the bridge delivers and stores the full
 body for every message.
 

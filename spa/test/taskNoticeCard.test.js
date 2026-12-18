@@ -105,6 +105,21 @@ describe("automated task cards in chat", () => {
     }), "Moved to In review");
   });
 
+  it.each([
+    { actor: { kind: "user" }, action: "commented" },
+    undefined,
+  ])("opens the task for older comment notices without a comment ID (%j)", (task_notice) => {
+    const item = message({
+      from_build: true,
+      task_notice,
+      body: "#1693 Ship the redesign to dev — user commented: Please check the rollout logs.",
+      delivery_status: "seen",
+    });
+    const original = structuredClone(item);
+    expectCard(item, "Comment");
+    expect(item).toEqual(original);
+  });
+
   it("labels other task-only notifications without revealing the instructions", () => {
     expectCard(message({ from_build: true, body: "All required sub-tasks of #1693 are done — move it on when it is." }), "Subtasks complete");
     expectCard(message({ from_build: true, body: "Unexpected internal details" }), "Task update");
@@ -161,7 +176,7 @@ describe("messages that keep their existing presentation", () => {
     expect(row.querySelector(".thread-body")).not.toBeNull();
   });
 
-  it("preserves comment notification deep links and actual comment text on the task", () => {
+  it("links a current comment notification to its exact comment", () => {
     const row = paint(message({
       from_build: true,
       task_notice: { actor: { kind: "user" }, action: "commented", comment_id: "comment-1", mentions_user: true },

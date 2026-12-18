@@ -4,7 +4,7 @@
 // left. Measured in Chromium at 390px with the rail's production styles.
 //
 // Task cards may wrap their titles on a small screen. The agent's own
-// action lines and legacy comment rows retain their one-line layout.
+// action lines retain their one-line layout.
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
@@ -102,7 +102,7 @@ it("the conversation fits a 390px phone: nothing scrolls it sideways", async () 
       const overflowing = [...scroller.querySelectorAll(
         // A task line's own parts run past its end on purpose: the line
         // clips them with an ellipsis (#323), so the line is what is measured.
-        ".thread-message, .thread-task-notice, .thread-task-action, .viewing-context-chip, .thread-body > p",
+        ".thread-message, .thread-task-notice, .thread-task-notice-card, .thread-task-action, .viewing-context-chip, .thread-body > p",
       )].filter((element) => element.getBoundingClientRect().right > right + 0.5)
         .map((element) => element.className || element.tagName);
       return { scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth, overflowing,
@@ -149,7 +149,7 @@ function measureTaskLines() {
 
 const OWN_LINES = ["Moved #320 to “Done”", "Linked #320", "Commented on #321"];
 
-it("fits full task cards and clips only the older one-line rows on a phone", async () => {
+it("fits full task cards and keeps agent actions on one line on a phone", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     const lines = await page.evaluate(measureTaskLines);
@@ -163,8 +163,10 @@ it("fits full task cards and clips only the older one-line rows on a phone", asy
     }
     const said = (number) => lines.find((line) => line.text.includes(`#${number} `) || line.text.endsWith(`#${number}`)).text;
     expect(said(212)).toBe("Moved to In review #212 Fix email classification errors");
-    expect(said(214)).toBe("#214 comment from Airlock queue hardener");
-    expect(said(218)).toBe("#218 comment from you");
+    expect(said(214)).toBe("Comment #214 Fix email classification errors");
+    expect(said(218)).toBe("Comment #218 Fix email classification errors");
+    const olderComment = page.getByRole("link", { name: "Comment #218 Fix email classification errors" });
+    expect(await olderComment.getAttribute("href")).toBe("#/device/device-1/project/proj-1/tasks/task-218");
     expect(lines.map((line) => line.text).join("\n")).not.toContain("do-stream-consumer-heartbeat");
     // This conversation's own agent leads with its verb.
     expect(lines.filter((line) => !line.notice).map((line) => line.text)).toEqual(
@@ -207,7 +209,7 @@ it("a repaint of the same conversation changes no node", async () => {
   }, PHONE);
 }, 30_000);
 
-it("Build's own notices still wrap: only task notices are held to one line", async () => {
+it("Build's restart notice wraps without clipping", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     const restart = await page.evaluate(() => {

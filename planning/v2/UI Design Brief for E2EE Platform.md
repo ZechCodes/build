@@ -313,8 +313,9 @@ Notifications are decisions delivered to the user, so they carry payloads and ac
 Push notifications mirror the card title + one-line payload (content travels encrypted; rendered client-side). Tapping a push deep-links to the relevant surface, not to the board.
 
 In agent chat, automated task notices show the action, task number and
-title in one linked card. A comment or verdict card opens the original
-comment. Assignments that include an authored note show the full message.
+title in one linked card. A comment or verdict card with a comment ID opens
+the original comment. Older comment notices open the task. Assignments that
+include an authored note show the full message.
 
 ### 4.6 Settings (the trust surfaces)
 

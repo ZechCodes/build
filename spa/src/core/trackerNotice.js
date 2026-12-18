@@ -49,12 +49,13 @@ export const isTaskNotice = (message) => Boolean(message?.from_build && message?
  * The body's first line, as the facts it states.
  *
  * The shape the bridge writes is `#32 Some title — agent-01M… commented: …`.
- * Split at the LAST em dash before the tail, because a title may contain one
- * and the actor never does.
+ * Prefer the saved task title when splitting the header, since both the title
+ * and comment can contain em dashes.
  */
-function noticeFromBody(body) {
+function noticeFromBody(body, envelope) {
   const line = String(body || "").split("\n")[0].trim();
-  const at = line.lastIndexOf(" — ");
+  const prefix = `#${envelope.number} ${envelope.title} — `;
+  const at = line.startsWith(prefix) ? prefix.length - 3 : line.split(": ", 1)[0].lastIndexOf(" — ");
   if (!line.startsWith("#") || at === -1) return null;
   const tail = line.slice(at + 3).trim();
   // `<actor> <verb>` up to the colon that introduces what was said.
@@ -83,11 +84,11 @@ const taskPartOf = (envelope, stated) => ({
  *  there is not. The prose carries no comment id — there is nowhere in a
  *  sentence for one — so a fallback notice lands on the task rather than on
  *  the comment, which is the right page either way. */
-function actPartOf(stated, body) {
+function actPartOf(stated, body, envelope) {
   if (stated) {
     return statedActPart(stated);
   }
-  const parsed = noticeFromBody(body) || {};
+  const parsed = noticeFromBody(body, envelope) || {};
   return { actor: parsed.actor || "", action: parsed.action || "", assignee: null, assignee_identity: null, comment_id: null, to: null };
 }
 
@@ -98,12 +99,120 @@ const statedActPart = (stated) => ({
   assignee_identity: stated.assignee_identity || null,
   comment_id: stated.comment_id || null,
   to: stated.to || null,
+  mentions_user: stated.mentions_user === true,
 });
 
 export function taskNoticeOf(message) {
   if (!isTaskNotice(message)) return null;
   const stated = message.task_notice || null;
-  return { ...taskPartOf(message.from_task || {}, stated), ...actPartOf(stated, message.body) };
+  const envelope = message.from_task || {};
+  return { ...taskPartOf(envelope, stated), ...actPartOf(stated, message.body, envelope) };
+}
+
+const TASK_UPDATE = "task update";
+const DEPENDENCY_LABELS = [
+  [" is unblocked.", "unblocked"],
+  [" has no unresolved prerequisites.", "unblocked"],
+  [", which you hold and stopped on its prerequisites, has none unresolved now.", "unblocked"],
+  [" is blocked again by prerequisites ", "blocked"],
+  [" could not be delivered:", "delivery failed"],
+];
+const VERDICT_LABELS = new Map([
+  ["approve", "approved"],
+  ["request_changes", "changes requested"],
+  ["reject", "rejected"],
+]);
+
+function dependencyLabel(line, task) {
+  // A release can be reworded with a newer title after its envelope was
+  // saved. Read only the clause after the task ID, which stays stable.
+  const marker = ` (${task.task_id})`;
+  const end = line.indexOf(marker);
+  if (end < 0 || !line.startsWith(`Task #${task.number} `)) return TASK_UPDATE;
+  const clause = line.slice(end + marker.length);
+  return DEPENDENCY_LABELS.find(([prefix]) => clause.startsWith(prefix))?.[1] ?? TASK_UPDATE;
+}
+
+function legacyNoticeAction(line, number) {
+  if (line.startsWith(`All required sub-tasks of #${number} are done`)) return "subtasks complete";
+  if (/^Agent @agent:\S+ failed while handling #\d+:/.test(line)) return "agent failed";
+  return TASK_UPDATE;
+}
+
+function assignmentAction(operation, task, line, context) {
+  const assignment = ` assigned you Build task #${task.number} — ${task.title}`;
+  if (!task.number || line.length <= assignment.length || !line.endsWith(assignment)) return null;
+  if (operation === `review-open-${task.task_id}`) return "review requested";
+  if (operation.startsWith("review-revision-")) return "review updated";
+  // The only automatic suffixes outside reviews describe prerequisite changes.
+  // An assignment can also contain a note written by its sender.
+  const details = context.replace(/^Prerequisite edges were removed: [^\n]+\. Removing an edge does not mark its task Done\.(?:\n\n|$)/, "");
+  if (!details || /^Prerequisites closed without Done:\n(?:- #\d+ — [^\n]+\n)+\nRead each listed task with get_task[^\n]+decision needed\.$/.test(details)) {
+    return "assigned";
+  }
+  return null;
+}
+
+function assignmentActor(sender) {
+  if (!sender?.id) return "";
+  return { kind: "agent", agent_id: sender.id, name: sender.name };
+}
+
+function verdictActor(body, taskId, commentId) {
+  const marker = "Structured verdict and batch (the reason is `reason`):\n";
+  const payload = body.split(marker)[1];
+  if (!payload) return "";
+  try {
+    const verdict = JSON.parse(payload);
+    if (verdict?.task_id === taskId && verdict.verdict_comment_id === commentId) return verdict.reviewer || "";
+  } catch {
+    // Older deliveries and multipart batches may carry only the verdict headline.
+  }
+  return "";
+}
+
+function deliveredVerdict(operation, body, line, task) {
+  const match = /^review-verdict:(tc-[a-z0-9]+):\d+$/i.exec(operation);
+  if (!match) return null;
+  const comment_id = match[1];
+  const status = /^Review #\d+, revision \d+: (\w+)\./.exec(line)?.[1];
+  const action = VERDICT_LABELS.get(status) || "review verdict";
+  const actor = verdictActor(body, task.task_id, comment_id);
+  return { ...task, action, actor, comment_id, verdict: VERDICT_LABELS.has(status), standalone: true };
+}
+
+const hasAuthoredContent = (message) => Boolean(
+  message.attachments?.length || message.secret_ids?.length || message.links?.length || message.options?.length,
+);
+
+function deliveredNotice(message, task) {
+  if (hasAuthoredContent(message)) return null;
+  const operation = String(message.operation_id || "");
+  const body = String(message.body || "");
+  const line = body.split("\n", 1)[0];
+  if (!message.from_agent && operation.startsWith("task-dependency-notice-")) {
+    return { ...task, action: dependencyLabel(line, task), standalone: true };
+  }
+  const verdict = !message.from_agent && deliveredVerdict(operation, body, line, task);
+  if (verdict) return verdict;
+  const action = assignmentAction(operation, task, line, body.slice(line.length).trim());
+  return action ? { ...task, action, actor: assignmentActor(message.from_agent), standalone: true } : null;
+}
+
+/** Automatic task notices delivered as tracking updates or through task dispatch. */
+export function chatTaskNoticeOf(message) {
+  const task = message?.from_task;
+  if (!task?.task_id || message.role !== "user" || message.from_webhook) return null;
+  if (!isTaskNotice(message)) return deliveredNotice(message, task);
+  return trackingNotice(message);
+}
+
+function trackingNotice(message) {
+  const notice = taskNoticeOf(message);
+  const action = actionPhrase(notice.action);
+  if (action && action !== "completed the review") return notice;
+  const replacement = action ? "review completed" : legacyNoticeAction(String(message.body || ""), notice.number);
+  return { ...notice, action: replacement };
 }
 
 /** Where the line goes: the task's page, and the comment itself when the
@@ -217,10 +326,10 @@ const sectionHtml = (kind, word, name) =>
 
 /** What happened, with what it went to unless that is a name of its own:
  *  "moved to “Done”". */
-const noticeSaidHtml = (said, target, taskHref) => {
+const noticeSaidHtml = (said, target) => {
   const words = esc([said, target].filter(Boolean).join(" "));
   if (!words) return "";
-  return `<span class="thread-task-said">${taskHref ? `<a class="thread-task-action" href="${esc(taskHref)}">${words}</a>` : words}</span>`;
+  return `<span class="thread-task-said">${words}</span>`;
 };
 
 const noticeNumberHtml = (notice, taskHref) => {
@@ -249,7 +358,7 @@ const noticeSpansHtml = (notice, did, who, reading, taskHref = "", linkContext =
   const toAssignee = Boolean(target) && namesAnAssignee(notice);
   return [
     noticeNumberHtml(notice, taskHref),
-    noticeSaidHtml(said, target && !toAssignee ? `to ${targetText(verb, target)}` : "", taskHref),
+    noticeSaidHtml(said, target && !toAssignee ? `to ${targetText(verb, target)}` : ""),
     toAssignee ? noticeAssigneeHtml(notice, reading, linkContext) : "",
     noticeByHtml(notice, by, who, reading, linkContext),
   ].filter(Boolean).join(" ");
@@ -280,8 +389,7 @@ const noticeWrapHtml = (notice, said, href, hover, split) => {
  * exactly one line, and one too long for its width ends in an ellipsis
  * (styles/tasks.css) rather than wrapping or stacking.
  *
- * The number leads: this is news about a task from somewhere else, and the
- * number is the deep link and the thing a person says out loud. Then what
+ * The number leads and identifies the deep link. Then the line says what
  * happened, where it went, and who did it. The title is not on the line (#49):
  * it is the heading of the page the link opens, and it stays as hover text.
  */

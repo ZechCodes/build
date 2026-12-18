@@ -34,8 +34,8 @@ import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
 import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
-import { isTaskNotice, noticeLineText, taskNoticeLineHtml, taskNoticeOf } from "./trackerNotice.js";
-import { taskNoticeCardHtml, taskNoticeCardOf, taskNoticeCardText } from "./taskNoticeCard.js";
+import { chatTaskNoticeOf, noticeLineText, taskNoticeLineHtml } from "./trackerNotice.js";
+import { threadTaskEvents } from "./threadTaskEvents.js";
 import { isTransientTransportError } from "./transientRead.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { scrollWithin } from "./scrollWithin.js";
@@ -1128,13 +1128,10 @@ function sentMessageHtml(message, { place, threadState, agentModels }) {
 /// is a better press than revealing prose about it.
 function noticeMessageHtml(message, context) {
   const row = (inner) =>
-    `<article class="thread-message thread-task-line thread-notice thread-quiet-row"${sequenceAttribute(message)}>${inner}</article>`;
+    `<article class="thread-message thread-task-line thread-notice thread-quiet-row"${sequenceAttribute(message)}${taskAliasAttribute(context.aliases)}>${inner}</article>`;
 
-  const card = taskNoticeCardOf(message);
-  if (card) return row(taskNoticeCardHtml(card, context.place));
-
-  if (isTaskNotice(message)) {
-    return row(taskNoticeLineHtml(taskNoticeOf(message), {
+  if (context.notice) {
+    return row(taskNoticeLineHtml(context.notice, {
       place: context.place,
       workspaces: context.workspaces,
       agentLabels: context.agentLabels,
@@ -1169,8 +1166,10 @@ function noticeMessageHtml(message, context) {
 /// files, assigns, moves and comments across a session would otherwise bury
 /// what it SAID under its own bookkeeping. The sequence rides it like any
 /// other message, so it reads in order and counts as unread.
+const taskAliasAttribute = (aliases) => aliases?.length ? ` data-thread-task-aliases="${esc(aliases.join(" "))}"` : "";
+
 function taskActionMessageHtml(message, context) {
-  return `<article class="thread-message thread-task-line thread-action thread-quiet-row"${sequenceAttribute(message)}>
+  return `<article class="thread-message thread-task-line thread-action thread-quiet-row"${sequenceAttribute(message)}${taskAliasAttribute(context.aliases)}>
     ${taskActionLineHtml(message.task_action, {
       place: context.place,
       // The same labels the notice line reads, so an agent named once is
@@ -1213,7 +1212,7 @@ export const INCOMING_KINDS = Object.freeze({
  * the reader wrote. A sender outranks the role for the same reason.
  */
 export function incomingKindOf(message) {
-  if (message?.from_build || taskNoticeCardOf(message)) return INCOMING_KINDS.notice;
+  if (message?.from_build || chatTaskNoticeOf(message)) return INCOMING_KINDS.notice;
   if (message?.from_agent) return INCOMING_KINDS.agent;
   return INCOMING_KINDS.user;
 }
@@ -1224,6 +1223,7 @@ const isReaderMessage = (message) => message?.role === "user" && !message.task_a
 function messageHtml(message, agentLabel, context) {
   // This agent's own doings first: an action line is it saying what it just
   // did here, and a sent message is it speaking elsewhere. Neither arrived.
+  if (context.notice) return noticeMessageHtml(message, context);
   if (message.task_action) return taskActionMessageHtml(message, context);
   if (message.sent_to) return sentMessageHtml(message, context);
   const kind = incomingKindOf(message);
@@ -1723,7 +1723,7 @@ function runEntry(run, digests, view, trailing) {
   const showAll = trailing && readSummary().count <= FULL_ACTIVITY_PREVIEW_ROWS;
   const limit = showAll ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems, limit) : [];
-  const agentSequences = run.filter((row) => isAgentMessage(row.item)).map((row) => Number(row.key));
+  const agentSequences = run.flatMap((row) => row.agentSequences || []);
   let rows;
   const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view, limit, readSummary().count) : [];
   const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
@@ -1881,7 +1881,7 @@ function threadFolding(items, agentLabel, place) {
 export function revealThreadSequence(scroller, sequence) {
   const wanted = Number(sequence ?? NaN);
   if (!scroller || !Number.isFinite(wanted)) return false;
-  const row = scroller.querySelector(`[data-sequence="${wanted}"]`);
+  const row = scroller.querySelector(`[data-sequence="${wanted}"], [data-thread-task-aliases~="${wanted}"]`);
   if (!row) return false;
   for (let node = row; node && node !== scroller; node = node.parentElement) {
     if (node.tagName === "DETAILS") node.open = true;
@@ -1949,22 +1949,16 @@ const drawsNoRow = (message) =>
   // would be the same words a second time.
   || !!message.answers_options_of;
 
-const foldableTaskMessage = (message) =>
-  Boolean(message.task_action) || (isTaskNotice(message) && message.task_notice?.mentions_user !== true);
+const foldableTaskMessage = (message, notice) => notice
+  ? !notice.standalone && !notice.mentions_user
+  : Boolean(message.task_action);
 
-function noticeActivityText(message, reading) {
-  const card = taskNoticeCardOf(message);
-  return card ? taskNoticeCardText(card) : noticeLineText(taskNoticeOf(message), reading);
-}
-
-function taskMessageActivity(message, { place, agentLabels }) {
+function taskMessageActivity(message, { place, agentLabels, notice }) {
   const reading = { agentLabels, projectName: place?.projectName || "" };
   const { sequence } = message;
   return {
     sequence,
-    meat: message.task_action
-      ? taskActionLineText(message.task_action, reading)
-      : noticeActivityText(message, reading),
+    meat: notice ? noticeLineText(notice, reading) : taskActionLineText(message.task_action, reading),
     createdAt: message.created_at,
     rows: [{ sequence }],
     toolCalls: [],
@@ -1977,11 +1971,13 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
   const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now } = view;
   const offer = offerKey(threadId, message.id);
   const live = spoken && !threadState.isSending(offer);
+  const event = view.taskEvents.events.get(item);
+  const { notice, aliases, agentSequences } = event || {};
   const context = {
-    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues,
+    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases,
   };
-  const row = withLazyHtml({ key: rowKey(message, index), item }, () => messageHtml(message, agentLabel, context));
-  if (foldableTaskMessage(message)) row.activity = taskMessageActivity(message, context);
+  const row = withLazyHtml({ key: rowKey(message, index), item, agentSequences }, () => messageHtml(message, agentLabel, context));
+  if (foldableTaskMessage(message, notice)) row.activity = taskMessageActivity(message, context);
   return [row];
 }
 
@@ -1993,20 +1989,20 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
 /// and for the children of an open run, so a fetched run's rows are the rows
 /// the window would have drawn for the same items.
 function timelineRowsOf(sourceItems, agentLabel, threadId, view) {
-  return rowsOfTimeline(timelineOf(sourceItems, agentLabel, view.place), 0, threadId, view);
+  return rowsOfTimeline(timelineOf(sourceItems, agentLabel, view), 0, threadId, view);
 }
 
 /// The items that stand as rows of their own, read without drawing any: what
 /// is left once startup noise is dropped and the rows folded under the call
 /// that spawned them are taken out.
-function timelineOf(sourceItems, agentLabel, place) {
+function timelineOf(sourceItems, agentLabel, { place, taskEvents }) {
   const items = sourceItems.filter((item) => !isStartupEvent(item) && !isDismissedPost(item));
   const folding = threadFolding(items, agentLabel, place);
-  const topLevelItems = items.filter((item) => !folding.foldedItems.has(item));
+  const topLevelItems = items.filter((item) => !folding.foldedItems.has(item) && !taskEvents.duplicates.has(item));
   // Which message may still be answered with a chip: the last one said, and
   // only that one. An event between it and now changes nothing — a commit
   // landing is not somebody speaking.
-  const lastSpoken = topLevelItems.reduce((last, item, index) => (item.type === "message" ? index : last), -1);
+  const lastSpoken = topLevelItems.indexOf(items.findLast((item) => item.type === "message"));
   return { agentLabel, folding, topLevelItems, lastSpoken };
 }
 
@@ -2047,7 +2043,12 @@ const sliceAnchor = (data, index) => {
 /// entries `foldActivityRuns` makes of the rows: a message or a lifecycle event
 /// is one, and a run of activity is one however long. Also how many rows the
 /// whole of it draws, which is what the title counts.
-function entrySpansOf(topLevelItems) {
+function itemIsFoldable(item, taskEvents) {
+  if (item.type === "message") return foldableTaskMessage(item.data, taskEvents.events.get(item)?.notice);
+  return Boolean(activityMetaOf(item.data || {}));
+}
+
+function entrySpansOf(topLevelItems, taskEvents) {
   const spans = [];
   let rows = 0;
   let run = null;
@@ -2057,7 +2058,7 @@ function entrySpansOf(topLevelItems) {
     if (message && drawsNoRow(data)) return;
     rows += 1;
     const sequence = Number(data.sequence ?? NaN);
-    const activity = message ? foldableTaskMessage(data) : Boolean(activityMetaOf(data));
+    const activity = itemIsFoldable(item, taskEvents);
     if (activity && run) {
       if (Number.isFinite(sequence)) run.through = sequence;
       return;
@@ -2074,7 +2075,7 @@ function entrySpansOf(topLevelItems) {
 /// then the top-level entry that owner stands in, whose spans never overlap.
 /// Never by the numbers a run's box covers, which do (#158). Null for a
 /// sequence the items do not hold, or one no row draws.
-function entryKeyOfTimeline({ folding, topLevelItems }, spans) {
+function entryKeyOfTimeline({ folding, topLevelItems }, spans, duplicateOf) {
   let held = null;
   return (sequence) => {
     held ??= new Set(
@@ -2082,7 +2083,8 @@ function entryKeyOfTimeline({ folding, topLevelItems }, spans) {
         .filter((item) => !(item.type === "message" && drawsNoRow(item.data || {})))
         .map((item) => Number(item.data?.sequence ?? NaN)).filter(Number.isFinite),
     );
-    const owner = folding.ownerSequenceOf(Number(sequence ?? NaN));
+    const key = Number(sequence ?? NaN);
+    const owner = folding.ownerSequenceOf(duplicateOf.get(key) ?? key);
     if (!held.has(owner)) return null;
     const span = spans.find((entry) => entry.from <= owner && owner <= entry.through);
     return span ? String(span.from) : null;
@@ -2149,6 +2151,7 @@ export function timelineEntries(
   } = {},
 ) {
   const view = {
+    taskEvents: threadTaskEvents(sourceItems),
     sourceItems,
     agentLabel,
     ...speakingAt(speakers, agentLabel, now),
@@ -2166,11 +2169,12 @@ export function timelineEntries(
     runStateOf: runStateOf || noRunItems,
     previewItemsOf,
   };
-  const timeline = timelineOf(sourceItems, agentLabel, place);
-  const { spans, rows } = entrySpansOf(timeline.topLevelItems);
+  const timeline = timelineOf(sourceItems, agentLabel, view);
+  const { spans, rows } = entrySpansOf(timeline.topLevelItems, view.taskEvents);
   // The slice is cut before anything is drawn, so the rows above it cost
   // nothing: no markup, and no reading of what each one says (#158).
-  const sliced = slicedSpans(spans, slice, unreadFrom, timeline.folding);
+  const { duplicateOf } = view.taskEvents;
+  const sliced = slicedSpans(spans, slice, unreadFrom, timeline.folding, duplicateOf);
   const entries = foldActivityRuns(rowsOfTimeline(timeline, firstItemOf(sliced), threadId, view), digests, view);
   return {
     entries: [
@@ -2180,7 +2184,7 @@ export function timelineEntries(
     userTicks: userMessageTicksOf(timeline.topLevelItems),
     previewDigests: trailingPreviewDigests(entries),
     sliced: { hidden: sliced.hidden, floor: sliced.floor, anchors: sliced.anchors, tail: sliced.tail },
-    entryKeyOf: entryKeyOfTimeline(timeline, spans),
+    entryKeyOf: entryKeyOfTimeline(timeline, spans, duplicateOf),
     itemCount: rows,
     // How many items the caller's detail level kept OUT of `sourceItems` —
     // which is the whole of whether an empty timeline means nothing was said.
@@ -2195,10 +2199,11 @@ const trailingPreviewDigests = (entries) => entries.at(-1)?.previewDigests || []
 ///
 /// A sequence reached for may be folded under a call (a subagent's row), and
 /// the slice reaches the call's row, which is the entry that draws it.
-function slicedSpans(spans, slice, unreadFrom, folding) {
+function slicedSpans(spans, slice, unreadFrom, folding, duplicateOf) {
   if (!slice) return { entries: spans, hidden: 0, floor: null };
-  const reach = Number.isFinite(slice.reach) ? folding.ownerSequenceOf(slice.reach) : slice.reach;
-  return sliceTimeline(spans, { ...slice, reach: minFinite(reach, unreadFrom) });
+  const reach = Number.isFinite(slice.reach) ? folding.ownerSequenceOf(duplicateOf.get(slice.reach) ?? slice.reach) : slice.reach;
+  const unreadRow = duplicateOf.get(unreadFrom) ?? unreadFrom;
+  return sliceTimeline(spans, { ...slice, reach: minFinite(reach, unreadRow) });
 }
 
 /// Where in the timeline's items the drawn entries start.

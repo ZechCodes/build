@@ -1,22 +1,11 @@
 /** @vitest-environment jsdom */
-// The markup web/task-line-measure.mjs measures, kept honest.
-//
-// That script runs in a browser against the real stylesheet, which is the only
-// place a gutter, a wrap or a 4px gap exists at all — jsdom has no layout, so
-// every one of #40's defects passed the suite. What it measures has to be the
-// renderer's own output, not a hand-copied imitation that quietly stops
-// matching it.
-//
-// So the output is committed (web/fixtures/task-lines.html) and this asserts
-// it is still what the renderer produces. The browser script then needs no
-// build tool and no live bridge to produce its rows; if the renderer changes,
-// this fails and says to regenerate, rather than the measurement silently
-// checking markup the product no longer emits.
-//
-// Regenerate with: TASK_LINE_FIXTURE=write npx vitest run test/taskLineFixture.test.js
+// Structural assertions over current chat markup. Live Chromium coverage in
+// browser/chatNarrowLayout.test.js and browser/chatTaskNoticeLines.test.js uses
+// the renderer directly. The historical web measurement can still be refreshed
+// with TASK_LINE_FIXTURE=write npx vitest run test/taskLineFixture.test.js.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { threadHtml } from "../src/core/thread.js";
 
@@ -117,13 +106,6 @@ const rendered = () => threadHtml({ id: "c-1", items: TASK_LINE_ITEMS }, {
   place, agentLabels, agentModels, openRuns: new Set(["41"]),
 });
 
-// Lucide embeds its package version in the SVG license comment. A dependency
-// update can change that comment without changing the icon the browser draws.
-const withoutLucideVersion = (markup) => markup.replace(
-  /(<!-- @license lucide-static )v\d+\.\d+\.\d+( - ISC -->)/g,
-  "$1vVERSION$2",
-);
-
 // The fixture carries relative times ("1 hour ago") rendered against the
 // clock, so the clock is frozen here or the committed markup rots by the hour.
 // It also carries wall-clock times ("restarted at 4:09 PM"), so the zone is
@@ -143,19 +125,14 @@ afterAll(() => {
 });
 
 describe("the markup the browser measurement is taken over", () => {
-  it("is what the renderer produces", () => {
+  it.runIf(process.env.TASK_LINE_FIXTURE === "write")("refreshes the static fixture for the web measurement", () => {
     // This fixture measures task-line spacing. The sticky message navigator
     // is outside those rows, so keep the fixture stable across chat controls.
     const measuredMarkup = (markup) => markup
       .replace(/<nav class="thread-user-nav"[^>]*>[\s\S]*?<\/nav>\n\s*/g, "")
       .replace(/(<span class="thread-avatar"[^>]*>[^<]*<\/span>)\s*(<div class="thread-comment-card">)/g, "$1\n    $2");
-    const html = measuredMarkup(rendered());
-    if (process.env.TASK_LINE_FIXTURE === "write") {
-      mkdirSync(dirname(FIXTURE), { recursive: true });
-      writeFileSync(FIXTURE, html);
-    }
-    expect(withoutLucideVersion(measuredMarkup(readFileSync(FIXTURE, "utf8"))))
-      .toBe(withoutLucideVersion(html));
+    mkdirSync(dirname(FIXTURE), { recursive: true });
+    writeFileSync(FIXTURE, measuredMarkup(rendered()));
   });
 
   // The measurement asks about these rows specifically; a fixture that stopped
@@ -167,18 +144,18 @@ describe("the markup the browser measurement is taken over", () => {
     expect(host.querySelectorAll(".thread-action")).toHaveLength(3);
   });
 
-  it("includes compact comment cards with and without comment anchors", () => {
+  it("includes compact notice lines with one task or comment destination each", () => {
     const host = document.createElement("div");
     host.innerHTML = rendered();
-    for (const [sequence, label, anchor = ""] of [
-      [41, "Comment"], [47, "Comment", "#comment-tc-47"], [48, "Moved to In review"],
-      [49, "Assigned"], [50, "Comment"],
+    for (const [sequence, detail, anchor = ""] of [
+      [41, "comment from Build"], [47, "comment from Astra", "#comment-tc-47"],
+      [48, "moved to “In review” by Astra"], [49, "assigned to Astra by you"], [50, "comment from Agent 7"],
     ]) {
-      const card = host.querySelector(`a.thread-task-notice-card[data-task-notice="task-${sequence}"]`);
-      expect(card).not.toBeNull();
-      expect(card.querySelector(".thread-task-notice-label").textContent).toBe(label);
-      expect(card.querySelector(".thread-task-agent-name")).toBeNull();
-      expect(card.getAttribute("href")).toBe(`#/device/dev-1/project/proj-1/tasks/task-${sequence}${anchor}`);
+      const line = host.querySelector(`[data-task-notice="task-${sequence}"]`);
+      const href = `#/device/dev-1/project/proj-1/tasks/task-${sequence}${anchor}`;
+      const eventLinks = [line, ...line.querySelectorAll("a")].filter((element) => element.getAttribute("href") === href);
+      expect(eventLinks).toHaveLength(1);
+      expect(line.title).toContain(`#${sequence} ${detail}`);
     }
   });
 

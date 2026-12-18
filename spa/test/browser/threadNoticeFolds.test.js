@@ -5,7 +5,7 @@ import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", rail: "src/core/agentRail.js",
-  motion: "src/core/motion.js", ...hostedLayoutModule,
+  motion: "src/core/motion.js", thread: "src/core/thread.js", detail: "src/core/conversationDetail.js", ...hostedLayoutModule,
 };
 const { withPage: withLayoutPage } = await useLayoutSession([], [Object.values(modules)]);
 
@@ -69,6 +69,19 @@ async function seedThread(history = 0) {
     if (kind === "grow fold" && !hasFold) return append(moved(next), moved(next + 1));
     return append(moved(next));
   }
+  window.__lateTaskNotice = {
+    action: () => append(taskAction(23, "commented_on", { task_id: "tracked-task", number: 1414, comment_id: "tc-late" })),
+    mention: () => append(notice(24, "commented", { comment_id: "tc-late", mentions_user: true })),
+    async read() {
+      const { cache, thread, detail } = window.__layoutModules;
+      const { items } = (await cache.readCached(address)).value;
+      const scroller = document.querySelector("#rail-body");
+      return {
+        sourceSequences: items.slice(-2).map((item) => item.data.sequence),
+        through: detail.readThroughHiddenItems(thread.readThroughSequence(scroller), items, "agent"),
+      };
+    },
+  };
   window.__noticeFold = {
     latest: () => items.at(-1).data.sequence,
     write,
@@ -112,7 +125,7 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await head.count()).toBe(1);
     const taskHref = "#/device/fold-device/project/fold-project/tasks/tracked-task";
     const comment = (rows, sequence) => rows.and(page.locator(`[data-sequence="${sequence}"]`))
-      .getByRole("link", { name: "Comment #1414 Review sign-in card" });
+      .getByRole("link", { name: "#1414 comment from Review sign-in card Opus" });
     expect(await comment(preview, 20).getAttribute("href")).toBe(`${taskHref}#comment-comment-20`);
     expect(await comment(preview, 22).getAttribute("href")).toBe(taskHref);
     expect(await preview.last().isVisible()).toBe(true);
@@ -142,6 +155,25 @@ it("shows the latest five fold rows at 390px and collapses them when a post foll
     expect(await sequences(preview)).toEqual([26]);
     expect(await sequences(full)).toEqual(Array.from({ length: 23 }, (_, index) => index + 1).filter((sequence) => sequence !== 19));
     expect(await head.count()).toBe(1);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 30_000);
+
+it("keeps one comment link and reads the later sequence when a mention arrives after the action", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountNoticeThread(page, basePath);
+    await page.locator('.thread-activity-run-preview [data-sequence="22"]').waitFor();
+    const comment = page.locator('.thread-items a:is([href$="/c/tc-late"], [href$="#comment-tc-late"])');
+    await page.evaluate(() => window.__lateTaskNotice.action());
+    await comment.waitFor();
+    expect(await comment.innerText()).toBe("Commented on #1414");
+    await page.evaluate(() => window.__lateTaskNotice.mention());
+    const inline = page.locator('.thread-items > [data-sequence="23"]');
+    await inline.waitFor();
+    expect(await comment.count()).toBe(1);
+    expect(await inline.locator('a[href$="#comment-tc-late"]').innerText()).toContain("comment from Review sign-in card Opus");
+    await page.locator("#rail-body").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    expect(await page.evaluate(() => window.__lateTaskNotice.read())).toEqual({ sourceSequences: [23, 24], through: 24 });
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 

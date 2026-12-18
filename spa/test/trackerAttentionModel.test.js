@@ -32,7 +32,7 @@ describe("bounded timeline attention", () => {
     expect(taskAttention(one, { detail: cached, askedOnly: true }).needsYou).toBe(true);
     expect(hasUnreadInboxComment(one, cached, inbox(one.id))).toBe(true);
     const done = { ...one, status: "done" };
-    expect(watchedTaskReasons(done, { ...cached, task: done }, true, { verdictDelivery: true })).toEqual([ATTENTION_REASONS.inbox]);
+    expect(watchedTaskReasons(done, { ...cached, task: done }, true, { verdictDelivery: true })).toEqual([]);
   });
 
   it("keeps counts authoritative when a loaded window contains asks already read elsewhere", () => {
@@ -78,15 +78,25 @@ describe("a watched task's inbox reasons (#125)", () => {
 });
 
 describe("Needs you", () => {
-  it("keeps a pending ask in Needs you after reading, even on a finished or unwatched task", () => {
+  it("keeps a pending ask in Needs you after reading, including on an unwatched active task", () => {
     const pending = task("pending", {
       watched: true, has_pending_asks: true, has_unread_transient_mentions: false,
       read_through: "tc-02", unread_mentions: 0,
     });
     expect(taskAttention(pending, { askedOnly: true }).reasons).toEqual([ATTENTION_REASONS.inbox]);
-    expect(watchedTaskReasons({ ...pending, status: "done" }, null, true)).toEqual([ATTENTION_REASONS.inbox]);
     expect(taskAttention({ ...pending, watched: false }, { askedOnly: true }).needsYou).toBe(true);
   });
+
+  it.each([{ status: "done" }, { status: "closed" }, { state: "closed" }])(
+    "excludes finished tasks with cached ask facts (%j)", (fields) => {
+      const one = task("finished", { watched: true, has_pending_asks: true, ...fields });
+      const cached = detail(one, [{ ...comment("tc-02", "agent", "Please decide"), ask_pending: true }]);
+      const active = task("active", { watched: true, has_pending_asks: true });
+      expect(watchedTaskReasons(one, cached, true)).toEqual([]);
+      expect(unreadAsks(one, cached, true)).toEqual([]);
+      expect(attentionGroups([one, active], { askedOnly: true }).needsYou).toEqual([active]);
+    },
+  );
 
   it("uses sticky ask facts without reinterpreting a dismissed unread ask as a mention", () => {
     const resolved = task("resolved", {

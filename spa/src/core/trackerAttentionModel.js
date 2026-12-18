@@ -15,8 +15,7 @@
 import { taskIsBlocked } from "./trackerTaskReadiness.js";
 import { entityIdOf } from "./entityId.js";
 import { projectCoordinatorAgent, projectRosterRows } from "./projectRosterFeed.js";
-import { isFinished } from "./trackerAgentTasks.js";
-import { changedSince } from "./trackerModel.js";
+import { changedSince, isFinished } from "./trackerModel.js";
 import { latestTaskMark } from "./trackerUnread.js";
 import { partialTimelineCount, timelineNeedsCounters, timelineWasRead } from "./taskTimelineWindow.js";
 import { parentIdOf } from "./trackerSubtaskProgress.js";
@@ -76,6 +75,7 @@ export function unreadAgentComments(task, detail) {
 
 /** Requests shown in cached history, including a pending ask past the read mark. */
 export const unreadAsks = (task, detail, askedOnly = false, reviewSupport = {}) => {
+  if (isFinished(task)) return [];
   if (!askedOnly && !usesStickyAsks(task)) return unreadAgentComments(task, detail);
   if (!Array.isArray(detail?.timeline)) return [];
   const mark = latestTaskMark(detail.task?.read_through, task?.read_through) || "";
@@ -156,7 +156,7 @@ const serviceHistoryIsCurrent = (task, detail) => !timelineNeedsCounters(detail)
 const taskReadMark = (task, detail) => latestTaskMark(detail?.task?.read_through, task?.read_through) || "";
 
 export function hasUnreadReviewServiceAsk(task, detail, reviewSupport = {}) {
-  if (!reviewSupport.verdictDelivery || task?.watched !== true) return false;
+  if (isFinished(task) || !reviewSupport.verdictDelivery || task?.watched !== true) return false;
   if (timelineNeedsCounters(detail)) {
     const count = partialTimelineCount(task, detail, "unread_service_mentions");
     if (count !== null) return count > 0;
@@ -172,7 +172,7 @@ const assignmentNeedsUser = (task, reviewSupport) => task?.assignee?.kind === "u
   !taskIsBlocked(task) && !reviewNeedsAuthor(task, reviewSupport);
 
 const reasonsOf = (task, hasUnreadComment, askedOnly, requiresReply, reviewSupport) => {
-  if (isFinished(task)) return requiresReply ? [ATTENTION_REASONS.inbox] : [];
+  if (isFinished(task)) return [];
   const reasons = [];
   if (!askedOnly && task?.status === "in_review") reasons.push(ATTENTION_REASONS.inReview);
   if (hasUnreadComment || requiresReply) reasons.push(ATTENTION_REASONS.inbox);
@@ -240,7 +240,7 @@ const inboxRowsOf = (feed, projectKey) => new Map(itemsOf(feed)
   .map((row) => [row.task_id, row]));
 
 function attentionGroupOf(task, attention) {
-  if (task.has_pending_asks === true) return NEEDS_YOU_GROUP;
+  if (attention.needsYou && task.has_pending_asks === true) return NEEDS_YOU_GROUP;
   return attention.holdingAgent ? WORKING_GROUP : attention.needsYou ? NEEDS_YOU_GROUP : REST_GROUP;
 }
 

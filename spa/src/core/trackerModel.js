@@ -10,6 +10,20 @@
 // No DOM, no app imports: every renderer and every view reads its labels here,
 // so the same task reads the same way on a row, on a card and on its page.
 
+const reviewFinalStatus = Object.freeze({ merged: "done", closed: "closed", rejected: "closed" });
+
+/** Read canonical status from both current tasks and legacy cached rows. */
+export function taskStatus(task) {
+  const review = task?.review_summary;
+  if (review?.mode === "pull_request" && task.id && review.task_id === task.id && Object.hasOwn(reviewFinalStatus, review.status)) {
+    return reviewFinalStatus[review.status];
+  }
+  if (task?.status === "done") return "done";
+  return task?.state === "closed" ? "closed" : task?.status;
+}
+
+export const isFinished = (task) => ["done", "closed"].includes(taskStatus(task));
+
 /** The five columns of phase 1, in order — what a board draws before
  *  `tasks.columns` has answered, and what it falls back to for a bridge that
  *  does not serve the verb. `status` is a slug string rather than an enum

@@ -333,6 +333,17 @@ CREATE TRIGGER IF NOT EXISTS tracker_notice_close_insert
         INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
         VALUES (NEW.id, NEW.task_id, 'closed', 0);
     END;
+-- Reopening always has its own eligibility anchor. Keep this trigger
+-- separate so stores with the earlier move and close triggers pick it up.
+CREATE TRIGGER IF NOT EXISTS tracker_notice_reopen_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') = 'reopened'
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
+        VALUES (NEW.id, NEW.task_id, 'reopened', 0);
+    END;
 
 -- W1: the relation is the sole writable dependency authority. Old tasks
 -- acquire neither edges nor dispatch authority when these empty tables land.

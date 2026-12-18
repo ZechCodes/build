@@ -75,11 +75,12 @@ pub(in crate::app::tracker) fn defer_inline_notices(
     write: &TaskWrite,
     notices: &mut TrackerNotices,
 ) {
-    let Some(event) = write
-        .events
-        .iter()
-        .find(|event| matches!(event.kind, TaskEventKind::Moved | TaskEventKind::Closed))
-    else {
+    let Some(event) = write.events.iter().find(|event| {
+        matches!(
+            event.kind,
+            TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
+        )
+    }) else {
         return;
     };
     let queue = &app.board_notices;

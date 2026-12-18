@@ -3,6 +3,7 @@
 import { sourceDraftParams } from './sourceDraft.js';
 import { bridgeCapabilities } from './changeEvents.js';
 import { App } from '../appState.js';
+import { onDevicesChanged } from '../devices.js';
 import { readCached, subscribeCache, mergeCachedAtomically } from './localCache.js';
 import { readUiRecord, subscribeUiRecords } from './localUiStore.js';
 import { uiAddress } from './localUiState.js';
@@ -45,10 +46,19 @@ export async function readCreateWorkspaceTargets() {
     features:Object.fromEntries(rows.map((row,index)=>[devices[index].id,row.features])),
     visits:(await readUiRecord(visitsAddress))?.value || [],attempts:rows.flatMap(row=>row.attempts) };
 }
+const targetCacheKinds = new Set(['projects','environments','workspaces','environment-support']);
+function affectsTargetCache({deviceId,entityId,kind,sub}) {
+  if (deviceId === undefined) return true; // Full-cache eviction.
+  if (entityId || sub) return false;
+  return App.devices?.some(device => device.id === deviceId)
+    && (kind === undefined || targetCacheKinds.has(kind));
+}
+
 export function followCreateWorkspaceTargets(listener) {
-  const stop = subscribeCache({},listener);
+  const stopCache = subscribeCache({},address=>{if(affectsTargetCache(address))listener();});
+  const stopDevices = onDevicesChanged(listener);
   const stopVisits = subscribeUiRecords(visitsAddress,listener);
-  return ()=>{stop();stopVisits();};
+  return ()=>{stopCache();stopDevices();stopVisits();};
 }
 function workspaceOptions({name='',isolation=''}) {
   return {...(name.trim() ? {name}:{}),...(isolation ? {isolation}:{})};

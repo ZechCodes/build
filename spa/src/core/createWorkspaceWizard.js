@@ -5,10 +5,11 @@ import { environmentWizardSupported } from './environmentSupport.js';
 import { go } from '../app.js';
 import { messageOf } from './text.js';
 import { openModal } from './modal.js';
+import { patchCreateWorkspaceForm } from './createWorkspaceFormPatch.js';
 import { branchNamePreview } from './toolbarModel.js';
 import { uiAddress, watchUiState, updateUiState } from './localUiState.js';
 import { readUiRecord, deleteUiDraftsIfUnwritten } from './localUiStore.js';
-import { createWorkspaceWizardBodyHtml, createWorkspaceWizardHtml, wireWizardAdvanced, workspaceSourcesHtml, targetText, wizardTargets, sameTarget } from './createWorkspaceWizardRender.js';
+import { createWorkspaceWizardBodyHtml, createWorkspaceWizardHtml, wireWizardAdvanced, workspaceSourcesHtml, targetText, wizardTargets } from './createWorkspaceWizardRender.js';
 export { createWorkspaceWizardBodyHtml, createWorkspaceWizardHtml, createWorkspaceTargetSummaryHtml, wireWizardAdvanced } from './createWorkspaceWizardRender.js';
 import { optionalProjectName, createWorkspaceWizardModel } from './createWorkspaceWizardModel.js';
 import { openCreateWorkspaceProgress } from './createWorkspaceProgress.js';
@@ -38,20 +39,6 @@ function pickerKey(event,body) {
 function initialFocusSelector(state,name=false) {
   if(state.page===2)return '#create-environment-device, [data-folder-add]';
   return state.presetTarget || name ? '#create-work-input':'#create-workspace-search';
-}
-function rememberWizardFocus(body) {
-  const focused=document.activeElement;
-  if(!body.contains(focused))return {};
-  return {element:focused,id:focused.id,kind:focused.dataset.kind,key:focused.dataset.createKey,selection:focused.selectionStart};
-}
-function restoreWizardFocus(body,{element,id,kind,key,selection}) {
-  if(element?.isConnected){element.focus({preventScroll:true});return;}
-  let restored=id && body.querySelector(`#${id}`);
-  if(key)restored=[...body.querySelectorAll('[data-create-target]')].find(row=>row.dataset.kind===kind && row.dataset.createKey===key)
-    || body.querySelector('#create-workspace-search');
-  if(!restored)return;
-  restored.focus({preventScroll:true});
-  if(restored.type==='text' && selection!=null)restored.setSelectionRange(selection,selection);
 }
 function deviceSupportsWizard(snapshot,deviceId) {
   const features=snapshot.features?.[deviceId];
@@ -146,8 +133,17 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(['succeeded','failed','result_expired'].includes(attempt.state))await showProgress(attempt.operationId);
   }
   function restoreDraft(value) {
-    if(!value || detached || JSON.stringify(value) === JSON.stringify(draftOf(state))) return;
-    Object.assign(state,value);if(state.page===3)state.page=1;updateModel();paint();
+    if(!value || detached) return;
+    const current=draftOf(state);
+    const changes=Object.fromEntries(Object.entries(value).filter(([key,next])=>JSON.stringify(next)!==JSON.stringify(current[key])));
+    if(!Object.keys(changes).length)return;
+    // The folder chooser holds the source it opened for. Copying an equivalent
+    // source list on draft readback would close it during an unrelated edit.
+    const environmentDraft=changes.environmentDraft;
+    if(environmentDraft && JSON.stringify(environmentDraft.sources)===JSON.stringify(current.environmentDraft.sources)) {
+      environmentDraft.sources=current.environmentDraft.sources;
+    }
+    Object.assign(state,changes);if(state.page===3)state.page=1;updateModel();paint();
   }
   function save() {syncEnvironmentTarget();void draft.write(draftOf(state));}
   function dispose() {if(detached)return;detached=true;closeFolderBrowser(modal.body);stop();draft.dispose();}
@@ -192,26 +188,22 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const selector=initialFocusSelector(state,shortcut);
     modal.body.querySelector(selector)?.focus();
   }
-  function paint(keepPicker=false) {
+  function paint() {
     if(detached) return;
-    const focus=rememberWizardFocus(modal.body);
-    const scrollTop=modal.body.querySelector('[data-create-scroll]')?.scrollTop || 0;
-    state.pageTransition=modal.body.dataset.createPage !== String(state.page);
-    modal.body.dataset.createPage=String(state.page);
-    if(keepPicker)paintSelection();else modal.body.innerHTML=createWorkspaceWizardBodyHtml(state);
+    const body=modal.body;
+    const page=String(state.page);
+    if(body.dataset.createPage===page) {
+      const targetButton=document.activeElement?.closest('[data-create-target]');
+      patchCreateWorkspaceForm(body,createWorkspaceWizardBodyHtml(state));
+      if(targetButton && !targetButton.isConnected)body.querySelector('#create-workspace-search')?.focus({preventScroll:true});
+    } else {
+      const scrollTop=body.querySelector('[data-create-scroll]').scrollTop;
+      state.pageTransition=true;
+      body.dataset.createPage=page;
+      body.innerHTML=createWorkspaceWizardBodyHtml(state);
+      body.querySelector('[data-create-scroll]').scrollTop=scrollTop;
+    }
     wire();
-    restoreWizardFocus(modal.body,focus);
-    modal.body.querySelector('[data-create-scroll]').scrollTop=scrollTop;
-  }
-  function paintSelection() {
-    const template=document.createElement('template');template.innerHTML=createWorkspaceWizardBodyHtml(state);
-    modal.body.querySelector('#create-advanced-body')?.remove();
-    modal.body.querySelector('.create-workspace-bottom').replaceWith(template.content.querySelector('.create-workspace-bottom'));
-    const targets=wizardTargets(state).flatMap(section=>section.targets);
-    modal.body.querySelectorAll('[data-create-target]').forEach(button=>{
-      const selected=sameTarget(targets[Number(button.dataset.createTarget)],state.target);
-      button.setAttribute('aria-pressed',String(selected));button.querySelector('.create-selected').textContent=selected ? '✓':'';
-    });
   }
   function changeAddedDevice(deviceId) {
     if(!state.target || state.target.deviceId===deviceId)return;
@@ -224,7 +216,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       else {state.error='This device needs an update to create a project in this environment.';paint();}
       return;
     }
-    changeAddedDevice(target.deviceId);state.target=target;state.page=1;state.error='';updateAdvanced();save();paint(true);
+    changeAddedDevice(target.deviceId);state.target=target;state.page=1;state.error='';updateAdvanced();save();paint();
   }
   async function handoffLegacy(target) {
     await cancel();

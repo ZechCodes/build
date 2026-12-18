@@ -65,13 +65,8 @@ export function isImageAttachment(mime) {
   return String(mime || "").startsWith("image/");
 }
 
-function clipboardFiles({ files: fileList, items }) {
+function mergeClipboardItemFiles(fileList, items) {
   const files = [...(fileList ?? [])];
-  // DataTransfer.files is the file projection of the same ordered items.
-  // Chromium may assign a different lastModified to the bitmap wrapper from
-  // getAsFile(), so use the browser's FileList directly when available.
-  if (files.length && typeof FileList !== "undefined" && fileList instanceof FileList) return files;
-
   // Some sources only expose items. For an array-backed clipboard that
   // supplies both lists, pair shared File references one occurrence at a time.
   const unmatched = files.slice();
@@ -89,7 +84,13 @@ function clipboardFiles({ files: fileList, items }) {
 /// Files win over accompanying text, which can just be the copied filename.
 export function pasteIntent(clipboardData) {
   if (!clipboardData) return { files: [], asFile: null };
-  const files = clipboardFiles(clipboardData);
+  const fileList = clipboardData.files;
+  // DataTransfer.files is the file projection of the same ordered items.
+  // Chromium may assign a different lastModified to the bitmap wrapper from
+  // getAsFile(), so use the browser's FileList directly when available.
+  const files = fileList?.length && typeof FileList !== "undefined" && fileList instanceof FileList
+    ? [...fileList]
+    : mergeClipboardItemFiles(fileList, clipboardData.items);
   if (files.length) return { files, asFile: null };
   const text = clipboardData.getData?.("text/plain") ?? "";
   return { files: [], asFile: text.length > LARGE_PASTE_CHARS ? text : null };

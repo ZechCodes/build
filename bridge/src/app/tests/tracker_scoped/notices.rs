@@ -376,7 +376,11 @@ fn board_move_does_not_notify_a_tracker_who_became_the_pending_holder() {
         ),
     );
     // Count wakes from the parked move after the assignment's own notices.
-    state.lock().unwrap().delivery_queue.clear_queued();
+    {
+        let mut app = state.lock().unwrap();
+        app.delivery_queue.lapse_settle_windows();
+        app.delivery_queue.take_ready(|_| false);
+    }
     parked.release();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(mover.join().unwrap()["ok"], true);
@@ -385,11 +389,10 @@ fn board_move_does_not_notify_a_tracker_who_became_the_pending_holder() {
     assert!(store.operation(&intent.operation_id).unwrap().is_none());
     assert_eq!(notice_count(&store, &peer, &task), 1);
     assert_eq!(notice_count(&store, &agent, &task), 0);
-    let app = state.lock().unwrap();
-    let woken: Vec<_> = app
-        .delivery_queue
-        .queued()
-        .map(|turn| turn.agent_id.as_str())
-        .collect();
-    assert_eq!(woken, [peer.as_str()]);
+    let mut app = state.lock().unwrap();
+    app.delivery_queue.lapse_settle_windows();
+    let woken = app.delivery_queue.take_ready(|_| false);
+    assert_eq!(woken.len(), 1);
+    assert_eq!(woken[0].agent_id, peer);
+    assert_eq!(woken[0].phase, "task_notice");
 }

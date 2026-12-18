@@ -294,7 +294,8 @@ function paintProjectList(list, painted, projectKey) {
   list.onkeydown = onListKeydown;
   const scroll = list.scrollTop;
   const heldActiveKey = focusedActiveCapture(list);
-  const count = drawProjects(list, shown, heldActiveKey, offlineDeviceIds, projectKey);
+  const shownProjects = projects.filter((project) => matchesProject(project, projectKey));
+  const count = drawProjects(list, shown, heldActiveKey, offlineDeviceIds, shownProjects);
   list.scrollTop = scroll;
   paintErrors(list);
   paintOfflineRows(list, entryOf, offlineDeviceIds);
@@ -353,9 +354,9 @@ function activeProjectKey(activeKey) {
 /** The projects face: any workspaces whose project nothing lists, then one
  *  block per project — every machine's, each head naming its machine where two
  *  machines use that project name. */
-function drawProjects(list, shown, heldActiveKey, offlineDeviceIds, projectKey) {
+function drawProjects(list, shown, heldActiveKey, offlineDeviceIds, projects) {
   const { unsorted, blocks } = workspaceProjectBlocks(
-    shown, projects.filter((project) => matchesProject(project, projectKey)), App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
+    shown, projects, App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
     heldActiveKey, environmentNavigation,
   );
   entries = [...unsorted, ...blocks.flatMap((block) => [...block.entries, ...block.recent])];

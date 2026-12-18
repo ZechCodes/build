@@ -6,7 +6,7 @@
 
 import { $ } from "../dom.js";
 import { App, go } from "../app.js";
-import { inboxListRouteChanged, mountInboxList, setInboxView } from "./inboxView.js";
+import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
 import { ICON_CHAT_OVERVIEW, ICON_SETTINGS } from "./icons.js";
@@ -62,7 +62,7 @@ function paintAttentionCount(count) {
 
 function chooseView(view) {
   if (viewRecord) void viewRecord.write({ view });
-  else setInboxView(view);
+  else showView(view);
 }
 
 function wireViewSwitch() {
@@ -70,8 +70,8 @@ function wireViewSwitch() {
     const button = event.target.closest("[data-inbox-view]");
     if (button) chooseView(button.dataset.inboxView);
   };
-  setInboxView("inbox");
-  viewRecord = watchUiState(VIEW_ADDRESS, (saved) => setInboxView(saved?.view === "projects" ? "projects" : "inbox"));
+  showView("inbox");
+  viewRecord = watchUiState(VIEW_ADDRESS, (saved) => showView(saved?.view === "projects" ? "projects" : "inbox"));
 }
 
 export function paintBridgeUpdateMark() {

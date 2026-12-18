@@ -57,6 +57,7 @@ import {
 } from "./inboxProjects.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
+import { openInboxProject } from "./inboxCreateProject.js";
 import { openNewRepo } from "../sheets/newRepo.js";
 import { branchOptions, mergeCaptureRows } from "./compose.js";
 import { pendingCaptureRows, subscribePendingCaptures } from "./composeView.js";
@@ -973,6 +974,13 @@ export function unmountInboxList() {
 
 // Keep the task editor and its styles out of the shell until creation is requested.
 async function openCreateEditor(kind, projectKey, anchor) {
+  if (kind === "project") {
+    const deviceId = App.deviceFilter;
+    const devices = App.devices.filter(device => !deviceId || device.id === deviceId);
+    const screen = openInboxProject({ deviceId, devices, anchor, navigate: openCreated });
+    await screen.ready.catch(error => notifyError("Could not open New Project", messageOf(error)));
+    return;
+  }
   const owner = conversations;
   try {
     const { openInboxCreate } = await import("./inboxCreate.js");

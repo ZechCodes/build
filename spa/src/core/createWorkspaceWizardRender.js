@@ -25,7 +25,7 @@ export function wizardTargets(state) {
 function targetHtml(target,index,state) {
   const selected=sameTarget(target,state.target);
   return `<div class="create-target-row"><button type="button" class="create-target" data-create-target="${index}" data-kind="${target.kind}" data-create-key="${esc(target.key || `${target.deviceId}/${target.id}`)}" aria-pressed="${selected}"${state.busy ? ' disabled':''}>
-    ${glyph(target)}<span class="create-target-copy"><span>${esc(target.label || target.name)}</span><span class="sub">${esc(target.description || 'Creates a new task board')}${target.empty ? ' · Resume…' : ''}</span></span>${deviceHtml(target)}<span class="create-selected" aria-hidden="true">${selected ? '✓':''}</span></button>
+    ${glyph(target)}<span class="create-target-copy"><span>${esc(target.label || target.name)}</span><span class="sub">${esc(target.description || 'Creates a new task board')}${target.empty && !state.projectOnly ? ' · Resume…' : ''}</span></span>${deviceHtml(target)}<span class="create-selected" aria-hidden="true">${selected ? '✓':''}</span></button>
     ${target.kind==='new-environment' ? `<button type="button" class="btn" data-create-edit${state.busy ? ' disabled':''} aria-label="Edit new environment">Edit</button>`:''}</div>`;
 }
 function pickerHtml(state) {
@@ -38,7 +38,7 @@ function pickerHtml(state) {
 function nameHtml(state) {
   const target=state.target;
   const outcome=target?.kind === 'project' ? "Uses this project's task board":'Creates a new task board';
-  return `<div class="create-name"><div class="create-name-heading"><label class="create-label" for="create-work-input">Name (optional)</label>
+  return `<div class="create-name"><div class="create-name-heading"><label class="create-label" for="create-work-input">${state.projectOnly ? "Project name" : "Name"} (optional)</label>
     ${target ? `<p class="create-target-summary">${createWorkspaceTargetSummaryHtml(target)}</p>`:''}</div>
     ${target ? `<p class="sub create-outcome" title="${esc(outcome)}">${esc(outcome)}</p>`:''}
     <input id="create-work-input" type="text" ${fieldTraits('identifier','go')} value="${esc(state.name || '')}"${state.busy ? ' disabled':''}>
@@ -49,7 +49,7 @@ export function workspaceSourcesHtml(state) {
   return [...(state.target.sources || []), ...added].map(source=>`<li>${esc(source.path || source.remote || source.name)}</li>`).join('');
 }
 function advancedBodyHtml(state) {
-  if(!state.target)return '<p>Choose a project or environment first.</p>';
+  if(!state.target)return state.projectOnly ? '<p>Choose an environment first.</p>' : '<p>Choose a project or environment first.</p>';
   const target=state.target;
   return `<label class="create-label" for="create-work-isolation">Isolation</label><select id="create-work-isolation"${state.busy ? ' disabled':''}>
     ${isolationOptionsHtml(state.isolation,null,{inheritLabel:target.kind === 'project' ? 'Inherit project setting':"Inherit environment's setting"})}</select>
@@ -62,7 +62,8 @@ function advancedHtml(state) {
 }
 function primaryActionHtml(state) {
   if(state.page===2)return `<button class="btn primary" type="button" data-create-next${state.busy ? ' disabled':''}>Use environment</button>`;
-  return `<button class="btn primary" type="button" data-create-go${state.busy || state.operationId ? ' disabled':''}>${state.busy ? 'Creating…':'Create workspace'}</button>`;
+  const label = state.projectOnly ? "Create project" : "Create workspace";
+  return `<button class="btn primary" type="button" data-create-go${state.busy || state.operationId ? ' disabled':''}>${state.busy ? 'Creating…' : label}</button>`;
 }
 function wizardActionsHtml(state) {
   const disabled=state.busy ? ' disabled':'';
@@ -72,7 +73,7 @@ function wizardActionsHtml(state) {
 }
 function searchHtml(state) {
   if(state.page===2 || state.presetTarget)return '';
-  return `<label class="create-label" for="create-workspace-search">Find a project or environment</label><input id="create-workspace-search" type="search" ${fieldTraits('search')} value="${esc(state.query || '')}"${state.busy ? ' disabled':''}>`;
+  return `<label class="create-label" for="create-workspace-search">${state.projectOnly ? "Find an environment" : "Find a project or environment"}</label><input id="create-workspace-search" type="search" ${fieldTraits('search')} value="${esc(state.query || '')}"${state.busy ? ' disabled':''}>`;
 }
 function resumeHtml(state) {
   return state.operationId ? `<p class="create-resume" role="status" tabindex="0">Still creating ‹${esc(state.name || 'workspace')}›… <button class="btn" type="button" data-create-resume>View progress</button></p>`:'';
@@ -82,7 +83,7 @@ function pageContentHtml(state) {
   return state.presetTarget ? '':pickerHtml(state);
 }
 export function createWorkspaceWizardBodyHtml(state) {
-  return `<div class="create-workspace-page${state.pageTransition ? ' create-workspace-page-enter':''}"><header class="create-workspace-top">${state.page===2 ? '':`<h3 id="create-workspace-title">New workspace</h3>`}${searchHtml(state)}</header>
+  return `<div class="create-workspace-page${state.pageTransition ? ' create-workspace-page-enter':''}"><header class="create-workspace-top">${state.page===2 ? '':`<h3 id="create-workspace-title">${state.projectOnly ? "New project" : "New workspace"}</h3>`}${searchHtml(state)}</header>
     <div class="create-workspace-scroll" data-create-scroll>${pageContentHtml(state)}</div>
     <div class="create-workspace-bottom">${state.page===2 ? '':nameHtml(state)+advancedHtml(state)}${resumeHtml(state)}<div class="warn create-error" role="alert" tabindex="0"${state.error ? '':' hidden'}>${esc(state.error || '')}</div>${wizardActionsHtml(state)}</div></div>`;
 }

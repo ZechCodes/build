@@ -17,7 +17,11 @@ import { openCreateWorkspaceLegacy } from './createWorkspaceLegacy.js';
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets, submitCreateWorkspace,
   createLegacyWorkspace, cacheCreatedResources, createdWorkspaceRoute, discardCreatedProject, discardCreatedEnvironment, consumeCreateWorkspaceAttempt } from './createWorkspaceTargets.js';
 export { createWorkspaceWizardModel } from './createWorkspaceWizardModel.js';
-const draftOf = state => ({target:state.target,page:state.page,name:state.name,isolation:state.isolation,operationId:state.operationId,continues:state.continues,landed:state.landed,environmentDraft:state.environmentDraft,addedSources:state.addedSources,advancedExpanded:state.advancedExpanded});
+const draftOf = state => ({
+  target:state.target,page:state.page,name:state.name,isolation:state.isolation,operationId:state.operationId,
+  continues:state.continues,landed:state.landed,environmentDraft:state.environmentDraft,addedSources:state.addedSources,
+  advancedExpanded:state.advancedExpanded,...(state.projectOnly ? {projectOnly:true}:{}),
+});
 async function deleteDraft(address) {
   const record=await readUiRecord(address);
   if(record) await deleteUiDraftsIfUnwritten([{address,record}],()=>true);
@@ -53,13 +57,18 @@ function supportsWorkspaceWizard(snapshot,options) {
   const ids=new Set([...Object.keys(snapshot.support || {}),...Object.keys(snapshot.features || {})]);
   return [...ids].some(id=>deviceSupportsWizard(snapshot,id));
 }
-function retainedCreationAttempt(snapshot,options) {
+function attemptMatchesIntent({draft},options) {
+  if(Boolean(draft.projectOnly)!==Boolean(options.projectOnly))return false;
+  if(options.projectOnly)return !options.deviceId || draft.target.deviceId===options.deviceId;
   const fixedProject=options.fixedProject ?? Boolean(options.projectId);
-  return (snapshot.attempts || []).filter(row=>!fixedProject ||
-    row.draft.target.id===options.projectId && row.draft.target.deviceId===options.deviceId)
-    .sort((left,right)=>(right.localOrder ?? right.createdAt ?? 0)-(left.localOrder ?? left.createdAt ?? 0))[0];
+  return !fixedProject || draft.target.id===options.projectId && draft.target.deviceId===options.deviceId;
 }
-const wizardDraftAddress=options=>uiAddress({deviceId:options.deviceId,entityId:options.projectId || options.environmentId,view:'create-workspace',kind:'draft'});
+function retainedCreationAttempts(snapshot,options) {
+  return (snapshot.attempts || []).filter(row=>attemptMatchesIntent(row,options))
+    .sort((left,right)=>(right.localOrder ?? right.createdAt ?? 0)-(left.localOrder ?? left.createdAt ?? 0));
+}
+const wizardDraftAddress=options=>uiAddress({deviceId:options.deviceId,entityId:options.projectId || options.environmentId,
+  view:options.projectOnly ? 'create-project':'create-workspace',kind:'draft'});
 function openLegacySurface(options,savedDraft) {
   const target=!options.projectId && savedDraft?.target?.kind === 'project' ? savedDraft.target:null;
   return openCreateWorkspaceLegacy({...options,...(target ? {projectId:target.id,deviceId:target.deviceId,projectName:target.name}:{}),
@@ -67,8 +76,9 @@ function openLegacySurface(options,savedDraft) {
 }
 function openCreationSurface(options,snapshot,savedDraft) {
   if(supportsWorkspaceWizard(snapshot,options))return mountCreateWorkspaceWizard(options,snapshot,null,savedDraft);
-  const attempt=retainedCreationAttempt(snapshot,options);
+  const [attempt]=retainedCreationAttempts(snapshot,options);
   if(attempt)return mountCreateWorkspaceWizard(options,snapshot,attempt);
+  if(options.projectOnly)return options.onUnsupported?.();
   return options.fromShortcut ? null : openLegacySurface(options,savedDraft?.continues ? savedDraft:undefined);
 }
 export function openCreateWorkspaceWizard(options = {}) {
@@ -94,8 +104,8 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   if(savedDraft)Object.assign(state,savedDraft);
   if(state.page===3)state.page=1;
   updateAdvanced();
-  const opener=document.activeElement;
-  const address=uiAddress({deviceId:options.deviceId,entityId:options.projectId || options.environmentId,view:'create-workspace',kind:'draft'});
+  const opener=options.opener || document.activeElement;
+  const address=wizardDraftAddress(options);
   if(recoveryAttempt)return recoverProgress(recoveryAttempt);
   let legacyScreen=null;
   let detached=false,submitting=false,readGeneration=0;
@@ -123,9 +133,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
 
   async function recoverAttempt() {
     if(detached)return;
-    const attempts=(snapshot.attempts || []).filter(row=>!fixedProject ||
-      row.draft.target.id===options.projectId && row.draft.target.deviceId===options.deviceId);
-    const latest=[...attempts].sort((left,right)=>(right.localOrder ?? right.createdAt ?? 0)-(left.localOrder ?? left.createdAt ?? 0));
+    const latest=retainedCreationAttempts(snapshot,options);
     const attempt=state.operationId ? latest.find(row=>row.operationId===state.operationId):latest[0];
     if(!attempt)return;
     Object.assign(state,attempt.draft,{operationId:attempt.operationId,page:1});updateModel();paint();
@@ -280,7 +288,10 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   }
   async function submit() {
     if(submitting || state.operationId) return;
-    if(!state.target){state.error='Choose a project or environment.';paint();modal.body.querySelector('#create-workspace-search')?.focus();return;}
+    if(!state.target){
+      state.error=state.projectOnly ? 'Choose an environment.' : 'Choose a project or environment.';
+      paint();modal.body.querySelector('#create-workspace-search')?.focus();return;
+    }
     if(!validSubmission())return;
     submitting=true;state.busy=true;state.error='';paint();
     try {

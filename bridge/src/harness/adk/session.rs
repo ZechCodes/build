@@ -2,7 +2,7 @@ use super::activity::ActivitySlot;
 use super::process_output::{ChildExit, ProcessOutput};
 use super::protocol::{PendingInterrupt, ProtocolState, ACTIVITY_BACKLOG};
 use super::reader::ProtocolReader;
-use crate::harness::surfaces::{AgentSurfaces, SurfaceRevision};
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity, SurfaceRevision};
 use crate::harness::{
     ActivityReport, AgentSession, AgentStatus, HarnessError, SessionStatusSnapshot, Turn,
     TurnChoiceSupport,
@@ -538,8 +538,13 @@ impl AgentSession for AdkSession {
         self.state.lock().unwrap().surfaces.snapshot()
     }
 
-    fn surface_activity_inputs(&self) -> Vec<crate::harness::surfaces::RunningSurface> {
-        self.state.lock().unwrap().surfaces.activity_inputs()
+    fn surface_activity(&self) -> SurfaceActivity {
+        self.state.lock().unwrap().surfaces.activity_summary()
+    }
+
+    fn surfaces_with_activity(&self) -> (Option<AgentSurfaces>, SurfaceActivity) {
+        let state = self.state.lock().unwrap();
+        (state.surfaces.snapshot(), state.surfaces.activity_summary())
     }
 
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {

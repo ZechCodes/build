@@ -24,6 +24,7 @@ pub struct SurfaceLedger {
     pub(super) shell_outputs: HashMap<String, PathBuf>,
     pub(super) pending_checklist_creates: HashMap<String, PendingChecklistCreate>,
     pub(super) pending_subagent_choices: HashMap<String, SubagentChoice>,
+    activity: SurfaceActivity,
 }
 
 use super::execution::*;
@@ -167,18 +168,24 @@ impl SurfaceLedger {
         self.pending_checklist_creates.len()
     }
 
-    pub(crate) fn activity_inputs(&self) -> Vec<RunningSurface> {
-        RunningSurface::capture(self.subagents.iter(), &self.shells, &self.workflows).collect()
+    pub(crate) fn activity_summary(&self) -> SurfaceActivity {
+        self.activity
+    }
+
+    fn refresh_activity(&mut self) {
+        self.activity =
+            SurfaceActivity::from_execution(self.subagents.iter(), &self.shells, &self.workflows);
     }
 
     pub fn snapshot(&self) -> Option<AgentSurfaces> {
+        #[cfg(test)]
+        LEDGER_SNAPSHOTS.with(|snapshots| snapshots.set(snapshots.get() + 1));
         let (workflows, workflow_omissions) =
             bounded_terminal_entries(&self.workflows, |workflow| {
                 matches!(workflow.state.as_deref(), Some(DONE | FAILED))
             });
-        let (subagents, subagent_omissions) = bounded_terminal_entries(&self.subagents, |agent| {
-            matches!(agent.state.as_deref(), Some(DONE | FAILED))
-        });
+        let (subagents, subagent_omissions) =
+            bounded_terminal_entries(&self.subagents, SurfaceAgent::is_finished);
         let (shells, shell_omissions) = bounded_terminal_entries(&self.shells, |shell| {
             matches!(shell.state.as_deref(), Some(DONE | FAILED))
         });
@@ -275,7 +282,11 @@ impl SurfaceLedger {
                     state: Some(RUNNING.to_string()),
                     phases: Vec::new(),
                 };
-                upsert_by_id(&mut self.workflows, started)
+                let changed = upsert_by_id(&mut self.workflows, started);
+                if changed {
+                    self.refresh_activity();
+                }
+                changed
             }
             "task_progress" => {
                 let reported = match event["workflow_progress"].as_array() {
@@ -307,6 +318,7 @@ impl SurfaceLedger {
             self.workflow_omissions += trim_terminal_entries(&mut self.workflows, |entry| {
                 matches!(entry.state.as_deref(), Some(DONE | FAILED))
             });
+            self.refresh_activity();
         }
         changed
     }
@@ -321,7 +333,11 @@ impl SurfaceLedger {
                     .as_str()
                     .and_then(|call_id| self.pending_subagent_choices.get(call_id));
                 let started = started_subagent(&accumulated, task_id, event, spawn_choice);
-                upsert_by_id(&mut self.subagents, started)
+                let changed = upsert_by_id(&mut self.subagents, started);
+                if changed {
+                    self.refresh_activity();
+                }
+                changed
             }
             "task_progress" => match held_named(&mut self.subagents, task_id) {
                 Some(held) => {
@@ -410,6 +426,7 @@ impl SurfaceLedger {
             self.subagent_omissions += trim_terminal_entries(&mut self.subagents, |entry| {
                 matches!(entry.state.as_deref(), Some(DONE | FAILED))
             });
+            self.refresh_activity();
         }
         changed
     }
@@ -433,6 +450,8 @@ impl SurfaceLedger {
     }
 
     fn apply_shell(&mut self, shell_id: &str, reported: ShellReport) -> bool {
+        let activity_may_change =
+            !matches!(&reported, ShellReport::Tailed(tail) if tail.exit_code.is_none());
         let changed = match reported {
             ShellReport::Started { description } => {
                 let started = SurfaceShell {
@@ -518,6 +537,9 @@ impl SurfaceLedger {
                 .unwrap_or(true);
             if terminal {
                 self.shell_outputs.remove(shell_id);
+            }
+            if activity_may_change {
+                self.refresh_activity();
             }
         }
         changed

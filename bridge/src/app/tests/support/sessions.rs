@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::app::AppMutex;
+use crate::harness::surfaces::SurfaceActivity;
 
 /// What a dictated session was asked to do, still readable once the daemon
 /// owns the session itself — an `Arc<dyn AgentSession>` in a tab cannot be
@@ -44,6 +45,7 @@ pub(in crate::app::tests) struct DictatedSession {
     quiet: Duration,
     log: SessionLog,
     surfaces: Option<AgentSurfaces>,
+    surface_activity: SurfaceActivity,
     watched_surface_revision: Option<tokio::sync::watch::Receiver<u64>>,
     watched_status: Option<tokio::sync::watch::Receiver<crate::harness::SessionStatusSnapshot>>,
     watched_receipts: Option<tokio::sync::watch::Receiver<crate::harness::TurnReceiptSnapshot>>,
@@ -65,6 +67,7 @@ impl DictatedSession {
             quiet: Duration::ZERO,
             log: SessionLog::default(),
             surfaces: None,
+            surface_activity: SurfaceActivity::default(),
             watched_surface_revision: None,
             watched_status: None,
             watched_receipts: None,
@@ -83,6 +86,7 @@ impl DictatedSession {
         mut self,
         surfaces: AgentSurfaces,
     ) -> DictatedSession {
+        self.surface_activity = surfaces.activity_summary();
         self.surfaces = Some(surfaces);
         self
     }
@@ -260,11 +264,8 @@ impl AgentSession for DictatedSession {
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.surfaces.clone()
     }
-    fn surface_activity_inputs(&self) -> Vec<crate::harness::surfaces::RunningSurface> {
-        self.surfaces
-            .as_ref()
-            .map(AgentSurfaces::activity_inputs)
-            .unwrap_or_default()
+    fn surface_activity(&self) -> SurfaceActivity {
+        self.surface_activity
     }
     fn surfaces_changed(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.watched_surface_revision.clone()

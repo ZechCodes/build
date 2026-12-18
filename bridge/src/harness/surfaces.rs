@@ -122,25 +122,31 @@ pub struct SurfaceShell {
 
 /// The live execution facts needed by roster readers. Full surface snapshots
 /// also carry labels, results, checklist state and shell output.
-#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SurfaceActivity {
     agents_running: usize,
     background_running: bool,
     since: Option<u64>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static EXECUTION_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LEDGER_SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn surface_read_work() -> (usize, usize) {
+    (
+        EXECUTION_SCANS.with(std::cell::Cell::get),
+        LEDGER_SNAPSHOTS.with(std::cell::Cell::get),
+    )
+}
+
 impl AgentSurfaces {
     #[cfg(test)]
-    pub(crate) fn activity_inputs(&self) -> Vec<RunningSurface> {
-        RunningSurface::capture(self.subagents.iter(), &self.shells, &self.workflows).collect()
-    }
-
     pub(crate) fn activity_summary(&self) -> SurfaceActivity {
-        SurfaceActivity::from_running(RunningSurface::capture(
-            self.subagents.iter(),
-            &self.shells,
-            &self.workflows,
-        ))
+        SurfaceActivity::from_execution(self.subagents.iter(), &self.shells, &self.workflows)
     }
 
     pub(crate) fn has_background_work(&self) -> bool {
@@ -181,21 +187,17 @@ impl AgentSurfaces {
     /// Once the session ends, only reported completions belong in execution
     /// history. The last running observations have no known outcome.
     pub(crate) fn retain_finished_execution(&mut self) {
-        let finished =
-            |state: Option<&str>| matches!(state, Some(execution::DONE | execution::FAILED));
-        self.shells.retain(|shell| finished(shell.state.as_deref()));
-        self.subagents
-            .retain(|agent| finished(agent.state.as_deref()));
+        self.shells
+            .retain(|shell| finished_execution(shell.state.as_deref()));
+        self.subagents.retain(SurfaceAgent::is_finished);
         self.workflows
-            .retain(|workflow| finished(workflow.state.as_deref()));
+            .retain(|workflow| finished_execution(workflow.state.as_deref()));
         for phase in self
             .workflows
             .iter_mut()
             .flat_map(|workflow| &mut workflow.phases)
         {
-            phase
-                .agents
-                .retain(|agent| finished(agent.state.as_deref()));
+            phase.agents.retain(SurfaceAgent::is_finished);
         }
     }
 
@@ -222,54 +224,44 @@ impl AgentSurfaces {
     }
 }
 
+impl SurfaceAgent {
+    pub(crate) fn is_finished(&self) -> bool {
+        finished_execution(self.state.as_deref())
+    }
+}
+
+fn finished_execution(state: Option<&str>) -> bool {
+    matches!(state, Some(execution::DONE | execution::FAILED))
+}
+
 fn is_running_surface(state: Option<&str>) -> bool {
     matches!(state, Some(execution::RUNNING | "working" | "in_progress"))
 }
 
-/// An active surface's inputs for the digest, without its body or metadata.
-pub enum RunningSurface {
-    Agent(Option<u64>),
-    Shell(Option<u64>),
-    Workflow,
-}
-
-impl RunningSurface {
-    pub(super) fn capture<'a>(
-        agents: impl Iterator<Item = &'a SurfaceAgent> + 'a,
-        shells: &'a [SurfaceShell],
-        workflows: &'a [SurfaceWorkflow],
-    ) -> impl Iterator<Item = Self> + 'a {
-        let agents = agents
-            .filter(|agent| agent.state.as_deref() == Some(execution::RUNNING))
-            .map(|agent| Self::Agent(agent.started_at));
-        let shells = shells
+impl SurfaceActivity {
+    // Provider writers refresh this aggregate when execution state changes.
+    pub(super) fn from_execution<'a>(
+        agents: impl Iterator<Item = &'a SurfaceAgent>,
+        shells: &[SurfaceShell],
+        workflows: &[SurfaceWorkflow],
+    ) -> Self {
+        #[cfg(test)]
+        EXECUTION_SCANS.with(|scans| scans.set(scans.get() + 1));
+        let mut activity = Self::default();
+        for agent in agents.filter(|agent| agent.state.as_deref() == Some(execution::RUNNING)) {
+            activity.agents_running += 1;
+            activity.observe_start(agent.started_at);
+        }
+        for shell in shells
             .iter()
             .filter(|shell| is_running_surface(shell.state.as_deref()))
-            .map(|shell| Self::Shell(shell.started_at));
-        let workflows = workflows
-            .iter()
-            .find(|workflow| is_running_surface(workflow.state.as_deref()))
-            .map(|_| Self::Workflow);
-        agents.chain(shells).chain(workflows)
-    }
-}
-
-impl SurfaceActivity {
-    pub(crate) fn from_running(surfaces: impl IntoIterator<Item = RunningSurface>) -> Self {
-        let mut activity = Self::default();
-        for surface in surfaces {
-            match surface {
-                RunningSurface::Agent(started_at) => {
-                    activity.agents_running += 1;
-                    activity.observe_start(started_at);
-                }
-                RunningSurface::Shell(started_at) => {
-                    activity.background_running = true;
-                    activity.observe_start(started_at);
-                }
-                RunningSurface::Workflow => activity.background_running = true,
-            }
+        {
+            activity.background_running = true;
+            activity.observe_start(shell.started_at);
         }
+        activity.background_running |= workflows
+            .iter()
+            .any(|workflow| is_running_surface(workflow.state.as_deref()));
         activity
     }
 

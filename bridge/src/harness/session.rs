@@ -21,7 +21,7 @@ use tokio::sync::{broadcast, watch};
 use crate::harness::adk::bounded_activity_text;
 #[cfg(test)]
 use crate::harness::adk::ACTIVITY_TEXT_LIMIT;
-use crate::harness::surfaces::AgentSurfaces;
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity};
 use crate::models::ModelChoice;
 
 /// Things that can go wrong starting or driving a harness session.
@@ -513,10 +513,14 @@ pub trait AgentSession: Send + Sync {
         None
     }
 
-    /// Sessions with live surface activity capture the compact roster inputs
-    /// separately from the full detail snapshot.
-    fn surface_activity_inputs(&self) -> Vec<crate::harness::surfaces::RunningSurface> {
-        Vec::new()
+    /// Copy cached activity for roster reads without walking or cloning surfaces.
+    fn surface_activity(&self) -> SurfaceActivity {
+        SurfaceActivity::default()
+    }
+
+    /// Providers with mutable activity capture both values from the same state.
+    fn surfaces_with_activity(&self) -> (Option<AgentSurfaces>, SurfaceActivity) {
+        (self.surfaces(), self.surface_activity())
     }
 
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {

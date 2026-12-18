@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use crate::harness::surfaces::{AgentSurfaces, RunningSurface, SurfaceActivity};
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity};
 use crate::harness::{AgentSession, AgentStatus, SessionOutput, SessionStatusSnapshot};
 use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
@@ -308,8 +308,9 @@ pub(in crate::app) struct AgentDigestFacts {
 pub(in crate::app) enum CapturedAgentSurfaces {
     #[default]
     Empty,
-    Activity(Vec<RunningSurface>),
+    Activity(SurfaceActivity),
     Detail {
+        activity: SurfaceActivity,
         snapshot: Box<AgentSurfaces>,
         sequences: HashMap<String, u64>,
         live: bool,
@@ -320,18 +321,16 @@ impl CapturedAgentSurfaces {
     pub(in crate::app) fn render(self) -> (SurfaceActivity, Option<Value>) {
         match self {
             Self::Empty => (SurfaceActivity::default(), None),
-            Self::Activity(inputs) => (SurfaceActivity::from_running(inputs), None),
+            Self::Activity(activity) => (activity, None),
             Self::Detail {
+                activity,
                 mut snapshot,
                 sequences,
                 live,
             } => {
-                let activity = if live {
-                    snapshot.activity_summary()
-                } else {
+                if !live {
                     snapshot.retain_finished_execution();
-                    SurfaceActivity::default()
-                };
+                }
                 let surfaces = snapshot.wire_value(&|id| sequences.get(id).copied());
                 (activity, Some(surfaces))
             }
@@ -342,22 +341,30 @@ impl CapturedAgentSurfaces {
 fn capture_agent_surfaces(tab: &Tab, live: bool, include_surfaces: bool) -> CapturedAgentSurfaces {
     if !include_surfaces {
         return if live {
-            CapturedAgentSurfaces::Activity(tab.session.surface_activity_inputs())
+            CapturedAgentSurfaces::Activity(tab.session.surface_activity())
         } else {
             CapturedAgentSurfaces::Empty
         };
     }
-    let Some(snapshot) = tab.session.surfaces() else {
-        return CapturedAgentSurfaces::Empty;
+    let (snapshot, activity) = tab.session.surfaces_with_activity();
+    let activity = if live {
+        activity
+    } else {
+        SurfaceActivity::default()
+    };
+    let Some(snapshot) = snapshot else {
+        return CapturedAgentSurfaces::Activity(activity);
     };
     // Only the referenced call sequences travel with the snapshot.
     let sequences = snapshot
         .subagents
         .iter()
+        .filter(|agent| live || agent.is_finished())
         .filter_map(|agent| agent.spawning_call_id.as_ref())
         .filter_map(|id| Some((id.clone(), tab.call_sequences.get(id)?.sequence)))
         .collect();
     CapturedAgentSurfaces::Detail {
+        activity,
         snapshot: Box::new(snapshot),
         sequences,
         live,

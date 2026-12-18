@@ -1841,3 +1841,61 @@ fn ledger_retains_all_live_subagents_and_bounds_cached_terminal_history() {
         Some(5)
     );
 }
+
+#[test]
+fn adk_activity_tracks_all_live_rows_late_shell_stamps_and_tail_completion() {
+    const LIVE_AGENTS: usize = 130;
+    let mut ledger = SurfaceLedger::for_claude(1);
+    for index in 0..LIVE_AGENTS {
+        assert!(ledger.read_task_event(
+            "task_started",
+            &json!({ "task_id": format!("agent-{index}"), "task_type": "local_agent" }),
+        ));
+    }
+    assert_eq!(snapshot_of(&ledger).subagents.len(), LIVE_AGENTS);
+    assert_eq!(ledger.activity_summary().agents_running, LIVE_AGENTS);
+
+    // Exercise two known agent starts alongside the undated ADK starts.
+    ledger.subagents[0].started_at = Some(3_000);
+    ledger.subagents[1].started_at = Some(5_000);
+    assert!(ledger.read_task_event(
+        "task_started",
+        &json!({ "task_id": "shell", "task_type": "local_bash" }),
+    ));
+    let check_activity = |ledger: &SurfaceLedger, agents_running, background_running, since| {
+        let expected = SurfaceActivity {
+            agents_running,
+            background_running,
+            since,
+        };
+        assert_eq!(ledger.activity_summary(), expected);
+        assert_eq!(snapshot_of(ledger).activity_summary(), expected);
+    };
+    check_activity(&ledger, LIVE_AGENTS, true, Some(3_000));
+
+    let finish_agent = |ledger: &mut SurfaceLedger, index| {
+        assert!(ledger.read_task_event(
+            "task_notification",
+            &json!({ "task_id": format!("agent-{index}"), "status": "completed" }),
+        ));
+    };
+    finish_agent(&mut ledger, 0);
+    check_activity(&ledger, LIVE_AGENTS - 1, true, Some(5_000));
+    assert!(ledger.read_tool_answer(
+        "Bash",
+        "shell-launch",
+        &json!({ "tool_use_result": { "backgroundTaskId": "shell" } }),
+        "Output is being written to: /tmp/activity-parity-shell.log",
+        1_000,
+    ));
+    check_activity(&ledger, LIVE_AGENTS - 1, true, Some(1_000));
+
+    for index in 2..LIVE_AGENTS {
+        finish_agent(&mut ledger, index);
+    }
+    check_activity(&ledger, 1, true, Some(1_000));
+    assert!(ledger.read_shell_tail("shell", tail_reading(&["finished"], Some(0))));
+    check_activity(&ledger, 1, false, Some(5_000));
+    finish_agent(&mut ledger, 1);
+    check_activity(&ledger, 0, false, None);
+}

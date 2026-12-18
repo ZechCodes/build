@@ -227,7 +227,7 @@ fn settle_candidate(
     stop: &AtomicBool,
     now: i64,
 ) -> Result<bool, String> {
-    let Some(ClaimedNotice { app, notice }) = claim_custody(state, timer, facts, now)? else {
+    let Some(ClaimedNotice { app, notice }) = claim_custody(state, timer, facts, stop, now)? else {
         return Ok(false);
     };
     let active = ActiveReservation::enter(Reservation::from(app));
@@ -243,6 +243,7 @@ fn claim_custody<'state, 'facts>(
     state: &'state AppMutex,
     timer: &'state FrameTimer,
     facts: &'facts CustodyFacts,
+    stop: &AtomicBool,
     now: i64,
 ) -> Result<Option<ClaimedNotice<'state, 'facts>>, String> {
     let mut app = discover_custody(state, timer);
@@ -257,6 +258,9 @@ fn claim_custody<'state, 'facts>(
                     before();
                 }
                 let mut app = timer.lock(state);
+                if stop.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
                 return Ok(app
                     .prepare_custody(facts, now)?
                     .map(|notice| ClaimedNotice { app, notice }));

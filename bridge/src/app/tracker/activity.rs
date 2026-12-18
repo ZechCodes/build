@@ -197,21 +197,25 @@ impl AppState {
             return;
         };
         let now = crate::store::now_rfc3339();
-        for task in open
+        for candidate in open
             .into_iter()
             .filter(|task| !task.is_finished() && task.links.links_workspace(workspace_id))
         {
-            match self.task_has_review(&task.id) {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(error) => {
-                    eprintln!(
-                        "check review on task {} during workspace finish: {error}",
-                        task.id
-                    );
-                    continue;
-                }
-            }
+            // Closing a child can clear its parent's stall marker and advance
+            // the parent's row version before we reach it in this loop.
+            let task =
+                match self.reload_workspace_finish_task(&candidate.id, &project_path, workspace_id)
+                {
+                    Ok(Some(task)) => task,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        eprintln!(
+                            "check task {} during workspace finish: {error}",
+                            candidate.id
+                        );
+                        continue;
+                    }
+                };
             let mut write = TaskWrite::by(Actor::User, task);
             super::edits::move_to(
                 &mut write,
@@ -226,11 +230,25 @@ impl AppState {
         }
     }
 
-    fn task_has_review(&self, task_id: &str) -> Result<bool, String> {
-        self.tracker_store()?
+    fn reload_workspace_finish_task(
+        &self,
+        task_id: &str,
+        project_path: &str,
+        workspace_id: &str,
+    ) -> Result<Option<Task>, String> {
+        let store = self.tracker_store()?;
+        let Some(task) = store.load_tracker_task(task_id).stored()?.filter(|task| {
+            task.project_path == project_path
+                && task.state == TaskState::Open
+                && task.links.links_workspace(workspace_id)
+        }) else {
+            return Ok(None);
+        };
+        Ok(store
             .load_review(task_id)
-            .map(|review| review.is_some())
-            .map_err(|error| error.to_string())
+            .stored()?
+            .is_none()
+            .then_some(task))
     }
 
     /// Every task of the project that links the workspace or the branch,

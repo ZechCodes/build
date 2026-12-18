@@ -103,7 +103,8 @@
 .conversation-row button[aria-current] :is(.conversation-name, .conversation-icon) { color:var(--selected-text, var(--accent)); }
 .conversation-row button:focus-visible { outline-offset:-2px; }
 .conversation-icon { display:grid; place-items:center; color:var(--dim); }
-.conversation-icon, .conversation-row .conversation-icon svg { width:15px; height:15px; }
+.conversation-icon .rail-harness-icon { color:inherit; }
+.conversation-icon, .conversation-icon .rail-harness-icon, .conversation-row .conversation-icon svg { width:15px; height:15px; }
 .conversation-name, .conversation-context { grid-column:2; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .conversation-name { font-size:13px; font-weight:500; color:var(--secondary, var(--ink2)); }
 .conversation-row:has(.conversation-count) .conversation-name { font-weight:650; color:var(--text, var(--ink)); }

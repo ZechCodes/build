@@ -97,18 +97,19 @@ describe("a message", () => {
     expect(clock.title).toContain("10:12");
   });
 
-  it("opens an author's run with avatar, bold name and clock time, and continues it without them", () => {
+  it("gives every comment its own card with avatar, author and clock", () => {
     const [, first, second] = drawn([
       comment({ id: "tc-1", task_id: TASK, author: agent, created_at: "2026-08-21T10:12:00", body: "First **point**" }),
       comment({ id: "tc-2", task_id: TASK, author: agent, created_at: "2026-08-21T10:13:00", body: "Second" }),
     ]);
 
-    expect(first.querySelector(".task-chat-head .task-avatar")).not.toBeNull();
-    expect(first.querySelector("strong.task-chat-name").textContent).toBe("Atlas");
+    expect(first.querySelector(".task-comment-card > .task-entry-head .task-avatar")).not.toBeNull();
+    expect(first.querySelector("strong.task-actor-name").textContent).toBe("Atlas");
     expect(first.querySelector("time[data-chat-clock]").textContent).toBe("10:12 AM");
     expect(first.querySelector(".task-chat-body strong").textContent).toBe("point");
     expect(first.dataset.taskChatRows).toBe("tc-1");
-    expect(second.querySelector(".task-avatar, .task-chat-name")).toBeNull();
+    expect(second.querySelector(".task-comment-card > .task-entry-head strong").textContent).toBe("Atlas");
+    expect(second.querySelector("time[data-chat-clock]").textContent).toBe("10:13 AM");
     expect(second.querySelector(".task-chat-body").textContent.trim()).toBe("Second");
   });
 
@@ -120,10 +121,10 @@ describe("a message", () => {
       comment({ id: "tc-3", task_id: TASK, author: agent, created_at: "2026-08-21T10:14:00", body: "Reply" }),
       event({ id: "te-1", task_id: TASK, actor: user, at: "2026-08-21T10:15:00", kind: "moved" }),
     ]);
-    expect(first.querySelector(".task-chat-head .chat-avatar.is-user svg.lucide-user")).not.toBeNull();
-    expect(second.querySelector(".chat-avatar, .task-chat-head")).toBeNull();
-    expect(first.querySelector(".task-chat-user-body").textContent.trim()).toBe("First");
-    expect(second.querySelector(".task-chat-user-body").textContent.trim()).toBe("Second");
+    expect(first.querySelector(".task-entry-head .chat-avatar.is-user svg.lucide-user")).not.toBeNull();
+    expect(second.querySelector(".task-entry-head .chat-avatar.is-user")).not.toBeNull();
+    expect(first.querySelector(".task-comment-card.task-chat-user-body .task-chat-body").textContent.trim()).toBe("First");
+    expect(second.querySelector(".task-comment-card.task-chat-user-body .task-chat-body").textContent.trim()).toBe("Second");
     for (const row of [reply, activity]) {
       expect(row.querySelector(".chat-avatar.is-user, .task-chat-user-body")).toBeNull();
     }
@@ -139,7 +140,7 @@ describe("a message", () => {
     const [, question] = drawn([ask]);
     const [, dismissing] = drawn([ask], { dismissingAsks: new Set(["tc-1"]) });
 
-    expect(question.querySelector(".task-chat-question-label").textContent).toBe("Question for you");
+    expect(question.querySelector(".task-comment-card .task-chat-question-label").textContent).toBe("Question for you");
     expect(question.querySelector(".task-chat-question .task-chat-body").textContent.trim()).toBe("Ship it?");
     expect(question.querySelector("[data-task-chat-dismiss]").dataset.taskChatDismiss).toBe("tc-1");
     expect(dismissing.querySelector("[data-task-chat-dismiss]").disabled).toBe(true);

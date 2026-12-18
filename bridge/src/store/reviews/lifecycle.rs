@@ -3,6 +3,7 @@
 use super::*;
 use crate::reviews::model::ReviewBranchBinding;
 use crate::store::task_secret_receipts::{ObservedTaskActivity, TaskSecretMutation};
+use crate::store::tracker::append_activity_with_dependency_causes;
 use crate::store::{
     ReadTransaction, TaskSecretAcceptance, TaskSecretRequest, TrackerTaskPublication,
 };
@@ -227,8 +228,6 @@ pub(in crate::store) fn save_activity_in_tx(
             .clone_from(&before.watch_started_after);
         task.dismissed_through.clone_from(&before.dismissed_through);
     }
-    let events = terminal_retry_events(&before, &task, events);
-    let events = events.as_ref();
     let header = load_header(tx, &task.id)?;
     if let Some(header) = &header {
         if let Some(expected) = expected_review_version {
@@ -264,37 +263,17 @@ pub(in crate::store) fn save_activity_in_tx(
     let mut additional = apply_opinions(tx, &mut saved, comments, header, now)?;
     additional.extend(saved.end_tracking_on_finish(&before, now));
     write_tracker_task(tx, &saved)?;
-    append_activity(tx, comments, events)?;
-    append_activity(tx, &[], &additional)?;
+    // Terminal-to-terminal metadata and history writes can share a timestamp
+    // with a queued release. Only this write's readiness change owns a cause.
+    let readiness_changed = before.is_finished() != saved.is_finished();
+    append_activity_with_dependency_causes(tx, comments, events, readiness_changed)?;
+    append_activity_with_dependency_causes(tx, &[], &additional, readiness_changed)?;
     let saved = if before.stalled.is_some() || saved.stalled.is_some() || before.is_finished() {
         require_task(tx, &saved.id)?
     } else {
         saved
     };
     Ok((saved, additional))
-}
-
-/// Repeating the same terminal outcome carries only independent changes.
-fn terminal_retry_events<'a>(
-    before: &Task,
-    task: &Task,
-    events: &'a [TaskEvent],
-) -> std::borrow::Cow<'a, [TaskEvent]> {
-    if !before.is_finished() || before.terminal_status() != task.terminal_status() {
-        return std::borrow::Cow::Borrowed(events);
-    }
-    std::borrow::Cow::Owned(
-        events
-            .iter()
-            .filter(|event| {
-                !matches!(
-                    event.kind,
-                    TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
-                )
-            })
-            .cloned()
-            .collect(),
-    )
 }
 
 fn preserve_unmoved_lifecycle(current: &Task, task: &Task, events: &[TaskEvent]) -> Task {

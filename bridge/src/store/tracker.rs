@@ -836,6 +836,15 @@ pub(super) fn append_activity(
     comments: &[TaskComment],
     events: &[TaskEvent],
 ) -> Result<(), StoreError> {
+    append_activity_with_dependency_causes(tx, comments, events, true)
+}
+
+pub(super) fn append_activity_with_dependency_causes(
+    tx: &Transaction,
+    comments: &[TaskComment],
+    events: &[TaskEvent],
+    readiness_changed: bool,
+) -> Result<(), StoreError> {
     let mut stall_activity = super::task_stalls::TaskStallTouches::default();
     for comment in comments {
         let inserted = tx
@@ -877,7 +886,9 @@ pub(super) fn append_activity(
             )?;
         }
     }
-    super::waiting_on::note_activity(tx, events)?;
+    if readiness_changed {
+        super::waiting_on::note_activity(tx, events)?;
+    }
     super::delivery_intents::note_activity(tx, events)?;
     stall_activity.clear(tx)
 }

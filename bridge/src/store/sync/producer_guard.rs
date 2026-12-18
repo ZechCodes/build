@@ -310,8 +310,8 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "task_stalls.rs::set_marker -> tracker_tasks",
         "task_summaries.rs::reset_table -> <dynamic>",
         "terminal_attention.rs::save_terminal_interaction -> attention",
-        "tracker.rs::append_activity -> tracker_comments",
-        "tracker.rs::append_activity -> tracker_events",
+        "tracker.rs::append_activity_with_dependency_causes -> tracker_comments",
+        "tracker.rs::append_activity_with_dependency_causes -> tracker_events",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> <dynamic>",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> reviews",
         "tracker.rs::delete_tracker_tasks_with_checkpoint -> tracker_comments",
@@ -418,7 +418,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
             &["touch_task", "task_written"][..],
         ),
         (
-            "tracker.rs::append_activity",
+            "tracker.rs::append_activity_with_dependency_causes",
             &["on_comment_inserted", "history_append"][..],
         ),
         (

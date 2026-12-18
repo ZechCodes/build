@@ -24,7 +24,6 @@ async function resolvedStyles(url) {
 
 async function useProductionStyles(page) {
   const css = await resolvedStyles(new URL("../../src/styles.css", import.meta.url));
-  await page.evaluate(() => document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => node.remove()));
   await page.addStyleTag({ content: css });
 }
 
@@ -35,7 +34,7 @@ for (const width of [390, 1280]) {
       await useProductionStyles(page);
       if (width < 900) await page.locator("#inbox-open").click();
       await page.locator("#inbox-rail [data-layout-menu]:visible").first().click();
-      if (process.env.INBOX_CAPTURE_DIR) await page.screenshot({ path: `${process.env.INBOX_CAPTURE_DIR}/${width}.png` });
+      if (process.env.INBOX_CAPTURE_DIR) await page.locator(".layout-menu").screenshot({ path: `${process.env.INBOX_CAPTURE_DIR}/${width}.png` });
       const rows = page.locator(".layout-menu .layout-option");
       expect(await rows.count()).toBe(3);
       for (const row of await rows.all()) {

@@ -33,17 +33,20 @@ function expectPinned(geometry) {
 
 async function expectTaskHeaderRow(page, collapsed) {
   const row = page.locator(".task-head-row");
-  for (const control of [".task-page-state", ".task-number", ".rail-watch", "[data-task-more]"]) {
+  for (const control of [".task-page-state", ".rail-watch", "[data-task-more]"]) {
     expect(await row.locator(control).count()).toBe(1);
   }
+  const issueNumber = collapsed ? ".task-head-compact [aria-current] .task-number" : "[data-task-head-marks] .task-number";
+  expect(await row.locator(issueNumber).textContent()).toBe("#557");
   const state = await row.evaluate((node) => {
     const marks = node.querySelector("[data-task-head-marks]");
+    const compact = node.querySelector(".task-head-compact");
     const title = node.querySelector(".task-head-short-title");
     const actions = node.querySelector(".task-meta-actions");
     const fullTitle = node.closest(".task-page-head").querySelector(".task-page-title");
     return {
       marksVisible: getComputedStyle(marks).opacity === "1",
-      inlineTitleVisible: getComputedStyle(title).opacity === "1",
+      inlineTitleVisible: !compact.inert && getComputedStyle(compact).opacity === "1",
       titleMatches: title.textContent === fullTitle.textContent,
       actionsVisible: getComputedStyle(actions).opacity === "1" && actions.getBoundingClientRect().height > 0,
     };

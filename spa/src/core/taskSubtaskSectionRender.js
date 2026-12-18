@@ -115,13 +115,19 @@ export const subtaskSheetHtml = () => subtaskDialogHtml("Sub-tasks", `<div class
   <p class="sub task-subtasks-error" data-subtasks-error role="status" hidden></p>
 </footer>`);
 
-/** Where a sub-task sits, from the cached `parent` digest on its detail. */
-export function parentBreadcrumbHtml(task, context = {}) {
+function parentBreadcrumbContents(task, context) {
   const parent = task?.parent;
   if (context.subtaskSupport?.subtasks !== true || !parent?.id) return "";
   const place = { deviceId: context.deviceId, projectId: context.projectId };
-  return `<nav class="task-page-breadcrumb" aria-label="Parent task">
-      <a href="${esc(subtaskHref(place, parent.id))}">${numberHtml(parent)}<span class="task-breadcrumb-title">${esc(parent.title || "")}</span></a>
-      <span class="task-breadcrumb-sep" aria-hidden="true">›</span>
-    </nav>`;
+  return `<a href="${esc(subtaskHref(place, parent.id))}">${numberHtml(parent)}<span class="task-breadcrumb-title">${esc(parent.title || "")}</span></a><span class="task-breadcrumb-sep" aria-hidden="true">›</span>`;
+}
+
+/** Where a sub-task sits, from the cached `parent` digest on its detail. */
+export function parentBreadcrumbHtml(task, context = {}) {
+  const parent = parentBreadcrumbContents(task, context);
+  return parent ? `<nav class="task-page-breadcrumb" aria-label="Parent task">${parent}</nav>` : "";
+}
+
+export function compactTaskBreadcrumbContents(task, context) {
+  return `${parentBreadcrumbContents(task, context)}<span aria-current="page">${numberHtml(task)}</span>`;
 }

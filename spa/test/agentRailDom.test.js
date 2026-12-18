@@ -8887,7 +8887,7 @@ describe("cached project worker task rows", () => {
     rosterProject("dev-2/p1", "Other device worker"),
   ] });
 
-  it("repaints the action's assignee and keeps the comment card stable", async () => {
+  it("repaints the named task actor and assignee while keeping the comment link", async () => {
     const task = { task_id: "task-worker", number: 536, title: "Worker identity" };
     const notice = { type: "message", data: { id: "worker-notice", sequence: 1, role: "user", from_build: true,
       body: "Please keep the saved comment text on the task.", from_task: task,
@@ -8898,16 +8898,17 @@ describe("cached project worker task rows", () => {
     await pushFeed(snapshot("Astra"));
     await mount({ openAgentId: "ag-1", panelOpen: true });
     const name = () => panel()?.querySelector('[data-task-action="task-worker"] .thread-task-who');
-    const expectCommentCard = () => {
-      const card = panel().querySelector('a.thread-task-notice-card[data-task-notice="task-worker"]');
-      expect(card?.getAttribute("href")).toBe("#/device/dev-1/project/p1/tasks/task-worker");
-      expect(card.textContent.replace(/\s+/g, " ").trim()).toBe("Comment #536 Worker identity");
+    const expectCommentLine = (actor) => {
+      const line = panel().querySelector('[data-task-notice="task-worker"]');
+      const href = "#/device/dev-1/project/p1/tasks/task-worker";
+      expect(line.matches(`a[href="${href}"]`) || line.querySelector(`a[href="${href}"]`)).toBeTruthy();
+      expect(line.title).toBe(`#536 comment from ${actor} — Worker identity`);
     };
     await vi.waitFor(() => expect(name()?.textContent).toBe("Astra"));
-    expectCommentCard();
+    expectCommentLine("Astra");
     await pushFeed(snapshot("Sol"));
     await vi.waitFor(() => expect(name()?.textContent).toBe("Sol"));
-    expectCommentCard();
+    expectCommentLine("Sol");
   });
 });
 

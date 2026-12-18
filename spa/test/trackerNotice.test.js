@@ -241,7 +241,7 @@ describe("the row, in the timeline", () => {
     expect(row.querySelector("details.thread-notice-more")).not.toBeNull();
   });
 
-  it("shows a compact card without the comment body", () => {
+  it("shows a compact line without the comment body", () => {
     const row = paint([item()]);
     expect(row.querySelectorAll("a, span").length).toBeGreaterThan(0);
     expect(row.querySelector(".thread-body")).toBeNull();
@@ -249,17 +249,17 @@ describe("the row, in the timeline", () => {
   });
 
   it.each([
-    ["agent-01M2XXGQ", { "agent-01M2XXGQ": "tasks-spa · Agent 1" }],
-    ["agent-01M2XXGQ", {}],
-    ["project-01M2SCB", {}],
-  ])("keeps actor names and marks out of the comment card (%s, %j)", (actor, agentLabels) => {
+    ["agent-01M2XXGQ", { "agent-01M2XXGQ": "tasks-spa · Agent 1" }, "Agent 1"],
+    ["agent-01M2XXGQ", {}, "Agent 01M2"],
+    ["project-01M2SCB", {}, "Build"],
+  ])("shows the actor name on the comment line (%s, %j)", (actor, agentLabels, name) => {
     document.body.innerHTML = threadHtml(
       { id: "conversation-3", items: [item({ task_notice: { actor, action: "commented" } })] },
       { place: { ...PLACE, projectName: "Build" }, agentLabels },
     );
-    const card = document.querySelector(".thread-task-notice-card");
-    expect(card.textContent.replace(/\s+/g, " ").trim()).toBe("Comment #32 Kanban drag does not persist");
-    expect(card.querySelector(".thread-task-actor-mark, .thread-task-agent-name")).toBeNull();
+    const line = document.querySelector("[data-task-notice]");
+    expect(line.title).toBe(`#32 comment from ${name} — Kanban drag does not persist`);
+    expect(line.querySelector(".thread-task-agent-name").textContent).toBe(name);
   });
 
   it("carries its sequence, so it reads in order and counts as unread", () => {
@@ -312,10 +312,10 @@ describe("the shape of the row", () => {
     expect(said(action_()).classList.contains("thread-task-line")).toBe(true);
   });
 
-  it("includes the title in the comment card and keeps the agent action compact", () => {
-    const card = said(notice_()).querySelector("[data-task-notice]");
-    expect(card.firstElementChild.textContent).toBe("Comment");
-    expect(card.querySelector(".thread-task-notice-target").textContent.trim()).toBe("#32 Kanban drag does not persist");
+  it("keeps the task title on hover and the visible line compact", () => {
+    const line = said(notice_()).querySelector("[data-task-notice]");
+    expect(line.firstElementChild.textContent).toBe("#32");
+    expect(line.title).toContain("Kanban drag does not persist");
     const action = said(action_({ action: "commented" })).querySelector(".thread-task-action");
     expect(action.firstElementChild.matches(".thread-task-said")).toBe(true);
     expect(action.textContent).not.toContain("A title");

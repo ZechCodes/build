@@ -75,7 +75,7 @@ const wizardGeometry = page => page.locator("[data-create-scroll]").evaluate(scr
 it.each([
   { label: "phone touch", width: 390, height: 844, hasTouch: true },
   { label: "desktop mouse", width: 1280, height: 800, hasTouch: false },
-])("floats the environment folder picker through cache redraws with $label", async ({ width, height, hasTouch }) => {
+])("floats the environment folder picker through cache updates with $label", async ({ width, height, hasTouch }) => {
   await layout.withPage(async ({ page, basePath }) => {
     await mountEnvironment(page, basePath);
     const press = locator => hasTouch ? locator.tap() : locator.click();
@@ -96,13 +96,12 @@ it.each([
     expect(await listPath.textContent()).toBe("/projects");
     await press(page.getByRole("checkbox", { name: "Show hidden" }));
 
-    // The listing's own write redraws the wizard as soon as the device replies.
     const beforeListing = await page.locator("#create-workspace-title").elementHandle();
     await page.evaluate(() => window.finishListing());
-    await page.waitForFunction(title => !title.isConnected, beforeListing, { timeout: 5000 });
     expect(await listPath.isVisible()).toBe(true);
     const useApp = page.locator('.browse-list button.use[data-path="/projects/app"]');
     await useApp.waitFor({ timeout: 5000 });
+    expect(await beforeListing.evaluate(title => title.isConnected)).toBe(true);
     const list = page.locator(".browse-list");
     await captureLayout(page, `folder-picker-${width}.png`);
     const picker = page.getByRole("dialog", { name: "Choose folder", exact: true });
@@ -146,7 +145,16 @@ it.each([
         { environment_id: "new", name: "From a push", sources: [] },
       ]);
     });
-    await page.waitForFunction(title => !title.isConnected, beforePush, { timeout: 5000 });
+    await page.evaluate(async () => {
+      const { app, ui } = window.__layoutModules;
+      const address = ui.uiAddress({ deviceId: app.App.devices[0].id, view: "create-workspace", kind: "draft" });
+      await ui.updateUiState(address, draft => ({
+        ...draft, environmentDraft: { ...draft.environmentDraft, name: "Updated environment" },
+      }));
+    });
+    const environmentName = page.getByRole("textbox", { name: "Environment name (optional)" });
+    await expect.poll(() => environmentName.inputValue()).toBe("Updated environment");
+    expect(await beforePush.evaluate(title => title.isConnected)).toBe(true);
     expect(await listPath.isVisible()).toBe(true);
     expect(await page.getByRole("checkbox", { name: "Show hidden" }).isChecked()).toBe(true);
     expect.soft(await list.evaluate(element => element.scrollTop), "folder list scroll offset").toBe(scrollBeforePush);
@@ -157,7 +165,7 @@ it.each([
     expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
     expect(await page.locator("#create-folder-label-0").inputValue()).toBe("Application");
     expect(await page.locator("#create-folder-branch-0").inputValue()).toBe("release");
-    expect(await page.getByRole("textbox", { name: "Environment name (optional)" }).inputValue()).toBe("Release environment");
+    expect(await environmentName.inputValue()).toBe("Updated environment");
     expect(await page.getByRole("combobox", { name: "Isolation" }).inputValue()).toBe("worktree");
     expect(await page.getByRole("textbox", { name: "Git remote URL" }).inputValue()).toBe(remote);
 
@@ -175,6 +183,7 @@ it.each([
     }
 
     await press(page.getByRole("button", { name: "Back", exact: true }));
+    await page.getByRole("button", { name: /From a push/ }).waitFor();
     await press(page.getByRole("button", { name: "Edit new environment" }));
     expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
     await press(page.getByRole("button", { name: "Cancel", exact: true }));

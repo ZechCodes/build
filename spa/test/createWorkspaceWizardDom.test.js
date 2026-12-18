@@ -343,7 +343,7 @@ it('a blank name on an environment target still derives the project name',async(
  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledTimes(1));expect(mocks.submit.mock.calls[0][0].projectName).toBe('Platform 2');expect(mocks.submit.mock.calls[0][0].name).toBe('');
 });
 
-it.each(['insert','remove','reorder'])('restores focused row identity on cache %s rather than reusing its index',async change=>{
+it.each(['insert','remove','reorder'])('keeps keyboard position on cache %s',async change=>{
  const held=snapshot();held.projects.push({id:'p2',deviceId:'d1',name:'Second',sources:[]});mocks.read.mockResolvedValue(held);
  await open({fixedProject:false});
  const focused=dialog().querySelector('[data-create-target]');focused.focus();
@@ -351,10 +351,13 @@ it.each(['insert','remove','reorder'])('restores focused row identity on cache %
  if(change==='remove')held.projects.shift();
  if(change==='reorder')held.projects.reverse();
  mocks.follow();
- await vi.waitFor(()=>expect(focused.isConnected).toBe(false));
  await vi.waitFor(()=>{
-  if(change==='remove')expect(document.activeElement.id).toBe('create-workspace-search');
-  else expect(document.activeElement.textContent).toContain('Payments');
+  const first=dialog().querySelector('[data-create-target]');
+  expect(first.textContent).toContain(change==='insert' ? 'Inserted':'Second');
+  if(change==='remove') {
+   expect(focused.isConnected).toBe(false);
+   expect(document.activeElement.id).toBe('create-workspace-search');
+  } else expect(document.activeElement).toBe(focused);
  });
  if(change!=='remove'){
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));

@@ -29,6 +29,7 @@
 /* Each docked panel is a share of the window, so the page beside it keeps room
    for a split's full rail and a legible preview in the narrowest window the
    layout docks in (test/paneLayout.test.js works the sum). */
+body:is([data-layout="one"], [data-layout="two"]) #shell { padding-left:0; }
 body[data-layout="one"] #shell { --side-space:clamp(300px, 34vw, 472px); }
 body[data-layout="two"] #shell {
   --side-space:calc(var(--list-space) + var(--region-gap) + var(--detail-space)); }
@@ -58,7 +59,7 @@ body[data-layout="workspace"] #shell { --side-space:0px; column-gap:0; }
 /* One face at a time, docked or floating: both fill the panel, and the one
    that is not showing stands just off it. The conversation comes in from the
    right; the list gives way a short step to the left and fades. */
-body:not([data-layout="two"]) #side-panel { overflow:hidden; overflow:clip; border-radius:10px; }
+body:not([data-layout="two"]) #side-panel { overflow:hidden; overflow:clip; border-radius:0 10px 10px 0; }
 body:not([data-layout="two"]) :is(#inbox-rail, #conversation-host) { position:absolute; inset:0; }
 body:not([data-layout="two"])[data-panel-face="detail"] #inbox-rail {
   transform:translateX(-28px); opacity:0; visibility:hidden; pointer-events:none;
@@ -74,10 +75,11 @@ body[data-layout="two"] #side-panel { display:grid; gap:var(--region-gap);
 /* Floating: a card hung under the toolbar's opener, over the page. Shut, it is
    out of sight and takes no press; the page beneath it never moves. */
 body[data-layout="workspace"] #side-panel { position:absolute; z-index:46;
-  top:var(--global-head); left:var(--inbox-popover-left);
+  grid-column:auto; top:var(--global-head); left:0;
   width:var(--float-space);
   height:min(780px, calc(100dvh - var(--global-head) - 12px - env(safe-area-inset-bottom, 0px)));
-  border:1px solid var(--line3, var(--line)); border-radius:10px;
+  /* Keep the card's inner width and let its background paint to the edge. */
+  border:1px solid var(--line3, var(--line)); border-left-color:transparent;
   background:var(--inbox, var(--panel));
   box-shadow:0 18px 48px var(--shadow);
   opacity:0; visibility:hidden; pointer-events:none;
@@ -95,6 +97,11 @@ body[data-layout="workspace"].panel-open #side-panel { opacity:1; visibility:vis
 #conversation-host { display:grid; grid-template:minmax(0, 1fr) / minmax(0, 1fr);
   min-width:0; min-height:0; overflow:hidden; border-radius:10px;
   background:var(--chat, var(--panel)); }
+body:not([data-layout="two"]) #conversation-host { border-radius:0 10px 10px 0; }
+
+/* The floating panel reaches into the safe area. The list already clears it
+   in its own padding, and the conversation needs the same clearance. */
+body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-inset-left, 0px); }
 #conversation-host > * { grid-area:1 / 1; min-width:0; min-height:0; }
 #conversation-host:not([data-conversation="agent"]) > #agent-rail,
 #conversation-host:not([data-conversation="task"]) > #task-chat,

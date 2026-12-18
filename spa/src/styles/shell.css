@@ -41,13 +41,11 @@
 
    The page itself is the seam: the shell is --bg and each region floats on
    --panel above it, so what divides the inbox from the work is a band of page
-   rather than a hairline. --region-gap is that band, stated once; the padding
-   is the same number so the outermost regions stand off the viewport edge by
-   what they stand off each other. */
+   rather than a hairline. --region-gap sets the gutter between regions and
+   the default frame padding. layout.css flushes the docked panel to the left. */
 #shell {
   --region-gap:10px;
   --global-controls-left:calc(var(--region-gap) + env(safe-area-inset-left, 0px));
-  --inbox-popover-left:calc(12px + env(safe-area-inset-left, 0px));
   flex:1 1 auto; /* the body is a viewport-locked flex column; the shell is the row that takes all of it */
   display:grid;
   /* The side panel's track is styles/layout.css's to size; none until it does. */
@@ -81,11 +79,9 @@
   height:var(--toolbar-h); display:flex; align-items:center;
   padding:0 calc((var(--dir-rail) - var(--inbox-toggle)) / 2); pointer-events:none; }
 /* A standing directory rail owns this column's centre, including on devices
-   with a left safe-area inset. Its inbox card follows the same clearance;
-   the toolbar keeps its own safe-area clearance. */
+   with a left safe-area inset. The toolbar keeps its own safe-area clearance. */
 body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
   --global-controls-left:var(--region-gap);
-  --inbox-popover-left:12px;
 }
 #global-controls > * { pointer-events:auto; }
 
@@ -96,7 +92,7 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
      trailing edge, because the band of page beside it is the divide. The inbox
      surface in every layout, so its header and sticky groups stand on one fill. */
   background:var(--inbox, var(--panel)); --dim:var(--shell-chrome-dim);
-  border:0; border-radius:10px; padding:0;
+  border:0; border-radius:0 10px 10px 0; padding:0;
 }
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
    seam at the column edge. `[hidden]` is restated because the display would

@@ -50,11 +50,11 @@ it("tells conversations from tasks by icon and says a row's status", () => {
 });
 
 it("says where a conversation lives on its second line", () => {
-  model.groups.unread = [{ ...row, key: "p" }, { ...row, key: "w", detail: "main" },
+  model.groups.unread = [{ ...row, key: "p", deviceName: "Laptop" }, { ...row, key: "w", detail: "main" },
     { kind: "task", key: "s", title: "Child", number: 9, parent: { number: 3 }, project: "Surf", facts: "In review", unreadCount: 2 }];
   renderInboxGroups(list, model);
   expect([...list.querySelectorAll(".conversation-context")].map((e) => e.textContent))
-    .toEqual(["Build · Project", "Build · main", "Surf · #3 › #9 · In review"]);
+    .toEqual(["Build · Laptop · Project", "Build · main", "Surf · #3 › #9 · In review"]);
 });
 
 it("shows hidden unread messages above the groups", () => {
@@ -78,10 +78,11 @@ it("offers both creation actions through a keyboard menu", () => {
   vi.unstubAllGlobals();
 });
 
-it("shows the actual status of a row staying in its old group and the agent behind a topic", () => {
-  model.groups.unread = [{ ...row, name: "Update rail", agentName: "Tracker", unreadCount: 0, done: true }];
+it("shows the held status and project without repeating the agent name", () => {
+  model.groups.unread = [{ ...row, name: "Tracker", unreadCount: 0, done: true }];
   renderInboxGroups(list, model);
-  expect(list.querySelector(".conversation-context").textContent).toBe("Done · Build · Project · Tracker");
+  expect(list.querySelector(".conversation-name").textContent).toBe("Tracker");
+  expect(list.querySelector(".conversation-context").textContent).toBe("Done · Build · Project");
 });
 
 it("follows keyboard focus to the row or the folded group that now contains it", () => {

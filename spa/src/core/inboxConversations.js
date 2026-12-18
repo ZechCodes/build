@@ -18,6 +18,7 @@ import { agentDisplayName, agentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
 import { conversationUnreadCount, conversationIsWatched } from "./conversationUnread.js";
 import { freshestRosters } from "./inboxRoster.js";
+import { projectPin } from "./projectPin.js";
 import { projectNameOf } from "./inboxProjects.js";
 import { conversationRoute } from "./router.js";
 import { standsOnProjectCheckout, workspaceDisplayName } from "./workspaceModel.js";
@@ -58,10 +59,14 @@ function projectPlace(project) {
   };
 }
 
-const placeAgents = (place, rosterOf, roster = null) =>
-  (roster?.agents || rosterOf(place.projectKey, place.entityId)?.agents || []).map((agent) => ({ place, agent }));
+function placeAgents(place, rosterOf, projectRoster) {
+  const roster = projectRoster?.agents ? projectRoster : rosterOf(place.projectKey, place.entityId);
+  const agents = roster?.agents || [];
+  const pin = place.page.kind === "project" && projectPin(agents, roster?.pinned_agent_id);
+  return agents.map(agent => ({ place, agent, isProjectAgent: agent === pin }));
+}
 
-function chatRow({ place, agent }, projectNames) {
+function chatRow({ place, agent, isProjectAgent }, projectNames) {
   const doneAtMs = timeMs(agent.ended_at);
   return {
     key: chatRowKey(place.projectKey, agent.id),
@@ -80,8 +85,7 @@ function chatRow({ place, agent }, projectNames) {
     pinned: place.pinnedAgentId === agent.id,
     projectKey: place.projectKey,
     project: projectNames.get(place.projectKey) || place.page.projectId,
-    name: agent.topic?.trim() || agentDisplayName(agent),
-    agentName: agentName(agent),
+    name: isProjectAgent && !agentName(agent) ? "Project Agent" : agentDisplayName(agent),
     route: conversationRoute({ ...place.page, agentId: agent.id }),
     unreadCount: conversationUnreadCount(agent),
     working: agentIsRunning(agent),

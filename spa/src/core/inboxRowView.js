@@ -12,9 +12,8 @@ const numbered = (number) => (Number.isSafeInteger(number) ? `#${number}` : null
 const taskPlace = (row) => [numbered(row.parent?.number), numbered(row.number)].filter(Boolean).join(" › ");
 
 const KINDS = Object.freeze({
-  task: { noun: "Task", icon: ICON_SQUARE_CHECK, name: (row) => row.title || row.name, place: taskPlace, agent: () => null },
-  chat: { noun: "Chat", icon: ICON_MESSAGE_CIRCLE, name: (row) => row.name, place: (row) => row.detail || "Project",
-    agent: (row) => (row.name === row.agentName ? null : row.agentName) },
+  task: { noun: "Task", icon: ICON_SQUARE_CHECK, name: (row) => row.title || row.name, place: taskPlace },
+  chat: { noun: "Chat", icon: ICON_MESSAGE_CIRCLE, name: (row) => row.name, place: (row) => row.detail || "Project" },
 });
 
 const kindOf = (row) => KINDS[row.kind] || KINDS.chat;
@@ -29,7 +28,7 @@ function statusOf(row) {
 function contextOf(row, group, status) {
   const kind = kindOf(row);
   const held = row.unreadCount === 0 && status !== GROUP_LABELS[group];
-  return [held && status, row.project, row.deviceName, kind.place(row), kind.agent(row), row.facts].filter(Boolean).join(" · ");
+  return [held && status, row.project, row.deviceName, kind.place(row), row.facts].filter(Boolean).join(" · ");
 }
 
 function clockHtml(row, now) {

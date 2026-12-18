@@ -16,6 +16,7 @@ import { agentModelBadge } from "./agentModelBadge.js";
 // a working boolean, with no stamp to clock it by.
 
 import { agentDisplayName, agentInitials, agentName } from "./agentName.js";
+import { projectPin } from "./projectPin.js";
 import { entityIdOf } from "./entityId.js";
 import { gitStatusCells } from "./gitStatusCells.js";
 import { unreadReasonText } from "./inbox.js";
@@ -28,7 +29,7 @@ import { conversationIsWatched, conversationUnreadCount, rosterUnreadCount } fro
 // One naming table for the whole client (core/modelPicker.js): the new-agent
 // cards, the Account select and the rail's bubbles all say the same word for
 // the same harness.
-export { providerLabel };
+export { projectPin, providerLabel };
 
 /** Only the cached badge values can change model attribution in the timeline.
  *  Roster activity and ordering must not make it rebuild Markdown. */
@@ -246,6 +247,14 @@ export const RAIL_SEPARATOR_ENTRY = Object.freeze({
  *  work item. */
 export const projectInitial = (name) => (String(name || "").trim().slice(0, 1) || "?").toUpperCase();
 
+const projectBubbleTooltip = (pin, unwatched) => {
+  const facts = pin ? agentBubbleTooltip(pin, "Project agent") : {
+    name: "Project agent", work: "", purpose: "Project agent", provider: "", model: "", status: "idle",
+    workingTime: null, news: "",
+  };
+  return { ...facts, watch: unwatched ? "Not watching" : "" };
+};
+
 /**
  * The project's own agent, as a workspace's strip carries it.
  *
@@ -259,22 +268,6 @@ export const projectInitial = (name) => (String(name || "").trim().slice(0, 1) |
  * none open, while they watch none of them; `projectAgentOnTheStrip` says when
  * the strip carries it at all.
  */
-export function projectPin(agents, pinnedAgentId) {
-  if (pinnedAgentId !== undefined) return agents.find((agent) => agent.id === pinnedAgentId);
-  const coordinator = agents.find((agent) => agent.project_role === "coordinator");
-  // A recorded null role does not make a lone worker the coordinator. Older
-  // rows without role or pin fields keep their historical single-agent rule.
-  return coordinator || (agents.length === 1 && !Object.hasOwn(agents[0], "project_role") ? agents[0] : undefined);
-}
-
-const projectBubbleTooltip = (pin, unwatched) => {
-  const facts = pin ? agentBubbleTooltip(pin, "Project agent") : {
-    name: "Project agent", work: "", purpose: "Project agent", provider: "", model: "", status: "idle",
-    workingTime: null, news: "",
-  };
-  return { ...facts, watch: unwatched ? "Not watching" : "" };
-};
-
 export function projectAgentBubble({ name = "", entityId = null, agents = [], active = false, openAgentId = null, pinnedAgentId } = {}) {
   const unwatched = projectAgentMarked(agents, active, openAgentId);
   return {

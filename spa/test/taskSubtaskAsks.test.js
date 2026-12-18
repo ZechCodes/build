@@ -83,10 +83,10 @@ describe("a parent's questions for you", () => {
     expect(durable.register).toHaveBeenCalledWith(expect.objectContaining({ deviceId: "dev-1", projectId: "proj-1", queryParams: params }));
   });
 
-  it("says how many are asking before the asking list is cached, then links them when it lands", async () => {
+  it("waits for cached active children before showing their questions", async () => {
     await seed();
     await mount(parent(2));
-    expect(notice().textContent).toBe("2 need you");
+    expect(notice().hidden).toBe(true);
     expect(slot().hidden).toBe(true);
     expect(links()).toEqual([]);
     await seed({ support: false, children: [asking] });
@@ -109,6 +109,16 @@ describe("a parent's questions for you", () => {
     ] });
     await vi.waitFor(() => expect(reason().textContent).toBe("Mentioned you · Confirm <draft> & sign off?"));
     expect(reason().children).toHaveLength(0);
+  });
+
+  it("drops a finished child before the older parent ask count changes", async () => {
+    await seed({ children: [asking] });
+    await mount(parent(1));
+    expect(links()).toHaveLength(1);
+    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([{ ...asking, status: "closed", has_pending_asks: true }], columns(), 200));
+    await vi.waitFor(() => expect(links()).toHaveLength(0));
+    expect(notice().hidden).toBe(true);
   });
 
   it("shows nothing and holds no scope while no sub-task is asking", async () => {

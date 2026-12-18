@@ -720,12 +720,11 @@ describe("the task", () => {
     expect(host.querySelector(".task-page-body").textContent).toBe("No description.");
   });
 
-  // Open/closed is independent of the Done column: both are shown.
-  it("shows the state and the column as two separate facts", async () => {
+  it("shows legacy Closed as the status", async () => {
     call = vi.fn(async () => answerFor({ state: "closed", status: "in_progress" }));
     await mount();
     expect(host.querySelector(".task-page-state").textContent).toBe("Closed");
-    expect(host.querySelector("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: In progress");
+    expect(host.querySelector("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: Closed");
   });
 
   it("paints from the cache before the bridge answers", async () => {
@@ -1302,6 +1301,60 @@ describe("the composer", () => {
     });
   });
 
+  it.each(["done", "closed"])("keeps the draft when a comment races a move to %s", async (status) => {
+    let current = "in_progress";
+    const label = status === "done" ? "Done" : "Closed";
+    const refusal = `Task #1 is ${label}. Change its status to an active status before commenting.`;
+    call = vi.fn(async (method) => {
+      if (method === "tasks.comment") {
+        current = status;
+        throw Object.assign(new Error(refusal), { error_code: "task_terminal" });
+      }
+      return answerFor({ status: current });
+    });
+    await mount();
+    const field = host.querySelector("#task-comment");
+    field.value = "Keep this draft";
+    field.dispatchEvent(new Event("input"));
+    const form = field.form;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(form.querySelector("[data-task-comment-terminal]").textContent).toContain(label));
+    expect(field.value).toBe("Keep this draft");
+    expect(form.querySelector('[type="submit"]').disabled).toBe(true);
+    expect(host.querySelector("[data-task-status-chip]").disabled).toBe(false);
+    expect(notifyError).toHaveBeenCalledWith("Could not add this comment", refusal);
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(listed("tasks.comment")).toHaveLength(1);
+    for (const method of ["tasks.update", "tasks.close", "tasks.reopen"]) expect(listed(method)).toHaveLength(0);
+  });
+
+  it("allows comments after an explicit move from Closed to Ready", async () => {
+    let status = "closed";
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", {
+      tasks: [], columns: [...columns(), { id: "closed", name: "Closed" }],
+    });
+    call = vi.fn(async (method, params) => {
+      if (method === "tasks.update") status = params.status;
+      return answerFor({ status, state: status === "closed" ? "closed" : "open" });
+    });
+    await mount();
+    await host.querySelector("[data-task-comment-status]").click();
+    const select = document.querySelector("#task-status");
+    expect(select.value).toBe("closed");
+    select.value = "ready";
+    select.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(host.querySelector("#task-comment").readOnly).toBe(false));
+    expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-1", status: "ready" });
+    const field = host.querySelector("#task-comment");
+    field.value = "My follow-up";
+    field.dispatchEvent(new Event("input"));
+    field.form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(listed("tasks.comment")[0][1]).toEqual({
+      task_id: "task-1", body: "My follow-up",
+    }));
+  });
+
   it("says why a refused comment did not land", async () => {
     await mount();
     const field = host.querySelector("#task-comment");
@@ -1321,22 +1374,31 @@ describe("task metadata", () => {
     await flush();
   };
 
-  it("closes an open task from the header menu", async () => {
+  const chooseStatus = (status) => {
+    host.querySelector("[data-task-status-chip]").click();
+    host.querySelector(`.task-meta [data-action="${status}"]`).click();
+  };
+
+  it.each([false, true])("closes from Status with the advertised protocol (canonical=%s)", async (canonical) => {
+    if (canonical) {
+      await trackerCache.writeTasksRecord("dev-1", "proj-1", {
+        tasks: [], columns: [...columns(), { id: "closed", name: "Closed" }],
+      });
+    }
     await mount();
-    expect(taskAction(host, "state").textContent).toBe("Close task");
-    await metadataWrite(() => chooseTaskAction(host, "state"));
-    expect(listed("tasks.close")[0][1]).toEqual({ task_id: "task-1" });
+    await metadataWrite(() => chooseStatus("closed"));
+    const expected = canonical ? "tasks.update" : "tasks.close";
+    expect(listed(expected)[0][1]).toEqual({ task_id: "task-1", ...(canonical ? { status: "closed" } : {}) });
   });
 
-  it("reopens a closed task from the header menu", async () => {
+  it("reopens a legacy closed task by choosing its active status", async () => {
     call = vi.fn(async () => answerFor({ state: "closed" }));
     await mount();
-    expect(taskAction(host, "state").textContent).toBe("Reopen task");
-    await metadataWrite(() => chooseTaskAction(host, "state"));
+    await metadataWrite(() => chooseStatus("in_progress"));
     expect(listed("tasks.reopen")[0][1]).toEqual({ task_id: "task-1" });
   });
 
-  it("names the modal and fields and keeps the state action after Links", async () => {
+  it("names the modal and offers one status field", async () => {
     await mount();
     expect(host.querySelector(".task-rail")).toBeNull();
     const info = openTaskInfo(host);
@@ -1348,10 +1410,7 @@ describe("task metadata", () => {
       expect(label?.textContent).toBe(name);
       expect([...info.querySelectorAll("h2, label")].filter((node) => node.textContent === name)).toHaveLength(1);
     }
-    const state = info.querySelector("[data-task-state]");
-    expect(state.textContent).toBe("Close task");
-    const links = [...info.querySelectorAll("h2, h3")].find((heading) => heading.textContent === "Links");
-    expect(links.compareDocumentPosition(state) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(info.querySelector("#task-status option[value=closed]").textContent).toBe("Closed");
     expect(info.textContent).not.toMatch(/Comma separated|Enter saves|Closing does not move it to Done/);
   });
 
@@ -1404,11 +1463,12 @@ describe("task metadata", () => {
     expect(openAssigneePicker.mock.calls[0][0].current).toBe("agent:agent-1");
   });
 
-  it("keeps the reopen action in Task info without a state hint", async () => {
+  it("keeps the active status options reachable for a closed task", async () => {
     call = vi.fn(async () => answerFor({ state: "closed" }));
     await mount();
     const info = openTaskInfo(host);
-    expect(info.querySelector("[data-task-state]").textContent).toBe("Reopen task");
+    expect(info.querySelector("#task-status").value).toBe("closed");
+    expect(info.querySelector("#task-status option[value=in_progress]")).not.toBeNull();
     expect(info.textContent).not.toContain("Closed tasks keep their column.");
   });
 });
@@ -2144,7 +2204,7 @@ it("repaints mounted task status choices from a columns-only cache publication",
   await local.writeCached(projectColumnsAddress("dev-1", "proj-1"), {
     columns: [{ id: "custom", name: "New column" }, { id: "in_progress", name: "Building" }], columns_read_order: Date.now(),
   });
-  await vi.waitFor(() => expect(labels()).toEqual(["New column", "Building"]), { timeout: 5000 });
+  await vi.waitFor(() => expect(labels()).toEqual(["New column", "Building", "Closed"]), { timeout: 5000 });
   expect(host.querySelector("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: Building");
   expect(listed("tasks.get")).toHaveLength(0);
 });
@@ -2160,11 +2220,11 @@ it("reads offline task status choices independently of a missing whole-list reco
   });
   await mount();
   const labels = () => [...host.querySelectorAll(".task-meta [role=menuitemradio]")].map((option) => option.textContent);
-  expect(labels()).toEqual(["Building"]);
+  expect(labels()).toEqual(["Building", "Closed"]);
   await local.writeCached(projectColumnsAddress("dev-1", "proj-1"), {
     columns: [{ id: "custom", name: "New column" }, { id: "in_progress", name: "Updated" }], columns_read_order: 101,
   });
-  await vi.waitFor(() => expect(labels()).toEqual(["New column", "Updated"]));
+  await vi.waitFor(() => expect(labels()).toEqual(["New column", "Updated", "Closed"]));
   expect(await local.readCanonicalCached(whole)).toBeUndefined();
   expect(call).not.toHaveBeenCalled();
 });
@@ -2179,7 +2239,7 @@ it("observes late embedded project columns without replacing a cached task detai
   call = vi.fn(() => new Promise(() => {}));
   await mount();
   const labels = () => [...host.querySelectorAll(".task-meta [role=menuitemradio]")].map((option) => option.textContent);
-  expect(labels()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done"]);
+  expect(labels()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
   expect(await local.readCanonicalCached(whole)).toBeUndefined();
   expect(await local.readCanonicalCached(metadata)).toBeUndefined();
   const before = await local.readCanonicalCached(detailAddress);
@@ -2188,7 +2248,7 @@ it("observes late embedded project columns without replacing a cached task detai
     tasks: [task({ id: "task-1", project_id: "proj-1", title: "List replica title", body: "List replica body" })],
     columns: [{ id: "custom", name: "New column" }, { id: "in_progress", name: "Building" }],
   });
-  await vi.waitFor(() => expect(labels()).toEqual(["New column", "Building"]));
+  await vi.waitFor(() => expect(labels()).toEqual(["New column", "Building", "Closed"]));
   expect(host.querySelector(".task-page-title").textContent).toBe("Cached detail title");
   expect(host.querySelector(".task-page-body").textContent).toContain("Keep the detail body.");
   expect(await local.readCanonicalCached(detailAddress)).toEqual(before);
@@ -2202,9 +2262,7 @@ it("archived task page keeps navigation and disables its real editors", async ()
   await mount();
   await vi.waitFor(() => expect(host.querySelector("[data-project-archived]")).not.toBeNull());
   const info = openTaskInfo(host);
-  expect(info.querySelector("[data-task-state]").disabled).toBe(true);
   expect(info.querySelector("#task-status").disabled).toBe(true);
   expect(host.querySelector("textarea").disabled).toBe(true);
-  info.querySelector("[data-task-state]").click();
   expect(listed("tasks.close")).toHaveLength(0);
 });

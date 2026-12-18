@@ -3,6 +3,7 @@
 //
 // Pure: HTML in, no DOM, no app imports.
 
+import { taskStatus } from "./trackerModel.js";
 import { esc } from "./text.js";
 import { numberHtml, statusChipHtml } from "./trackerChips.js";
 import { subtaskProgress } from "./trackerSubtaskProgress.js";
@@ -21,7 +22,7 @@ export function subtaskProgressHtml(task, progress) {
 }
 
 const childHtml = (child, { columns, href }) =>
-  `<li><a class="task-subtask-link" href="${esc(href(child))}">${numberHtml(child)}<span class="task-subtask-title">${esc(child.title)}</span></a>${statusChipHtml(columns, child.status)}${child.later === true ? `<span class="task-subtask-later">Later</span>` : ""}</li>`;
+  `<li><a class="task-subtask-link" href="${esc(href(child))}">${numberHtml(child)}<span class="task-subtask-title">${esc(child.title)}</span></a>${statusChipHtml(columns, taskStatus(child))}${child.later === true ? `<span class="task-subtask-later">Later</span>` : ""}</li>`;
 
 // No rows while the counts name children: the list just has not been read.
 const noChildrenHtml = (hasChildren) => (hasChildren ? "" : `<li class="task-subtask-empty">No sub-tasks yet</li>`);
@@ -37,7 +38,7 @@ const disclosureHtml = (task, expanded, listId) =>
 
 /** Progress under the card title, with a disclosure for cached sub-task facts. */
 export function subtaskCardHtml(task, context) {
-  const progress = context.subtaskSupport?.listSubtasks === true ? subtaskProgress(task) : null;
+  const progress = context.subtaskSupport?.listSubtasks === true ? subtaskProgress(task, context.activeChildAsks?.get(task.id) ?? 0) : null;
   const content = subtaskProgressHtml(task, progress);
   if (!content && !progress) return "";
   return `<div class="task-card-subtasks">${content}${progress ? subtaskDisclosureHtml(task, progress, context) : ""}</div>`;

@@ -49,6 +49,12 @@ describe("filters as tasks.list params", () => {
     expect(taskListParams("proj-1")).toEqual({ project_id: "proj-1" });
   });
 
+  it("sends canonical Closed only when the bridge advertises it", () => {
+    const filters = { status: "closed", state: "open" };
+    expect(taskListParams("proj-1", filters, [{ id: "done" }])).toEqual({ project_id: "proj-1" });
+    expect(taskListParams("proj-1", filters, [{ id: "closed" }])).toEqual({ project_id: "proj-1", status: "closed" });
+  });
+
   it("sends each filter under the verb's own param name", () => {
     expect(taskListParams("proj-1", { state: "open", status: "in_review", label: "bug" })).toEqual({
       project_id: "proj-1", state: "open", status: "in_review", label: "bug",
@@ -75,7 +81,7 @@ describe("filters as tasks.list params", () => {
 
 describe("the same narrowing, over the cached list", () => {
   const tasks = [
-    task({ number: 3, state: "closed", status: "done", labels: ["bug"], assignee: { kind: "user" } }),
+    task({ number: 3, state: "closed", status: "ready", labels: ["bug"], assignee: { kind: "user" } }),
     task({ number: 2, status: "in_progress", labels: ["bug", "ui"], assignee: { kind: "agent", agent_id: "agent-7" } }),
     task({ number: 1 }),
   ];
@@ -129,7 +135,7 @@ describe("what the bar offers", () => {
   it("offers every column, including the empty ones", () => {
     const options = filterOptions([], null);
     expect(options.statuses.map((one) => one.value)).toEqual([
-      "", "backlog", "ready", "in_progress", "in_review", "done",
+      "", "backlog", "ready", "in_progress", "in_review", "done", "closed",
     ]);
   });
 

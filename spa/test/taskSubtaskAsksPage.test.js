@@ -109,7 +109,7 @@ it("hides the strip on a child with no sub-tasks and opens an empty sheet from M
 
 it("keeps the strip and its two ask rows while a 29-child task grows to five asks", async () => {
   const children = Array.from({ length: 29 }, (_, index) => ({
-    ...asking, id: `child-${index}`, number: 1300 + index, status: index < 3 ? "ready" : "done",
+    ...asking, id: `child-${index}`, number: 1300 + index, status: index < 5 ? "ready" : "done",
   }));
   const askingChildren = (count) => children.slice(0, count);
   const writeAsks = (count) => cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", params),

@@ -135,12 +135,11 @@ it("archived task and review views disable mutations", async () => {
   await mountTask();
   await vi.waitFor(() => expect(document.querySelector("[data-task-status-chip]")?.disabled).toBe(true));
   const info = openTaskInfo(document.body);
-  for (const selector of ["#task-status", "#task-priority", "#task-labels", "[data-task-info-assign]", "[data-task-state]"]) {
+  for (const selector of ["#task-status", "#task-priority", "#task-labels", "[data-task-info-assign]"]) {
     expect(info.querySelector(selector)?.disabled, selector).toBe(true);
   }
   expect(document.querySelector("[data-task-assign]").disabled).toBe(true);
   expect(document.querySelector("#task-comment").disabled).toBe(true);
-  info.querySelector("[data-task-state]").click();
   expect(callRpc.mock.calls.some(([method]) => method === "tasks.close")).toBe(false);
   App.viewDispose(); App.viewDispose = null;
   await mountTask(true);

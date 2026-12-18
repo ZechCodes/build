@@ -60,12 +60,12 @@ it("submits Close once with the cached version, keeps its stale draft and never 
   expect(host.querySelector('[data-review-reopen]')).toBeNull();
 });
 
-it("offers Reopen only for cached Closed PRs and uses the current version", async () => {
+it.each(["closed", "rejected"])("reopens a cached %s PR through its current version", async (status) => {
   const sent = deferred();
   const repository = { mutate: vi.fn((...args) => { sent.resolve(args); return new Promise(() => {}); }) };
   await mount({ repository });
   expect(host.querySelector('[data-review-reopen]')).toBeNull();
-  controls.update({ ...review, version: 8, state: 'completed', pull_request: { ...review.pull_request, status: 'closed' } });
+  controls.update({ ...review, version: 8, state: 'completed', pull_request: { ...review.pull_request, status } });
   host.querySelector('[data-review-reopen]').click();
   expect(await sent.promise).toEqual(['reopen', { expected_version: 8 }]);
   controls.update({ ...review, version: 9, state: 'completed', pull_request: { ...review.pull_request, status: 'merged' } });

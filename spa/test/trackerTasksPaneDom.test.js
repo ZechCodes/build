@@ -41,7 +41,7 @@ vi.mock("../src/core/changeEvents.js", () => ({
     changes: { subscriptions: true, kinds: carriedKinds },
     // #57: whether this bridge can carry files on a task. A case that sets
     // it false is an older bridge answering, not another machine.
-    tasks: { attachments: carriesAttachments, waitingOn: deviceId === "dev-1" && carriesWaitingOn },
+    tasks: { attachments: carriesAttachments, listPaged: carriesTaskPages, waitingOn: deviceId === "dev-1" && carriesWaitingOn },
   }),
   watchChanges: (registration) => {
     const named = RETIRED.filter((option) => option in registration);
@@ -59,6 +59,7 @@ let carriedKinds = EVERY_KIND;
 /** Whether the bridge under test has `tasks.attach` (1.8). */
 let carriesAttachments = true;
 let carriesWaitingOn = true;
+let carriesTaskPages = false;
 
 const notifyError = vi.fn();
 vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(...args) }));
@@ -235,7 +236,7 @@ it.each(["initial mount", "view change"])("reports unread display hydration fail
     expect(unhandled).toEqual([]);
     expect(notifyError).toHaveBeenCalledWith("Could not read this project's tasks", failure.message);
     expect(notifyError).toHaveBeenCalledTimes(1);
-    expect(columnNames()).toEqual(columns().map((column) => column.name));
+    expect(columnNames()).toEqual([...columns().map((column) => column.name), "Closed"]);
     expect(cardsIn("backlog")).toEqual(["cached-hydration"]);
   } finally {
     spy.mockRestore();
@@ -483,6 +484,7 @@ beforeEach(async () => {
   carriedKinds = EVERY_KIND;
   carriesAttachments = true;
   carriesWaitingOn = true;
+  carriesTaskPages = false;
   away = true;
   reconnecting = true;
   movedListeners = new Set();
@@ -1197,7 +1199,7 @@ describe("the filters", () => {
     await mount();
     await openMenu("status");
     expect(menuRows("status").map((one) => one.dataset.value))
-      .toEqual(["", "backlog", "ready", "in_progress", "in_review", "done"]);
+      .toEqual(["", "backlog", "ready", "in_progress", "in_review", "done", "closed"]);
   });
 
   it("offers a clear only once something is narrowed", async () => {
@@ -1224,7 +1226,7 @@ describe("the board", () => {
   it("draws one column per column the project has, in their order", async () => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
     await board();
-    expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done"]);
+    expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
   });
 
   // A column is what `status` says, not a filter somebody typed.
@@ -1242,7 +1244,7 @@ describe("the board", () => {
     await board();
     call.mockClear();
     await chooseFilter("status", "done");
-    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1", state: "open" });
+    expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1" });
   });
 
   // Hover for a pointer, an info glyph for everything without one — the same
@@ -1250,13 +1252,13 @@ describe("the board", () => {
   it("says what each column means, on hover and behind a glyph", async () => {
     await board();
     const head = host.querySelector('[data-column="in_review"] .task-column-head');
-    expect(head.getAttribute("title")).toContain("ready to be looked at, not that it is accepted");
+    expect(head.getAttribute("title")).toContain("Ready for review");
     const why = head.querySelector(".task-column-why");
     expect(why.open).toBe(false);
     why.querySelector("summary").click();
     expect(why.open).toBe(true);
     expect(why.querySelector(".task-column-note").textContent)
-      .toContain("ready to be looked at, not that it is accepted");
+      .toContain("Ready for review");
   });
 
   it("puts the glyph on every column, empty ones included", async () => {
@@ -1266,15 +1268,10 @@ describe("the board", () => {
     expect(columns.every((one) => one.querySelector(".task-column-why"))).toBe(true);
   });
 
-  // The other half of the complaint: five columns and an open/closed mark with
-  // no legend. The list row dropped its mark with the dots (#28), so the board
-  // — where the mark still is — is where this is now asked.
-  it("says on the open/closed mark that it moves independently of the column", async () => {
-    await mount();
-    host.querySelector('[data-task-view="board"]').click();
-    await flush();
-    expect(host.querySelector(".task-card .task-state").getAttribute("title"))
-      .toContain("The two move independently");
+  it("labels Done and Closed separately on the board", async () => {
+    await board();
+    expect(host.querySelector('[data-column="done"] .task-state').getAttribute("title")).toBe("Done");
+    expect(host.querySelector('[data-column="closed"] .task-column-head').getAttribute("title")).toContain("discarded");
   });
 
   it("switches between the two views", async () => {
@@ -1304,6 +1301,19 @@ describe("moving a card", () => {
     drop("task-12", "in_review");
     await vi.waitFor(() => expect(listed("tasks.update")).toHaveLength(1));
     expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-12", status: "in_review" });
+  });
+
+  it.each([false, true])("moves a board card to Closed using the advertised protocol (%s)", async (canonical) => {
+    const advertised = canonical ? [...columns(), { id: "closed", name: "Closed" }] : columns();
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: advertised });
+    await mount({ view: "board" });
+    call.mockClear();
+    drop("task-12", "closed");
+    const method = canonical ? "tasks.update" : "tasks.close";
+    await vi.waitFor(() => expect(listed(method)).toHaveLength(1));
+    expect(listed(method)[0][1]).toEqual({ task_id: "task-12", ...(canonical ? { status: "closed" } : {}) });
+    await painted(holds(() => expect(cardsIn("closed")).toEqual(["task-12"])), host);
+    expect(cardsIn("done")).not.toContain("task-12");
   });
 
   // The card moves now and the column repaints from the push.
@@ -1948,10 +1958,50 @@ describe("a read that fails because the session dropped", () => {
 
 // #33. The maintainer, deciding the question #28 raised: "If closed means
 // done we shouldn't show them in the default view."
+describe("legacy paged Closed filtering", () => {
+  it.each([false, true])("reads later matches without leaking into Done after a switch (%s)", async (switchToDone) => {
+    carriesTaskPages = true;
+    const completed = task({ id: "bookkeeping", number: 1549, title: "Completed before bookkeeping", status: "done", state: "closed" });
+    const discarded = task({ id: "old-close", number: 1548, title: "Discarded from Ready", status: "ready", state: "closed" });
+    const rejected = task({ id: "old-pr", number: 1547, title: "Rejected pull request", status: "done",
+      review_summary: { mode: "pull_request", task_id: "old-pr", status: "rejected", version: 2 } });
+    const active = task({ id: "active", number: 1550, title: "Still active", status: "ready" });
+    const later = Promise.withResolvers();
+    call = vi.fn(async (method, params) => {
+      if (method !== "tasks.list") return {};
+      if (params.status === "done") return { tasks: [completed, rejected] };
+      if (params.state === "open") return { tasks: [active] };
+      if (params.cursor === "later") return later.promise;
+      return { tasks: [active], next_cursor: "later" };
+    });
+    await mount();
+    await chooseFilter("status", "closed");
+    await vi.waitFor(() => expect(listed("tasks.list").some(([, params]) => params.cursor === "later")).toBe(true));
+    expect(titles()).toEqual([]);
+    if (switchToDone) {
+      const query = trackerCache.tasksQueryAddress("dev-1", "proj-1", { project_id: "proj-1", status: "done" });
+      await cache.writeCached(query, trackerCache.tasksRecord([completed, rejected], columns(), Date.now()));
+      await chooseFilter("status", "done");
+      expect(titles()).toEqual(["Completed before bookkeeping"]);
+      const count = () => [...host.querySelectorAll(".task-group-count")].reduce((sum, node) => sum + Number(node.textContent), 0);
+      expect(count()).toBe(1);
+      later.resolve({ tasks: [completed, discarded, rejected] });
+      await flush();
+      expect(titles()).toEqual(["Completed before bookkeeping"]);
+      expect(count()).toBe(1);
+      await chooseFilter("status", "closed");
+    } else {
+      later.resolve({ tasks: [completed, discarded, rejected] });
+    }
+    await painted(holds(() => expect(titles()).toEqual(["Discarded from Ready", "Rejected pull request"])), host);
+    expect(listed("tasks.list").every(([, params]) => params.status !== "closed" && params.limit === 100)).toBe(true);
+  });
+});
+
 describe("what the tab opens on", () => {
   const OPEN_AND_CLOSED = [
     task({ number: 12, id: "task-12", title: "Still open", state: "open", status: "in_progress" }),
-    task({ number: 11, id: "task-11", title: "Finished with", state: "closed", status: "done" }),
+    task({ number: 11, id: "task-11", title: "Finished with", state: "closed", status: "ready" }),
   ];
 
   /** The bridge, narrowing the way the real one does. */
@@ -1993,8 +2043,8 @@ describe("what the tab opens on", () => {
     await chooseState("closed");
     await painted(holds(() => {
       const row = host.querySelector(".task-row");
-      expect(row.querySelector(".task-closed").textContent).toBe("Closed");
-      expect(row.querySelector(".task-row-facts").firstElementChild.className).toBe("task-closed");
+      expect(row.querySelector(".task-status").textContent).toBe("Closed");
+      expect(row.querySelector(".task-row-facts").firstElementChild.className).toBe("task-status");
     }), host);
   });
 
@@ -2124,13 +2174,13 @@ it("repaints mounted board columns from a columns-only cache publication", async
   await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
   call = vi.fn(() => new Promise(() => {}));
   await mount({ view: "board" });
-  expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done"]);
+  expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
   call.mockClear();
   const { projectColumnsAddress } = await import("../src/core/projectColumnsCache.js");
   await cache.writeCached(projectColumnsAddress("dev-1", "proj-1"), {
     columns: [{ id: "custom", name: "New column" }, { id: "backlog", name: "Queued" }], columns_read_order: Date.now(),
   });
-  await vi.waitFor(() => expect(columnNames()).toEqual(["New column", "Queued"]), { timeout: 5000 });
+  await vi.waitFor(() => expect(columnNames()).toEqual(["New column", "Queued", "Closed"]), { timeout: 5000 });
   expect(cardsIn("backlog")).toEqual([held.id]);
   expect(listed("tasks.list")).toHaveLength(0);
 });
@@ -2159,7 +2209,7 @@ it("keeps an offline filtered catalogue through columns-only updates without a w
   expect(menuLabels("label")).toContain("docs");
   host.querySelector('[data-task-view="board"]').click();
   await flush();
-  expect(columnNames()).toEqual(["New column", "Queued"]);
+  expect(columnNames()).toEqual(["New column", "Queued", "Closed"]);
   expect(cardsIn("backlog")).toEqual([bug.id, docs.id]);
   await chooseFilter("label", "bug");
   expect(cardsIn("backlog")).toEqual([bug.id]);

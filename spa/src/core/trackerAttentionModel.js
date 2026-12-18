@@ -15,10 +15,9 @@
 import { taskIsBlocked } from "./trackerTaskReadiness.js";
 import { entityIdOf } from "./entityId.js";
 import { projectCoordinatorAgent, projectRosterRows } from "./projectRosterFeed.js";
-import { isFinished } from "./trackerAgentTasks.js";
-import { changedSince } from "./trackerModel.js";
+import { changedSince, isFinished } from "./trackerModel.js";
 import { latestTaskMark } from "./trackerUnread.js";
-import { partialTimelineCount, timelineNeedsCounters, timelineWasRead } from "./taskTimelineWindow.js";
+import { partialTimelineCount, timelineAskResolution, timelineNeedsCounters, timelineWasRead } from "./taskTimelineWindow.js";
 import { parentIdOf } from "./trackerSubtaskProgress.js";
 
 /** Tasks held by an agent the feed lists for this project, mid-turn or not
@@ -76,17 +75,19 @@ export function unreadAgentComments(task, detail) {
 
 /** Requests shown in cached history, including a pending ask past the read mark. */
 export const unreadAsks = (task, detail, askedOnly = false, reviewSupport = {}) => {
+  if (finishedAttention(task, detail)) return [];
   if (!askedOnly && !usesStickyAsks(task)) return unreadAgentComments(task, detail);
   if (!Array.isArray(detail?.timeline)) return [];
-  const mark = latestTaskMark(detail.task?.read_through, task?.read_through) || "";
-  return detail.timeline.filter((entry) =>
-    isKnownPendingAsk(entry, task, detail.task) ||
-    (isTimelineAsk(entry, task) ||
-      reviewSupport.verdictDelivery && isServiceAsk(entry)) && afterMark(entry.id, mark));
+  const mark = taskReadMark(task, detail);
+  return detail.timeline.filter((entry) => isKnownPendingAsk(entry, task, detail)
+    || afterMark(entry.id, mark) && isReadScopedAsk(entry, task, reviewSupport));
 };
 
+const isReadScopedAsk = (entry, task, reviewSupport) =>
+  isTimelineAsk(entry, task) || (reviewSupport.verdictDelivery && isServiceAsk(entry));
+
 const isKnownPendingAsk = (entry, task, held) => task?.has_pending_asks === true && entry.ask_pending === true
-  && task.ask_resolution === held?.ask_resolution;
+  && (task.ask_resolution ?? null) === timelineAskResolution(held);
 
 /** The earlier rule's unread comment. A cached inbox row is proof the user is
  *  watching the task. Its unread count alone may be an event such as a move,
@@ -156,7 +157,7 @@ const serviceHistoryIsCurrent = (task, detail) => !timelineNeedsCounters(detail)
 const taskReadMark = (task, detail) => latestTaskMark(detail?.task?.read_through, task?.read_through) || "";
 
 export function hasUnreadReviewServiceAsk(task, detail, reviewSupport = {}) {
-  if (!reviewSupport.verdictDelivery || task?.watched !== true) return false;
+  if (isFinished(task) || !reviewSupport.verdictDelivery || task?.watched !== true) return false;
   if (timelineNeedsCounters(detail)) {
     const count = partialTimelineCount(task, detail, "unread_service_mentions");
     if (count !== null) return count > 0;
@@ -172,7 +173,7 @@ const assignmentNeedsUser = (task, reviewSupport) => task?.assignee?.kind === "u
   !taskIsBlocked(task) && !reviewNeedsAuthor(task, reviewSupport);
 
 const reasonsOf = (task, hasUnreadComment, askedOnly, requiresReply, reviewSupport) => {
-  if (isFinished(task)) return requiresReply ? [ATTENTION_REASONS.inbox] : [];
+  if (isFinished(task)) return [];
   const reasons = [];
   if (!askedOnly && task?.status === "in_review") reasons.push(ATTENTION_REASONS.inReview);
   if (hasUnreadComment || requiresReply) reasons.push(ATTENTION_REASONS.inbox);
@@ -207,9 +208,14 @@ function hasTransientMention(task, detail) {
   return detail?.timeline?.some((entry) => isTransientAsk(entry) && afterMark(entry.id, mark)) === true;
 }
 
+// A newer detail can settle attention while a cached listing catches up.
+const finishedAttention = (task, detail) => isFinished(task)
+  || (isFinished(detail?.task) && changedSince(detail.task, { task }));
+
 const attentionReasonsOf = (task, detail, inboxRow, askedOnly, reviewSupport) =>
-  reasonsOf(task, hasUnreadAsk(task, detail, inboxRow, askedOnly, reviewSupport), askedOnly,
-    requiresReply(task, detail, reviewSupport), reviewSupport);
+  finishedAttention(task, detail) ? []
+    : reasonsOf(task, hasUnreadAsk(task, detail, inboxRow, askedOnly, reviewSupport), askedOnly,
+        requiresReply(task, detail, reviewSupport), reviewSupport);
 
 const requiresReply = (task, detail, reviewSupport) =>
   task?.has_pending_asks === true || hasUnreadReviewServiceAsk(task, detail, reviewSupport);
@@ -218,7 +224,7 @@ const requiresReply = (task, detail, reviewSupport) =>
  *  read from the cached task records alone. The task's own `watched` is the
  *  watch, so no feed row is consulted. None for a task nobody watches. */
 export function watchedTaskReasons(task, detail, askedOnly = false, reviewSupport = {}) {
-  if (task?.watched !== true) return [];
+  if (task?.watched !== true || finishedAttention(task, detail)) return [];
   const narrowRule = askedOnly || usesStickyAsks(task);
   return reasonsOf(task, hasUnreadTimelineAsk(task, detail, narrowRule, reviewSupport), narrowRule,
     requiresReply(task, detail, reviewSupport), reviewSupport);
@@ -240,7 +246,7 @@ const inboxRowsOf = (feed, projectKey) => new Map(itemsOf(feed)
   .map((row) => [row.task_id, row]));
 
 function attentionGroupOf(task, attention) {
-  if (task.has_pending_asks === true) return NEEDS_YOU_GROUP;
+  if (attention.needsYou && task.has_pending_asks === true) return NEEDS_YOU_GROUP;
   return attention.holdingAgent ? WORKING_GROUP : attention.needsYou ? NEEDS_YOU_GROUP : REST_GROUP;
 }
 

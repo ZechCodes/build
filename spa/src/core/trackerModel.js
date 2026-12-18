@@ -10,76 +10,58 @@
 // No DOM, no app imports: every renderer and every view reads its labels here,
 // so the same task reads the same way on a row, on a card and on its page.
 
-/** The five columns of phase 1, in order — what a board draws before
+const reviewFinalStatus = Object.freeze({ merged: "done", closed: "closed", rejected: "closed" });
+
+/** Read canonical status from both current tasks and legacy cached rows. */
+export function taskStatus(task) {
+  const review = task?.review_summary;
+  if (isPullRequestTask(task) && Object.hasOwn(reviewFinalStatus, review.status)) {
+    return reviewFinalStatus[review.status];
+  }
+  if (task?.status === "done") return "done";
+  return task?.state === "closed" ? "closed" : task?.status;
+}
+
+export const isFinished = (task) => ["done", "closed"].includes(taskStatus(task));
+
+/** The built-in task columns, in order — what a board draws before
  *  `tasks.columns` has answered, and what it falls back to for a bridge that
  *  does not serve the verb. `status` is a slug string rather than an enum
  *  precisely so a later per-project column set is a record change, so nothing
  *  here is allowed to be the only list of columns in the client. */
+const CLOSED_COLUMN = Object.freeze({ id: "closed", name: "Closed" });
+
 export const FALLBACK_COLUMNS = Object.freeze([
   Object.freeze({ id: "backlog", name: "Backlog" }),
   Object.freeze({ id: "ready", name: "Ready" }),
   Object.freeze({ id: "in_progress", name: "In progress" }),
   Object.freeze({ id: "in_review", name: "In review" }),
   Object.freeze({ id: "done", name: "Done" }),
+  CLOSED_COLUMN,
 ]);
 
 /** The columns to draw: what the bridge answered, normalized to `{id, name}`,
- *  or the five above when it has answered nothing yet. A column the bridge
+ *  or the built-in columns when it has answered nothing yet. A column the bridge
  *  named without a display name is drawn under its slug — an unnamed column is
  *  still a column, and dropping it would lose the tasks standing in it. */
 export function columnsOf(columns) {
   const listed = (columns || [])
     .map((column) => ({ id: String(column?.id || ""), name: String(column?.name || column?.id || "") }))
     .filter((column) => column.id);
-  return listed.length ? listed : FALLBACK_COLUMNS.map((column) => ({ ...column }));
+  if (!listed.length) return FALLBACK_COLUMNS.map((column) => ({ ...column }));
+  return listed.some(({ id }) => id === "closed") ? listed : [...listed, CLOSED_COLUMN];
 }
 
-/**
- * What each column means, for a reader who has never seen this board.
- *
- * Every sentence here is the Tasks Spec's own, because the board is the one
- * place the user meets rules the agents are told outright and the user is not:
- *
- *  - a dispatch moves a task to In progress from Backlog or Ready, and
- *    leaves it alone anywhere further along ("the board position was set
- *    deliberately and a reassignment is not a reason to rewind it");
- *  - an agent moves a card to In review when it reports Complete — "you are
- *    saying the work is ready to be looked at, not that it is accepted";
- *  - "closing does not move it to Done and moving it to Done does not close
- *    it: one is 'where is this on the board', the other is 'is this still
- *    open'".
- *
- * Nothing is invented for the columns the spec only names. Backlog and Ready
- * say what a dispatch does to them, which the spec does state, and no more.
- */
 const COLUMN_NOTES = Object.freeze({
   backlog: "Filed, not started. Assigning it to an agent moves it to In progress.",
   ready: "Ready to pick up. Assigning it to an agent moves it to In progress.",
-  in_progress: "An agent has been handed this and started on it.",
-  in_review:
-    "An agent moves a card here when it reports Complete: the work is ready to be looked at, not that it is accepted.",
-  done: "The work is over. Closing is separate — a closed task keeps its column, and a card in Done can still be open.",
+  in_progress: "Work has started.",
+  in_review: "Ready for review.",
+  done: "The work was completed.",
+  closed: "The task was discarded without completing the work.",
 });
 
-/** The sentence every column shares, under whatever its own says. A column is
- *  where a task stands, and that is a different question from whether it is
- *  still open — the one thing about this board that surprises people. */
-export const COLUMN_NOTE_SHARED =
-  "A column is where a task stands on the board; open or closed is whether it is still live. The two move independently.";
-
-/**
- * What to say about one column on hover, or behind its info glyph.
- *
- * A column the bridge named but this build has no words for says the shared
- * sentence alone rather than nothing: a later per-project column set is a
- * record change, and a board of unexplained columns would be worse than one
- * with a general note on each.
- */
-export function columnNote(columns, status) {
-  const slug = String(status || "");
-  const own = COLUMN_NOTES[slug];
-  return own ? `${own} ${COLUMN_NOTE_SHARED}` : COLUMN_NOTE_SHARED;
-}
+export const columnNote = (_columns, status) => COLUMN_NOTES[status] || "";
 
 /** What to call the column a status names. A task standing in a column the
  *  bridge no longer offers still says where it is: the slug is shown rather
@@ -113,10 +95,15 @@ export const priorityIsMarked = (priority) => priority === "medium" || priority 
  *  ordinary case and says nothing here. */
 export const priorityIsPressing = (priority) => priority === "high" || priority === "urgent";
 
-/** Open or closed, which is independent of the Done column: one says whether
- *  the work is still live, the other where it stands on the board, and the SPA
- *  shows both. */
-export const stateLabel = (state) => (state === "closed" ? "Closed" : "Open");
+export const taskOutcomeLabel = (task) => isFinished(task) ? columnName(null, taskStatus(task)) : "Open";
+
+export const isPullRequestTask = (task) => task?.review_summary?.mode === "pull_request"
+  && task.review_summary.task_id === task.id && Boolean(task.id);
+
+export const supportsClosedStatus = (columns) => columns?.some(({ id }) => id === "closed") === true;
+
+export const taskStatusChoices = (task, columns, pullRequest = isPullRequestTask(task)) => columnsOf(columns)
+  .filter(({ id }) => !pullRequest || id === taskStatus(task) || (!isFinished(task) && !["done", "closed"].includes(id)));
 
 // ---- actors ---------------------------------------------------------------
 //

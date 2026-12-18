@@ -15,7 +15,8 @@ import { branchUnreadSources, subtaskBranches, sumUnread } from "./taskSubtaskUn
 import { countsInTotals, taskUnreadCount, unreadBubbleHtml } from "./taskUnread.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
-import { isDoneSubtask, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
+import { isFinished } from "./trackerModel.js";
+import { isDoneSubtask, subtaskFilter, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
 import { openSubtaskAsksSheet, openSubtaskSheet } from "./taskSubtaskSheet.js";
 
 const PLACE_FAILURES = Object.freeze({
@@ -26,7 +27,7 @@ const PLACE_FAILURES = Object.freeze({
 const MAX_STRIP_ASKS = 3;
 const NO_PROGRESS = Object.freeze({ total: 0, done: 0 });
 const listedTasks = (cached) => (Array.isArray(cached?.value?.tasks) ? cached.value : null);
-const asksOpen = (task) => task?.subtasks?.asks_open || 0;
+const asksOpen = (task) => isFinished(task) ? 0 : task?.subtasks?.asks_open || 0;
 
 function listProgress({ open, done, later }) {
   const requiredTotal = open.length + done.length;
@@ -88,7 +89,7 @@ function mountStrip(host, place, open, asksOnly) {
 function readSubtaskUnread(branches, details) {
   const unreadOf = (task) => taskUnreadCount(task, details.get(task.id));
   const unreadByChild = new Map();
-  const nested = { open: [], done: [], later: [] };
+  const nested = { open: [], done: [], closed: [], later: [] };
   let total = 0;
   for (const [id, branch] of branches) {
     const child = branch[0];
@@ -99,7 +100,7 @@ function readSubtaskUnread(branches, details) {
     if (finished) {
       unreadByChild.set(id, { total: 0, own: unreadOf(child), finished });
       for (const source of sources) {
-        if (source.total) nested[source.task.later === true ? "later" : "open"].push(source);
+        if (source.total) nested[subtaskFilter(source.task)].push(source);
       }
     } else {
       unreadByChild.set(id, { total: contribution, own: sources[0].total, finished });
@@ -137,8 +138,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
     const rows = asks.read();
-    const cachedCount = state.support.listSubtasks ? asksOpen(state.task) : 0;
-    const askCount = Math.max(cachedCount, rows.length);
+    const askCount = rows.length;
     if (asksOnly) {
       drawStrip(NO_PROGRESS, rows, askCount);
       sheet?.sync({ asks: rows });

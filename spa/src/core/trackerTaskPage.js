@@ -1294,8 +1294,9 @@ export function mountTaskPage(host, options) {
   async function dispatchMetadata(owner, method, params) {
     metadataRefreshing = true;
     try {
-      await dispatchTaskAction(owner, method, params);
+      const answer = await dispatchTaskAction(owner, method, params);
       if (!state.disposed && owner.accept()) await requestOwnedTaskRead(owner);
+      return answer;
     } finally {
       metadataRefreshing = false;
       // A distinct repair, such as a newer summary arriving after dispatch,

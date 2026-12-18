@@ -63,6 +63,7 @@ export async function mountTaskHeaderFixture(page, basePath, options = {}) {
         Object.assign(task, { status: params.status, state: "open" });
         return { task: { ...task } };
       }
+      if (statusColumns.length && ["tasks.get", "tasks.secretDetail"].includes(method)) return structuredClone(record);
       return new Promise(() => {});
     }
     await cache.writeTasksRecord(deviceId, projectId, { tasks: [task, {

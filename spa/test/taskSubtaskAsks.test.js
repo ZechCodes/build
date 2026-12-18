@@ -126,7 +126,7 @@ describe("a parent's questions for you", () => {
     const children = Array.from({ length: 27 }, (_, index) => ({
       ...active, id: `finished-${index}`, number: 1500 + index, title: `Child ${index + 1}`,
     }));
-    const asks = children.flatMap((child, index) => Array.from({ length: index < 3 ? 2 : 1 }, (_, request) => ({
+    const asks = children.flatMap((child, index) => Array.from({ length: index === 0 ? 4 : 1 }, (_, request) => ({
       ...comment({ id: `tc-${index}-${request}`, task_id: child.id, body: "Please decide",
         author: { kind: "agent", agent_id: "worker" }, mentions_user: true }),
       ask_pending: true,

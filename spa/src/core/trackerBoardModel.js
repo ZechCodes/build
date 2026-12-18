@@ -69,8 +69,9 @@ export async function writeTaskStatus(call, task, status, columns) {
     if (task.status === "done") throw new Error("Choose an active status before closing this task on this bridge.");
     return call("tasks.close", id);
   }
-  await call("tasks.reopen", id);
-  if (task.status !== status) return call("tasks.update", moveParams(task.id, status));
+  const reopened = await call("tasks.reopen", id);
+  const reopenedStatus = reopened?.task?.status ?? task.status;
+  if (reopenedStatus !== status) return call("tasks.update", moveParams(task.id, status));
 }
 
 /**

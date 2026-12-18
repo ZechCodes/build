@@ -1,7 +1,7 @@
 // The kanban's model: which tasks stand in which column, and what a move does.
 
-import { describe, expect, it } from "vitest";
-import { boardColumns, columnOf, moveParams, nextColumn, withMovedTask } from "../src/core/trackerBoardModel.js";
+import { describe, expect, it, vi } from "vitest";
+import { boardColumns, columnOf, moveParams, nextColumn, withMovedTask, writeTaskStatus } from "../src/core/trackerBoardModel.js";
 
 const task = (number, status, over = {}) => ({ id: `task-${number}`, number, status, state: "open", ...over });
 
@@ -55,6 +55,15 @@ describe("the board", () => {
 });
 
 describe("moving a card", () => {
+  it.each(["ready", "backlog"])("uses the reopen result when legacy columns are cached and the bridge returns %s", async (status) => {
+    const closed = task(1, "ready", { state: "closed" });
+    const call = vi.fn().mockResolvedValueOnce({ task: { ...closed, status, state: "open" } });
+    await writeTaskStatus(call, closed, "ready", [{ id: "ready", name: "Ready" }]);
+    expect(call).toHaveBeenNthCalledWith(1, "tasks.reopen", { task_id: closed.id });
+    if (status === "backlog") expect(call).toHaveBeenNthCalledWith(2, "tasks.update", { task_id: closed.id, status: "ready" });
+    expect(call).toHaveBeenCalledTimes(status === "ready" ? 1 : 2);
+  });
+
   it("names the column a status stands in", () => {
     expect(columnOf(null, "in_review").name).toBe("In review");
     expect(columnOf(null, "icebox")).toBeNull();

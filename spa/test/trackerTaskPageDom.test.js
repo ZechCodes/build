@@ -1398,6 +1398,19 @@ describe("task metadata", () => {
     expect(listed("tasks.reopen")[0][1]).toEqual({ task_id: "task-1" });
   });
 
+  it("moves to the chosen status when cached legacy columns outlive a bridge upgrade", async () => {
+    let task = { state: "closed", status: "in_progress" };
+    call = vi.fn(async (method, params) => {
+      if (method === "tasks.reopen") task = { state: "open", status: "backlog" };
+      if (method === "tasks.update") task = { ...task, status: params.status };
+      return answerFor(task);
+    });
+    await mount();
+    await metadataWrite(() => chooseStatus("in_progress"));
+    expect(listed("tasks.reopen")).toHaveLength(1);
+    expect(listed("tasks.update")).toEqual([["tasks.update", { task_id: "task-1", status: "in_progress" }]]);
+  });
+
   it("names the modal and offers one status field", async () => {
     await mount();
     expect(host.querySelector(".task-rail")).toBeNull();

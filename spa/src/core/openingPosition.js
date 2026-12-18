@@ -55,11 +55,12 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     const currentTop = body.scrollTop;
     if (expectedTop === null || Math.abs(currentTop - expectedTop) < 1) return false;
     // Layout can reduce the scroll range and clamp the last write on its own.
-    const clampedTop = Math.min(expectedTop, scrollEnd());
-    // A layout write can follow the end and deliver its scroll event after
-    // the content grows again. Reader input releases the position directly.
-    if (atEnd && currentTop > clampedTop) return false;
-    return Math.abs(currentTop - clampedTop) >= 1;
+    const maximum = scrollEnd();
+    // A queued layout write can move an established scrollable tail before
+    // more content arrives. A short transcript can also land at its new end.
+    const advancedFromScrollableEnd = expectedTop > 0 && currentTop > expectedTop;
+    if (atEnd && (advancedFromScrollableEnd || Math.abs(currentTop - maximum) < 1)) return false;
+    return Math.abs(currentTop - Math.min(expectedTop, maximum)) >= 1;
   };
   const scroll = () => {
     if (!abandoned && moved()) takeOver();

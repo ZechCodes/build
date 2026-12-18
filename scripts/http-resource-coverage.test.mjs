@@ -540,7 +540,7 @@ const sourceFingerprintParts = {
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
-  "core/taskChatComposer.js": ["bf3ee34b", "b59d0fa4", "f3a2a651", "c1084590", "e7214a0e", "3224216e", "ab8004ce", "4f8a3ec0"],
+  "core/taskChatComposer.js": ["6cc6a76a", "4a4ba3f4", "d19e9a76", "a0d05501", "db2c4c04", "123cd78a", "a843d2e4", "1a81f29b"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["409f88a8", "93f33374", "f60ba40a", "349db93d", "6b94928c", "4114225a", "c57c60e0", "4abf1f2f"],
   "core/taskChatTranscript.js": ["135c4374", "ad206276", "e85b9838", "a5f6559c", "36faccc1", "841380f8", "d1abbe38", "9f284801"],

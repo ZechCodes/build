@@ -240,7 +240,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   async function sendReply() {
-    if (terminal() || !await prepare()) return;
+    if (!await prepare()) return;
     const params = toSend();
     if (!params) return;
     reply.sending = true;
@@ -310,6 +310,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   };
   form.onsubmit = (event) => {
     event.preventDefault();
+    if (terminal()) return;
     field.focus({ preventScroll: true });
     void sendReply();
   };

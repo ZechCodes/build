@@ -1723,7 +1723,7 @@ function runEntry(run, digests, view, trailing) {
   const showAll = trailing && readSummary().count <= FULL_ACTIVITY_PREVIEW_ROWS;
   const limit = showAll ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems, limit) : [];
-  const agentSequences = run.flatMap((row) => row.agentSequences || []);
+  const agentSequences = run.flatMap((row) => row.agentSequences ?? (isAgentMessage(row.item) ? [Number(row.key)] : []));
   let rows;
   const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view, limit, readSummary().count) : [];
   const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
@@ -2044,7 +2044,7 @@ const sliceAnchor = (data, index) => {
 /// is one, and a run of activity is one however long. Also how many rows the
 /// whole of it draws, which is what the title counts.
 function itemIsFoldable(item, taskEvents) {
-  if (item.type === "message") return foldableTaskMessage(item.data, taskEvents.events.get(item)?.notice);
+  if (item.type === "message") return foldableTaskMessage(item.data || {}, taskEvents.events.get(item)?.notice);
   return Boolean(activityMetaOf(item.data || {}));
 }
 
@@ -2235,11 +2235,29 @@ const UNREAD_LINE_ENTRY = { key: "unread", html: chatUnreadDividerHtml() };
 function withUnreadLine(entries, unreadFrom, items) {
   if (!Number.isFinite(unreadFrom)) return entries;
   const agentSequences = new Set(items.filter(isAgentMessage).map((item) => Number(item.data.sequence)));
-  const at = entries.findIndex((entry) => entry.agentSequences
-    ? entry.agentSequences.some((sequence) => sequence >= unreadFrom)
-    : Number(entry.key) >= unreadFrom && agentSequences.has(Number(entry.key)));
+  const at = firstUnreadEntry(entries, agentSequences, unreadFrom);
   if (at < 0) return entries;
   return [...entries.slice(0, at), UNREAD_LINE_ENTRY, ...entries.slice(at)];
+}
+
+/// A duplicate can put a later delivery on an earlier row. Choose by message
+/// sequence so a newly unread delivery cannot move the divider above an older
+/// unread message the reader still needs to see.
+function firstUnreadEntry(entries, agentSequences, unreadFrom) {
+  let at = -1;
+  let first = Infinity;
+  for (const [index, entry] of entries.entries()) {
+    const sequence = Number(entry.key);
+    const owned = entry.agentSequences ?? (agentSequences.has(sequence) ? [sequence] : []);
+    for (const candidate of owned) {
+      if (candidate === unreadFrom) return index;
+      if (candidate >= unreadFrom && candidate < first) {
+        at = index;
+        first = candidate;
+      }
+    }
+  }
+  return at;
 }
 
 /// When an entry happened: a message or an event by its own record, a run of

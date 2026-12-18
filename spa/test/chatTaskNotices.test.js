@@ -296,5 +296,7 @@ describe("task event identity in cached chat", () => {
     expect(readThroughHiddenItems(readThroughSequence(scroller), items, "all")).toBe(1);
     expect(readThroughHiddenItems(2, items, "all")).toBe(3);
     expect(document.querySelector(".thread-unread-line + [data-sequence='1']")).not.toBeNull();
+    render(items, { unreadFrom: 2 });
+    expect(document.querySelector(".thread-unread-line + [data-sequence='2']")).not.toBeNull();
   });
 });

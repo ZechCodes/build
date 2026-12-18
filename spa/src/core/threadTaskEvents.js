@@ -28,7 +28,7 @@ function taskEventOf(item) {
   return {
     notice,
     key: eventKey(task, message.operation_id),
-    agentSequences: isAgentMessage(item) ? [message.sequence] : [],
+    agentSequences: isAgentMessage(item) ? [Number(message.sequence)] : [],
   };
 }
 

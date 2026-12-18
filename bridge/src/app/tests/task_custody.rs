@@ -1977,6 +1977,63 @@ fn cold_custody_does_not_provision_when_stopped_during_device_admission() {
 }
 
 #[test]
+fn cold_custody_does_not_provision_after_the_observed_task_finishes() {
+    use super::{req, SessionSender};
+    use crate::test_support::off_lock::OffLockGate;
+    use serde_json::json;
+    use std::sync::{atomic::AtomicBool, mpsc};
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let work = task(&app, &project, "Cold custody finishing");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+
+    let (finished, before_resume, runs_before_resume) = std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let sweep = workers.spawn(|| {
+            AppMutex::before_cold_custody_for_test(move || gate.arrive());
+            state.sweep_custody_for_test(&store, &clock, now, &AtomicBool::new(false));
+        });
+        parked.wait_for_arrival();
+        let (send, reply) = mpsc::channel();
+        let mover = workers.spawn({
+            let id = &work.id;
+            move || {
+                let result = handler.call(
+                    SessionSender::detached("finish observed custody candidate"),
+                    req("tasks.update", json!({"task_id": id, "status": "done"})),
+                );
+                send.send(result).unwrap();
+            }
+        });
+        let finished = reply.recv_timeout(Duration::from_secs(5));
+        let before_resume = store.load_tracker_task(&work.id).unwrap().unwrap();
+        let runs_before_resume = store.load_all_runs().unwrap();
+        parked.release();
+        sweep.join().unwrap();
+        mover.join().unwrap();
+        (finished, before_resume, runs_before_resume)
+    });
+
+    let finished = finished.expect("the task move waited for cold custody");
+    assert_eq!(finished["ok"], true, "{finished}");
+    assert_eq!(before_resume.status, "done");
+    assert!(runs_before_resume.is_empty());
+    assert!(store.load_all_runs().unwrap().is_empty());
+    assert!(state
+        .lock()
+        .unwrap()
+        .project_snapshot_conversation_run(&project)
+        .is_none());
+}
+
+#[test]
 fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(temp.path());

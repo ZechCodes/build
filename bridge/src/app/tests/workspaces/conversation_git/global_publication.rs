@@ -346,8 +346,28 @@ fn global_publication_external_rows_keep_first_project_scope_for_duplicate_ids()
     }
     let expected = state.external_worktree_row_of(&shared.id).unwrap();
     let rows = state.cached_external_worktrees_json();
-    assert_eq!(rows.rows, vec![expected.clone(), expected]);
+    assert_eq!(rows.rows, vec![expected.clone(), expected.clone()]);
     assert!(!rows.scanning);
+
+    let projects = state
+        .capture_project_snapshot_observations()
+        .into_iter()
+        .map(|row| (row.project_id.clone(), row.render()))
+        .collect();
+    state.install_project_snapshot_observations(projects);
+    state.warm_snapshot_observations_for_test();
+    let candidate = {
+        let _context = state.begin_snapshot_ownership();
+        state.capture_periodic_projection().unwrap()
+    };
+    state.publish_prepared_snapshot_projection(candidate.assemble());
+    let root = state.read_view.load();
+    let board = root.get_owned("board.list", "").unwrap();
+    assert_eq!(board["external_worktrees"].as_array().unwrap(), &rows.rows);
+    assert_eq!(
+        root.facts.state_for_test(&shared.id).unwrap().leaf(),
+        Some(&expected)
+    );
 }
 
 #[test]

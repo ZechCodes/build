@@ -2,7 +2,6 @@
 //! Newly adopted aliases need terminal facts before the next full projection.
 
 use super::*;
-use crate::app::runtime::terminals::TerminalScope;
 use std::path::Path;
 
 impl AppState {
@@ -55,29 +54,27 @@ impl AppState {
     /// A full publication also retains terminal-only aliases while their
     /// registry identity still exists. Rebuild their rows so an unrelated
     /// publication cannot erase an open/close notice queued for the next flush.
-    pub(super) fn capture_terminal_aliases(&self, snapshot: &mut PushFacts, previous: &PushFacts) {
-        let aliases = self
-            .workspaces
-            .list(None)
-            .into_iter()
+    pub(super) fn capture_terminal_aliases(
+        &self,
+        previous: &PushFacts,
+    ) -> Vec<(String, TerminalScope)> {
+        self.workspaces
+            .iter()
             .map(|workspace| (&workspace.id, &workspace.root))
             .chain(
                 self.projects
                     .iter()
                     .map(|project| (&project.id, &project.repo_path)),
-            );
-        for (entity, root) in aliases {
-            if previous.terminals.contains_key(entity) && !snapshot.terminals.contains_key(entity) {
+            )
+            .filter(|(entity, _)| previous.terminals.contains_key(*entity))
+            .map(|(entity, root)| {
                 let scope = TerminalScope {
                     root: self.cached_snapshot_root(root),
                     source: None,
                 };
-                snapshot.terminals.insert(
-                    entity.clone(),
-                    Arc::new(json!({"tabs": self.shell_tabs_for(&scope)})),
-                );
-            }
-        }
+                (entity.clone(), scope)
+            })
+            .collect()
     }
 
     /// Only stored identities and observed paths participate. In particular,

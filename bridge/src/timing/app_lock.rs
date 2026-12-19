@@ -204,7 +204,7 @@ impl TestLockClock {
             + Duration::from_millis(self.elapsed_ms.fetch_add(self.step_ms, Ordering::Relaxed))
     }
 
-    pub(super) fn advance_ms(&self, elapsed_ms: u64) {
+    pub(crate) fn advance_ms(&self, elapsed_ms: u64) {
         self.elapsed_ms.fetch_add(elapsed_ms, Ordering::Relaxed);
     }
 }

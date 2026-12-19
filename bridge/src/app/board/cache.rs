@@ -674,14 +674,21 @@ impl AppState {
     /// call, and one that starts here runs on a thread that holds nothing. No
     /// age test — the caller has already decided it wants the git work done.
     pub(in crate::app) fn refresh_now(&mut self, refresh: DiffCacheRefresh) {
-        let Some(claim) = self.board.diff_mut().claim_refresh(refresh.key()) else {
-            return;
-        };
-        self.run_off_lock(DiffRefreshJob {
+        if let Some(job) = self.claim_diff_refresh(refresh) {
+            self.run_off_lock(job);
+        }
+    }
+
+    pub(super) fn claim_diff_refresh(
+        &mut self,
+        refresh: DiffCacheRefresh,
+    ) -> Option<DiffRefreshJob> {
+        let claim = self.board.diff_mut().claim_refresh(refresh.key())?;
+        Some(DiffRefreshJob {
             refresh,
             claim: Some(claim),
             observer: self.diff_compute_observer.clone(),
-        });
+        })
     }
 
     /// [`AppState::refresh_now`] unless what it would replace is younger than

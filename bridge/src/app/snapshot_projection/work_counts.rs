@@ -102,3 +102,33 @@ pub(in crate::app) mod owner_closure;
 
 // Real native project-list capture work.
 pub(in crate::app) mod project_capture;
+
+/// Simulate a slow worker handoff and slow wire builders on this tick's
+/// thread. Charge the actual producer calls wherever they run, so a move
+/// from one guarded phase to another still breaks the budget.
+pub(in crate::app) mod install {
+    use crate::timing::TestLockClock;
+    use std::cell::RefCell;
+    use std::sync::{Arc, Weak};
+
+    thread_local! {
+        static SAMPLE: RefCell<(Weak<TestLockClock>, Vec<&'static str>)> =
+            const { RefCell::new((Weak::new(), Vec::new())) };
+    }
+
+    pub(in crate::app) fn charge(stage: &'static str) {
+        SAMPLE.with_borrow_mut(|(clock, calls)| {
+            if let Some(clock) = clock.upgrade() {
+                clock.advance_ms(125);
+                calls.push(stage);
+            }
+        });
+    }
+
+    pub(in crate::app) fn measure(run: impl FnOnce()) -> Vec<&'static str> {
+        let clock = TestLockClock::stepping(1);
+        SAMPLE.replace((Arc::downgrade(&clock), Vec::new()));
+        run();
+        SAMPLE.take().1
+    }
+}

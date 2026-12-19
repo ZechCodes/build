@@ -937,15 +937,24 @@ impl AppState {
     }
 
     pub(in crate::app) fn schedule_vanished_runs(&mut self, queries: Vec<VanishedRunQuery>) {
+        if let Some(sweep) = self.claim_vanished_runs(queries) {
+            self.run_off_lock(sweep);
+        }
+    }
+
+    pub(in crate::app) fn claim_vanished_runs(
+        &mut self,
+        queries: Vec<VanishedRunQuery>,
+    ) -> Option<VanishedRunSweep> {
         if queries.is_empty() || self.vanished_run_sweep_in_flight {
-            return;
+            return None;
         }
         self.vanished_run_sweep_in_flight = true;
-        self.run_off_lock(VanishedRunSweep {
+        Some(VanishedRunSweep {
             queries,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        });
+        })
     }
 
     /// Cut again the scratch of every live project owner that lost it. A

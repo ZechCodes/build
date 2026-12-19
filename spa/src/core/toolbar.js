@@ -856,8 +856,10 @@ function searchField(label) {
 }
 
 function projectMenuShellHtml() {
-  return `<div><div class="tbmenu-head"><strong>Jump to</strong>${closePickerHtml}</div></div>
-    ${searchField("Search projects or workspaces")}<div class="tbmenu-list"></div>`;
+  const heading = open.select === "workspace"
+    ? `<div><div class="tbmenu-head"><strong>Jump to</strong>${closePickerHtml}</div></div>`
+    : "<div hidden></div>";
+  return `${heading}${searchField("Search projects or workspaces")}<div class="tbmenu-list"></div>`;
 }
 
 function scopedIdentityHtml(group) {
@@ -873,7 +875,7 @@ function scopedIdentityHtml(group) {
 
 function workspaceMenuShellHtml(group) {
   return `<div><div class="tbmenu-head"><button class="tb-scope-switch" data-projects type="button">
-      <span aria-hidden="true">${ICON_CHEVRON_LEFT}</span>All projects</button>${closePickerHtml}</div>
+      <span aria-hidden="true">${ICON_CHEVRON_LEFT}</span>All projects</button>${open.select === "workspace" ? closePickerHtml : ""}</div>
     ${scopedIdentityHtml(group)}</div>${searchField(workspaceSearchLabel(group))}
     <div class="tbmenu-list"></div>
     <div class="tbmenu-foot">

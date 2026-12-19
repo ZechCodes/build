@@ -64,12 +64,31 @@ pub(in crate::app) fn recut_project_scratch(root: &Path) -> Result<(), String> {
     if root.is_dir() {
         return Ok(());
     }
+    #[cfg(test)]
+    if let Some(gate) = BEFORE_SCRATCH_CREATE.with_borrow_mut(Option::take) {
+        gate.arrive();
+    }
     std::fs::create_dir_all(root).map_err(|error| {
         format!(
             "could not cut project scratch at {}: {error}",
             root.display()
         )
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_SCRATCH_CREATE: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn pause_project_scratch_creation(
+    gate: crate::test_support::off_lock::OffLockGate,
+) {
+    BEFORE_SCRATCH_CREATE.with_borrow_mut(|slot| {
+        assert!(slot.replace(gate).is_none());
+    });
 }
 
 fn scratch_key(identity: &Path) -> String {

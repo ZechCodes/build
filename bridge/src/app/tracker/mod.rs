@@ -37,6 +37,8 @@ mod deferred_resources;
 mod delivery_acceptance;
 mod delivery_notices;
 mod delivery_service;
+#[cfg(test)]
+pub(in crate::app) use delivery_service::delivery_step;
 mod dispatch;
 #[cfg(test)]
 pub(in crate::app) use deferred_delivery::DeferredDeliveryBoundary;

@@ -240,3 +240,160 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
         "{wait:?}"
     );
 }
+
+mod discovery {
+    use super::*;
+    use crate::app::scopes::{OwnerChain, Reservation, ScopeLevel, ScopeSet};
+    use crate::store::{DeliveryIntent, Store};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn queue(app: &mut AppState, project: &str, agent: &str, title: &str) -> DeliveryIntent {
+        let row = filed(app, project, title);
+        let store = app.tracker_store().unwrap();
+        let mut task = store
+            .load_tracker_task(row["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        task.assignee = Some(crate::tracker::Assignee::Agent {
+            agent_id: agent.to_owned(),
+        });
+        store
+            .accept_delivery_intent(
+                &task,
+                &[],
+                DeliveryIntent {
+                    id: String::new(),
+                    task_id: task.id.clone(),
+                    project_path: task.project_path.clone(),
+                    generation: 0,
+                    target: json!({"kind":"agent","agent_id":agent}),
+                    actor: Actor::User,
+                    sender: None,
+                    note: None,
+                    operation_id: String::new(),
+                    state: String::new(),
+                    reservation: Value::Null,
+                    admitted: None,
+                    error: None,
+                },
+            )
+            .unwrap()
+    }
+
+    fn hold(state: &AppMutex, project: &str, task: &str) -> Reservation {
+        let mut owner = OwnerChain::project(project);
+        owner.task = Some(task.to_owned());
+        state
+            .scopes()
+            .try_reserve(
+                "held delivery test row",
+                ScopeSet::builder().exclusive(&owner, ScopeLevel::Task).build(),
+            )
+            .unwrap()
+    }
+
+    fn status(store: &Store, intent: &DeliveryIntent) -> String {
+        store.load_delivery_intent(&intent.id).unwrap().unwrap().state
+    }
+
+    fn reopen_prerequisite(app: &mut AppState, project: &str, intent: &DeliveryIntent) {
+        let row = filed(app, project, "prerequisite");
+        let id = row["id"].as_str().unwrap();
+        let store = app.tracker_store().unwrap();
+        let mut blocker = store.load_tracker_task(id).unwrap().unwrap();
+        blocker.status = "done".into();
+        store.save_tracker_task_activity(&blocker, &[], &[]).unwrap();
+        store
+            .edit_waiting_on(
+                &intent.project_path,
+                &intent.task_id,
+                &[id.to_owned()],
+                &[],
+                &Actor::User,
+                &crate::store::now_rfc3339(),
+            )
+            .unwrap();
+        blocker = store.load_tracker_task(id).unwrap().unwrap();
+        blocker.status = "ready".into();
+        store.save_tracker_task_activity(&blocker, &[], &[]).unwrap();
+        assert_eq!(status(store, intent), "queued", "reconciliation has not run");
+        assert!(!store
+            .delivery_intent_is_current(&intent.id, intent.generation)
+            .unwrap());
+    }
+
+    fn while_held<T: Send + 'static>(
+        grant: Reservation,
+        attempt: impl FnOnce() -> T + Send + 'static,
+        verify: impl FnOnce(&T),
+    ) {
+        let (sent, done) = mpsc::channel();
+        let worker = std::thread::spawn(move || sent.send(attempt()).unwrap());
+        let early = done.recv_timeout(Duration::from_secs(3));
+        drop(grant);
+        worker.join().unwrap();
+        verify(&early.expect("delivery step waited for a held task"));
+    }
+
+    #[test]
+    fn busy_delivery_sweep_waits_for_a_wake() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let first = queue(&mut app, &project, &agent, "held");
+        let state = app.shared();
+        let held = hold(&state, &project, &first.task_id);
+        let weak = Arc::downgrade(&state);
+        while_held(held, move || crate::app::tracker::delivery_step(&weak, 1), |step| {
+            assert!(!step.as_ref().unwrap().as_ref().unwrap());
+        });
+    }
+
+    #[test]
+    fn delivery_sweep_passes_held_page_then_rechecks_released_intent() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let first = queue(&mut app, &project, &agent, "first");
+        reopen_prerequisite(&mut app, &project, &first);
+        let second = queue(&mut app, &project, &agent, "second");
+        let store = app.tracker_store().unwrap().clone();
+        let state = app.shared();
+        let held = hold(&state, &project, &first.task_id);
+        let weak = Arc::downgrade(&state);
+        // Read both durable states inside the held interval.
+        let observed = store.clone();
+        let a = first.clone();
+        let b = second.clone();
+        while_held(held, move || {
+            let step = crate::app::tracker::delivery_step(&weak, 1);
+            (step, status(&observed, &a), status(&observed, &b))
+        }, |(step, first, second)| {
+            assert!(*step.as_ref().unwrap().as_ref().unwrap());
+            assert_eq!(first, "queued");
+            assert_eq!(second, "delivered");
+        });
+        let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 1);
+        assert!(step.unwrap().unwrap());
+        assert_eq!(status(&store, &first), "waiting");
+        let board = state.lock().unwrap().handle(req("board.list", json!({})));
+        let row = board["result"]["items"].as_array().unwrap().iter()
+            .find(|row| row["task_id"] == first.task_id).unwrap();
+        assert_eq!(row["deferred_assignment"]["state"], "waiting", "{row}");
+    }
+
+    #[test]
+    fn ready_delivery_read_leaves_reblocked_intent_for_the_claim() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let intent = queue(&mut app, &project, &agent, "assigned");
+        reopen_prerequisite(&mut app, &project, &intent);
+        let store = app.tracker_store().unwrap();
+        assert!(store.delivery_intents_ready(1).unwrap().is_empty());
+        assert_eq!(status(store, &intent), "queued");
+        assert!(store.claim_delivery_intent(&intent.id, intent.generation).unwrap().is_none());
+        assert_eq!(status(store, &intent), "waiting");
+    }
+}

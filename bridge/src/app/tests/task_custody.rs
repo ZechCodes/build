@@ -2034,6 +2034,152 @@ fn cold_custody_does_not_provision_after_the_observed_task_finishes() {
 }
 
 #[test]
+fn cold_custody_scratch_failure_does_not_block_another_task_in_the_project() {
+    use super::tracker_scoped::{add_pending_ask, ask_pending, scoped_tracker_handler};
+    use super::{req, SessionSender};
+    use crate::app::projects::{pause_project_scratch_creation, scratch_dir_for_project};
+    use crate::test_support::off_lock::OffLockGate;
+    use serde_json::json;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let scratch = scratch_dir_for_project(&app.state_root, app.projects.get(&project).unwrap());
+    std::fs::create_dir_all(scratch.parent().unwrap()).unwrap();
+    std::fs::write(&scratch, "not a directory").unwrap();
+    let work = task(&app, &project, "Cold custody with obstructed scratch");
+    let sibling = task(&app, &project, "Independent question");
+    let store = app.tracker_store().unwrap().clone();
+    let ask = add_pending_ask(&store, &sibling);
+    app.note_tasks_changed(&project, &work.id);
+    app.note_tasks_changed(&project, &sibling.id);
+    let observed = || {
+        store
+            .custody_page(&work.project_path, "")
+            .unwrap()
+            .into_iter()
+            .find(|facts| facts.task.id == work.id)
+            .unwrap()
+    };
+    let facts = observed();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+
+    std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let provision = workers.spawn(|| {
+            pause_project_scratch_creation(gate);
+            state.settle_custody_candidate_for_test(
+                &store,
+                &clock.frame("tasks.custody"),
+                &facts,
+                now,
+            )
+        });
+        parked.wait_for_arrival();
+
+        let (done, progress) = mpsc::channel();
+        let dismiss = workers.spawn({
+            let (task_id, comment_id) = (sibling.id.clone(), ask.clone());
+            move || {
+                done.send(handler.call(
+                    SessionSender::detached("custody-scratch-independent-ask"),
+                    req(
+                        "tasks.dismiss_ask",
+                        json!({"task_id":task_id,"comment_id":comment_id}),
+                    ),
+                ))
+                .unwrap();
+            }
+        });
+        let reply = progress.recv_timeout(Duration::from_secs(5));
+        let still_pending = ask_pending(&store, &ask);
+        parked.release();
+        let error = provision.join().unwrap().unwrap_err();
+        dismiss.join().unwrap();
+
+        assert!(error.contains("could not cut project scratch"), "{error}");
+        assert!(
+            !still_pending,
+            "the independent task waited for cold custody: {reply:?}"
+        );
+        assert_eq!(reply.unwrap()["ok"], true);
+    });
+    assert!(observed().receipt.is_none());
+    assert!(store.load_all_runs().unwrap().is_empty());
+
+    std::fs::remove_file(scratch).unwrap();
+    assert!(state
+        .settle_custody_candidate_for_test(&store, &clock.frame("tasks.custody"), &facts, now)
+        .unwrap());
+    let app = state.lock().unwrap();
+    let owner = app.project_snapshot_conversation_run(&project).unwrap();
+    let coordinator = app.project_pin(&owner).unwrap();
+    assert_eq!(notices(&app, &owner, coordinator).len(), 1);
+    assert_eq!(observed().receipt.unwrap().count, 1);
+    let runs = store.load_all_runs().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, owner);
+}
+
+#[test]
+fn cold_custody_does_not_save_a_recipient_if_the_task_changes_during_scratch_creation() {
+    use super::tracker_scoped::scoped_tracker_handler;
+    use crate::app::projects::pause_project_scratch_creation;
+    use crate::test_support::off_lock::OffLockGate;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let mut work = task(
+        &app,
+        &project,
+        "Cold custody becomes terminal while preparing",
+    );
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let _handler = scoped_tracker_handler(&state);
+
+    std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let provision = workers.spawn(|| {
+            pause_project_scratch_creation(gate);
+            state.settle_custody_candidate_for_test(
+                &store,
+                &clock.frame("tasks.custody"),
+                &facts,
+                now,
+            )
+        });
+        parked.wait_for_arrival();
+        // Model a writer outside app admission. The persisted facts, not the
+        // claim alone, decide whether the new recipient can be committed.
+        work.status = "done".into();
+        let written = store.save_tracker_task_activity(&work, &[], &[]);
+        parked.release();
+        written.unwrap();
+        let result = provision.join().unwrap();
+        assert!(matches!(result, Ok(false)), "{result:?}");
+    });
+    assert!(store.load_all_runs().unwrap().is_empty());
+    assert!(state
+        .lock()
+        .unwrap()
+        .project_snapshot_conversation_run(&project)
+        .is_none());
+}
+
+#[test]
 fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
     let temp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(temp.path());

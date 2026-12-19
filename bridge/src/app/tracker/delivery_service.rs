@@ -22,7 +22,7 @@ impl AppState {
         runtime.spawn(async move {
             loop {
                 let current = weak.clone();
-                match off_the_workers(move || delivery_step(&current)).await {
+                match off_the_workers(move || delivery_step(&current, 100)).await {
                     None => return,
                     Some(Ok(true)) => {
                         tokio::task::yield_now().await;
@@ -40,7 +40,7 @@ impl AppState {
     }
 }
 
-fn delivery_step(weak: &Weak<AppMutex>) -> Option<Result<bool, String>> {
+pub(in crate::app) fn delivery_step(weak: &Weak<AppMutex>, _page_size: usize) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
     let result = (|| {
         let screened = screen_next_release(&state)?;

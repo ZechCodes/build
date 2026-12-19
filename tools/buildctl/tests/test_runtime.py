@@ -3,13 +3,14 @@
 import json
 import subprocess
 import sys
+from time import process_time
 from unittest.mock import Mock
 from urllib.parse import quote
 
 import pytest
 
 from buildctl.bridge import install_diagnostic_tail
-from buildctl.runtime import BuildctlError, LogRedactor, Runner, diagnostic_tail
+from buildctl.runtime import BuildctlError, LogRedactor, Runner, diagnostic_tail, redact
 
 CARGO = [
     "nice",
@@ -22,6 +23,52 @@ CARGO = [
     "--bin",
     "build-bridge",
 ]
+
+
+@pytest.mark.parametrize("redactor", [redact, install_diagnostic_tail])
+@pytest.mark.parametrize(("channel", "visible"), [
+    ("dev", "dev"),
+    ("prod", "prod"),
+    ("fixture-unknown-channel", "[redacted]"),
+])
+def test_only_public_launch_channel_values_skip_redaction(monkeypatch, redactor, channel, visible):
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", channel)
+    monkeypatch.setenv("BRIDGE_SESSION_SECRET", "fixture-launch-credential")
+    monkeypatch.setenv("BRIDGE_API_TOKEN", "fixture-api-credential")
+    monkeypatch.setenv("BRIDGE_PRIVATE_KEY", "fixture-key-material")
+
+    assert redactor(
+        f"channel {channel}: fixture-launch-credential fixture-api-credential fixture-key-material"
+    ) == f"channel {visible}: [redacted] [redacted] [redacted]"
+
+
+@pytest.mark.parametrize("redactor", [redact, install_diagnostic_tail])
+def test_other_credential_variables_can_still_mask_a_channel_name(monkeypatch, redactor):
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", "dev")
+    monkeypatch.setenv("BRIDGE_SESSION_SECRET", "dev")
+
+    assert redactor("channel dev") == "channel [redacted]"
+
+
+def test_inherited_credentials_keep_separate_masks_when_adjacent(monkeypatch):
+    monkeypatch.setenv("BRIDGE_SESSION_SECRET", "fixture-alpha")
+    monkeypatch.setenv("BRIDGE_API_TOKEN", "sample-beta")
+    monkeypatch.setenv("BRIDGE_OTHER_SECRET", "sample-multiline\ncontinuation")
+
+    assert redact("fixture-alphafixture-alphasample-beta / sample-multiline\ncontinuation") == (
+        "[redacted][redacted][redacted] / [redacted]"
+    )
+
+
+def test_inherited_credentials_mask_overlapping_occurrences_on_large_input(monkeypatch):
+    size = 512 * 1024
+    monkeypatch.setenv("BRIDGE_SESSION_SECRET", "x" * (size // 5))
+    monkeypatch.setenv("BRIDGE_API_TOKEN", "x" * (size // 9))
+    text = "x" * size + " operation failed"
+
+    start = process_time()
+    assert redact(text) == "[redacted] operation failed"
+    assert process_time() - start < 1.5
 
 
 def test_failed_build_shows_only_last_40_redacted_stderr_lines(monkeypatch):

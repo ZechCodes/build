@@ -112,6 +112,27 @@ it("marks the shell's selection, and nothing when the shell says nothing is sele
   expect(current()).toBeUndefined();
 });
 
+it("uses the latest navigation and read identity when a row keeps its appearance", () => {
+  readPass.run.mockResolvedValue(null);
+  mount();
+  const currentFeed = (name, generation, workspaceId) => {
+    const feed = feedOf("laptop", [agent("worker", { name, unread_count: 2, thread_generation_revision: generation })]);
+    return { ...feed, workspaces: [{ ...feed.workspaces[0], id: workspaceId }] };
+  };
+  update({ feed: currentFeed("Rail fix", 1, "first") });
+  const button = document.querySelector("#group-unread .conversation-row button");
+  update({ feed: currentFeed("Updated rail fix", 2, "second") });
+  expect(button.querySelector(".conversation-name").textContent).toBe("Updated rail fix");
+  update({ feed: currentFeed("Updated rail fix", 3, "latest") });
+  expect(document.querySelector("#group-unread .conversation-row button")).toBe(button);
+  const latest = expect.objectContaining({ deviceId: "laptop", threadGeneration: 3,
+    route: expect.objectContaining({ workspaceId: "latest" }) });
+  button.click();
+  expect(calls.open).toHaveBeenCalledWith(latest);
+  document.querySelector("[data-inbox-mark-read]").click();
+  expect(readPass.run).toHaveBeenCalledWith([latest]);
+});
+
 it("marks only the unread conversations the filters show, frozen at the click", async () => {
   let finish;
   readPass.run.mockImplementation(() => {

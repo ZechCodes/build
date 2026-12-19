@@ -592,7 +592,7 @@ impl ValidatedBoundary {
         budget: &Budget,
         checkouts: &[(PathBuf, OwnedFd)],
     ) -> io::Result<()> {
-        self.ensure_current()?;
+        self.check_pinned_checkouts(checkouts)?;
         for name in directory_names(self.root.as_raw_fd(), budget)? {
             if name.as_os_str() == OsStr::new(crate::workspace::MANIFEST_FILE) {
                 continue;

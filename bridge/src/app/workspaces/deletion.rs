@@ -275,18 +275,16 @@ impl DeleteWorkspaceFiles {
             .map_err(|error| self.cleanup_refusal(error))?;
         if let Err(refusal) = self.check_staged_reclaim(reclaiming, &original, &staged, &checkouts)
         {
-            if let Err(error) = original.restore_reclaim(&staged) {
-                return Err(self.rollback_failure(&staged, &refusal, error));
-            }
-            return Err(match marker.clear() {
-                Ok(()) => refusal,
-                Err(error) => format!("{refusal}. Could not clear the cleanup marker: {error}"),
-            });
+            return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
         }
 
         #[cfg(test)]
         if let Some(hook) = BEFORE_RECLAIM_UNLINK.take() {
             hook();
+        }
+        if let Err(error) = staged.check_pinned_checkouts(&checkouts) {
+            let refusal = self.cleanup_failure(error);
+            return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
         }
         *self.cleanup_marker.borrow_mut() = Some(marker);
         self.remove_files(&staged, registrations, budget, &checkouts)
@@ -294,6 +292,22 @@ impl DeleteWorkspaceFiles {
                 Ok(()) => failure,
                 Err(error) => self.rollback_failure(&staged, &failure, error),
             })
+    }
+
+    fn rollback_reclaim_refusal(
+        &self,
+        original: &ValidatedBoundary,
+        staged: &ValidatedBoundary,
+        marker: CheckoutCleanupMarker,
+        refusal: &str,
+    ) -> String {
+        if let Err(error) = original.restore_reclaim(staged) {
+            return self.rollback_failure(staged, refusal, error);
+        }
+        match marker.clear() {
+            Ok(()) => refusal.to_owned(),
+            Err(error) => format!("{refusal}. Could not clear the cleanup marker: {error}"),
+        }
     }
 
     fn rollback_failure(
@@ -344,12 +358,7 @@ impl DeleteWorkspaceFiles {
     ) -> Result<(), String> {
         guard
             .remove_pinned_contents(budget, checkouts)
-            .map_err(|error| {
-                format!(
-                    "Workspace cleanup failed at {}: {error}. Retry the deletion",
-                    self.root.display()
-                )
-            })?;
+            .map_err(|error| self.cleanup_failure(error))?;
         // The working trees are already gone through pinned descriptors. Let
         // libgit2 remove only its own administrative files, then ask Rift to
         // collect records whose directories have disappeared.
@@ -391,6 +400,13 @@ impl DeleteWorkspaceFiles {
             )
         })?;
         Ok(())
+    }
+
+    fn cleanup_failure(&self, error: io::Error) -> String {
+        format!(
+            "Workspace cleanup failed at {}: {error}. Retry the deletion",
+            self.root.display()
+        )
     }
 
     fn validate_physical_aliases(&self) -> Result<(), String> {

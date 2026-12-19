@@ -27,7 +27,7 @@ class FakeRunner:
         self.installed = None
         self.auth = True
         self.active = True
-        self.install_ok = True
+        self.install_failure = None
         self.build_ok = True
         self.ancestor = True
         self.mismatch = False
@@ -68,7 +68,8 @@ class FakeRunner:
                 "BRIDGE_RELAY_URL",
             }
             assert env["BRIDGE_CHANNEL"] == "dev"
-            code = 0 if self.install_ok else 1
+            if self.install_failure:
+                code, stderr = self.install_failure
         result = subprocess.CompletedProcess(args, code, output, stderr)
         if check and code:
             raise BuildctlError("command failed")
@@ -193,6 +194,58 @@ def test_activation_installs_runtime_launcher_before_service(setup):
     bridge.deploy()
     commands = [args[-1] for args, _, _ in runner.calls]
     assert commands.index("install-runtime-launcher") < commands.index("install-service")
+
+
+def test_deploy_shows_only_redacted_install_stderr_tail(setup):
+    bridge, runner, _ = setup
+    stderr = "".join(f"installer message {index}\n" for index in range(60))
+    stderr += "token=synthetic-install-credential\ninstall failed: cannot write service unit\n"
+    runner.install_failure = (1, stderr)
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.deploy()
+
+    output = str(caught.value)
+    assert "installer message 21\n" not in output
+    assert "installer message 22\n" in output
+    assert "token=[redacted]" in output
+    assert "synthetic-install-credential" not in output
+    assert output.endswith("install failed: cannot write service unit")
+    assert "run bridge pair" not in output
+
+
+@pytest.mark.parametrize(
+    ("reason", "pairing_hint"),
+    [
+        ("this device's pairing is waiting for approval — enter the pairing code", True),
+        ("pairing is registered but not approved yet — approve this device in the web app", True),
+        ("this machine's earlier pairing is no longer valid: approval revoked", True),
+        ("the api reports this device approved but owned by no account — re-pair", True),
+        ("could not confirm this device's pairing with the api (404 Not Found)", False),
+        ('could not load identity from "identity.json": permission denied', False),
+    ],
+)
+def test_deploy_only_hints_for_actionable_pairing_refusals(setup, reason, pairing_hint):
+    bridge, runner, _ = setup
+    refusal = f"not installing: {reason}"
+    runner.install_failure = (1, f"installer warning\n{refusal}\n")
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.deploy()
+
+    output = str(caught.value)
+    assert refusal in output
+    assert ("run bridge pair, approve on dev, then bridge deploy again" in output) == pairing_hint
+
+
+def test_deploy_reports_exit_code_when_install_stderr_is_empty(setup):
+    bridge, runner, _ = setup
+    runner.install_failure = (2, "")
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.deploy()
+
+    assert str(caught.value) == "install failed (exit 2)"
 
 
 def test_first_rollback_can_activate_a_bridge_without_runtime_launcher_command(setup):
@@ -340,14 +393,14 @@ def test_rollback_reverts_with_legacy_records_and_no_candidate(setup):
 
 def test_first_run_pairs_staged_candidate(setup):
     bridge, runner, _ = setup
-    runner.install_ok = False
-    with pytest.raises(BuildctlError, match="pair"):
+    runner.install_failure = (1, "not installing: this device is not paired to an account\n")
+    with pytest.raises(BuildctlError, match="run bridge pair, approve on dev, then bridge deploy again"):
         bridge.deploy()
     assert bridge.records() == {"current": None, "previous": None}
     with pytest.raises(BuildctlError, match="no verified build"):
         bridge.rollback()
     assert "/approve-code" in bridge.pair()
-    runner.install_ok = True
+    runner.install_failure = None
     bridge.deploy()
     assert bridge.records() == {"current": A, "previous": None}
     with pytest.raises(BuildctlError, match="previous"):

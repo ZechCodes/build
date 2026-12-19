@@ -9,6 +9,7 @@ use crate::app::tests::{
 };
 use crate::app::{AppMutex, AppState};
 use crate::store::{DeliveryIntent, Store};
+use crate::test_support::off_lock::OffLockGate;
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -30,10 +31,20 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_coordinator(true)
+    }
+
+    fn with_coordinator(warm: bool) -> Self {
         let home = tempfile::tempdir().unwrap();
         let (repo, mut app, project) = tracked(home.path());
-        let (_, agent) = project_agent(&mut app, &project);
-        app.test_install_mcp_token(agent.clone(), TOKEN.into());
+        let agent = if warm {
+            let (_, agent) = project_agent(&mut app, &project);
+            app.test_install_mcp_token(agent.clone(), TOKEN.into());
+            agent
+        } else {
+            assert!(app.project_conversation_run(&project).is_none());
+            String::new()
+        };
         let [task, other] = ["Assignment", "Independent ask"].map(|title| {
             filed(&mut app, &project, title)["id"]
                 .as_str()
@@ -74,6 +85,7 @@ impl Fixture {
             let reply = self.app.handle(req(method, params));
             assert_eq!(reply["ok"], true, "{method}: {reply}");
         }
+        while self.store.reconcile_waiting_on(100).unwrap().pending {}
         let saved = self
             .store
             .current_delivery_intent(&self.task)
@@ -217,6 +229,53 @@ fn agent_assignment_waits_for_its_recipient_without_holding_the_device() {
             .state,
         "delivered"
     );
+}
+
+#[test]
+fn cold_project_assignment_provisions_without_blocking_an_unrelated_ask() {
+    let fixture = Fixture::with_coordinator(false).finish();
+    let (gate, scratch) = OffLockGate::new();
+    let (send, recv) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let assignment = scope.spawn(|| {
+            crate::app::projects::pause_project_scratch_creation(gate);
+            fixture.rpc(
+                "tasks.assign",
+                json!({"task_id":fixture.task,"assignee":{"kind":"project_agent"}}),
+            )
+        });
+        scratch.wait_for_arrival();
+        scope.spawn(|| send.send(fixture.dismiss()).unwrap());
+        let dismissed = recv.recv_timeout(WAIT);
+        let pending_before_release = ask_pending(&fixture.store, &fixture.ask);
+        let intent = fixture
+            .store
+            .current_delivery_intent(&fixture.task)
+            .unwrap()
+            .unwrap();
+        let posted_before_release = fixture.store.operation(&intent.operation_id).unwrap();
+        scratch.release();
+        let result = assignment.join().unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(
+            dismissed.expect("cold assignment blocked an unrelated ask")["ok"],
+            true
+        );
+        assert!(!pending_before_release);
+        assert!(posted_before_release.is_none());
+        let settled = fixture
+            .store
+            .load_delivery_intent(&intent.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.state, "delivered");
+        let receipt = fixture
+            .store
+            .operation(&intent.operation_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result["result"]["dispatch"]["agent_id"], receipt.agent_id);
+    });
 }
 
 #[test]

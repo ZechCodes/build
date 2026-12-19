@@ -143,7 +143,7 @@ impl ObservationReceipts {
                 .snapshot(),
         }
     }
-    pub(in crate::app) fn acknowledge(self, app: &AppState) {
+    pub(in crate::app) fn acknowledge(&self, app: &AppState) {
         app.snapshot_observations
             .observation_owners
             .acknowledge(&self.owners);

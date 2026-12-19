@@ -1,6 +1,6 @@
 //! The three hold totals come from the guards, excluding both acquisition and
 //! logging. Apply through projection are inside install. Checks through receipts
-//! are inside publish. An ineligible candidate still drops after unlocking.
+//! are inside publish. Retired roots and the delta drop after unlocking.
 use super::{AppMutex, ClockSample, LoggedAppLock};
 use crate::app::read_view::{DeltaStep, SnapshotDelta};
 use crate::timing::Elapsed;
@@ -36,38 +36,36 @@ impl PublishTimings {
             outcome: "rejected",
             ..Self::default()
         };
+        // One attempt normally pins the old and new roots. Allocate before
+        // locking, and keep even lost attempts alive through receipt handling.
+        let mut roots = Vec::with_capacity(2);
         let app = LoggedAppLock::lock(state, "snapshot.maintenance.publish");
         let mut start = ClockSample::now();
-        if !app.can_publish_snapshot_projection() {
-            times.checks = ClockSample::now().since(start);
-            times.hold = app.release();
-            let drop_start = ClockSample::now();
-            drop(delta);
-            times.off_lock_drop = ClockSample::now().since(drop_start);
-            return times;
-        }
-
-        // The first checks interval includes eligibility and receipt extraction.
-        // Each CAS retry adds its own checks, root update and reference drops.
-        let accepted = app.publish_projection_observed(delta, |step| {
-            let end = ClockSample::now();
-            let elapsed = end.since(start);
-            start = end;
-            match step {
-                DeltaStep::Checks => times.checks += elapsed,
-                DeltaStep::Swap => times.swap += elapsed,
-                DeltaStep::Drop => times.cleanup += elapsed,
+        if app.can_publish_snapshot_projection() {
+            let accepted = app.publish_projection_observed(&delta, |step| {
+                let phase = match step {
+                    DeltaStep::Checks => &mut times.checks,
+                    DeltaStep::Swap => &mut times.swap,
+                    DeltaStep::Retire(root) => {
+                        roots.push(root);
+                        &mut times.cleanup
+                    }
+                };
+                let end = ClockSample::now();
+                *phase += end.since(start);
+                start = end;
+            });
+            if accepted {
+                times.outcome = "accepted";
+                times.receipts = ClockSample::now().since(start);
             }
-        });
-        let tail = ClockSample::now().since(start);
-        times.hold = app.release();
-        if accepted {
-            times.outcome = "accepted";
-            times.receipts = tail;
         } else {
-            // Unacknowledged receipt data was discarded on return.
-            times.cleanup += tail;
+            times.checks = ClockSample::now().since(start);
         }
+        times.hold = app.release();
+        let drop_start = ClockSample::now();
+        drop((roots, delta));
+        times.off_lock_drop = ClockSample::now().since(drop_start);
         times
     }
 }
@@ -123,6 +121,48 @@ mod tests {
     #[test]
     fn publication_releases_stale_rows_after_unlock() {
         measure_row_release(false);
+    }
+
+    #[test]
+    fn publication_rechecks_a_lost_swap_before_acknowledging_receipts() {
+        let root = tempfile::tempdir().unwrap();
+        let app = AppState::new_unrooted(root.path(), "main", true, "unused");
+        let slot = &app.read_view;
+        let old = std::sync::Arc::downgrade(&slot.load());
+        let pending = &app.snapshot_observations.pending_owners;
+        pending.mark("a");
+        let stale = SnapshotDelta::new(slot.next_version())
+            .remove("agent.list", "a")
+            .with_owner_receipts(pending.snapshot());
+        let mut checks = 0;
+        let mut retained = Vec::new();
+        let accepted = app.publish_projection_observed(&stale, |step| match step {
+            DeltaStep::Checks => {
+                checks += 1;
+                if checks == 1 {
+                    // A sibling wins after validation but before our first CAS.
+                    assert!(
+                        slot.publish_delta(SnapshotDelta::new(slot.next_version()).put(
+                            "agent.list",
+                            "a",
+                            serde_json::json!("winner"),
+                        ))
+                    );
+                }
+            }
+            DeltaStep::Retire(view) => retained.push(view),
+            DeltaStep::Swap => {}
+        });
+        assert!(!accepted);
+        assert_eq!(checks, 2);
+        assert_eq!(pending.snapshot(), stale.owner_receipts);
+        assert_eq!(
+            slot.load().get_owned("agent.list", "a"),
+            Some(serde_json::json!("winner"))
+        );
+        assert!(old.upgrade().is_some());
+        drop(retained);
+        assert!(old.upgrade().is_none());
     }
 
     fn measure_row_release(accepted: bool) {

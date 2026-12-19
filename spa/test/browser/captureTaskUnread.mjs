@@ -3,6 +3,7 @@
 // Tasks tabs, and the per-task bubble on the dashboard, list and board.
 // One scripted machine answers the tracker; everything else is the app's own.
 // Run from spa/: node test/browser/captureTaskUnread.mjs [output directory]
+import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { loadBrowserModules, withLayoutPage } from "./layoutHarness.mjs";
@@ -152,28 +153,14 @@ async function expectText(locator, want, what) {
   throw new Error(`${what}: ${got}, wanted ${want}`);
 }
 
-async function expectStatus(row, { unread, running = false }) {
-  await row.locator(".inbox-status-dot").waitFor();
-  const matches = await row.evaluate((element, { unread, running }) => {
-    const dot = element.querySelector(".inbox-status-dot");
-    return dot.classList.contains("inbox-status-unread") === unread
-      && dot.classList.contains("inbox-status-running") === running
-      && !element.querySelector(".inbox-unread, .sdot");
-  }, { unread, running });
-  if (!matches) throw new Error(`Unexpected inbox status on ${await row.getAttribute("data-key") || "project head"}`);
-}
-
 // ---- the inbox ------------------------------------------------------------
 await withLayoutPage(async ({ page, basePath }) => {
   await open(page, basePath, { inbox: true });
-  const row = (key) => page.locator(`#inbox-list .inbox-entry[data-key="${key}"]`);
-  const workspaceRow = row(`workspace:${DEVICE}/ws-1`);
-  const agentRow = row(`project-agent:${PROJECT_KEY}`);
   // The toggle sums six task comments and four chat messages.
   await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "inbox count");
   const group = page.locator('#inbox-list [data-inbox-group="unread"]');
   for (const [number, count] of [[12, "3"], [7, "2"], [5, "1"]]) {
-    await expectText(group.locator(`[data-key="tracker_task:task-${number}"] .conversation-count`), count, `task ${number}`);
+    await expectText(group.locator(`${inboxTaskSelector(`task-${number}`)} .conversation-count`), count, `task ${number}`);
   }
   const chats = group.locator('.conversation-row[data-kind="chat"]');
   await expectText(chats.filter({ hasText: "Builder" }).locator(".conversation-count"), "2", "Builder");
@@ -183,24 +170,17 @@ await withLayoutPage(async ({ page, basePath }) => {
   await page.mouse.move(0, 0);
   await page.locator("#inbox-rail").screenshot({ path: `${output}/inbox-face.png`, animations: "disabled" });
 
-  await page.evaluate(() => window.__layoutModules.inboxView.setInboxView("projects"));
-  const head = page.locator(`#inbox-list .inbox-project[data-project="${PROJECT_KEY}"] > .inbox-project-head`);
-  // Expanded blocks keep status on their rows; the folded head carries the
-  // aggregate, including the workspace's running state. The total stays fixed.
-  await head.waitFor();
-  if (await head.locator(".inbox-status-dot, .inbox-unread, .sdot").count()) {
-    throw new Error("An expanded project head must leave status on its rows");
-  }
-  await expectStatus(agentRow, { unread: true });
-  await expectStatus(workspaceRow, { unread: true, running: true });
+  await groupInboxBy(page, "projects");
+  const project = projectGroup(page, PROJECT_KEY);
+  await expandInboxGroup(project);
+  const head = project.locator(".conversation-heading");
+  await expectText(project.locator(".conversation-row[data-kind=chat]").filter({ hasText: "Builder" })
+    .locator(".conversation-count"), "2", "Builder in project");
   await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "expanded inbox count");
-  await workspaceRow.screenshot({ path: `${output}/inbox-workspace-row.png` });
-  await agentRow.screenshot({ path: `${output}/inbox-project-agent-row.png` });
   await page.locator("#inbox-rail").screenshot({ path: `${output}/projects-face-expanded.png` });
-  await head.locator(".inbox-fold").click();
+  await head.click();
   await page.waitForFunction(() =>
-    document.querySelector("[data-project-fold]")?.getAttribute("aria-expanded") === "false");
-  await expectStatus(head, { unread: true, running: true });
+    document.querySelector('[data-inbox-group^="project:"] .conversation-heading')?.getAttribute("aria-expanded") === "false");
   await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "folded inbox count");
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);

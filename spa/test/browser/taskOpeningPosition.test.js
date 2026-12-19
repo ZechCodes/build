@@ -1,3 +1,4 @@
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json";
@@ -224,7 +225,7 @@ function expectLanding(current, unread) {
 /** The grouped Inbox lists a watched task as its own conversation row (#1610);
  *  a read task sits in a folded group the reader opens first. */
 async function openInboxTask(page) {
-  const task = page.locator('#inbox-list .conversation-row[data-kind="task"][data-key="tracker_task:task-opening"] button');
+  const task = page.locator(`#inbox-list ${inboxTaskSelector("task-opening")} button[data-conversation-key]`);
   await page.locator("#inbox-list [data-inbox-group] > button").first().waitFor();
   const folded = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (!(await task.count()) && await folded.count()) await folded.first().click();

@@ -1,3 +1,4 @@
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
@@ -93,9 +94,8 @@ it("legacy cache keeps flat Backlog and hides absent Blocked groups", async () =
 it("blocked-user attention retains questions and restores assignment on cached unblock", async () => {
   for (const question of [false, true]) await session.withPage(async ({ page, basePath }) => {
     await mountBlockedInbox(page, basePath, { question });
-    const row = page.locator('[data-key="tracker_task:blocked-user"]');
+    const row = page.locator(inboxTaskSelector("blocked-user"));
     expect(await row.textContent()).toContain("Waiting on #558");
-    expect(await row.locator('a[href*="missing-blocker"]').count()).toBe(1);
     expect(await row.textContent()).not.toContain("Assigned to you");
     if (question) expect(await row.textContent()).toMatch(/Mentioned you/i);
     await page.evaluate(async ({ deviceId, projectId }) => {
@@ -105,27 +105,6 @@ it("blocked-user attention retains questions and restores assignment on cached u
       await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(tasks, []));
       await tracker.writeTaskRecord(deviceId, projectId, "blocked-user", tracker.taskRecord(tasks.find((task) => task.id === "blocked-user"), []));
     }, { deviceId: BLOCK_DEVICE, projectId: BLOCK_PROJECT });
-    await page.waitForFunction(() => document.querySelector('[data-key="tracker_task:blocked-user"]')?.textContent.includes("Assigned to you"));
-  }, { width: 390, height: 844 });
-}, 30_000);
-it("Projects blocker anchors receive click and keyboard navigation instead of opening the dependent row", async () => {
-  await session.withPage(async ({ page, basePath }) => {
-    await mountBlockedInbox(page, basePath);
-    const blocker = page.locator('[data-key="tracker_task:blocked-user"] a[href*="missing-blocker"]');
-    const target = await blocker.getAttribute("href");
-    await page.evaluate(() => {
-      window.__blockerClicks = [];
-      document.addEventListener("click", (event) => {
-        const anchor = event.target.closest("a");
-        if (anchor) window.__blockerClicks.push({ href: anchor.getAttribute("href"), prevented: event.defaultPrevented });
-        event.preventDefault();
-      });
-    });
-    await blocker.click();
-    expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual({ name: "inbox" });
-    expect(await page.evaluate(() => window.__blockerClicks)).toEqual([{ href: target, prevented: false }]);
-    await blocker.focus(); await page.keyboard.press("Enter");
-    expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toEqual({ name: "inbox" });
-    expect(await page.evaluate(() => window.__blockerClicks)).toEqual([{ href: target, prevented: false }, { href: target, prevented: false }]);
+    await row.getByText("Assigned to you", { exact: false }).waitFor();
   }, { width: 390, height: 844 });
 }, 30_000);

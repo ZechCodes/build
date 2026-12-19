@@ -18,9 +18,8 @@ import {
   inboxRowHtml,
   mergePendingRows,
   workspaceEntryKey,
-  PROJECT_AGENT,
+  watchedWorkspaceEntries,
 } from "./inbox.js";
-import { navigationUnreadEntries } from "./navigationUnread.js";
 import { NO_TASK_UNREAD } from "./taskUnread.js";
 import { BRANCH_DONE_OPTION, branchFinishFailureSummary, branchFinishParams, branchFinishNotice } from "./branchFinish.js";
 import { readBranchDelete } from "./branchDeleteSupport.js";
@@ -143,8 +142,7 @@ function preserveRowFocus(list) {
 /** Auxiliary workspace and pending rows for the Project grouping. */
 function workRows(rows) {
   const taskUnread = watchedTasks?.taskUnread() || NO_TASK_UNREAD;
-  const entries = navigationUnreadEntries({ projects, workspaces, items: rows, runs, taskUnread });
-  const workspaceRows = entries.filter(entry => entry.kind !== PROJECT_AGENT);
+  const workspaceRows = watchedWorkspaceEntries(workspaces, projects, rows, runs, taskUnread);
   return [...workspaceRows, ...pendingOperationEntries(workspaceRows)].sort(byAnchor);
 }
 
@@ -320,9 +318,7 @@ function pressed(controls, target) {
   return false;
 }
 
-/** One control per attribute the head paints, in the order a press is read in:
- *  the innermost control wins, so the fold and the + are asked for before the
- *  name they sit beside. Each is handed the element that was pressed. */
+/** Project tools act on the project key stamped on each button. */
 const BLOCK_CONTROLS = [
   ["data-project-workspaces", (control) => openProjectWorkspaces(control.dataset.projectWorkspaces)],
   ["data-project-chat", (control) => chatInBlock(control)],

@@ -124,28 +124,33 @@ impl AppState {
     }
 
     pub(in crate::app) fn snapshot_environment_list(&self) -> Value {
+        json!({"environments": self.capture_environment_rows()()})
+    }
+
+    pub(super) fn capture_environment_rows(&self) -> impl FnOnce() -> Value + Send + 'static {
         let observations = self.snapshot_observations.projects.lock().unwrap();
         let environments = self.snapshot_observations.environments.lock().unwrap();
         let rows = self
             .projects
             .environments()
             .map(|environment| {
-                self.environment_row(
+                self.capture_environment_row(
                     environment,
                     &observations,
                     environments.get(&environment.id),
                 )
             })
             .collect::<Vec<_>>();
-        json!({"environments": rows})
+        let device = self.device_name.clone();
+        move || Value::Array(rows.into_iter().map(|render| render(&device)).collect())
     }
 
-    fn environment_row(
+    fn capture_environment_row(
         &self,
         environment: &Environment,
         observations: &BTreeMap<String, ProjectObservation>,
         cached: Option<&ProjectObservation>,
-    ) -> Value {
+    ) -> impl FnOnce(&str) -> Value + Send + 'static {
         let projects = self
             .projects
             .iter()
@@ -155,12 +160,10 @@ impl AppState {
             .iter()
             .filter_map(|p| observations.get(&p.id))
             .collect::<Vec<_>>();
-        let sources = environment
+        let remotes = environment
             .sources
             .iter()
-            .map(|source| {
-                source.wire_observed(environment_source_remote(source, &observed, cached))
-            })
+            .map(|source| environment_source_remote(source, &observed, cached))
             .collect::<Vec<_>>();
         let home = environment.sources.first();
         let requested = environment.isolation.unwrap_or(self.isolation);
@@ -170,14 +173,28 @@ impl AppState {
         } else {
             requested
         };
-        json!({
-            "environment_id":environment.id, "name":environment.name,
-            "home_path":home.map(|s|s.path.display().to_string()).unwrap_or_default(),
-            "is_git":home.is_some_and(|s|s.is_git),
-            "base_branch":home.map(|s|s.base_branch.as_str()).unwrap_or_default(),
-            "sources":sources, "isolation":environment.isolation, "isolation_effective":effective,
-            "project_ids":projects.iter().map(|p|p.id.as_str()).collect::<Vec<_>>(), "device":self.device_name,
-        })
+        let project_ids = projects
+            .into_iter()
+            .map(|p| p.id.clone())
+            .collect::<Vec<_>>();
+        let environment = environment.clone();
+        move |device| {
+            let home = environment.sources.first();
+            let sources = environment
+                .sources
+                .iter()
+                .zip(remotes)
+                .map(|(source, remote)| source.wire_observed(remote))
+                .collect::<Vec<_>>();
+            json!({
+                "environment_id":environment.id, "name":environment.name,
+                "home_path":home.map(|s|s.path.display().to_string()).unwrap_or_default(),
+                "is_git":home.is_some_and(|s|s.is_git),
+                "base_branch":home.map(|s|s.base_branch.as_str()).unwrap_or_default(),
+                "sources":sources, "isolation":environment.isolation, "isolation_effective":effective,
+                "project_ids":project_ids, "device":device,
+            })
+        }
     }
 }
 

@@ -562,14 +562,21 @@ impl AppState {
     }
 
     pub(in crate::app) fn cached_external_worktrees_json(&self) -> ExternalWorktreeRows {
+        let (rows, by_id) = self.capture_external_worktrees(&|_| true)();
+        if let Some(context) = self.snapshot_ownership_context() {
+            context.rendering.remember_external_rows(by_id);
+        }
+        rows
+    }
+
+    /// Freeze the first observation per checkout ID, but keep every board
+    /// position. The worker renders each unique row once for lists and push.
+    pub(in crate::app) fn capture_external_worktrees(
+        &self,
+        include_state: &dyn Fn(&str) -> bool,
+    ) -> impl FnOnce() -> (ExternalWorktreeRows, BTreeMap<String, Value>) + Send + 'static {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.board_external_rows");
-        let attention_of = self
-            .board
-            .attention()
-            .attention_ids()
-            .map(|id| (id.to_owned(), self.attention_json(id)))
-            .collect::<HashMap<_, _>>();
         // The single-row reader uses the first matching registry entry, even
         // when several agents share a root and report different statuses.
         let agent_signals = self
@@ -582,38 +589,59 @@ impl AppState {
                     .or_insert((working, !working));
                 signals
             });
-        let mut rows = ExternalWorktreeRows::default();
+        let mut scanning = false;
+        let mut order = Vec::new();
         let mut by_id = BTreeMap::new();
         for project in self.projects.iter().filter(|project| project.is_git) {
             let scan = self.board.diff().external_scan(&project.id);
-            rows.scanning |= scan.settled_at.is_none();
+            scanning |= scan.settled_at.is_none();
             for worktree in scan.worktrees {
                 #[cfg(test)]
                 crate::app::snapshot_projection::work_counts::external_candidate();
-                // Preserve the old single-row lookup's first project scope
-                // when two registered projects observed the same checkout id.
-                let row = by_id.entry(worktree.id.clone()).or_insert_with(|| {
-                    external_worktree_row(
-                        worktree,
-                        &ExternalRowScope {
-                            project_id: &project.id,
-                            project_name: &project.name,
-                            base_branch: &project.base_branch,
-                        },
-                        agent_signals
-                            .get(&worktree.id)
-                            .copied()
-                            .unwrap_or((false, false)),
-                        attention_of.get(&worktree.id).cloned(),
-                    )
+                order.push(worktree.id.clone());
+                by_id.entry(worktree.id.clone()).or_insert_with(|| {
+                    let project_id = project.id.clone();
+                    let project_name = project.name.clone();
+                    let base_branch = project.base_branch.clone();
+                    let agent = agent_signals.get(&worktree.id).copied().unwrap_or_default();
+                    let attention = self
+                        .board
+                        .attention()
+                        .attention(&worktree.id)
+                        .map(|_| self.attention_json(&worktree.id));
+                    let include = include_state(&worktree.id);
+                    let worktree = worktree.clone();
+                    let render = move || {
+                        external_worktree_row(
+                            &worktree,
+                            &ExternalRowScope {
+                                project_id: &project_id,
+                                project_name: &project_name,
+                                base_branch: &base_branch,
+                            },
+                            agent,
+                            attention,
+                        )
+                    };
+                    (include, render)
                 });
-                rows.rows.push(row.clone());
             }
         }
-        if let Some(context) = self.snapshot_ownership_context() {
-            context.rendering.remember_external_rows(by_id);
+        move || {
+            let rendered = by_id
+                .into_iter()
+                .map(|(id, (include, render))| (id, (include, render())))
+                .collect::<BTreeMap<_, _>>();
+            let rows = order
+                .into_iter()
+                .map(|id| rendered[&id].1.clone())
+                .collect();
+            let states = rendered
+                .into_iter()
+                .filter_map(|(id, (include, row))| include.then_some((id, row)))
+                .collect();
+            (ExternalWorktreeRows { rows, scanning }, states)
         }
-        rows
     }
 
     pub(in crate::app) fn cached_workspace_summaries_json(&self) -> Vec<Value> {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::runtime::sessions::ProjectionRegistration;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceRows;
 use std::time::Instant;
 
 /// Only structural inputs belong here. Message contents and active session
@@ -13,14 +13,14 @@ pub(super) struct Layout {
     parked_projects: Vec<Value>,
     project_paths: Vec<(PathBuf, PathBuf)>,
     project_sources: Vec<Vec<crate::app::projects::ProjectSource>>,
-    workspaces: Vec<Workspace>,
+    workspaces: WorkspaceRows,
     paths: imbl::OrdMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,
     reviews: BTreeMap<String, Arc<Value>>,
     lifecycle: HashMap<String, crate::reclaim::LifecycleRecord>,
     registrations: Vec<ProjectionRegistration>,
-    settings: Value,
+    pub(super) settings: Value,
     render_mode: (bool, String),
     external_versions: Vec<Option<Instant>>,
     // Probe generations advance on every tick, including identical results.
@@ -34,13 +34,33 @@ pub(super) struct Layout {
 #[derive(Clone, PartialEq, Eq)]
 struct OwnerLayout {
     id: String,
-    project: String,
+    project: Option<String>,
     retained_project_path: String,
     root: Option<PathBuf>,
     raw_root: Option<PathBuf>,
     docs_root: Option<PathBuf>,
-    structure: Value,
+    structure: OwnerStructure,
     agents: Vec<AgentLayout>,
+}
+
+// Equality is the only consumer. Keep native owner fields instead of
+// serializing an array for every run and plan during guarded capture.
+#[derive(Clone, PartialEq, Eq)]
+enum OwnerStructure {
+    Run {
+        branch: String,
+        base_branch: String,
+        base_sha: Option<String>,
+        state: crate::run::RunState,
+        plan: Option<crate::plan::PlanId>,
+        adopted: bool,
+        pinned_agent: Option<String>,
+    },
+    Plan {
+        state: crate::plan::PlanState,
+        archived_at: Option<String>,
+        base_branch: String,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -67,12 +87,9 @@ impl Layout {
         #[cfg(test)]
         let _workspace_shape_phase =
             crate::timing::phase_samples::phase("publication.incremental.layout_workspaces");
-        let workspaces = app
-            .workspaces
-            .list(None)
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
+        // The registry is persistent. Its values include the name and ID
+        // that determine list order, so equality needs no sort or deep copy.
+        let workspaces = app.workspaces.snapshot_rows();
         #[cfg(test)]
         drop(_workspace_shape_phase);
         Self {
@@ -236,7 +253,7 @@ impl<'a> OwnerIndexes<'a> {
             if let Some(root) = &owner.root {
                 indexes
                     .roots
-                    .entry((&owner.project, root.as_path()))
+                    .entry((owner.project.as_deref().unwrap_or_default(), root.as_path()))
                     .or_default()
                     .push(&owner.id);
             }
@@ -273,7 +290,10 @@ impl<'a> OwnerIndexes<'a> {
         let roots = owner
             .root
             .as_ref()
-            .and_then(|root| self.roots.get(&(owner.project.as_str(), root.as_path())))
+            .and_then(|root| {
+                self.roots
+                    .get(&(owner.project.as_deref().unwrap_or_default(), root.as_path()))
+            })
             .into_iter()
             .flatten()
             .copied();
@@ -309,34 +329,25 @@ fn owner_layouts(app: &AppState) -> Vec<OwnerLayout> {
     let _phase = crate::timing::phase_samples::phase("publication.incremental.layout_owners");
     let runs = app.runs.iter().map(|(id, active)| OwnerLayout {
         id: id.clone(),
-        project: app
-            .projects
-            .project_id_of(id)
-            .unwrap_or_default()
-            .to_owned(),
+        project: app.projects.project_id_of(id).map(str::to_owned),
         retained_project_path: app.projects.project_key_for(id),
         root: Some(app.snapshot_root(&active.worktree.path)),
         raw_root: Some(active.worktree.path.clone()),
         docs_root: None,
-        structure: json!([
-            app.projects.project_id_of(id),
-            app.snapshot_run_branch(id, &active.worktree),
-            active.worktree.base_branch,
-            active.base_sha,
-            active.run.state,
-            active.run.plan_id,
-            active.adopted,
-            active.pinned_agent_id
-        ]),
+        structure: OwnerStructure::Run {
+            branch: app.snapshot_run_branch(id, &active.worktree),
+            base_branch: active.worktree.base_branch.clone(),
+            base_sha: active.base_sha.clone(),
+            state: active.run.state,
+            plan: active.run.plan_id.clone(),
+            adopted: active.adopted,
+            pinned_agent: active.pinned_agent_id.clone(),
+        },
         agents: agent_layouts(app, id, &active.agents),
     });
     let plans = app.plans.iter().map(|(id, active)| OwnerLayout {
         id: id.clone(),
-        project: app
-            .projects
-            .project_id_of(id)
-            .unwrap_or_default()
-            .to_owned(),
+        project: app.projects.project_id_of(id).map(str::to_owned),
         retained_project_path: app.projects.project_key_for(id),
         root: active
             .workspace
@@ -350,12 +361,11 @@ fn owner_layouts(app: &AppState) -> Vec<OwnerLayout> {
             .workspace
             .as_ref()
             .map(|workspace| workspace.docs_dir.clone()),
-        structure: json!([
-            app.projects.project_id_of(id),
-            active.plan.state,
-            active.plan.archived_at,
-            active.base_branch
-        ]),
+        structure: OwnerStructure::Plan {
+            state: active.plan.state,
+            archived_at: active.plan.archived_at.clone(),
+            base_branch: active.base_branch.clone(),
+        },
         agents: agent_layouts(app, id, &active.agents),
     });
     runs.chain(plans).collect()

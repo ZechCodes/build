@@ -11,19 +11,19 @@ impl AppState {
         lists: SharedJson,
         owners: &BTreeSet<String>,
     ) -> PushFacts {
-        self.capture_owner_facts(&self.read_view.load().facts, lists, Some(owners), |id| {
+        self.capture_owner_facts(&self.read_view.load().facts, lists, Some(owners), &|id| {
             self.entity_state_shared_item(id)
-        })
+        })()
     }
 
     pub(in crate::app) fn capture_periodic_facts(
         &self,
-        previous: &PushFacts,
+        previous: &Arc<PushFacts>,
         owners: Option<&BTreeSet<String>>,
-    ) -> PushFacts {
-        // The worker supplies the very same named leaf for the board winner
-        // and push state. Do not render it here, even through a checkout alias.
-        self.capture_owner_facts(previous, SharedJson::default(), owners, |id| {
+    ) -> impl FnOnce() -> PushFacts + Send + 'static {
+        // The worker supplies both the named run leaves and the external
+        // checkout rows from the captured board. Only legacy digests remain.
+        self.capture_owner_facts(previous, SharedJson::default(), owners, &|id| {
             if self
                 .runs
                 .get(id)
@@ -31,18 +31,18 @@ impl AppState {
             {
                 None
             } else {
-                self.entity_state_shared_item(id)
+                self.legacy_task_digest(id).map(SharedJson::value)
             }
         })
     }
 
     pub(super) fn capture_owner_facts(
         &self,
-        previous: &PushFacts,
+        previous: &Arc<PushFacts>,
         lists: SharedJson,
         changed: Option<&BTreeSet<String>>,
-        state: impl Fn(&str) -> Option<SharedJson>,
-    ) -> PushFacts {
+        state: &dyn Fn(&str) -> Option<SharedJson>,
+    ) -> impl FnOnce() -> PushFacts + Send + 'static {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.push_facts");
         let mut snapshot = PushFacts {
@@ -94,12 +94,32 @@ impl AppState {
         if changed.is_some() {
             self.refresh_push_thread_sessions(&mut snapshot);
         }
-        // Checkout facts carry their own identity and observation fences. Their
-        // capture retains those generations while filling affected alias states.
-        self.capture_push_checkouts(&mut snapshot, previous, state);
-        self.capture_terminal_aliases(&mut snapshot, previous);
-        self.capture_push_entities(&mut snapshot, previous);
-        snapshot
+        let checkouts = self.capture_push_checkouts(&mut snapshot, state);
+        let aliases = self.capture_terminal_aliases(previous);
+        let tabs = crate::app::runtime::terminals::capture_shell_tab_rows(
+            self.session_registry.shell_tabs(),
+        );
+        let registry = self
+            .plans
+            .keys()
+            .chain(self.runs.keys())
+            .chain(self.projects.iter().map(|project| &project.id))
+            .chain(self.workspaces.iter().map(|workspace| &workspace.id))
+            .cloned()
+            .collect();
+        let previous = Arc::clone(previous);
+        move || {
+            snapshot.assemble_push_checkouts(&previous, checkouts, &tabs);
+            // A checkout with an explicit source wins over a root-only alias.
+            for (entity, scope) in aliases {
+                snapshot
+                    .terminals
+                    .entry(entity)
+                    .or_insert_with(|| Arc::new(json!({"tabs": tabs(&scope)})));
+            }
+            snapshot.assemble_push_entities(&previous, registry);
+            snapshot
+        }
     }
 
     fn refresh_push_thread_sessions(&self, snapshot: &mut PushFacts) {
@@ -126,7 +146,7 @@ impl AppState {
 }
 
 impl PushFacts {
-    pub(in crate::app) fn set_run_state(&mut self, owner: String, row: SharedJson) {
+    pub(in crate::app) fn set_board_state(&mut self, owner: String, row: SharedJson) {
         self.states.insert(owner, row);
     }
 }

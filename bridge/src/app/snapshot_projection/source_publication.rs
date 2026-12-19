@@ -1,6 +1,8 @@
 //! The sole insertion point for producer-owned source remote observations.
+mod periodic;
 use super::*;
 use crate::app::projects::ProjectSource;
+pub(super) use periodic::{LoadedSources, PeriodicSources};
 use std::path::Path;
 
 type SourceInput = (String, String, bool);
@@ -23,6 +25,8 @@ fn registered_input(source: &ProjectSource) -> SourceInput {
 
 impl ProjectObservation {
     pub(super) fn new(version: u64, value: Value) -> Self {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::install::charge("source index");
         let source_versions = value["sources"]
             .as_array()
             .into_iter()

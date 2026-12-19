@@ -31,8 +31,7 @@ const fresh = () => initialLayout({ preferred: null, width: viewportWidth() });
 
 let state = fresh();
 let mount = null;
-/** Whether the detail face holds a conversation: only its head has the X
- *  that puts a phone's full-screen panel away (core/conversationHost.js). */
+/** Whether the detail face holds a conversation (core/conversationHost.js). */
 let conversationShown = false;
 let ownWrites = 0;
 let lastWrite = Promise.resolve();
@@ -134,7 +133,15 @@ function persist(mode) {
  *  page, so its own readback has nothing to add and an older one must not undo it. */
 function restore(saved) {
   if (ownWrites || !isLayout(saved?.mode)) return;
-  commit(withPreference(state, saved.mode, { focus: focusedPane() }), { still: true });
+  applyPreference(saved.mode, { still: true });
+}
+
+function applyPreference(mode, options) {
+  const fromList = focusedPane() === "list";
+  commit(withPreference(state, mode, { hasConversation: conversationShown }), options);
+  if (fromList && !paneShown("list") && paneShown("detail")) {
+    mount?.faces.detail?.focus({ preventScroll: true });
+  }
 }
 
 const focusOpener = () => mount?.opener?.focus({ preventScroll: true });
@@ -143,7 +150,7 @@ const focusOpener = () => mount?.opener?.focus({ preventScroll: true });
 export function setLayoutPreference(mode) {
   if (!isLayout(mode)) return;
   const fromPanel = Boolean(mount?.panel?.contains(document.activeElement));
-  commit(withPreference(state, mode, { focus: focusedPane() }));
+  applyPreference(mode);
   persist(mode);
   if (fromPanel && !paneShown("panel")) focusOpener();
 }

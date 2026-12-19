@@ -177,7 +177,11 @@ it.each([
   { preferred: "workspace", width: 390, view: "projects", inset: 0 },
   { preferred: "two", width: 1440, view: "projects", inset: 0 },
   ...["inbox", "projects"].flatMap((view) => [0, 84].map((inset) => ({ preferred: "one", width: 901, view, inset }))),
-])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset }) => {
+  // One column is 34vw here. Subtracting the 84px inset and 9px end padding
+  // puts 1332px and 1333px on opposite sides of a 360px header container.
+  ...[[1245, true], [1332, true], [1333, false]].map(([width, compact]) =>
+    ({ preferred: "one", width, view: "inbox", inset: 84, compact })),
+])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset, compact }) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
@@ -231,7 +235,7 @@ it.each([
       const measured = await head.evaluate((el, title) => {
         const box = (node) => node.getBoundingClientRect().toJSON();
         const controls = [...el.querySelectorAll("button, a[href]")].filter((node) => node.getClientRects().length);
-        return { header: box(el), title: box(el.querySelector(title)),
+        return { header: box(el), title: box(el.querySelector(title)), endPadding: parseFloat(getComputedStyle(el).paddingRight),
           controls: controls.map((node) => {
             const bounds = box(node);
             const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -245,6 +249,7 @@ it.each([
       expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
       const labels = measured.controls.map(({ label }) => label);
       expect(labels.slice(-2)).toEqual(["Open in project", "Inbox layout"]);
+      expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
         backLabel, "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
         "Watching", "Conversation menu", "Open in project", "Inbox layout",
@@ -257,6 +262,9 @@ it.each([
         const previous = measured.controls[index - 1];
         if (previous && control.top < previous.bottom) expect(control.left).toBeGreaterThanOrEqual(previous.right);
         if (previous) expect(control.top).toBeGreaterThanOrEqual(previous.top - 4);
+      }
+      if (kind === "agent" && compact !== undefined) {
+        expect(measured.controls[0].width === 28).toBe(compact);
       }
       if (kind === "task" && width === 320) {
         const dot = await head.locator(".task-chat-identity-dot").boundingBox();

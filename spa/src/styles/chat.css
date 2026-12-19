@@ -57,7 +57,9 @@
   -webkit-tap-highlight-color:transparent; }
 .chat-head-back svg { display:block; width:16px; height:16px; }
 .rail-head[data-chat-header="compact"] [data-chat-single] { display:none; }
-@container chat-header (width < 330px) {
+/* The full Inbox row with Back and all actions needs about 348px of content
+   width. Keep the compact controls until the row has room for that set. */
+@container chat-header (width < 360px) {
   .chat-head-bar, .chat-head-actions { gap:2px; }
   .chat-head-back[data-chat-back] { width:28px; padding-inline:4px; }
   .chat-head-back[data-chat-back] > span { display:none; }

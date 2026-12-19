@@ -61,7 +61,8 @@ pub(crate) fn assert_no_reserved_wait(fence: &'static str) {
     }
 }
 
-/// The owners of the synchronous operation entered on this thread.
+/// The owners of the synchronous operation entered on this thread. Writers
+/// use these claims for validation in release builds too.
 pub(crate) fn entered_set() -> Option<Arc<ScopeSet>> {
     ENTERED.with_borrow(Clone::clone)
 }
@@ -88,13 +89,14 @@ pub(crate) struct ActiveReservation {
 
 impl ActiveReservation {
     pub(crate) fn enter(reservation: Reservation) -> Self {
-        if CHECK_ORDER {
-            assert_can_reserve();
-            ENTERED.set(Some(Arc::clone(reservation.shared_set())));
-        }
+        assert_can_reserve();
+        let previous = ENTERED.replace(Some(Arc::clone(reservation.shared_set())));
         Self {
             reservation,
-            _local: Activation(PhantomData),
+            _local: Activation {
+                previous,
+                _thread: PhantomData,
+            },
         }
     }
 
@@ -108,13 +110,14 @@ impl ActiveReservation {
     }
 }
 
-struct Activation(PhantomData<Rc<()>>);
+struct Activation {
+    previous: Option<Arc<ScopeSet>>,
+    _thread: PhantomData<Rc<()>>,
+}
 
 impl Drop for Activation {
     fn drop(&mut self) {
-        if CHECK_ORDER {
-            ENTERED.take();
-        }
+        ENTERED.set(self.previous.take());
     }
 }
 

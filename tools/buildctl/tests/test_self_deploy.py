@@ -149,7 +149,7 @@ def test_worker_redacts_install_urls_and_paths_before_reporting_failure(tmp_path
     lines = [
         f"status request to {url} failed",
         f"approval link {pair_link}",
-        f"using state root {state}",
+        f"using state root {state / 'unquoted subdir'}",
         f"not installing: could not load identity from {json.dumps(str(identity))}: permission denied",
     ]
     arguments = shlex.join(lines)
@@ -165,7 +165,10 @@ def test_worker_redacts_install_urls_and_paths_before_reporting_failure(tmp_path
     assert not result.stdout
     assert "buildctl: install failed (exit 7)" in result.stderr
     assert "could not load identity from [redacted]: permission denied" in result.stderr
-    for private in ("fixture-user", "fixture-url-value", "FAKE-CODE", str(state), "private directory", "private stdout"):
+    for private in (
+        "fixture-user", "fixture-url-value", "FAKE-CODE", str(state),
+        "unquoted subdir", "private directory", "private stdout",
+    ):
         assert private not in result.stderr
     assert "bridge pair" not in result.stderr
 

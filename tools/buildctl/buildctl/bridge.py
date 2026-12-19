@@ -29,6 +29,22 @@ PAIRING_INSTALL_REFUSALS = (
     "not installing: this machine's earlier pairing is no longer valid:",
     "not installing: the api reports this device approved but owned by no account",
 )
+INSTALL_FAILURE_PREFIXES = ("not installing: ", "install failed: ", "install-service supports ")
+
+# URLs can contain credentials in the authority, path, query or fragment.
+# With an unquoted path there is no reliable way to tell where a name containing spaces ends.
+INSTALL_DIAGNOSTIC_LOCATIONS = re.compile(
+    r'''(?ix)
+    \b[a-z][a-z0-9+.-]*://[^\s<>"]+
+    | "(?:~?/|\.\.?/)(?:[^"\\]|\\.)*"
+    | '(?:~?/|\.\.?/)[^']*'
+    | (?<![\w/])(?:~?/|\.\.?/|\.[\w.-]+/).+
+    '''
+)
+
+
+def redact_install_locations(line):
+    return INSTALL_DIAGNOSTIC_LOCATIONS.sub("[redacted]", line)
 
 
 @contextmanager
@@ -303,11 +319,21 @@ class Bridge:
         if not result.returncode:
             return
 
-        detail = diagnostic_tail(result.stderr)
+        # The last installer failure determines the hint, even outside the display tail.
+        reason = next(
+            (
+                line
+                for line in reversed(result.stderr.splitlines())
+                if line.startswith(INSTALL_FAILURE_PREFIXES)
+            ),
+            "",
+        )
+        needs_pairing = reason.startswith(PAIRING_INSTALL_REFUSALS)
+        detail = diagnostic_tail(result.stderr, scrub_line=redact_install_locations)
         message = [f"install failed (exit {result.returncode})"]
         if detail.strip():
             message.append(detail)
-        if any(line.startswith(PAIRING_INSTALL_REFUSALS) for line in detail.splitlines()):
+        if needs_pairing:
             message.append("If unpaired, run bridge pair, approve on dev, then bridge deploy again")
         raise BuildctlError("\n".join(message))
 

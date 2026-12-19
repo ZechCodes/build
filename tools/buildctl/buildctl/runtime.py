@@ -137,12 +137,14 @@ class LogRedactor:
         return redact(text.rstrip())
 
 
-def diagnostic_tail(stderr, lines=40):
+def diagnostic_tail(stderr, lines=40, *, scrub_line=None):
     redactor = LogRedactor()
     bounded_lines = (
         line if len(line) <= 4096 else "[oversized diagnostic line omitted]"
         for line in stderr.splitlines()
     )
+    if scrub_line is not None:
+        bounded_lines = map(scrub_line, bounded_lines)
     safe_lines = (redactor.line(line) for line in bounded_lines)
     return "\n".join(
         deque((line for line in safe_lines if line is not None), maxlen=lines)

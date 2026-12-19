@@ -278,13 +278,13 @@ impl DeleteWorkspaceFiles {
             return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
         }
 
-        #[cfg(test)]
-        if let Some(hook) = BEFORE_RECLAIM_UNLINK.take() {
-            hook();
-        }
         if let Err(error) = staged.check_pinned_checkouts(&checkouts) {
             let refusal = self.cleanup_failure(error);
             return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
+        }
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_RECLAIM_UNLINK.take() {
+            hook();
         }
         *self.cleanup_marker.borrow_mut() = Some(marker);
         self.remove_files(&staged, registrations, budget, &checkouts)

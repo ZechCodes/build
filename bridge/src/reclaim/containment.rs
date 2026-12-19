@@ -5,6 +5,8 @@
 use super::artifacts::Artifact;
 use super::Budget;
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::Metadata;
@@ -32,6 +34,16 @@ impl FileId {
 }
 
 const CLEANUP_MARKER_PREFIX: &str = ".build-workspace-removing-";
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_RECLAIM_PREFLIGHT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn after_reclaim_preflight_for_test(hook: impl FnOnce() + 'static) {
+    AFTER_RECLAIM_PREFLIGHT.set(Some(Box::new(hook)));
+}
 
 pub(crate) fn is_cleanup_marker(name: &OsStr) -> bool {
     name.as_bytes()
@@ -597,6 +609,10 @@ impl ValidatedBoundary {
         checkouts: &[(PathBuf, OwnedFd)],
     ) -> io::Result<()> {
         self.check_pinned_checkouts(checkouts)?;
+        #[cfg(test)]
+        if let Some(hook) = AFTER_RECLAIM_PREFLIGHT.take() {
+            hook();
+        }
         for name in directory_names(self.root.as_raw_fd(), budget)? {
             if name.as_os_str() == OsStr::new(crate::workspace::MANIFEST_FILE) {
                 continue;

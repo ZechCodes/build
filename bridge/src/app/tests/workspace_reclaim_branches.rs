@@ -542,7 +542,7 @@ fn reclaim_refuses_a_moved_away_checkout_before_unlinking_its_sibling() {
     let parked = tmp.path().join("moved-away-second-checkout");
     let root_for_hook = root.clone();
     let parked_for_hook = parked.clone();
-    crate::app::workspaces::before_reclaim_unlink_for_test(move || {
+    crate::reclaim::containment::after_reclaim_preflight_for_test(move || {
         let staged_second = staged_reclaim_root(&root_for_hook).join(second_name);
         std::fs::rename(staged_second, parked_for_hook).unwrap();
     });

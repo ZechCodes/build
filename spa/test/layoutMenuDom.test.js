@@ -50,7 +50,7 @@ beforeEach(async () => {
         <button id="row">A conversation</button>
       </aside>
       <section id="conversation-host">
-        <div class="rail-head"><button id="chat-menu" data-chat-layout-menu></button></div>
+        <div class="rail-head"><button id="chat-menu" data-layout-menu></button></div>
       </section>
     </div>
     <main id="root"><button id="work">Work</button></main>`;

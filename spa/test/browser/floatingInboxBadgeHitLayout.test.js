@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
+import { targetPixels } from "./chevronHitTargetHarness.mjs";
 import { mountNavigationBreadcrumbs, navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
 
 let session;
@@ -15,18 +16,13 @@ const settle = (page) => page.evaluate(() => new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 }));
 
-const switcherHits = (page) => page.evaluate(() => {
-  const switcher = document.querySelector(".tb-jump");
-  const target = switcher.getBoundingClientRect();
-  const view = document.querySelector("#view").getBoundingClientRect();
-  const hits = [];
-  for (let y = 0.5; y < target.height; y++) for (let x = 0.5; x < target.width; x++) {
-    const hit = document.elementFromPoint(target.left + x, target.top + y);
-    hits.push({ x, y, owned: switcher.contains(hit) });
-  }
-  return { hits, width: target.width, height: target.height,
-    glyphX: switcher.querySelector("svg").getBoundingClientRect().left - view.left };
-});
+async function switcherGeometry(page) {
+  const switcher = page.locator(".tb-workspace");
+  const pixels = await targetPixels(switcher);
+  const glyphX = await switcher.evaluate((button) =>
+    button.querySelector("svg").getBoundingClientRect().left - document.querySelector("#view").getBoundingClientRect().left);
+  return { ...pixels, glyphX };
+}
 
 for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const directory of [true, false]) {
   it(`keeps the unread badge off the switcher hit area at ${width}px, safe-area ${inset}px, rail ${directory}`, async () => {
@@ -42,23 +38,23 @@ for (const width of [390, 901, 1280]) for (const inset of [0, 20]) for (const di
       await settle(page);
       expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")]))
         .toEqual(["workspace", false]);
-      const before = await switcherHits(page);
+      const before = await switcherGeometry(page);
       expect(before.width).toBeGreaterThanOrEqual(44);
       expect(before.height).toBe(44);
-      expect(before.hits).toHaveLength(Math.round(before.width) * 44);
-      expect(before.hits.filter((hit) => !hit.owned)).toEqual([]);
+      expect(before.sampled).toBe(Math.round(before.width) * 44);
+      expect(before.misses).toEqual([]);
 
       await page.evaluate(() => {
         document.querySelector("#inbox-open").classList.add("has-attention");
         document.querySelector(".inbox-open-count").textContent = "99+";
       });
       await settle(page);
-      const after = await switcherHits(page);
+      const after = await switcherGeometry(page);
       expect(after.width).toBe(before.width);
       expect(after.height).toBe(44);
       expect(after.glyphX).toBe(before.glyphX);
-      expect(after.hits).toHaveLength(before.hits.length);
-      expect(after.hits.filter((hit) => !hit.owned)).toEqual([]);
+      expect(after.sampled).toBe(before.sampled);
+      expect(after.misses).toEqual([]);
 
       const inboxPoints = await page.locator("#inbox-open").evaluate((button) => {
         const box = button.getBoundingClientRect();

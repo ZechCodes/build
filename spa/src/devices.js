@@ -1,4 +1,4 @@
-// The device store, the presence poll, and the nav device picker.
+// The device store, and the presence poll.
 //
 // Presence is the api's (spec rule 6): `GET /api/devices` is the only place a
 // machine's status comes from — the relay says nothing about which machines are
@@ -10,23 +10,16 @@
 // account no longer lists online is marked away. A live connection failing is the other,
 // faster signal, and it is the connection layer's (connection.js).
 
-import { $ } from "./dom.js";
-import { esc, nothingAnswersMark } from "./core/text.js";
-import { canAnswer, knownContexts, noteAccountPresence, onDeviceStateChanged, openedContext } from "./core/deviceContexts.js";
-import { deviceAwayWord } from "./core/deviceAway.js";
-import { ICON_CHEVRON_DOWN, ICON_HOURGLASS, ICON_SETTINGS, ICON_WIFI_OFF } from "./core/icons.js";
-import { onUsageLimitsChanged, readCachedUsageLimits, untilAnyTextChanges, usageLimitText, usageLimitsOf } from "./core/usageLimits.js";
+import { knownContexts, noteAccountPresence } from "./core/deviceContexts.js";
 import { App } from "./app.js";
-import { goFromInbox, paintBridgeUpdateMark } from "./core/inboxShell.js";
+import { paintBridgeUpdateMark } from "./core/inboxShell.js";
 import { fetchDevices } from "./api.js";
-import { deviceNameOf } from "./core/devicePolicy.js";
-import { mountDeviceFilterCache, rememberDeviceFilter } from "./core/deviceFilter.js";
+import { rememberDeviceFilter } from "./core/deviceFilter.js";
 import { deviceWentAway, openDeviceSessions, retireDevice, syncDeviceRecoveryPresence, syncHome } from "./connection.js";
 import { DEVICES_ADDRESS, mergeCachedAtomically, mergeCachedTogether, readCachedMany, subscribeCache, takeCachedCount } from "./core/localCache.js";
 import { writeAccountId } from "./core/writeOperationRuntime.js";
-import { uiAddress, watchUiState } from "./core/localUiState.js";
-import { bridgeUpdateNotifies, bridgeUpdateStatus, onBridgeUpdatesChanged, trackBridgeUpdateDevices } from "./core/bridgeUpdates.js";
-import { accountReadCadence, isPairingConnecting, onPairingChanged, pairingsLandedIn } from "./core/pendingPairing.js";
+import { trackBridgeUpdateDevices } from "./core/bridgeUpdates.js";
+import { accountReadCadence, onPairingChanged, pairingsLandedIn } from "./core/pendingPairing.js";
 
 const POLICY_ADDRESS = { ...DEVICES_ADDRESS, kind: "device-transport-policy" };
 const deviceListAddresses = [DEVICES_ADDRESS, POLICY_ADDRESS];
@@ -160,7 +153,7 @@ function forgetFilterOnMissingDevice() {
 }
 
 /** The account's entry for one device, as the list last saw it. */
-const deviceFor = (deviceId) => App.devices.find((device) => device.id === deviceId) || null;
+export const deviceFor = (deviceId) => App.devices.find((device) => device.id === deviceId) || null;
 
 /**
  * The api-pinned transport key for a device — the E2EE trust anchor sessions
@@ -302,263 +295,4 @@ function markWhatTheAccountNoLongerLists(retired) {
     noteAccountPresence(context, listedOnline);
     if (!listedOnline) deviceWentAway(context.deviceId);
   }
-}
-
-const ALL_DEVICES = "All devices";
-
-/** Whether nothing the account has can answer right now. The app does not take
- *  the reader's page away for that any more — it stands on its cache and says
- *  so here, on the one control that is about the account's machines. */
-let nothingAnswers = false;
-
-/** Say it, or stop saying it. The gate sets this: it is the gate that knows
- *  the difference between a machine that has not answered yet and an account
- *  with nothing left to ask. */
-export function markNothingAnswers(on) {
-  if (nothingAnswers === Boolean(on)) return;
-  nothingAnswers = Boolean(on);
-  paintDevicePicker();
-}
-
-export function paintDevicePicker() {
-  const picker = $("#devpick");
-  if (!picker) return;
-  const menu = picker.querySelector(".device-picker-menu");
-  const wasOpen = pickerMenuOpen;
-  const focused = focusedPickerControl(picker);
-  picker.hidden = App.gated || App.devices.length === 0;
-  if (picker.hidden) return;
-  // The filter is over the account's own list, so the toggle says what the rail
-  // is showing: one machine by name, or all of them.
-  const label = deviceNameOf(App.devices, App.deviceFilter) || ALL_DEVICES;
-  picker.innerHTML = `
-    <button class="device-picker-toggle" type="button" aria-expanded="false" aria-controls="device-picker-menu" title="Which devices the inbox shows">
-      <span>${esc(label)}</span>${limitedMarkHtml()}${unreachableMarkHtml()}<span aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
-    </button>
-    <div class="device-picker-menu" id="device-picker-menu" aria-label="Devices" hidden>
-      ${pickerRowsHtml()}
-    </div>`;
-  applyPickerOpen(picker, wasOpen);
-  restorePickerFocus(picker, focused);
-  scheduleLimitCountdown();
-}
-
-/** The machines the toggle stands for: the one the rail is filtered to, or all
- *  of them. */
-const pickedDeviceIds = () => (App.deviceFilter ? [App.deviceFilter] : App.devices.map((device) => device.id));
-
-/** The mark on the toggle while a machine it stands for has a harness out of
- *  usage (#58), beside the unreachable one and for the same reason: it is about
- *  the machines the toggle names, whose rows are behind a press. It says the
- *  first such limit in full, naming whose it is. */
-function limitedMarkHtml() {
-  const device = App.devices.find((candidate) =>
-    pickedDeviceIds().includes(candidate.id) && usageLimitsOf(candidate.id).length);
-  if (!device) return "";
-  const words = `${device.name}: ${usageLimitText(usageLimitsOf(device.id)[0])}`;
-  return `<span class="device-picker-limited" role="img" aria-label="${esc(words)}" title="${esc(words)}">${ICON_HOURGLASS}</span>`;
-}
-
-/** A machine's limits under its row, in the banner's words. */
-const limitLinesHtml = (deviceId) => usageLimitsOf(deviceId)
-  .map((limit) => `<div class="device-picker-limit" data-limit-device="${esc(deviceId)}">${esc(usageLimitText(limit))}</div>`)
-  .join("");
-
-/** The countdown: the picker repaints on the minute any line it shows moves. */
-let limitCountdown = null;
-function scheduleLimitCountdown() {
-  clearTimeout(limitCountdown);
-  const wait = untilAnyTextChanges(App.devices.map((device) => device.id));
-  limitCountdown = wait === null ? null : setTimeout(paintDevicePicker, wait);
-}
-
-/** The mark on the toggle while nothing can answer. Inside the toggle, because
- *  it is about every machine the toggle stands for, not about one row. */
-const unreachableMarkHtml = () =>
-  nothingAnswers
-    ? `<span class="device-picker-unreachable" role="img" aria-label="${esc(nothingAnswersMark)}" title="${esc(nothingAnswersMark)}">${ICON_WIFI_OFF}</span>`
-    : "";
-
-/** Which picker control had focus before a repaint. Keeping this as data rather
- * than an element lets a state change replace a stale settings cog with that
- * row's still-live filter control. */
-function focusedPickerControl(picker) {
-  const button = document.activeElement?.closest?.("button");
-  if (!button || !picker.contains(button)) return null;
-  if (button.classList.contains("device-picker-toggle")) return { kind: "toggle" };
-  if (button.dataset.settingsDevice) return { kind: "settings", deviceId: button.dataset.settingsDevice };
-  if (button.hasAttribute("data-filter-device")) return { kind: "filter", deviceId: button.dataset.filterDevice };
-  return null;
-}
-
-function restorePickerFocus(picker, focused) {
-  if (!focused) return;
-  const buttons = [...picker.querySelectorAll("button")];
-  const matching = (name, deviceId) => buttons.find((button) => button.dataset[name] === deviceId);
-  const target = focused.kind === "toggle"
-    ? picker.querySelector(".device-picker-toggle")
-    : focused.kind === "settings"
-      ? matching("settingsDevice", focused.deviceId) || matching("filterDevice", focused.deviceId)
-      : matching("filterDevice", focused.deviceId);
-  target?.focus();
-}
-
-/** The rows the menu offers: the all-devices choice, then one row per machine.
- *  Each kind paints itself, so the cog a machine's row carries is not a
- *  condition inside one renderer. */
-function pickerRowsHtml() {
-  const filter = App.deviceFilter || null;
-  return [allDevicesRowHtml(filter), ...App.devices.map((device) => deviceRowHtml(device, filter))].join("");
-}
-
-/** The account as a whole, which is what the rail shows until a machine is
- *  picked. It is about no machine, so it has no settings cog. */
-function allDevicesRowHtml(filter) {
-  return `<div class="device-picker-row">
-    ${choiceHtml("", ALL_DEVICES, filter === null)}
-  </div>`;
-}
-
-function deviceRowHtml(device, filter) {
-  const offline = deviceIsOffline(device);
-  const update = !offline && bridgeUpdateNotifies(bridgeUpdateStatus(device.id));
-  return `<div class="device-picker-row">
-    ${choiceHtml(device.id, deviceLabel(device), filter === device.id)}
-    ${offline
-      ? `<span class="device-picker-offline" role="img" aria-label="Device offline" title="Device offline">${ICON_WIFI_OFF}</span>`
-      : `<button type="button" class="device-picker-settings${update ? " has-bridge-update" : ""}" data-settings-device="${esc(device.id)}" aria-label="Settings for ${esc(device.name)}${update ? "; bridge update available" : ""}" title="Settings for ${esc(device.name)}${update ? " — bridge update available" : ""}"><span aria-hidden="true">${ICON_SETTINGS}</span>${update ? '<span class="bridge-update-dot" aria-hidden="true"></span>' : ""}</button>`}
-  </div>${limitLinesHtml(device.id)}`;
-}
-
-onBridgeUpdatesChanged(() => paintDevicePicker());
-onPairingChanged(() => paintDevicePicker());
-
-/** What every row is picked by: the device the rail is to show, with the
- *  account's own row naming no device at all. */
-function choiceHtml(deviceId, label, pressed) {
-  return `<button type="button" class="device-picker-choice" data-filter-device="${esc(deviceId)}" aria-pressed="${pressed}">
-      <span>${esc(label)}</span><span aria-hidden="true">${pressed ? "✓" : ""}</span>
-    </button>`;
-}
-
-/** How a machine reads in the picker: the account's name for it, and — when it
- *  cannot be asked anything — the same one word its rows in the rail wear, which
- *  says WHY it cannot (core/deviceNotice.js). A machine this client has not
- *  opened yet has nothing of its own to say, so the account list speaks for it. */
-function deviceLabel(device) {
-  const context = openedContext(device.id);
-  if (isPairingConnecting(device)) return `${device.name} (connecting…)`;
-  if (deviceIsOffline(device)) return device.name;
-  return context && !canAnswer(context) ? `${device.name} (${deviceAwayWord(context)})` : device.name;
-}
-
-/** A connection can go away before the next account-list read arrives. Keep
- * the picker from offering settings against either signal of an unavailable
- * machine. Update-only contexts remain available and retain their settings. */
-function deviceIsOffline(device) {
-  return device.status !== "online" || Boolean(openedContext(device.id)?.offline);
-}
-
-let pickerMenuOpen = false;
-let pickerMenuRecord = null;
-
-function applyPickerOpen(picker, open) {
-  const menu = picker.querySelector(".device-picker-menu");
-  if (!menu) return;
-  menu.hidden = !open;
-  picker.querySelector(".device-picker-toggle").setAttribute("aria-expanded", String(open));
-}
-
-function setPickerOpen(picker, open) {
-  if (pickerMenuRecord) return pickerMenuRecord.write({ open });
-  pickerMenuOpen = open;
-  applyPickerOpen(picker, open);
-  return Promise.resolve();
-}
-
-/** Show one machine's work, or every machine's. Nothing is connected and
- *  nothing is moved: the three lists are repainted from what the devices have
- *  already said (core/deviceFilter.js), and the reader stays where they are. */
-function chooseDeviceFilter(picker, deviceId) {
-  setPickerOpen(picker, false);
-  void rememberDeviceFilter(deviceId).then(paintDevicePicker);
-}
-
-function pickerClick(event, picker) {
-  const button = event.target.closest("button");
-  if (!button) return;
-  if (button.classList.contains("device-picker-toggle")) {
-    setPickerOpen(picker, button.getAttribute("aria-expanded") !== "true");
-  } else if (button.dataset.settingsDevice) {
-    const device = deviceFor(button.dataset.settingsDevice);
-    if (!device || deviceIsOffline(device)) {
-      paintDevicePicker();
-      return;
-    }
-    setPickerOpen(picker, false);
-    goFromInbox({ name: "device", id: button.dataset.settingsDevice });
-  } else if (button.hasAttribute("data-filter-device")) {
-    // The all-devices row names no device, which is what "no filter" is.
-    chooseDeviceFilter(picker, button.dataset.filterDevice || null);
-  }
-}
-
-function pickerKeydown(event, picker) {
-  if (event.key === "Escape") {
-    setPickerOpen(picker, false);
-    picker.querySelector(".device-picker-toggle").focus();
-    event.preventDefault();
-    return;
-  }
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  void setPickerOpen(picker, true).then(() => {
-    const buttons = [...picker.querySelectorAll(".device-picker-menu button")];
-    const index = buttons.indexOf(document.activeElement);
-    const next = pickerFocusIndex(event.key, index, buttons.length);
-    buttons[next]?.focus();
-  });
-}
-
-function pickerFocusIndex(key, index, length) {
-  if (key === "Home") return 0;
-  if (key === "End" || index < 0 && key === "ArrowUp") return length - 1;
-  return (index + (key === "ArrowUp" ? -1 : 1) + length) % length;
-}
-
-let removePickerListeners = () => {};
-export function initDevicePicker() {
-  removePickerListeners();
-  pickerMenuOpen = false;
-  void mountDeviceFilterCache().then(paintDevicePicker);
-  const picker = $("#devpick");
-  pickerMenuRecord = watchUiState(uiAddress({ view: "inbox", kind: "menu", sub: "device-picker" }), (saved) => {
-    pickerMenuOpen = Boolean(saved?.open);
-    applyPickerOpen(picker, pickerMenuOpen);
-  });
-  picker.onclick = (event) => pickerClick(event, picker);
-  picker.onkeydown = (event) => pickerKeydown(event, picker);
-  const dismiss = (event) => {
-    if (!picker.contains(event.target)) setPickerOpen(picker, false);
-  };
-  document.addEventListener("click", dismiss);
-  document.addEventListener("focusin", dismiss);
-  const stopWatchingDeviceState = onDeviceStateChanged(paintDevicePicker);
-  const stopWatchingLimits = onUsageLimitsChanged(paintDevicePicker);
-  const takeUpDevices = () => {
-    for (const device of App.devices) void readCachedUsageLimits(device.id);
-    paintDevicePicker();
-  };
-  const stopWatchingDevices = onDevicesChanged(takeUpDevices);
-  void readCachedDevices();
-  takeUpDevices();
-  removePickerListeners = () => {
-    pickerMenuRecord?.dispose();
-    pickerMenuRecord = null;
-    document.removeEventListener("click", dismiss);
-    document.removeEventListener("focusin", dismiss);
-    stopWatchingDeviceState();
-    stopWatchingLimits();
-    stopWatchingDevices();
-  };
 }

@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim, mountNavigationBreadcrumbs, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { navigationAppShim, mountNavigationBreadcrumbs, navigationFixtureModules, panelSearchSelector, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 let session;
 beforeAll(async () => {
   session = await openLayoutSession({
     plugins: [navigationAppShim],
-    moduleGroups: [Object.values(navigationFixtureModules())],
+    moduleGroups: [navigationFixtureModules(), navigationFixtureModules(true)].map(Object.values),
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
@@ -29,14 +29,18 @@ it("B1 project_crumb_goes_up", async () => {
 }, 30_000);
 it.each(["touch", "mouse", "keyboard"])("B2 siblings_two_activations_and_search_focus %s", async (method) => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationBreadcrumbs(page, basePath);
-    for (const selector of ['[data-select="project"]', '[data-select="workspace"]']) {
+    await mountNavigationBreadcrumbs(page, basePath, { inboxHeader: true });
+    await showPanelSearch(page);
+    for (const selector of [panelSearchSelector, '[data-select="workspace"]']) {
       await activate(page, selector, method);
       expect(await page.evaluate(() => window.__navigationHarness.focusInGesture)).toBe(true);
       expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
       await page.keyboard.press("Escape");
       await page.waitForSelector(".tbmenu", { state: "detached" });
       expect(await page.locator(selector).evaluate((button) => document.activeElement === button)).toBe(true);
+      if (selector === panelSearchSelector && await page.locator("#inbox-open").isVisible()) {
+        await page.locator("#inbox-open").click();
+      }
     }
     await activate(page, '[data-select="workspace"]', method);
     await page.locator(".tb-filter").fill("Sibling");
@@ -65,16 +69,15 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
           const rect = (selector) => { const element = document.querySelector(selector); if (!element) return null; const { x, y, width, height, right, bottom } = element.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
           const project = document.querySelector("[data-project-return]");
           const range = document.createRange(); range.selectNodeContents(project);
-          return { toolbar: rect("#toolbar"), project: rect("[data-project-return]"), textWidth: range.getBoundingClientRect().width, arrow: rect('[data-select="project"]'), workspace: rect('[data-select="workspace"]'), caret: rect(".tb-workspace .tb-caret"), lock: rect("[data-workspace-lock]"), viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth, padding: getComputedStyle(project).paddingLeft };
+          return { toolbar: rect("#toolbar"), project: rect("[data-project-return]"), textWidth: range.getBoundingClientRect().width, workspace: rect('[data-select="workspace"]'), caret: rect(".tb-workspace .tb-caret"), lock: rect("[data-workspace-lock]"), viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth, padding: getComputedStyle(project).paddingLeft };
         });
         expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
         expect(dimensions.project.height).toBe(44);
         expect(dimensions.padding).toBe("0px");
         if (!longNames) expect(dimensions.project.width - dimensions.textWidth).toBeLessThanOrEqual(14);
-        expect(dimensions.arrow.height).toBe(44); expect(dimensions.workspace.height).toBe(44); expect(dimensions.lock.height).toBe(44);
+        expect(dimensions.workspace.height).toBe(44); expect(dimensions.lock.height).toBe(44);
         expect(dimensions.workspace.width).toBeGreaterThanOrEqual(44); expect(dimensions.lock.width).toBe(44);
         expect(dimensions.caret.width).toBeGreaterThan(0);
-        expect(dimensions.lock.right).toBeLessThanOrEqual(dimensions.arrow.x);
         expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.lock.x);
         expect(dimensions.lock.right).toBeLessThanOrEqual(dimensions.toolbar.right);
         expect(dimensions.scrollWidth).toBeLessThanOrEqual(width);
@@ -132,11 +135,11 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
 
 it("B4 duplicate project names expose their cached device qualifier", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationBreadcrumbs(page, basePath, { duplicateNames: true });
+    await mountNavigationBreadcrumbs(page, basePath, { duplicateNames: true, inboxHeader: true });
     const project = page.locator("[data-project-return]");
     expect(await project.getAttribute("aria-label")).toContain("Workshop");
     expect(await project.textContent()).toContain("Workshop");
-    await page.locator('[data-select="project"]').tap();
+    await (await showPanelSearch(page)).tap();
     expect(await page.locator('[data-project="second-device/build"]').textContent()).toContain("Laptop");
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
@@ -185,7 +188,7 @@ it.each([280, 240])("B4 constrained %spx toolbar wraps only when controls need a
     const dimensions = await page.evaluate(() => {
       const rect = (element) => { const { x, y, width, height, right, bottom } = element.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
       return { toolbar: rect(document.querySelector("#toolbar")),
-        controls: [...document.querySelectorAll(".tb-project, .tb-workspace, [data-workspace-lock], .tb-workspace-actions, .tb-jump")].map((control) => ({ selector: control.className, ...rect(control) })),
+        controls: [...document.querySelectorAll(".tb-project, .tb-workspace, [data-workspace-lock], .tb-workspace-actions")].map((control) => ({ selector: control.className, ...rect(control) })),
         scrollWidth: document.documentElement.scrollWidth };
     });
     expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBeGreaterThan(44);

@@ -1059,7 +1059,7 @@ function twoLineRowHtml(entry, ui, extra = [], facts = entry.facts || GETTING_ST
   const projectTag = projectTagHtml(entry, ui);
   const factsHtml = rowReviewSummaryHtml(entry) + taskInboxFactsHtml(entry, facts);
   return `${rowOpenHtml(entry, ui, extra)}
-    <div class="inbox-body">
+    <div class="inbox-body"${entry.kind === TRACKER_TASK && entry.route ? projectChatControl : ""}>
       ${projectTag}
       <div class="inbox-line inbox-name">${rowStatusDotHtml(entry)}<span class="stitle">${esc(entry.name)}</span></div>
       ${factsHtml ? `<div class="inbox-facts">${factsHtml}</div>` : ""}
@@ -1069,22 +1069,31 @@ function twoLineRowHtml(entry, ui, extra = [], facts = entry.facts || GETTING_ST
   </div>`;
 }
 
-/** The element every row stands in: its classes, the key the reconciler
- *  matches it by, its entity, and the tooltip saying what its lines leave out.
- *  `extra` is the classes of a row's own shape. */
+const projectChatControl = ' role="button" tabindex="0" data-project-conversation';
+
+function rowSelection(entry, ui) {
+  const origin = ui.projectsOrigin;
+  if (!origin) return { active: entry.key === ui.activeKey, current: "" };
+  const selected = origin.key === entry.key && origin.projectKey === entry.projectKey;
+  return { active: selected, current: selected ? ' aria-current="true"' : "" };
+}
+
+const projectAgentControl = (entry) => entry.kind === PROJECT_AGENT && entry.route ? projectChatControl : "";
+
+/** The row's key and shape, with the tooltip carrying its remaining context. */
 function rowOpenHtml(entry, ui, extra = []) {
+  const { active, current } = rowSelection(entry, ui);
   const classes = [
     "srow",
     "inbox-entry",
     ...extra,
-    entry.key === ui.activeKey ? "active" : "",
+    active ? "active" : "",
     entry.muted ? "inbox-muted" : "",
     entry.route ? "" : "inbox-unroutable",
   ]
     .filter(Boolean)
     .join(" ");
-  const navigation = entry.kind === PROJECT_AGENT && entry.route ? ' role="link" tabindex="0"' : "";
-  return `<div class="${classes}"${navigation} data-key="${esc(entry.key)}"${
+  return `<div class="${classes}"${projectAgentControl(entry)}${current} data-key="${esc(entry.key)}"${
     entry.entityId ? ` data-entity="${esc(entry.entityId)}"` : ""
   } title="${esc(rowTooltip(entry))}">`;
 }

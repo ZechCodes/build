@@ -234,7 +234,7 @@ async function reloadOntoRoute() {
   });
   await warmCache();
   app.initRouter();
-  devices.initDevicePicker();
+  await (await import("../src/core/deviceFilter.js")).mountDeviceFilterCache();
   const booted = gate.boot();
   await painted(workspaceRow);
   expect(wire.sessions).toHaveLength(0);

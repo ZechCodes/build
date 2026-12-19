@@ -133,11 +133,13 @@ describe("grouped user message navigator", () => {
     const scroller = mount();
     const row = scroller.querySelectorAll(".thread-message.user")[1];
     scroller.scrollTo = vi.fn();
+    scroller.getBoundingClientRect = () => ({ top: 100 });
+    row.getBoundingClientRect = () => ({ top: 170 });
     const tick = scroller.querySelectorAll(".thread-user-tick")[1];
     expect(tick.tagName).toBe("BUTTON");
     expect(tick.type).toBe("button");
     expect(jumpToUserMessage({ target: tick.querySelector("span") })).toBe(true);
-    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 50, behavior: "smooth" });
     expect(jumpToUserMessage({ target: scroller })).toBe(false);
   });
 
@@ -178,11 +180,11 @@ describe("grouped user message navigator", () => {
   });
 
   it("jumps from a window-edge pill to the matching global message", () => {
-    const { scroller, rows, setActive } = mountMany(20);
+    const { scroller, setActive } = mountMany(20);
     setActive(19);
     const edge = scroller.querySelector('.thread-user-tick[data-user-tick-index="8"]');
     expect(edge.type).toBe("button");
     expect(jumpToUserMessage({ target: edge.querySelector("span") })).toBe(true);
-    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: -860, behavior: "smooth" });
+    expect(scroller.scrollTo).toHaveBeenCalledWith({ top: -880, behavior: "smooth" });
   });
 });

@@ -25,7 +25,6 @@ const unmountView = vi.fn();
 const startFeed = vi.fn();
 const stopFeed = vi.fn();
 const dropFeedDevice = vi.fn();
-const paintDevicePicker = vi.fn();
 const mintInstallCommand = vi.fn(async () => ({
   install_command: "curl -fsSL https://getbuild.ing/i | sh",
   expires_in_s: 600,
@@ -40,9 +39,6 @@ vi.mock("../src/api.js", () => ({
 vi.mock("../src/devices.js", () => ({
   refreshDevices: async () => App.devices,
   readCachedDevices: async () => [],
-  // The mark the picker wears while nothing can answer (devicePickerDom.test.js).
-  markNothingAnswers: () => {},
-  paintDevicePicker: (...args) => paintDevicePicker(...args),
   // The account's presence cadence is its own file's subject
   // (devicePresence.test.js); here it is the gate's to start and stop.
   watchPresence: () => {},

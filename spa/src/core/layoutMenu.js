@@ -1,7 +1,7 @@
 // The layout menu: Workspace, One column, Two columns.
 //
-// One menu for the whole page, opened from any `[data-layout-menu]` or
-// `[data-chat-layout-menu]` button, from a panel head's context menu, or from
+// One menu for the whole page, opened from any `[data-layout-menu]` button,
+// from a panel head's context menu, or from
 // the keyboard on one. It lives on the body, above the panel it describes, so
 // the panel can change shape under it — and a press in it is not a press
 // outside the floating panel (`data-keeps-panel`, core/layoutController.js).
@@ -13,7 +13,7 @@ import { ICON_CHECK } from "./icons.js";
 import { layoutState, setLayoutPreference } from "./layoutController.js";
 import { effectiveLayout } from "./layoutModel.js";
 
-const BUTTONS = "[data-layout-menu], [data-chat-layout-menu]";
+const BUTTONS = "[data-layout-menu]";
 /** The heads whose context menu this is. */
 const HEADS = ".inbox-head, #conversation-host .rail-head, [data-layout-context]";
 /** What keeps its own context menu inside a head. */

@@ -58,10 +58,7 @@ vi.mock("../src/devices.js", () => ({
   refreshDevices: (...args) => refreshDevices(...args),
   readCachedDevices: async () => [],
   onDevicesChanged: () => () => {},
-  // The mark the picker wears while nothing can answer (devicePickerDom.test.js).
-  markNothingAnswers: () => {},
   readPresence: () => presence(),
-  paintDevicePicker: () => {},
   // The account's presence cadence is its own file's subject
   // (devicePresence.test.js); here it is the gate's to start and stop.
   watchPresence: () => {},

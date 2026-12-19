@@ -6,7 +6,7 @@ import { renderDeviceSettings } from "./deviceSettings.js";
 import { renderArchive } from "./archive.js";
 import { renderEnvironmentsSettings } from "./environmentsSettings.js";
 
-import { onDevicesChanged, paintDevicePicker, readCachedDevices } from "../devices.js";
+import { onDevicesChanged, readCachedDevices } from "../devices.js";
 import { bridgeUpdateNotifies, bridgeUpdateStatus, onBridgeUpdatesChanged } from "../core/bridgeUpdates.js";
 
 const ACCOUNT_PANELS = Object.assign(Object.create(null), { archive: renderArchive, environments: renderEnvironmentsSettings });
@@ -111,10 +111,7 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
       embedded: true,
       registerDispose: (dispose) => { if (generation === current) disposePanel = dispose; else dispose(); },
       isCurrent: () => generation === current,
-      onDevicesChanged: () => {
-        paintDevicePicker();
-        paintSidebar();
-      },
+      onDevicesChanged: paintSidebar,
       onDeviceDeactivated: () => void select(null),
     };
     try {

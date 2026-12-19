@@ -4,7 +4,7 @@ import { loadBrowserModules } from "./layoutHarness.mjs";
 export const navigationPickerModules = { ui: "src/core/localUiStore.js", visits: "src/core/navigationVisits.js" };
 
 export async function mountNavigationPicker(page, basePath, options = {}) {
-  await mountNavigationBreadcrumbs(page, basePath, options);
+  await mountNavigationBreadcrumbs(page, basePath, { inboxHeader: true, ...options });
   await page.evaluate(() => { window.__navigationBaseModules = window.__layoutModules; });
   await loadBrowserModules(page, navigationPickerModules, basePath);
   await page.evaluate(() => { Object.assign(window.__layoutModules, window.__navigationBaseModules); });

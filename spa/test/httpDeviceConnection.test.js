@@ -11,6 +11,7 @@ import { clearConnectionDiagnosticHistory, connectionDiagnosticHistory } from ".
 import { contextFor, onDeviceStateChanged, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import * as connections from "../src/core/httpConnections.js";
 import { openHttpDeviceConnection } from "../src/core/httpDeviceConnection.js";
+import { httpEndpointHostname } from "../src/core/httpEndpoint.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import * as uiStore from "../src/core/localUiStore.js";
 import manifest from "../../fixtures/api/http/resource-manifest.json";
@@ -214,6 +215,9 @@ it("publishes WSS from the committed cache at the first observation of an adopte
   try {
     const { result, selection } = attemptConnection();
     await result;
+    expect(contextFor(deviceId)?.session).toMatchObject({
+      transport: "http", transportSource: "hosted", transportSelectionKey: selection.key,
+    });
     expect(observed[0]).toBe("wss");
     expect((await uiStore.readUiRecord(terminalAddress))?.value).toEqual([[deviceId, { key: selection.key, mode: "wss" }]]);
   } finally {
@@ -259,4 +263,23 @@ it("commits update guidance when the native preload cannot open the HTTPS endpoi
   expect((await uiStore.readUiRecord(terminalAddress))?.value).toEqual([
     [deviceId, { key: selection.key, mode: "update_required" }],
   ]);
+});
+
+it.each([
+  ["foobar.com", "foobar.com"],
+  ["https://user:password@foobar.com:8443/some/long/path?query=1#fragment", "foobar.com"],
+])("reads only the custom hostname from %s", (endpoint, hostname) => {
+  expect(httpEndpointHostname(endpoint)).toBe(hostname);
+});
+
+it("captures the hostname from a legacy manual opening with a long endpoint URL", async () => {
+  App.devices = [{ id: deviceId }];
+  await connections.selectHttpConnection({ deviceId, origin: "https://foobar.com:8443" });
+  serveOpening({
+    identity: { deviceId, origin: "https://sample-user:sample-password@foobar.com:8443/some/long/path?query=1#fragment" },
+  });
+  await attemptConnection().result;
+  expect(contextFor(deviceId)?.session).toMatchObject({
+    transport: "http", transportSource: "manual", transportHostname: "foobar.com",
+  });
 });

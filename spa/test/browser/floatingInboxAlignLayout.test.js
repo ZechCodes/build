@@ -4,10 +4,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 
-// Where the side panel floats (#1667): a card hung under the toolbar's inbox
-// button, sharing the button's clearance from the frame, the safe area and a
-// standing directory rail. The card took the place of the inbox popover and
-// its hover peek; it points at nothing, so the caret those drew is gone.
+// The floating Inbox meets the viewport edge under the toolbar. The opener
+// keeps its alignment with the directory rail and its safe-area clearance.
 
 const shellMarkup = readFileSync(resolve("index.html"), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
@@ -54,7 +52,7 @@ const geometry = (page) => page.evaluate(() => {
     layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open"),
     moving: document.querySelector("#side-panel").getAnimations().length,
     toggle: toggle.left + toggle.width / 2, toggleBottom: toggle.bottom,
-    controlsLeft: controls.left, controlsBottom: controls.bottom,
+    controlsBottom: controls.bottom,
     card: { left: card.left, top: card.top, width: card.width, height: card.height },
   };
 });
@@ -70,9 +68,7 @@ async function expectCardHung(page, label) {
   // The opener stands over the card, inside its corner radius' reach.
   expect.soft(measured.toggle, `${label}, opener over the card`).toBeGreaterThan(measured.card.left);
   expect.soft(measured.toggle, `${label}, opener over the card`).toBeLessThan(measured.card.left + measured.card.width);
-  // The card's absolute offset is 12px, relative to its grid column. The
-  // controls' --region-gap offset pays the same shell padding already.
-  expect.soft(measured.card.left - measured.controlsLeft, `${label}, shared card/controls offset`).toBe(12);
+  expect.soft(measured.card.left, `${label}, viewport edge`).toBe(0);
   expect.soft(measured.card.left + measured.card.width, `${label}, inside the viewport`)
     .toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   return measured;
@@ -86,7 +82,7 @@ for (const layout of layouts) {
         await mountFloatingInbox(page, basePath, { ...layout, inset });
         const hung = await expectCardHung(page, label);
         const safeArea = layout.directory ? 0 : inset;
-        expect(hung.card.left).toBe(22 + safeArea);
+        expect(hung.card.width).toBe(Math.min(472, layout.width - 24 - inset));
         expect(hung.toggle).toBe(30 + safeArea);
         await captureLayout(page, `floating-inbox-${layout.width}-${layout.directory ? "rail" : "no-rail"}-${inset}.png`);
       }, { width: layout.width, height: 820 });
@@ -94,7 +90,7 @@ for (const layout of layouts) {
   }
 }
 
-it("follows shared geometry changes and removal of the standing directory rail", async () => {
+it("keeps the left edge through geometry changes and removal of the standing directory rail", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountFloatingInbox(page, basePath, { directory: true, inset: 20 });
     await page.evaluate(() => {
@@ -107,7 +103,7 @@ it("follows shared geometry changes and removal of the standing directory rail",
     await page.evaluate(() => document.querySelector("#dir-rail").replaceChildren());
     await settle(page);
     const withoutRail = await expectCardHung(page, "changed shared sizes, without rail");
-    expect(withoutRail.card).toEqual({ ...withRail.card, left: withRail.card.left + 20 });
+    expect(withoutRail.card).toEqual(withRail.card);
     expect(withoutRail.toggle - withRail.toggle).toBe(20);
   }, { width: 1280, height: 820 });
 });

@@ -23,7 +23,7 @@ const inbox = { options: null, updates: [] };
 vi.mock("../src/core/conversationInbox.js", () => ({
   createConversationInbox: (options) => {
     inbox.options = options;
-    return { update: (state) => { inbox.updates.push(state); return null; }, dispose: () => {} };
+    return { update: (state) => { inbox.updates.push(state); return null; }, closeMenus: () => {}, dispose: () => {} };
   },
 }));
 const openConversation = vi.fn();

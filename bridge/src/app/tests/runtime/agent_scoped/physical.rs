@@ -666,6 +666,51 @@ async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
     check_cold_spawn(true);
 }
 
+#[tokio::test]
+async fn cold_spawn_refuses_a_checkout_replaced_during_transcript_lookup() {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let parked = dir.path().join("parked-checkout");
+    let agent = crate::agent::derived_agent_id(A);
+    let (address, launches) = {
+        let mut app = state.lock().unwrap();
+        let address = app.resolve_conversation_address(A, Some(&agent)).unwrap();
+        let launches = super::reset::capture_spawns(&mut app, repo.clone());
+        let parked = parked.clone();
+        let replacement = repo.clone();
+        app.session_locator_factory = Arc::new(move |cwd, _| {
+            fs::rename(cwd, &parked).unwrap();
+            symlink(&replacement, cwd).unwrap();
+            None
+        });
+        (address, launches)
+    };
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+    assert!(
+        matches!(&result, Err(crate::delivery::StartFailure::Refused(reason)) if reason.contains("checkout")),
+        "expected a checkout refusal, got {result:?}"
+    );
+    assert!(fs::symlink_metadata(&frozen).unwrap().file_type().is_symlink());
+    assert!(!parked.join(".build").exists());
+    assert!(!repo.join(".build").exists());
+    assert!(launches.lock().unwrap().is_empty());
+    let counts = state.lock().unwrap().session_registry.test_counts();
+    assert_eq!((counts.tabs, counts.claims, counts.tokens), (0, 0, 0));
+}
+
 fn check_cold_spawn(replace: bool) {
     let (dir, repo) = init_repo();
     let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);

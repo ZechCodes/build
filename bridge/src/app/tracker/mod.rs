@@ -676,6 +676,7 @@ impl AppState {
                 if workspace.project_id != project_id {
                     return Err(format!("workspace {value} is not in project {project_id}"));
                 }
+                self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Workspace(value.into()));
                 // The registry retains the workspace and its aliases until
                 // deletion settles. A probe can still lose to a link, but
                 // the checkout removal lease already owns this boundary.

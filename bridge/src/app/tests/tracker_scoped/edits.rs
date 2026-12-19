@@ -9,6 +9,21 @@ use std::time::Duration;
 
 #[test]
 fn independent_asks_commit_during_a_conflicting_general_edit_and_its_retry() {
+    assert_independent_asks_during_edit(|_, _, _| {});
+}
+
+#[test]
+fn independent_asks_commit_during_a_conflicting_linked_edit_and_its_retry() {
+    assert_independent_asks_during_edit(|app, project, task| {
+        let workspace = crate::app::tests::project_agent::workspace(app, project, "Linked edit");
+        app.link_task_as_user(&json!({"task_id":task,"workspace_id":workspace}))
+            .unwrap();
+    });
+}
+
+fn assert_independent_asks_during_edit(
+    place_workspace: impl FnOnce(&mut crate::app::AppState, &str, &str),
+) {
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracker::tracked(home.path());
     let old_parent = tracker::filed(&mut app, &project, "Old parent");
@@ -20,6 +35,7 @@ fn independent_asks_commit_during_a_conflicting_general_edit_and_its_retry() {
     let store = app.tracker_store().unwrap().clone();
     let id = editable["id"].as_str().unwrap();
     let peer = peer["id"].as_str().unwrap();
+    place_workspace(&mut app, &project, id);
     let started = app.handle(req(
         "tasks.update",
         json!({"task_id": new_parent, "status": "in_progress"}),

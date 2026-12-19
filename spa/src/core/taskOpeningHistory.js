@@ -1,5 +1,6 @@
 import { App } from "../appState.js";
 import { deviceSession } from "./deviceReconnect.js";
+import { taskUnreadKey } from "./trackerUnread.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
 
 const RETRY_DELAY_MS = 300;
@@ -17,24 +18,31 @@ function pruneBudgets() {
 function taskBudget(key, session) {
   const held = budgets.get(key);
   const budget = held && held.session === session ? held : {
-    session, attempts: new Map(), failures: 0, pending: null, listeners: new Set(),
+    session, gaps: new Map(), pending: null, listeners: new Set(),
   };
   budgets.delete(key);
   budgets.set(key, budget);
   return budget;
 }
 
-function retryDelay(attempt) {
-  if (!attempt) return 0;
-  if (attempt.count !== 1 || !attempt.retryAt) return null;
-  return Math.max(0, attempt.retryAt - Date.now());
+function taskGap(budget, key) {
+  if (!budget.gaps.has(key)) budget.gaps.set(key, { attempts: new Map(), failures: 0, retryAt: 0 });
+  return budget.gaps.get(key);
+}
+
+function retryDelay(gap, previous) {
+  if (gap.failures >= MAX_CONSECUTIVE_FAILURES) return null;
+  if (previous && (previous.count !== 1 || !previous.failed)) return null;
+  return Math.max(0, gap.retryAt - Date.now());
 }
 
 function settle(budget, attempt, written) {
   if (budget.pending !== attempt) return;
   budget.pending = null;
-  budget.failures = written ? 0 : budget.failures + 1;
-  if (!written) attempt.retryAt = Date.now() + RETRY_DELAY_MS;
+  const { gap } = attempt;
+  attempt.failed = !written;
+  gap.failures = written ? 0 : gap.failures + 1;
+  gap.retryAt = written ? 0 : Date.now() + RETRY_DELAY_MS;
   for (const listener of [...budget.listeners]) listener();
 }
 
@@ -66,12 +74,12 @@ export function createTaskOpeningHistory({ deviceId, projectId, taskId }, { sele
     pruneBudgets();
   }
 
-  function load(next, previous) {
+  function load(cursor, gap, previous) {
     const budget = owner;
-    const attempt = { count: (previous?.count || 0) + 1, retryAt: 0 };
-    budget.attempts.set(next.key, attempt);
+    const attempt = { count: (previous?.count || 0) + 1, failed: false, gap };
+    gap.attempts.set(cursor, attempt);
     budget.pending = activeAttempt = attempt;
-    void read(next.cursor).then(
+    void read(cursor).then(
       (written) => settle(budget, attempt, written),
       () => settle(budget, attempt, false),
     );
@@ -82,13 +90,14 @@ export function createTaskOpeningHistory({ deviceId, projectId, taskId }, { sele
     const next = selection();
     if (!next) return;
     bind();
-    if (owner.pending || owner.failures >= MAX_CONSECUTIVE_FAILURES) return;
-    const previous = owner.attempts.get(next.key);
-    const delay = retryDelay(previous);
+    if (owner.pending) return;
+    const gap = taskGap(owner, next.key);
+    const previous = gap.attempts.get(next.cursor);
+    const delay = retryDelay(gap, previous);
     if (delay === null) return;
     clearTimeout(timer);
     if (delay > 0) timer = setTimeout(advance, delay);
-    else load(next, previous);
+    else load(next.cursor, gap, previous);
   }
 
   return {
@@ -99,5 +108,11 @@ export function createTaskOpeningHistory({ deviceId, projectId, taskId }, { sele
 
 export function taskHistorySelection(record) {
   const cursor = record?.next_cursor;
-  return cursor ? { cursor, key: JSON.stringify([record.timeline_incarnation, timelineAskResolution(record), cursor]) } : null;
+  if (!cursor) return null;
+  // The bridge can refresh an opaque cursor for the same retained boundary.
+  const key = JSON.stringify({
+    incarnation: record.timeline_incarnation, askResolution: timelineAskResolution(record),
+    firstRetained: record.timeline?.[0]?.id, readThrough: taskUnreadKey(record.task?.read_through),
+  });
+  return { cursor, key };
 }

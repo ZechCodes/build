@@ -1130,6 +1130,7 @@ it("fences an outstanding unread page when navigation leaves the task", async ()
   carriesTimelinePaging = true;
   carriesWatching = true;
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  mockChatViewport();
   const over = { watched: true, unread_count: 2, read_through: comment(1).id };
   const window = { ...record(over, [comment(5, { body: "Head" })]), has_more: true, next_cursor: "older" };
   const local = await import("../src/core/localCache.js");
@@ -1143,16 +1144,20 @@ it("fences an outstanding unread page when navigation leaves the task", async ()
   mount();
   await vi.waitFor(() => expect(release).toBeTypeOf("function"));
   chat.dispose();
-  await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord([
-    task({ id: "next", title: "Next task" }),
-  ], columns()));
+  const nextComment = comment(9, { task_id: "next", body: "Already read on the next task" });
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", "next", {
+    task: task({ id: "next", number: 1640, title: "Next task", watched: true, read_through: nextComment.id }),
+    timeline: [nextComment],
+  });
   mount({ taskId: "next" });
   release({ ...record(over, [comment(2, { body: "Late page" })]), has_more: false });
   await vi.waitFor(() => expect(host.querySelector("[data-task-chat-title]").textContent).toBe("Next task"));
-  expect(messages()).toEqual([]);
+  expect(messages()).toEqual([nextComment.body]);
   const saved = await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1");
   expect(saved.next_cursor).toBe("older");
   expect(saved.timeline.map((row) => row.body)).toEqual(["Head"]);
   expect(saved.task.read_through).toBe(over.read_through);
+  const next = await trackerCache.readTaskRecord("dev-1", "proj-1", "next");
+  expect(next.task.read_through).toBe(nextComment.id);
   expect(listed("tasks.read_through")).toHaveLength(0);
 });

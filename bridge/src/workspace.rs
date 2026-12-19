@@ -227,6 +227,7 @@ impl WorkspaceRegistry {
             return Ok(None);
         }
         let mut loaded = HashMap::new();
+        let mut staged = HashMap::new();
         let registry_root = self.resolve_registry_root()?;
         for project_entry in read_dirs(&self.root)? {
             if project_entry
@@ -239,6 +240,13 @@ impl WorkspaceRegistry {
             }
             for workspace_entry in read_dirs(&project_entry.path())? {
                 if crate::reclaim::containment::is_cleanup_marker(&workspace_entry.file_name()) {
+                    if let Some(workspace) = self.read_staged_workspace_manifest(
+                        &workspace_entry.path(),
+                        &project_entry.path(),
+                        &registry_root,
+                    )? {
+                        staged.insert(workspace.id.clone(), workspace);
+                    }
                     continue;
                 }
                 if workspace_entry
@@ -257,6 +265,10 @@ impl WorkspaceRegistry {
                 }
             }
         }
+        // A staged row wins over anything recreated at the original path. Its
+        // cleanup marker is the durable evidence that reclaim could not roll
+        // the original workspace back without overwriting that replacement.
+        loaded.extend(staged);
         Ok(Some(loaded))
     }
 
@@ -1302,6 +1314,117 @@ fn validate_loaded_workspace(
         }
     }
     Ok(())
+}
+
+fn recover_staged_workspace(
+    workspace: &mut Workspace,
+    staged_root: &Path,
+    marker: &Path,
+    project_parent: &Path,
+    registry_root: &Path,
+) -> Result<(), String> {
+    let actual_staged = validate_staged_workspace_header(
+        workspace,
+        staged_root,
+        marker,
+        project_parent,
+        registry_root,
+    )?;
+    rebase_staged_directories(workspace, staged_root, &actual_staged)?;
+    workspace.root = staged_root.to_path_buf();
+    workspace.status = WorkspaceStatus::Failed;
+    Ok(())
+}
+
+fn validate_staged_workspace_header(
+    workspace: &Workspace,
+    staged_root: &Path,
+    marker: &Path,
+    project_parent: &Path,
+    registry_root: &Path,
+) -> Result<PathBuf, String> {
+    let actual_staged = fs::canonicalize(staged_root).map_err(|error| {
+        format!(
+            "resolve staged workspace root {}: {error}",
+            staged_root.display()
+        )
+    })?;
+    let actual_project = fs::canonicalize(project_parent).map_err(|error| {
+        format!(
+            "resolve staged workspace project {}: {error}",
+            project_parent.display()
+        )
+    })?;
+    let recorded_parent = workspace
+        .root
+        .parent()
+        .ok_or_else(|| staged_manifest_error(marker))?;
+    let recorded_project =
+        fs::canonicalize(recorded_parent).map_err(|_| staged_manifest_error(marker))?;
+    let root_name = workspace
+        .root
+        .file_name()
+        .ok_or_else(|| staged_manifest_error(marker))?;
+    let marker_name = marker
+        .file_name()
+        .ok_or_else(|| staged_manifest_error(marker))?;
+    if actual_project != recorded_project
+        || !actual_staged.starts_with(registry_root)
+        || workspace.project_id
+            != project_parent
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        || !crate::reclaim::containment::cleanup_marker_matches(marker_name, root_name)
+    {
+        return Err(staged_manifest_error(marker));
+    }
+    Ok(actual_staged)
+}
+
+fn rebase_staged_directories(
+    workspace: &mut Workspace,
+    staged_root: &Path,
+    actual_staged: &Path,
+) -> Result<(), String> {
+    let original_root = workspace.root.clone();
+    let workspace_id = workspace.id.clone();
+    let mut ids = HashSet::new();
+    for directory in &mut workspace.directories {
+        let name = directory
+            .path
+            .file_name()
+            .ok_or_else(|| staged_workspace_directory_error(&workspace_id))?
+            .to_owned();
+        if !ids.insert(directory.id.clone())
+            || directory.path.parent() != Some(original_root.as_path())
+            || name
+                .to_str()
+                .is_none_or(|name| validate_segment("source mount", name).is_err())
+        {
+            return Err(staged_workspace_directory_error(&workspace_id));
+        }
+        directory.path = staged_root.join(&name);
+        if directory.path.exists()
+            && !fs::canonicalize(&directory.path)
+                .map_err(|_| staged_workspace_directory_error(&workspace_id))?
+                .starts_with(actual_staged)
+        {
+            return Err(staged_workspace_directory_error(&workspace_id));
+        }
+    }
+    Ok(())
+}
+
+fn staged_manifest_error(marker: &Path) -> String {
+    format!(
+        "workspace cleanup marker {} does not contain its recorded workspace",
+        marker.display()
+    )
+}
+
+fn staged_workspace_directory_error(id: &str) -> String {
+    format!("staged workspace {id} contains an invalid directory record")
 }
 
 fn git_output(path: &Path, args: &[&str]) -> Result<String, String> {

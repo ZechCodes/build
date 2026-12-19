@@ -85,11 +85,9 @@ impl WorkspaceRegistry {
         registry: &Path,
     ) -> Result<Option<Workspace>, String> {
         let manifest = root.join(MANIFEST_FILE);
-        let Some(bytes) = read_manifest_bytes(&manifest)? else {
+        let Some(workspace) = read_workspace_manifest_file(&manifest)? else {
             return Ok(None);
         };
-        let workspace: Workspace = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("parse workspace manifest {}: {error}", manifest.display()))?;
         validate_loaded_workspace(&workspace, root, project, registry)?;
         self.storage_anchor
             .capture_workspace(&workspace.root)
@@ -101,6 +99,33 @@ impl WorkspaceRegistry {
             })?;
         Ok(Some(workspace))
     }
+
+    pub(super) fn read_staged_workspace_manifest(
+        &self,
+        marker: &Path,
+        project: &Path,
+        registry: &Path,
+    ) -> Result<Option<Workspace>, String> {
+        let root = marker.join("checkout");
+        if !directory_without_symlink(marker)? || !directory_without_symlink(&root)? {
+            return Ok(None);
+        }
+        let manifest = root.join(MANIFEST_FILE);
+        let Some(mut workspace) = read_workspace_manifest_file(&manifest)? else {
+            return Ok(None);
+        };
+        recover_staged_workspace(&mut workspace, &root, marker, project, registry)?;
+        Ok(Some(workspace))
+    }
+}
+
+fn read_workspace_manifest_file(path: &Path) -> Result<Option<Workspace>, String> {
+    let Some(bytes) = read_manifest_bytes(path)? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| format!("parse workspace manifest {}: {error}", path.display()))
 }
 
 fn read_manifest_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {

@@ -44,6 +44,10 @@ pub(crate) fn is_cleanup_marker(name: &OsStr) -> bool {
         })
 }
 
+pub(crate) fn cleanup_marker_matches(name: &OsStr, root_name: &OsStr) -> bool {
+    name == cleanup_marker(root_name)
+}
+
 fn cleanup_marker(root_name: &OsStr) -> OsString {
     OsString::from(format!(
         "{CLEANUP_MARKER_PREFIX}{:x}",

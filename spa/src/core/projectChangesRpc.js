@@ -23,6 +23,17 @@ function gitParams(source, owner, capabilities, params, primary) {
   if (!primary) throw new Error("Update this device to use project Changes.");
   return { ...legacy, project_id: owner.projectId };
 }
+// A status reply describes the checkout observed by the greeting that sent it.
+async function currentStatus(request) {
+  try {
+    const status = await request.sent;
+    return request.stands() ? status : null;
+  } catch (error) {
+    if (request.stands()) throw error;
+    return null;
+  }
+}
+
 export function projectChangesRpc(context, source, owner) {
   return async (method, params, ...options) => {
     const dispatch = () => {
@@ -37,6 +48,6 @@ export function projectChangesRpc(context, source, owner) {
       () => owner.currentProject(), source.id, dispatch);
     const request = await whenGreeted(context, dispatch);
     if (!request) throw new Error("This machine is unavailable.");
-    return request.sent;
+    return method === "git.status" ? currentStatus(request) : request.sent;
   };
 }

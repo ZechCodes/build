@@ -502,7 +502,8 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     const startedAt = Date.now() - 158_000;
     const since = new Date(startedAt).toISOString();
     const surfaces = { shells: [{ id: "shell-1", state: "running", label: "Index files", started_at: startedAt + 80_000 }] };
-    await mountRail(page, basePath, { theme, agent: {
+    // Give the panel the app's hosted layout before measuring the clock.
+    await mountRail(page, basePath, { theme, hosted: true, agent: {
       working: true, turn_open: true, working_time: { since }, surfaces,
     } });
     const lead = page.locator(".rail-status-working");

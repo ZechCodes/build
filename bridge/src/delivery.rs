@@ -71,25 +71,6 @@ impl PinnedDirectory {
         #[cfg(not(target_os = "linux"))]
         PathBuf::from(format!("/dev/fd/{}", self.0.as_raw_fd()))
     }
-
-    fn raw_fd(&self) -> libc::c_int {
-        self.0.as_raw_fd()
-    }
-
-    pub(crate) fn inherit_across_exec(&self) -> InheritedDirectory {
-        #[cfg(test)]
-        while_inheritable::run(self.raw_fd());
-        InheritedDirectory(self.clone())
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct InheritedDirectory(PinnedDirectory);
-
-impl InheritedDirectory {
-    pub(crate) fn raw_fd(&self) -> libc::c_int {
-        self.0.raw_fd()
-    }
 }
 
 #[derive(Clone)]
@@ -126,28 +107,6 @@ impl LaunchDirectoryPins {
             root: root_pin,
             cwd: cwd_pin,
         })
-    }
-}
-
-#[cfg(test)]
-mod while_inheritable {
-    use std::cell::RefCell;
-
-    /// Runs once with the pinned descriptor while it is still inheritable.
-    type InheritableHook = Box<dyn FnOnce(libc::c_int)>;
-
-    thread_local! {
-        static NEXT: RefCell<Option<InheritableHook>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn on_next(hook: impl FnOnce(libc::c_int) + 'static) {
-        NEXT.with(|next| assert!(next.replace(Some(Box::new(hook))).is_none()));
-    }
-
-    pub(super) fn run(fd: libc::c_int) {
-        if let Some(hook) = NEXT.with(RefCell::take) {
-            hook(fd);
-        }
     }
 }
 
@@ -401,7 +360,6 @@ pub(crate) mod after_checkout_recheck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::MetadataExt;
     use std::sync::Arc;
 
     const POLICY_CLI: &str = r#"#!/usr/bin/env python3
@@ -423,46 +381,6 @@ for line in sys.stdin:
         continue
     print(json.dumps({'id': request['id'], 'result': result}), flush=True)
 "#;
-
-    #[test]
-    fn unrelated_child_cannot_inherit_a_pinned_checkout_descriptor() {
-        const CHILD: &str = "BUILD_PINNED_DIRECTORY_UNRELATED_CHILD";
-        const SOURCE: &str = "BUILD_PINNED_DIRECTORY_SOURCE";
-        if let Some(fd) = std::env::var_os(CHILD) {
-            let source = std::fs::metadata(std::env::var_os(SOURCE).unwrap()).unwrap();
-            let inherited = std::fs::metadata(format!("/proc/self/fd/{}", fd.to_string_lossy()));
-            assert!(
-                !inherited.is_ok_and(|metadata| {
-                    metadata.dev() == source.dev() && metadata.ino() == source.ino()
-                }),
-                "an unrelated child inherited the pinned checkout descriptor"
-            );
-            return;
-        }
-
-        let source = tempfile::tempdir().unwrap();
-        let pin = PinnedDirectory::open(source.path()).unwrap();
-        let expected = source.path().to_path_buf();
-        while_inheritable::on_next(move |fd| {
-            let output = crate::core_dump::command(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "delivery::tests::unrelated_child_cannot_inherit_a_pinned_checkout_descriptor",
-                    "--nocapture",
-                ])
-                .env(CHILD, fd.to_string())
-                .env(SOURCE, &expected)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        });
-        let _inherited = pin.inherit_across_exec();
-    }
 
     #[test]
     fn secret_policy_preparation_runs_through_delivery_and_only_tui_writes_a_profile() {

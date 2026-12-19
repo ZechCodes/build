@@ -12,11 +12,12 @@ pub(in crate::app) mod capture_metrics;
 use super::read_view::ReadViewSlot;
 use super::AppState;
 use crate::api::{self, ApiError};
+use crate::app::AppMutex;
 use crate::execution::{AfterReply, FrameReply, PreparedObservation};
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 // Diagnostic phases disappear entirely outside test builds.
 #[cfg(test)]
@@ -66,6 +67,8 @@ pub(in crate::app) struct ObservationContext {
     deleting_project: bool,
 }
 
+pub(in crate::app) use scopes::{indexed_workspace_aliases, PublishedScopeRoots};
+
 impl ObservationContext {
     pub(in crate::app) fn deleting_project(&self) -> bool {
         self.deleting_project
@@ -112,7 +115,7 @@ pub(in crate::app) struct ObservationService {
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
     clock: Arc<crate::timing::FrameClock>,
-    state: Weak<Mutex<AppState>>,
+    state: Weak<AppMutex>,
 }
 
 enum Job {
@@ -142,7 +145,7 @@ impl AppState {
 }
 
 impl ObservationService {
-    pub(in crate::app) fn with_state(mut self, state: &Arc<Mutex<AppState>>) -> Self {
+    pub(in crate::app) fn with_state(mut self, state: &Arc<AppMutex>) -> Self {
         self.state = Arc::downgrade(state);
         self
     }
@@ -430,7 +433,7 @@ mod github_tests {
         deadline: Duration,
     ) -> (
         tempfile::TempDir,
-        Arc<std::sync::Mutex<AppState>>,
+        Arc<crate::app::AppMutex>,
         crate::carrier::FrameHandler,
     ) {
         let root = tempfile::tempdir().unwrap();

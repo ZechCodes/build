@@ -1,9 +1,9 @@
 //! Daemon-only retention service. No database or filesystem work under app guards.
-use crate::app::{off_the_workers, AppState};
+use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::retention::RetentionConfig;
 use crate::store::{Store, StoreError};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 const DISCOVERY_PAGE: usize = 100;
@@ -21,7 +21,7 @@ impl AppState {
     /// Start once, then repeat while the daemon remains alive. Constructing an
     /// AppState in a test or utility does not start maintenance work.
     pub async fn spawn_retention(
-        state: Arc<Mutex<Self>>,
+        state: Arc<AppMutex>,
         interval: Duration,
     ) -> Option<RetentionHandle> {
         let weak = Arc::downgrade(&state);
@@ -78,7 +78,7 @@ impl AppState {
 }
 
 async fn history_cycle(
-    state: &Weak<Mutex<AppState>>,
+    state: &Weak<AppMutex>,
     store: &Store,
     config: RetentionConfig,
 ) -> Result<(), StoreError> {
@@ -125,7 +125,7 @@ async fn history_cycle(
 }
 
 async fn prune(
-    state: &Weak<Mutex<AppState>>,
+    state: &Weak<AppMutex>,
     store: &Store,
     id: &str,
     config: RetentionConfig,
@@ -163,7 +163,7 @@ async fn prune(
 }
 
 async fn attachment_cycle(
-    state: &Weak<Mutex<AppState>>,
+    state: &Weak<AppMutex>,
     store: &Store,
     config: RetentionConfig,
 ) -> Result<(), StoreError> {

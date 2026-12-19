@@ -40,7 +40,7 @@
 // 2026-08-13 wedge, where a poll held it through a multi-second worktree diff
 // and the relay's read loop starved behind it. The git work now runs on threads
 // that hold no lock; this keeps it that way.
-#![deny(clippy::await_holding_lock)]
+#![deny(clippy::await_holding_lock, clippy::await_holding_invalid_type)]
 
 pub mod agent;
 pub mod agent_message;
@@ -113,6 +113,7 @@ pub mod secrets;
 pub mod service;
 pub mod session_summary;
 pub mod source_sync;
+pub mod staging_ledger;
 pub mod store;
 pub mod templates;
 pub(crate) mod terminal_environment;

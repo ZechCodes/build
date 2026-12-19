@@ -318,9 +318,11 @@ On a busy Linux bridge host, agents can queue the heaviest gates across
 workspaces with `scripts/shared-gate.sh bridge-test`, `scripts/shared-gate.sh
 bridge-clippy` or `scripts/shared-gate.sh spa-test` from the repo root after
 the usual dependency setup. These run the corresponding niced commands below
-with up to four Cargo jobs, Rust test threads or Vitest workers. Only invocations
-of this helper sharing the same home directory queue behind each other. The
-helper uses util-linux `flock` and returns the gate's exit code. Run
+with up to four Cargo jobs, Rust test threads or Vitest workers. `spa-test` runs
+on the Node `spa/.nvmrc` pins: the one on `PATH` when it is that version,
+otherwise the copy mise or nvm installed, and it stops if there is none. Only
+invocations of this helper sharing the same home directory queue behind each
+other. The helper uses util-linux `flock` and returns the gate's exit code. Run
 `nice -n 10 scripts/test-shared-gate.sh` to check the helper offline.
 
 | tier | from | commands |
@@ -356,8 +358,13 @@ The SPA resolves `@build/secure-transport` from `file:../transport/js` within
 this checkout. Install that package's locked dependencies before the SPA as
 described above. `npm test`
 includes the Chromium browser tests (`spa/test/browser/`), which need Chromium
-on `PATH` or `CHROMIUM_PATH`. Run `npx vitest` only from inside `spa/`, so the
-repo's own vitest runs.
+on `PATH` or `CHROMIUM_PATH`. A run that selects a Rust-backed suite
+(`CARGO_BACKED_SUITES` in `spa/test/bridgeFixture.js`) first builds the bridge's
+test binaries with Cargo, once and outside every test's budget; a cold build
+takes minutes, and a build that fails ends the run with Cargo's error. Run
+`npx vitest` only from inside `spa/`, so the repo's own vitest runs. It refuses
+to start on any Node but the `spa/.nvmrc` pin, with one line naming both
+versions.
 
 The scans (gitleaks before each push, semgrep before you post ready):
 

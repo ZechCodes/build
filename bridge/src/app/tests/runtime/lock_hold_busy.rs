@@ -4,6 +4,7 @@ use super::*;
 use crate::app::mcp::{handle_done_stream, ControlPlane};
 use crate::app::read_view::ReadViewSlot;
 use crate::app::tests::tracker::{filed, tracked};
+use crate::app::AppMutex;
 use crate::carrier::testing::{client_request, session_init, ChannelWire};
 use crate::carrier::{FrameIntake, OutboundEnvelope};
 use crate::mcp::BridgeAction;
@@ -51,7 +52,7 @@ const MAX_BUSY_MCP_READ_RESPONSE_MS: f64 = 100.0;
 struct Busy {
     _home: tempfile::TempDir,
     _root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owners: Vec<(String, String)>,
     tasks: Vec<String>,
     hash: String,
@@ -313,7 +314,7 @@ struct ControlIdentity {
 }
 
 async fn control_agent(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     plane: Arc<ControlPlane>,
     identity: ControlIdentity,
     start: Arc<tokio::sync::Barrier>,
@@ -530,6 +531,71 @@ async fn diagnose_busy_topic_publication_phases() {
     println!(
         "TASK709_TOPIC_DIAGNOSTIC {}",
         json!({"diagnostic_only":true,"conversations":CONVERSATIONS,"watched_worktrees":WORKTREES,"initial_tasks":TASKS,"seeded_history_items_per_conversation":HISTORY_ITEMS,"simulated_running_agents":AGENTS,"set_topic_mutations":1,"active_frames_at_capture":0,"phases_exclusive":true,"measurements":measurements})
+    );
+}
+
+#[test]
+#[ignore = "diagnostic only: four snapshot maintenance ticks against the full busy-state seed"]
+fn diagnose_maintenance_install_phases() {
+    const TICKS: usize = 4;
+    // Synchronous setup leaves the automatic maintenance loop idle. Entering
+    // this runtime queues follow-up jobs without polling or running them.
+    let busy = Busy::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let clock = Arc::clone(&busy.state.lock().unwrap().frame_clock);
+    let samples = clock.capture_phases();
+    let timer = |stage| {
+        let timer = clock.frame("other");
+        timer.sample_tool(stage);
+        timer
+    };
+    for _ in 0..TICKS {
+        let inputs = {
+            let timer = timer("snapshot.maintenance.capture");
+            let mut app = timer.lock(&busy.state);
+            app.capture_maintenance_inputs()
+        };
+        let results = {
+            let timer = timer("snapshot.maintenance.load");
+            timer.sample_read_work(|| inputs.load())
+        };
+        let projection = {
+            let _runtime = runtime.enter();
+            let timer = timer("snapshot.maintenance.install");
+            let mut app = timer.lock(&busy.state);
+            app.install_maintenance_results(results)
+                .expect("fixture can capture the maintenance projection")
+        };
+        let delta = {
+            let timer = timer("snapshot.maintenance.assemble");
+            timer.sample_read_work(|| projection.assemble())
+        };
+        let timer = timer("snapshot.maintenance.publish");
+        let app = timer.lock(&busy.state);
+        assert!(app.can_publish_snapshot_projection());
+        app.publish_prepared_snapshot_projection(delta);
+    }
+    assert_eq!(samples.active_frames(), 0);
+    let measurements = samples.snapshot();
+    assert_eq!(
+        measurements["other:snapshot.maintenance.install"]["entered.lock"]["count"],
+        TICKS
+    );
+    println!(
+        "MAINTENANCE_INSTALL_DIAGNOSTIC {}",
+        json!({
+            "ticks": TICKS,
+            "conversations": CONVERSATIONS,
+            "worktrees": WORKTREES,
+            "initial_tasks": TASKS,
+            "history_items_per_conversation": HISTORY_ITEMS,
+            "simulated_running_agents": AGENTS,
+            "follow_up_jobs_polled": false,
+            "phases_exclusive": true,
+            "measurements": measurements,
+        })
     );
 }
 
@@ -786,7 +852,7 @@ fn status_observers(
 #[test]
 fn ordinary_status_observer_records_a_complete_named_frame() {
     let (dir, repo) = init_repo();
-    let mut app = qa_state(&repo, dir.path());
+    let mut app = qa_state_before_admission(&repo, dir.path());
     let owner = "run-status-frame";
     let root = insert_run(&mut app, &repo, dir.path(), owner, RunState::Building);
     let agent = crate::agent::derived_agent_id(owner);
@@ -797,6 +863,8 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
         &agent,
         DictatedSession::reporting(AgentStatus::Working),
     );
+    app.initialize_snapshot_projection();
+    app.initialize_read_context();
     let tab = app.session_registry.test_tab(&key).unwrap();
     let session = Arc::clone(&tab.session);
     let instance = tab.session_instance.clone().unwrap();
@@ -815,6 +883,7 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
     for phase in [
         "frame.held",
         "frame.lock_wait",
+        "frame.scope_wait",
         "frame.queued",
         "frame.queue_and_lock_wait",
     ] {
@@ -823,7 +892,7 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
             "the actual status guard participates in the whole-frame cohort"
         );
     }
-    assert_eq!(captured["agent.poll_status"]["entered.lock"]["count"], 1);
+    assert_eq!(captured["agent.poll_status"]["entered.lock"]["count"], 2);
 }
 
 fn expected_request_samples() -> Vec<(String, usize)> {
@@ -861,6 +930,11 @@ fn assert_expected_samples(measurements: &Value) {
     assert!(
         maximum <= MAX_BUSY_LOCK_WAIT_MS,
         "whole busy fixture exceeded {MAX_BUSY_LOCK_WAIT_MS}ms frame lock-wait limit: {method} waited {maximum}ms"
+    );
+    let (method, maximum) = overall_max_frame_sample(measurements, "frame.scope_wait");
+    assert!(
+        maximum <= MAX_BUSY_LOCK_WAIT_MS,
+        "scope wait for {method} reached {maximum}ms"
     );
     for metric in ["frame.permit_wait", "frame.pool_wait"] {
         let _ = overall_max_frame_sample(measurements, metric);

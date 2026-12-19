@@ -1,9 +1,51 @@
 //! Scoped wire observations and invalidations; no session mutation belongs here.
 use crate::app::AppState;
-use crate::compaction::{CompactionScope, CompactionSource, ResolvedCompactionPolicy};
+use crate::compaction::{
+    CompactionScope, CompactionSource, CompactionThresholds, ResolvedCompactionPolicy,
+};
 use crate::harness::compaction::{AppliedCompactionPolicy, CompactionEnforcement};
 use crate::models::AgentProvider;
 use serde_json::{json, Value};
+
+type ProviderPolicies = [(
+    AgentProvider,
+    ResolvedCompactionPolicy,
+    ResolvedCompactionPolicy,
+); AgentProvider::ALL.len()];
+
+struct ScopePolicies {
+    providers: ProviderPolicies,
+    #[cfg(test)]
+    workspace: bool,
+}
+
+impl ScopePolicies {
+    fn render(self) -> Value {
+        #[cfg(test)]
+        if self.workspace {
+            crate::app::snapshot_projection::work_counts::policy_observations::workspace_render();
+        }
+        let mut inherited = serde_json::Map::new();
+        let mut effective = serde_json::Map::new();
+        for (provider, parent, policy) in self.providers {
+            inherited.insert(provider.wire_id().into(), parent.observation());
+            effective.insert(provider.wire_id().into(), policy.observation());
+        }
+        json!({"inherited": inherited, "effective": effective})
+    }
+}
+
+pub(in crate::app) struct ScopeCompaction {
+    thresholds: CompactionThresholds,
+    policies: ScopePolicies,
+}
+
+impl ScopeCompaction {
+    pub(in crate::app) fn write_to(self, record: &mut Value) {
+        record["compaction_thresholds"] = self.thresholds.read_value();
+        record["compaction"] = self.policies.render();
+    }
+}
 
 impl AppState {
     fn scope_parent(&self, scope: &CompactionScope) -> Option<CompactionScope> {
@@ -41,33 +83,37 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn scope_compaction_observation(&self, scope: &CompactionScope) -> Value {
-        #[cfg(test)]
-        if matches!(scope, CompactionScope::Workspace(_)) {
-            crate::app::snapshot_projection::work_counts::policy_observations::workspace_render();
-        }
+    fn capture_scope_policies(&self, scope: &CompactionScope) -> ScopePolicies {
         let parent = self.scope_parent(scope);
-        let mut inherited = serde_json::Map::new();
-        let mut effective = serde_json::Map::new();
-        for provider in AgentProvider::ALL {
-            inherited.insert(
-                provider.wire_id().into(),
-                self.scope_policy(parent.as_ref(), provider).observation(),
-            );
-            effective.insert(
-                provider.wire_id().into(),
-                self.scope_policy(Some(scope), provider).observation(),
-            );
+        ScopePolicies {
+            providers: AgentProvider::ALL.map(|provider| {
+                (
+                    provider,
+                    self.scope_policy(parent.as_ref(), provider),
+                    self.scope_policy(Some(scope), provider),
+                )
+            }),
+            #[cfg(test)]
+            workspace: matches!(scope, CompactionScope::Workspace(_)),
         }
-        json!({"inherited": inherited, "effective": effective})
+    }
+
+    pub(in crate::app) fn scope_compaction_observation(&self, scope: &CompactionScope) -> Value {
+        self.capture_scope_policies(scope).render()
+    }
+
+    pub(in crate::app) fn capture_scope_compaction(
+        &self,
+        scope: &CompactionScope,
+    ) -> ScopeCompaction {
+        ScopeCompaction {
+            thresholds: self.compaction_thresholds(scope).unwrap_or_default(),
+            policies: self.capture_scope_policies(scope),
+        }
     }
 
     pub(in crate::app) fn add_scope_compaction(&self, record: &mut Value, scope: &CompactionScope) {
-        record["compaction_thresholds"] = self
-            .compaction_thresholds(scope)
-            .unwrap_or_default()
-            .read_value();
-        record["compaction"] = self.scope_compaction_observation(scope);
+        self.capture_scope_compaction(scope).write_to(record);
     }
 
     pub(crate) fn set_project_compaction(
@@ -92,6 +138,7 @@ impl AppState {
         self.workspace_get(&json!({"workspace_id": workspace}))
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn agent_compaction_observation(
         &self,
         owner: &str,
@@ -99,6 +146,16 @@ impl AppState {
         applied: Option<&AppliedCompactionPolicy>,
         admitted_between_turn: Option<&AppliedCompactionPolicy>,
     ) -> Value {
+        self.capture_agent_compaction(owner, agent, applied.cloned(), admitted_between_turn)()
+    }
+
+    pub(in crate::app) fn capture_agent_compaction(
+        &self,
+        owner: &str,
+        agent: &str,
+        applied: Option<AppliedCompactionPolicy>,
+        admitted_between_turn: Option<&AppliedCompactionPolicy>,
+    ) -> impl FnOnce() -> Value + Send + 'static {
         let configured = self
             .resolve_snapshot_compaction_policy(owner, agent, true)
             .ok();
@@ -107,7 +164,7 @@ impl AppState {
             .ok();
         // A pre-init Build gate is known, but it cannot establish an active
         // provider policy or a pending-change comparison. Never infer native.
-        let enforcement_policy = applied.or_else(|| {
+        let enforcement_policy = applied.as_ref().or_else(|| {
             admitted_between_turn
                 .filter(|policy| policy.enforcement == CompactionEnforcement::BetweenTurn)
         });
@@ -122,7 +179,25 @@ impl AppState {
                 policy.reason.as_deref(),
             ),
         };
-        let active = applied.map(|policy| {
+        let reason = reason.map(str::to_owned);
+        let pending = applied
+            .as_ref()
+            .zip(configured.as_ref())
+            .map(|(applied, configured)| {
+                applied.requested != *configured
+                    || self
+                        .entity_agents(owner)
+                        .ok()
+                        .and_then(|agents| agents.resolve(Some(agent)).ok())
+                        .is_some_and(|agent| agent.choice.provider != applied.choice.provider)
+            });
+        let active_model = self
+            .entity_agents(owner)
+            .ok()
+            .and_then(|agents| agents.resolve(Some(agent)).ok())
+            .and_then(|agent| agent.active_model.clone());
+        move || {
+            let active = applied.map(|policy| {
             let mut observation = policy.requested.observation();
             observation["evidence"] = json!("applied_at_start");
             observation["provider"] = json!(policy.choice.provider);
@@ -130,9 +205,7 @@ impl AppState {
             observation["translated_trigger"] = json!(policy.translated_trigger);
             if let Some(crate::harness::compaction::NativeCompactionSettings::ClaudeWindow(window)) = policy.native_settings {
                 observation["native_window"] = window.map_or(json!("auto"), |window| json!(window));
-                let model_window = self.entity_agents(owner).ok()
-                    .and_then(|agents| agents.resolve(Some(agent)).ok())
-                    .and_then(|agent| agent.active_model.as_deref())
+                let model_window = active_model.as_deref()
                     .or(policy.choice.model.as_deref())
                     .and_then(|model| crate::models::context_window_of(policy.choice.provider, model));
                 let estimated_window = window.zip(model_window).map(|(window, model)| window.min(model));
@@ -148,19 +221,10 @@ impl AppState {
             }
             observation
         });
-        let pending = applied
-            .zip(configured.as_ref())
-            .map(|(applied, configured)| {
-                applied.requested != *configured
-                    || self
-                        .entity_agents(owner)
-                        .ok()
-                        .and_then(|agents| agents.resolve(Some(agent)).ok())
-                        .is_some_and(|agent| agent.choice.provider != applied.choice.provider)
-            });
-        json!({"configured": configured.map(|policy| policy.observation()),
+            json!({"configured": configured.map(|policy| policy.observation()),
             "inherited": inherited.map(|policy| policy.observation()), "active": active,
             "enforcement": enforcement, "reason": reason, "pending_change": pending})
+        }
     }
 
     pub(in crate::app) fn note_compaction_changed(&self, scope: &str, owner: Option<&str>) {

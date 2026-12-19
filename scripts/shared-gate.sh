@@ -7,6 +7,28 @@ usage() {
   exit 2
 }
 
+# The SPA suite runs on the Node spa/.nvmrc pins, and vitest refuses any other.
+# The one on PATH is used when it is that version. Otherwise the copy a version
+# manager installed goes first on PATH, with the npm beside it.
+use_pinned_node() {
+  local pinned found dir here
+  pinned=$(tr -d 'v[:space:]' < .nvmrc)
+  found=$(node --version 2>/dev/null || true)
+  if [[ $found == "v$pinned" ]]; then return; fi
+  for dir in \
+    "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs/node/$pinned/bin" \
+    "${NVM_DIR:-$HOME/.nvm}/versions/node/v$pinned/bin"; do
+    if [[ -x $dir/node ]]; then
+      PATH="$dir:$PATH"
+      return
+    fi
+  done
+  here="this is Node ${found#v}"
+  [[ -n $found ]] || here="no Node is on PATH"
+  echo "SPA tests run on Node $pinned (spa/.nvmrc); $here. Install $pinned with mise or nvm." >&2
+  exit 1
+}
+
 [[ $# == 1 ]] || usage
 cd "$(dirname "$0")/.."
 cpus=$(nproc)
@@ -15,6 +37,7 @@ case "$1" in
   bridge-clippy) cd bridge; set -- cargo clippy --all-targets -- -D warnings ;;
   spa-test)
     cd spa
+    use_pinned_node
     # Match the suite's half-CPU budget on smaller hosts.
     workers=$((cpus / 2))
     if ((workers < 1)); then workers=1; fi

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 fn a_branch_whose_agent_runs(
     branch: &str,
@@ -253,7 +254,7 @@ async fn a_subagents_call_sequence_names_the_row_of_the_call_that_spawned_it() {
     );
 }
 
-fn bump_each_revision_once(state: &Arc<Mutex<AppState>>, revisions: &[SurfaceRevision]) {
+fn bump_each_revision_once(state: &Arc<AppMutex>, revisions: &[SurfaceRevision]) {
     let _state = state.lock().unwrap();
     for revision in revisions {
         revision.bump();

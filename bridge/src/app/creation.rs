@@ -2,6 +2,7 @@
 use super::AppState;
 use crate::api::writes::{ProgressState, WriteMetadata, WriteProgress};
 use crate::api::ApiError;
+use crate::app::AppMutex;
 use crate::store::{
     MutationAdmission, MutationOwner, MutationRecord, MutationResource, StoreWriter,
 };
@@ -21,7 +22,7 @@ pub(in crate::app) use service::{dispatch, start};
 mod tests;
 
 pub(in crate::app) fn admit(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     params: Value,
     metadata: WriteMetadata,
@@ -185,7 +186,7 @@ fn capture_scope(app: &AppState, method: &str, params: &Value) -> Result<Creatio
     })
 }
 fn reserve_attempt(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     params: &Value,
     owner: &MutationOwner,
@@ -445,9 +446,9 @@ impl AppState {
 }
 
 /// Keep archive out of the admission gap before the durable reservation exists.
-struct ArchiveAdmissionHold(Option<Arc<Mutex<AppState>>>);
+struct ArchiveAdmissionHold(Option<Arc<AppMutex>>);
 impl ArchiveAdmissionHold {
-    fn enter(state: &Arc<Mutex<AppState>>, method: &str, params: &Value) -> Result<Self, ApiError> {
+    fn enter(state: &Arc<AppMutex>, method: &str, params: &Value) -> Result<Self, ApiError> {
         if method != "workspace.create" {
             return Ok(Self(None));
         }

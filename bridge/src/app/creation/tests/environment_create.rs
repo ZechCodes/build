@@ -589,15 +589,21 @@ fn legacy_update_source_routes_to_environment_without_added_sources() {
     f.admit(&id);
     f.run(&id);
     {
-        let mut app = f.state.lock().unwrap();
+        let app = f.state.lock().unwrap();
         let legacy = app.projects.get("proj-1").unwrap();
         assert!(legacy.added_sources.is_empty());
         assert_eq!(legacy.project_key, legacy.home_path.display().to_string());
-        app.dispatch(
+    }
+    let reply = AppState::handler(f.state.clone()).call(
+        crate::carrier::SessionSender::detached("s"),
+        crate::app::tests::req(
             "project.update_source",
-            &json!({"project_id":"proj-1","source_id":"source-1","name":"Legacy shared folder"}),
-        )
-        .unwrap();
+            json!({"project_id":"proj-1","source_id":"source-1","name":"Legacy shared folder"}),
+        ),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    {
+        let app = f.state.lock().unwrap();
         assert_eq!(
             app.projects.environment("env-1").unwrap().sources[0].name,
             "Legacy shared folder"

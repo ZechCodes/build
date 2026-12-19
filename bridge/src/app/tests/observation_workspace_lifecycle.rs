@@ -1,5 +1,6 @@
 //! A retained observation service follows committed workspace directory changes.
 use super::*;
+use crate::app::AppMutex;
 
 fn assert_observation_bytes(reply: &Value, expected: &[u8]) {
     assert_eq!(reply["ok"], true, "{reply}");
@@ -206,7 +207,7 @@ fn assert_project_source_failure_keeps_committed_inputs(failure: ConfigPersistSt
 
 struct WorkspaceReassociationFixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     service: crate::app::observation_reads::ObservationService,
     workspace: String,
     project: String,

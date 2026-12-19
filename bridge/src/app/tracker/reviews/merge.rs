@@ -4,7 +4,7 @@ use super::lifecycle::version;
 use super::observation::ReviewInvalidation;
 use crate::api::v1::reviews::{errors, ReviewMergeParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::actions::{ActionStatus, StepKind, StepStatus};
 use crate::reviews::merge::progress::{publication_settled, unresolved_actions};
 use crate::reviews::merge::{agent_merge_approval_refusal, MergeJob};
@@ -17,7 +17,7 @@ use crate::timing::LoggedAppLock;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 struct MergeWork {
     store: Store,
@@ -26,12 +26,15 @@ struct MergeWork {
     job: MergeJob,
     refresh: Option<ReviewMergeRequest>,
     changes: Arc<crate::changes::ChangeBus>,
-    state: Option<Weak<Mutex<AppState>>>,
+    state: Option<Weak<AppMutex>>,
     observation: ReviewInvalidation,
 }
 
 impl DeferredGitWork for MergeWork {
     fn run(&self, _: &Value) -> Result<Value, String> {
+        if self.state.is_some() {
+            crate::app::scopes::assert_no_reserved_wait("review merge fences");
+        }
         let result = crate::reviews::merge::merge_with_refresh(&self.store, &self.job, self.refresh.as_ref(), || {
             self.publish_progress();
         }).map_err(|message| errors::service(message, json!({
@@ -119,7 +122,7 @@ impl AppState {
         Ok(Value::Null)
     }
 
-    fn review_progress_state(&self) -> Option<Weak<Mutex<AppState>>> {
+    fn review_progress_state(&self) -> Option<Weak<AppMutex>> {
         // The synchronous test adapter drains with its app guard held; its
         // final invalidate publishes without reentering that guard.
         #[cfg(test)]

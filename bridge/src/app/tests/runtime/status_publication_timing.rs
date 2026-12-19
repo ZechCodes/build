@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::runtime::pumps::status_timing::{GuardSample, MeasuredStatusPump};
+use crate::app::AppMutex;
 use crate::harness::SessionStatusSnapshot;
 use serde_json::json;
 use std::io::Write;
@@ -35,7 +36,7 @@ const SCALES: [Scale; 2] = [
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     pump: MeasuredStatusPump,
     status: tokio::sync::watch::Sender<SessionStatusSnapshot>,
     owner: String,
@@ -272,8 +273,8 @@ fn status_event_application_guard_benchmark() {
     let mut records = vec![
         json!({"kind":"configuration","unix_ns":unix_ns,"samples":samples,"warmups":warmups,
         "trace":false,"path":"StatusPump::observe","status_sequence":"Working/Waiting alternating; no context/usage event or queued delivery",
-        "guard_wait_endpoint":"immediately before app lock through acquisition","guard_hold_endpoint":"after acquisition through immediately after MutexGuard drop",
-        "collector":"cfg(test) two guard timestamps; thread-local recording only after app guard release; same overlay before/fixed",
+        "guard_wait_endpoint":"sum of scope admission and app mutex waits","guard_hold_endpoint":"sum of timed holds excluding detached SQL",
+        "collector":"cfg(test) FrameTimer totals sampled after final guard release",
         "fixture_semantics":"file-backed Store; approved legacy plans; persisted reattached retained runs in plain temporary directories; adopted workspaces half plain/ready and half clean tracked local Git clones/finished; persisted archived worktree rows; no live agent process or Git checkout per retained run/archive row"}),
     ];
     for scale in SCALES {

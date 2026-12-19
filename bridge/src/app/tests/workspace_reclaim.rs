@@ -4,10 +4,11 @@
 use super::project_agent::{rooted, workspace};
 use super::tracker::{filed, tracked_with_origin};
 use super::*;
+use crate::app::AppMutex;
 use crate::reclaim::{DigestSchedule, DigestTime, ReclaimPolicy};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -78,13 +79,7 @@ async fn shutdown_can_cancel_reclaim_while_the_app_mutex_is_held() {
 
 /// A project over a repository with an origin, one workspace in it, and one
 /// task linked to that workspace: `(tempdir, state, project, workspace, task)`.
-pub(super) fn linked_workspace() -> (
-    tempfile::TempDir,
-    Arc<Mutex<AppState>>,
-    String,
-    String,
-    String,
-) {
+pub(super) fn linked_workspace() -> (tempfile::TempDir, Arc<AppMutex>, String, String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (mut state, project_id) = tracked_with_origin(&state_root);
@@ -99,11 +94,11 @@ pub(super) fn linked_workspace() -> (
     (tmp, state.shared(), project_id, ws, task)
 }
 
-pub(super) fn call(state: &Arc<Mutex<AppState>>, method: &str, params: Value) -> Value {
+pub(super) fn call(state: &Arc<AppMutex>, method: &str, params: Value) -> Value {
     state.lock().unwrap().handle(req(method, params))
 }
 
-pub(super) fn lifecycle(state: &Arc<Mutex<AppState>>, ws: &str) -> Value {
+pub(super) fn lifecycle(state: &Arc<AppMutex>, ws: &str) -> Value {
     let listed = call(state, "workspace.list", json!({}));
     listed["result"]["workspaces"]
         .as_array()
@@ -114,7 +109,7 @@ pub(super) fn lifecycle(state: &Arc<Mutex<AppState>>, ws: &str) -> Value {
         .unwrap_or_else(|| panic!("no row for {ws}: {listed:?}"))
 }
 
-pub(super) fn timeline_kinds(state: &Arc<Mutex<AppState>>, task: &str) -> Vec<Value> {
+pub(super) fn timeline_kinds(state: &Arc<AppMutex>, task: &str) -> Vec<Value> {
     call(state, "tasks.get", json!({ "task_id": task }))["result"]["timeline"]
         .as_array()
         .unwrap()
@@ -129,7 +124,7 @@ pub(super) fn timeline_kinds(state: &Arc<Mutex<AppState>>, task: &str) -> Vec<Va
 }
 
 /// What Build said on the project agent's conversation.
-fn project_agent_notices(state: &Arc<Mutex<AppState>>, project_id: &str) -> Vec<String> {
+fn project_agent_notices(state: &Arc<AppMutex>, project_id: &str) -> Vec<String> {
     let owner = call(
         state,
         "project.ensure_conversation",
@@ -166,7 +161,7 @@ fn project_agent_notices(state: &Arc<Mutex<AppState>>, project_id: &str) -> Vec<
 }
 
 /// Move the linked task to Done.
-pub(super) fn finish(state: &Arc<Mutex<AppState>>, task: &str) {
+pub(super) fn finish(state: &Arc<AppMutex>, task: &str) {
     let moved = call(
         state,
         "tasks.update",
@@ -176,7 +171,7 @@ pub(super) fn finish(state: &Arc<Mutex<AppState>>, task: &str) {
 }
 
 /// The workspace's root, and its one checkout.
-pub(super) fn root_and_checkout(state: &Arc<Mutex<AppState>>, ws: &str) -> (PathBuf, PathBuf) {
+pub(super) fn root_and_checkout(state: &Arc<AppMutex>, ws: &str) -> (PathBuf, PathBuf) {
     let root = PathBuf::from(
         call(state, "workspace.get", json!({ "workspace_id": ws }))["result"]["root"]
             .as_str()
@@ -313,7 +308,7 @@ fn locked_workspaces_are_listed_daily_in_their_own_group() {
 }
 
 /// Settle a sweep whose measurements were taken before the lock changed.
-fn settle_after_lock_changes(state: &Arc<Mutex<AppState>>, ws: &str, locked: bool, at: i64) {
+fn settle_after_lock_changes(state: &Arc<AppMutex>, ws: &str, locked: bool, at: i64) {
     let policy = daily();
     let subjects = state.lock().unwrap().reclaim_subjects();
     let measured = subjects
@@ -512,7 +507,7 @@ fn a_restart_does_not_send_the_digest_twice() {
         .unwrap()
         .with_task_store(state_root.join("store"))
         .expect("the store opens");
-    let reopened = Arc::new(Mutex::new(reopened));
+    let reopened = Arc::new(AppMutex::new(reopened));
     AppState::sweep_workspaces(&reopened, &at_nine(), day + 10 * HOUR_MS);
     assert_eq!(project_agent_notices(&reopened, &project_id).len(), 1);
     AppState::sweep_workspaces(&reopened, &at_nine(), day + DAY_MS + 9 * HOUR_MS);
@@ -578,7 +573,7 @@ fn a_missed_scan_is_caught_up_once() {
 /// Put a file where the project's conversation scratch goes, so the project
 /// agent cannot be reached and every digest to it fails to land; the
 /// returned path is removed to let it through again.
-fn block_project_agent(state: &Arc<Mutex<AppState>>, project_id: &str) -> PathBuf {
+fn block_project_agent(state: &Arc<AppMutex>, project_id: &str) -> PathBuf {
     let app = state.lock().unwrap();
     let project = app.projects.get(project_id).unwrap();
     let scratch = crate::app::projects::scratch_dir(&app.state_root, &project.project_key);
@@ -587,7 +582,7 @@ fn block_project_agent(state: &Arc<Mutex<AppState>>, project_id: &str) -> PathBu
     scratch
 }
 
-fn digest_days_stored(state: &Arc<Mutex<AppState>>) -> BTreeMap<String, String> {
+fn digest_days_stored(state: &Arc<AppMutex>) -> BTreeMap<String, String> {
     let app = state.lock().unwrap();
     app.store
         .as_ref()
@@ -877,7 +872,7 @@ fn the_verdict_is_kept_across_a_restart() {
         .unwrap()
         .with_task_store(state_root.join("store"))
         .expect("the store opens");
-    let reopened = Arc::new(Mutex::new(reopened));
+    let reopened = Arc::new(AppMutex::new(reopened));
     assert_eq!(lifecycle(&reopened, &ws), before);
 }
 

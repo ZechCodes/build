@@ -1,12 +1,12 @@
 //! The narrow application adapter for bridge updates. Network work and the
 //! independent helper are owned by `UpdateService`, never by the app mutex.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::app::{off_the_workers, AppState};
+use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::execution::CallContext as SessionSender;
 use crate::update::{AdmissionGate, UpdateService, UpdateState, UpdateStatus};
 
@@ -22,7 +22,7 @@ impl AppState {
 
     /// Tick the update service every `interval`, telling it whether an agent
     /// is mid-turn.
-    pub fn spawn_update_checks(app: Arc<Mutex<AppState>>, interval: Duration) {
+    pub fn spawn_update_checks(app: Arc<AppMutex>, interval: Duration) {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(interval);
             loop {

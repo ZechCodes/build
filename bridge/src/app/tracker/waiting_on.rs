@@ -1,17 +1,17 @@
 //! Client-independent dependency reconciliation. Slow SQLite work stays off
 //! tokio workers; each app-lock section processes at most one fan-out page.
 use super::StoredAnswer;
-use crate::app::{off_the_workers, AppState};
+use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::timing::LoggedAppLock;
 use crate::tracker::Task;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 impl AppState {
     #[cfg(test)]
     pub(in crate::app) fn pump_waiting_on_changes_for_test(
-        state: &Arc<Mutex<Self>>,
+        state: &Arc<AppMutex>,
     ) -> Result<bool, String> {
         reconcile_page(&Arc::downgrade(state)).ok_or("state disappeared".to_string())?
     }
@@ -114,7 +114,7 @@ impl AppState {
         Ok(None)
     }
 
-    pub(in crate::app) fn spawn_waiting_on_service(state: &Arc<Mutex<Self>>) {
+    pub(in crate::app) fn spawn_waiting_on_service(state: &Arc<AppMutex>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -149,7 +149,7 @@ impl AppState {
     }
 }
 
-fn reconcile_page(weak: &Weak<Mutex<AppState>>) -> Option<Result<bool, String>> {
+fn reconcile_page(weak: &Weak<AppMutex>) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
     let app = LoggedAppLock::lock(&state, "tasks.waiting_on.reconcile");
     Some((|| {

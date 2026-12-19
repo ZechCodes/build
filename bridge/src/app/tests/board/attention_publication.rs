@@ -1,11 +1,12 @@
 use super::*;
 use crate::app::snapshot_projection::work_counts;
+use crate::app::AppMutex;
 
 mod status;
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owner: String,
     agents: Vec<String>,
     workspace: String,
@@ -67,7 +68,7 @@ impl Fixture {
         app.publish_all_snapshot_projection();
         Self {
             _directory: directory,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             owner,
             agents,
             workspace,

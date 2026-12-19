@@ -1,4 +1,5 @@
 use crate::app::git::deferred::DeferredGitWork;
+use crate::app::scopes::ScopeKey;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -314,10 +315,7 @@ impl AppState {
             }
             self.plans.remove(&id);
             self.retire_entity_hooks(&id);
-            self.committed_entities.forget(&id);
-            self.projects.unbind_entity(&id);
-            self.board.attention_mut().remove_entity_clocks(&id);
-            self.forget_live_roster_entity(&id);
+            self.retire_record(ScopeKey::Plan(id));
         }
         let capture_ids: Vec<_> = self
             .captures

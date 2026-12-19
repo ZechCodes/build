@@ -1,7 +1,8 @@
-//! Identical test-only endpoints for old/new status-pump guard measurements.
+//! Count all status guard acquisitions without charging off-lock SQL to held time.
 //! The collector is thread local: no observer mutex or callback runs under AppState.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::SessionStatusSnapshot;
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
@@ -18,35 +19,14 @@ pub(in crate::app) struct GuardSample {
     pub observe: Duration,
 }
 
-pub(super) struct GuardSpan {
-    waiting: Instant,
-    acquired: Option<Instant>,
-}
-
-impl GuardSpan {
-    pub(super) fn start() -> Option<Self> {
-        ENABLED.with(|enabled| enabled.get()).then(|| Self {
-            waiting: Instant::now(),
-            acquired: None,
-        })
-    }
-
-    pub(super) fn acquired(&mut self) {
-        self.acquired = Some(Instant::now());
-    }
-}
-
-impl Drop for GuardSpan {
-    fn drop(&mut self) {
-        let released = Instant::now();
-        let acquired = self.acquired.expect("status guard was acquired");
-        SAMPLE.with(|sample| {
-            *sample.borrow_mut() = Some(GuardSample {
-                wait: acquired.duration_since(self.waiting),
-                held: released.duration_since(acquired),
-                observe: Duration::ZERO,
-            });
-        });
+pub(super) fn record(timer: &FrameTimer) {
+    if ENABLED.get() {
+        let (wait, held) = timer.status_guard_totals();
+        SAMPLE.set(Some(GuardSample {
+            wait,
+            held,
+            observe: Duration::ZERO,
+        }));
     }
 }
 
@@ -56,7 +36,7 @@ pub(in crate::app) struct MeasuredStatusPump(StatusPump);
 
 impl MeasuredStatusPump {
     pub(in crate::app) fn new(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         key: TabKey,
         session: &Arc<dyn AgentSession>,
         instance: SessionInstance,

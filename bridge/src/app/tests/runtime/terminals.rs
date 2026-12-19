@@ -45,7 +45,7 @@ pub(in crate::app::tests) fn output_text(pushes: &[Value], term_id: &str) -> Str
 }
 
 /// The OS pid behind a tab, addressed the way a client addresses it.
-fn tab_pid(state: &Arc<Mutex<AppState>>, wire_id: &str) -> Option<u32> {
+fn tab_pid(state: &Arc<AppMutex>, wire_id: &str) -> Option<u32> {
     let s = state.lock().unwrap();
     let key = s.tab_key_of_wire_id(wire_id).ok()?;
     agent_pid(s.session_registry.test_tab(&key).unwrap())
@@ -688,6 +688,7 @@ async fn pump_eof_reaps_the_terminal_and_pushes_exited() {
 // ---- terminals on one original project source (#531) ----------------------
 
 use crate::app::tests::push_project_sources::{add_sources, source_selector};
+use crate::app::AppMutex;
 
 /// `params` beside one source's selector.
 fn on_source(selector: &Value, params: Value) -> Value {
@@ -988,7 +989,7 @@ async fn project_source_terminal_cannot_attach_sibling() {
 }
 
 /// Explicitly own the child lifetime even when a following assertion fails.
-fn close_fixture_shell(state: &Arc<Mutex<AppState>>, handler: &FrameHandler, created: &Value) {
+fn close_fixture_shell(state: &Arc<AppMutex>, handler: &FrameHandler, created: &Value) {
     let child = {
         let app = state.lock().unwrap();
         let key = app
@@ -1238,7 +1239,7 @@ async fn failed_shell_spawn_settles_a_handler_built_from_a_bare_arc() {
         "/tmp/test-mcp.sock",
     );
     app.term_shell = dir.path().join("missing-shell").display().to_string();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let handler = AppState::handler(Arc::clone(&state));
     let project = state.lock().unwrap().project_at(0).id.clone();
     let failed = call(&handler, "term.create", json!({"project_id":project}));

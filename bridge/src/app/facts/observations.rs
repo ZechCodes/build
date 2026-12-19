@@ -4,6 +4,7 @@
 use super::snapshot::PushFacts;
 use super::{read_git, run_stat_of, AppState, CheckoutSubject};
 use crate::app::read_view::{ReadViewSlot, SnapshotDelta};
+use crate::app::AppMutex;
 use crate::changes::{BoardLists, EntityFacts, Kind};
 use crate::timing::LoggedAppLock;
 use serde_json::Value;
@@ -110,12 +111,12 @@ struct Pending {
 
 pub(super) struct ObservationSink {
     view: ReadViewSlot,
-    state: Weak<Mutex<AppState>>,
+    state: Weak<AppMutex>,
     pending: Mutex<Pending>,
 }
 
 impl ObservationSink {
-    pub(super) fn new(view: ReadViewSlot, state: Weak<Mutex<AppState>>) -> Self {
+    pub(super) fn new(view: ReadViewSlot, state: Weak<AppMutex>) -> Self {
         Self {
             view,
             state,
@@ -343,7 +344,7 @@ mod tests {
     }
 
     fn paused_observation(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<crate::app::AppMutex>,
         entity: &str,
     ) -> (ObservationSink, ProbeResult) {
         let view = state.lock().unwrap().read_view.clone();

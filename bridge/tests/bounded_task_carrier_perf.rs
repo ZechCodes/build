@@ -1,6 +1,6 @@
 //! Serial production-profile task-read gate through encrypted carrier admission.
 #![cfg(feature = "testing")]
-use build_bridge::app::AppState;
+use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::testing::{client_request, session_init, ChannelWire};
 use build_bridge::carrier::{FrameIntake, SessionSender};
 use build_bridge::harness::{installed::Readings, HarnessContext};
@@ -9,7 +9,7 @@ use build_bridge::transport;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 // Two replies cover both the first and the repeated request.
 const CONTENT_SAMPLES: usize = 2;
@@ -129,7 +129,7 @@ fn validate_sample(count: usize, scenario: usize, result: &Value) -> Result<usiz
 
 struct Fixture {
     root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     store: build_bridge::store::Store,
     intake: Arc<FrameIntake>,
     wire: ChannelWire,

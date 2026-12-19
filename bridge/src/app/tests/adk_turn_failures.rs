@@ -2,10 +2,11 @@
 use super::project_agent::{items, project_agent, workspace};
 use super::tracker::{filed, tracked};
 use super::*;
+use crate::app::AppMutex;
 use crate::harness::adk::AdkSession;
 
 async fn deliver_settled_coordinator_notice(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     log: &SessionLog,
     expected: usize,
 ) {
@@ -204,15 +205,18 @@ async fn cold_managed_fallback_compacts_saved_context_before_the_first_wake() {
         };
         assert!(fixture.worker.compaction_policy().is_none());
         let due = above >= 0;
-        assert_eq!(
-            crate::app::runtime::delivery::compaction::compact_before_turn(
-                &fixture.state,
-                &turn,
-                Spawned::Fresh,
-                "first wake",
-                &a_frame(&fixture.state),
+        let outcome = crate::app::runtime::delivery::compaction::compact_before_turn(
+            &fixture.state,
+            &turn,
+            Spawned::Fresh,
+            Some("first wake"),
+            &a_frame(&fixture.state),
+        );
+        assert!(
+            matches!(
+                (due, outcome),
+                (true, Some(DeliveryOutcome::Deferred)) | (false, None)
             ),
-            due,
             "only a due cold resumed managed fallback compacts before input"
         );
         if due {
@@ -283,7 +287,7 @@ async fn managed_block_scenario(scenario: ManagedBlockScenario) {
 struct ManagedBlockFixture {
     _temp: tempfile::TempDir,
     _home: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     owner: String,
     agent: String,
     task_id: String,
@@ -738,7 +742,7 @@ fn restore_tail_after_managed_failure(app: &mut AppState, owner: &str, agent: &s
 }
 
 async fn assert_repeated_guard_never_queries_store(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     owner: &str,
     agent: &str,
 ) {

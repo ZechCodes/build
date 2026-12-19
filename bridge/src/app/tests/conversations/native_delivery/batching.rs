@@ -1,10 +1,11 @@
 use super::*;
 use crate::app::conversations::FrozenLegacyDelivery;
+use crate::app::AppMutex;
 use crate::timing::FrameClock;
 
 struct LegacyBatch {
     directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     clock: Arc<FrameClock>,
     owner: String,
     agent: String,
@@ -44,7 +45,7 @@ impl LegacyBatch {
         let clock = Arc::clone(&app.frame_clock);
         Self {
             directory,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             clock,
             owner,
             agent,

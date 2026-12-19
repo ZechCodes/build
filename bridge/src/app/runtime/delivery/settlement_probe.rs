@@ -1,5 +1,5 @@
 //! Test-only barrier around actual background delivery ticket settlement.
-use crate::app::AppState;
+use crate::app::AppMutex;
 use std::cell::Cell;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -9,7 +9,7 @@ use std::time::Duration;
 thread_local! { static BACKGROUND: Cell<bool> = const { Cell::new(false) }; }
 struct Registration {
     id: u64,
-    state: Weak<Mutex<AppState>>,
+    state: Weak<AppMutex>,
     operation: String,
     entered: mpsc::Sender<()>,
     release: mpsc::Receiver<()>,
@@ -34,7 +34,7 @@ pub(in crate::app) struct Gate {
     release: Option<mpsc::Sender<()>>,
 }
 impl Gate {
-    pub(in crate::app) fn install(state: &Arc<Mutex<AppState>>, operation: &str) -> Self {
+    pub(in crate::app) fn install(state: &Arc<AppMutex>, operation: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (entered, ready) = mpsc::channel();
@@ -72,7 +72,7 @@ impl Drop for Gate {
             .retain(|entry| entry.id != self.id);
     }
 }
-pub(super) fn before_settlement(state: &Arc<Mutex<AppState>>, operation: Option<&str>) {
+pub(super) fn before_settlement(state: &Arc<AppMutex>, operation: Option<&str>) {
     if !BACKGROUND.with(Cell::get) {
         return;
     }

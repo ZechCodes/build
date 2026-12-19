@@ -4,6 +4,9 @@ use std::cell::Cell;
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::app) struct Counts {
     pub branches: usize,
+    pub run_rows: usize,
+    pub watched_tasks: usize,
+    pub watched_at_review_load: Option<usize>,
     pub agents: usize,
     pub owner_candidates: usize,
     pub external_candidates: usize,
@@ -11,7 +14,7 @@ pub(in crate::app) struct Counts {
     pub workspace_details_full: usize,
     pub workspace_details_scoped: usize,
 }
-thread_local! { static COUNTS: Cell<Counts> = const { Cell::new(Counts { branches: 0, agents: 0, owner_candidates: 0, external_candidates: 0, history_updates: 0, workspace_details_full: 0, workspace_details_scoped: 0 }) }; }
+thread_local! { static COUNTS: Cell<Counts> = const { Cell::new(Counts { branches: 0, run_rows: 0, watched_tasks: 0, watched_at_review_load: None, agents: 0, owner_candidates: 0, external_candidates: 0, history_updates: 0, workspace_details_full: 0, workspace_details_scoped: 0 }) }; }
 
 pub(in crate::app) fn workspace_details(full: bool) {
     COUNTS.with(|held| {
@@ -30,6 +33,23 @@ pub(in crate::app) fn measure<T>(work: impl FnOnce() -> T) -> (T, Counts) {
     let value = work();
     (value, COUNTS.replace(previous))
 }
+pub(in crate::app) fn run_row() {
+    let mut count = COUNTS.get();
+    count.run_rows += 1;
+    COUNTS.set(count);
+}
+
+pub(in crate::app) fn watched_task() {
+    let mut count = COUNTS.get();
+    count.watched_tasks += 1;
+    COUNTS.set(count);
+}
+pub(super) fn reviews_loaded() {
+    let mut count = COUNTS.get();
+    count.watched_at_review_load = Some(count.watched_tasks);
+    COUNTS.set(count);
+}
+
 pub(in crate::app) fn branch() {
     COUNTS.with(|held| {
         let mut count = held.get();

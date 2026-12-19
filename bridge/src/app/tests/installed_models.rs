@@ -1,6 +1,7 @@
 //! What `models.list` offers once the installed CLIs have answered, and the
 //! `models.changed` push that says they answered differently (#203).
 
+use crate::app::AppMutex;
 use std::sync::Mutex;
 
 use super::*;
@@ -327,7 +328,7 @@ fn claude_now_at(readings: &Arc<Readings>, clis: &InstalledClis, raw: &'static s
     );
 }
 
-fn agent_tab_count(state: &Arc<Mutex<AppState>>) -> usize {
+fn agent_tab_count(state: &Arc<AppMutex>) -> usize {
     let app = state.lock().unwrap();
     app.session_registry
         .tab_keys()
@@ -377,7 +378,7 @@ fn a_refused_model_never_spawns_and_says_why() {
     let added = state.handle(req("agent.add", on_sonnet));
     assert_eq!(added["ok"], true, "{added}");
     let agent_id = added["result"]["agent"]["id"].as_str().unwrap().to_string();
-    let post = |state: &Arc<Mutex<AppState>>, operation: &str| {
+    let post = |state: &Arc<AppMutex>, operation: &str| {
         let posted = state.lock().unwrap().handle(req(
             "thread.post",
             json!({

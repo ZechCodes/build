@@ -1,0 +1,394 @@
+//! Agent writes operate on an owned roster while the committed one remains
+//! readable. Only the original grant crosses SQL. No app-wide checkpoint,
+//! borrowed owner, candidate snapshot or queue mark crosses that boundary.
+use super::{
+    committed, locate_conversations, plan_state_str, run_state_str, save_run_record, AppState,
+    PendingOperationAcceptance, PersistedPlan, PersistedRun, RunMutationKind, Store,
+};
+use crate::agent::AgentRoster;
+use crate::app::scopes::{ActiveReservation, Reservation, ScopeKey, ScopeMode};
+use crate::app::AppMutex;
+use crate::store::now_rfc3339;
+use crate::timing::{FrameTimer, LockedFor, PublicationPhase};
+use std::ops::{Deref, DerefMut};
+
+pub(in crate::app) enum AgentWrite<'a> {
+    Inline(&'a mut AppState),
+    Reserved {
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        guard: Option<LockedFor<'a, AppState>>,
+        keep_locked: bool,
+    },
+}
+
+impl Deref for AgentWrite<'_> {
+    type Target = AppState;
+    fn deref(&self) -> &AppState {
+        match self {
+            Self::Inline(app) => app,
+            Self::Reserved { guard, .. } => guard.as_deref().expect("agent state locked"),
+        }
+    }
+}
+
+impl DerefMut for AgentWrite<'_> {
+    fn deref_mut(&mut self) -> &mut AppState {
+        match self {
+            Self::Inline(app) => app,
+            Self::Reserved { guard, .. } => guard.as_deref_mut().expect("agent state locked"),
+        }
+    }
+}
+
+impl<'a> AgentWrite<'a> {
+    pub(in crate::app) fn inline(app: &'a mut AppState) -> Self {
+        Self::Inline(app)
+    }
+
+    pub(in crate::app) fn reserved(
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        guard: LockedFor<'a, AppState>,
+    ) -> Self {
+        Self::Reserved {
+            state,
+            timer,
+            guard: Some(guard),
+            keep_locked: false,
+        }
+    }
+
+    /// Installing a tab and its first session instance is one transition.
+    /// Use the scoped save without exposing an incomplete tab to readers.
+    pub(in crate::app) fn guarded(
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        guard: LockedFor<'a, AppState>,
+    ) -> Self {
+        Self::Reserved {
+            state,
+            timer,
+            guard: Some(guard),
+            keep_locked: true,
+        }
+    }
+
+    pub(in crate::app) fn uses_candidate(&self) -> bool {
+        matches!(self, Self::Reserved {guard: Some(guard), ..}
+            if !guard.reservation().covers(&ScopeKey::Device,ScopeMode::Exclusive)
+            && guard.store.is_some())
+    }
+
+    pub(in crate::app) fn edit_roster<T>(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        edit: impl FnOnce(&mut AgentRoster) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.uses_candidate() {
+            let mut roster = self.roster_copy(owner)?;
+            let result = edit(&mut roster);
+            let saved = self.save_roster(owner, agent_id, roster, None);
+            return result.and_then(|value| saved.map(|()| value));
+        }
+        let (result, saved) = if self.plans.contains_key(owner) {
+            let mut active = self.take_plan(owner)?;
+            let result = edit(&mut active.agents);
+            (result, self.finish_plan_mutation(owner.into(), active))
+        } else {
+            let mut active = self.take_run(owner)?;
+            let result = edit(&mut active.agents);
+            (result, self.finish_run_mutation(owner.into(), active))
+        };
+        result.and_then(|value| saved.map(|()| value))
+    }
+
+    pub(in crate::app) fn roster_copy(&self, owner: &str) -> Result<AgentRoster, String> {
+        let mut agents = self.entity_agents(owner)?.clone();
+        if let Some(run) = self.runs.get(owner) {
+            locate_conversations(&mut agents, &run.worktree.path);
+        } else if let Some(checkout) = self
+            .current_task_implementation(owner)
+            .map(|run| &run.worktree.path)
+            .or_else(|| {
+                self.plans
+                    .get(owner)?
+                    .workspace
+                    .as_ref()
+                    .map(|w| &w.checkout)
+            })
+        {
+            locate_conversations(&mut agents, checkout);
+        }
+        Ok(agents)
+    }
+
+    pub(in crate::app) fn save_roster(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        agents: AgentRoster,
+        acceptance: Option<&PendingOperationAcceptance>,
+    ) -> Result<(), String> {
+        self.commit_candidate(
+            Candidate::prepare(self, owner, agent_id, agents, false)?,
+            acceptance,
+        )
+    }
+
+    /// A parked reply or an alias needs a second durable update. The first
+    /// transaction already owns its receipt. Keep its turn private until the
+    /// second has either committed or returned its operation error.
+    pub(in crate::app) fn save_followup(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        resume: bool,
+    ) -> Result<(), String> {
+        let candidate =
+            Candidate::prepare(self, owner, agent_id, self.roster_copy(owner)?, resume)?;
+        self.commit_candidate(candidate, None)
+    }
+
+    /// Query only the supplied store. The writer cannot reach live records
+    /// or enqueue a turn while its state guard is absent.
+    pub(in crate::app) fn with_store<T>(&mut self, query: impl FnOnce(&Store) -> T) -> Option<T> {
+        let store = self.store.clone()?;
+        Some(self.during_io(|| query(&store)))
+    }
+
+    /// Resolve the post's destination before saving the receipt. Keep the
+    /// owner's grant across this single path lookup, as for the save itself.
+    pub(in crate::app) fn delivery_root(&mut self, raw: &std::path::Path) -> std::path::PathBuf {
+        self.during_io(|| AppState::canonical_root(raw))
+    }
+
+    fn during_io<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        let Self::Reserved {
+            state,
+            timer,
+            guard,
+            keep_locked: false,
+        } = self
+        else {
+            return work();
+        };
+        let held = guard.take().expect("locked before I/O");
+        if held
+            .reservation()
+            .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+        {
+            *guard = Some(held);
+            return work();
+        }
+        let active = ActiveReservation::enter(Reservation::from(held));
+        #[cfg(test)]
+        let result = timer.sample_read_work(work);
+        #[cfg(not(test))]
+        let result = work();
+        *guard = Some(timer.lock_reserved(state, active.leave()));
+        result
+    }
+
+    fn commit_candidate(
+        &mut self,
+        mut candidate: Candidate,
+        acceptance: Option<&PendingOperationAcceptance>,
+    ) -> Result<(), String> {
+        let Self::Reserved {
+            timer,
+            guard: Some(guard),
+            ..
+        } = self
+        else {
+            unreachable!("candidate requires a reservation")
+        };
+        candidate.validate(guard)?;
+        let timer = *timer;
+        let result = self
+            .with_store(|store| candidate.persist(store, acceptance, timer))
+            .expect("validated candidate store");
+        let Self::Reserved {
+            guard: Some(locked),
+            ..
+        } = self
+        else {
+            unreachable!("locked after persistence")
+        };
+        if let Err(error) = result {
+            locked.settle_failed_mutation(&candidate.owner);
+            return Err(error);
+        }
+        candidate.validate(locked)?;
+        locked.notify_bound_post_secrets(acceptance.and_then(|a| a.secrets.as_ref()));
+        candidate.install(locked);
+        Ok(())
+    }
+}
+
+enum Record {
+    Plan(Box<PersistedPlan>),
+    Run(Box<PersistedRun>),
+}
+
+struct Candidate {
+    owner: String,
+    key: ScopeKey,
+    agent_id: String,
+    state: String,
+    now: String,
+    record: Record,
+    agents: AgentRoster,
+}
+
+impl Candidate {
+    fn prepare(
+        app: &AppState,
+        owner: &str,
+        agent_id: &str,
+        agents: AgentRoster,
+        resume: bool,
+    ) -> Result<Self, String> {
+        let now = now_rfc3339();
+        let clock = |state: &str| app.board.attention().mutation_clock(owner, state, &now);
+        let (state, key, record) = if let Some(plan) = app.plans.get(owner) {
+            let state = plan_state_str(&plan.plan.state);
+            let record = app.plan_record(owner, plan, clock(&state));
+            (
+                state,
+                ScopeKey::Plan(owner.into()),
+                Record::Plan(Box::new(record)),
+            )
+        } else {
+            let run = app.runs.get(owner).ok_or("unknown run_id")?;
+            let next = if resume {
+                crate::run::run_transition(&run.run.state, crate::run::RunEvent::Reply)
+                    .expect("parked run reply")
+            } else {
+                run.run.state
+            };
+            let state = run_state_str(&next);
+            let mut record = app.run_record_with_branch(
+                owner,
+                run,
+                clock(&state),
+                app.observed_run_branch(owner, &run.worktree),
+            );
+            record.state = next;
+            (
+                state,
+                ScopeKey::Run(owner.into()),
+                Record::Run(Box::new(record)),
+            )
+        };
+        Ok(Self {
+            owner: owner.into(),
+            agent_id: agent_id.into(),
+            key,
+            state,
+            now,
+            record,
+            agents,
+        })
+    }
+
+    fn validate(&self, app: &LockedFor<'_, AppState>) -> Result<(), String> {
+        if !app.reservation().covers(&self.key, ScopeMode::Exclusive) {
+            return Err("agent write is missing its roster reservation".into());
+        }
+        app.assert_record_scope(|| self.key.clone());
+        let old = app.entity_agents(&self.owner)?;
+        let addressed = old
+            .by_id(&self.agent_id)
+            .ok_or("missing agent during agent write")?;
+        let grant = app.reservation();
+        if !grant.covers(
+            &ScopeKey::Agent(self.agent_id.clone()),
+            ScopeMode::Exclusive,
+        ) || !grant.covers(
+            &ScopeKey::Conversation(addressed.conversation_id().into()),
+            ScopeMode::Exclusive,
+        ) {
+            return Err("agent write is missing its agent or conversation reservation".into());
+        }
+        let project = match &self.record {
+            Record::Plan(plan) => &plan.project_path,
+            Record::Run(run) => &run.project_path,
+        };
+        if app.projects.project_key_for(&self.owner) != *project
+            || old.agents().len() != self.agents.agents().len()
+            || old.iter().zip(self.agents.iter()).any(|(before, after)| {
+                before.id != after.id
+                    || before.conversation_id() != after.conversation_id()
+                    || before.thread.id != after.thread.id
+                    || before.thread.generation_revision != after.thread.generation_revision
+            })
+        {
+            return Err("conversation binding changed during agent write".into());
+        }
+        Ok(())
+    }
+
+    fn persist(
+        &mut self,
+        store: &Store,
+        acceptance: Option<&PendingOperationAcceptance>,
+        timer: &FrameTimer,
+    ) -> Result<(), String> {
+        let _persist = timer.clock().publication_phase(PublicationPhase::Persist);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("finisher.save");
+        let roster = self.agents.agents();
+        match &mut self.record {
+            Record::Plan(plan) => {
+                assert!(acceptance.is_none(), "plan posts use Device");
+                store
+                    .save_task_plan_with_roster(plan, roster)
+                    .map_err(|e| format!("task store: {e}"))?;
+                plan.agents = committed::committed_roster(roster);
+            }
+            Record::Run(run) => {
+                save_run_record(store, run, roster, RunMutationKind::for_post(acceptance))?;
+                run.agents = committed::committed_roster(roster);
+            }
+        }
+        Ok(())
+    }
+
+    fn install(self, app: &mut AppState) {
+        let Self {
+            owner,
+            state,
+            now,
+            record,
+            agents,
+            ..
+        } = self;
+        let dirty = app.commit_mutation_clock(&owner, state, now);
+        let is_run = matches!(record, Record::Run(_));
+        let news = match record {
+            Record::Plan(plan) => {
+                app.committed_entities.remember_plan(*plan);
+                let news = app.roster_news(&agents);
+                app.plans.get_mut(&owner).expect("validated plan").agents = agents;
+                news
+            }
+            Record::Run(run) => {
+                let mut active = app.runs.remove(&owner).expect("validated run");
+                active.run.state = run.state;
+                app.committed_entities.remember_run(*run);
+                active.agents = agents;
+                app.note_run_messages(&owner, &active);
+                let news = app.roster_news(&active.agents);
+                app.runs.insert(owner.clone(), active);
+                news
+            }
+        };
+        let projection = app.prepare_committed_agent_projection(&owner);
+        if is_run {
+            app.invalidate_run_stat(&owner);
+        }
+        app.settle_committed_mutation(owner, news, dirty, projection);
+    }
+}

@@ -42,26 +42,23 @@ impl AppState {
         agent_id: &str,
         at_ms: i64,
     ) {
-        let roster = self
-            .plans
-            .get_mut(owner)
-            .map(|plan| &mut plan.agents)
-            .or_else(|| self.runs.get_mut(owner).map(|run| &mut run.agents));
-        let Some(agent) = roster.and_then(|agents| agents.by_id_mut(agent_id)) else {
+        let Some((agent, store)) = self.agent_and_store_for_update(owner, agent_id) else {
             return;
         };
         if agent.last_turn_activity_ms >= Some(at_ms) {
             return;
         }
-        if let Some(store) = &self.store {
+        if let Some(store) = store {
             if let Err(error) = store.save_agent_stall_activity(owner, agent_id, at_ms) {
                 eprintln!("record agent activity {owner}/{agent_id}: {error}");
                 return;
             }
+        }
+        agent.last_turn_activity_ms = Some(at_ms);
+        if store.is_some() {
             self.committed_entities
                 .apply_agent_stall_activity(owner, agent_id, at_ms);
         }
-        agent.last_turn_activity_ms = Some(at_ms);
         self.nudge_stall_sweep();
     }
 

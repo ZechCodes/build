@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 /// Every tool-call row on this conversation — since step 12 that is the
 /// whole of a call: the summary carries the answer when one arrived, and
@@ -33,7 +34,7 @@ pub(in crate::app::tests) fn tool_calls_of(
 
 /// How many times this agent has reasoned out loud — the evidence a turn
 /// was delivered and started, one per turn for the fakes below.
-fn reasoning_count(state: &Arc<Mutex<AppState>>, run_id: &str) -> usize {
+fn reasoning_count(state: &Arc<AppMutex>, run_id: &str) -> usize {
     let s = state.lock().unwrap();
     activity_of(primary_thread(&s.runs[run_id].agents))
         .iter()
@@ -44,7 +45,7 @@ fn reasoning_count(state: &Arc<Mutex<AppState>>, run_id: &str) -> usize {
 /// What the conversation says about this agent's background work, in the
 /// order it was said — the human's only window onto a headless agent's
 /// tasks.
-fn background_rows(state: &Arc<Mutex<AppState>>, run_id: &str) -> Vec<String> {
+fn background_rows(state: &Arc<AppMutex>, run_id: &str) -> Vec<String> {
     let s = state.lock().unwrap();
     activity_of(primary_thread(&s.runs[run_id].agents))
         .into_iter()
@@ -136,7 +137,7 @@ const DESCENDANT_OUTPUT: &str = "output from the process holding stdout";
 
 async fn claude_exits_with_inherited_stdout(
     error: Option<&str>,
-) -> (tempfile::TempDir, Arc<Mutex<AppState>>, TabKey) {
+) -> (tempfile::TempDir, Arc<AppMutex>, TabKey) {
     use crate::harness::adk::fake::INIT;
 
     let (dir, repo) = init_repo();
@@ -191,7 +192,7 @@ async fn claude_exits_with_inherited_stdout(
     (dir, state, key)
 }
 
-async fn wait_for_claude_activity_to_end(state: &Arc<Mutex<AppState>>, key: &TabKey) {
+async fn wait_for_claude_activity_to_end(state: &Arc<AppMutex>, key: &TabKey) {
     wait_for(Duration::from_secs(20), || {
         let app = state.lock().unwrap();
         (!app.session_registry.test_tab(key)?.live).then_some(())
@@ -249,7 +250,7 @@ async fn claude_inherited_stdout_auth_failure_posts_one_card_even_after_late_clo
 
 async fn assert_held_stdout_failure(
     dir: &tempfile::TempDir,
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     key: &TabKey,
     expected: &str,
 ) {
@@ -261,7 +262,7 @@ async fn assert_held_stdout_failure(
     assert_one_held_stdout_failure(state, key, expected);
 }
 
-fn assert_one_held_stdout_failure(state: &Arc<Mutex<AppState>>, key: &TabKey, expected: &str) {
+fn assert_one_held_stdout_failure(state: &Arc<AppMutex>, key: &TabKey, expected: &str) {
     let mut app = state.lock().unwrap();
     app.mark_idle_tasks(Duration::from_secs(300));
     let run = &app.runs[HELD_STDOUT_RUN];
@@ -294,7 +295,7 @@ async fn claude_inherited_stdout_processes_output_while_draining() {
 /// reads — how long since the child said anything, and how long since Build
 /// handed it a turn — so the only thing left that can spare it is what its
 /// own status says.
-fn age_past_the_idle_threshold(state: &Arc<Mutex<AppState>>, key: &TabKey) {
+fn age_past_the_idle_threshold(state: &Arc<AppMutex>, key: &TabKey) {
     let mut s = state.lock().unwrap();
     s.session_registry
         .test_tab(key)
@@ -418,7 +419,7 @@ async fn the_idle_sweep_spares_an_agent_holding_a_background_task_and_no_other()
 }
 
 struct EndRegisteredSession {
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     key: TabKey,
 }
 
@@ -641,7 +642,7 @@ async fn a_child_that_exits_with_a_task_live_is_ended_and_gets_the_usual_rites()
 
 /// Everything the conversation says happened, so a test can assert what did
 /// NOT happen over the whole vocabulary rather than a sample of it.
-fn event_kinds(state: &Arc<Mutex<AppState>>, run_id: &str) -> Vec<crate::thread::ThreadEventKind> {
+fn event_kinds(state: &Arc<AppMutex>, run_id: &str) -> Vec<crate::thread::ThreadEventKind> {
     let s = state.lock().unwrap();
     primary_thread(&s.runs[run_id].agents)
         .items
@@ -660,7 +661,7 @@ fn event_kinds(state: &Arc<Mutex<AppState>>, run_id: &str) -> Vec<crate::thread:
 /// session keeps reporting `Working` — which is the state an interrupt is
 /// for and the only one the composer offers it in.
 async fn a_headless_agent_mid_turn(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     handler: &FrameHandler,
     run_id: &str,
     spec: HarnessSpec,
@@ -866,7 +867,7 @@ async fn an_interrupt_the_io_refuses_still_hands_over_the_message() {
 /// recording is where a test reads the daemon's answer without a real
 /// claude on the other end of it.
 fn run_on_a_headless_provider_recording_spawns(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     run_id: &str,
     spec: HarnessSpec,
@@ -928,7 +929,7 @@ fn headless_argv(options: &SpawnOptions) -> String {
 }
 
 fn seed_exact_resumable_session(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     owner: &str,
     root: &std::path::Path,
     choice: &ModelChoice,
@@ -1233,10 +1234,7 @@ impl crate::harness::SessionLocator for LocatorThatFound {
 }
 
 /// Give every terminal this daemon opens a locator with this answer.
-fn every_terminal_names_its_conversation(
-    state: &Arc<Mutex<AppState>>,
-    named: Option<&'static str>,
-) {
+fn every_terminal_names_its_conversation(state: &Arc<AppMutex>, named: Option<&'static str>) {
     state.lock().unwrap().session_locator_factory =
         Arc::new(move |_, _| Some(Box::new(LocatorThatFound(named))));
 }
@@ -1629,7 +1627,7 @@ async fn a_terminal_that_named_nothing_keeps_the_name_its_record_already_had() {
 /// that already holds somebody's transcript — the setup both adoption
 /// tests need to read what the spawn rule decided.
 fn spawns_over_an_old_transcript(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
 ) -> Arc<Mutex<Vec<SpawnOptions>>> {
     let specs_built: Arc<Mutex<Vec<SpawnOptions>>> = Arc::new(Mutex::new(Vec::new()));

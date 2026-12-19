@@ -1,57 +1,52 @@
 use super::compaction::compact_before_turn;
 use crate::agent_message::MessageKind;
 use crate::app::conversations::FrozenLegacyDelivery;
+use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
+use crate::app::scopes::{self, ScopeKey};
+use crate::app::transactions::AgentWrite;
 use crate::app::{
-    ensure_agent_tab, AgentSpawnRequest, AppState, DeliveryOutcome, DeliveryPreflight,
+    ensure_agent_tab, AgentSpawnRequest, AppMutex, AppState, DeliveryOutcome, DeliveryPreflight,
     LifecycleDiagnostic, PendingAgentTurn, Spawned, TabKey, TabRole, TurnText,
     TAB_CLOSED_UNDER_A_TURN,
 };
 use crate::delivery::StartFailure;
-use crate::harness::{AgentStatus, Turn, TurnChoiceSupport, TurnReceiptSupport};
+use crate::harness::{AgentSession, AgentStatus, Turn, TurnChoiceSupport, TurnReceiptSupport};
 use crate::store::now_rfc3339;
 use crate::templates::without_trailing_standing_notes;
 use crate::thread::SessionInstance;
-use crate::timing::FrameTimer;
+use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Mint the `Compaction` row for a command said to a terminal session, which
 /// has no event stream of its own to report the compaction's start.
-pub(super) fn record_command_activity(
-    state: &Arc<Mutex<AppState>>,
+fn record_command_activity(
+    state: &Arc<AppMutex>,
     timer: &FrameTimer,
-    speaker: &CommandSpeaker<'_>,
-    session: &dyn crate::harness::AgentSession,
+    turn: &PendingAgentTurn,
+    session: &Arc<dyn AgentSession>,
+    instance: Option<&SessionInstance>,
     prompt: &str,
 ) {
     if session.terminal().is_none()
-        || !crate::harness::harness_for(speaker.provider).starts_compaction(prompt)
+        || !crate::harness::harness_for(turn.model_choice.provider).starts_compaction(prompt)
     {
         return;
     }
-    timer.lock(state).record_agent_activity(
-        speaker.owner,
-        speaker.agent_id,
+    let app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
+    if !app
+        .session_registry
+        .agent_snapshot(&turn.tab_key())
+        .is_some_and(|tab| Arc::ptr_eq(&tab.session, session) && tab.instance.as_ref() == instance)
+    {
+        return;
+    }
+    AgentWrite::reserved(state, timer, app).record_agent_activity(
+        &turn.owner,
+        &turn.agent_id,
         &crate::harness::AgentActivity::Compaction { completed: false },
         None,
     );
-}
-
-/// Who a command was said to, and through which harness.
-pub(super) struct CommandSpeaker<'a> {
-    pub(super) owner: &'a str,
-    pub(super) agent_id: &'a str,
-    pub(super) provider: crate::models::AgentProvider,
-}
-
-impl<'a> CommandSpeaker<'a> {
-    fn of_turn(turn: &'a PendingAgentTurn) -> CommandSpeaker<'a> {
-        CommandSpeaker {
-            owner: &turn.owner,
-            agent_id: &turn.agent_id,
-            provider: turn.model_choice.provider,
-        }
-    }
 }
 
 fn delivered_prompt(
@@ -103,11 +98,21 @@ struct NameRequests {
     workspace: Option<String>,
 }
 impl NameRequests {
-    fn claim(state: &mut AppState, owner: &str, agent: &str, kind: MessageKind) -> Self {
+    fn claim(
+        state: &mut AgentWrite<'_>,
+        owner: &str,
+        agent: &str,
+        kind: MessageKind,
+        may_name_workspace: bool,
+    ) -> Self {
         if kind == MessageKind::ProviderCommand {
             return Self::default();
         }
-        let workspace = state.claim_workspace_name_request(owner, agent);
+        let workspace = if may_name_workspace {
+            state.claim_workspace_name_request(owner, agent)
+        } else {
+            None
+        };
         Self {
             agent: state.claim_agent_name_request(owner, agent),
             workspace,
@@ -118,11 +123,12 @@ impl NameRequests {
         !self.agent && self.workspace.is_none()
     }
 
-    fn release(&self, state: &mut AppState, owner: &str, agent: &str) {
+    fn release(&self, state: &mut AgentWrite<'_>, owner: &str, agent: &str) {
         if self.agent {
             state.release_agent_name_request(owner, agent);
         }
         if let Some(workspace) = &self.workspace {
+            scopes::assert_exclusive(&ScopeKey::Device);
             state.workspaces.release_name_request(workspace);
         }
     }
@@ -137,6 +143,51 @@ impl NameRequests {
         }
         tools
     }
+}
+
+/// An unnamed workspace can be claimed only by its first delivery, across
+/// all its agents. Discover the possible write before touching either claim.
+fn lock_handoff<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    turn: &PendingAgentTurn,
+) -> LockedFor<'a, AppState> {
+    state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |app| {
+        !turn.is_stall_maintenance()
+            && !app.workspaces.iter().any(|row| {
+                row.waiting_for_name
+                    && (row.id == turn.owner || app.cached_snapshot_root(&row.root) == turn.root)
+            })
+    })
+}
+
+/// A pending assignment can be promoted by the working clock. A Sent
+/// receipt can also restore one from a durable tracker intent after restart.
+fn lock_writeback<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    turn: &PendingAgentTurn,
+    sent_operation: Option<&str>,
+) -> (AgentWrite<'a>, bool) {
+    let guard = state.lock_agent(timer, &turn.owner, &turn.agent_id);
+    let may_consume_task = device(&guard);
+    let mut app = AgentWrite::reserved(state, timer, guard);
+    if may_consume_task {
+        return (app, true);
+    }
+    let task_receipt = sent_operation.is_some_and(|id| {
+        app.with_store(|store| !matches!(store.delivery_intent_for_operation(id), Ok(None)))
+            .unwrap_or(false)
+    });
+    if !task_receipt
+        && !app
+            .pending_task_completion_authority
+            .contains_key(&turn.agent_id)
+    {
+        return (app, false);
+    }
+    drop(app);
+    (AgentWrite::reserved(state, timer, timer.lock(state)), true)
 }
 
 /// The exact text a turn of `kind` hands `provider`'s session: its own words
@@ -167,98 +218,109 @@ fn framed_turn(
     crate::agent_message::turn_text(crate::harness::harness_for(provider), text, kind, asks)
 }
 
-/// Decide how one frozen turn reaches its exact captured destination before
-/// any provider-facing operation occurs.
-pub(in crate::app) fn preflight_delivery(
-    state: &Arc<Mutex<AppState>>,
-    turn: &PendingAgentTurn,
-    timer: &FrameTimer,
-) -> DeliveryPreflight {
-    let key = turn.tab_key();
-    let (plan, interrupt_session) = {
-        let s = timer.lock(state);
-        if s.delivery_owner_held(&turn.owner) {
-            return DeliveryPreflight::Deferred;
-        }
-        if !s.queued_agent_target_exists(turn) {
-            return DeliveryPreflight::Declined;
-        }
-        let Some(tab) = s.session_registry.agent_snapshot(&key) else {
-            let force_fresh = s
-                .resumable_session_id(
-                    &turn.owner,
-                    &turn.agent_id,
-                    &turn.root,
-                    turn.model_choice.provider,
-                )
-                .and_then(|named| {
-                    s.agent_conversation(&turn.owner, Some(&turn.agent_id))
-                        .ok()?
-                        .sessions
-                        .iter()
-                        .rev()
-                        .find(|session| {
-                            session.agent_id == turn.agent_id
-                                && session.resume_session_id.as_deref() == Some(named.as_str())
-                        })
-                        .map(|session| {
-                            session.model != turn.model_choice.model
-                                || session.effort != turn.model_choice.effort
-                        })
+/// Passive preflight can use the observation. Before any provider effect
+/// the caller must also validate the physical root via lock_spawn or Device.
+pub(super) fn current_target(app: &LockedFor<'_, AppState>, turn: &PendingAgentTurn) -> bool {
+    if device(app) {
+        return app.queued_agent_target_exists(turn);
+    }
+    app.agent_binding_exists(&turn.owner, &turn.agent_id, &turn.conversation_id)
+        && app.entity_agent_snapshot_root(&turn.owner).as_ref() == Some(&turn.root)
+}
+
+fn cold_preflight(app: &LockedFor<'_, AppState>, turn: &PendingAgentTurn) -> DeliveryPreflight {
+    let named = app.resumable_session_id_in(
+        &turn.owner,
+        &turn.agent_id,
+        &turn.root,
+        turn.model_choice.provider,
+        || {
+            if device(app) {
+                app.agent_process_cwd(&turn.owner, &turn.root)
+            } else {
+                turn.root.clone()
+            }
+        },
+    );
+    let force_fresh = named
+        .and_then(|named| {
+            app.agent_conversation(&turn.owner, Some(&turn.agent_id))
+                .ok()?
+                .sessions
+                .iter()
+                .rev()
+                .find(|session| {
+                    session.agent_id == turn.agent_id
+                        && session.resume_session_id.as_deref() == Some(named.as_str())
                 })
-                .unwrap_or(false);
-            return DeliveryPreflight::Proceed { force_fresh };
-        };
-        if exact_router_tab(
-            &turn.owner,
-            &turn.agent_id,
-            &tab.role,
-            tab.instance.as_ref(),
-        ) {
-            return DeliveryPreflight::Proceed { force_fresh: false };
+        })
+        .is_some_and(|session| {
+            session.model != turn.model_choice.model || session.effort != turn.model_choice.effort
+        });
+    DeliveryPreflight::Proceed { force_fresh }
+}
+
+/// A PTY status poll can wait behind a reaper. Read the provider outside
+/// admission, then use its answer only for the same live registration.
+struct SessionChoice {
+    session: Arc<dyn AgentSession>,
+    instance: SessionInstance,
+    ended: bool,
+    waits: bool,
+    accepts: bool,
+}
+
+impl SessionChoice {
+    fn observe(
+        session: Arc<dyn AgentSession>,
+        instance: SessionInstance,
+        turn: &PendingAgentTurn,
+    ) -> Self {
+        let ended = matches!(session.status(), AgentStatus::Ended { .. });
+        let waits = !ended && !turn.interrupt && session.waits_for_turn_choice(&turn.model_choice);
+        let accepts = !ended
+            && !waits
+            && session.turn_choice_support(&turn.model_choice) == TurnChoiceSupport::Native;
+        Self {
+            session,
+            instance,
+            ended,
+            waits,
+            accepts,
         }
-        let exact_tab = tab
-            .role
-            .agent()
-            .is_some_and(|(owner, agent_id)| owner == turn.owner && agent_id == turn.agent_id)
-            && tab.instance.as_ref().is_some_and(|instance| {
-                instance.conversation_id == turn.conversation_id
-                    && instance.checkout == turn.root.display().to_string()
-            });
-        if !exact_tab {
-            return DeliveryPreflight::Proceed { force_fresh: false };
+    }
+
+    fn decide(
+        &self,
+        app: LockedFor<'_, AppState>,
+        turn: &PendingAgentTurn,
+        key: &TabKey,
+    ) -> DeliveryPreflight {
+        let same = app.session_instance_uses_choice(&self.instance, &turn.model_choice);
+        if self.ended {
+            return DeliveryPreflight::Proceed { force_fresh: !same };
         }
-        let instance = tab
-            .instance
-            .as_ref()
-            .expect("an exact agent tab has its session instance");
-        if !tab.live || matches!(tab.session.status(), AgentStatus::Ended { .. }) {
-            return DeliveryPreflight::Proceed {
-                force_fresh: !s.session_instance_uses_choice(instance, &turn.model_choice),
-            };
-        }
-        if !turn.interrupt && tab.session.waits_for_turn_choice(&turn.model_choice) {
+        if self.waits {
             return DeliveryPreflight::WaitingForTurnEnd;
         }
-        if s.session_instance_uses_choice(instance, &turn.model_choice)
-            || tab.session.turn_choice_support(&turn.model_choice) == TurnChoiceSupport::Native
-        {
+        if same || self.accepts {
             return DeliveryPreflight::Proceed { force_fresh: false };
         }
-        let working = s
-            .entity_agents(&turn.owner)
-            .ok()
-            .and_then(|agents| agents.by_id(&turn.agent_id))
-            .is_some_and(|agent| agent.working_since.is_some());
-        if working && !turn.interrupt {
+        if !turn.interrupt
+            && app
+                .entity_agents(&turn.owner)
+                .ok()
+                .and_then(|agents| agents.by_id(&turn.agent_id))
+                .is_some_and(|agent| agent.working_since.is_some())
+        {
             return DeliveryPreflight::Deferred;
         }
         if turn.interrupt {
-            let provider_thread_id = s.recorded_resume_id(&turn.owner, &turn.agent_id);
-            s.session_registry.log_if_agent_current(
-                &key,
-                &tab.session,
-                instance,
+            let provider_thread_id = app.recorded_resume_id(&turn.owner, &turn.agent_id);
+            app.session_registry.log_if_agent_current(
+                key,
+                &self.session,
+                &self.instance,
                 LifecycleDiagnostic {
                     event: "interrupt_requested",
                     origin: "delivery_preflight_model_change",
@@ -268,18 +330,93 @@ pub(in crate::app) fn preflight_delivery(
                     caller: None,
                 },
             );
+            drop(app);
+            if let Err(refused) = self.session.interrupt() {
+                eprintln!("thread.post {}: interrupt refused: {refused}", turn.owner);
+            }
         }
-        (
-            DeliveryPreflight::Proceed { force_fresh: true },
-            turn.interrupt.then(|| Arc::clone(&tab.session)),
-        )
-    };
-    if let Some(session) = interrupt_session {
-        if let Err(refused) = session.interrupt() {
-            eprintln!("thread.post {}: interrupt refused: {refused}", turn.owner);
-        }
+        DeliveryPreflight::Proceed { force_fresh: true }
     }
-    plan
+}
+
+/// A fresh post can already name a new checkout while the snapshot still
+/// names the old one. Resolve disagreements on Device before declining it.
+fn lock_preflight<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    turn: &PendingAgentTurn,
+    may_interrupt: bool,
+) -> LockedFor<'a, AppState> {
+    if may_interrupt {
+        return state.lock_spawn(timer, &turn.tab_key(), &turn.owner, &turn.agent_id, |_| {
+            true
+        });
+    }
+    let app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
+    if device(&app) || app.entity_agent_snapshot_root(&turn.owner).as_ref() == Some(&turn.root) {
+        return app;
+    }
+    drop(app);
+    timer.lock(state)
+}
+
+/// Decide how one frozen turn reaches its exact captured destination.
+pub(in crate::app) fn preflight_delivery(
+    state: &Arc<AppMutex>,
+    turn: &PendingAgentTurn,
+    timer: &FrameTimer,
+) -> DeliveryPreflight {
+    let key = turn.tab_key();
+    let mut observed: Option<SessionChoice> = None;
+    let mut project_resume = false;
+    for _ in 0..=3 {
+        let app = if project_resume {
+            timer.lock(state)
+        } else {
+            lock_preflight(state, timer, turn, turn.interrupt && observed.is_some())
+        };
+        if app.delivery_owner_held(&turn.owner) {
+            return DeliveryPreflight::Deferred;
+        }
+        if !current_target(&app, turn) {
+            return DeliveryPreflight::Declined;
+        }
+        let Some(tab) = app.session_registry.agent_snapshot(&key) else {
+            // A project resume also depends on physical project availability.
+            if !device(&app)
+                && app.is_project_snapshot_conversation_owner(&turn.owner)
+                && app
+                    .recorded_resume_id(&turn.owner, &turn.agent_id)
+                    .is_some()
+            {
+                project_resume = true;
+                continue;
+            }
+            return cold_preflight(&app, turn);
+        };
+        let Some(instance) = tab.instance.filter(|instance| {
+            tab.role.agent() == Some((turn.owner.as_str(), turn.agent_id.as_str()))
+                && instance.entity_id == turn.owner
+                && instance.agent_id == turn.agent_id
+                && instance.conversation_id == turn.conversation_id
+                && instance.checkout == turn.root.display().to_string()
+        }) else {
+            return DeliveryPreflight::Proceed { force_fresh: false };
+        };
+        if !tab.live {
+            return DeliveryPreflight::Proceed {
+                force_fresh: !app.session_instance_uses_choice(&instance, &turn.model_choice),
+            };
+        }
+        if let Some(choice) = observed.as_ref().filter(|choice| {
+            Arc::ptr_eq(&tab.session, &choice.session) && choice.instance == instance
+        }) {
+            return choice.decide(app, turn, &key);
+        }
+        drop(app);
+        observed = Some(SessionChoice::observe(tab.session, instance, turn));
+    }
+    DeliveryPreflight::Deferred
 }
 
 /// Callers have already checked the queued router against its registered
@@ -324,7 +461,7 @@ fn exact_delivery_tab(
 /// travelled — a `Fresh` delivery is a new agent process, which the
 /// conversation records as the start of a session.
 pub(in crate::app) fn deliver(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     turn: &PendingAgentTurn,
     timer: &FrameTimer,
 ) -> Result<DeliveryOutcome, String> {
@@ -370,21 +507,19 @@ pub(in crate::app) fn deliver(
         Spawned::Fresh => say.cold.as_str(),
         Spawned::Warm => say.warm.as_str(),
     });
-    if let Some(reason) = timer.lock(state).refuse_blocked_compaction(turn) {
-        return Ok(DeliveryOutcome::Refused(reason));
+    if let Some(outcome) = compact_before_turn(state, turn, spawned, prompt, timer) {
+        return Ok(outcome);
     }
-    if prompt.is_some_and(|prompt| compact_before_turn(state, turn, spawned, prompt, timer)) {
-        return Ok(DeliveryOutcome::Deferred);
-    }
-    let key = TabKey::agent(&AppState::canonical_root(root), agent_id);
+    let key = turn.tab_key();
     // The handle comes out of the registry so the turn travels with the
     // app-wide state lock RELEASED: every RPC, every terminal pump and the idle
     // sweep wait on that lock, and how long a session takes to accept a turn is
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
-    let (session, instance, legacy_payload, (kind, names), maintenance) = {
-        let mut s = timer.lock(state);
-        if !s.queued_agent_target_exists(turn) {
+    let mut guard = lock_handoff(state, timer, turn);
+    let (session, instance, legacy_payload, (kind, names), maintenance) = loop {
+        let s = guard;
+        if !current_target(&s, turn) {
             return Ok(DeliveryOutcome::Delivered(None));
         }
         let tab = s
@@ -398,6 +533,75 @@ pub(in crate::app) fn deliver(
             &tab.role,
             tab.instance.as_ref(),
         ) {
+            return Ok(DeliveryOutcome::Delivered(None));
+        }
+        let device_wide = device(&s);
+        let mut s = AgentWrite::reserved(state, timer, s);
+        let legacy_payload = if !turn.reads_unread_thread() {
+            None
+        } else if device_wide {
+            s.freeze_legacy_delivery(owner, agent_id)?
+        } else {
+            let pending = s.freeze_legacy_input(owner, agent_id)?;
+            if pending
+                .as_ref()
+                .is_some_and(FrozenLegacyDelivery::has_attachments)
+            {
+                // Resolve physical paths only under Device. Check the same
+                // target, tab and pending input again after changing scope.
+                drop(s);
+                guard = timer.lock(state);
+                continue;
+            }
+            pending
+        };
+        // Every entry path reaches this point: native and legacy posts,
+        // notices, reminders, catch-up, and starts with no existing text.
+        // Slash commands must remain unadorned for the provider to parse.
+        let kind = turn_kind(
+            prompt.unwrap_or_default(),
+            say.as_ref(),
+            legacy_payload.as_ref().map(|frozen| &frozen.payload),
+            model_choice.provider,
+        );
+        // Claim before the textless-turn guard, then release if pre-send
+        // bookkeeping fails. Workspace claims perform no disk I/O.
+        let names = NameRequests::claim(&mut s, owner, agent_id, kind, device_wide);
+        if say.is_none() && names.is_empty() {
+            return Ok(DeliveryOutcome::Delivered(Some((wire_id, spawned))));
+        }
+        if let Some(payload) = legacy_payload.as_ref() {
+            if let Err(error) = s.record_legacy_delivery_status(
+                owner,
+                agent_id,
+                payload,
+                crate::thread::MessageDeliveryStatus::Submitted,
+            ) {
+                names.release(&mut s, owner, agent_id);
+                return Err(error);
+            }
+        }
+        if (names.agent || turn.reads_unread_thread())
+            && s.store.is_some()
+            && !handoff_still_current(
+                &mut s,
+                turn,
+                device_wide,
+                &tab.session,
+                tab.instance.as_ref(),
+            )
+        {
+            names.release(&mut s, owner, agent_id);
+            if let Some(payload) = legacy_payload.as_ref() {
+                // No provider write was attempted. Make precisely the frozen
+                // messages eligible for the next delivery, including old rows.
+                s.record_legacy_delivery_status(
+                    owner,
+                    agent_id,
+                    payload,
+                    crate::thread::MessageDeliveryStatus::Queued,
+                )?;
+            }
             return Ok(DeliveryOutcome::Delivered(None));
         }
         if let (true, Some(instance)) = (
@@ -419,49 +623,19 @@ pub(in crate::app) fn deliver(
                 },
             );
         }
-        let legacy_payload: Option<FrozenLegacyDelivery> = if turn.reads_unread_thread() {
-            s.freeze_legacy_delivery(owner, agent_id)?
-        } else {
-            None
-        };
-        // Every entry path reaches this point: native and legacy posts,
-        // notices, reminders, catch-up, and starts with no existing text.
-        // Slash commands must remain unadorned for the provider to parse.
-        let kind = turn_kind(
-            prompt.unwrap_or_default(),
-            say.as_ref(),
-            legacy_payload.as_ref().map(|frozen| &frozen.payload),
-            model_choice.provider,
-        );
-        // Claim before the textless-turn guard, then release if pre-send
-        // bookkeeping fails. Workspace claims perform no disk I/O.
-        let names = NameRequests::claim(&mut s, owner, agent_id, kind);
-        if say.is_none() && names.is_empty() {
-            return Ok(DeliveryOutcome::Delivered(Some((wire_id, spawned))));
-        }
-        if let Some(payload) = legacy_payload.as_ref() {
-            if let Err(error) = s.record_legacy_delivery_status(
-                owner,
-                agent_id,
-                payload,
-                crate::thread::MessageDeliveryStatus::Submitted,
-            ) {
-                names.release(&mut s, owner, agent_id);
-                return Err(error);
-            }
-        }
         let maintenance =
             turn.only_stall_maintenance(legacy_payload.as_ref().map(|legacy| &legacy.payload));
         if maintenance && tab.instance.is_some() {
+            assert_agent(agent_id);
             s.begin_stall_nudge(owner, agent_id, &tab.session, spawned);
         }
-        (
+        break (
             Arc::clone(&tab.session),
             tab.instance.clone(),
             legacy_payload,
             (kind, names),
             maintenance,
-        )
+        );
     };
     if *interrupt && spawned == Spawned::Warm {
         if let Err(refused) = session.interrupt() {
@@ -491,7 +665,16 @@ pub(in crate::app) fn deliver(
     });
     if let Err(error) = session.send_turn(&native_turn) {
         if !names.is_empty() {
-            names.release(&mut timer.lock(state), owner, agent_id);
+            let app = if names.workspace.is_some() {
+                timer.lock(state)
+            } else {
+                state.lock_agent(timer, owner, agent_id)
+            };
+            names.release(
+                &mut AgentWrite::reserved(state, timer, app),
+                owner,
+                agent_id,
+            );
         }
         // A harness that exits immediately still owns its tab: PTYs return EIO
         // once the child's side is closed, and the child closes it BEFORE the
@@ -500,12 +683,15 @@ pub(in crate::app) fn deliver(
         // (live but unwritable) still surfaces its error.
         session.exited_within(crate::orchestrator::PROMPT_WRITE_EXIT_GRACE);
         if let Some(payload) = legacy_payload.as_ref() {
-            if let Err(record_error) = timer.lock(state).record_legacy_delivery_status(
-                owner,
-                agent_id,
-                payload,
-                crate::thread::MessageDeliveryStatus::Uncertain,
-            ) {
+            let app = state.lock_agent(timer, owner, agent_id);
+            if let Err(record_error) = AgentWrite::reserved(state, timer, app)
+                .record_legacy_delivery_status(
+                    owner,
+                    agent_id,
+                    payload,
+                    crate::thread::MessageDeliveryStatus::Uncertain,
+                )
+            {
                 eprintln!("record legacy delivery failure {owner}/{agent_id}: {record_error}");
             }
         }
@@ -514,19 +700,22 @@ pub(in crate::app) fn deliver(
     record_command_activity(
         state,
         timer,
-        &CommandSpeaker::of_turn(turn),
-        session.as_ref(),
+        turn,
+        &session,
+        instance.as_ref(),
         &native_turn.text,
     );
-    // The quiescence clock restarts here: whatever the agent was silent about
-    // before, it now has something to answer for. A tab that closed while the
-    // turn was in flight has no clock left to restart — and the turn still
-    // travelled, so that is not a delivery failure to report.
+    // Keep the time of handoff even if recording the receipt takes a while.
     let now = now_rfc3339();
-    let mut app = timer.lock(state);
+    let support = session.turn_receipt_support();
+    let sent_operation = turn
+        .operation_id
+        .as_deref()
+        .filter(|_| support == TurnReceiptSupport::Sent);
+    let (mut app, may_consume_task) = lock_writeback(state, timer, turn, sent_operation);
     if let Some(payload) = legacy_payload
         .as_ref()
-        .filter(|_| session.turn_receipt_support() == TurnReceiptSupport::Sent)
+        .filter(|_| support == TurnReceiptSupport::Sent)
     {
         if let Err(error) = app.record_legacy_delivery_status(
             owner,
@@ -537,32 +726,33 @@ pub(in crate::app) fn deliver(
             eprintln!("record legacy delivery status {owner}/{agent_id}: {error}");
         }
     }
-    record_sent_operation_delivery(&mut app, turn, session.turn_receipt_support());
-    if instance.as_ref().is_some_and(|instance| {
-        app.session_registry.mark_delivered_if_current(
-            &key,
-            &session,
-            instance,
-            std::time::Instant::now(),
-        )
-    }) {
-        let was_working = app
-            .entity_agents(owner)
-            .ok()
-            .and_then(|agents| agents.by_id(agent_id))
-            .is_some_and(|agent| agent.working_since.is_some());
-        if !maintenance {
-            app.record_work_after_stall_maintenance(owner, agent_id, &now);
+    record_sent_operation_delivery(&mut app, turn, support, may_consume_task);
+    let delivered = DeliveryOutcome::Delivered(Some((wire_id, spawned)));
+    if let Some(instance) = instance.as_ref() {
+        // A process can exit during receipt SQL while EOF is still queued.
+        // Poll outside admission, then fence both the binding and the exact
+        // session before restarting the clock. A completion can also arrive
+        // on that same agent without changing either binding or session.
+        let stops = app.delivery_queue.clock_stops(&key);
+        drop(app);
+        let status = session.status();
+        let (mut app, _) = lock_writeback(state, timer, turn, None);
+        assert_agent(agent_id);
+        if !app.agent_binding_exists(owner, agent_id, &turn.conversation_id)
+            || !app.session_registry.mark_delivered_if_current(
+                &key,
+                &session,
+                instance,
+                status,
+                std::time::Instant::now(),
+            )
+            || app.delivery_queue.clock_stops(&key) != stops
+        {
+            return Ok(delivered);
         }
-        if !reports_turn_boundaries {
-            if was_working {
-                app.record_agent_stall_activity_at(owner, agent_id, &now);
-            } else {
-                app.record_agent_working_since(owner, agent_id, Some(now.clone()));
-                app.observe_working_state(owner, true, &now);
-            }
-        }
-    } else if instance.is_none() && crate::router::is_router_agent(agent_id) {
+        record_delivered_turn_activity(&mut app, turn, maintenance, reports_turn_boundaries, &now);
+    } else if crate::router::is_router_agent(agent_id) {
+        assert_agent(agent_id);
         app.session_registry.mark_router_delivered_if_current(
             &key,
             &session,
@@ -571,27 +761,94 @@ pub(in crate::app) fn deliver(
             std::time::Instant::now(),
         );
     }
-    Ok(DeliveryOutcome::Delivered(Some((wire_id, spawned))))
+    Ok(delivered)
+}
+
+/// Update the clock under the same grant that checked for a concurrent completion.
+fn record_delivered_turn_activity(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    maintenance: bool,
+    reports_turn_boundaries: bool,
+    now: &str,
+) {
+    let PendingAgentTurn {
+        owner, agent_id, ..
+    } = turn;
+    let was_working = app
+        .entity_agents(owner)
+        .ok()
+        .and_then(|agents| agents.by_id(agent_id))
+        .is_some_and(|agent| agent.working_since.is_some());
+    if !maintenance {
+        app.record_work_after_stall_maintenance(owner, agent_id, now);
+    }
+    if !reports_turn_boundaries {
+        if was_working {
+            app.record_agent_stall_activity_at(owner, agent_id, now);
+        } else {
+            app.record_agent_working_since(owner, agent_id, Some(now.to_owned()));
+            app.observe_working_state(owner, true, now);
+        }
+    }
+}
+
+/// History reads and pre-send saves can outlive the filesystem observation
+/// from lock_handoff. Probe the owner's raw path again under the same roster
+/// grant, then check the binding and exact live process after reentry.
+fn handoff_still_current(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    device_wide: bool,
+    session: &Arc<dyn AgentSession>,
+    instance: Option<&SessionInstance>,
+) -> bool {
+    let current = if device_wide {
+        app.queued_agent_target_exists(turn)
+    } else {
+        let Some(raw) = app.stored_checkout(&turn.owner) else {
+            return false;
+        };
+        app.delivery_root(&raw) == turn.root
+            && app.stored_checkout(&turn.owner).as_ref() == Some(&raw)
+            && app.agent_binding_exists(&turn.owner, &turn.agent_id, &turn.conversation_id)
+    };
+    current
+        && app
+            .session_registry
+            .agent_snapshot(&turn.tab_key())
+            .is_some_and(|tab| {
+                tab.live
+                    && Arc::ptr_eq(&tab.session, session)
+                    && tab.instance.as_ref() == instance
+                    && tab.role.agent() == Some((turn.owner.as_str(), turn.agent_id.as_str()))
+                    && instance.is_none_or(|i| i.checkout == turn.root.display().to_string())
+            })
 }
 
 fn record_sent_operation_delivery(
-    app: &mut AppState,
+    app: &mut AgentWrite<'_>,
     turn: &PendingAgentTurn,
     support: TurnReceiptSupport,
+    may_consume_task: bool,
 ) {
-    if turn.operation_id.is_none() {
+    assert_agent(&turn.agent_id);
+    let Some(operation_id) = turn.operation_id.as_deref() else {
         app.agent_failures.forget_consumed(&turn.agent_id);
         return;
-    }
+    };
     if support != TurnReceiptSupport::Sent {
         return;
     }
-    let Some(operation_id) = turn.operation_id.as_deref() else {
-        return;
-    };
-    match app
-        .record_operation_delivery_status(operation_id, crate::thread::MessageDeliveryStatus::Sent)
-    {
+    match app.record_native_delivery_receipt(
+        &turn.owner,
+        &turn.agent_id,
+        operation_id,
+        crate::thread::MessageDeliveryStatus::Sent,
+    ) {
+        Ok(()) if !may_consume_task => {
+            app.record_consumed_failure_operation(&turn.owner, &turn.agent_id, operation_id)
+        }
         Ok(()) => app.consume_task_completion_operation(&turn.owner, &turn.agent_id, operation_id),
         Err(error) => eprintln!("record delivery status {operation_id}: {error}"),
     }
@@ -854,6 +1111,9 @@ mod router_identity_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod scoped_tests;
 
 #[cfg(test)]
 mod tests {

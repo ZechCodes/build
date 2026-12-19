@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::carrier::{testing, FrameIntake, OutboundEnvelope, SessionSender};
 use crate::secrets::upload::{UploadContext, UploadOpener};
 use crate::secrets::SecretValue;
@@ -83,7 +84,7 @@ impl Fixture {
             )
             .unwrap()
             .id;
-        let handler = crate::app::AppState::handler(Arc::new(Mutex::new(app)));
+        let handler = crate::app::AppState::handler(Arc::new(AppMutex::new(app)));
         let admitted = Arc::new(Mutex::new(Vec::new()));
         let observed = admitted.clone();
         handler

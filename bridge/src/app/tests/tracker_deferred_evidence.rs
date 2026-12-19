@@ -4,6 +4,7 @@ use super::project_agent::{added_project, project_agent, rooted, workspace};
 use super::tracker::{filed, tracked};
 use super::*;
 use crate::app::tracker::DeferredDeliveryBoundary;
+use crate::app::AppMutex;
 use crate::store::DeliveryIntent;
 use crate::tracker::{Actor, TaskEventKind, TimelineEntry};
 
@@ -664,7 +665,7 @@ async fn deferred_delivery_startup_runs_without_rpc_or_connected_client() {
     assert_eq!(app.entity_agents(&fixture.owner).unwrap().len(), 2);
 }
 
-async fn await_startup_provider_handoff(app: &Arc<Mutex<AppState>>, operation: &str) {
+async fn await_startup_provider_handoff(app: &Arc<AppMutex>, operation: &str) {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let handed_off = app

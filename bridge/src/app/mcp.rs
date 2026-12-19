@@ -4,15 +4,20 @@ mod task_secret_capability;
 #[cfg(all(test, unix))]
 pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 
+use crate::app::read_context::ReadContextSlot;
+use crate::app::runtime::agents::scoped::mcp as scoped;
+use crate::app::transactions::AgentWrite;
 use crate::app::{
-    apply_thread_action, off_the_workers, AppState, DeferredJob, DeferredNext, DeliveryRunner,
-    SessionRegistry,
+    apply_thread_action, off_the_workers, AppMutex, AppState, DeferredJob, DeferredNext,
+    DeliveryRunner, SessionRegistry,
 };
+#[cfg(unix)]
+use crate::mcp::control_timing;
 use crate::mcp::{BridgeAction, DoneReport, TASK_SECRET_MCP_UNAVAILABLE};
 use crate::store::now_rfc3339;
 use crate::timing::{FrameClock, FrameTimer, WaitTimer};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
@@ -47,9 +52,8 @@ impl McpConversationGeneration {
     }
 }
 
-/// What a frame off the daemon's control socket — an agent's `done` report or
-/// one of its MCP actions — is timed under. It is not a relay method, so it
-/// gets a name of its own rather than borrowing one from the wire.
+/// The private method name used when applying MCP deferred work. Socket timing
+/// uses the bounded families in `control_timing`.
 pub(in crate::app) const MCP_CONTROL_METHOD: &str = "mcp.control";
 
 /// How many mutation/report frames may enter the control plane's writer lane.
@@ -67,7 +71,7 @@ pub(in crate::app) fn is_independent_read(frame: &Value) -> bool {
 
 #[cfg(all(test, unix))]
 pub(in crate::app) fn probe_guarded_mcp_read(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     before_final: impl FnOnce(),
 ) -> (Value, usize) {
@@ -76,7 +80,7 @@ pub(in crate::app) fn probe_guarded_mcp_read(
 
 #[cfg(all(test, unix))]
 pub(in crate::app) fn probe_guarded_mcp_executables(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
 ) -> (Value, usize) {
     read_lane::probe_guarded_executables(state, frame)
@@ -87,6 +91,7 @@ pub(in crate::app) fn probe_guarded_mcp_executables(
 pub(in crate::app) struct ControlPlane {
     clock: Arc<FrameClock>,
     turns: Arc<tokio::sync::Semaphore>,
+    owners: ReadContextSlot,
     #[cfg(test)]
     legacy_task_secret_admission: bool,
     #[cfg(unix)]
@@ -118,6 +123,7 @@ impl ControlPlane {
     pub(in crate::app) fn new(app: &AppState) -> Arc<ControlPlane> {
         Arc::new(ControlPlane {
             clock: Arc::clone(&app.frame_clock),
+            owners: Arc::clone(&app.read_context),
             #[cfg(unix)]
             reads: read_lane::service::McpReadService::capture(app),
             turns: Arc::new(tokio::sync::Semaphore::new(CONTROL_FRAMES_AT_THE_LOCK)),
@@ -133,11 +139,13 @@ impl ControlPlane {
     /// Route exact supported reads independently; other frames take a writer
     /// turn. The arrival timer includes permit, pool and app-lock waits.
     #[cfg(unix)]
-    async fn answer(self: &Arc<Self>, state: Arc<Mutex<AppState>>, frame: Value) -> Option<Value> {
-        let timer = self.clock.frame(MCP_CONTROL_METHOD);
+    async fn answer(self: &Arc<Self>, state: Arc<AppMutex>, frame: Value) -> Option<Value> {
+        let arrived = self.clock.queued();
         if let Some(action) = read_lane::action(&frame) {
+            let timer = arrived.start(control_timing::READ);
             return Some(read_lane::answer(Arc::clone(&self.reads), frame, action, timer).await);
         }
+        let timer = arrived.start(control_timing::writer(&frame));
         let turn = Turn::take(self, &timer).await;
         answer_off_the_workers(state, frame, timer, turn).await
     }
@@ -244,7 +252,7 @@ pub(in crate::app) fn authenticated_mcp_owner<'a>(
 /// socket's twin of the drain in [`dispatch_frame`], for a router's tool and a
 /// coding agent's report alike.
 pub(in crate::app) async fn apply_off_the_socket(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     timer: &FrameTimer,
     turn: &mut Turn,
     mut deferred: DeferredJob,
@@ -286,7 +294,7 @@ pub(in crate::app) fn bind_done_listener(
 
 #[cfg(unix)]
 pub(in crate::app) async fn serve_done_listener(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     listener: tokio::net::UnixListener,
 ) {
     let plane = {
@@ -321,7 +329,7 @@ pub(in crate::app) async fn serve_done_listener(
 
 #[cfg(unix)]
 pub(in crate::app) async fn handle_done_stream(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     stream: tokio::net::UnixStream,
     plane: Arc<ControlPlane>,
 ) {
@@ -357,7 +365,7 @@ pub(in crate::app) async fn handle_done_stream(
 /// are driven from the same blocking thread. Supported reads use read_lane.
 #[cfg(unix)]
 async fn answer_off_the_workers(
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     frame: Value,
     timer: FrameTimer,
     mut turn: Turn,
@@ -374,7 +382,7 @@ async fn answer_off_the_workers(
 }
 
 pub(in crate::app) async fn handle_authenticated_mcp_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     timer: &FrameTimer,
     turn: &mut Turn,
@@ -386,7 +394,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             .map(BridgeAction::tool_name)
             .unwrap_or("done"),
     );
-    let admission = timer.lock(state).update_admission();
+    let admission = state.update_admission_for(timer);
     let _lease = match admission {
         Some(gate) => match gate.try_enter() {
             Some(lease) => Some(lease),
@@ -399,20 +407,25 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
         },
         None => None,
     };
-    if frame.get("discover").is_some() {
-        let app = timer.lock(state);
-        let result = task_secret_capability::discover(&app, frame);
-        #[cfg(test)]
-        let result = result.map(|mut reply| {
-            if turn.plane.legacy_task_secret_admission {
-                reply["capabilities"] = json!([]);
-            }
-            reply
-        });
-        return Some(mcp_action_response(result));
-    }
     let addressed = {
-        let app = timer.lock(state);
+        let app = match state.reserve_dispatch(timer, || {
+            let context = turn.plane.owners.load();
+            scoped::preflight(context.as_deref()?, frame["task_id"].as_str()?)
+        }) {
+            Ok(app) => app,
+            Err(error) => return Some(mcp_action_response(Err(error.into()))),
+        };
+        if frame.get("discover").is_some() {
+            let result = task_secret_capability::discover(&app, frame);
+            #[cfg(test)]
+            let result = result.map(|mut reply| {
+                if turn.plane.legacy_task_secret_admission {
+                    reply["capabilities"] = json!([]);
+                }
+                reply
+            });
+            return Some(mcp_action_response(result));
+        }
         authenticated_mcp_owner(frame, &app.session_registry)
             .map(str::to_string)
             .and_then(|agent_id| app.addressed_session(agent_id))
@@ -429,7 +442,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
 }
 
 pub(in crate::app) async fn handle_router_mcp_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     capture_id: &str,
     timer: &FrameTimer,
@@ -458,7 +471,7 @@ pub(in crate::app) async fn handle_router_mcp_frame(
 }
 
 pub(in crate::app) async fn handle_coding_mcp_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     frame: &Value,
     generation: &McpConversationGeneration,
     timer: &FrameTimer,
@@ -468,7 +481,11 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         serde_json::from_value::<DoneReport>(frame.get("report").cloned().unwrap_or(Value::Null))
     {
         let deferred = {
-            let mut app = timer.lock(state);
+            let mut app =
+                match state.dispatch_lock(timer, "done", &frame["report"], Some(generation)) {
+                    Ok(app) => app,
+                    Err(error) => return Some(mcp_action_response(Err(error.into()))),
+                };
             if let Err(error) = generation.guard(&app) {
                 return Some(mcp_action_response(Err(error)));
             }
@@ -493,7 +510,12 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
     let (answered, deferred) = {
-        let mut app = timer.lock(state);
+        let guard = match scoped::lock_action(state, timer, &action, &frame["request"], generation)
+        {
+            Ok(app) => app,
+            Err(error) => return Some(mcp_action_response(Err(error.into()))),
+        };
+        let mut app = AgentWrite::reserved(state, timer, guard);
         match app.authorized_agent_action(frame, generation, action, &turn.plane) {
             Ok(dispatched) => dispatched,
             Err(error) => return Some(mcp_action_response(Err(error))),
@@ -571,7 +593,7 @@ impl AppState {
 
     /// Listen on the daemon control socket for `done` reports forwarded by the
     /// per-task `build-bridge mcp` servers, and route each to its task's `on_done`.
-    pub fn spawn_done_socket(state: Arc<Mutex<AppState>>, path: String) {
+    pub fn spawn_done_socket(state: Arc<AppMutex>, path: String) {
         tokio::spawn(async move {
             if let Some(parent) = std::path::Path::new(&path).parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -682,7 +704,20 @@ impl AppState {
         self.on_agent_mcp_action(entity_id, &agent_id, action)
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn authorized_agent_action(
+        &mut self,
+        frame: &Value,
+        generation: &McpConversationGeneration,
+        action: BridgeAction,
+        plane: &ControlPlane,
+    ) -> Result<AgentActionReply, String> {
+        AgentWrite::inline(self).authorized_agent_action(frame, generation, action, plane)
+    }
+}
+
+impl AgentWrite<'_> {
+    fn authorized_agent_action(
         &mut self,
         frame: &Value,
         generation: &McpConversationGeneration,
@@ -695,6 +730,16 @@ impl AppState {
         }
         let session = task_secret_capability::guard_action(self, frame, generation, &action)?;
         let (action, secret) = task_secret_capability::prepare_write(self, frame, action, session)?;
+        if self.uses_candidate()
+            && secret.is_none()
+            && scoped::conversation_write(action.tool_name(), &frame["request"])
+        {
+            // No registry reconciliation, deferred job or rollback checkpoint
+            // may span a detached save. A send queues only an accepted receipt.
+            let answer =
+                self.on_agent_mcp_action(&generation.entity_id, &generation.agent_id, action);
+            return Ok((answer, None));
+        }
         Ok(self.agent_action_with_secret_deferring(
             &generation.entity_id,
             &generation.agent_id,
@@ -702,7 +747,9 @@ impl AppState {
             secret,
         ))
     }
+}
 
+impl AppState {
     /// One agent's tool, without draining: the coding and project surfaces'
     /// twin of [`AppState::router_deferring`]. A project agent's write tool can
     /// hand back git the way a verb does — cutting a workspace is the same
@@ -942,9 +989,20 @@ impl AppState {
         })
     }
 
+    pub(in crate::app) fn on_agent_mcp_action(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        action: BridgeAction,
+    ) -> Result<Value, String> {
+        AgentWrite::inline(self).on_agent_mcp_action(entity_id, agent_id, action)
+    }
+}
+
+impl AgentWrite<'_> {
     /// The same, for a caller that knows WHICH agent is speaking — every real
     /// one, since the MCP control plane authenticates an agent.
-    pub(in crate::app) fn on_agent_mcp_action(
+    fn on_agent_mcp_action(
         &mut self,
         entity_id: &str,
         agent_id: &str,
@@ -1050,7 +1108,9 @@ impl AppState {
         }
         result
     }
+}
 
+impl AppState {
     /// A report buffered before EOF may still reach the thread. Only a
     /// registered session or its in-progress launch can claim ongoing work.
     fn can_report_working(&self, owner: &str, agent: &str) -> bool {
@@ -1130,3 +1190,208 @@ mod pr_error_tests {
 #[cfg(test)]
 #[path = "tests/runtime/mcp_wait_timing.rs"]
 mod wait_timing_tests;
+
+#[cfg(all(test, unix))]
+mod scope_tests {
+    use super::*;
+    use crate::agent::{derived_agent_id, AgentRoster};
+    use crate::app::scopes::{OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
+    use crate::orchestrator::ActiveRun;
+    use crate::run::RunId;
+    use std::sync::mpsc;
+
+    fn fixture() -> (
+        tempfile::TempDir,
+        Arc<AppMutex>,
+        Arc<ControlPlane>,
+        McpConversationGeneration,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repo");
+        std::fs::create_dir(&repository).unwrap();
+        let app = AppState::new(
+            repository,
+            root.path().join("worktrees"),
+            "main",
+            true,
+            "unused",
+        );
+        let store = app.state_root.join("store");
+        let mut app = app.with_task_store(store).unwrap();
+        for owner in ["sender", "target", "alias", "sibling"] {
+            let mut run = ActiveRun::workspace_conversation(
+                RunId::new(owner),
+                owner.into(),
+                root.path().into(),
+                Default::default(),
+            );
+            run.agents = AgentRoster::with_first(owner, Default::default(), "");
+            if owner == "alias" {
+                run.agents
+                    .primary_mut()
+                    .unwrap()
+                    .bind_conversation(derived_agent_id("target"));
+            }
+            app.runs.insert(owner.into(), run);
+            app.projects.bind_entity(owner.into(), "proj-1".into());
+        }
+        app.initialize_snapshot_projection();
+        let agent = derived_agent_id("sender");
+        let caller = app.mcp_conversation_generation("sender", &agent).unwrap();
+        app.test_install_mcp_token(agent, "sender-token".into());
+        let plane = ControlPlane::new(&app);
+        (root, Arc::new(AppMutex::new(app)), plane, caller)
+    }
+
+    // Probe from a different thread because the writer keeps its live
+    // reservation while it releases the app mutex to enter SQLite.
+    fn check_next_save(state: &Arc<AppMutex>) -> mpsc::Receiver<()> {
+        let peer = Arc::clone(state);
+        let (signal, seen) = mpsc::channel();
+        crate::app::transactions::save_probe::on_next_save(move || {
+            std::thread::spawn(move || {
+                let app = peer.try_project_read("proj-1").expect("app free at SQL");
+                let sender = app.runs["sender"].agents.primary().unwrap();
+                assert!(sender.topic.is_none());
+                assert_eq!(sender.thread.last_sequence(), 0);
+            })
+            .join()
+            .unwrap();
+            signal.send(()).unwrap();
+        });
+        seen
+    }
+
+    #[test]
+    fn message_agent_reserves_both_records_but_not_a_sibling() {
+        let (_dir, state, plane, caller) = fixture();
+        let request = json!({
+            "action": "message_agent", "agent_id": derived_agent_id("alias"), "body": "hello"
+        });
+        let timer = plane.clock.frame("mcp.control.conversation");
+        let frame = json!({"request": request, "task_id": caller.agent_id, "session_token": "sender-token"});
+        let action = parse_action_request(&frame).unwrap();
+        let guard = scoped::lock_action(&state, &timer, &action, &request, &caller).unwrap();
+        let grant = guard.reservation();
+        assert!(!grant.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+        assert!(!grant.covers(&ScopeKey::Run("sibling".into()), ScopeMode::Shared));
+        assert!(grant.covers(&ScopeKey::Run("alias".into()), ScopeMode::Exclusive));
+        assert!(grant.covers(
+            &ScopeKey::Agent(derived_agent_id("alias")),
+            ScopeMode::Exclusive
+        ));
+        for owner in ["sender", "target"] {
+            assert!(grant.covers(&ScopeKey::Run(owner.into()), ScopeMode::Exclusive));
+            assert!(grant.covers(
+                &ScopeKey::Agent(derived_agent_id(owner)),
+                ScopeMode::Exclusive
+            ));
+            assert!(grant.covers(
+                &ScopeKey::Conversation(derived_agent_id(owner)),
+                ScopeMode::Exclusive
+            ));
+        }
+        let saved = check_next_save(&state);
+        let mut writer = AgentWrite::reserved(&state, &timer, guard);
+        let (answer, job) = writer
+            .authorized_agent_action(&frame, &caller, action, &plane)
+            .unwrap();
+        let reply = answer.unwrap();
+        assert!(job.is_none());
+        saved.try_recv().expect("recipient save reached SQLite");
+        let id = reply["operation_id"].as_str().unwrap();
+        let receipt = writer.operation_receipt(id).unwrap().unwrap();
+        assert_eq!(receipt.agent_id, derived_agent_id("alias"));
+        assert_eq!(receipt.conversation_id, derived_agent_id("target"));
+        assert_eq!(writer.delivery_queue.queued_len(), 1);
+        assert_eq!(
+            writer.runs["sender"]
+                .agents
+                .primary()
+                .unwrap()
+                .thread
+                .last_sequence(),
+            1
+        );
+        drop(writer);
+        assert_mixed_tools_keep_device(&state, &timer, &caller);
+    }
+
+    fn assert_mixed_tools_keep_device(
+        state: &AppMutex,
+        timer: &FrameTimer,
+        caller: &McpConversationGeneration,
+    ) {
+        for (verb, params) in [
+            ("done", json!({"status": "completed", "summary":"done"})),
+            (
+                "message_agent",
+                json!({"action": "message_agent", "agent_id": "missing"}),
+            ),
+            (
+                "message_agent",
+                json!({"action": "message_agent", "agent_id": derived_agent_id("target"), "attachments":[{}]}),
+            ),
+            ("post_thread_message", json!({"action": "router_message"})),
+            (
+                "set_workspace_name",
+                json!({"action": "set_workspace_name", "name": "test"}),
+            ),
+        ] {
+            let grant = Reservation::from(
+                state
+                    .dispatch_lock(timer, verb, &params, Some(caller))
+                    .unwrap(),
+            );
+            assert!(
+                grant.covers(&ScopeKey::Device, ScopeMode::Exclusive),
+                "{params}"
+            );
+        }
+    }
+
+    #[test]
+    fn socket_discovery_auth_and_status_do_not_wait_for_a_sibling_save() {
+        let (_dir, state, plane, caller) = fixture();
+        let sibling = OwnerChain {
+            record: Some(ScopeKey::Run("sibling".into())),
+            ..OwnerChain::project("proj-1")
+        };
+        let set = ScopeSet::builder()
+            .exclusive(&sibling, ScopeLevel::Record)
+            .build();
+        let grant = state.scopes().try_reserve("sibling", set).unwrap();
+        let (signal, waits) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            crate::timing::install_test_lock_witness(signal);
+            let saved = check_next_save(&state);
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let mut requests = [
+                    json!({"discover": crate::mcp::TASK_APPROVAL_EDGES}),
+                    json!({"request":{"action": "set_topic", "topic":"testing"}}),
+                    json!({"request":{"action": "post_thread_message", "still_working":true, "options":[], "body":"progress"}}),
+                ];
+                for frame in &mut requests {
+                    frame["task_id"] = json!(caller.agent_id);
+                    frame["session_token"] = json!("sender-token");
+                    let timer = plane.clock.frame(control_timing::writer(frame));
+                    let mut turn = Turn::take(&plane, &timer).await;
+                    let reply = handle_authenticated_mcp_frame(&state, frame, &timer, &mut turn).await.unwrap();
+                    assert_eq!(reply["ok"], true, "{reply}");
+                }
+            });
+            saved.try_recv().expect("MCP status save reached SQLite");
+        });
+        let observed = waits.recv_timeout(Duration::from_secs(5));
+        drop(grant);
+        worker.join().unwrap();
+        assert_eq!(
+            observed,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+}

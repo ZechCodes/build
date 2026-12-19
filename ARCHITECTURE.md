@@ -432,6 +432,48 @@ pool is full, or the family is at its cap, the next stream GET is refused with
 are capped separately, at 16 per family and 1,024 in all, with one stream slot
 each. There is no per-account stream limit.
 
+A large call is a resource call whose request body may pass 1 MiB
+(`DEFAULT_BODY_BYTES`): `thread.attach`, `tasks.attach`, `fs.write` and
+`fs.uploadChunk`. One runs per opening and two per bridge, and their
+reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. An
+attachment reserves 15,444,652 bytes and an upload chunk 14,046,552, so one of
+either leaves no room for another large call anywhere on the bridge. Only two
+file writes, at 9,852,248 bytes each, run together. The total, family and
+opening byte pools refuse at once, as they do for every call.
+
+A large call that finds its turn taken waits for it at admission, before its
+handler reads the body. The waiting calls of every opening stand in one line,
+oldest first. A turn is an opening's one, one of the bridge's two and the
+call's bytes of the bulk pool, taken together or not at all, so a waiting call
+holds its place in the line and a socket: no part of a turn, and no bytes of
+any pool. The next turn goes to the oldest waiting call whose own opening has
+no large call running. A call waiting behind its own opening's running call
+cannot take a turn, so it holds up no other opening, and it keeps its place:
+when that call ends, it goes before every call that arrived after it. A call
+that could take a turn but for the bridge's two or for bulk room holds up
+every later call, even a smaller one that would fit sooner, and a call that
+arrives is behind every call in the line. A turn can end while another call is
+looking for one, so a call reads the line last, with the whole turn in hand,
+and keeps the turn only if no call ahead could take one at that moment. An
+ending turn gives its opening back first, so the call waiting behind it is
+next before the rest of the turn is free. A call waits at most five seconds
+(`LARGE_CALL_WAIT`). The clock is read with the turn in hand too, and a turn
+held only after the five seconds is given back: one that frees as the wait
+runs out, or that a late look finds, goes to the next call. Once the five
+seconds are up a call is refused without another look, however often the line
+changes after that. At most four calls wait on one opening and sixteen on the
+bridge, and a call past either cap is refused at once.
+
+A call that is waiting when its client is seen to disconnect leaves the line
+without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)
+ahead of the handler and then leaves the socket alone, so the listener watches
+each accepted socket for the peer's close itself
+(`http/listener/peer_close.rs`). A close arrives behind everything the client
+sent before it, and nothing past the socket's receive buffer arrives while the
+body is unread. A client that disconnects with more of its body sent than that
+is not seen while its call waits. That call takes a turn if one comes within
+its wait, as a call whose client disconnects after admission does.
+
 An HTTP application binding holds at most eight ordinary logical change
 subscriptions and one reserved `s-thread` subscription. The SPA upserts this
 one ID with the mounted conversation's entity scope as the reader moves.
@@ -557,12 +599,160 @@ Uploads are bounded at 256 MiB, eight open uploads per client session and 64
 in total; a full upload pool returns `busy`. The initiating session opening
 owns the ID. Its end or ten minutes without a chunk removes staging, and Abort
 can cancel an owned upload while reclaim reserves its workspace. Scope roots
-are canonicalised before the no-follow parent walk. Before admitting clients
-on boot, the bridge sweeps its known scope roots for orphaned regular files in
-the reserved `.build-upload-<UUIDv4>.part` namespace, owned by its user with
-mode 0600. It skips active IDs, symlinks and `.git`, with bounded traversal.
-Creation refuses that reserved staging destination namespace, including case
-variants, so a published user file cannot be mistaken for an orphan on boot.
+are canonicalised before the no-follow parent walk. Staging is a
+`.build-upload-<UUIDv4>.part` file beside its destination, owned by the
+bridge's user with mode 0600. Creation refuses that reserved namespace as a
+destination, including case variants, so a published user file is never
+mistaken for staging.
+
+A staging file is removed by the upload that created it or, when that upload's
+process died first, by the next start of the same bridge. Before an upload
+creates its staging file the bridge writes a marker named for the upload ID
+into its own state directory, under `upload-staging/<process>/` where
+`<process>` is a random name each process picks (`staging_ledger.rs`). The
+marker records the staging directory as the bridge opened it, the place that
+directory was (below) and, once the file exists, the file's inode. The ledger
+must be private: `upload-staging` and the process directory are opened
+without following a link and must be directories owned by the bridge's user
+with no access for group or others. The marker is created exclusively, mode
+0600, through that process directory, and removed through the same handle
+when the upload settles: finish, abort, failed publication, session end or
+idle expiry. An upload is refused when the ledger fails that check, when the
+marker cannot be written, when the directory's place cannot be read, or when
+the directory is not a plain absolute path that fits a marker (16 KiB).
+
+Durability is best effort. Each marker write is synced, and every upload
+syncs its process directory, `upload-staging` and the state directory before
+it creates staging, whichever upload created them. Removing a marker is not
+synced, so a settled upload's marker can reappear after a power cut; the next
+start finds nothing, or something else, at its name and retires it. A process
+that dies after creating a staging file and before recording its inode leaves
+an empty `.build-upload-<uuid>.part` that is never cleaned up: its marker
+names no file, removes nothing and is retired.
+
+The place is the filesystem type and filesystem ID from one `fstatfs` and the
+directory's inode from `fstat`, read from the descriptor the staging file is
+created through. It is recorded only on Linux, only when the ID is not zero,
+and only for the filesystems whose ID was read in the kernel source:
+
+- Btrfs: the ID is the filesystem's UUID folded to 64 bits, with the
+  subvolume's ID mixed in. Within one filesystem a native snapshot or another
+  subvolume therefore reports a different ID. Nothing more is claimed for
+  Btrfs.
+- ext2, ext3 and ext4: the ID is the on-disk UUID folded to 64 bits. It is
+  not the UUID itself.
+- XFS: the ID is the number of the block device the filesystem is mounted
+  from at the time, not anything stored on it.
+- tmpfs: the ID is a UUID folded to 64 bits, generated when the tmpfs
+  instance is created and reported by every mount of that instance. It does
+  not survive a reboot, and neither do the files, which is why tmpfs is
+  listed all the same.
+
+On any other filesystem (NFS, FUSE, overlayfs, ZFS and the rest), on one that
+reports a zero ID, and off Linux, a marker records no place and start-up
+cleanup never unlinks for it (#69).
+
+At start, the markers filed under earlier processes are the uploads those
+processes left unsettled. That holds for one process per state directory: a
+second process started on a state directory another still serves would take
+that process's live uploads for left ones. Before it acts on any marker,
+cleanup opens `upload-staging` under the same privacy check, and then every
+entry in it that is named as a process names itself (a version 4 UUID of
+the RFC 4122 variant, in the lowercase hyphenated spelling), other than the
+running process's own. Each of those must be a private directory by that
+check. If one is not (a link, a file, another user's directory, or one open
+to group or others), cleanup reports itself unavailable and removes nothing.
+An entry of `upload-staging` with any other name, a UUID of another version
+or variant included, is not the bridge's: it is not opened, listed or
+removed.
+
+A marker is read only when it is a regular file owned by the bridge's user
+with no access for group or others, opened without following a link and
+without waiting on a pipe. Its record must be whole and spelled as
+the writer spells it: at most 16 KiB, a plain absolute directory with no `.`,
+`..`, doubled or trailing separator, a place the writer could have recorded,
+and the inode, with nothing missing or added. Any other entry or record is
+retired without touching a source.
+
+Retiring a marker is best effort: one unlink of that one name, not recursive
+and not checked. An entry it cannot remove, such as a directory, stays. A
+process directory is removed once it is empty, so one that still holds such
+an entry, or a marker kept for a retry, stays too, and each start passes
+over it again.
+
+For a whole record, cleanup opens the recorded directory without following a
+link in its last component, reads the place from that descriptor and compares
+all three values with the record, then looks up the upload's staging name
+through the same descriptor. It unlinks the entry, through that descriptor,
+only when it is a regular file owned by the bridge's user with the recorded
+inode. An upload that settles while the bridge runs unlinks its staging the
+same way through the directory it kept open, comparing with the file it still
+holds. Both end in one of three ways:
+
+- The staged file is there: it is unlinked and the marker removed.
+- A verified mismatch: nothing is at the name, something else is, the
+  directory is gone, is no longer a directory, cannot be opened by its
+  recorded path because the path is too long, or is in a different place, or
+  the record has no place. The entry is left and the marker removed.
+- The marker, the directory, its place or the entry could not be read, or the
+  unlink failed, for any other reason. The marker is kept and the next start
+  tries again.
+
+The comparison establishes one thing: the directory the unlink goes through
+reports the recorded filesystem type, filesystem ID and inode number. It does
+not prove that this is the directory the upload staged in. A link in an
+earlier component of the recorded path is followed, and a replaced ancestor
+can lead to another directory; cleanup acts there only when that directory
+reports the same three values, and what tells two directories apart is no
+more than the list above says for each filesystem. Nor does a match prove
+the same allocation. Inode numbers are reused, so a staging file restored
+under its original name into a recreated directory can be removed as the
+orphan it is. These limits apply:
+
+- The bridge removes a name only when, at check time, it is a regular file
+  owned by the bridge's user with the recorded inode, in the directory the
+  recorded path opens with its last component not followed, and that
+  directory reports the recorded place. The check and the unlink are separate
+  calls. An actor able to write in that directory can swap the entry between
+  them, and one able to write in its ancestors chooses which directory the
+  path opens; both are outside the guarantee.
+- A writable block-level copy can match. An LVM snapshot, disk image or
+  clone of a Btrfs or ext filesystem, made by an administrator and mounted
+  writable, carries the same UUID, subvolume IDs and inodes, so it can report
+  the recorded place. When the recorded path leads into such a copy, cleanup
+  removes the copy's staging file. An XFS copy is told apart for as long as
+  it is mounted from a device with a different number; once the copy holds
+  the recorded device number, it matches as well. tmpfs has no such copy.
+- XFS whose device number changed between the upload and the next start is a
+  different place: the staging file is left and its marker retired.
+- This was analysed from the kernel's source (v6.12: `btrfs_statfs`,
+  `ext4_statfs`, `ext2_statfs`, `uuid_to_fsid`, `xfs_fs_statfs`,
+  `shmem_statfs`) and documentation. It was not reproduced on a Btrfs
+  snapshot, on a block-level copy or across a reboot.
+
+This cleanup is handed the state directory and nothing else. It lists no
+directory outside it, costs one directory open and one lookup per marker and
+takes no app lock. A process has at most 64 uploads open, but markers kept
+for a retry carry over from start to start, so the number of markers is not
+bounded by 64. It runs off the runtime workers and the relay dial does not
+wait for it, since a recorded directory can sit on a slow mount. The
+boot-time sweep it replaces walked every known root with the app lock held
+and kept client frames waiting 53 s on a large machine (#27).
+
+Two bridges can serve one root (prod and dev share their project and
+workspace roots after a migration). A peer writes its markers into its own
+state directory, and `buildctl migrate` copies a fixed list of state entries
+that does not include `upload-staging`, so this cleanup removes no peer's
+upload staging on any root, mount or alias. Upload staging with no marker is
+never removed automatically. That covers a peer's, and staging left by a
+bridge older than #42 that stopped mid-upload: such a file stays beside its
+destination until someone removes it by hand. So does staging whose marker
+was retired with the file left, as above. A running owner removes its idle
+staging after ten minutes, but the age of a `.build-upload-*.part` file does
+not prove its upload has settled. A bridge older than #27 still runs the old
+sweep when it starts and can remove a newer bridge's live staging on a shared
+root. A newer bridge cannot prevent that; it ends when no such bridge is
+running.
 
 File writes, creation, host `fs.mkdir`, and upload operations use the deferred
 drain in `app/fs/deferred.rs`. They capture source identities under the app
@@ -639,11 +829,92 @@ Example pushes are in `fixtures/api/v1/events.json`.
 
 ### App state and its lock
 
-`AppState` (`bridge/src/app.rs`) holds the daemon's state. It is shared as
-`Arc<std::sync::Mutex<AppState>>` via `AppState::shared()`. It is a std mutex, so
-holding it across an `.await` is denied crate-wide
-(`#![deny(clippy::await_holding_lock)]` in `bridge/src/lib.rs`, which explains
-the wedge that motivated it). No tokio worker waits on it either: a task that
+Each device shares its `AppState` as `Arc<AppMutex>` through
+`AppState::shared()` in `bridge/src/app.rs`. The handle couples a published
+owner index with a private std mutex and a per-device `ScopeTable`. Every
+synchronous state section reserves its keys before acquiring the mutex.
+Direct guards, `LoggedAppLock` and `FrameTimer` all use `timing/scoped_mutex.rs`.
+The guard unlocks state before returning its reservation, including on unwind.
+Direct callers retain poison recovery and immediate try-lock behavior.
+
+`app/scopes.rs` orders claims by device, project, workspace, record or
+tracker task, conversation, then agent. A plan and a run each own a complete
+roster and history. Their typed IDs are independent of tracker tasks.
+`ReadContext::resolve_scope_owner` keeps each committed owner addressable while
+borrowed and includes every applicable workspace alias. Two runs can use one
+checkout and a project run can have no workspace. Retirement names the typed
+record, so a borrowed plan survives retirement of a run with the same ID.
+The index retains raw checkouts and an immutable version of the observed roots.
+A newly observed alias can therefore affect a borrowed record. Publication
+refreshes admission on acceptance, before notices. Uncertain roots require
+exclusive Device. A plan's own chain omits its linked implementation checkout.
+Every path that depends on that checkout, including `take_plan` locating
+conversations, keeps exclusive Device until a layer includes and revalidates
+the implementation's claims.
+
+The builder adds shared ancestors, unions keys and gives exclusive requests
+precedence. Admission grants the entire set together. Conflicting requests
+wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
+holds the table mutex.
+
+RPC and coding MCP dispatch consult the agent, tracker and workspace
+`scoped.rs` hooks. A plain run post or a coding message can claim the
+records, conversations and agents in `ReadContext::delivery_owners`.
+A message between agents takes the union for sender and recipient. Agent
+pumps, delivery and spawn phases resolve their own sets. Taking exclusive
+Device remains necessary for unresolved ownership, linked plan checkouts,
+reset, global recovery, pending registry reconciliation, mixed task effects
+and spawn admission with parked projects.
+
+The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
+handler can release the app mutex for persistence while keeping that grant.
+`AgentWrite` checks the addressed keys, project, roster bindings and thread
+generations before saving and again before installation. The old committed
+record stays visible during the write. A roster save uses the last observed
+checkout branch. A physical change reaches this field after a fresh checkout
+observation and a subsequent save. The shared SQL writer can still serialize
+saves. Publication and live roster replacement run under the app mutex.
+
+A post captures the physical checkout in its receipt and queued turn.
+A scoped run post releases the app mutex for that lookup while retaining
+the record reservation. Replays keep the accepted path. Before a provider
+interrupt, spawn decision, compaction or handoff, narrow admission takes
+the roster grant first. It keeps that grant while probing the owner's live
+path outside the app mutex, then verifies the raw path, ownership and
+binding on reentry. A conflicting cached observation requires a Device
+check. Handoff repeats the probe after pre-send persistence. A stale
+target ends the attempt. Changes to compaction inputs during a session
+poll require a fresh decision before the ordinary prompt.
+
+A failed session history save retires the child before pumps start.
+After saving a sent receipt, the delivery worker polls the process again.
+It checks the binding and live session before updating the working clock.
+An explicit stop invalidates outstanding polls for that agent across
+checkouts, even if there was no clock yet. Reset retires all retained
+registrations for each alias, including ended tabs at earlier checkouts.
+An unmatched live tab, spawn claim or delivery ticket keeps reset busy.
+
+Before exposing state, a narrowed dispatch reloads committed ownership under
+the app mutex and checks the guard's grant for every key and mode in every
+build. On a miss it unlocks state, releases the stale grant and retries up to
+three times. Unresolved ownership takes exclusive Device after both releases.
+Published facts and independent SQL reads bypass the gate. A source
+subscription missing from facts tries a shared project claim. Cloning the
+startup update-admission handle takes shared Device. The update readiness
+probe scans live records and tries exclusive Device.
+Secret publication retries on contention.
+
+End each reservation before deferred work or a delivery drain. Callbacks,
+settles and cleanup each enter separately. Git and review fences with live
+app callbacks must precede reservations until the order audit in step 5b of
+`planning/v2/Bridge Concurrency Plan.md`. A transferable `Reservation` enters
+a synchronous `ActiveReservation` on the worker doing the work. Converting
+a timed guard back to a reservation unlocks the mutex while preserving the
+keys through a save and publication. App guards and activation cannot cross
+an await. The bridge denies Clippy's
+`await_holding_lock` and `await_holding_invalid_type` for these guards.
+
+Blocking waits stay off runtime workers. A task that
 needs the lock (the pumps in `bridge/src/app/runtime/pumps.rs`, the MCP control
 socket in `bridge/src/app/mcp.rs`, the idle monitor, the terminal reaper, the
 update checks, the workspace reclaim service's start and sweeps, an off-lock
@@ -680,14 +951,23 @@ attention and cache/sweep work run during initial warming and from lifecycle
 or periodic producers. Published list/detail replies do not wait on this work. An observation of an
 unregistered terminal workspace can schedule adoption on a separate thread.
 
-`timing.rs::FrameClock` exposes per-method `queued`, `lock_wait` and `held`
-aggregates through `bridge.stats`: each has `count`, `sum_ms`, `p50_ms`,
-`p95_ms` and `max_ms`. Counts are completed computations (one for a folded
-read), including zero wait/hold when no app lock was taken. Wait and hold sum
-all explicitly timed app-lock acquisitions within a computation. The spawn
-reservation condition variable releases AppState and reacquires it internally.
-Delivery logs report that interval, including the implicit reacquisition, as
-`spawn_wait_ms`. Queue time starts at carrier intake and includes per-wire
+`timing.rs::FrameClock` exposes per-method `queued`, `scope_wait`, `lock_wait`
+and `held` aggregates through `bridge.stats`. Each includes `count`, `sum_ms`,
+`p50_ms`, `p95_ms` and `max_ms`. Counts cover completed computations (one
+for a folded read), including zero wait and hold for lock-free reads. Timed
+acquisitions accumulate scope admission and app-mutex waits separately.
+A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
+applies and MCP frames use bounded `app.off_lock_job.apply.*` and
+`mcp.control.*` families.
+
+A spawn waiter gives up Device while the predicate is still protected,
+then waits on the condition variable. The implicit wake guard is immediately
+released, including on timeout. The `spawn_wait_ms` interval ends with that
+release. The waiter then reserves Device again, recording a fresh `scope_wait`.
+The next hold starts when the waiter acquires the reserved mutex. It rechecks
+the predicate against the original deadline.
+
+Queue time starts at carrier intake and includes per-wire
 admission, dispatch and blocking-pool scheduling. Delivery batches measure
 their queue time from before submission to the blocking pool. A fold keeps the
 earliest caller intake, even when carriers reach dispatch out of order.
@@ -702,8 +982,23 @@ total/hold keys and slow-frame log formatting remain. Per-acquisition
 waits and holds from those frame sums; `lock_holder` and `lock_holder_age_ms`
 identify the observed named holder and its age when a waiter arrives. An
 individual hold longer than 100 ms emits `app_lock_hold=<callsite>/<held_ms>`
-after unlocking. This covers named frames and labelled raw guards, including
-snapshot maintenance and review merge progress. A hold ending at a condition
+after unlocking. The appended `cpu_ms` measures the holding thread over that
+same acquisition (`unavailable` if sampling fails). Both clocks start after
+scope admission and mutex acquisition. Wall time in excess of CPU includes
+both blocking and time descheduled. On Linux each hold records the holding
+thread's voluntary and involuntary context switches (`nvcsw`, `nivcsw`) and
+minor and major page faults (`minflt`, `majflt`) as deltas from
+`getrusage(RUSAGE_THREAD)`. These counts cannot identify the wait site or
+its duration. All four fields read `unavailable` on other platforms, on
+a failed sample or if a counter decreases. Each acquisition keeps its baseline
+under its own mutex, so overlapping holds on distinct mutexes stay independent.
+A condition-variable wait buffers the two endpoints of the old hold and the
+next acquisition starts fresh. Counter subtraction runs after unlock when
+the line is formatted. Deferred jobs retain the
+`app.off_lock_job.apply.<family>` label and append a fixed `job_kind` and
+`settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
+`run_stat`, `workspace_summary` and `external_scan` by kind. This covers named
+frames and labelled raw guards. A hold ending at a condition
 variable wait carries its recorded `released_at` timestamp when logged after
 the waiter next drops the guard. Each holder sample describes one hold even
 when a waiter encounters several. The priority queues' `p95_ms` fields describe
@@ -1054,6 +1349,28 @@ Foreground saves retain their synchronous publication boundary. Live row
 capture and lifecycle writes such as manifest updates and scratch repair
 still need AppState while the individual owners migrate.
 
+Each completed tick logs one `snapshot.maintenance.install` line after unlocking,
+even for short holds. Its timestamp marks tick completion, after any publication.
+The worker runs ticks serially at a ten-second interval and can catch up after
+a stall. The `capture`, `install` and `publish` wall and thread CPU
+totals exclude queueing, observation loads and off-lock assembly. The `apply`,
+`metadata` and `projection` fields break down install. The `checks`, `swap`,
+`drop` and `receipts` fields break down publication. The swap includes building
+the next root and any cleanup inside the atomic operation. The drop measures reference and delta
+release by this thread. Retries of the main root swap accumulate in `checks`,
+`swap` and `drop` with shared phase boundaries. On acceptance, `receipts`
+includes `publish_scope_observations()` before notices. That work can rebuild
+scope metadata and retry a separate read-context update.
+
+For each clock, the install and publish totals already include their respective
+subphases. Subtracting the subphase sum leaves the time between acquisition
+and the first phase, and between the final phase and release. A deschedule
+in either gap can increase the wall total alone. The separate `off_lock_drop`
+field measures disposal of an ineligible candidate after unlock, outside
+the publish total. Full and incremental candidates are accepted
+or rejected. A tick that could not capture a candidate reports
+`mode=none outcome=skipped`.
+
 Maintenance captures each project's task store key and
 publication generation under AppState, then loads counts and watched-task
 observations in one read-only SQLite transaction per project. The apply phase
@@ -1152,6 +1469,26 @@ live Opening. Expired evidence still requires fresh issuer verification.
 An Opening can have two renewal attempts in flight, including issuer work
 that outlives its request. Renewal requires fresh issuer evidence, read scope
 and the exact Opening binding before it extends authority.
+
+A resource call refused with 429 `overloaded`, by its buffer admission or by
+the verifier's, writes one bridge log line
+(`http/runtime/admission.rs`):
+`http_admission_refused method=<method> limit=<limit> waited_ms=<n>`. The
+method is the RPC method, such as `thread.attach`. For a large call whose wait
+ran out, the limit is the one it last found in its way:
+`session_large_call` when its own opening had a large call running,
+`bridge_large_calls` when two were running on the bridge, and `bulk_bytes`
+when the running call left too little of the bulk pool. A call that found all
+three free and an earlier call still waiting for its turn names that call:
+`session_large_call` for one on its own opening, `bridge_large_calls` for one
+on another. The limit is `session_waiters` or `bridge_waiters` for a call refused
+because too many were waiting, and `session_bytes`, `family_bytes` or
+`total_bytes` for a byte pool. A verifier refusal has `method=-` and
+`limit=authorization`. The first refusal of a method at a limit is written at
+once. Repeats are written once per ten seconds, each ending with the count of
+those not written (`(+3 alike in the last 10s)`). The line names no session,
+family, account or path. A call that left the line
+because its client disconnected is not a refusal and writes nothing.
 
 Personal listeners use the accepted socket peer. The dedicated hosted loopback
 listener uses a single valid `CF-Connecting-IP` from the connector and falls
@@ -1743,7 +2080,7 @@ sealed webhook calls from the hosted service to its agents
 with no browser connected. The daemon builds it in
 `bridge/src/app/webhooks/device.rs`. That builder shares the hook controls'
 keyring and script root, and the service is spawned only after update
-probation and the startup sweep.
+probation and the startup secret-profile cleanup.
 
 - **Startup.** Calls the last process left running return to pending (the
   last attempt instead settles `script_interrupted`). Only then does the
@@ -1834,24 +2171,93 @@ only. Hosted and bridge crashes at each step land in
 [`planning/v2/Webhook Security Checklist.md`](<planning/v2/Webhook Security Checklist.md>),
 which lists the tests that cover them.
 
-**Fingerprint key (rollout prerequisite).** `WEBHOOK_FINGERPRINT_KEY_FILE`
-names a file holding a base64-encoded 32-byte key
-(`webhook_queue_provider.py`). It keys the sender-key and content MACs that
-recognise retries, so every replica and every restart must read the same
-key for the whole 30-day retention; it is independent of hook credentials,
-which rotate without touching it. Deploy it as a dedicated, file-mounted
-secret, never generated at startup: a missing or invalid file answers
-intake with 503 `intake_unavailable` and the device's HTTP routes with 503
-`webhooks_unavailable` while the rest of the app works (the delivery
-socket does not yet answer this case cleanly: an open risk on #1511).
-The sweep uses only the database and continues when the key is missing.
-The queue is built only from a key that loaded, so restoring the file
-resumes intake on the next request without a restart. Back it up with
-the other deployment secrets. If it is lost, install a new key: nothing is
-decrypted with it, but retries of calls received under the old key within
-30 days are stored a second time, and the key holder could confirm a guessed
-body against the `content_mac` of a stored row, so a leaked key is replaced
-the same way.
+**Fingerprint key.** A 32-byte key keys the sender-key and content MACs
+that recognise retries, and signs history cursors, so every replica and
+every restart must use the same key for the whole 30-day retention. It is
+independent of hook credentials, which rotate without touching it. The app
+makes and keeps it (`webhook_fingerprint_key.py`); there is no deployment
+step.
+
+- *First use.* When webhook work first needs the key and none exists, the
+  app generates it and commits it with an "initialised" marker
+  (`hosted_webhook_key_marker`) in one transaction. Unique constraints settle
+  replicas that start together: one commit wins, the others read its row.
+  Empty tables alone are not first use: a key is generated only by a process
+  that has opened no key, over a queue that holds no call, with no key file
+  mounted. The marker, the wraps and whether the queue holds a call are read
+  in one statement.
+- *Wrapped.* The key is stored only wrapped (`hosted_webhook_key_wraps`):
+  AES-256-GCM under HKDF-SHA-256 of the app secret (`SECRET_KEY`) with a
+  versioned label, a random nonce per wrap, and the build channel, queue,
+  key id and wrap version as authenticated data. Each wrap also records an
+  HKDF-derived id of the app secret that made it, which reveals nothing
+  about the secret and tells a wrong secret apart from damage. Installations
+  that share a channel and an app secret are not separated by the wrap.
+- *Never a second key while the first is in use.* A marker without a wrap,
+  a wrap without its marker, a wrap a configured secret made that fails
+  authentication, an app secret that matches no wrap, key rows gone from
+  under a queue that holds calls or a process that has opened a key, and a
+  stored key other than the one the running process opened each raise
+  `KeyUnavailable`. Intake answers 503 `intake_unavailable`, the device's
+  HTTP routes that need the queue (listing hooks, registering a hook and
+  call history) 503 `webhooks_unavailable`, and a new delivery socket closes
+  with 1013, while the rest of the app works, credential rotation and hook
+  deletion included; the error log says which case it is, and names any
+  other failure by its type alone (`webhook_queue_provider.said_of`). A socket that is already connected
+  keeps its queue until it reconnects. The sweep uses only the database and
+  continues. The stored rows and the mount are read on every call and
+  unwrapped only when they change, so a running replica closes and recovers
+  with its rows without a restart. The app secrets are read once, when the
+  store is built (`key_store_for_app`), so a corrected secret needs a
+  restart. A running process remembers the stored key from the moment it
+  opens it, and that key never changes under it. A process that has just
+  started remembers nothing: it accepts any complete, consistent rows its
+  app secret opens, and cannot tell whether they belong to the calls the
+  queue holds.
+- *The mounted file.* Earlier deployments mounted the key at
+  `WEBHOOK_FINGERPRINT_KEY_FILE`. A valid mounted key is imported unchanged
+  when no key is stored, at startup or on first use, and the mount is
+  optional afterwards. A file that is present but invalid, oversized, or
+  that differs from the stored key closes webhook work on the replica that
+  sees it; only a setting that names no file counts as no mount. The
+  refusal for a differing file says what the rows record (how the stored key
+  came to be, and whether the oldest held call's time is before, the same
+  millisecond as, or not before the key's) and never which key to keep. A
+  process that has seen the two differ never imports the mounted key.
+- *Rotating the app secret.* The app takes `SECRET_KEY` and, during a
+  rotation, `WEBHOOK_ROTATION_SECRET_KEY` (the secret being replaced). It
+  opens the key with whichever has a wrap and writes a wrap of the same key
+  for `SECRET_KEY` only, keeping the wrap it began from and removing older
+  ones. A key first made or imported while both are set is committed with a
+  wrap under each, `SECRET_KEY`'s the newer, so both sides of the rollout
+  and a rollback open it. A wrap newer than that one is never displaced: the rotation is
+  refused before anything is written. While the rotation secret is set, each
+  replica checks the stored key at startup and every minute after, with no
+  webhook call: it writes `SECRET_KEY`'s wrap if a key is stored, logs that
+  none is stored otherwise, and never generates a key. With one app secret the
+  key is read at startup and on webhook calls only. A rotation without the
+  other secret
+  matches no wrap and closes webhook work; it never makes a key. Rotation
+  does not revoke access: the key is unchanged, and an old secret with a
+  backup from its time still recovers it. The procedure is in
+  `deploy/k8s/dev/README.md`.
+- *Restore and loss.* A restored database brings its key back and needs the
+  app secret it was written with; records written after the backup are lost,
+  so retries of calls accepted after it can be stored a second time. The
+  marker lives in the same database, so a freshly started process over a
+  database with no key rows and no calls (a fresh one, or a snapshot from
+  before first use) gets a new key. Retries of calls received under the old
+  key within 30 days are then stored a second time, and outstanding history
+  cursors stop working. Downgrading the key's migration is refused while
+  the queue holds calls under a stored key.
+- *Who holds it.* Anything with both the app secret and database access can
+  unwrap the key: the app, the migration Job, and whoever can read the
+  `build-app` Secret and reach the database. A key holder could tell a
+  hook's retries apart from new calls and confirm a guessed body against the
+  `content_mac` of a stored row. Payloads stay sealed to the device.
+
+The log names what happened and which wrap versions exist, never the key,
+an app secret or a stored value.
 
 **What hosted storage, logs and history see.** Envelopes (until the device
 stores them), the hook's label, project and target agent ids, body size,
@@ -4277,6 +4683,23 @@ remain viewed across snapshots.
 
 ### Harnesses and the agents' slice
 
+A roster is the unit of persistence. Two agents on one roster share a record
+reservation. A status or activity writer takes the addressed agent and
+conversation, their records and every committed alias together. The scrollback
+remains in the live record while the writer saves a private candidate. The
+writer releases the app mutex for SQL, retains the same reservation and checks
+the roster identities and thread generations again on return. Only a successful
+save replaces the live roster. Its snapshot uses the latest committed peers,
+so another record can publish while that save is in flight.
+
+Agent and terminal creation share one set of spawn claims and a condition
+variable. Claim checks, registration and notification use the app mutex. The
+claim remains in the registry while the process starts outside admission.
+Waiting releases the reservation with the predicate protected, then waits
+atomically on the mutex. The wake guard is discarded before fresh admission
+and the final check against the original deadline. Shell capacity and ID
+allocation stay together with claim insertion.
+
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:
 
@@ -4546,6 +4969,19 @@ armed (`spa/src/core/harnessInventoryEvents.js`). Controls and evidence:
 
 ### Messages to agents
 
+A post owns its acceptance receipt and any secret binding through the same
+transaction as the roster save. A synchronous queue checkpoint marks the
+immediate and settling turns of one operation. Refusal discards that
+operation's tentative turns, preserving work from nested calls and retries
+that already received delivery tickets. A checkpoint ends before unlocking.
+A detached post keeps its delivery private until the save succeeds.
+
+Delivery discovers candidates, reserves the records, conversations and agents
+it needs, then checks coverage before removing a turn. It issues the ticket
+under that same guard. The ticket covers the handoff to the provider, which
+runs after the guard and reservation are released. Unresolved targets and
+shared maintenance work retain exclusive Device.
+
 A workspace created with a missing or whitespace-only name gets a placeholder
 label using the first eight characters of its id and retains a defaulted
 `waiting_for_name` flag in its manifest (schema remains 26). Named,
@@ -4630,6 +5066,11 @@ reads. Each harness's exact bytes for each scenario are pinned in
 `UPDATE_GOLDENS=1` only for a deliberate change, and review the diff.
 
 ### Conversation resets
+
+Reset still takes exclusive Device for claim and settlement. Its existing
+conversation fence spans the unlocked retirement interval. The pending turn
+and in-flight ticket checks include aliases. A stale completion cannot install
+authority for the replacement generation.
 
 An agent is a durable identity; its harness process and transcript are
 replaceable. `conversation.reset` keeps the agent ID, canonical conversation
@@ -7285,6 +7726,22 @@ read and starts receiving pushes once the upsert lands. An HTTPS opening whose
 event stream never delivered `hello` fails during stream startup, before the
 SPA requests logical subscriptions.
 
+An HTTPS opening sends its large calls one at a time (`httpLargeCalls.js`). A
+large call is one whose route allows a request body over 1 MiB, the bridge's
+own definition, so attaching several images sends them in order and the
+bridge's one large call per opening is never asked for twice. A call waiting
+for its turn has not started its timeout. A cancelled call fails at once and
+keeps the order of those behind it. Closing the opening ends every waiting
+call. Another opening or another device can still hold the bridge's bulk
+pool, so a large call refused with a retryable `overloaded` is sent again:
+after 500 ms, doubling to a 4 s ceiling, ±20% jitter. No resend starts more
+than 30 s after the call's first refusal. The clock is read before each pause
+and again when it wakes, because a throttled or busy tab wakes a timer late. A
+resend that starts inside the 30 s has the call's whole timeout. The call
+keeps its turn while it retries. The bridge refuses at admission, before it
+reads the body, so the resend cannot repeat an executed call. A timeout, a
+network failure or any other refusal is not sent again, and no small call is.
+
 `sessionRpc.js` shares eight SQL sender credits across the opening's carriers
 and priorities. Extra reads stay unsent and have no wire deadline yet.
 Background SQL reads have a separate 12 s admission deadline, independent of
@@ -7983,5 +8440,6 @@ whose ratchet count is pinned by `spa/test/complexityRatchet.test.js`.
 | Change how a device is paired | the bridge's printed block and approve link in `bridge/src/pairing.rs`; the installers' framing in `scripts/install.sh`; `#/pair/<code>` in `spa/src/core/pairLink.js` opens `spa/src/sheets/addDevice.js` (`openPairingLink` in `spa/src/views/gate.js`); the fragment survives sign-in through `withArrivalFragment` in `skriftapp/buildapp/landing/passkey-signin.js`; the rules are `planning/v2/Device Pairing Security Checklist.md` |
 | Change a colour | tokens in `spa/src/styles.css` (both themes) |
 | Change transport or ICE | `bridge/src/rtc.rs`, `bridge/src/rtc/policy.rs`, `spa/src/core/peerLink.js`, `spa/src/connection.js` |
+| Trace an upload refused with `overloaded` | the bridge log line `http_admission_refused` from `bridge/src/http/runtime/admission.rs`; the limits and the large-call wait in `bridge/src/http/limits.rs`; the disconnect watch in `bridge/src/http/listener/peer_close.rs`; the SPA order and resend in `spa/src/core/httpLargeCalls.js` |
 | Trace terminal WSS admission or output | `bridge/src/http/runtime/terminal_tickets.rs`, `bridge/src/http/runtime/terminal.rs` and `terminal/`, `bridge/src/http/terminal_upgrade.rs`, `bridge/src/http/listener/write_progress.rs`, `bridge/src/execution/session/snapshots.rs` and the [v1 fixture](fixtures/api/http/terminal-websocket-v1.json) |
 | Trace terminal selection, pane recovery or native retirement | `spa/src/core/httpSession.js`, `spa/src/core/terminalPeerLinks.js`, `spa/src/terminal/webSocketSession.js`, `spa/src/terminal/webSocketBinding.js`, `spa/src/core/terminalWebSocket.js`, `desktop/src/bridge-http-terminal.mjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/main.mjs` |

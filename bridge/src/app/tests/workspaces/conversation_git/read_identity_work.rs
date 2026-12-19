@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use crate::workspace::read_work_counts;
 
 #[test]
@@ -106,7 +107,7 @@ fn task_identity_and_ownership_capture_have_separate_timed_phases() {
     state.warm_snapshot_observations_for_test();
     let clock = FrameClock::new();
     let samples = clock.capture_phases();
-    let state = Arc::new(Mutex::new(state));
+    let state = Arc::new(AppMutex::new(state));
     let timer = clock.frame("mcp.control");
     {
         let app = timer.lock(&state);

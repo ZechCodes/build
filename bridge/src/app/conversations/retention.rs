@@ -12,14 +12,7 @@ impl AppState {
         let Some(owner) = self.entity_of_agent(conversation_id) else {
             return;
         };
-        let roster = if let Some(plan) = self.plans.get_mut(&owner) {
-            &mut plan.agents
-        } else if let Some(run) = self.runs.get_mut(&owner) {
-            &mut run.agents
-        } else {
-            return;
-        };
-        let Some(agent) = roster.by_id_mut(conversation_id) else {
+        let Some((agent, _)) = self.agent_and_store_for_update(&owner, conversation_id) else {
             return;
         };
         // A reset may have committed between pruning and this publication.

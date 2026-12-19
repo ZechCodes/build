@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::v1::reviews::{ReviewBaseSelection, ReviewOpenParams, ReviewReviewer};
+use crate::app::AppMutex;
 use crate::tracker::Actor;
 
 pub(super) fn open_direct(state: &mut AppState, params: ReviewOpenParams, actor: Actor) -> Value {
@@ -242,7 +243,7 @@ fn reset_creator_before_reviewer_delivery(shared_hooks: bool) {
     asked.reviewer = Some(ReviewReviewer::Agent {
         agent_id: reviewer.clone(),
     });
-    let shared = Arc::new(Mutex::new(app));
+    let shared = Arc::new(AppMutex::new(app));
     let job = {
         let mut app = shared.lock().unwrap();
         if shared_hooks {
@@ -358,7 +359,7 @@ fn an_opening_claim_blocks_removal_and_checks_a_new_reclaim_reservation_off_lock
     let home = tempfile::tempdir().unwrap();
     let (_repository, mut app, project) = tracked(home.path());
     let workspace_id = workspace(&mut app, &project, "opening reservation");
-    let shared = Arc::new(Mutex::new(app));
+    let shared = Arc::new(AppMutex::new(app));
     shared.lock().unwrap().self_handle = Some(Arc::downgrade(&shared));
     let asked = json!(params(&workspace_id));
     let job = {

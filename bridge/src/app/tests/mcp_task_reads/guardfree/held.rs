@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 use std::sync::mpsc;
 
 pub(in crate::app::tests::mcp_task_reads) const READ_BUDGET: Duration = Duration::from_millis(100);
@@ -10,7 +11,7 @@ struct HeldApp {
 }
 
 impl HeldApp {
-    fn new(state: Arc<Mutex<AppState>>) -> Self {
+    fn new(state: Arc<AppMutex>) -> Self {
         let (ready, waiting) = mpsc::sync_channel(1);
         let (release, released) = mpsc::channel();
         let thread = std::thread::spawn(move || {

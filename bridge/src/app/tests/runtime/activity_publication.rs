@@ -1,13 +1,14 @@
 //! Actual activity admission, persistence and immutable publication.
 use super::*;
 use crate::app::runtime::pumps::activity_probe::ActivityProbe;
+use crate::app::AppMutex;
 use crate::harness::{ActivityReport, AgentActivity};
 
 const OWNER: &str = "run-activity-publication";
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     session: Arc<dyn AgentSession>,
     key: TabKey,
     agent: String,
@@ -36,7 +37,7 @@ impl Fixture {
         let instance = tab.session_instance.clone().unwrap();
         let clock = crate::timing::FrameClock::reporting_to(Arc::new(|_| {}));
         app.frame_clock = Arc::clone(&clock);
-        let state = Arc::new(Mutex::new(app));
+        let state = Arc::new(AppMutex::new(app));
         let pump = ActivityProbe::new(&state, key.clone(), &session, instance);
         Self {
             _directory: directory,
@@ -60,16 +61,17 @@ impl Fixture {
 #[test]
 fn activity_admission_is_timed_and_named() {
     let fixture = Fixture::new();
+    assert!(fixture.report("warm provider identity"));
     let samples = fixture.clock.capture_phases();
     assert!(fixture.report("observed activity"));
     let captured = samples.snapshot();
     assert_eq!(
-        captured["agent.activity"]["entered.lock"]["count"], 1,
-        "activity admission must join frame timing: {captured}"
+        captured["agent.activity"]["entered.lock"]["count"], 2,
+        "activity admission and installation must join frame timing: {captured}"
     );
     assert_eq!(
         fixture.clock.stats()["methods"]["agent.activity"]["served"],
-        1
+        2
     );
 }
 

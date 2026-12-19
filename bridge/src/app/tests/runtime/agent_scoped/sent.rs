@@ -1,0 +1,263 @@
+use super::*;
+use crate::thread::{MessageDeliveryStatus, ThreadItem};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Like a terminal, this session has no turn-boundary pump. The process
+/// exits during the Sent roster save, before the EOF worker closes its tab.
+struct ExitDuringReceipt(Arc<AtomicBool>);
+
+impl AgentSession for ExitDuringReceipt {
+    fn send_turn(&self, _: &Turn) -> Result<(), HarnessError> {
+        let exited = Arc::clone(&self.0);
+        save_probe::on_next_save(move || exited.store(true, Ordering::SeqCst));
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        if self.0.load(Ordering::SeqCst) {
+            AgentStatus::Ended { code: Some(0) }
+        } else {
+            AgentStatus::Waiting
+        }
+    }
+
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn exited_within(&self, _: Duration) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn end(&self) {}
+    fn backdate_last_output(&self, _: Duration) {}
+}
+
+#[test]
+fn exit_during_sent_save_keeps_receipt_without_restarting_work() {
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let key = &fixture.keys[0];
+    let agent = crate::agent::derived_agent_id(A);
+    let exited = Arc::new(AtomicBool::new(false));
+    let id = "exit-during-sent";
+    {
+        let mut app = state.lock().unwrap();
+        insert_agent_tab(
+            &mut app,
+            &key.root,
+            A,
+            &agent,
+            ExitDuringReceipt(Arc::clone(&exited)),
+        );
+        assert!(!app.entity_agents_working(A));
+    }
+    scoped_post(state, id).unwrap();
+    DeliveryRunner::drain(state, &FrameClock::new().frame("agent.deliver"));
+
+    let app = state.lock().unwrap();
+    let tab = app.session_registry.test_tab(key).unwrap();
+    assert!(tab.live && exited.load(Ordering::SeqCst), "EOF is pending");
+    let store = app.require_store().unwrap();
+    let messages = store.thread_items(&agent).unwrap();
+    assert!(messages.iter().any(|item| matches!(
+        item,
+        ThreadItem::Message(message)
+            if message.operation_id.as_deref() == Some(id)
+                && message.delivery_status == Some(MessageDeliveryStatus::Sent)
+    )));
+    let runs = store.load_all_runs().unwrap();
+    let run = runs.iter().find(|run| run.id == A).unwrap();
+    let saved = run.agents.iter().find(|a| a.id == agent).unwrap();
+    assert!(
+        saved.working_since.is_none(),
+        "dead process was marked Working"
+    );
+    assert!(!app.entity_agents_working(A));
+    assert!(tab.last_delivered_at.is_none());
+}
+
+/// A live terminal with no turn-boundary pump. Pause its first unlocked
+/// status read after the write so an MCP reply can finish that same turn.
+struct WaitingAfterSend {
+    sent: AtomicBool,
+    poll: OffLockGate,
+}
+
+impl AgentSession for WaitingAfterSend {
+    fn send_turn(&self, _: &Turn) -> Result<(), HarnessError> {
+        self.sent.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        if !crate::app::scopes::is_entered() && self.sent.swap(false, Ordering::SeqCst) {
+            self.poll.arrive();
+        }
+        AgentStatus::Waiting
+    }
+
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+    fn end(&self) {}
+    fn backdate_last_output(&self, _: Duration) {}
+}
+
+const OPERATION: &str = "waiting-after-sent";
+const REPLY: &str = "The requested change is complete.";
+
+fn final_reply(app: &mut AppState, agent: &str) -> String {
+    let reply = app
+        .on_agent_mcp_action(
+            A,
+            agent,
+            crate::mcp::BridgeAction::PostThreadMessage {
+                still_working: false,
+                body: REPLY.into(),
+                options: Vec::new(),
+                attachments: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(!app.entity_agents_working(A));
+    reply["message_id"].as_str().unwrap().to_owned()
+}
+
+fn assert_sent(items: &[ThreadItem]) {
+    assert!(items.iter().any(|item| matches!(
+        item,
+        ThreadItem::Message(message)
+            if message.operation_id.as_deref() == Some(OPERATION)
+                && message.delivery_status == Some(MessageDeliveryStatus::Sent)
+    )));
+}
+
+fn assert_reloaded(app: &AppState, agent: &str, report: Option<&str>) {
+    let runs = app.require_store().unwrap().load_all_runs().unwrap();
+    let run = runs.iter().find(|run| run.id == A).unwrap();
+    let saved = run.agents.iter().find(|a| a.id == agent).unwrap();
+    assert_sent(&saved.thread.items);
+    if let Some(id) = report {
+        assert!(saved.thread.items.iter().any(|item| matches!(
+            item,
+            ThreadItem::Message(message)
+                if message.id == id && message.body == REPLY && !message.still_working
+        )));
+    }
+    assert_eq!(saved.working_since.is_some(), report.is_none());
+    assert_eq!(app.entity_agents_working(A), report.is_none());
+}
+
+fn check_waiting_after_send(
+    state: &Arc<AppMutex>,
+    key: &TabKey,
+    initially_working: bool,
+    during_poll: impl FnOnce(&str) -> Option<String>,
+) {
+    let agent = crate::agent::derived_agent_id(A);
+    let (poll, paused) = OffLockGate::new();
+    let (session, instance, binding) = {
+        let mut app = state.lock().unwrap();
+        insert_agent_tab(
+            &mut app,
+            &key.root,
+            A,
+            &agent,
+            WaitingAfterSend {
+                sent: AtomicBool::new(false),
+                poll,
+            },
+        );
+        if initially_working {
+            app.record_agent_working_since(A, &agent, Some(now_rfc3339()));
+        }
+        let tab = app.session_registry.test_tab(key).unwrap();
+        assert!(tab.live && !tab.session.reports_turn_ends());
+        assert_eq!(app.entity_agents_working(A), initially_working);
+        (
+            Arc::clone(&tab.session),
+            tab.session_instance.clone().unwrap(),
+            app.resolve_conversation_address(A, Some(&agent)).unwrap(),
+        )
+    };
+    scoped_post(state, OPERATION).unwrap();
+    let worker = Arc::clone(state);
+    let delivery = std::thread::spawn(move || {
+        DeliveryRunner::drain(&worker, &FrameClock::new().frame("agent.deliver"));
+    });
+    paused.wait_for_arrival();
+    {
+        let app = state.lock().unwrap();
+        assert!(app.delivery_queue.agent_in_flight(key));
+        assert_sent(&app.require_store().unwrap().thread_items(&agent).unwrap());
+        assert_eq!(app.entity_agents_working(A), initially_working);
+    }
+    let report = during_poll(&agent);
+    paused.release();
+    delivery.join().unwrap();
+    let app = state.lock().unwrap();
+    assert!(app.delivery_queue.fixture_is_drained());
+    let tab = app.session_registry.test_tab(key).unwrap();
+    assert!(tab.live && Arc::ptr_eq(&tab.session, &session));
+    assert_eq!(tab.session_instance.as_ref(), Some(&instance));
+    assert_eq!(
+        app.resolve_conversation_address(A, Some(&agent)).unwrap(),
+        binding
+    );
+    assert_reloaded(&app, &agent, report.as_deref());
+}
+
+#[test]
+fn sent_poll_preserves_a_final_reply_before_the_work_clock_started() {
+    let fixture = Fixture::new();
+    check_waiting_after_send(&fixture.state, &fixture.keys[0], false, |agent| {
+        Some(final_reply(&mut fixture.state.lock().unwrap(), agent))
+    });
+}
+
+#[test]
+fn sent_poll_preserves_a_final_reply_that_stopped_an_existing_clock() {
+    let fixture = Fixture::new();
+    check_waiting_after_send(&fixture.state, &fixture.keys[0], true, |agent| {
+        Some(final_reply(&mut fixture.state.lock().unwrap(), agent))
+    });
+}
+
+#[test]
+fn sent_poll_starts_work_when_no_reply_intervenes() {
+    let fixture = Fixture::new();
+    check_waiting_after_send(&fixture.state, &fixture.keys[0], false, |_| None);
+}
+
+#[test]
+fn sent_poll_preserves_the_same_agents_reply_from_another_checkout() {
+    let fixture = super::physical::Alias::new(AgentStatus::Waiting);
+    let original = fixture.turn.tab_key();
+    check_waiting_after_send(&fixture.state, &original, false, |agent| {
+        fixture.redirect();
+        let root = AppState::canonical_root(&fixture.alias);
+        assert_ne!(root, original.root);
+        let mut app = fixture.state.lock().unwrap();
+        let second = insert_agent_tab(
+            &mut app,
+            &root,
+            A,
+            agent,
+            DictatedSession::reporting(AgentStatus::Working),
+        );
+        assert_eq!(app.entity_agent_root(A).unwrap(), root);
+        let first = app.session_registry.test_tab(&original).unwrap();
+        let other = app.session_registry.test_tab(&second).unwrap();
+        assert!(first.live && other.live);
+        let first = first.session_instance.as_ref().unwrap();
+        let other = other.session_instance.as_ref().unwrap();
+        assert_ne!(first.id, other.id);
+        assert_eq!(first.agent_id, other.agent_id);
+        assert_eq!(first.conversation_id, other.conversation_id);
+        Some(final_reply(&mut app, agent))
+    });
+}

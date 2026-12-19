@@ -148,6 +148,7 @@ fn compact_surface_activity_survives_roster_reads_without_surface_bodies() {
 
 #[test]
 fn retained_agent_digest_only_shows_finished_execution_history() {
+    use crate::app::runtime::sessions::{CapturedAgentSurfaces, MintedCallRow};
     use crate::harness::surfaces::{AgentSurfaces, SurfaceAgent, SurfaceShell, SurfaceWorkflow};
 
     let (dir, repo) = init_repo();
@@ -169,11 +170,20 @@ fn retained_agent_digest_only_shows_finished_execution_history() {
                 ..Default::default()
             },
         ],
-        subagents: vec![SurfaceAgent {
-            id: "active-subagent".into(),
-            state: Some("running".into()),
-            ..Default::default()
-        }],
+        subagents: vec![
+            SurfaceAgent {
+                id: "active-subagent".into(),
+                state: Some("running".into()),
+                spawning_call_id: Some("active-call".into()),
+                ..Default::default()
+            },
+            SurfaceAgent {
+                id: "finished-subagent".into(),
+                state: Some("done".into()),
+                spawning_call_id: Some("finished-call".into()),
+                ..Default::default()
+            },
+        ],
         workflows: vec![SurfaceWorkflow {
             id: "active-workflow".into(),
             state: Some("running".into()),
@@ -181,23 +191,44 @@ fn retained_agent_digest_only_shows_finished_execution_history() {
         }],
         ..Default::default()
     };
-    let tab = dictated_agent_tab(
+    let mut tab = dictated_agent_tab(
         &root,
         &run_id,
         &agent_id,
         DictatedSession::reporting(AgentStatus::Working).showing_surfaces(surfaces),
     );
+    for (id, sequence) in [("active-call", 10), ("finished-call", 20)] {
+        tab.call_sequences.insert(
+            id.into(),
+            MintedCallRow {
+                sequence,
+                answered: true,
+            },
+        );
+    }
     state.session_registry.test_insert_tab(key.clone(), tab);
 
     let live = agent_digest(&state, &run_id);
     assert_eq!(live["surfaces"]["shells"][0]["id"], "active-shell");
+    assert_eq!(live["surfaces"]["subagents"][0]["call_sequence"], 10);
     state.session_registry.test_tab_mut(&key).unwrap().live = false;
+    let captured = state
+        .session_registry
+        .agent_digest_facts(&key, true)
+        .unwrap();
+    let CapturedAgentSurfaces::Detail { sequences, .. } = captured.surfaces else {
+        panic!("retained execution has a detail snapshot");
+    };
+    assert_eq!(sequences.len(), 1);
+    assert_eq!(sequences.get("finished-call"), Some(&20));
     let held = agent_digest(&state, &run_id);
     assert_eq!(held["working"], false);
     assert_eq!(held["surfaces"]["shells"].as_array().unwrap().len(), 1);
     assert_eq!(held["surfaces"]["shells"][0]["id"], "done-shell");
     assert!(held["surfaces"].get("workflows").is_none());
-    assert!(held["surfaces"].get("subagents").is_none());
+    assert_eq!(held["surfaces"]["subagents"].as_array().unwrap().len(), 1);
+    assert_eq!(held["surfaces"]["subagents"][0]["id"], "finished-subagent");
+    assert_eq!(held["surfaces"]["subagents"][0]["call_sequence"], 20);
     assert_eq!(
         held["surface_session_generation"],
         live["surface_session_generation"]

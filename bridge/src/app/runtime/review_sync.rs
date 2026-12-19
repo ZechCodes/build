@@ -1,13 +1,13 @@
 //! Daemon registration and post-persistence invalidation only.
-use crate::app::{off_the_workers, AppState};
+use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::{BoardLists, Kind};
 use crate::reviews::sync::{self, ReviewSyncHandle};
 use crate::timing::LoggedAppLock;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 impl AppState {
     /// Explicit daemon startup; constructing an AppState never starts Git work.
-    pub async fn spawn_review_sync(state: Arc<Mutex<AppState>>) -> Option<ReviewSyncHandle> {
+    pub async fn spawn_review_sync(state: Arc<AppMutex>) -> Option<ReviewSyncHandle> {
         let weak = Arc::downgrade(&state);
         let (store, reader) = off_the_workers(move || {
             let app = state.lock().unwrap();
@@ -58,9 +58,9 @@ impl AppState {
 
 /// Held through Git reconciliation, persistence and publication. It closes
 /// the archive race without holding the app mutex over Git or SQL work.
-struct ReviewSyncLease(Weak<Mutex<AppState>>);
+struct ReviewSyncLease(Weak<AppMutex>);
 impl ReviewSyncLease {
-    fn enter(state: &Weak<Mutex<AppState>>, key: &str) -> Option<Self> {
+    fn enter(state: &Weak<AppMutex>, key: &str) -> Option<Self> {
         let shared = state.upgrade()?;
         let mut app = shared.lock().ok()?;
         if app

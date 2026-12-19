@@ -27,7 +27,7 @@ carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Refusals a
 ```
 
 A retry of a committed call returns the same `delivery_id` and `received_at_ms`
-with `duplicate: true`, on any replica sharing the fingerprint key. The receipt
+with `duplicate: true`, on any replica (they share the app's fingerprint key). The receipt
 does not depend on waking the device: if the wake module is missing or the
 notification fails, the call stays committed and the 202 stands. The device
 also finds it on its next collection.
@@ -41,7 +41,7 @@ also finds it on its next collection.
 | 429 | `rate_limited` | Hook budget spent; honour `Retry-After`. |
 | 503 | `queue_full` | The hook's stored backlog is full; `Retry-After: 60`. |
 | 503 | `device_key_unavailable` | The device has no live recipient key. |
-| 503 | `intake_unavailable` | The server's fingerprint key is missing or invalid. Other routes keep working. |
+| 503 | `intake_unavailable` | The server cannot build its queue: its fingerprint key is lost, altered, not openable with the app secret or in conflict with a mounted key file, or the queue failed to build for another reason. No call is stored. Other routes keep working. |
 | 500 | `intake_failed` | Sealing failed; nothing was stored. |
 
 ## Device: `/api/devices/{device_id}/webhooks/…`
@@ -144,7 +144,7 @@ no acceptance seals to it afterwards.
 | 409 | `pending_changed` | Delete refused; `pending` holds the actual count. |
 | 409 | `cursor_conflict` | The cursor was not issued for this read, scope and pairing. |
 | 413 | `request_too_large` | Body over 64 KiB. |
-| 503 | `webhooks_unavailable` | The server's fingerprint key is missing or invalid. |
+| 503 | `webhooks_unavailable` | The server cannot build its queue: its fingerprint key is lost, altered, not openable with the app secret or in conflict with a mounted key file, or the queue failed to build for another reason. Only the routes that read or write the queue return it: listing hooks, registering a hook and call history. Credential rotation, hook deletion and the recipient-key routes do not need the queue. |
 
 ## Wake
 

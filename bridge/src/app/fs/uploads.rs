@@ -3,10 +3,11 @@ use super::deferred::{FileTarget, PreparedFile};
 use super::{AppState, FileScope};
 use crate::api::v1::git::{FsUploadBeginParams, FsUploadChunkParams, FsUploadIdParams};
 use crate::api::ApiError;
+use crate::app::AppMutex;
 use crate::carrier::{Opening, SessionSender};
 use crate::scoped_upload::{Destination, StagedFile};
+use crate::staging_ledger::StagingLedger;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -132,35 +133,6 @@ impl Upload {
 }
 
 impl AppState {
-    pub fn sweep_stale_uploads(&self) -> usize {
-        let mut roots: HashSet<PathBuf> = self.worktree_roots().into_values().collect();
-        for project in self.projects.iter() {
-            roots.insert(project.repo_path.clone());
-            roots.extend(project.sources.iter().map(|source| source.path.clone()));
-        }
-        for workspace in self.workspaces.list(None) {
-            roots.insert(workspace.root.clone());
-            roots.extend(
-                workspace
-                    .directories
-                    .iter()
-                    .map(|directory| directory.path.clone()),
-            );
-        }
-        for (id, run) in &self.runs {
-            roots.insert(self.run_git_root(id, &run.worktree.path));
-        }
-        let roots: HashSet<PathBuf> = roots
-            .into_iter()
-            .filter_map(|root| std::fs::canonicalize(root).ok())
-            .collect();
-        let active: HashSet<String> = self.uploads.keys().cloned().collect();
-        roots
-            .iter()
-            .map(|root| crate::scoped_upload::remove_stale_uploads(root, &active))
-            .sum()
-    }
-
     /// Collect dead binding resources under the app lock; staging is disposed
     /// by the caller after releasing it. A claimed finish retains its worker
     /// reference and settles publication even when its map entry is removed.
@@ -191,7 +163,7 @@ impl AppState {
             .any(|upload| upload.root.starts_with(root))
     }
 
-    pub fn spawn_upload_reaper(state: Arc<Mutex<AppState>>, interval: Duration) {
+    pub fn spawn_upload_reaper(state: Arc<AppMutex>, interval: Duration) {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(interval).await;
@@ -393,6 +365,7 @@ impl AppState {
         upload.root = prepared.root.clone();
         self.uploads.get_mut(&id).expect("admitted upload").root = prepared.root.clone();
         let work = upload.clone();
+        let ledger = StagingLedger::for_process(&self.state_root);
         Ok(self.defer_file(
             move || {
                 #[cfg(test)]
@@ -402,7 +375,7 @@ impl AppState {
                 let path = destination.path().to_string();
                 let mut file = work.file.lock().unwrap();
                 work.validate()?;
-                let staged = destination.stage(&id, params.replace.unwrap_or(false))?;
+                let staged = destination.stage(&id, params.replace.unwrap_or(false), &ledger)?;
                 *file = Some(UploadFile {
                     staged,
                     received: 0,
@@ -647,8 +620,15 @@ mod binding_resources {
         )
     }
 
-    fn upload(root: &Path, context: &SessionSender) -> Upload {
+    fn upload(root: &Path, state: &Path, context: &SessionSender) -> Upload {
         let destination = Destination::open(root, "", "finished.txt").unwrap();
+        let staged = destination
+            .stage(
+                &uuid::Uuid::new_v4().to_string(),
+                false,
+                &StagingLedger::for_process(state),
+            )
+            .unwrap();
         Upload {
             target: FileTarget::host(root.to_path_buf()),
             root: root.to_path_buf(),
@@ -660,7 +640,7 @@ mod binding_resources {
             size: 0,
             last_chunk_at: Instant::now(),
             file: Arc::new(Mutex::new(Some(UploadFile {
-                staged: destination.stage("binding-upload", false).unwrap(),
+                staged,
                 received: 0,
             }))),
             lifecycle: Arc::new(AtomicU8::new(ACTIVE)),
@@ -676,7 +656,7 @@ mod binding_resources {
         let state = tempfile::tempdir().unwrap();
         let mut app = AppState::new_unrooted(state.path(), "main", true, "unused.sock");
         app.uploads
-            .insert("upload".into(), upload(root.path(), &old));
+            .insert("upload".into(), upload(root.path(), state.path(), &old));
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
         assert!(app
             .fs_upload_abort(
@@ -714,7 +694,8 @@ mod binding_resources {
     fn publication_claim_settles_after_binding_replacement() {
         let root = tempfile::tempdir().unwrap();
         let (old, live) = context(Opening::new(), 1);
-        let upload = upload(root.path(), &old);
+        let state = tempfile::tempdir().unwrap();
+        let upload = upload(root.path(), state.path(), &old);
         upload.claim_publication().unwrap();
         live.store(false, Ordering::Release);
         assert!(upload.try_cancel().is_err());
@@ -728,7 +709,8 @@ mod binding_resources {
     fn replaced_binding_cannot_continue_or_publish_its_upload() {
         let root = tempfile::tempdir().unwrap();
         let (old, live) = context(Opening::new(), 1);
-        let upload = upload(root.path(), &old);
+        let state = tempfile::tempdir().unwrap();
+        let upload = upload(root.path(), state.path(), &old);
         live.store(false, Ordering::Release);
         assert!(upload.validate().is_err());
         assert!(upload.claim_publication().is_err());

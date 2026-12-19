@@ -13,6 +13,7 @@ mod measurements;
 use self::measurements::SqlMeasurements;
 use super::*;
 use crate::app::tests::tracker::{filed, tracked};
+use crate::app::AppMutex;
 use crate::carrier::testing::{
     client_request, session_init, sql_worker_count, within_patience, ChannelWire,
 };
@@ -447,7 +448,7 @@ impl HistorySample {
 struct Sample {
     _state_root: tempfile::TempDir,
     _repo_home: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     clock: Arc<FrameClock>,
     intake: Arc<FrameIntake>,
     wire: ChannelWire,

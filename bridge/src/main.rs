@@ -58,7 +58,7 @@ mod daemon_secrets;
 use std::sync::Arc;
 use std::time::Duration;
 
-use build_bridge::app::AppState;
+use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::FrameIntake;
 use build_bridge::config::{self, BridgeConfig};
 use build_bridge::execution::ExecutionService;
@@ -872,11 +872,11 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // agent can create work in state that might be discarded. The local health
     // beat still proves the daemon initialized and its app lock is responsive.
     wait_for_update_probation(&runtime.config).await;
-    sweep_startup_artifacts(
-        app.clone(),
-        build_bridge::harness::secret_profile_registry_root(&runtime.harness_context.state_root),
-    )
+    sweep_startup_secret_profiles(build_bridge::harness::secret_profile_registry_root(
+        &runtime.harness_context.state_root,
+    ))
     .await;
+    clean_startup_upload_staging(runtime.harness_context.state_root.clone());
     // The relay socket redials on the liveness runtime while RTC is allowed. The main thread waits for the signal that ends the
     // daemon; the socket task is aborted then, which is the socket generation
     // ending the way every other end does (`relay::RelayConnection`'s drop).
@@ -1078,7 +1078,7 @@ impl ShutdownSignals {
 /// `Reachability` is the one thing both the relay loop and the presence beats
 /// already agree on.
 fn spawn_resume_after_restart(
-    app: std::sync::Arc<std::sync::Mutex<AppState>>,
+    app: std::sync::Arc<AppMutex>,
     tasks_dir: std::path::PathBuf,
     reachable: Reachability,
 ) -> (
@@ -1136,6 +1136,25 @@ fn spawn_resume_after_restart(
     (task, custody_ready)
 }
 
+/// Removes the upload staging that earlier processes of this bridge left
+/// unsettled, by the markers in the state directory. A marker names a
+/// directory on a project source, which can sit on a slow or dead mount, so
+/// this runs outside runtime workers and nothing waits for it.
+fn clean_startup_upload_staging(state_root: std::path::PathBuf) {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let report = match build_bridge::staging_ledger::clean_previous_uploads(&state_root) {
+            Ok(cleanup) if cleanup == Default::default() => return,
+            Ok(cleanup) => format!(
+                "upload staging cleanup: removed {}, left {}, deferred {}",
+                cleanup.removed, cleanup.left, cleanup.deferred
+            ),
+            Err(_) => "upload staging cleanup unavailable".to_string(),
+        };
+        let _ = writeln!(std::io::stderr().lock(), "{report}");
+    });
+}
+
 /// Stage cleanup is startup I/O and runs outside runtime workers.
 async fn sweep_startup_secret_profiles(registry_root: std::path::PathBuf) {
     use std::io::Write;
@@ -1153,20 +1172,6 @@ async fn sweep_startup_secret_profiles(registry_root: std::path::PathBuf) {
     }
 }
 
-/// Transient artifact cleanup runs before agents resume, outside runtime workers.
-async fn sweep_startup_artifacts(
-    app: Arc<std::sync::Mutex<AppState>>,
-    registry_root: std::path::PathBuf,
-) {
-    sweep_startup_secret_profiles(registry_root).await;
-    let removed = tokio::task::spawn_blocking(move || app.lock().unwrap().sweep_stale_uploads())
-        .await
-        .expect("startup upload cleanup completed");
-    if removed > 0 {
-        eprintln!("Removed {removed} orphaned upload staging files");
-    }
-}
-
 async fn wait_for_update_probation(config: &BridgeConfig) {
     if config.channel == config::Channel::Dev {
         return;
@@ -1180,13 +1185,13 @@ async fn wait_for_update_probation(config: &BridgeConfig) {
     }
 }
 
-fn spawn_update_checks(config: &BridgeConfig, app: Arc<std::sync::Mutex<AppState>>) {
+fn spawn_update_checks(config: &BridgeConfig, app: Arc<AppMutex>) {
     if config.channel == config::Channel::Prod {
         AppState::spawn_update_checks(app, Duration::from_secs(5));
     }
 }
 
-fn spawn_update_heartbeat(config: &BridgeConfig, app: std::sync::Arc<std::sync::Mutex<AppState>>) {
+fn spawn_update_heartbeat(config: &BridgeConfig, app: std::sync::Arc<AppMutex>) {
     if config.channel == config::Channel::Dev {
         return;
     }
@@ -1707,6 +1712,38 @@ mod tests {
         assert_eq!(
             values["BRIDGE_MCP_SOCKET"],
             "/home/dev/.build/worktrees/build-bridge-mcp.sock"
+        );
+    }
+
+    /// Startup cleanup once walked every project tree for upload staging with
+    /// the app lock held, and client frames waited 53 s behind it (#27). What
+    /// runs between update probation and the relay dial is handed no app
+    /// state, so it has no app lock to take. Upload staging is cleaned there
+    /// from the state directory's markers alone (#42).
+    #[test]
+    fn startup_cleanup_before_the_relay_dial_is_handed_no_app_state() {
+        let source = include_str!("main.rs");
+        let daemon = &source[source.find("async fn run_daemon(").unwrap()..];
+        let probation = daemon.find("wait_for_update_probation(").unwrap();
+        let dial = daemon.find("liveness.spawn(relay_forever(").unwrap();
+        let cleanup: Vec<&str> = daemon[probation..dial]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        let cleanup = cleanup.join("\n");
+        assert!(
+            !cleanup.contains("app"),
+            "startup cleanup is handed the app:\n{cleanup}"
+        );
+        assert!(
+            cleanup.contains("sweep_startup_secret_profiles("),
+            "the startup cleanup is not between probation and the relay dial:\n{cleanup}"
+        );
+        assert!(
+            cleanup.contains(
+                "clean_startup_upload_staging(runtime.harness_context.state_root.clone());"
+            ),
+            "upload staging cleanup is not handed the state directory alone:\n{cleanup}"
         );
     }
 

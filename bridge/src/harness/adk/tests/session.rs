@@ -87,6 +87,8 @@ fn a_turn_that_ended_between_a_create_and_its_answer_leaves_the_ledger_nothing_p
 }
 #[test]
 fn a_live_session_answers_with_the_snapshot_its_reader_built() {
+    use crate::harness::surfaces::surface_read_work;
+
     let session = open(&stream_json_harness(&[
         TASK_STARTED,
         TASK_NOTIFICATION,
@@ -98,7 +100,13 @@ fn a_live_session_answers_with_the_snapshot_its_reader_built() {
     session.send_turn(&Turn::new("run the job")).unwrap();
     wait_for_status(&session, AgentStatus::Waiting);
 
-    let surfaces = session.surfaces().expect("the session read one shell");
+    let (scans, snapshots) = surface_read_work();
+    let listed = session.surface_activity();
+    assert_eq!(surface_read_work(), (scans, snapshots));
+    let (surfaces, detail_activity) = session.surfaces_with_activity();
+    assert_eq!(detail_activity, listed);
+    assert_eq!(surface_read_work(), (scans, snapshots + 1));
+    let surfaces = surfaces.expect("the session read one shell");
 
     assert_eq!(surfaces.shells.len(), 1, "{surfaces:?}");
     assert_eq!(surfaces.shells[0].state.as_deref(), Some("done"));

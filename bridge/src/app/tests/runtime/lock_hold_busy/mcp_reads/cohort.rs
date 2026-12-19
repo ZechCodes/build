@@ -1,5 +1,6 @@
 //! Same seed and writers in each comparison, with optional heavy read bursts.
 use super::*;
+use crate::app::AppMutex;
 
 #[derive(Default)]
 struct Overlap {
@@ -164,7 +165,7 @@ fn assert_load(load: Load, completed: usize, overlap: &Overlap, measurements: &V
 }
 
 struct Reader {
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     plane: Arc<ControlPlane>,
     fixture: Arc<Fixture>,
     agent: String,

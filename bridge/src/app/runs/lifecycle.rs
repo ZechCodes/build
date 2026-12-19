@@ -1,3 +1,4 @@
+use crate::app::scopes::ScopeKey;
 use crate::app::{
     abandoned_branch_summary, close_abandoned_run_conversations, err, model_choice_from,
     parse_viewing_context, reconcile_missing_run_worktree, record_current_stage_started,
@@ -510,12 +511,9 @@ impl AppState {
     /// Forget every trace of a run whose record has been deleted. The map entry
     /// itself went in the decide phase; this is the bookkeeping beside it.
     pub(in crate::app) fn forget_run(&mut self, run_id: &str) {
-        self.committed_entities.forget(run_id);
-        self.projects.unbind_entity(run_id);
-        self.board.attention_mut().remove_entity_clocks(run_id);
         self.board.diff_mut().remove_run_files_changed_at(run_id);
         self.invalidate_run_stat(run_id);
-        self.forget_live_roster_entity(run_id);
+        self.retire_record(ScopeKey::Run(run_id.into()));
         self.retire_entity_hooks(run_id);
     }
 

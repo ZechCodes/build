@@ -37,6 +37,7 @@ use terminal_upgrade::{wait_for_stop, TerminalUpgrade};
     )
 ))]
 mod client_source;
+mod peer_close;
 mod write_progress;
 
 #[cfg(any(
@@ -48,6 +49,7 @@ mod write_progress;
 ))]
 pub(super) use client_source::with_connector_sources;
 
+use peer_close::PeerClose;
 pub(in crate::http) use write_progress::TcpWriteProgress;
 
 pub const AUTHORITY_RECHECK: std::time::Duration = std::time::Duration::from_millis(25);
@@ -79,6 +81,8 @@ struct AuthorityState {
     pending_write: AtomicBool,
     // Zero until the terminal upgrade. Then counts TCP bytes plus one.
     write_progress: AtomicU64,
+    peer_closed: AtomicBool,
+    peer_close: tokio::sync::Notify,
     #[cfg(test)]
     stall_cut: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
@@ -99,6 +103,25 @@ pub struct OutputTicket {
 impl OutputAuthority {
     pub(in crate::http) fn track_write_progress(&self) {
         self.0.write_progress.store(1, Ordering::Relaxed);
+    }
+
+    /// Resolves once the client is seen to have closed its side of the
+    /// connection. A handler that waits before it reads the request body
+    /// races its wait against this, because Hyper is not reading the socket
+    /// for it then. Never resolves for a connection that could not be
+    /// watched, nor for a close stuck behind unread body (`peer_close`).
+    pub(in crate::http) async fn peer_closed(&self) {
+        let closed = self.0.peer_close.notified();
+        tokio::pin!(closed);
+        closed.as_mut().enable();
+        if !self.0.peer_closed.load(Ordering::Acquire) {
+            closed.await;
+        }
+    }
+
+    fn peer_has_closed(&self) {
+        self.0.peer_closed.store(true, Ordering::Release);
+        self.0.peer_close.notify_waiters();
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -452,6 +475,7 @@ async fn connection(
 ) -> io::Result<()> {
     socket.set_nodelay(true)?;
     let authority = OutputAuthority::default();
+    let peer_close = PeerClose::watch(&socket);
     let socket = TcpWriteProgress::new(socket, authority.clone());
     let stream = tokio::select! {
         accepted = timeout(limits::HEADER_TIMEOUT, acceptor.accept(socket)) => {
@@ -460,15 +484,18 @@ async fn connection(
         _ = stop.changed() => return Ok(()),
     };
     let (upgrade, mut job) = TerminalUpgrade::new(terminal_sockets, stop.clone());
-    drive_http(
+    let http = drive_http(
         stream,
         peer,
         router,
         stop.clone(),
         upgrade,
         authority.clone(),
-    )
-    .await?;
+    );
+    tokio::select! {
+        served = http => served?,
+        never = peer_close.publish(&authority) => match never {},
+    }
     if let Ok(job) = job.try_recv() {
         tokio::select! {
             biased;

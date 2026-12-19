@@ -3,6 +3,7 @@ use super::*;
 use crate::app::observation_reads::capture_metrics;
 use crate::app::read_view::{ReadView, SnapshotDelta};
 use crate::app::snapshot_projection::work_counts;
+use crate::app::AppMutex;
 use std::collections::BTreeSet;
 
 /// Isolate incremental input publication from the separately tested bootstrap
@@ -58,7 +59,7 @@ fn assert_owner_capture(
     }
 }
 
-fn fixture() -> (tempfile::TempDir, Arc<Mutex<AppState>>, String) {
+fn fixture() -> (tempfile::TempDir, Arc<AppMutex>, String) {
     let (dir, repo) = init_repo();
     let mut app = qa_state(&repo, dir.path());
     let mut owners = Vec::new();
@@ -284,7 +285,8 @@ fn observation_rejected_owner_delta_keeps_pending_wire_and_input_retry() {
     app.runs.remove(&owner);
     // A permanent removal also retires the committed checkpoint. Leaving it
     // installed would correctly defer publication as a temporarily borrowed owner.
-    app.committed_entities.forget(&owner);
+    app.committed_entities
+        .forget(&crate::app::scopes::ScopeKey::Run(owner.clone()));
     capture_metrics::start();
     app.publish_snapshot_projection();
     let retries = capture_metrics::take();

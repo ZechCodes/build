@@ -4,6 +4,7 @@ mod registration;
 mod rescope;
 
 use super::*;
+use crate::app::AppMutex;
 use crate::execution::session::{DeliveryError, Opening, ReplySink, VerifiedCaller};
 use crate::secrets::edit::{EditReply, ReceiptIntent};
 use crate::secrets::upload::{EditContext, EditExpiry};
@@ -162,7 +163,7 @@ fn assert_full_writer(tx: &Transaction<'_>) {
 
 struct Fixture {
     _root: tempfile::TempDir,
-    app: Arc<Mutex<crate::app::AppState>>,
+    app: Arc<AppMutex>,
     store: Store,
     service: SecretService,
     witness: Arc<Witness>,
@@ -199,7 +200,7 @@ impl Fixture {
         .unwrap();
         let store = app.attached_store_for_test().unwrap();
         let service = app.secret_service().unwrap();
-        let app = Arc::new(Mutex::new(app));
+        let app = Arc::new(AppMutex::new(app));
         let witness = Arc::new(Witness::default());
         {
             let mut app = app.lock().unwrap();

@@ -14,7 +14,7 @@ import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from litestar import get
 from litestar.testing import AsyncTestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from buildapp.db_test_support import asgi_app, create_skrift_tables, engine_for, file_session_maker, in_memory_session_maker
 from buildapp.test_webhook_crypto import _decode_plaintext, _open
@@ -24,7 +24,22 @@ from buildapp.webhook_intake import DEFAULT_WAKE_TIMEOUT, HookRateLimit, Webhook
 from buildapp.webhook_intake_controller import INTAKE_PATH, TOKEN_HEADER, WebhookIntakeController
 from buildapp.webhook_models import HostedWebhookDelivery
 from buildapp.webhook_queue import WebhookQueue
-from buildapp.webhook_queue_provider import KEY_FILE_ENV
+from buildapp.webhook_fingerprint_key import KEY_FILE_ENV
+from buildapp.webhook_key_models import HostedWebhookKeyWrap
+from buildapp.webhook_key_test_support import (
+    APP_SECRET,
+    OTHER_APP_SECRET,
+    SYNTHETIC,
+    FailingKeyStore,
+    an_error_calls_it_unexpected,
+    markers,
+    mount_key_file,
+    quotes,
+    replica,
+    type_name,
+    unexpected_failures,
+    wraps,
+)
 from buildapp.webhook_queue_test_support import FINGERPRINT_KEY, FakeClock, registration
 from buildapp.webhook_recipient_keys import RecipientKeys
 
@@ -372,7 +387,7 @@ async def test_without_a_wake_module_the_receipt_is_unchanged(world, monkeypatch
         assert (await post(client, world)).status_code == 202
 
 
-# Configuration and replicas
+# The app's own key, and replicas
 
 
 def key_file(tmp_path, raw=FINGERPRINT_KEY):
@@ -381,35 +396,88 @@ def key_file(tmp_path, raw=FINGERPRINT_KEY):
     return path
 
 
+def replica_over(sessions):
+    """An app process with no queue preset: its first call builds one on the app's key."""
+    return asgi_app([WebhookIntakeController, unrelated], session_maker=sessions)
+
+
+async def test_first_use_needs_no_mounted_key_and_every_replica_agrees(tmp_path, monkeypatch, app_secret):
+    monkeypatch.delenv(KEY_FILE_ENV, raising=False)
+    sessions = file_session_maker(tmp_path / "shared.db")
+    await create_skrift_tables(engine_for(sessions))
+    world = await World(sessions, FakeClock()).pair()
+    replies = []
+    for app in (replica_over(sessions), replica_over(file_session_maker(tmp_path / "shared.db"))):
+        async with AsyncTestClient(app=app) as client:
+            replies.append(await post(client, world, **{"idempotency-key": "first-use"}))
+    first, again = replies
+    assert first.status_code == 202 and first.json()["duplicate"] is False
+    assert again.status_code == 202 and again.json() == {**first.json(), "duplicate": True}
+    assert await delivery_count(world) == 1 and len(await markers(sessions)) == 1
+
+
 @pytest_asyncio.fixture
-async def keyless_client(world, monkeypatch, tmp_path):
-    """Started in setup: app startup reconfigures logging, which would drop caplog's
-    handler if it ran inside the test body."""
-    monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "fingerprint-key"))
-    app = asgi_app([WebhookIntakeController, unrelated], session_maker=world.sessions)
-    async with AsyncTestClient(app=app) as client:
+async def cold_client(world, monkeypatch, app_secret):
+    """A replica that has opened no key yet. Started in setup: app startup reconfigures
+    logging, which would drop caplog's handler if it ran inside the test body."""
+    monkeypatch.delenv(KEY_FILE_ENV, raising=False)
+    async with AsyncTestClient(app=replica_over(world.sessions)) as client:
         yield client
 
 
-async def test_a_missing_fingerprint_key_closes_intake_only(keyless_client, world, caplog, tmp_path):
+async def test_a_lost_key_closes_intake_only_and_is_never_replaced(cold_client, world, caplog):
+    key = await replica(world.sessions).key()
+    async with world.sessions.begin() as db:
+        await db.execute(delete(HostedWebhookKeyWrap))
     with caplog.at_level(logging.DEBUG):
-        reply = await post(keyless_client, world)
-        assert (await keyless_client.get("/api/unrelated")).status_code == 200
-    assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
-    assert str(tmp_path) not in caplog.text and world.hook.secret not in caplog.text
-    assert KEY_FILE_ENV in caplog.text
+        for _attempt in range(2):
+            reply = await post(cold_client, world)
+            assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+        assert (await cold_client.get("/api/unrelated")).status_code == 200
+    assert "its wrapped key is missing" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET) and world.hook.secret not in caplog.text
     assert await delivery_count(world) == 0
+    assert len(await markers(world.sessions)) == 1 and await wraps(world.sessions) == []
 
 
-async def test_an_invalid_fingerprint_key_closes_intake(world, monkeypatch, tmp_path):
-    monkeypatch.setenv(KEY_FILE_ENV, str(key_file(tmp_path, b"short")))
-    async with AsyncTestClient(app=asgi_app([WebhookIntakeController], session_maker=world.sessions)) as client:
-        assert (await post(client, world)).json() == {"error": "intake_unavailable"}
+@pytest.mark.parametrize("failure", unexpected_failures(), ids=type_name)
+async def test_an_unexpected_failure_closes_intake_only_and_its_text_goes_nowhere(cold_client, world, caplog, failure):
+    cold_client.app.state.webhook_key_store = FailingKeyStore(failure)
+    with caplog.at_level(logging.DEBUG):
+        reply = await post(cold_client, world)
+        assert (await cold_client.get("/api/unrelated")).status_code == 200
+    assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+    assert an_error_calls_it_unexpected(caplog.records, "webhook intake unavailable", failure)
+    assert not quotes(caplog.text + reply.text + str(reply.headers), SYNTHETIC)
+    assert await delivery_count(world) == 0 and await markers(world.sessions) == []
 
 
-async def test_intake_recovers_when_the_key_is_projected_without_a_restart(keyless_client, world, tmp_path):
+async def test_an_app_secret_unlike_the_restored_rows_closes_intake_and_makes_no_key(cold_client, world, caplog):
+    key = await replica(world.sessions, OTHER_APP_SECRET).key()  # rows from another deployment's secret
+    with caplog.at_level(logging.DEBUG):
+        reply = await post(cold_client, world)
+    assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+    assert "does not match" in caplog.text
+    assert not quotes(caplog.text, key, APP_SECRET, OTHER_APP_SECRET)
+    assert await delivery_count(world) == 0 and len(await wraps(world.sessions)) == 1
+
+
+async def test_an_invalid_mounted_key_closes_intake_only_and_makes_no_key(cold_client, world, monkeypatch, tmp_path, caplog):
+    mount_key_file(monkeypatch, tmp_path, base64.b64encode(b"short"))
+    with caplog.at_level(logging.DEBUG):
+        reply = await post(cold_client, world)
+        assert (await cold_client.get("/api/unrelated")).status_code == 200
+    assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+    assert KEY_FILE_ENV in caplog.text
+    assert str(tmp_path) not in caplog.text and world.hook.secret not in caplog.text
+    assert await delivery_count(world) == 0 and await markers(world.sessions) == []
+
+
+async def test_intake_adopts_a_key_projected_without_a_restart_and_then_needs_no_mount(
+    cold_client, world, monkeypatch, tmp_path,
+):
     async def send():
-        return await post(keyless_client, world, **{"idempotency-key": "projection"})
+        return await post(cold_client, world, **{"idempotency-key": "projection"})
 
     async def assert_unavailable():
         reply = await send()
@@ -425,8 +493,7 @@ async def test_intake_recovers_when_the_key_is_projected_without_a_restart(keyle
         pending.symlink_to(name, target_is_directory=True)
         pending.replace(tmp_path / "..data")
 
-    await assert_unavailable()
-    await assert_unavailable()
+    monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "fingerprint-key"))
     (tmp_path / "fingerprint-key").symlink_to("..data/fingerprint-key")
     encoded = base64.b64encode(FINGERPRINT_KEY)
     project("truncated", encoded[:-4])
@@ -436,12 +503,35 @@ async def test_intake_recovers_when_the_key_is_projected_without_a_restart(keyle
     project("valid", encoded)
     first = await send()
     assert first.status_code == 202 and first.json()["duplicate"] is False
-    retry = await send()
+    [marker] = await markers(world.sessions)
+    assert marker.source == "adopted"
+    monkeypatch.delenv(KEY_FILE_ENV)  # the mount is removed in a later change
+    async with AsyncTestClient(app=replica_over(world.sessions)) as restarted:
+        for client in (cold_client, restarted):
+            retry = await post(client, world, **{"idempotency-key": "projection"})
+            assert retry.status_code == 202 and retry.json() == {**first.json(), "duplicate": True}
+        assert await delivery_count(world) == 1  # before the restarted app disposes the engine
+
+
+async def test_a_mounted_key_unlike_the_stored_key_closes_intake_until_they_agree(
+    cold_client, world, monkeypatch, tmp_path, caplog,
+):
+    first = await post(cold_client, world, **{"idempotency-key": "before"})
+    assert first.status_code == 202
+    key = await replica(world.sessions).key()
+    path = mount_key_file(monkeypatch, tmp_path)
+    with caplog.at_level(logging.DEBUG):
+        for _attempt in range(2):
+            reply = await post(cold_client, world, **{"idempotency-key": "before"})
+            assert reply.status_code == 503 and reply.json() == {"error": "intake_unavailable"}
+    assert "differ" in caplog.text and not quotes(caplog.text, key, FINGERPRINT_KEY, APP_SECRET)
+    assert len(await wraps(world.sessions)) == 1 and await delivery_count(world) == 1
+    path.unlink()
+    retry = await post(cold_client, world, **{"idempotency-key": "before"})
     assert retry.status_code == 202 and retry.json() == {**first.json(), "duplicate": True}
-    assert await delivery_count(world) == 1
 
 
-async def test_a_retry_through_another_replica_after_rotation_is_still_a_duplicate(tmp_path, monkeypatch):
+async def test_a_retry_through_another_replica_after_rotation_is_still_a_duplicate(tmp_path, monkeypatch, app_secret):
     sessions = file_session_maker(tmp_path / "shared.db")
     await create_skrift_tables(engine_for(sessions))
     world = await World(sessions, FakeClock()).pair()

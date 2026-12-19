@@ -1,5 +1,5 @@
 use super::{project_agent::project_agent, tracker::tracked};
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::thread::ThreadItem;
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind};
 
@@ -554,7 +554,7 @@ async fn custody_starts_without_clients_and_wakes_on_committed_entry() {
 }
 
 async fn wait_for_notice(
-    state: &std::sync::Arc<std::sync::Mutex<AppState>>,
+    state: &std::sync::Arc<AppMutex>,
     owner: &str,
     coordinator: &str,
     title: &str,

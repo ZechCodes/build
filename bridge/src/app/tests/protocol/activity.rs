@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 pub(in crate::app::tests) fn activity_rows(
     thread: &crate::thread::Thread,
@@ -179,7 +180,7 @@ async fn the_activity_stream_closing_ends_the_session_the_way_a_pty_eof_does() {
 /// set, because a real provider change sets both and a test that moved only
 /// one would prove the daemon agrees with itself when it does not.
 pub(in crate::app::tests) fn run_on_a_headless_provider(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &std::path::Path,
     run_id: &str,
     spec: HarnessSpec,
@@ -330,7 +331,7 @@ async fn a_headless_agent_turns_a_message_into_activity_and_leaves() {
 /// already holds — so a test that slept a guess could not tell an answer
 /// that had not arrived yet from one that never would.
 async fn tool_calls_after_a_turn(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     handler: &FrameHandler,
     repo: &std::path::Path,
     run_id: &str,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 /// An approved single-doc plan on a side orchestrator, played by hand (write
 /// the doc, report `done(phase=plan)`, approve) — the app-level twin of the
@@ -461,7 +462,7 @@ fn a_crashed_agent_reports_what_it_printed_before_it_died() {
 /// finished echoing whatever it was just handed. A test that then backdates
 /// the stamp is not racing the reader thread for the last word on when this
 /// terminal painted.
-async fn wait_for_pty_quiet(state: &Arc<Mutex<AppState>>, key: &TabKey, quiet: Duration) {
+async fn wait_for_pty_quiet(state: &Arc<AppMutex>, key: &TabKey, quiet: Duration) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         let idle = state

@@ -1,12 +1,15 @@
 use super::super::stall_activity::is_stall_maintenance_message;
 use super::compaction::has_qualified_compaction_command;
+use crate::app::runtime::agents::scoped::drain::covers_turn;
+use crate::app::scopes::{ScopeKey, ScopeMode};
 use crate::app::workspaces::reserved_holds;
 use crate::app::{AppState, SettlingHandle, Spawned, TabKey};
 use crate::models::ModelChoice;
 use crate::operation::{OperationPayload, OperationReceipt};
 use crate::orchestrator::{ActivePlan, ActiveRun, AgentTurn};
 use crate::store::now_rfc3339;
-use crate::timing::FrameClock;
+use crate::timing::{FrameClock, LockedFor};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// An [`AgentTurn`] addressed to a worktree, waiting for the state lock to be
@@ -21,10 +24,9 @@ pub(in crate::app) struct PendingAgentTurn {
     /// Durable reviewer operation this turn delivers. Lifecycle turns predate
     /// operation receipts and carry none.
     pub(in crate::app) operation_id: Option<String>,
-    /// The worktree the agent that hears this turn works in. Canonical at
-    /// construction — every site that builds a turn passes it through
-    /// `AppState::canonical_root` — so [`Self::tab_key`] is a field read and
-    /// makes no filesystem call under the app mutex.
+    /// Physical checkout captured when accepting the turn. Retry and
+    /// recovery copy this identity even if a symlink now occupies its path.
+    /// Only the owner's live path is resolved again before provider effects.
     pub(in crate::app) root: std::path::PathBuf,
     /// The plan/run whose lifecycle this turn moves.
     pub(in crate::app) owner: String,
@@ -69,7 +71,8 @@ impl PendingAgentTurn {
         let payload = delivery.payload.as_ref()?;
         Some(Self {
             operation_id: Some(receipt.operation_id.clone()),
-            root: AppState::canonical_root(&delivery.root),
+            // Recovery must not follow a symlink installed after acceptance.
+            root: delivery.root.clone(),
             owner: delivery.owner_id.clone(),
             agent_id: delivery.agent_id.clone(),
             conversation_id: receipt.conversation_id.clone(),
@@ -429,6 +432,42 @@ fn waits_for_compaction(compacting_first: &[(String, String)], turn: &PendingAge
             .any(|(owner, agent_id)| *owner == turn.owner && *agent_id == turn.agent_id)
 }
 
+// Address a queued turn even when two records share a tab or conversation.
+#[derive(Eq, Hash, PartialEq)]
+struct DrainTarget {
+    tab: TabKey,
+    owner: String,
+    conversation: String,
+}
+
+impl From<&PendingAgentTurn> for DrainTarget {
+    fn from(turn: &PendingAgentTurn) -> Self {
+        Self {
+            tab: turn.tab_key(),
+            owner: turn.owner.clone(),
+            conversation: turn.conversation_id.clone(),
+        }
+    }
+}
+
+impl LockedFor<'_, AppState> {
+    /// Verify coverage against the live grant, then remove turns and issue
+    /// their tickets before this guard can be released.
+    pub(in crate::app) fn take_pending_turns(&mut self) -> PendingTurns {
+        if self
+            .reservation()
+            .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+        {
+            return self.take_device_turns();
+        }
+        let context = self.read_context.load_full();
+        let allowed = self.delivery_targets(|turn| {
+            !self.delivery_turn_held(turn) && covers_turn(self, context.as_deref(), turn)
+        });
+        self.take_unheld_turns(|turn| !allowed.contains(&DrainTarget::from(turn)))
+    }
+}
+
 impl AppState {
     /// Every agent whose compaction waits for its current turn to end, whose
     /// session reports that end, so its status pump can release a turn held
@@ -458,31 +497,53 @@ impl AppState {
             .collect()
     }
 
+    pub(in crate::app) fn delivery_turn_held(&self, turn: &PendingAgentTurn) -> bool {
+        self.pending_rows
+            .iter()
+            .any(|row| row.entity_id == turn.owner)
+            || reserved_holds(&self.reclaim_reserved, &turn.root)
+            || self.resetting_conversations.contains(&turn.conversation_id)
+            || ((self.plans.contains_key(&turn.owner) || self.runs.contains_key(&turn.owner))
+                && self.delivery_owner_held(&turn.owner))
+    }
+
+    fn delivery_targets(
+        &self,
+        include: impl Fn(&PendingAgentTurn) -> bool,
+    ) -> HashSet<DrainTarget> {
+        self.delivery_queue
+            .drain_candidates()
+            .filter(|turn| include(turn))
+            .map(DrainTarget::from)
+            .collect()
+    }
+
+    /// Direct fixtures own the entire state without a timed guard.
+    #[cfg(test)]
     pub(in crate::app) fn take_pending_turns(&mut self) -> PendingTurns {
+        self.take_device_turns()
+    }
+
+    fn take_device_turns(&mut self) -> PendingTurns {
         // Retry stopped agents once when a reported reset is due. Remembered
         // limits never gate delivery: account, credit, and model changes can
         // make a request succeed before that reset.
         self.release_due_usage_limits();
-        let held_owners = self.held_delivery_owners();
-        let pending_rows = &self.pending_rows;
-        let reserved = &self.reclaim_reserved;
-        let resetting = &self.resetting_conversations;
+        let held = self.delivery_targets(|turn| self.delivery_turn_held(turn));
+        self.take_unheld_turns(|turn| !held.is_empty() && held.contains(&DrainTarget::from(turn)))
+    }
+
+    fn take_unheld_turns(&mut self, hold: impl Fn(&PendingAgentTurn) -> bool) -> PendingTurns {
         let compacting_first = self.compactions_held_for_turn_end();
-        // A turn for an agent inside a workspace the reclaim service or
-        // `workspace.reclaim` has reserved waits for the reservation to end.
         // A non-interrupting turn for an agent whose compaction waits for its
         // current turn waits too, so the compaction goes ahead of it. Keyed on
         // the request, not on `working_since`: a report closes the thread's
         // turn while the provider's runs on. The status pump releases it on
         // the turn's last snapshot, and a session end withdraws it. A session
         // with no status pump is never held: nothing would release it.
-        let mut ready = self.delivery_queue.take_ready(|turn| {
-            held_owners.contains(&turn.owner)
-                || pending_rows.iter().any(|row| row.entity_id == turn.owner)
-                || reserved_holds(reserved, &turn.root)
-                || resetting.contains(&turn.conversation_id)
-                || waits_for_compaction(&compacting_first, turn)
-        });
+        let mut ready = self
+            .delivery_queue
+            .take_ready(|turn| hold(turn) || waits_for_compaction(&compacting_first, turn));
         for turn in &mut ready {
             self.forget_agent_start_error(&turn.owner, &turn.agent_id);
             let Some(say) = turn.say.as_mut() else {

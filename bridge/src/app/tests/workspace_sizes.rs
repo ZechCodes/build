@@ -6,10 +6,11 @@ use super::workspace_reclaim::{
     build_output_in, call, impatient, lifecycle, linked_workspace, now_ms, root_and_checkout,
 };
 use super::*;
+use crate::app::AppMutex;
 use crate::reclaim::ReclaimPolicy;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-fn measure_sizes(state: &Arc<Mutex<AppState>>, params: Value) -> Value {
+fn measure_sizes(state: &Arc<AppMutex>, params: Value) -> Value {
     let answer = call(state, "workspace.measure_sizes", params);
     assert_eq!(answer["ok"], true, "{answer:?}");
     answer["result"].clone()
@@ -25,7 +26,7 @@ fn queued(result: &Value) -> Vec<String> {
 }
 
 /// Every walk the queue holds, run here the way the service thread runs them.
-fn walk_everything_queued(state: &Arc<Mutex<AppState>>) -> usize {
+fn walk_everything_queued(state: &Arc<AppMutex>) -> usize {
     let mut walked = 0;
     while AppState::measure_next_workspace_size(state, now_ms()) {
         walked += 1;
@@ -256,7 +257,7 @@ fn a_measured_size_is_kept_across_a_restart() {
     let reopened = super::project_agent::rooted(&state_root)
         .with_task_store(state_root.join("store"))
         .expect("the store opens");
-    let reopened = Arc::new(Mutex::new(reopened));
+    let reopened = Arc::new(AppMutex::new(reopened));
     assert_eq!(lifecycle(&reopened, &ws), before);
 }
 

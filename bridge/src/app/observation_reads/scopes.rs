@@ -59,6 +59,36 @@ pub(in crate::app) struct ScopeReadContext {
     workspace_directory_aliases: OrdMap<String, DirectoryAliases>,
 }
 
+/// The persistent roots used by scope admission. Keeping this view separate
+/// avoids retaining unrelated observation and history families in ReadContext.
+#[derive(Clone)]
+pub(in crate::app) struct PublishedScopeRoots {
+    runs: OrdMap<String, Arc<RunInput>>,
+    workspaces: OrdMap<String, Arc<Workspace>>,
+    workspace_roots: OrdMap<PathBuf, imbl::OrdSet<String>>,
+    workspace_canonical: OrdMap<String, PathBuf>,
+}
+
+pub(in crate::app) fn indexed_workspace_aliases(
+    direct: Option<&str>,
+    root: &std::path::Path,
+    workspace_roots: &OrdMap<PathBuf, imbl::OrdSet<String>>,
+    workspace_canonical: &OrdMap<String, PathBuf>,
+    workspace_project: impl Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    let direct_root = direct
+        .filter(|id| workspace_project(id))
+        .and_then(|id| workspace_canonical.get(id))
+        .map(PathBuf::as_path);
+    std::iter::once(root)
+        .chain(direct_root)
+        .filter_map(|root| workspace_roots.get(root))
+        .flatten()
+        .filter(|id| workspace_project(id))
+        .cloned()
+        .collect()
+}
+
 pub(super) use capture::ScopePatch;
 
 type DirectoryAliases = Arc<Vec<(PathBuf, PathBuf)>>;

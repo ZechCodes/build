@@ -18,6 +18,9 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   dedicated dev password
   (`postgresql+asyncpg://build_dev:<encoded-password>@build-postgres.8ly.svc.cluster.local:5432/build`).
   Do not use the production `build` role or add URL query options.
+  `SECRET_KEY` also wraps the webhook fingerprint key the app keeps in its
+  database: change it only as [Rotating SECRET_KEY](#rotating-secret_key)
+  describes.
   Include dev `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS` (required by
   the production-derived config), optional `WAITLIST_NOTIFY_ADDRESS`, and a
   separate `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Use a dedicated dev
@@ -30,8 +33,9 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   their respective hosts by the configured cluster issuer.
 - `build-hosted-tunnel` Secret and ConfigMap for the dev provisioner, supplied
   by the operator as described below.
-- `build-webhook-fingerprint` Secret with data key `fingerprint-key` for the
-  dev app only. See [Webhook fingerprint key](#webhook-fingerprint-key).
+
+The webhook fingerprint key needs no secret and no operator step: the app
+makes it on first use. See [Webhook fingerprint key](#webhook-fingerprint-key).
 
 The protected `development` environment supplies `DEV_KUBECONFIG` as raw
 kubeconfig text. Its principal must be restricted to `build-dev` and only the
@@ -63,63 +67,315 @@ stack before production; production bridge authorization is unchanged.
 
 ## Webhook fingerprint key
 
-The app uses this dedicated key to recognise retries for 30 days. Keep it
-stable across replicas and restarts, separate from hook credentials and
-from `build-app`, which the migration Job imports in full.
+The app uses this key to recognise sender retries for 30 days. It makes the
+key itself. There is nothing to provision, back up separately or restore by
+hand.
 
-For first creation only, use a private operator terminal with recording
-disabled and set `DEV_CONTEXT` to the verified dev context. This writes
-32 random bytes encoded as standard base64 to a private temporary file.
-If the Secret already exists, stop and verify its provenance before proceeding.
+- **First use.** The first webhook work that needs the key (a call, a hook
+  change or a device's delivery socket) generates 32 random bytes and commits
+  them, wrapped, to the app's
+  database (`hosted_webhook_key_wraps`) together with a marker row
+  (`hosted_webhook_key_marker`). Replicas that start together end with the
+  one committed key. The app generates a key only when the key tables are
+  empty, the queue (`hosted_webhook_deliveries`) holds no call, the process
+  has opened no key and no key file is mounted. Empty key tables over a queue
+  that still holds calls are a lost key, not first use.
+- **Wrapped under `SECRET_KEY`.** The stored key opens only with the app
+  secret it was wrapped under, on this build channel.
+- **Backup and restore.** The key is in the database backup. A restored
+  database brings the same key back, as long as the app runs with the
+  `SECRET_KEY` that database was written with. What was written after the
+  backup is lost with any restore: retries of calls accepted after it can be
+  delivered a second time.
+- **The `build-webhook-fingerprint` Secret is no longer needed.** The app
+  still has the optional, read-only mount at `WEBHOOK_FINGERPRINT_KEY_FILE`.
+  If the Secret exists and holds a valid key when the app starts or first
+  needs a key, and no key is stored yet, that key is imported unchanged, so
+  calls already received still deduplicate. Do not create or change that
+  Secret.
 
-```bash
-(
-  set +x
-  set -eu
-  umask 077
-  : "${DEV_CONTEXT:?set the verified dev context}"
-  key_dir="$(mktemp -d)"
-  trap 'rm -rf -- "$key_dir"' EXIT
-  trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
-  python3 - "$key_dir/fingerprint-key" <<'PYTHON'
-import base64
-from pathlib import Path
-import secrets
-import sys
+  The mounted file may be the only copy of the key that calls already
+  received were fingerprinted under. Remove the Secret and the mount, in a
+  later change, only when every replica has logged
+  `webhook fingerprint key ready; … the mounted key file agrees`. That line
+  means the key in the database is the mounted key, so the file is no longer
+  needed. Never remove the mount to clear an error. `differ; neither is
+  chosen` means the file and the database hold different keys: keep the
+  original file until it is decided which key to keep (see below).
 
-Path(sys.argv[1]).write_bytes(base64.b64encode(secrets.token_bytes(32)))
-PYTHON
-  kubectl --context="$DEV_CONTEXT" --namespace=build-dev create secret generic build-webhook-fingerprint \
-    --from-file="fingerprint-key=$key_dir/fingerprint-key"
-)
-```
+Work that needs the webhook queue stops, and nothing else does, when the app
+cannot use its key. Intake answers 503 `intake_unavailable`. The device
+routes that read or write the queue (listing hooks, registering a hook and
+call history) answer 503 `webhooks_unavailable`. A new delivery socket
+closes with 1013. Rotating or deleting a hook's credential and the
+recipient-key routes do not use the queue and keep working. The app
+never makes a second key in these cases. Its error log names the cause:
 
-After creation, back up `build-dev/build-webhook-fingerprint` in an
-approved encrypted dev secret store. In the same private terminal with
-tracing off and `pipefail` enabled, pipe only the Secret's
-`.data.fingerprint-key` through one base64 decode directly into the
-store's stdin import. This removes Kubernetes' encoding and preserves the
-base64 text the app needs. Never display the value or put it in an argument.
-Verify the import using the store's entry metadata.
+| Log line contains | Cause | Fix |
+| --- | --- | --- |
+| `its wrapped key is missing` | The marker row exists, the wrap row does not. | Restore `hosted_webhook_key_wraps` from a backup. |
+| `without its initialised marker` | A wrap exists, the marker row does not. | Restore `hosted_webhook_key_marker` from a backup. |
+| `already holds calls` | Both key tables are empty, but the queue holds calls fingerprinted under a key. | Restore both tables from a backup. If the original key file still exists, mounting it also works. A replica that has opened no key imports any valid mounted file as it is and cannot check that it is the original, so mount only the original. |
+| `whose rows are gone` | Both key tables were emptied under a running replica that had opened the key. A replica that refused a differing mount has opened the stored key too. | Restore both tables from a backup, or mount the key that replica opened. The replica makes no other key and imports no other file. |
+| `not the key this replica read earlier` | The key rows were replaced by another key's while the replica ran. | Restore the rows the replica started with. A replica that restarts cannot make this comparison and accepts the stored key as it is, so do not restart to clear this unless the stored key is the one to keep. |
+| `failed authentication` | The rows were altered, or belong to another build channel. | Restore both tables from a backup. |
+| `the app secret does not match` | `SECRET_KEY` is not the secret the rows were wrapped under. | Restore that secret, or set it as `WEBHOOK_ROTATION_SECRET_KEY` (below). Either takes effect when the app restarts. |
+| `this rotation cannot make one` | A rotation would displace a wrap newer than the one it began from: replicas are configured with different new secrets, or an earlier rotation was left half done. Nothing was written. | See [Rotating SECRET_KEY](#rotating-secret_key). |
+| `is not a base64-encoded 32-byte key` | The optional mount holds an invalid file, or one larger than a key file. | Fix the file or remove the mount. |
+| `differ; neither is chosen` | The mounted file and the database hold different keys. The line goes on to say what the rows record: that the stored key was imported from a file mounted here, that the queue holds no call, or whether the oldest held call's time is before, in the same millisecond as, or not before the time the stored key was made. None of this shows which key a call was fingerprinted under. | Keep the mounted file and the stored rows as they are. Decide which key to keep (below). |
+| `hold different keys` | Two stored wraps open to different keys. | Restore `hosted_webhook_key_wraps` from a backup. |
+| `its row is malformed` | A stored wrap is not a wrapped key. | Restore `hosted_webhook_key_wraps` from a backup. |
+| `(SECRET_KEY) is not set` | The app has no app secret. | Set `SECRET_KEY`. |
+| `unexpected <ErrorType> (its text is not logged)` | Something else failed while the queue was built, for example an unreachable database. | Look for the cause outside the key; the app logs only the error's type here. |
 
-If creation was interrupted, check whether the Secret exists and remove
-any leftover private key file from that attempt before retrying. SIGKILL
-or power loss can prevent cleanup. Never overwrite an existing Secret.
+The app reads the rows and the mount on every call, so a restored row or a
+corrected mount takes effect on the next request without a restart. The app
+secrets are different: the app reads `SECRET_KEY` and
+`WEBHOOK_ROTATION_SECRET_KEY` once, when it starts, so a corrected secret
+takes effect only when the app restarts. A delivery
+socket that is already connected keeps working until it reconnects. A
+mounted file is checked by each replica that sees it, so a bad file stops
+those replicas and not the others.
 
-To restore a missing Secret from backup, use the same private terminal,
-context and cleanup traps as above. Replace the entire Python generation
-step with the encrypted store's file export to `"$key_dir/fingerprint-key"`.
-Preserve the backed-up base64 text exactly. Verify privately that it decodes
-to 32 bytes, then run the same `kubectl create` step with that file inside
-the subshell. Never generate a fresh key for a restore.
+**When the mounted key and the stored key differ.** The app cannot tell
+which key a held call was fingerprinted under. A fingerprint cannot be
+checked against a key, and the times in the rows are readings of replica
+clocks. So the app picks neither key, says what the rows record, and keeps
+webhook work closed on every replica that sees the file. Nothing in the
+refusal is advice to keep or drop either key. Keep the original file until
+it is decided which key to keep:
 
-The optional, read-only directory mount lets the app start without the
-Secret. Intake returns HTTP 503 `intake_unavailable` until a valid file
-appears at `WEBHOOK_FINGERPRINT_KEY_FILE`. Once Kubernetes projects the
-file, the next request can initialise the queue without a restart.
-After a successful load the app caches the key. Replacing it requires
-restarting the app, and retries of calls accepted under the old key can
-be stored again for the rest of their 30-day retention window.
+1. Preserve both candidates. Leave the `build-webhook-fingerprint` Secret
+   and the rows of `hosted_webhook_key_marker` and `hosted_webhook_key_wraps`
+   as they are, and make sure a database backup holds those rows. Write down
+   the marker's `key_id` and each wrap's `version`.
+2. Decide from records the app does not hold: when the Secret was created
+   and last changed, which database backups hold which key rows, and what
+   was deployed when. If that does not settle it, stop here. Leave webhook
+   work closed, and the rows and the file intact.
+3. Stop every replica (scale the app to zero) and pause rollouts, so that
+   nothing reads or writes the key. Check that `key_id` and the versions are
+   still the ones written down in step 1. If not, something wrote in
+   between: change nothing and begin again from step 1.
+4. To keep the stored key, take the mount out of the manifest and start the
+   app; keep the Secret itself until you are sure. To keep the mounted key,
+   delete the rows in both key tables and start the app with the mount. The
+   first replica imports the file (`adopted from the mounted file on first
+   use`) and each replica logs `ready; … the mounted key file agrees`. The
+   file has no stored wrap that could be checked beforehand, which is why
+   step 2 comes first.
+
+Retries of the calls received under the key that was not kept can be
+delivered a second time. The app has to be stopped for the second choice in
+any case: a running replica that has seen the two keys differ never imports
+the file, and one that keeps running refuses rows that replace the key it
+opened.
+
+The keys come to differ when the Secret is changed after its key was
+imported, when key rows are restored or changed apart from the calls beside
+them, or by the cold-replica order under the limits below. A restart, a
+rotation and more replicas that see the same file do not cause it.
+
+Limits, stated plainly:
+
+- The marker lives in the same database as the key. Missing key rows are
+  told from first use only by what the app can see: a call the queue holds,
+  or a key the running process has opened. A process that has just started
+  over a database with no key rows and no calls (a fresh database, or a
+  restore to a snapshot taken before first use) gets a new key. Retries of
+  calls received under the old key, arriving inside their 30-day window, are
+  then stored and delivered a second time, and devices paging through call
+  history start again from the first page.
+- A replica that starts with empty key tables, an empty queue and no key
+  file it can see cannot know that another replica has the old file. If it
+  is first, it generates a key, and the replica with the file stops with
+  `differ; neither is chosen`. Which key to keep is then decided as above.
+  With calls in the queue this cannot happen: the replica without the file
+  waits.
+- A restart cannot verify history. A process that has just started has no
+  earlier key to compare with. It accepts any complete, consistent key rows
+  that its app secret opens (every wrap a configured secret made must open,
+  all to one key, and a mounted key must agree with it), and, when no rows
+  are stored, a valid mounted key. It accepts them even when they belong to
+  a different receipt history from the calls the queue holds: rows restored
+  from another backup, for example, or rows replaced by someone who holds
+  the app secret and can write to the database. Only a process that was
+  already running refuses a different key. After such a change, retries of
+  the held calls can be delivered a second time.
+- Anything holding both `SECRET_KEY` and database access can recover the
+  key: the app, the migration Job, and whoever can read `build-app` and reach
+  the database. That holder can tell which stored calls to a hook are retries
+  of one another and can check a guessed body against a stored MAC. Payloads
+  stay sealed to the device.
+- Rotating `SECRET_KEY` does not revoke that access. The fingerprint key
+  itself never changes; the previous secret opens its wrap until the next
+  rotation removes it; and a database backup from that secret's time,
+  together with that secret, recovers the same key for as long as the backup
+  is kept.
+- The wrap is bound to the build channel, not to an installation. Two
+  installations on one channel with one `SECRET_KEY` can open each other's
+  key rows.
+- Downgrading migration `c3a9f1e47b62` refuses while the key tables hold a
+  row and the queue holds a call. Once the queue is empty the downgrade runs
+  and drops the key; the next first use makes a new one.
+
+### Rotating SECRET_KEY
+
+The fingerprint key is wrapped under `SECRET_KEY`, so the app needs the
+secret being replaced once, to wrap the same key again under the new secret.
+That value goes in the optional `build-app` key
+`WEBHOOK_ROTATION_SECRET_KEY`. Once a key exists, only `SECRET_KEY` is ever
+given a wrap; the rotation secret only opens the key. Finish one rotation
+before starting the next, give every replica the same two values, and set
+`WEBHOOK_ROTATION_SECRET_KEY` to the secret being rotated away from and to
+nothing else.
+
+1. In `build-app`, set `WEBHOOK_ROTATION_SECRET_KEY` to the current
+   `SECRET_KEY` value and `SECRET_KEY` to the new value. Roll the app out.
+2. Wait until the rollout has finished and no replica is still running on
+   the old secret alone. Then read the app log. While
+   `WEBHOOK_ROTATION_SECRET_KEY` is set, every replica checks the stored key
+   at startup and again every minute, with no webhook call needed. A check
+   that finds no key, or that fails, logs that every time. A check that
+   opens the key logs `ready` once and says nothing on later checks while
+   the stored key rows and the mount stay as they are, so do not wait for
+   `ready` to repeat. Go on only when the log shows one of these two
+   results. Time passing is not one of them, and neither is a log with no
+   result in it.
+
+   **A key is stored.** Every replica has logged its own `ready` line naming
+   the new wrap:
+
+   `webhook fingerprint key ready; wrap versions present: M, N; SECRET_KEY opens wrap version N; WEBHOOK_ROTATION_SECRET_KEY opens wrap version M; no key file is mounted`
+
+   (or `the mounted key file agrees` where the file is still mounted). A
+   replica logs this line only after `SECRET_KEY` has opened its wrap and the
+   mount has been compared, so it is the proof for that replica. Count one
+   per replica now running, from that replica's own log since this rollout
+   started it; a line from a replica that has stopped, or from before this
+   rollout, does not count. The line appears at startup when a key is
+   already stored. A
+   replica that started before the key was made logs it at its next check,
+   within a minute of the key being made, even when a replica still on the
+   old secret made the key and took every call. The first replica to write
+   the wrap also logs
+   `webhook fingerprint key: added wrap version N, made under SECRET_KEY`;
+   that line appears once, and not at all when the step is repeated after a
+   rollback, so do not wait for it.
+
+   **No key has been made yet.** No replica has logged `ready`, and a replica
+   has logged this line twice since the last replica on the old secret
+   stopped:
+
+   `webhook fingerprint key: none stored at a rotation check; this rotation has no key to wrap yet`
+
+   One line is not enough: the check behind the first line after the stop
+   may have read the tables just before that replica's last write. The
+   second check started after it. From then on only replicas with the new
+   secret can make the key, and they give it a wrap under `SECRET_KEY`.
+
+   A replica that logs `webhook fingerprint key unavailable at a rotation
+   check` or `not checked at a rotation check` has confirmed neither by that
+   line. Find the cause in the table above; the replica checks again every
+   minute and logs the failure each time. Once it can check again, a
+   replica that has not yet logged a result in this rollout logs one of the
+   two. A replica that had already logged `ready` in this rollout logs it
+   again only if the stored key rows or the mount changed in between. Its
+   earlier `ready` line still counts, so do not wait for a second one.
+
+   A key first made during the rollout is safe on both sides of it. A
+   replica that has both secrets commits the key with a wrap under each
+   (`wrap versions present: 1, 2`, `SECRET_KEY`'s the newer). A replica
+   still on the old secret commits one wrap, and each replica with both
+   adds or finds the second at its next check or its next webhook call,
+   whichever comes first. Either way the old replicas, the new replicas and
+   a rollback to the old secret alone open the same key. A key first made
+   after step 3 has one wrap, under the new secret; going back to the old
+   secret is then a rotation like any other.
+3. Only then remove `WEBHOOK_ROTATION_SECRET_KEY` from `build-app` and roll
+   out again. Each replica now logs
+   `ready; wrap versions present: M, N; SECRET_KEY opens wrap version N; …`
+   when a key is stored. The minute check stops with the setting: a replica
+   with one app secret reads the key at startup and on webhook calls only.
+
+If step 3 is taken before step 2 showed one of its results, a key made by a
+replica on the old secret may have no wrap under the new one. Webhook work
+then answers 503 and the log says `the app secret does not match the stored
+webhook fingerprint key`. The key is intact. Set
+`WEBHOOK_ROTATION_SECRET_KEY` to the previous secret again, roll out, and
+wait for step 2's `ready` lines.
+
+The wrap the rotation began from stays in the database beside the new one,
+so step 1 can be rolled back by restoring the old `SECRET_KEY`. That holds
+for a key first made during the rollout too. The new
+secret's wrap stays as well, so the next attempt must use that same new secret,
+or rotate on from it (see `this rotation cannot make one` below). **After a
+rollback, keep the abandoned new secret in the secret store until a later
+rotation has completed.** It is the only thing that opens the wrap it left
+behind. After a completed rotation the app keeps two wraps. The next rotation removes the older one
+(`removed wrap version M`), and from then on the secret before last opens
+nothing in the live database.
+
+Keep the old secret in the secret store for as long as database backups
+from before the rotation are kept. Restoring such a backup needs the old
+secret as `WEBHOOK_ROTATION_SECRET_KEY` (the app then writes the new wrap
+again) or as `SECRET_KEY`. For the same reason an old secret is still
+sensitive while such a backup exists: together they recover the fingerprint
+key that is still in use.
+
+If `SECRET_KEY` is changed without step 1, webhook work answers 503 and the
+log says `the app secret does not match the stored webhook fingerprint key`.
+No key is created or lost. Set `WEBHOOK_ROTATION_SECRET_KEY` to the previous
+secret and roll out; intake resumes.
+
+If the log says `this rotation cannot make one`, the database holds a wrap
+newer than the one `WEBHOOK_ROTATION_SECRET_KEY` opens. The app refuses to
+remove it and writes nothing; replicas whose `SECRET_KEY` has a wrap keep
+working. Either set `SECRET_KEY` back, or rotate on from the newest secret:
+set that one as `WEBHOOK_ROTATION_SECRET_KEY`. The usual cause is two
+rollouts with different new secrets running at once. A rotation that was
+started and abandoned leaves the same state.
+
+**Last resort: the abandoned secret is lost for good.** Its wrap row is then
+the only thing in the way, and the app never deletes it. This is the one
+place a row is deleted by hand, and only this row. Do the steps in order.
+
+1. Read the refusal and write down its two numbers. It ends
+   `WEBHOOK_ROTATION_SECRET_KEY opens wrap version M, but wrap version N is
+   newer`. The row to delete is the one row of `hosted_webhook_key_wraps`
+   whose `version` is that N. It is the highest `version` in the table. The
+   row with version M and the row in `hosted_webhook_key_marker` stay:
+   deleting either loses the key.
+2. Verify that the version being kept opens, while the app is still
+   running. A replica running with a secret you hold as `SECRET_KEY` has
+   logged `ready; … SECRET_KEY opens wrap version M`. If no replica runs
+   with that secret, set `SECRET_KEY` back to it, roll out and wait for that
+   line. Do not go on without it: once version N is deleted, version M is
+   the only stored copy of the key.
+3. Stop every replica (scale the app to zero) and pause rollouts, so that
+   nothing reads or rewraps the key while the row goes.
+4. Check the rows again. `hosted_webhook_key_wraps` holds exactly the two
+   versions M and N from step 1, and `hosted_webhook_key_marker` holds its
+   one row. If not, something wrote in between: change nothing, start the
+   app as it was and begin again from step 1.
+5. Delete that one row.
+6. Start the app with `SECRET_KEY` set to the new secret and
+   `WEBHOOK_ROTATION_SECRET_KEY` to the one that opens version M, and wait
+   for each replica's `ready` line as in step 2 of the rotation.
+
+This state is not reached by a rotation that completes, by rolling one
+back, by a restart or by adding replicas. It needs a rolled-back rotation
+whose new secret was then thrown away, followed by a rotation to a different
+secret. A key first made while `WEBHOOK_ROTATION_SECRET_KEY` held some
+secret other than the one being rotated away from leaves the same rows,
+which is why step 1 of the rotation sets it to the current secret only.
+
+The log lines carry wrap version numbers only. Neither secret, the key nor
+any stored value is ever logged.
+
+Production's manifest (`deploy/k8s/app.yaml`) does not yet pass
+`WEBHOOK_ROTATION_SECRET_KEY` to the app. Add the same optional
+`secretKeyRef` there before rotating production's `SECRET_KEY`.
 
 ## Hosted tunnel provisioner
 

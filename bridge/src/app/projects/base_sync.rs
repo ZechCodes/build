@@ -9,7 +9,7 @@
 //! every other change does: each source row carries it as `sync`, and the
 //! project list is noted changed.
 
-use crate::app::{off_the_workers, AppState};
+use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::source_sync::{
     sync_base, sync_base_for_a_cut, Failure, Fetch, SyncLock, SyncOutcome, SyncReport,
@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -280,7 +280,7 @@ pub(in crate::app) fn now_ms() -> i64 {
 }
 
 /// Sync one source for the service, once no other sync holds it.
-fn sync_for_the_service(subject: SyncSubject, state: &Arc<Mutex<AppState>>) -> Option<Synced> {
+fn sync_for_the_service(subject: SyncSubject, state: &Arc<AppMutex>) -> Option<Synced> {
     let (_held, _) = SyncLock::acquire(&subject.path, SERVICE_FETCH_DEADLINE)?;
     if !subject.is_current(&state.lock().unwrap()) {
         return None;
@@ -306,7 +306,7 @@ fn sync_for_the_service(subject: SyncSubject, state: &Arc<Mutex<AppState>>) -> O
 fn sync_for_a_cut(
     subject: SyncSubject,
     deadline: Instant,
-    state: Option<&std::sync::Weak<Mutex<AppState>>>,
+    state: Option<&std::sync::Weak<AppMutex>>,
 ) -> Result<Synced, String> {
     subject.validate_cut(state)?;
     let mut report = if subject.enabled {
@@ -352,7 +352,7 @@ fn sync_for_a_cut(
 }
 
 impl SyncSubject {
-    fn validate_cut(&self, state: Option<&std::sync::Weak<Mutex<AppState>>>) -> Result<(), String> {
+    fn validate_cut(&self, state: Option<&std::sync::Weak<AppMutex>>) -> Result<(), String> {
         // Saved inputs remain valid after project source edits/removal. Their
         // repository and base are checked while holding the shared Git lock.
         if self.origin == SyncOrigin::Retry {
@@ -402,7 +402,7 @@ fn local_base_commits(subject: &SyncSubject) -> usize {
 /// prepared together under one acquisition of their common Git directory.
 pub(in crate::app) fn sync_before_cut(
     subjects: &[SyncSubject],
-    state: Option<&std::sync::Weak<Mutex<AppState>>>,
+    state: Option<&std::sync::Weak<AppMutex>>,
 ) -> Result<Vec<Synced>, String> {
     let mut groups: std::collections::BTreeMap<PathBuf, Vec<SyncSubject>> = Default::default();
     for subject in subjects {
@@ -495,7 +495,7 @@ impl AppState {
     /// No runtime worker waits on the app mutex here (#131): the handles are
     /// read and each pass runs on the blocking pool.
     pub async fn spawn_source_sync(
-        state: Arc<Mutex<AppState>>,
+        state: Arc<AppMutex>,
         policy: SourceSyncPolicy,
     ) -> Arc<AtomicBool> {
         let (nudge, stop) = {
@@ -533,14 +533,14 @@ impl AppState {
     }
 
     /// Stop the service: no pass starts after the one running.
-    pub fn stop_source_sync(state: &Arc<Mutex<AppState>>) {
+    pub fn stop_source_sync(state: &Arc<AppMutex>) {
         let stop = state.lock().unwrap().source_sync_stop.clone();
         stop.store(true, Ordering::Relaxed);
     }
 
     /// One pass: read the sources under the mutex, sync each with it
     /// released, one after another, and write what was found.
-    pub fn sync_sources(state: &Arc<Mutex<AppState>>, pass: SyncPass, now_ms: i64) {
+    pub fn sync_sources(state: &Arc<AppMutex>, pass: SyncPass, now_ms: i64) {
         let subjects = LoggedAppLock::lock(state, "project.source_sync.capture")
             .source_sync_subjects(pass, now_ms);
         let synced: Vec<Synced> = subjects

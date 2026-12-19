@@ -6,9 +6,10 @@
 use super::*;
 use crate::app::projects::{SYNC_BASE_FOR_EXISTING_SOURCES, SYNC_BASE_FOR_NEW_SOURCES};
 use crate::app::tests::workflow::lifecycle_offlock::frame_on_a_thread;
+use crate::app::AppMutex;
 use crate::app::SyncPass;
 use crate::source_sync::{sync_base, Fetch, SyncLock, SyncOutcome};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 struct Fixture {
@@ -114,9 +115,9 @@ impl Fixture {
             code,
             docs,
         } = self;
-        let shared = Arc::new(Mutex::new(state));
+        let shared = Arc::new(AppMutex::new(state));
         AppState::sync_sources(&shared, pass, 1_000);
-        let state = Arc::try_unwrap(shared).ok().unwrap().into_inner().unwrap();
+        let state = Arc::try_unwrap(shared).ok().unwrap().into_state();
         Fixture {
             _dir,
             root,

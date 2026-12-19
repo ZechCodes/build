@@ -20,24 +20,19 @@ fn receipt(id: &str, owner: &str, status: OperationStatus) -> OperationReceipt {
 
 #[test]
 fn acceptance_is_consumed_only_by_its_canonical_owner() {
-    let mut ledger = OperationLedger::default();
-    ledger.stage_acceptance(
-        "owner".into(),
-        receipt("operation", "owner", OperationStatus::Queued),
-    );
-    assert!(ledger.consume_acceptance_for("alias").is_none());
-    assert!(ledger.consume_acceptance_for("owner").is_some());
-    assert!(ledger.cached("operation").is_none());
+    let acceptance = PendingOperationAcceptance {
+        conversation_owner_id: "owner".into(),
+        receipt: receipt("operation", "alias", OperationStatus::Queued),
+        secrets: None,
+    };
+    assert!(acceptance.check_owner("alias").is_err());
+    assert!(acceptance.check_owner("owner").is_ok());
 }
 
 #[test]
 fn only_no_store_acceptance_hydrates_the_cache() {
     let mut ledger = OperationLedger::default();
-    ledger.stage_acceptance(
-        "owner".into(),
-        receipt("operation", "owner", OperationStatus::Queued),
-    );
-    ledger.remember_in_memory_acceptance("owner");
+    ledger.remember_in_memory_acceptance(&receipt("operation", "owner", OperationStatus::Queued));
     assert_eq!(
         ledger.cached("operation").unwrap().status,
         OperationStatus::Queued
@@ -47,11 +42,7 @@ fn only_no_store_acceptance_hydrates_the_cache() {
 #[test]
 fn no_store_compare_and_set_checks_the_cached_expected_status() {
     let mut ledger = OperationLedger::default();
-    ledger.stage_acceptance(
-        "owner".into(),
-        receipt("operation", "owner", OperationStatus::Queued),
-    );
-    ledger.remember_in_memory_acceptance("owner");
+    ledger.remember_in_memory_acceptance(&receipt("operation", "owner", OperationStatus::Queued));
     assert!(!ledger.cached_has_status("operation", OperationStatus::Claimed));
     assert!(ledger.cached_has_status("operation", OperationStatus::Queued));
 }
@@ -59,11 +50,11 @@ fn no_store_compare_and_set_checks_the_cached_expected_status() {
 #[test]
 fn authoritative_store_success_overwrites_a_stale_cached_status() {
     let mut ledger = OperationLedger::default();
-    ledger.stage_acceptance(
-        "owner".into(),
-        receipt("operation", "owner", OperationStatus::Delivered),
-    );
-    ledger.remember_in_memory_acceptance("owner");
+    ledger.remember_in_memory_acceptance(&receipt(
+        "operation",
+        "owner",
+        OperationStatus::Delivered,
+    ));
     let changed_owner = ledger.record_transition_if_cached(
         "operation",
         OperationStatus::Claimed,

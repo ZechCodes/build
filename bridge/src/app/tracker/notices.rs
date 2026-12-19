@@ -684,7 +684,7 @@ fn change_phrase(notice: &TaskNotice, holds_it: bool) -> String {
 /// No number and no title: the row carries both already, and repeating them in
 /// the subtitle is the line saying nothing twice. No comment id and no tool
 /// name: a reader clicks the row.
-fn reader_line(notice: &TaskNotice, who: &str) -> String {
+pub(super) fn reader_line(notice: &TaskNotice, who: &str) -> String {
     match notice.action.as_str() {
         "commented" => format!("New comment from {who}"),
         "moved" => match notice.to.as_deref() {

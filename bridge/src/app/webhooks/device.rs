@@ -8,9 +8,9 @@
 //! opening and key pruning take the same lock, and the same script root.
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use crate::app::AppState;
+use crate::app::{AppMutex, AppState};
 use crate::http::hosted::webhook_device::WebhookDeviceClient;
 use crate::identity::StoredIdentity;
 use crate::store::Store;
@@ -99,7 +99,7 @@ impl DeviceWebhooks {
     /// `None` when the script root can no longer be opened.
     pub fn service(
         self,
-        app: Arc<Mutex<AppState>>,
+        app: Arc<AppMutex>,
     ) -> Option<(impl Future<Output = ()> + Send + 'static, ServiceStop)> {
         self.tuned_service(app, ServiceTuning::default())
     }
@@ -107,7 +107,7 @@ impl DeviceWebhooks {
     /// [`Self::service`] with `tuning` in place of the production defaults.
     pub(in crate::app) fn tuned_service(
         self,
-        app: Arc<Mutex<AppState>>,
+        app: Arc<AppMutex>,
         tuning: ServiceTuning,
     ) -> Option<(impl Future<Output = ()> + Send + 'static, ServiceStop)> {
         let scripts = (tuning.scripts)(&self.scripts_root).ok()?;

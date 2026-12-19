@@ -5,6 +5,7 @@
 
 use super::push::{greeted_push_session, pushes_until, settled_pushes};
 use super::*;
+use crate::app::AppMutex;
 
 /// The project the push session's QA daemon opened, given two more original
 /// sources: a Git clone with no remote and a plain folder.
@@ -15,7 +16,7 @@ pub(in crate::app::tests) struct SourcedProject {
 }
 
 pub(in crate::app::tests) fn add_sources(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     dir: &Path,
     repo: &Path,
 ) -> SourcedProject {
@@ -50,7 +51,7 @@ pub(in crate::app::tests) fn add_sources(
 }
 
 pub(in crate::app::tests) fn source_path(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     project_id: &str,
     source_id: &str,
 ) -> String {
@@ -60,7 +61,7 @@ pub(in crate::app::tests) fn source_path(
     source.path.display().to_string()
 }
 
-fn source_scope(state: &Arc<Mutex<AppState>>, project_id: &str, source_id: &str) -> Value {
+fn source_scope(state: &Arc<AppMutex>, project_id: &str, source_id: &str) -> Value {
     let mut scope = source_selector(state, project_id, source_id);
     scope["kind"] = json!("project_source");
     scope
@@ -69,7 +70,7 @@ fn source_scope(state: &Arc<Mutex<AppState>>, project_id: &str, source_id: &str)
 /// One original source as a verb names it: its project, its id and the
 /// folder it stands at now.
 pub(in crate::app::tests) fn source_selector(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     project_id: &str,
     source_id: &str,
 ) -> Value {

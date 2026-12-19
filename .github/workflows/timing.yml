@@ -172,6 +172,10 @@ jobs:
       - name: Build release busy tests
         run: nice -n 10 cargo test --release --locked --lib --no-run
 
+      # Only a release library permits overlapping independent reservations.
+      - name: Check per-hold counters in both release orders
+        run: nice -n 10 cargo test --release --locked --test app_lock_usage
+
       - name: Release busy timing tests
         run: >-
           nice -n 10 cargo test --release --locked --lib --

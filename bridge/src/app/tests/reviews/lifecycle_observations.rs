@@ -1,13 +1,9 @@
 //! Every lifecycle producer loads SQL before acquiring its publication lock.
 use super::*;
 use crate::app::runtime::deferred::DeferredJob;
+use crate::app::AppMutex;
 
-fn fixture() -> (
-    tempfile::TempDir,
-    tempfile::TempDir,
-    Arc<Mutex<AppState>>,
-    Value,
-) {
+fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Arc<AppMutex>, Value) {
     let home = tempfile::tempdir().unwrap();
     let (repository, mut app, project) = tracked(home.path());
     let workspace = workspace(&mut app, &project, "lifecycle observations");
@@ -34,7 +30,7 @@ fn params(method: &str, opened: &Value) -> Value {
     value
 }
 
-fn defer(shared: &Arc<Mutex<AppState>>, method: &str, params: &Value) -> Option<DeferredJob> {
+fn defer(shared: &Arc<AppMutex>, method: &str, params: &Value) -> Option<DeferredJob> {
     let (answer, job) = shared.lock().unwrap().dispatch_deferring(method, params);
     answer.unwrap();
     job
@@ -90,7 +86,7 @@ fn terminal_review_refuses_deferred_attachment_without_refreshing_retention() {
     assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
 }
 
-fn gates(shared: &Arc<Mutex<AppState>>) -> (OffLockGateHandle, OffLockGateHandle) {
+fn gates(shared: &Arc<AppMutex>) -> (OffLockGateHandle, OffLockGateHandle) {
     let (before, waiting) = OffLockGate::new();
     let (after, loaded) = OffLockGate::new();
     let mut app = shared.lock().unwrap();
@@ -100,7 +96,7 @@ fn gates(shared: &Arc<Mutex<AppState>>) -> (OffLockGateHandle, OffLockGateHandle
 }
 
 fn finish_while_held(
-    shared: &Arc<Mutex<AppState>>,
+    shared: &Arc<AppMutex>,
     waiting: OffLockGateHandle,
     loaded: OffLockGateHandle,
 ) {

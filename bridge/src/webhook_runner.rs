@@ -57,8 +57,8 @@
 //! # The service
 //!
 //! [`WebhookService`] runs on the daemon's main runtime, spawned only after
-//! update probation and the startup sweep (a store that may still be
-//! rolled back must not recover, acknowledge or run anything):
+//! update probation and the startup secret-profile cleanup (a store that
+//! may still be rolled back must not recover, acknowledge or run anything):
 //!
 //! - It first returns every call the last process left running
 //!   (`recover_after_restart`), retrying with backoff (1 s doubling to
@@ -132,7 +132,7 @@ mod runner;
 mod service;
 mod targets;
 
-pub use admission::{drain_resolved, AgentRoster, ClaimTargets};
+pub use admission::{drain_resolved, AgentRoster, ClaimTargets, SharedAgents};
 pub use call::{prepare, Prepared};
 pub use keys::{prune_retired_keys, PruneError};
 pub use runner::{

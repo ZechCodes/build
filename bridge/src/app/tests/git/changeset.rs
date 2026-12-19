@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 // ==== one file's hunks out of a changeset ==================================
 //
@@ -25,7 +26,7 @@ fn row<'a>(diff: &'a Value, path: &str) -> &'a Value {
 fn project_with_two_dirty_files(
     repo: &std::path::Path,
     dir: &std::path::Path,
-) -> (Arc<Mutex<AppState>>, FrameHandler, String) {
+) -> (Arc<AppMutex>, FrameHandler, String) {
     let (state, handler) = shared_qa_state_and_handler(repo, dir);
     let project_id = state.lock().unwrap().project_at(0).id.clone();
     std::fs::write(repo.join("small.txt"), "one small line\n").unwrap();

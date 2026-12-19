@@ -42,13 +42,15 @@ fn refusal_keeps_earlier_and_surviving_turns_in_order() {
 }
 
 #[test]
-fn refusal_checkpoint_is_clamped_after_an_unrelated_removal() {
+fn refusal_still_removes_its_turn_after_an_unrelated_removal() {
     let mut queue = DeliveryQueue::default();
     queue.enqueue(turn("first", "a", true, false));
     queue.enqueue(turn("removed", "b", true, false));
     let checkpoint = queue.checkpoint();
     queue.retain_queued(|turn| turn.owner != "removed");
+    queue.enqueue(turn("failed", "c", true, false));
     queue.refuse_since(checkpoint);
+    assert_eq!(queue.queued_len(), 1);
     assert_eq!(queue.queued().next().unwrap().owner, "first");
 }
 
@@ -441,4 +443,226 @@ fn removing_an_agent_removes_its_settling_turn() {
     queue.retain_queued(|turn| turn.agent_id != "agent-a");
     queue.lapse_settle_windows();
     assert!(queue.take_ready(|_| false).is_empty());
+}
+
+#[test]
+fn refusal_preserves_another_operations_turns_in_the_same_or_another_record() {
+    for owner in ["same", "sibling"] {
+        let mut queue = DeliveryQueue::default();
+        let failed = queue.checkpoint();
+        queue.enqueue(turn("same", "failed", true, false));
+        queue.enqueue_after_settle_window(catch_up("same", "failed-notice"));
+        {
+            let _accepted = queue.checkpoint();
+            queue.enqueue(turn(owner, "accepted", true, false));
+            queue.enqueue_after_settle_window(catch_up(owner, "accepted-notice"));
+        }
+        queue.enqueue(turn("same", "failed-later", true, false));
+        queue.refuse_since(failed);
+
+        queue.lapse_settle_windows();
+        let ready = queue.take_ready(|_| false);
+        assert_eq!(agents(&ready), ["accepted", "accepted-notice"]);
+    }
+}
+
+#[test]
+fn refusal_preserves_a_notice_that_would_have_joined_a_failed_catch_up() {
+    for immediate in [true, false] {
+        let mut queue = DeliveryQueue::default();
+        let failed = queue.checkpoint();
+        if immediate {
+            queue.enqueue(catch_up("same", "agent"));
+        } else {
+            queue.enqueue_with_next_delivery(catch_up("same", "agent"));
+        }
+        {
+            let _accepted = queue.checkpoint();
+            queue.enqueue_after_settle_window(catch_up("same", "agent"));
+        }
+        queue.refuse_since(failed);
+
+        assert!(queue.take_ready(|_| false).is_empty());
+        queue.lapse_settle_windows();
+        assert_eq!(agents(&queue.take_ready(|_| false)), ["agent"]);
+    }
+}
+
+#[test]
+fn refusal_does_not_promote_an_earlier_passive_reminder_to_a_timed_wake() {
+    let mut queue = DeliveryQueue::default();
+    queue.enqueue_with_next_delivery(catch_up("same", "agent"));
+    let failed = queue.checkpoint();
+    queue.enqueue_after_settle_window(catch_up("same", "agent"));
+    queue.refuse_since(failed);
+
+    queue.lapse_settle_windows();
+    assert!(queue.take_ready(|_| false).is_empty());
+    queue.enqueue(operation_turn("same", "agent"));
+    assert_eq!(agents(&queue.take_ready(|_| false)), ["agent", "agent"]);
+}
+
+#[test]
+fn refusal_leaves_ticketed_work_and_its_retry_alone() {
+    let mut queue = DeliveryQueue::default();
+    let failed = queue.checkpoint();
+    queue.enqueue(turn("owner", "agent", true, false));
+    let delivered = queue.take_ready(|_| false).pop().unwrap();
+    let ticket = queue.start(&delivered);
+    let key = delivered.tab_key();
+    queue.requeue(delivered);
+    queue.refuse_since(failed);
+
+    assert!(queue.agent_in_flight(&key));
+    assert!(queue.take_ready(|_| false).is_empty());
+    queue.settle(ticket);
+    assert_eq!(agents(&queue.take_ready(|_| false)), ["agent"]);
+    assert!(queue.is_idle());
+}
+
+#[test]
+fn a_plan_receipt_attaches_only_to_its_operations_turn() {
+    let mut queue = DeliveryQueue::default();
+    let _first = queue.checkpoint();
+    queue.enqueue(turn("owner", "agent", true, false));
+    {
+        let _second = queue.checkpoint();
+        queue.enqueue(turn("owner", "agent", true, false));
+    }
+    queue
+        .attach_plan_operation(&delivery_receipt("first"))
+        .unwrap();
+    let ready = queue.take_ready(|_| false);
+    assert_eq!(ready[0].operation_id.as_deref(), Some("first"));
+    assert!(ready[1].operation_id.is_none());
+}
+
+#[test]
+fn a_reserved_drain_tickets_only_covered_turns_and_preserves_sibling_wakes() {
+    use crate::agent::{derived_agent_id, AgentRoster};
+    use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeSet};
+    use crate::app::{AppMutex, AppState};
+    use crate::orchestrator::ActiveRun;
+    use crate::run::RunId;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = AppState::new(
+        root.path().to_owned(),
+        root.path().join("worktrees"),
+        "main",
+        true,
+        "unused.sock",
+    );
+    for owner in ["mine", "sibling", "waiting"] {
+        let mut run = ActiveRun::workspace_conversation(
+            RunId::new(owner),
+            owner.into(),
+            root.path().into(),
+            Default::default(),
+        );
+        run.agents = AgentRoster::with_first(owner, Default::default(), "");
+        app.runs.insert(owner.into(), run);
+        app.projects.bind_entity(owner.into(), "proj-1".into());
+        let agent = derived_agent_id(owner);
+        let mut pending = turn(owner, &agent, false, false);
+        pending.conversation_id = agent;
+        pending.root = AppState::canonical_root(root.path());
+        if owner == "waiting" {
+            app.delivery_queue.enqueue_after_settle_window(pending);
+        } else {
+            app.delivery_queue.enqueue(pending);
+        }
+    }
+    app.delivery_queue.lapse_settle_windows();
+    app.initialize_snapshot_projection();
+    app.initialize_read_context();
+    let mine = app
+        .resolve_scope_owner(
+            Some(&ScopeKey::Run("mine".into())),
+            Some(&derived_agent_id("mine")),
+        )
+        .unwrap();
+    let set = ScopeSet::builder()
+        .exclusive(&mine, ScopeLevel::Record)
+        .exclusive(&mine, ScopeLevel::Conversation)
+        .exclusive(&mine, ScopeLevel::Agent)
+        .build();
+    let clock = Arc::clone(&app.frame_clock);
+    let state = AppMutex::new(app);
+    let grant = state.scopes().reserve("drain", set, None).unwrap();
+    let timer = clock.frame("agent.deliver");
+    let mut app = timer.lock_reserved(&state, grant);
+    let mut turns = app.take_pending_turns();
+    let (mine, ticket) = turns.next_turn().unwrap();
+    assert_eq!(mine.owner, "mine");
+    assert!(turns.is_empty());
+    assert!(app.delivery_queue.agent_in_flight(&mine.tab_key()));
+    ticket.settle(&mut app);
+    drop(app);
+
+    let mut app = timer.lock(&state);
+    let mut turns = app.take_pending_turns();
+    for owner in ["sibling", "waiting"] {
+        let (turn, ticket) = turns.next_turn().unwrap();
+        assert_eq!(turn.owner, owner);
+        ticket.settle(&mut app);
+    }
+    assert!(turns.is_empty());
+    assert!(app.delivery_queue.is_idle());
+}
+
+#[test]
+fn discovery_skips_riders_without_carriers_and_agents_already_in_flight() {
+    let mut queue = DeliveryQueue::default();
+    let busy = catch_up("owner", "busy");
+    let ticket = queue.start(&busy);
+    queue.enqueue(busy);
+    queue.enqueue_with_next_delivery(catch_up("owner", "alone"));
+    queue.enqueue_with_next_delivery(catch_up("owner", "paired"));
+    queue.enqueue(operation_turn("owner", "paired"));
+    queue.enqueue_after_settle_window(catch_up("owner", "timer"));
+    let candidates: Vec<_> = queue
+        .drain_candidates()
+        .map(|turn| turn.agent_id.as_str())
+        .collect();
+    assert_eq!(candidates, ["paired", "paired", "timer"]);
+    queue.settle(ticket);
+}
+
+#[test]
+fn a_successful_timed_wake_carries_an_earlier_operations_reminder() {
+    let mut queue = DeliveryQueue::default();
+    {
+        let _first = queue.checkpoint();
+        queue.enqueue_with_next_delivery(catch_up("same", "agent"));
+    }
+    {
+        let _second = queue.checkpoint();
+        queue.enqueue_after_settle_window(catch_up("same", "agent"));
+    }
+    queue.lapse_settle_windows();
+    assert_eq!(agents(&queue.take_ready(|_| false)), ["agent"]);
+    assert!(queue.is_idle());
+}
+
+#[test]
+fn retiring_a_record_removes_only_its_unticketed_turns() {
+    use crate::app::{scopes::ScopeKey, AppState};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(dir.path(), "main", true, "unused");
+    let queue = &mut app.delivery_queue;
+    let ticket = queue.start(&turn("gone", "busy", true, true));
+    for owner in ["gone", "survivor"] {
+        queue.enqueue(turn(owner, owner, true, false));
+        queue.enqueue_after_settle_window(catch_up(owner, &format!("settling-{owner}")));
+    }
+    app.retire_record(ScopeKey::Run("gone".into()));
+    let queue = &mut app.delivery_queue;
+    queue.lapse_settle_windows();
+    let turns = queue.take_ready(|_| false);
+    assert_eq!(turns.len(), 2);
+    assert!(turns.iter().all(|turn| turn.owner == "survivor"));
+    assert!(!queue.is_idle());
+    queue.settle(ticket);
+    assert!(queue.is_idle());
 }

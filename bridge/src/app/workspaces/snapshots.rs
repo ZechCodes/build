@@ -1,18 +1,64 @@
 //! Bounded workspace detail projections. History is attached by the immutable
 //! read service after it selects the requested conversation and cursor.
-use super::workspace_json;
 use crate::app::read_view::{ReadView, SharedJson, SnapshotDelta};
-use crate::app::{AppState, DigestScope};
+use crate::app::{AppState, DigestCaptures, DigestScope, RenderedDigests};
 use crate::thread::ThreadDetail;
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod fields;
+use super::snapshot_base::WorkspaceFields;
 use fields::Cursor;
 
 #[cfg(test)]
 use crate::app::snapshot_projection::work_counts::detail_scans;
+
+type Render = Box<dyn FnOnce() -> Value + Send>;
+type RenderRun = Box<dyn FnOnce(&RenderedDigests) -> Value + Send>;
+type Variants = Vec<(String, Render)>;
+
+pub(in crate::app) struct WorkspaceDetails {
+    affected: BTreeSet<String>,
+    selected: Option<Vec<DeferredDetail>>,
+}
+
+struct DeferredDetail {
+    workspace: Workspace,
+    fields: WorkspaceFields,
+    run: Option<RenderRun>,
+    variants: Variants,
+}
+
+impl WorkspaceDetails {
+    pub(in crate::app) fn assemble(
+        self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        digests: &RenderedDigests,
+    ) -> SnapshotDelta {
+        let Some(selected) = self.selected else {
+            return delta;
+        };
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
+        let details = selected.into_iter().map(|detail| {
+            let DeferredDetail {
+                workspace,
+                fields,
+                run,
+                variants,
+            } = detail;
+            #[cfg(test)]
+            detail_scans::base_render();
+            let base = render_detail(&workspace, fields, |_| {
+                run.map_or(Value::Null, |render| render(digests))
+            });
+            (workspace.id, base, variants)
+        });
+        assemble_details(delta, previous, self.affected, details)
+    }
+}
 
 impl AppState {
     pub(in crate::app) fn prepare_workspace_snapshot_details(
@@ -36,7 +82,7 @@ impl AppState {
 
     fn prepare_workspace_snapshot_details_scoped(
         &self,
-        mut delta: SnapshotDelta,
+        delta: SnapshotDelta,
         previous: &ReadView,
         owners: Option<&BTreeSet<String>>,
     ) -> SnapshotDelta {
@@ -45,13 +91,86 @@ impl AppState {
         }
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
+        let (affected, selected) = self.select_workspace_snapshot_details(previous, owners);
+        let details = selected.into_iter().map(|workspace| {
+            #[cfg(test)]
+            detail_scans::base_render();
+            let fields = self.capture_workspace_fields(workspace);
+            let variants = self
+                .workspace_variant_threads(fields.owner.as_deref())
+                .into_iter()
+                .map(|(agent, thread)| (agent, move || self.snapshot_thread_digest(thread)));
+            let base = render_detail(workspace, fields, |owner| {
+                owner
+                    .and_then(|id| self.runs.get(id).map(|active| (id, active)))
+                    .map_or(Value::Null, |(id, active)| {
+                        self.run_view(id, active, ThreadDetail::Digest, DigestScope::Detail)
+                    })
+            });
+            (workspace.id.as_str(), base, variants)
+        });
+        assemble_details(delta, previous, affected, details)
+    }
+
+    pub(in crate::app) fn capture_workspace_snapshot_details(
+        &self,
+        previous: &ReadView,
+        owners: Option<&BTreeSet<String>>,
+        captures: &mut DigestCaptures,
+    ) -> WorkspaceDetails {
+        if owners.is_some_and(BTreeSet::is_empty) {
+            return WorkspaceDetails {
+                affected: BTreeSet::new(),
+                selected: None,
+            };
+        }
+        let (affected, selected) = self.select_workspace_snapshot_details(previous, owners);
+        let selected = selected
+            .into_iter()
+            .map(|workspace| {
+                let fields = self.capture_workspace_fields(workspace);
+                let owner = fields.owner.as_deref();
+                let run = owner
+                    .and_then(|id| self.runs.get(id).map(|active| (id, active)))
+                    .map(|(id, active)| {
+                        Box::new(self.capture_run_view(id, active, DigestScope::Detail, captures))
+                            as RenderRun
+                    });
+                let variants = self
+                    .workspace_variant_threads(owner)
+                    .into_iter()
+                    .map(|(agent, thread)| {
+                        (
+                            agent.to_owned(),
+                            Box::new(self.capture_thread_digest(thread)) as Render,
+                        )
+                    })
+                    .collect();
+                DeferredDetail {
+                    workspace: workspace.clone(),
+                    fields,
+                    run,
+                    variants,
+                }
+            })
+            .collect();
+        WorkspaceDetails {
+            affected,
+            selected: Some(selected),
+        }
+    }
+
+    fn select_workspace_snapshot_details(
+        &self,
+        previous: &ReadView,
+        owners: Option<&BTreeSet<String>>,
+    ) -> (BTreeSet<String>, Vec<&Workspace>) {
         #[cfg(test)]
         crate::app::snapshot_projection::work_counts::workspace_details(owners.is_none());
         #[cfg(test)]
-        let scan_phase = crate::timing::phase_samples::phase("publication.workspace_details.scan");
+        let _scan_phase = crate::timing::phase_samples::phase("publication.workspace_details.scan");
         let changed = self.snapshot_changed_agent_ids(previous, owners);
         let mut affected = BTreeSet::new();
-        let mut retained = BTreeSet::new();
         for key in previous
             .keys()
             .filter(|key| key.method == "workspace.get" && !key.owner.contains('/'))
@@ -79,92 +198,26 @@ impl AppState {
             affected.insert(workspace.id.clone());
             selected.push(workspace);
         }
-        #[cfg(test)]
-        drop(scan_phase);
-        #[cfg(test)]
-        let render_phase =
-            crate::timing::phase_samples::phase("publication.workspace_details.render");
-        for workspace in selected {
-            #[cfg(test)]
-            detail_scans::base_render();
-            let value = self.workspace_snapshot_base(workspace);
-            retained.insert(workspace.id.clone());
-            if !previous
-                .get_shared("workspace.get", &workspace.id)
-                .is_some_and(|old| old == &value)
-            {
-                delta = delta.put_shared("workspace.get", &workspace.id, value.clone());
-            }
-            delta = self.prepare_workspace_agent_variants(
-                delta,
-                previous,
-                workspace,
-                &value,
-                &mut retained,
-            );
-        }
-        #[cfg(test)]
-        drop(render_phase);
-        #[cfg(test)]
-        let _tombstone_phase =
-            crate::timing::phase_samples::phase("publication.workspace_details.tombstones");
-        for key in previous.keys().filter(|key| key.method == "workspace.get") {
-            #[cfg(test)]
-            detail_scans::tombstone_key();
-            let workspace = key.owner.split('/').next().unwrap_or_default();
-            if affected.contains(workspace) && !retained.contains(&key.owner) {
-                delta = delta.remove("workspace.get", key.owner.clone());
-            }
-        }
-        delta
+        (affected, selected)
     }
 
-    fn prepare_workspace_agent_variants(
+    fn workspace_variant_threads(
         &self,
-        mut delta: SnapshotDelta,
-        previous: &ReadView,
-        workspace: &Workspace,
-        value: &SharedJson,
-        retained: &mut BTreeSet<String>,
-    ) -> SnapshotDelta {
-        let Some(owner) = Cursor::shared(value)
-            .field("entity_id")
-            .and_then(Cursor::as_str)
-        else {
-            return delta;
+        owner: Option<&str>,
+    ) -> Vec<(&str, &crate::thread::Thread)> {
+        let Some(owner) = owner else {
+            return Vec::new();
         };
         let Ok(roster) = self.entity_agents(owner) else {
-            return delta;
+            return Vec::new();
         };
-        for agent in roster.iter() {
-            let Ok(thread) = self.agent_conversation(owner, Some(&agent.id)) else {
-                continue;
-            };
-            #[cfg(test)]
-            detail_scans::variant_render();
-            let key = format!("{}/{}", workspace.id, agent.id);
-            let thread = {
-                #[cfg(test)]
-                let _phase = crate::timing::phase_samples::phase(
-                    "publication.workspace_details.variant_thread",
-                );
-                SharedJson::value(self.snapshot_thread_digest(thread))
-            };
-            let mut fields = value.fields().expect("workspace detail object").clone();
-            let mut run = fields["run"].fields().cloned().unwrap_or_default();
-            run.insert("thread".into(), thread.clone());
-            fields.insert("run".into(), SharedJson::object(run));
-            fields.insert("thread".into(), thread);
-            let variant = SharedJson::object(fields);
-            retained.insert(key.clone());
-            if !previous
-                .get_shared("workspace.get", &key)
-                .is_some_and(|old| old == &variant)
-            {
-                delta = delta.put_shared("workspace.get", key, variant);
-            }
-        }
-        delta
+        roster
+            .iter()
+            .filter_map(|agent| {
+                let thread = self.agent_conversation(owner, Some(&agent.id)).ok()?;
+                Some((agent.id.as_str(), thread))
+            })
+            .collect()
     }
 
     fn snapshot_changed_agent_ids(
@@ -180,15 +233,15 @@ impl AppState {
             if let Ok(roster) = self.entity_agents(owner) {
                 changed.extend(roster.iter().map(|agent| agent.id.clone()));
             }
-            if let Some(row) = previous.get("agent.list", owner) {
-                changed.extend(
-                    row["agents"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|agent| agent["id"].as_str().map(str::to_owned)),
-                );
-            }
+            changed.extend(
+                previous
+                    .get_shared("agent.list", owner)
+                    .and_then(|row| Cursor::shared(row).field("agents"))
+                    .into_iter()
+                    .flat_map(Cursor::array)
+                    .filter_map(|agent| agent.field("id").and_then(Cursor::as_str))
+                    .map(str::to_owned),
+            );
         }
         changed
     }
@@ -215,66 +268,171 @@ impl AppState {
                         .any(|agent| changed.contains(agent.conversation_id()))
                 })
     }
+}
 
-    fn workspace_snapshot_base(&self, workspace: &Workspace) -> SharedJson {
-        let owner = self.workspace_snapshot_conversation_owner(workspace);
-        let mut value = workspace_json(workspace);
-        self.add_scope_compaction(
-            &mut value,
-            &crate::compaction::CompactionScope::Workspace(workspace.id.clone()),
-        );
-        self.snapshot_workspace_review(&workspace.id, &mut value);
-        let summary = owner
-            .as_deref()
-            .map(|owner| self.session_summary(owner))
-            .unwrap_or_default();
-        value["session_started_ms"] = json!(summary.session_started_ms);
-        value["last_activity_ms"] = json!(summary.last_activity_ms);
-        value["conversations"] = json!(owner
-            .as_deref()
-            .map(|owner| self.conversation_activity_rows(owner))
-            .unwrap_or_default());
-        let run = owner
-            .as_ref()
-            .and_then(|owner| {
-                self.runs.get(owner).map(|active| {
-                    self.run_view(owner, active, ThreadDetail::Digest, DigestScope::Detail)
-                })
-            })
-            .unwrap_or(Value::Null);
-        let (run, agents, thread) = match run {
-            Value::Object(mut run) => {
-                let agents = SharedJson::value(run.remove("agents").unwrap_or_else(|| json!([])));
-                let thread = SharedJson::value(run.remove("thread").unwrap_or(Value::Null));
-                let mut fields = run
-                    .into_iter()
-                    .map(|(key, value)| (key, SharedJson::value(value)))
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                fields.insert("agents".into(), agents.clone());
-                fields.insert("thread".into(), thread.clone());
-                (SharedJson::object(fields), agents, thread)
-            }
-            value => (
-                SharedJson::value(value),
-                SharedJson::value(json!([])),
-                SharedJson::default(),
-            ),
-        };
-        let Value::Object(value) = value else {
-            unreachable!("workspace detail object")
-        };
-        let mut fields = value
-            .into_iter()
-            .map(|(key, value)| (key, SharedJson::value(value)))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let owner = SharedJson::value(json!(owner));
-        fields.insert("entity_id".into(), owner.clone());
-        fields.insert("run_id".into(), owner);
-        fields.insert("agents".into(), agents);
-        fields.insert("thread".into(), thread);
-        fields.insert("run".into(), run);
-        SharedJson::object(fields)
+fn assemble_details<Id, Agent, Thread, Variants>(
+    mut delta: SnapshotDelta,
+    previous: &ReadView,
+    affected: BTreeSet<String>,
+    details: impl IntoIterator<Item = (Id, SharedJson, Variants)>,
+) -> SnapshotDelta
+where
+    Id: AsRef<str>,
+    Agent: AsRef<str>,
+    Thread: FnOnce() -> Value,
+    Variants: IntoIterator<Item = (Agent, Thread)>,
+{
+    let mut retained = BTreeSet::new();
+    #[cfg(test)]
+    let render_phase = crate::timing::phase_samples::phase("publication.workspace_details.render");
+    for (workspace, base, variants) in details {
+        let workspace = workspace.as_ref();
+        retained.insert(workspace.to_owned());
+        delta = put_detail(delta, previous, workspace.to_owned(), base.clone());
+        for (agent, render_thread) in variants {
+            #[cfg(test)]
+            detail_scans::variant_render();
+            let key = format!("{workspace}/{}", agent.as_ref());
+            let thread = {
+                #[cfg(test)]
+                let _phase = crate::timing::phase_samples::phase(
+                    "publication.workspace_details.variant_thread",
+                );
+                SharedJson::value(render_thread())
+            };
+            let mut fields = base.fields().expect("workspace detail object").clone();
+            let mut run = fields["run"].fields().cloned().unwrap_or_default();
+            run.insert("thread".into(), thread.clone());
+            fields.insert("run".into(), SharedJson::object(run));
+            fields.insert("thread".into(), thread);
+            retained.insert(key.clone());
+            delta = put_detail(delta, previous, key, SharedJson::object(fields));
+        }
     }
+    #[cfg(test)]
+    drop(render_phase);
+    #[cfg(test)]
+    let _tombstone_phase =
+        crate::timing::phase_samples::phase("publication.workspace_details.tombstones");
+    for key in previous.keys().filter(|key| key.method == "workspace.get") {
+        #[cfg(test)]
+        detail_scans::tombstone_key();
+        let workspace = key.owner.split('/').next().unwrap_or_default();
+        if affected.contains(workspace) && !retained.contains(&key.owner) {
+            delta = delta.remove("workspace.get", key.owner.clone());
+        }
+    }
+    delta
+}
+
+fn put_detail(
+    delta: SnapshotDelta,
+    previous: &ReadView,
+    key: String,
+    value: SharedJson,
+) -> SnapshotDelta {
+    if previous.get_shared("workspace.get", &key) == Some(&value) {
+        return delta;
+    }
+    delta.put_shared("workspace.get", key, value)
+}
+
+fn render_detail(
+    workspace: &Workspace,
+    fields: WorkspaceFields,
+    render_run: impl FnOnce(Option<&str>) -> Value,
+) -> SharedJson {
+    let (value, owner) = fields.render(workspace);
+    let run = render_run(owner.as_deref());
+    #[cfg(test)]
+    if let Some(gate) = DETAIL_GATE.take() {
+        gate.arrive();
+    }
+    let (run, agents, thread) = match run {
+        Value::Object(mut run) => {
+            let agents = SharedJson::value(run.remove("agents").unwrap_or_else(|| json!([])));
+            let thread = SharedJson::value(run.remove("thread").unwrap_or(Value::Null));
+            let mut fields = run
+                .into_iter()
+                .map(|(key, value)| (key, SharedJson::value(value)))
+                .collect::<BTreeMap<_, _>>();
+            fields.insert("agents".into(), agents.clone());
+            fields.insert("thread".into(), thread.clone());
+            (SharedJson::object(fields), agents, thread)
+        }
+        value => (
+            SharedJson::value(value),
+            SharedJson::value(json!([])),
+            SharedJson::default(),
+        ),
+    };
+    let Value::Object(value) = value else {
+        unreachable!("workspace detail object")
+    };
+    let mut fields = value
+        .into_iter()
+        .map(|(key, value)| (key, SharedJson::value(value)))
+        .collect::<BTreeMap<_, _>>();
+    let owner = SharedJson::value(json!(owner));
+    fields.insert("entity_id".into(), owner.clone());
+    fields.insert("run_id".into(), owner);
+    fields.insert("agents".into(), agents);
+    fields.insert("thread".into(), thread);
+    fields.insert("run".into(), run);
+    SharedJson::object(fields)
+}
+
+#[cfg(test)]
+thread_local! {
+    static DETAIL_GATE: std::cell::Cell<Option<crate::app::OffLockGate>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+#[test]
+fn slow_maintenance_detail_preparation_leaves_the_app_lock_available() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(
+        root.path().join("worktrees"),
+        "main",
+        true,
+        "/tmp/maintenance-detail.sock",
+    );
+    let project = app.add_project(root.path().to_owned(), "main".into());
+    app.initialize_snapshot_projection();
+    // Force a structural refresh, even if the accepted list cache is reusable.
+    app.workspaces.adopt_root(
+        &project,
+        "new".into(),
+        "new".into(),
+        root.path().join("new"),
+        "source-1".into(),
+        false,
+    );
+    let results = app.capture_maintenance_inputs().load();
+    let state = std::sync::Arc::new(crate::app::AppMutex::new(app));
+    let (gate, handle) = crate::app::OffLockGate::new();
+    let worker_state = state.clone();
+    let worker = std::thread::spawn(move || {
+        DETAIL_GATE.set(Some(gate));
+        let capture = worker_state
+            .lock()
+            .unwrap()
+            .install_maintenance_results(results)
+            .unwrap();
+        capture.assemble()
+    });
+    handle.wait_for_arrival();
+    let available = state.try_lock().is_ok();
+    handle.release();
+    let delta = worker.join().unwrap();
+    assert!(available, "workspace detail preparation held the app lock");
+    let app = state.lock().unwrap();
+    app.publish_prepared_snapshot_projection(delta);
+    assert!(app
+        .read_view
+        .load()
+        .get_shared("workspace.get", "new")
+        .is_some());
 }
 
 fn depends_on_owners(

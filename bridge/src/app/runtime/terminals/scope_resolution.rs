@@ -2,14 +2,16 @@
 //! alias, its eligibility and its physical path outside the application lock.
 use super::scope::{source_scope_requested, TermScope};
 use super::{TerminalScope, MOVED_TERMINAL_SOURCE};
-use crate::app::{device_lifecycle::AdoptionSync, projects::ProjectSource, AppState, TabKey};
+use crate::app::{
+    device_lifecycle::AdoptionSync, projects::ProjectSource, AppMutex, AppState, TabKey,
+};
 use crate::changes::ProjectSourceScope;
 use crate::timing::FrameTimer;
 use crate::workspace::Workspace;
 use crate::worktree::ExternalWorktree;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod legacy;
 use legacy::{capture_external_discovery, capture_legacy_workspace, Adoption, Discovery};
@@ -459,7 +461,7 @@ impl ProbeKind {
 /// Persist the dirty marker, if needed, before the memory-only commit, then
 /// return its owned job so reconciliation can run separately from the reply.
 pub(super) fn commit<T, E: From<String>>(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     timer: &FrameTimer,
     resolved: &ResolvedScope,
     apply: impl FnOnce(&mut AppState) -> Result<T, E>,

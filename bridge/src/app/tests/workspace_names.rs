@@ -1,11 +1,12 @@
 use super::project_agent::{project_agent, workspace};
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::DoneServer;
 
 struct NamingWorkspace {
     _home: tempfile::TempDir,
     _state_root: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     project: String,
     workspace: String,
     owner: String,
@@ -43,7 +44,7 @@ impl NamingWorkspace {
         Self {
             _home: home,
             _state_root: state_root,
-            state: Arc::new(Mutex::new(app)),
+            state: Arc::new(AppMutex::new(app)),
             project,
             workspace,
             owner,
@@ -338,7 +339,7 @@ fn a_provider_command_leaves_the_workspace_request_for_a_real_turn() {
 }
 
 struct RenameDuringRejectedWrite {
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     workspace: String,
 }
 impl AgentSession for RenameDuringRejectedWrite {
@@ -416,7 +417,7 @@ fn a_restart_asks_a_still_unnamed_workspace_again() {
             .natively_accepting(ModelChoice::default())
             .recording_into(&f.log),
     );
-    f.state = Arc::new(Mutex::new(restarted));
+    f.state = Arc::new(AppMutex::new(restarted));
     assert_eq!(f.record()["waiting_for_name"], true);
     f.say().unwrap();
     f.say().unwrap();

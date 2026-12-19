@@ -8,7 +8,7 @@ use source_publication::publish_source_observation;
 mod repository_refresh;
 use super::read_view::{ReadView, SnapshotDelta};
 use super::workspaces::ProjectionOwnership;
-use super::{AppState, ProjectListRow};
+use super::{AppState, BoardWarmupTimings, ProjectListRow};
 pub(in crate::app) use repository_refresh::affected_repository_roots;
 pub(in crate::app) use repository_refresh::RepositoryRefresh;
 use serde_json::{json, Value};
@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub(in crate::app) use workspace_reviews::{WorkspaceReviewObservation, WorkspaceReviewReader};
+
+type StartupProjectionRecorder<'a> = &'a mut dyn FnMut(&str, Option<BoardWarmupTimings>);
 
 #[derive(Default)]
 pub(in crate::app) struct SnapshotObservations {
@@ -30,7 +32,7 @@ pub(in crate::app) struct SnapshotObservations {
     pending_owners: crate::observation_changes::ChangeKeys,
     deferred_attention_notices: crate::observation_changes::ChangeKeys,
     ownership: ownership::RenderScopes,
-    paths: BTreeMap<PathBuf, PathBuf>,
+    paths: imbl::OrdMap<PathBuf, PathBuf>,
     existing_paths: BTreeSet<PathBuf>,
     branches: BTreeMap<String, String>,
     project_tasks: Mutex<BTreeMap<String, task_observations::ProjectTaskRows>>,
@@ -122,19 +124,40 @@ impl AppState {
     /// Warm before the shared app starts accepting clients. A first immutable
     /// board is built from the restored owners, never a placeholder empty board.
     pub(in crate::app) fn initialize_snapshot_projection(&mut self) {
+        // The handler can retry under the app lock using per-entry updates.
+        self.initialize_snapshot_projection_with_phases(None);
+    }
+
+    pub(super) fn initialize_snapshot_projection_with_phases(
+        &mut self,
+        mut startup: Option<StartupProjectionRecorder<'_>>,
+    ) {
         if self.snapshot_observations.ready {
             return;
         }
-        if let Err(error) = self.initialize_device_lifecycle() {
+        let batch_warmup = startup.is_some();
+        let mut record_phase = |name: &str, warmup| {
+            if let Some(recorder) = startup.as_mut() {
+                recorder(name, warmup);
+            }
+        };
+        let lifecycle = self.initialize_device_lifecycle();
+        record_phase("snapshot.device_lifecycle", None);
+        if let Err(error) = lifecycle {
             eprintln!("device sync startup: {error}");
             return;
         }
         self.cli_readings.warm();
+        record_phase("snapshot.cli_readings", None);
         self.revive_parked_projects();
         self.warm_environment_snapshot_observations();
-        self.warm_snapshot_board_observations();
+        record_phase("snapshot.project_and_environment_warmup", None);
+        let warmup = self.warm_snapshot_board_observations(batch_warmup);
+        record_phase("snapshot.board_warmup_before_workspace_refresh", warmup);
         self.refresh_workspace_snapshot_observations();
-        self.warm_snapshot_board_observations();
+        record_phase("snapshot.workspace_observations", None);
+        let warmup = self.warm_snapshot_board_observations(batch_warmup);
+        record_phase("snapshot.board_warmup_after_workspace_refresh", warmup);
         self.board_list();
         let rows = self.capture_project_snapshot_observations();
         let observed = rows
@@ -142,18 +165,24 @@ impl AppState {
             .map(|row| (row.project_id.clone(), row.render()))
             .collect();
         self.install_project_snapshot_observations(observed);
+        record_phase("snapshot.board_and_project_observations", None);
         let reviews = self.refresh_snapshot_observations().load();
         self.install_workspace_review_refresh(reviews);
+        record_phase("snapshot.review_observations", None);
         self.refresh_snapshot_task_observations().expect(
             "initial watched-task observations must be authoritative before snapshot admission",
         );
+        record_phase("snapshot.task_observations", None);
         self.initialize_native_snapshots();
         self.initialize_stream_snapshots();
+        record_phase("snapshot.native_and_stream_snapshots", None);
         let histories = self
             .prepare_snapshot_histories(SnapshotDelta::new(self.read_view.next_version()), None);
         self.read_view.publish_delta(histories);
+        record_phase("snapshot.histories", None);
         self.snapshot_observations.ready = true;
         self.publish_all_snapshot_projection();
+        record_phase("snapshot.publish", None);
     }
 
     fn snapshot_owner_ids(&self) -> Vec<String> {
@@ -161,9 +190,19 @@ impl AppState {
     }
 
     pub(in crate::app) fn publish_snapshot_projection(&self) {
-        if let Some(captured) = self.capture_maintenance_projection() {
-            self.publish_prepared_snapshot_projection(captured.assemble());
+        if !self.can_publish_snapshot_projection() {
+            return;
         }
+        let receipts = self.snapshot_observations.pending_owners.snapshot();
+        let ownership = self.begin_snapshot_ownership();
+        let base = self.read_view.load();
+        let delta =
+            self.prepare_global_snapshot(SnapshotDelta::new(self.read_view.next_version()), &base);
+        let delta = self.prepare_workspace_snapshot_details(delta, &base, None);
+        let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
+        let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);
+        drop(ownership);
+        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
     }
 
     /// A committed task observation changes the watched-task rows. Keep the
@@ -262,6 +301,21 @@ impl AppState {
         }
     }
 
+    /// Detached saves leave their previous roster visible throughout SQL.
+    /// Project only once the new roster is installed, against the latest
+    /// committed peers and the current observation receipts.
+    pub(in crate::app) fn prepare_committed_agent_projection(
+        &self,
+        owner: &str,
+    ) -> Option<SnapshotDelta> {
+        let _publication = self
+            .frame_clock
+            .publication_phase(crate::timing::PublicationPhase::Prepare);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("finisher.snapshot");
+        self.prepare_owner_snapshot_projection(owner)
+    }
+
     pub(in crate::app) fn prepare_owner_snapshot_projection(
         &self,
         owner: &str,
@@ -315,7 +369,15 @@ impl AppState {
         self.prepare_snapshot_histories(delta, None)
     }
 
-    pub(in crate::app) fn publish_prepared_snapshot_projection(&self, mut delta: SnapshotDelta) {
+    pub(in crate::app) fn publish_prepared_snapshot_projection(&self, delta: SnapshotDelta) {
+        self.publish_projection_observed(delta, |_| {});
+    }
+
+    fn publish_projection_observed(
+        &self,
+        mut delta: SnapshotDelta,
+        finished: impl FnMut(super::read_view::DeltaStep),
+    ) -> bool {
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
             publication_clock.publication_phase(crate::timing::PublicationPhase::Install);
@@ -325,16 +387,19 @@ impl AppState {
         let receipts = delta.take_observation_receipts();
         let attention_notices = delta.take_attention_notice_receipts();
         let maintenance_notice = delta.maintenance_notice;
-        if self.read_view.publish_delta(delta) {
+        let accepted = self.read_view.publish_delta_observed(delta, finished);
+        if accepted {
             if let Some(receipts) = receipts {
                 receipts.acknowledge(self);
             }
             self.snapshot_observations
                 .pending_owners
                 .acknowledge(&owners);
+            self.publish_scope_observations();
             self.publish_attention_notice_receipts(&attention_notices);
             self.publish_maintenance_notice(maintenance_notice);
         }
+        accepted
     }
 
     pub(in crate::app) fn can_publish_snapshot_projection(&self) -> bool {

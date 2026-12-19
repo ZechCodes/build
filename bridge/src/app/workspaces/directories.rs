@@ -16,7 +16,7 @@
 
 use super::{materialize_source, workspace_json};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{expand_tilde, require_str, AppState, DeferredGit, DeferredWork};
+use crate::app::{expand_tilde, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
 use crate::workspace::{
@@ -55,7 +55,7 @@ struct AddWorkspaceDirectory {
     seed: DirectorySeed,
     isolation: Isolation,
     captured_source: Option<crate::app::projects::ResolvedProjectSource>,
-    source_state: Option<std::sync::Weak<std::sync::Mutex<AppState>>>,
+    source_state: Option<std::sync::Weak<AppMutex>>,
     secret_sources: super::secret_sources::SecretSourcePolicy,
 }
 

@@ -1,4 +1,6 @@
 use super::*;
+use crate::app::runtime::deferred::JobKind;
+use crate::app::AppMutex;
 
 // ==== stale-while-revalidate for the poll diff caches ======================
 //
@@ -34,7 +36,7 @@ async fn poll_board(handler: &FrameHandler) {
 
 /// Invoke the lifecycle/background producer explicitly. Snapshot polls never
 /// start cache work; this is the same maintenance tick the daemon schedules.
-async fn produce_board_observations(state: &Arc<Mutex<AppState>>) {
+async fn produce_board_observations(state: &Arc<AppMutex>) {
     let state = Arc::clone(state);
     tokio::task::spawn_blocking(move || {
         let mut app = state.lock().unwrap();
@@ -45,7 +47,7 @@ async fn produce_board_observations(state: &Arc<Mutex<AppState>>) {
     .expect("board observation producer does not panic");
 }
 
-async fn refresh_external_observations(state: &Arc<Mutex<AppState>>) {
+async fn refresh_external_observations(state: &Arc<AppMutex>) {
     let state = Arc::clone(state);
     tokio::task::spawn_blocking(move || {
         let mut app = state.lock().unwrap();
@@ -103,7 +105,7 @@ async fn seeded_run_stat(handler: &FrameHandler, run_id: &str) -> Value {
 fn daemon_with_a_run_to_diff(
     repo: &std::path::Path,
     dir: &std::path::Path,
-) -> (Arc<Mutex<AppState>>, FrameHandler, String, PathBuf) {
+) -> (Arc<AppMutex>, FrameHandler, String, PathBuf) {
     let (state, handler) = shared_qa_state_and_handler(repo, dir);
     let run_id = {
         let mut app = state.lock().unwrap();
@@ -117,7 +119,7 @@ fn daemon_with_a_run_to_diff(
 
 /// Make every run-stat compute take `hold`, and count them.
 fn watch_run_stat_computes(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     hold: Duration,
 ) -> Arc<std::sync::atomic::AtomicUsize> {
     let computes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -331,14 +333,14 @@ async fn no_diff_is_computed_while_the_app_mutex_is_held() {
 
 /// Hold every checkout scan open at the point its git work starts, so a
 /// test can look at the daemon while one is running.
-fn gate_scan_computes(state: &Arc<Mutex<AppState>>) -> OffLockGateHandle {
+fn gate_scan_computes(state: &Arc<AppMutex>) -> OffLockGateHandle {
     gate_diff_computes(state, |key| matches!(key, DiffCacheKey::ExternalScan(_)))
 }
 
 /// Hold every diff compute whose key `wanted` picks open until the test
 /// lets it go, so a read has to answer from what it has.
 fn gate_diff_computes(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     wanted: impl Fn(&DiffCacheKey) -> bool + Send + Sync + 'static,
 ) -> OffLockGateHandle {
     let (gate, handle) = OffLockGate::new();
@@ -616,7 +618,7 @@ fn attention_survives_a_stamp_taken_before_the_first_scan() {
 /// thread of its own, after the verb that queued it has answered — and a
 /// directory being written into is neither one `remove_dir_all` can walk nor
 /// one that stays deleted once it has been.
-async fn delete_the_checkout(state: &Arc<Mutex<AppState>>, checkout: &std::path::Path) {
+async fn delete_the_checkout(state: &Arc<AppMutex>, checkout: &std::path::Path) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             {
@@ -691,8 +693,13 @@ struct ProbeJob {
 }
 
 impl OffLockJob for ProbeJob {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.test_probe";
     type Claim = std::sync::mpsc::Sender<&'static str>;
     type Decided = &'static str;
+
+    fn kind(&self) -> JobKind {
+        JobKind::Probe
+    }
 
     fn claim(&mut self) -> Self::Claim {
         self.outcomes.clone()

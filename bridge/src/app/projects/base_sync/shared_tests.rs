@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::facts::entity_facts;
+use crate::app::AppMutex;
 use crate::changes::{project_source_entity_id, FactsRequest};
 use crate::git_fixture::{configure_repo, git_in, init_repo_named};
 use std::path::Path;
@@ -70,7 +71,7 @@ fn requests(projects: &[String; 2], checkout: &Path) -> Vec<FactsRequest> {
         .collect()
 }
 
-fn warm_sources(state: &Arc<Mutex<AppState>>, requests: &[FactsRequest]) {
+fn warm_sources(state: &Arc<AppMutex>, requests: &[FactsRequest]) {
     let handle = Arc::clone(&state.lock().unwrap().facts_handle);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

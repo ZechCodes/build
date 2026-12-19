@@ -6,7 +6,7 @@ use super::observation::ReviewInvalidation;
 use super::projection;
 use crate::api::v1::reviews::{errors, ReviewVersionParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::changes::{BoardLists, Kind};
 use crate::reviews::lifecycle::{ReopenHooks, ReopenRequest};
 use crate::reviews::model::{PullRequestStatus, ReviewMode};
@@ -15,7 +15,7 @@ use crate::store::Store;
 use crate::tracker::{Actor, Task};
 use crate::workspace::{Workspace, MANIFEST_FILE};
 use serde_json::{json, Value};
-use std::sync::{Mutex, Weak};
+use std::sync::Weak;
 
 pub(super) fn version(review: &Review, expected: u64) -> Result<(), String> {
     if review.version != expected {
@@ -89,6 +89,9 @@ impl SyncJob {
                     .stored()?
                     .ok_or("unknown PR review")?;
                 version(&review, request.expected_version)?;
+                if self.hooks.state.is_some() {
+                    crate::app::scopes::assert_no_reserved_wait("review reopen fences");
+                }
                 crate::reviews::lifecycle::reopen(&self.store, request, &self.hooks)
             }
         }
@@ -119,7 +122,7 @@ impl DeferredGitWork for SyncJob {
 /// The deferred claim holds registry mutations until this job settles. Shared
 /// hooks also check live reclaim/placement at every service checkpoint.
 struct WorkspaceHooks {
-    state: Option<Weak<Mutex<AppState>>>,
+    state: Option<Weak<AppMutex>>,
 }
 
 impl ReopenHooks for WorkspaceHooks {

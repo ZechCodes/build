@@ -152,6 +152,19 @@ def test_only_dev_app_mounts_the_optional_webhook_fingerprint_key():
     assert env["WEBHOOK_FINGERPRINT_KEY_FILE"]["value"] == mount["mountPath"] + "/fingerprint-key"
 
 
+def test_dev_app_takes_the_other_app_secret_of_a_rotation_only_when_it_is_set():
+    # The app wraps its webhook fingerprint key under SECRET_KEY. While SECRET_KEY
+    # rotates, the secret on the other side of the change sits beside it in build-app.
+    phases = renderer().render(dev_resources(), APP_IMAGE, RELAY_IMAGE)
+    app = next(doc for doc in phases["app"] if doc["kind"] == "Deployment")
+    env = {e["name"]: e for e in app["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["WEBHOOK_ROTATION_SECRET_KEY"]["valueFrom"]["secretKeyRef"] == {
+        "name": env["SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"],
+        "key": "WEBHOOK_ROTATION_SECRET_KEY",
+        "optional": True,  # absent outside a rotation; it must not block the app
+    }
+
+
 @pytest.mark.parametrize("channel, prefix", [("dev", "bd"), ("prod", "b")])
 def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settings(channel, prefix):
     resources = dev_resources() if channel == "dev" else [

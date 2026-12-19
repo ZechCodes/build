@@ -2,9 +2,10 @@ use super::delivery::{open_a_turn, primary_thread};
 use super::frame_locks::{gated_tab, GatedHarness};
 use super::run_agents::insert_live_run;
 use super::*;
+use crate::app::AppMutex;
 
 fn standalone_checkout(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     repo: &Path,
     fixture_root: &Path,
     branch: &str,

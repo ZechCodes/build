@@ -4,8 +4,9 @@
 //! call (or leaves one behind from a previous process) and reads back the
 //! exact redacted outcome frame the hosted history would record.
 
+use crate::app::AppMutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -57,7 +58,7 @@ fn paired() -> crate::identity::StoredIdentity {
 /// published recipient key and the script pinned for the hook.
 struct Device {
     dir: tempfile::TempDir,
-    app: Arc<Mutex<AppState>>,
+    app: Arc<AppMutex>,
     store: Store,
     webhooks: Option<crate::app::webhooks::DeviceWebhooks>,
     /// A second runner over the same store and script root, for the

@@ -127,6 +127,9 @@ impl FrameTimer {
 
     fn sample_label(&self) -> String {
         match self.sample_tool.lock().unwrap().as_deref() {
+            Some(tool) if self.method.method.starts_with("mcp.control.") => {
+                format!("mcp.control:{tool}")
+            }
             Some(tool) => format!("{}:{tool}", self.method.method),
             None => self.method.method.clone(),
         }
@@ -148,6 +151,7 @@ pub(super) fn record_frame(timer: &FrameTimer) {
         for (name, elapsed) in [
             ("frame.held", spent.held),
             ("frame.lock_wait", spent.lock_wait),
+            ("frame.scope_wait", spent.scope_wait.unwrap_or_default()),
             ("frame.queued", spent.queued),
             ("frame.permit_wait", permit),
             ("frame.pool_wait", pool),
@@ -374,7 +378,7 @@ fn phase_capture_keeps_in_flight_frames_with_their_original_collector() {
     let new = clock.frame("board.list");
     assert_eq!(first.active_frames(), 1);
     assert_eq!(second.active_frames(), 1);
-    let state = Arc::new(Mutex::new(()));
+    let state = Arc::new(super::ScopedMutex::new(()));
     {
         let _guard = old.lock(&state);
         let _phase = phase("original");
@@ -410,7 +414,7 @@ fn end_phase() {
 fn phase_capture_attributes_only_work_while_the_timed_lock_is_held() {
     let (clock, _) = recording_clock();
     let samples = clock.capture_phases();
-    let state = Arc::new(Mutex::new(()));
+    let state = Arc::new(super::ScopedMutex::new(()));
     let timer = clock.frame("mcp.control");
     timer.sample_tool("get_task");
     {

@@ -1,9 +1,10 @@
 use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
+use crate::app::runtime::deferred::JobKind;
 #[cfg(test)]
 use crate::app::OffLockGate;
 use crate::app::{
-    plan_state_str, run_state_str, AppState, ImplementationCaller, OffLockJob, PendingAgentTurn,
-    SESSION_DIED_SUMMARY,
+    plan_state_str, run_state_str, AppMutex, AppState, ImplementationCaller, OffLockJob,
+    PendingAgentTurn, SESSION_DIED_SUMMARY,
 };
 use crate::operation::{OperationReceipt, OperationStatus};
 use crate::orchestrator::{ActivePlan, ActiveRun};
@@ -12,7 +13,6 @@ use crate::run::{RunEvent, RunState, StageProgressState, StagePublication};
 use crate::store::{now_rfc3339, PersistedArchivedWorktree, PersistedPlan, PersistedRun, Store};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 pub(in crate::app) struct StoredTasks {
     pub(in crate::app) store: Store,
@@ -43,7 +43,7 @@ pub(in crate::app) struct VanishedRunQuery {
 }
 
 impl VanishedRunQuery {
-    fn current_on_worker(&self, state: &Mutex<AppState>) -> bool {
+    fn current_on_worker(&self, state: &AppMutex) -> bool {
         // Return a bool so the guard cannot span a path probe or a fetch.
         crate::timing::LoggedAppLock::lock(state, "app.vanished_run.validate")
             .vanished_binding_is_current(self)
@@ -73,8 +73,13 @@ impl VanishedRunSweep {
 }
 
 impl OffLockJob for VanishedRunSweep {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.vanished_run_sweep";
     type Claim = ();
     type Decided = Vec<VanishedRunQuery>;
+
+    fn kind(&self) -> JobKind {
+        JobKind::VanishedRunSweep
+    }
 
     fn claim(&mut self) {}
 
@@ -82,7 +87,7 @@ impl OffLockJob for VanishedRunSweep {
         self.probe(|_| true)
     }
 
-    fn decide_on_worker(self, state: &Mutex<AppState>) -> Self::Decided {
+    fn decide_on_worker(self, state: &AppMutex) -> Self::Decided {
         self.probe(|query| query.current_on_worker(state))
     }
 
@@ -134,8 +139,13 @@ impl VanishedStageCheck {
 }
 
 impl OffLockJob for VanishedStageCheck {
+    const APPLY_LABEL: &str = "app.off_lock_job.apply.vanished_stage_check";
     type Claim = ();
     type Decided = Vec<(VanishedRunQuery, StagePublications)>;
+
+    fn kind(&self) -> JobKind {
+        JobKind::VanishedStageCheck
+    }
 
     fn claim(&mut self) {}
 
@@ -143,7 +153,7 @@ impl OffLockJob for VanishedStageCheck {
         self.classify(|_| true)
     }
 
-    fn decide_on_worker(self, state: &Mutex<AppState>) -> Self::Decided {
+    fn decide_on_worker(self, state: &AppMutex) -> Self::Decided {
         self.classify(|query| query.current_on_worker(state))
     }
 

@@ -78,6 +78,26 @@ pub(in crate::app) struct UsageLimits {
 }
 
 impl UsageLimits {
+    pub(in crate::app) fn is_empty(&self) -> bool {
+        self.by_harness.is_empty() && self.stopped.is_empty()
+    }
+
+    /// A drain needs the device to schedule or handle a reset. A success on
+    /// another session can remove the report while a held owner still needs
+    /// its retry. A future reset whose timer is already armed needs no work.
+    pub(in crate::app) fn needs_drain(&self) -> bool {
+        self.by_harness.values().any(|limit| {
+            !limit.reset_retry_done
+                && (!limit.wake_asked
+                    || limit
+                        .resets_at
+                        .is_some_and(|at| at <= OffsetDateTime::now_utc()))
+        }) || self
+            .stopped
+            .values()
+            .any(|agent| agent.retry_owed && !agent.resumed)
+    }
+
     pub(in crate::app) fn forget_agent(&mut self, owner: &str, agent_id: &str) {
         self.stopped
             .remove(&(owner.to_string(), agent_id.to_string()));
@@ -274,6 +294,15 @@ pub(in crate::app) struct UsageObservation {
     usage_limit_count: u64,
 }
 
+impl UsageObservation {
+    pub(in crate::app) fn succeeded(
+        &self,
+        snapshot: &crate::harness::SessionStatusSnapshot,
+    ) -> bool {
+        snapshot.successful_response_count > self.successful_response_count
+    }
+}
+
 impl AppState {
     /// The harness an agent runs on, from its record.
     fn agent_harness(&self, owner: &str, agent_id: &str) -> Option<AgentProvider> {
@@ -300,7 +329,7 @@ impl AppState {
         let Some(harness) = self.agent_harness(owner, agent_id) else {
             return false;
         };
-        let succeeded = snapshot.successful_response_count > recorded.successful_response_count;
+        let succeeded = recorded.succeeded(snapshot);
         recorded.successful_response_count = snapshot.successful_response_count;
         if snapshot.usage_limit_count > recorded.usage_limit_count {
             // Another session may have cleared the board since this agent last
@@ -368,6 +397,9 @@ impl AppState {
         owner: &str,
         agent_id: &str,
     ) -> bool {
+        if self.usage_limits.is_empty() {
+            return false;
+        }
         let held = self.held_delivery_owners();
         let (cleared, resumes) =
             self.usage_limits

@@ -10,6 +10,7 @@
 //! agent in another project, an id that names nobody, and the sender itself are
 //! each refused by name before anything is written.
 
+use crate::app::transactions::AgentWrite;
 use crate::app::AppState;
 use crate::operation::OperationRequester;
 use serde_json::{json, Value};
@@ -22,7 +23,7 @@ pub(in crate::app) struct AgentSender<'a> {
     pub(in crate::app) agent_id: &'a str,
 }
 
-impl AppState {
+impl AgentWrite<'_> {
     /// `message_agent` — say something to another agent of this project.
     ///
     /// It goes in with the user's role, because that is the side of the
@@ -45,26 +46,6 @@ impl AppState {
             target_agent_id,
             body,
             attachments,
-        )
-    }
-
-    /// The same send, for a caller that has already resolved the target's
-    /// conversation owner — `message_workspace_agent`, which addresses an agent
-    /// by the workspace it is on. The scope still holds: a workspace of this
-    /// project has an owner bound to this project.
-    pub(in crate::app) fn post_from_agent_to_agent(
-        &mut self,
-        sender: AgentSender<'_>,
-        target_entity_id: &str,
-        target_agent_id: &str,
-        body: &str,
-    ) -> Result<Value, String> {
-        self.post_from_agent_to_agent_with_files(
-            sender,
-            target_entity_id,
-            target_agent_id,
-            body,
-            &[],
         )
     }
 
@@ -141,6 +122,28 @@ impl AppState {
         if let Err(error) = recorded {
             eprintln!("record the send from {}: {error}", sender.agent_id);
         }
+    }
+}
+
+impl AppState {
+    /// The same send, for a caller that has already resolved the target's
+    /// conversation owner — `message_workspace_agent`, which addresses an agent
+    /// by the workspace it is on. The scope still holds: a workspace of this
+    /// project has an owner bound to this project.
+    pub(in crate::app) fn post_from_agent_to_agent(
+        &mut self,
+        sender: AgentSender<'_>,
+        target_entity_id: &str,
+        target_agent_id: &str,
+        body: &str,
+    ) -> Result<Value, String> {
+        AgentWrite::inline(self).post_from_agent_to_agent_with_files(
+            sender,
+            target_entity_id,
+            target_agent_id,
+            body,
+            &[],
+        )
     }
 
     /// The conversation owner of the agent this send names, or why it is not

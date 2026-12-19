@@ -33,7 +33,7 @@ mod digest;
 mod explicit;
 mod notice;
 
-use crate::app::{off_the_workers, AppState, DeliveryRunner};
+use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::reclaim::artifacts::{self, Artifact};
 use crate::reclaim::containment::WorkspaceBoundary;
 use crate::reclaim::{
@@ -42,11 +42,13 @@ use crate::reclaim::{
 use crate::timing::LoggedAppLock;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long a nudge waits before sweeping, so a burst of task moves is one
@@ -192,7 +194,7 @@ impl AppState {
     /// set and the handles read on the blocking pool, each sweep runs there,
     /// and the loop checks the stop handle it already holds.
     pub async fn spawn_workspace_reclaim(
-        state: Arc<Mutex<AppState>>,
+        state: Arc<AppMutex>,
         policy: ReclaimPolicy,
     ) -> Arc<AtomicBool> {
         #[cfg(test)]
@@ -260,7 +262,7 @@ impl AppState {
 
     /// Stop the service: a sweep still walking stops at its next entry, and
     /// no other starts.
-    pub fn stop_workspace_reclaim(state: &Arc<Mutex<AppState>>) {
+    pub fn stop_workspace_reclaim(state: &Arc<AppMutex>) {
         let (stop, sizes) = {
             let app = state.lock().unwrap();
             (app.reclaim_stop.clone(), Arc::clone(&app.size_requests))
@@ -271,7 +273,7 @@ impl AppState {
 
     /// One sweep: read every workspace, measure each with the mutex released,
     /// then write what was found.
-    pub fn sweep_workspaces(state: &Arc<Mutex<AppState>>, policy: &ReclaimPolicy, now_ms: i64) {
+    pub fn sweep_workspaces(state: &Arc<AppMutex>, policy: &ReclaimPolicy, now_ms: i64) {
         Self::sweep_workspaces_racing(state, policy, now_ms, &|_| {});
     }
 
@@ -279,7 +281,7 @@ impl AppState {
     /// a prune: where a test starts an agent, reopens a task or edits a
     /// file.
     pub(in crate::app) fn sweep_workspaces_racing(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         policy: &ReclaimPolicy,
         now_ms: i64,
         racer: &dyn Fn(PrunePhase),
@@ -316,7 +318,7 @@ impl AppState {
     /// Drop a quiet workspace's build output, under a reservation, and answer
     /// the verdict as it stands afterwards.
     fn prune_workspace(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         subject: &Subject,
         record: LifecycleRecord,
         now_ms: i64,
@@ -474,7 +476,7 @@ impl AppState {
     /// Hand out the turns a reservation held and the notices a sweep queued.
     /// Only with a runtime to deliver on: the synchronous tests read the queue
     /// themselves.
-    fn deliver_after_sweep(state: &Arc<Mutex<AppState>>) {
+    fn deliver_after_sweep(state: &Arc<AppMutex>) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
@@ -493,15 +495,6 @@ impl AppState {
     /// that workspace may have become reclaimable.
     pub(in crate::app) fn nudge_workspace_reclaim(&self) {
         self.reclaim_nudge.notify_one();
-    }
-
-    /// The last verdict on one workspace, as its row carries it. `null` before
-    /// the first sweep has measured it or a size walk has sized it (#273).
-    pub(in crate::app) fn workspace_lifecycle_json(&self, workspace_id: &str) -> Value {
-        self.workspace_lifecycle
-            .get(workspace_id)
-            .map(|record| serde_json::to_value(record).unwrap_or(Value::Null))
-            .unwrap_or(Value::Null)
     }
 
     /// Bring back what the service last concluded, so a restart does not

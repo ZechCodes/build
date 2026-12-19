@@ -1,9 +1,14 @@
 use crate::app::read_view::SharedJson;
-use crate::app::{run_state_str, DigestScope, ExternalWorktreeRows, WORKSPACE_SUMMARY_TTL};
+use crate::app::{
+    run_state_str, DigestCaptures, DigestScope, ExternalWorktreeRows, RenderedDigests,
+    WORKSPACE_SUMMARY_TTL,
+};
 use crate::run::RunState;
+use crate::session_summary::SessionSummary;
 use crate::store::now_rfc3339;
-use crate::thread::ThreadDetail;
+use crate::thread::{ThreadDetail, UnreadSummary};
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
@@ -51,6 +56,91 @@ pub(in crate::app) struct WorkItemStat {
     pub(in crate::app) head_committed_at: Option<String>,
 }
 
+/// Owned scalar and path inputs for a run's branch candidate.
+struct RunBranchFields {
+    run_id: String,
+    task_id: Option<String>,
+    project_id: String,
+    project: String,
+    branch: String,
+    goal: String,
+    run_state: RunState,
+    displayed_state: RunState,
+    sync: WorkItemStat,
+    unread: UnreadSummary,
+    working: bool,
+    working_time: Option<(String, Option<u64>)>,
+    resume_at: String,
+    anchor: String,
+    last_activity: Option<String>,
+    session: SessionSummary,
+    muted: bool,
+    dismissed: bool,
+    worktree_path: PathBuf,
+    worktree_root: PathBuf,
+}
+
+impl RunBranchFields {
+    fn render(self, agents: impl FnOnce() -> Vec<Value>) -> crate::branch::WorkItemCandidate {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::branch();
+
+        let title = if self.goal.trim().is_empty() {
+            &self.branch
+        } else {
+            &self.goal
+        };
+        let mut row = json!({
+            "kind": crate::branch::WorkItemKind::Branch.as_str(),
+            "project_id": self.project_id,
+            "project": self.project,
+            "branch": self.branch,
+            "title": title,
+            "state": run_state_str(&self.displayed_state),
+            "unread": self.unread.is_unread(),
+            "unread_count": self.unread.count,
+            "unread_reason": self.unread.reason,
+            "working": self.working,
+            "working_time": self.working_time.map(|(since, seconds)| json!({ "since": since, "seconds": seconds })),
+            "resume_at": self.resume_at,
+            // Every row carries its inbox position and how long it has been quiet.
+            "anchor": self.anchor,
+            "last_activity": self.last_activity,
+            // This conversation's own message session (#98's rule). The inbox
+            // orders the project agent's row by it (#103); a workspace's row
+            // reads the same numbers off its workspace.
+            "session_started_ms": self.session.session_started_ms,
+            "last_activity_ms": self.session.last_activity_ms,
+            // Done deletes the branch and its records. The client confirms
+            // the cost shown in finish.warnings.
+            "can_finish": true,
+            "finish": { "warnings": self.sync.finish_warnings_json(&self.branch) },
+            "muted": self.muted,
+            "dismissed": self.dismissed,
+            "worktree_path": self.worktree_path.display().to_string(),
+            "worktree_id": crate::worktree::external_worktree_id(&self.worktree_root),
+            "run_id": self.run_id,
+            "task_id": self.task_id,
+        });
+        // A cache-first client reads the agents from the row, so their Detail
+        // scope must include the goal, checklist and workflow.
+        row["agents"] = Value::Array(agents());
+        row["stat"] = self.sync.to_json();
+        crate::branch::WorkItemCandidate {
+            kind: crate::branch::WorkItemKind::Branch,
+            key: crate::branch::WorkItemKey::Branch {
+                project_id: self.project_id,
+                branch: self.branch,
+            },
+            source: Some(crate::branch::BranchSource::Run),
+            task_id: self.task_id,
+            implementation_active: !self.run_state.is_terminal(),
+            implementation_merged: self.run_state == RunState::Merged,
+            row,
+        }
+    }
+}
+
 /// What the feed needs about one workspace to summarize it, read off the
 /// registry before the loop that walks repositories borrows the cache.
 struct WorkspaceSummarySubject {
@@ -66,12 +156,40 @@ struct WorkspaceSummarySubject {
     plain_directories: bool,
 }
 
+struct WorkspaceSummaryFields {
+    workspace_id: String,
+    summary: Value,
+    ready: bool,
+    working: bool,
+    plain_directories: bool,
+    has_repositories: bool,
+}
+
+impl WorkspaceSummaryFields {
+    fn render(self) -> Value {
+        let mut blockers = Vec::new();
+        if self.working {
+            blockers.push(crate::workspace::FINISH_BLOCKER_AGENT_WORKING);
+        }
+        if self.plain_directories {
+            blockers.push(crate::workspace::FINISH_BLOCKER_PLAIN_DIRECTORY);
+        }
+        blockers.extend(git_finish_blockers(&self.summary, self.has_repositories));
+        json!({
+            "workspace_id": self.workspace_id,
+            "work_summary": self.summary,
+            "can_finish": self.ready && blockers.is_empty(),
+            "finish_blockers": blockers,
+        })
+    }
+}
+
 /// The Git half of why Done is unavailable, read off the summary the feed
 /// already carries rather than by walking the repositories again. A workspace
 /// holding no repository has no Git work to lose; one whose walk has not
 /// landed yet is unknown rather than ready.
-fn git_finish_blockers(summary: &Value, repositories: &[std::path::PathBuf]) -> Vec<&'static str> {
-    if repositories.is_empty() {
+fn git_finish_blockers(summary: &Value, has_repositories: bool) -> Vec<&'static str> {
+    if !has_repositories {
         return Vec::new();
     }
     let (Some(pushes), Some(dirty)) = (summary["pushes"].as_u64(), summary["dirty"].as_bool())
@@ -91,17 +209,6 @@ fn git_finish_blockers(summary: &Value, repositories: &[std::path::PathBuf]) -> 
 /// The `state` a branch row reports when nothing is driving it: a checkout
 /// exists on that branch, and no run owns its lifecycle.
 pub(in crate::app) const CHECKOUT_IDLE_STATE: &str = "idle";
-
-/// How long the turn in flight has been running, for the toolbar's clock.
-/// `since` is what a ticking client re-reads; `seconds` is the same fact
-/// resolved against the bridge's clock, so a client with a skewed one still
-/// agrees. Null when nothing is being worked.
-pub(in crate::app) fn working_time_json(since: Option<&str>) -> Value {
-    let Some(since) = since else {
-        return Value::Null;
-    };
-    json!({ "since": since, "seconds": seconds_since(since) })
-}
 
 /// Whole seconds between an RFC 3339 timestamp and now, never negative.
 /// `None` when the timestamp cannot be parsed.
@@ -426,23 +533,15 @@ impl AppState {
             .into_iter()
             .map(|subject| {
                 let summary = self.workspace_summary_json(&subject);
-                let mut blockers = Vec::new();
-                if self.agent_working_at_root(&subject.root) {
-                    blockers.push(crate::workspace::FINISH_BLOCKER_AGENT_WORKING);
+                WorkspaceSummaryFields {
+                    workspace_id: subject.workspace_id,
+                    summary,
+                    ready: subject.ready,
+                    working: self.agent_working_at_root(&subject.root),
+                    plain_directories: subject.plain_directories,
+                    has_repositories: !subject.repositories.is_empty(),
                 }
-                if subject.plain_directories {
-                    blockers.push(crate::workspace::FINISH_BLOCKER_PLAIN_DIRECTORY);
-                }
-                blockers.extend(git_finish_blockers(&summary, &subject.repositories));
-                json!({
-                    "workspace_id": subject.workspace_id,
-                    "work_summary": summary,
-                    // A workspace still being built, or one that failed, says
-                    // what it is in its own status; Done is not on it either
-                    // way.
-                    "can_finish": subject.ready && blockers.is_empty(),
-                    "finish_blockers": blockers,
-                })
+                .render()
             })
             .collect()
     }
@@ -518,36 +617,54 @@ impl AppState {
     }
 
     pub(in crate::app) fn cached_workspace_summaries_json(&self) -> Vec<Value> {
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("publication.board_workspace_summaries");
+        self.capture_workspace_summaries()()
+    }
+
+    pub(in crate::app) fn capture_workspace_summaries(
+        &self,
+    ) -> impl FnOnce() -> Vec<Value> + Send + 'static {
         let workspaces = self.workspaces.list(None);
-        if workspaces.is_empty() {
-            return Vec::new();
-        }
         // This observation belongs only to these rows. A later candidate must
         // observe live statuses and accepted delivery roots again.
-        let working_roots = self.snapshot_working_roots();
-        workspaces.into_iter().map(|workspace| {
-            let repositories = workspace.directories.iter()
-                .filter(|directory| directory.is_git)
-                .map(|directory| directory.path.clone()).collect::<Vec<_>>();
-            let summary = self.workspace_summary_of(&workspace.id, &repositories)
-                .map(|(_, summary)| summary.clone()).unwrap_or(Value::Null);
-            let mut blockers = Vec::new();
-            if working_roots.contains(&self.snapshot_root(&workspace.root)) {
-                blockers.push(crate::workspace::FINISH_BLOCKER_AGENT_WORKING);
-            }
-            if workspace.directories.iter().any(|directory| !directory.is_git) {
-                blockers.push(crate::workspace::FINISH_BLOCKER_PLAIN_DIRECTORY);
-            }
-            blockers.extend(git_finish_blockers(&summary, &repositories));
-            json!({
-                "workspace_id": workspace.id,
-                "work_summary": summary,
-                "can_finish": workspace.status == crate::workspace::WorkspaceStatus::Ready && blockers.is_empty(),
-                "finish_blockers": blockers,
+        let working_roots = if workspaces.is_empty() {
+            Default::default()
+        } else {
+            self.snapshot_working_roots()
+        };
+        let inputs = workspaces
+            .into_iter()
+            .map(|workspace| {
+                let repositories = workspace
+                    .directories
+                    .iter()
+                    .filter(|directory| directory.is_git)
+                    .map(|directory| directory.path.clone())
+                    .collect::<Vec<_>>();
+                WorkspaceSummaryFields {
+                    workspace_id: workspace.id.clone(),
+                    summary: self
+                        .workspace_summary_of(&workspace.id, &repositories)
+                        .map(|(_, summary)| summary.clone())
+                        .unwrap_or(Value::Null),
+                    ready: workspace.status == crate::workspace::WorkspaceStatus::Ready,
+                    working: working_roots.contains(&self.snapshot_root(&workspace.root)),
+                    plain_directories: workspace
+                        .directories
+                        .iter()
+                        .any(|directory| !directory.is_git),
+                    has_repositories: !repositories.is_empty(),
+                }
             })
-        }).collect()
+            .collect::<Vec<_>>();
+        move || {
+            #[cfg(test)]
+            let _phase =
+                crate::timing::phase_samples::phase("publication.board_workspace_summaries");
+            inputs
+                .into_iter()
+                .map(WorkspaceSummaryFields::render)
+                .collect()
+        }
     }
 
     // ---- Board + views --------------------------------------------------------
@@ -780,6 +897,9 @@ impl AppState {
         }
         for id in crossed {
             self.board.attention_mut().invalidate_dismissal(&id);
+            if self.installing_maintenance {
+                self.mark_snapshot_owner_pending(&id);
+            }
         }
         self.persist_attention();
     }
@@ -855,24 +975,25 @@ impl AppState {
         run_id: &str,
         stat: &Value,
     ) -> crate::branch::WorkItemCandidate {
-        #[cfg(test)]
-        crate::app::snapshot_projection::work_counts::branch();
+        self.run_branch_fields(run_id, stat)
+            .render(|| self.agent_digests(run_id, DigestScope::Detail))
+    }
+
+    pub(in crate::app) fn capture_branch_candidate(
+        &self,
+        run_id: &str,
+        stat: &Value,
+        captures: &mut DigestCaptures,
+    ) -> impl FnOnce(&RenderedDigests) -> crate::branch::WorkItemCandidate + Send + 'static {
+        let fields = self.run_branch_fields(run_id, stat);
+        let agents = self.capture_agent_digests(run_id, DigestScope::Detail, captures);
+        move |digests| fields.render(|| agents(digests))
+    }
+
+    fn run_branch_fields(&self, run_id: &str, stat: &Value) -> RunBranchFields {
         let active = self.runs.get(run_id).expect("caller listed this run");
-        let branch = self.snapshot_run_branch(run_id, &active.worktree);
-        let task_id = active.run.plan_id.as_ref().map(|id| id.0.clone());
-        let sync = WorkItemStat::from_run_stat(stat);
         let thread = self.conversation_thread_for_run(active);
-        let unread = self.unread_for(run_id, thread);
         let working = self.entity_agents_working(run_id);
-        let working_since = working
-            .then(|| self.working_since_for(run_id, thread))
-            .flatten();
-        let session = self.session_summary(run_id);
-        let title = if active.run.goal.trim().is_empty() {
-            branch.clone()
-        } else {
-            active.run.goal.clone()
-        };
         let project_id = self.projects.project_id_of(run_id).unwrap_or_default();
         let workspace = self
             .surviving_workspace_snapshot_of_run(run_id)
@@ -886,64 +1007,45 @@ impl AppState {
                 workspace.map(|ws| ws.id.as_str()),
             )
             .unwrap_or(active.run.state);
-        let state = crate::branch::displayed_run_state(active.run.state, selected_state);
-        let mut row = json!({
-            "kind": crate::branch::WorkItemKind::Branch.as_str(),
-            "project_id": project_id,
-            "project": self.project_name_of(run_id),
-            "branch": branch,
-            "title": title,
-            "state": run_state_str(&state),
-            "unread": unread.is_unread(),
-            "unread_count": unread.count,
-            "unread_reason": unread.reason,
-            "working": working,
-            "working_time": working_time_json(working_since.as_deref()),
-            "resume_at": self.attention_json(run_id)["resume_at"],
-            // Where this row sits in the inbox, and how long it has been quiet.
-            // Every row carries both, whatever it was read off.
-            "anchor": self.anchor_of(run_id),
-            "last_activity": self.last_activity_of(Some(run_id), thread),
-            // This conversation's own message session (#98's rule). The inbox
-            // orders the project agent's row by it (#103); a workspace's row
-            // reads the same numbers off its workspace.
-            "session_started_ms": session.session_started_ms,
-            "last_activity_ms": session.last_activity_ms,
-            // Done deletes the branch and its records. What the deletion
-            // would cost is `finish.warnings`, which the client confirms
-            // through — never a refusal here.
-            "can_finish": true,
-            "finish": { "warnings": sync.finish_warnings_json(&branch) },
-            "muted": self.is_muted(run_id),
-            // Cleared out of the inbox until the work speaks again. The client
-            // hides the row on it; nothing here changes because of it.
-            "dismissed": self.is_dismissed(run_id),
-            "worktree_path": active.worktree.path.display().to_string(),
-            "worktree_id": crate::worktree::external_worktree_id(&self.snapshot_root(&active.worktree.path)),
-            "run_id": run_id,
-            "task_id": task_id,
-        });
-        // `Detail`, on a row: a cache-first client reads its agents off
-        // this row and asks no detail verb after it, so the surface
-        // snapshot has to ride here or the reader never sees a goal, a
-        // checklist or a workflow again. The scope is what carries it.
-        row["agents"] = Value::Array(self.agent_digests(run_id, DigestScope::Detail));
-        row["stat"] = sync.to_json();
-        crate::branch::WorkItemCandidate {
-            kind: crate::branch::WorkItemKind::Branch,
-            key: crate::branch::WorkItemKey::Branch {
-                project_id: self
-                    .projects
-                    .project_id_of(run_id)
-                    .unwrap_or_default()
-                    .to_string(),
-                branch: branch.clone(),
-            },
-            source: Some(crate::branch::BranchSource::Run),
+        RunBranchFields {
+            run_id: run_id.to_string(),
             task_id: active.run.plan_id.as_ref().map(|id| id.0.clone()),
-            implementation_active: !active.run.state.is_terminal(),
-            implementation_merged: active.run.state == crate::run::RunState::Merged,
-            row,
+            project_id: project_id.to_string(),
+            project: self.project_name_of(run_id),
+            branch: self.snapshot_run_branch(run_id, &active.worktree),
+            goal: active.run.goal.clone(),
+            run_state: active.run.state,
+            displayed_state: crate::branch::displayed_run_state(active.run.state, selected_state),
+            sync: WorkItemStat::from_run_stat(stat),
+            unread: self.unread_for(run_id, thread),
+            working,
+            working_time: working
+                .then(|| self.working_since_for(run_id, thread))
+                .flatten()
+                .map(|since| {
+                    let seconds = seconds_since(&since);
+                    (since, seconds)
+                }),
+            resume_at: self.branch_resume_at(run_id),
+            anchor: self.anchor_of(run_id),
+            last_activity: self.last_activity_of(Some(run_id), thread),
+            session: self.session_summary(run_id),
+            muted: self.is_muted(run_id),
+            dismissed: self.is_dismissed(run_id),
+            worktree_path: active.worktree.path.clone(),
+            worktree_root: self.snapshot_root(&active.worktree.path),
+        }
+    }
+
+    fn branch_resume_at(&self, run_id: &str) -> String {
+        let attention = self.board.attention();
+        let created_at = attention
+            .clock(run_id)
+            .created_at
+            .unwrap_or_else(now_rfc3339);
+        match attention.attention(run_id) {
+            Some(attention) => attention.sort_key(&created_at),
+            None => created_at,
         }
     }
 

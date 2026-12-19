@@ -35,6 +35,7 @@ pub(in crate::app) enum DiffCacheEntry {
 
 pub(in crate::app) struct ExternalScanCache {
     pub scanned_at: Instant,
+    pub changed_at: Instant,
     pub worktrees: Vec<ExternalWorktree>,
 }
 
@@ -110,10 +111,18 @@ pub(in crate::app) struct RefreshClaim {
     key: DiffCacheKey,
 }
 
+// A successful recheck extends the TTL even when no wire input changed.
+// Keep these clocks distinct so a warm tick can reuse idle owner rows.
+struct RunStat {
+    computed_at: Instant,
+    changed_at: Instant,
+    value: Value,
+}
+
 #[derive(Default)]
 pub(in crate::app) struct DiffCache {
     observation_projects: crate::observation_changes::ChangeKeys,
-    run_stat_cache: HashMap<String, (Instant, Value)>,
+    run_stat_cache: HashMap<String, RunStat>,
     run_files_changed_at: HashMap<String, String>,
     project_cache: HashMap<String, ProjectCache>,
     workspace_summary_membership: HashMap<String, Vec<std::path::PathBuf>>,
@@ -139,12 +148,14 @@ impl DiffCache {
     }
 
     pub(in crate::app) fn run_stat(&self, run_id: &str) -> Option<CachedValue<'_>> {
-        self.run_stat_cache
-            .get(run_id)
-            .map(|(computed_at, value)| CachedValue {
-                computed_at: *computed_at,
-                value,
-            })
+        self.run_stat_cache.get(run_id).map(|stat| CachedValue {
+            computed_at: stat.computed_at,
+            value: &stat.value,
+        })
+    }
+
+    pub(in crate::app) fn run_stat_changed_at(&self, run_id: &str) -> Option<Instant> {
+        self.run_stat_cache.get(run_id).map(|stat| stat.changed_at)
     }
 
     #[cfg(test)]
@@ -259,8 +270,14 @@ impl DiffCache {
     pub(in crate::app) fn commit_changed_run_stat(&mut self, pending: PendingRunStat) {
         self.run_files_changed_at
             .insert(pending.run_id.clone(), pending.files_changed_at);
-        self.run_stat_cache
-            .insert(pending.run_id, (pending.now, pending.stat));
+        self.run_stat_cache.insert(
+            pending.run_id,
+            RunStat {
+                computed_at: pending.now,
+                changed_at: pending.now,
+                value: pending.stat,
+            },
+        );
     }
 
     pub(in crate::app) fn prepare_run_stat(
@@ -269,11 +286,11 @@ impl DiffCache {
         stat: Value,
         now: Instant,
     ) -> CachePublication {
-        if self
-            .run_stat_cache
-            .get(&run_id)
-            .is_some_and(|(_, previous)| previous != &stat)
-        {
+        if let Some(previous) = self.run_stat_cache.get_mut(&run_id) {
+            if previous.value == stat {
+                previous.computed_at = now;
+                return CachePublication::Settled(Vec::new());
+            }
             CachePublication::RunStatChanged(PendingRunStat {
                 run_id,
                 stat,
@@ -377,7 +394,14 @@ impl DiffCache {
         now: Instant,
     ) -> Vec<CacheEffect> {
         let first = !self.run_stat_cache.contains_key(&run_id);
-        self.run_stat_cache.insert(run_id, (now, stat));
+        self.run_stat_cache.insert(
+            run_id,
+            RunStat {
+                computed_at: now,
+                changed_at: now,
+                value: stat,
+            },
+        );
         if first {
             vec![CacheEffect::BoardChanged]
         } else {
@@ -399,8 +423,18 @@ impl DiffCache {
             .external_scan
             .as_ref()
             .is_none_or(|cache| cache.worktrees != worktrees);
+        let changed_at = if changed {
+            now
+        } else {
+            project
+                .external_scan
+                .as_ref()
+                .expect("unchanged scan")
+                .changed_at
+        };
         project.external_scan = Some(ExternalScanCache {
             scanned_at: now,
+            changed_at,
             worktrees,
         });
         project.external_scan_failed_at = None;

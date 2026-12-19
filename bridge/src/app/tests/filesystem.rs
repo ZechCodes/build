@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::fs::{FS_MEDIA_READ_MAX_BYTES, MOVED_SOURCE};
+use crate::app::AppMutex;
 use base64::Engine as _;
 
 fn paged_tree_fixture() -> (tempfile::TempDir, PathBuf, AppState, String) {
@@ -939,7 +940,7 @@ async fn fs_upload_review_closed_sessions_clean_up_without_touching_reopened_upl
     let other = SessionSender::detached("other");
     let old_id = begin_upload(&mut app, &ended, "old.bin", 0, false);
     let other_id = begin_upload(&mut app, &other, "other.bin", 0, false);
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let handler = AppState::handler(state.clone());
     let close = Frame {
         session_id: "uploader".into(),
@@ -1432,9 +1433,34 @@ fn orphaned_upload_file(root: &std::path::Path) -> PathBuf {
     path
 }
 
+/// The markers this process holds for its unsettled uploads.
+fn upload_markers(state_root: &std::path::Path) -> Vec<String> {
+    let Ok(generations) = std::fs::read_dir(state_root.join("upload-staging")) else {
+        return Vec::new();
+    };
+    generations
+        .flat_map(|generation| std::fs::read_dir(generation.unwrap().path()).unwrap())
+        .map(|marker| marker.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// A bridge that starts where an earlier process stopped, in the same state
+/// directory: every marker on disk belongs to a process before it.
+fn restart_cleanup(state_root: &std::path::Path) -> crate::staging_ledger::Cleanup {
+    crate::staging_ledger::clean_generations_before(state_root, "restarted").unwrap()
+}
+
+/// A bridge cannot tell, from a staging file alone, its own crashed upload
+/// from a peer bridge's live upload on a root they share. It removes staging
+/// only by the markers in its own state directory, so staging it has no
+/// marker for survives its start, its service, its idle reaper and its
+/// restart, while the upload it left unsettled itself is removed.
 #[test]
-fn fs_upload_startup_sweep_cleans_known_project_and_workspace_sources() {
-    let (_dir, mut state, project_id, repo, plain) = project_files_fixture();
+fn a_restarted_bridge_removes_its_own_unsettled_upload_and_no_other_staging() {
+    use std::time::{Duration, Instant};
+    let _filesystem = crate::staging_ledger::test_filesystem::with_a_verified_identity();
+    let (_dir, mut app, project_id, repo, plain) = project_files_fixture();
+    let state_root = app.state_root.clone();
     let nested = plain.join("assets");
     std::fs::create_dir(&nested).unwrap();
     let sources = [crate::workspace::WorkspaceSource {
@@ -1445,7 +1471,7 @@ fn fs_upload_startup_sweep_cleans_known_project_and_workspace_sources() {
         is_git: false,
         base_branch: "main".into(),
     }];
-    let workspace = state
+    let workspace = app
         .workspaces
         .begin(&project_id, "uploads", &sources)
         .unwrap();
@@ -1456,66 +1482,151 @@ fn fs_upload_startup_sweep_cleans_known_project_and_workspace_sources() {
         orphaned_upload_file(&nested),
         orphaned_upload_file(&output),
     ];
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
     let sender = SessionSender::detached("uploader");
-    let active = upload_call(
-        &mut state,
-        &sender,
-        "fs.uploadBegin",
-        json!({
-            "project_id": project_id, "source_id": "source-2", "parent": "assets", "name": "active.bin", "size": 1,
-        }),
+    let scope = json!({ "project_id": project_id, "source_id": "source-2", "parent": "assets" });
+    let begin = |name: &str| {
+        let mut begin = scope.clone();
+        begin["name"] = json!(name);
+        begin["size"] = json!(1);
+        let begun = handler.call(sender.clone(), req("fs.uploadBegin", begin));
+        assert_eq!(begun["ok"], true, "{begun}");
+        begun["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let aborted_id = begin("aborted.bin");
+    let aborted_staging = nested.join(format!(".build-upload-{aborted_id}.part"));
+    assert!(aborted_staging.exists());
+    assert_eq!(
+        upload_markers(&state_root),
+        std::slice::from_ref(&aborted_id)
     );
-    assert_eq!(active["ok"], true, "{active:?}");
-    let id = active["result"]["upload_id"].as_str().unwrap();
-    let active_temp = nested.join(format!(".build-upload-{id}.part"));
-    assert_eq!(state.sweep_stale_uploads(), 3);
-    for path in orphans {
-        assert!(!path.exists(), "{path:?}");
+    let aborted = handler.call(
+        sender.clone(),
+        req("fs.uploadAbort", json!({ "upload_id": aborted_id })),
+    );
+    assert_eq!(aborted["ok"], true, "{aborted}");
+    assert!(
+        !aborted_staging.exists(),
+        "the bridge kept its own aborted staging"
+    );
+    assert!(upload_markers(&state_root).is_empty());
+    let late = Instant::now() + Duration::from_secs(601);
+    assert_eq!(state.lock().unwrap().reap_idle_uploads_at(late), 0);
+
+    let unsettled_id = begin("unsettled.bin");
+    let unsettled = nested.join(format!(".build-upload-{unsettled_id}.part"));
+    assert!(unsettled.exists());
+    let cleanup = restart_cleanup(&state_root);
+
+    assert_eq!((cleanup.removed, cleanup.left, cleanup.deferred), (1, 0, 0));
+    assert!(!unsettled.exists(), "the restart kept its own dead staging");
+    assert!(upload_markers(&state_root).is_empty());
+    for orphan in &orphans {
+        assert_eq!(
+            std::fs::read(orphan).unwrap(),
+            b"unfinished upload",
+            "{orphan:?}"
+        );
     }
-    assert!(active_temp.exists());
-    assert_eq!(upload_bytes(&mut state, &sender, id, 0, &[1])["ok"], true);
-    assert_eq!(state.sweep_stale_uploads(), 0, "a second pass is harmless");
+}
+
+/// Where the filesystem gives the staging directory no identity (off Linux,
+/// or a filesystem that is not listed), uploads work and settle as anywhere,
+/// and a restart removes nothing: the unsettled upload's staging stays.
+#[test]
+fn a_restarted_bridge_leaves_its_unsettled_upload_where_nothing_identifies_the_directory() {
+    let _filesystem = crate::staging_ledger::test_filesystem::without_an_identity();
+    let (_dir, app, project_id, _repo, plain) = project_files_fixture();
+    let state_root = app.state_root.clone();
+    let handler = AppState::handler(app.shared());
+    let sender = SessionSender::detached("uploader");
+    let begin = |name: &str| {
+        let begun = handler.call(
+            sender.clone(),
+            req(
+                "fs.uploadBegin",
+                json!({
+                    "project_id": project_id, "source_id": "source-2",
+                    "parent": "", "name": name, "size": 1,
+                }),
+            ),
+        );
+        assert_eq!(begun["ok"], true, "{begun}");
+        begun["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let staging = |id: &str| plain.join(format!(".build-upload-{id}.part"));
+    let aborted_id = begin("aborted.bin");
+    assert!(staging(&aborted_id).exists());
+    let aborted = handler.call(
+        sender.clone(),
+        req("fs.uploadAbort", json!({ "upload_id": aborted_id })),
+    );
+    assert_eq!(aborted["ok"], true, "{aborted}");
+    assert!(!staging(&aborted_id).exists());
+
+    let unsettled_id = begin("unsettled.bin");
+    assert_eq!(
+        upload_markers(&state_root),
+        std::slice::from_ref(&unsettled_id)
+    );
+    let cleanup = restart_cleanup(&state_root);
+
+    assert_eq!((cleanup.removed, cleanup.left, cleanup.deferred), (0, 1, 0));
+    assert!(
+        staging(&unsettled_id).exists(),
+        "the restart unlinked staging it could not place"
+    );
+    assert!(upload_markers(&state_root).is_empty());
+}
+
+/// Finishing and idle reaping settle an upload as abort does: no marker
+/// outlives the upload, so a restart finds nothing to remove and the
+/// published file is safe from it.
+#[test]
+fn a_finished_or_reaped_upload_leaves_no_marker_for_a_restart() {
+    use std::time::{Duration, Instant};
+    let (_dir, app, project_id, _repo, plain) = project_files_fixture();
+    let state_root = app.state_root.clone();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let sender = SessionSender::detached("uploader");
+    let begin = |name: &str, size: u64| {
+        let begun = handler.call(
+            sender.clone(),
+            req(
+                "fs.uploadBegin",
+                json!({
+                    "project_id": project_id, "source_id": "source-2",
+                    "parent": "", "name": name, "size": size,
+                }),
+            ),
+        );
+        assert_eq!(begun["ok"], true, "{begun}");
+        begun["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let finished = begin("finished.bin", 0);
+    assert_eq!(upload_markers(&state_root), std::slice::from_ref(&finished));
+    let done = handler.call(
+        sender.clone(),
+        req("fs.uploadFinish", json!({ "upload_id": finished })),
+    );
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(upload_markers(&state_root).is_empty());
+
+    let idle = begin("idle.bin", 1);
+    assert_eq!(upload_markers(&state_root), std::slice::from_ref(&idle));
+    let late = Instant::now() + Duration::from_secs(601);
+    assert_eq!(state.lock().unwrap().reap_idle_uploads_at(late), 1);
+    assert!(upload_markers(&state_root).is_empty());
+
+    assert_eq!(restart_cleanup(&state_root), Default::default());
+    assert!(plain.join("finished.bin").is_file());
+    assert!(!plain.join(format!(".build-upload-{idle}.part")).exists());
 }
 
 #[test]
-fn fs_upload_startup_sweep_preserves_links_git_and_unrelated_names() {
-    let (dir, repo) = init_repo();
-    let state = qa_state(&repo, dir.path());
-    let outside = tempfile::tempdir().unwrap();
-    let outside_file = orphaned_upload_file(outside.path());
-    std::os::unix::fs::symlink(outside.path(), repo.join("linked")).unwrap();
-    let leaf = repo.join(format!(".build-upload-{}.part", uuid::Uuid::new_v4()));
-    std::os::unix::fs::symlink(&outside_file, &leaf).unwrap();
-    let git_file = orphaned_upload_file(&repo.join(".git"));
-    let upper_git = repo.join(".GIT");
-    std::fs::create_dir_all(&upper_git).unwrap();
-    let upper_git_file = orphaned_upload_file(&upper_git);
-    let malformed = repo.join(".build-upload-user-file.part");
-    std::fs::write(&malformed, b"keep").unwrap();
-    let public = orphaned_upload_file(&repo);
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let directory = repo.join(format!(".build-upload-{}.part", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&directory).unwrap();
-    assert_eq!(state.sweep_stale_uploads(), 0);
-    for path in [
-        &outside_file,
-        &git_file,
-        &upper_git_file,
-        &malformed,
-        &public,
-        &directory,
-    ] {
-        assert!(path.exists(), "{path:?}");
-    }
-    assert!(std::fs::symlink_metadata(&leaf)
-        .unwrap()
-        .file_type()
-        .is_symlink());
-}
-
-#[test]
-fn fs_upload_startup_sweep_reserves_staging_names_for_internal_files() {
+fn fs_upload_reserves_staging_names_for_internal_files() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());
     let sender = SessionSender::detached("uploader");

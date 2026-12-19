@@ -3,7 +3,7 @@ use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
-    stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppState,
+    stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppMutex, AppState,
     DeferredNext, DeliveryRunner, PeersSlot,
 };
 use crate::execution::AfterReply;
@@ -16,7 +16,9 @@ use crate::transport;
 use crate::transport::Frame;
 use crate::update::AdmissionLease;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 
 /// The verbs that count as the human acting on an entity, and the param naming
 /// it. Deliberately asymmetric: opening a stage doc counts, because a task is
@@ -148,18 +150,33 @@ enum RequestAdmission {
     Bypassed,
 }
 
-impl RequestAdmission {
-    fn enter(
-        state: &Arc<Mutex<AppState>>,
-        method: &str,
+impl AppMutex {
+    // Startup installs the service before sharing the state. Dereferencing
+    // that immutable handle needs no exclusion from unrelated roster saves.
+    pub(in crate::app) fn update_admission_for(
+        &self,
         timer: &FrameTimer,
-    ) -> Result<Self, ApiError> {
+    ) -> Option<Arc<crate::update::AdmissionGate>> {
+        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+        let read = ScopeSet::builder()
+            .shared(&OwnerChain::default(), ScopeLevel::Device)
+            .build();
+        let grant = self
+            .scopes()
+            .reserve(timer.family(), read, None)
+            .expect("no deadline");
+        timer.lock_reserved(self, grant).update_admission()
+    }
+}
+
+impl RequestAdmission {
+    fn enter(state: &Arc<AppMutex>, method: &str, timer: &FrameTimer) -> Result<Self, ApiError> {
         if matches!(method, "ping" | "bridge.stats" | "bridge.update_status") {
             return Ok(Self::Bypassed);
         }
         // The service is installed before sharing AppState. A completed lookup
         // finding no service is admitted and must not fetch it again at drain.
-        let gate = timer.lock(state).update_admission();
+        let gate = state.update_admission_for(timer);
         let lease = match gate {
             Some(gate) => Some(
                 gate.try_enter()
@@ -179,7 +196,7 @@ impl RequestAdmission {
 /// ([`crate::api::reply`]), so the success shape and the refusal shape — code,
 /// retryability, details — are written in exactly one place.
 fn dispatch_frame(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     peers: &PeersSlot,
     sender: SessionSender,
     frame: Frame,
@@ -258,7 +275,7 @@ fn dispatch_frame(
 
 #[cfg(test)]
 pub(in crate::app) fn dispatch_frame_for_test(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     peers: &PeersSlot,
     sender: SessionSender,
     frame: Frame,
@@ -331,7 +348,7 @@ pub(in crate::app) fn terminal_session_refusal(
 /// never reach `dispatch`, whose stamp is the only other one; so a
 /// successful one is noted here. A refusal is not the user being here.
 fn noted_as_user_activity<E>(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     outcome: Result<Value, E>,
     timer: &FrameTimer,
@@ -348,7 +365,7 @@ fn noted_as_user_activity<E>(
 }
 
 /// Terminal creation's store wait must not extend any application guard.
-fn note_terminal_activity(state: &Arc<Mutex<AppState>>, now: i64, timer: &FrameTimer) {
+fn note_terminal_activity(state: &Arc<AppMutex>, now: i64, timer: &FrameTimer) {
     let (updated, store) = {
         let app = timer.lock(state);
         #[cfg(test)]
@@ -397,7 +414,7 @@ pub(crate) fn pong() -> Value {
 /// Reuse session mutation admission's app guard. Clock-only reads and
 /// attachment controls must not acquire a guard just to discover they are exempt.
 fn session_mutation_preflight(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     params: &Value,
     timer: &FrameTimer,
@@ -418,7 +435,7 @@ fn session_mutation_preflight(
 /// (a background producer or pump to spawn). `None` means "not one of mine",
 /// which is every verb `route` — and so `api::v1` — answers.
 fn session_scoped(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     sender: &SessionSender,
     method: &str,
     params: &Value,
@@ -505,10 +522,53 @@ fn session_scoped(
     Some(outcome.map_err(|error| scoped_session_refusal(method, params, error)))
 }
 
+/// A layer can give the mutex back during persistence while retaining the
+/// dispatch grant. Hand any deferred job back before running it.
+pub(in crate::app) type ReservedRoute =
+    for<'a> fn(
+        &'a AppMutex,
+        &'a FrameTimer,
+        crate::timing::LockedFor<'a, AppState>,
+        &str,
+        &Value,
+        &SessionSender,
+    ) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>);
+
+fn reserved_route(method: &str) -> Option<ReservedRoute> {
+    use crate::app::{runtime::agents, tracker, workspaces};
+    agents::scoped::route(method)
+        .or_else(|| tracker::scoped::route(method))
+        .or_else(|| workspaces::scoped::route(method))
+}
+
+/// A previous registry write can leave reconciliation for the next
+/// dispatcher. That work scans the entire device, even on a local verb.
+/// Re-enter before any authorization checks or mutation, never upgrade.
+fn route_guard<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    method: &str,
+    params: &Value,
+) -> Result<crate::timing::LockedFor<'a, AppState>, ApiError> {
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+    let app = state
+        .dispatch_lock(timer, method, params, None)
+        .map_err(ApiError::busy)?;
+    if app.device_lifecycle_dirty.get()
+        && !app
+            .reservation()
+            .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+    {
+        drop(app);
+        return Ok(timer.lock(state));
+    }
+    Ok(app)
+}
+
 /// Everything else: `route` (v1 first, legacy second) under a short-held lock,
 /// with the git work it defers run with the mutex released.
 fn routed(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     context: &SessionSender,
     method: &str,
     params: &Value,
@@ -521,7 +581,7 @@ fn routed(
     #[cfg(test)]
     timer.mark_request("dispatch_start");
     let (dispatched, deferred) = {
-        let mut app = timer.lock(state);
+        let mut app = route_guard(state, timer, method, params)?;
         if !context.method_is_live(method) {
             return Err(ApiError::unavailable("request authorization has ended"));
         }
@@ -533,7 +593,10 @@ fn routed(
         // Archive admission precedes deferred-work/queue capture, under the
         // dispatch guard already held by this route rather than a new entry.
         app.guard_archived_rpc(method, params)?;
-        app.dispatch_deferring_with_context(method, params, Some(context))
+        match reserved_route(method) {
+            Some(route) => route(state, timer, app, method, params, context),
+            None => app.dispatch_deferring_with_context(method, params, Some(context)),
+        }
     };
     #[cfg(test)]
     timer.mark_request("dispatch_end");
@@ -627,7 +690,7 @@ pub(in crate::app) const PROJECT_DELETION_IN_PROGRESS: &str =
     "a project is being deleted; retry after deletion completes";
 
 #[cfg(test)]
-fn pause_terminal_create_after_admission(state: &Arc<Mutex<AppState>>, timer: &FrameTimer) {
+fn pause_terminal_create_after_admission(state: &Arc<AppMutex>, timer: &FrameTimer) {
     let gate = timer.lock(state).terminal_create_admission_gate.clone();
     if let Some(gate) = gate {
         gate.arrive();
@@ -730,7 +793,7 @@ impl AppState {
     /// The clock comes off the state, not the handler: the MCP done socket takes
     /// this mutex with no handler behind it, and both must record against one
     /// set of since-boot counters.
-    pub fn handler(state: Arc<Mutex<AppState>>) -> FrameHandler {
+    pub fn handler(state: Arc<AppMutex>) -> FrameHandler {
         let (
             clock,
             peers,
@@ -1265,7 +1328,7 @@ mod request_effect_lock_tests {
                 });
                 waiting
                     .recv_timeout(Duration::from_secs(10))
-                    .expect("app mutex contention witnessed");
+                    .expect("app admission contention witnessed");
                 request.cancellation().cancel();
                 drop(held);
                 let (result, spawned) = worker.join().unwrap();
@@ -1293,5 +1356,54 @@ mod request_effect_lock_tests {
                 "{method} must not register another shell"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod admission_scopes {
+    use super::*;
+    use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
+    use crate::timing::{install_test_lock_witness, FrameClock};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn post_lookup_contends(keys: ScopeSet) -> bool {
+        let root = tempfile::tempdir().unwrap();
+        let app = AppState::new_unrooted(root.path(), "main", true, "unused").with_update_service(
+            Arc::new(crate::update::UpdateService::disabled(
+                "test".into(),
+                "test".into(),
+            )),
+        );
+        let state = Arc::new(AppMutex::new(app));
+        let grant = state.scopes().reserve("sibling", keys, None).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            install_test_lock_witness(tx);
+            let clock = FrameClock::new();
+            assert!(matches!(
+                RequestAdmission::enter(&state, "thread.post", &clock.frame("thread.post")),
+                Ok(RequestAdmission::Entered(Some(_)))
+            ));
+        });
+        let result = rx.recv_timeout(Duration::from_secs(5));
+        drop(grant);
+        worker.join().unwrap();
+        assert_ne!(result, Err(mpsc::RecvTimeoutError::Timeout));
+        result.is_ok()
+    }
+
+    #[test]
+    fn request_admission_during_a_sibling_save_only_waits_for_device() {
+        let owner = OwnerChain {
+            record: Some(ScopeKey::Run("sibling".into())),
+            ..OwnerChain::project("project")
+        };
+        assert!(post_lookup_contends(ScopeSet::legacy_exclusive()));
+        assert!(!post_lookup_contends(
+            ScopeSet::builder()
+                .exclusive(&owner, ScopeLevel::Record)
+                .build()
+        ));
     }
 }

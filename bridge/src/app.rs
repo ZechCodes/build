@@ -37,6 +37,9 @@ mod rpc;
 mod rtc;
 mod runs;
 mod runtime;
+pub(crate) mod scopes;
+pub use scopes::gate::AppMutex;
+pub(crate) type AppGuard<'a> = crate::timing::AppGuard<'a, AppState>;
 mod secret_edit;
 mod secret_publication;
 mod secret_reads;
@@ -67,7 +70,7 @@ pub(in crate::app) use self::board::cache::DiffCacheKey;
 pub(in crate::app) use self::board::cache::{
     DiffComputeObserver, ExternalWorktreeRows, WORKSPACE_SUMMARY_TTL,
 };
-pub(in crate::app) use self::board::views::{working_time_json, EntitylessRow};
+pub(in crate::app) use self::board::views::EntitylessRow;
 pub(in crate::app) use self::board_index::{BoardIndex, CacheEffect, RefreshClaim};
 #[cfg(test)]
 pub(in crate::app) use self::fs::FS_READ_MAX_BYTES;
@@ -104,7 +107,8 @@ pub(in crate::app) use self::runs::views::{
 pub(in crate::app) use self::runtime::agents::endpoints::agent_is_working;
 pub(in crate::app) use self::runtime::agents::endpoints::{
     activity_event_kind, agent_attach, agent_interrupt, agent_start, has_agent_choice,
-    model_choice_from, named_agent_id, AgentSpawnRequest, DigestScope,
+    model_choice_from, named_agent_id, AgentSpawnRequest, DigestCaptures, DigestScope,
+    RenderedDigests,
 };
 pub(in crate::app) use self::runtime::agents::records::{
     record_activity, PumpWake, SelfReport, NO_ANSWER_SESSION_ENDED, SESSION_DIED_SUMMARY,
@@ -210,9 +214,10 @@ pub(crate) use runtime::terminals::{
 };
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 #[cfg(test)]
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use portable_pty::PtySize;
@@ -626,7 +631,7 @@ pub struct AppState {
     /// hooks can spawn pump tasks that need the `Arc`. Dispatch paths that run
     /// in tests without an Arc simply skip pump spawning (they assert on
     /// state, not pushes).
-    self_handle: Option<std::sync::Weak<Mutex<AppState>>>,
+    self_handle: Option<std::sync::Weak<AppMutex>>,
     /// The daemon's push runtime (`liveness.rs`), where the change bus's
     /// flusher runs; the session registry holds it too, for the byte pumps.
     /// `None` is the runtime that shares the state.
@@ -693,6 +698,80 @@ pub struct AppState {
     /// Keeps the default fixture's state alive for the app's lifetime.
     #[cfg(test)]
     _test_state_dir: Option<tempfile::TempDir>,
+}
+
+struct StartupTimings {
+    started: Instant,
+    phase_started: Instant,
+}
+
+#[derive(Default)]
+struct BoardWarmupTimings {
+    capture: Duration,
+    install: Duration,
+    run_stat: BoardWarmupJobTiming,
+    external_scan: BoardWarmupJobTiming,
+    workspace_summary: BoardWarmupJobTiming,
+}
+
+#[derive(Default)]
+struct BoardWarmupJobTiming {
+    jobs: usize,
+    compute: Duration,
+    wall: Duration,
+}
+
+impl StartupTimings {
+    fn new() -> Self {
+        let started = Instant::now();
+        Self {
+            started,
+            phase_started: started,
+        }
+    }
+
+    fn phase(&mut self, name: &str) {
+        Self::log(name, self.phase_started.elapsed());
+        self.phase_started = Instant::now();
+    }
+
+    fn projection_phase(&mut self, name: &str, warmup: Option<BoardWarmupTimings>) {
+        let Some(warmup) = warmup else {
+            self.phase(name);
+            return;
+        };
+        let ms = |elapsed: Duration| elapsed.as_secs_f64() * 1000.0;
+        crate::logline::say(format_args!(
+            "app.shared.startup phase={name} elapsed_ms={:.3} capture_ms={:.3} install_ms={:.3} \
+             run_stat_jobs={} run_stat_compute_ms={:.3} external_scan_jobs={} \
+             external_scan_compute_ms={:.3} workspace_summary_jobs={} workspace_summary_compute_ms={:.3} \
+             run_stat_wall_ms={:.3} external_scan_wall_ms={:.3} workspace_summary_wall_ms={:.3}",
+            ms(self.phase_started.elapsed()),
+            ms(warmup.capture),
+            ms(warmup.install),
+            warmup.run_stat.jobs,
+            ms(warmup.run_stat.compute),
+            warmup.external_scan.jobs,
+            ms(warmup.external_scan.compute),
+            warmup.workspace_summary.jobs,
+            ms(warmup.workspace_summary.compute),
+            ms(warmup.run_stat.wall),
+            ms(warmup.external_scan.wall),
+            ms(warmup.workspace_summary.wall),
+        ));
+        self.phase_started = Instant::now();
+    }
+
+    fn finish(self, name: &str) {
+        Self::log(name, self.started.elapsed());
+    }
+
+    fn log(name: &str, elapsed: Duration) {
+        crate::logline::say(format_args!(
+            "app.shared.startup phase={name} elapsed_ms={:.3}",
+            elapsed.as_secs_f64() * 1000.0,
+        ));
+    }
 }
 
 impl AppState {
@@ -1086,12 +1165,18 @@ impl AppState {
     /// Share this state so the relay handler and the done-socket listener both
     /// drive the same tasks. Stashes a weak self-handle so `&mut self` hooks
     /// can spawn pump tasks (see the `self_handle` field).
-    pub fn shared(mut self) -> Arc<Mutex<AppState>> {
+    pub fn shared(mut self) -> Arc<AppMutex> {
+        let mut startup = StartupTimings::new();
         if let Err(error) = self.migrate_task_read_fields() {
             eprintln!("task read metadata migration: {error}; retaining derived read fields");
         }
-        self.initialize_snapshot_projection();
-        let state = Arc::new(Mutex::new(self));
+        startup.phase("task_read_migration");
+        let mut projection = StartupTimings::new();
+        self.initialize_snapshot_projection_with_phases(Some(&mut |name, warmup| {
+            projection.projection_phase(name, warmup);
+        }));
+        startup.phase("snapshot_projection");
+        let state = Arc::new(AppMutex::new(self));
         let (changes, watchers, push_runtime) = {
             let mut app = state.lock().unwrap();
             app.self_handle = Some(Arc::downgrade(&state));
@@ -1108,6 +1193,7 @@ impl AppState {
                 app.push_runtime.clone(),
             )
         };
+        startup.phase("shared_state");
         Self::attach_secret_publication_source(&state);
         Self::spawn_snapshot_maintenance(&state);
         if let Some(updates) = state.lock().unwrap().update_service() {
@@ -1157,6 +1243,8 @@ impl AppState {
         Self::spawn_restored_recovery_service(&state);
         Self::spawn_waiting_on_service(&state);
         Self::spawn_task_delivery_service(&state);
+        startup.phase("services");
+        startup.finish("total");
         state
     }
 
@@ -1180,6 +1268,144 @@ impl AppState {
         self.changes = facts::bus_with_sources(window, &self.watchers, &self.facts_handle);
         self
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_logs_startup_phase_durations() {
+    const CHILD_ENV: &str = "BUILD_TEST_SHARED_STARTUP_LOG_CHILD";
+    if let Ok(entrypoint) = std::env::var(CHILD_ENV) {
+        let root = tempfile::tempdir().unwrap();
+        let socket = root.path().join("mcp.sock");
+        let mut app = AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            socket.to_str().unwrap(),
+        );
+        let repo = crate::git_fixture::init_repo_named(root.path(), "project");
+        app.add_project(repo, "main".into());
+        let state = match entrypoint.as_str() {
+            "shared" => app.shared(),
+            "handler" => {
+                assert!(!app.snapshot_projection_initialized());
+                let state = Arc::new(AppMutex::new(app));
+                let _handler = AppState::handler(Arc::clone(&state));
+                state
+            }
+            _ => panic!("unknown startup log test entry point {entrypoint}"),
+        };
+        assert!(state.lock().unwrap().snapshot_projection_initialized());
+        return;
+    }
+
+    let capture = |entrypoint: &str| {
+        let output = crate::core_dump::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::shared_logs_startup_phase_durations",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, entrypoint)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        stderr.into_owned()
+    };
+    let handler_stderr = capture("handler");
+    assert!(
+        !handler_stderr.contains(" app.shared.startup phase="),
+        "{handler_stderr}"
+    );
+
+    let stderr = capture("shared");
+    let phases: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.split_once(" app.shared.startup phase="))
+        .map(|(stamp, timing)| {
+            use time::format_description::well_known::Rfc3339;
+
+            assert!(stamp.ends_with('Z'));
+            time::OffsetDateTime::parse(stamp, &Rfc3339).unwrap();
+            let (phase, fields) = timing.split_once(' ').unwrap();
+            let mut fields = fields.split_whitespace();
+            let elapsed = fields.next().unwrap().strip_prefix("elapsed_ms=").unwrap();
+            let elapsed = elapsed.parse::<f64>().unwrap();
+            assert!(elapsed.is_finite() && elapsed >= 0.0);
+            let counts = match phase {
+                "snapshot.board_warmup_before_workspace_refresh" => Some([0, 1, 0]),
+                "snapshot.board_warmup_after_workspace_refresh" => Some([0, 0, 1]),
+                _ => None,
+            };
+            if let Some(counts) = counts {
+                assert_board_warmup_timing_fields(timing, fields.by_ref(), counts);
+            }
+            assert!(fields.next().is_none(), "{timing}");
+            phase
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "task_read_migration",
+            "snapshot.device_lifecycle",
+            "snapshot.cli_readings",
+            "snapshot.project_and_environment_warmup",
+            "snapshot.board_warmup_before_workspace_refresh",
+            "snapshot.workspace_observations",
+            "snapshot.board_warmup_after_workspace_refresh",
+            "snapshot.board_and_project_observations",
+            "snapshot.review_observations",
+            "snapshot.task_observations",
+            "snapshot.native_and_stream_snapshots",
+            "snapshot.histories",
+            "snapshot.publish",
+            "snapshot_projection",
+            "shared_state",
+            "services",
+            "total",
+        ],
+        "{stderr}"
+    );
+}
+
+#[cfg(test)]
+fn assert_board_warmup_timing_fields<'a>(
+    timing: &str,
+    fields: impl Iterator<Item = &'a str>,
+    counts: [usize; 3],
+) {
+    let fields = fields
+        .map(|field| field.split_once('=').unwrap())
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for name in [
+        "capture_ms",
+        "install_ms",
+        "run_stat_compute_ms",
+        "external_scan_compute_ms",
+        "workspace_summary_compute_ms",
+        "run_stat_wall_ms",
+        "external_scan_wall_ms",
+        "workspace_summary_wall_ms",
+    ] {
+        let value = fields
+            .get(name)
+            .unwrap_or_else(|| panic!("missing {name}: {timing}"));
+        let value = value.parse::<f64>().unwrap();
+        assert!(value.is_finite() && value >= 0.0);
+    }
+    for (name, count) in [
+        "run_stat_jobs",
+        "external_scan_jobs",
+        "workspace_summary_jobs",
+    ]
+    .into_iter()
+    .zip(counts)
+    {
+        assert_eq!(fields[name].parse::<usize>().unwrap(), count, "{timing}");
+    }
+    assert_eq!(fields.len(), 11, "{timing}");
 }
 
 #[cfg(test)]

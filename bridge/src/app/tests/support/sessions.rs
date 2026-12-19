@@ -1,4 +1,6 @@
 use super::super::*;
+use crate::app::AppMutex;
+use crate::harness::surfaces::SurfaceActivity;
 
 /// What a dictated session was asked to do, still readable once the daemon
 /// owns the session itself — an `Arc<dyn AgentSession>` in a tab cannot be
@@ -43,6 +45,7 @@ pub(in crate::app::tests) struct DictatedSession {
     quiet: Duration,
     log: SessionLog,
     surfaces: Option<AgentSurfaces>,
+    surface_activity: SurfaceActivity,
     watched_surface_revision: Option<tokio::sync::watch::Receiver<u64>>,
     watched_status: Option<tokio::sync::watch::Receiver<crate::harness::SessionStatusSnapshot>>,
     watched_receipts: Option<tokio::sync::watch::Receiver<crate::harness::TurnReceiptSnapshot>>,
@@ -64,6 +67,7 @@ impl DictatedSession {
             quiet: Duration::ZERO,
             log: SessionLog::default(),
             surfaces: None,
+            surface_activity: SurfaceActivity::default(),
             watched_surface_revision: None,
             watched_status: None,
             watched_receipts: None,
@@ -82,6 +86,7 @@ impl DictatedSession {
         mut self,
         surfaces: AgentSurfaces,
     ) -> DictatedSession {
+        self.surface_activity = surfaces.activity_summary();
         self.surfaces = Some(surfaces);
         self
     }
@@ -259,6 +264,9 @@ impl AgentSession for DictatedSession {
     fn surfaces(&self) -> Option<AgentSurfaces> {
         self.surfaces.clone()
     }
+    fn surface_activity(&self) -> SurfaceActivity {
+        self.surface_activity
+    }
     fn surfaces_changed(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.watched_surface_revision.clone()
     }
@@ -321,14 +329,14 @@ pub(in crate::app::tests) fn terminal_free_agent_tab(
 
 pub(in crate::app::tests) fn a_run_with_a_reporting_tab(
     run_id: &str,
-) -> (tempfile::TempDir, Arc<Mutex<AppState>>, TabKey) {
+) -> (tempfile::TempDir, Arc<AppMutex>, TabKey) {
     a_run_with_a_dictated_tab(run_id, DictatedSession::reporting(AgentStatus::Working))
 }
 
 pub(in crate::app::tests) fn a_run_with_a_dictated_tab(
     run_id: &str,
     session: DictatedSession,
-) -> (tempfile::TempDir, Arc<Mutex<AppState>>, TabKey) {
+) -> (tempfile::TempDir, Arc<AppMutex>, TabKey) {
     let (dir, repo) = init_repo();
     let mut app = qa_state(&repo, dir.path());
     let root = insert_run(&mut app, &repo, dir.path(), run_id, RunState::Building);
@@ -396,7 +404,7 @@ pub(in crate::app::tests) async fn wait_for<T>(
 /// The queue is taken and its owners marked in flight under the acquisition
 /// the verb's own reply comes out of, so a caller that has its reply and
 /// finds neither is looking at a delivery that has finished.
-pub(in crate::app::tests) async fn wait_for_deliveries(state: &Arc<Mutex<AppState>>) {
+pub(in crate::app::tests) async fn wait_for_deliveries(state: &Arc<AppMutex>) {
     wait_for(Duration::from_secs(20), || {
         let s = state.lock().unwrap();
         (s.delivery_queue.queued_is_empty() && s.delivery_queue.is_idle()).then_some(())
@@ -410,7 +418,7 @@ pub(in crate::app::tests) async fn wait_for_deliveries(state: &Arc<Mutex<AppStat
 /// A verb answers as soon as its own state change is durable and the turn
 /// it queued is delivered on a thread of its own, so the reply is never the
 /// moment the agent tab arrives.
-pub(in crate::app::tests) async fn wait_for_agent_tab(state: &Arc<Mutex<AppState>>, key: &TabKey) {
+pub(in crate::app::tests) async fn wait_for_agent_tab(state: &Arc<AppMutex>, key: &TabKey) {
     wait_for(Duration::from_secs(10), || {
         state
             .lock()

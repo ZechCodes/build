@@ -1,6 +1,7 @@
 //! Task observation loads for periodic snapshot maintenance.
 use super::*;
 use crate::app::projects::Project;
+use crate::app::tracker::PreparedWatchedTask;
 use crate::store::{ReadPool, StoreError, TrackerTaskObservation};
 
 pub(super) struct ProjectTaskRows {
@@ -51,6 +52,7 @@ impl ProjectRegistration {
 
 struct ProjectTaskScope {
     id: String,
+    prior: Vec<Arc<Value>>,
     registration: ProjectRegistration,
     generation: u64,
 }
@@ -69,6 +71,7 @@ impl ProjectTaskScope {
         };
         Some(Self {
             id,
+            prior: Vec::new(),
             registration: ProjectRegistration {
                 generation: None,
                 key,
@@ -84,12 +87,14 @@ pub(in crate::app) struct ProjectTaskRefresh {
     projects: Vec<ProjectTaskScope>,
 }
 
-pub(in crate::app) struct LoadedProjectTaskRefresh(Vec<LoadedProjectTasks>);
+pub(super) struct ProjectTaskObservations(Vec<LoadedProjectTasks<TrackerTaskObservation>>);
 
-struct LoadedProjectTasks {
+pub(in crate::app) struct LoadedProjectTaskRefresh(Vec<LoadedProjectTasks<PreparedWatchedTask>>);
+
+struct LoadedProjectTasks<T> {
     scope: ProjectTaskScope,
     counts: (u64, u64),
-    watched: Vec<TrackerTaskObservation>,
+    watched: Vec<T>,
 }
 
 impl ProjectTaskRefresh {
@@ -99,11 +104,16 @@ impl ProjectTaskRefresh {
         self
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn load(self) -> LoadedProjectTaskRefresh {
+        self.read().prepare()
+    }
+
+    pub(super) fn read(self) -> ProjectTaskObservations {
         // If request readers have borrowed the whole pool, keep the accepted
         // rows and try again on the next tick.
         let Some(mut connection) = self.pool.and_then(|pool| pool.try_acquire()) else {
-            return LoadedProjectTaskRefresh(Vec::new());
+            return ProjectTaskObservations(Vec::new());
         };
         let mut loaded = Vec::new();
         for scope in self.projects {
@@ -127,7 +137,44 @@ impl ProjectTaskRefresh {
                 ),
             }
         }
-        LoadedProjectTaskRefresh(loaded)
+        ProjectTaskObservations(loaded)
+    }
+}
+
+impl ProjectTaskObservations {
+    pub(super) fn prepare(self) -> LoadedProjectTaskRefresh {
+        LoadedProjectTaskRefresh(
+            self.0
+                .into_iter()
+                .map(LoadedProjectTasks::prepare)
+                .collect(),
+        )
+    }
+}
+
+impl LoadedProjectTasks<TrackerTaskObservation> {
+    fn prepare(mut self) -> LoadedProjectTasks<PreparedWatchedTask> {
+        let prior = std::mem::take(&mut self.scope.prior);
+        let prior = prior
+            .iter()
+            .filter_map(|row| Some((row["task_id"].as_str()?, row)))
+            .collect::<HashMap<_, _>>();
+        let watched = self
+            .watched
+            .iter()
+            .filter_map(|observation| {
+                PreparedWatchedTask::render(
+                    &self.scope.id,
+                    observation,
+                    prior.get(observation.task.id.as_str()).copied(),
+                )
+            })
+            .collect();
+        LoadedProjectTasks {
+            scope: self.scope,
+            counts: self.counts,
+            watched,
+        }
     }
 }
 
@@ -147,16 +194,6 @@ impl LoadedProjectTaskRefresh {
     }
 }
 
-// Reuse the committed immutable payload, including across a reordering.
-fn reuse_watched_row(prior: &HashMap<&str, &Arc<Value>>, row: Value) -> Arc<Value> {
-    if let Some(previous) = row["task_id"].as_str().and_then(|id| prior.get(id)) {
-        if previous.as_ref() == &row {
-            return Arc::clone(previous);
-        }
-    }
-    Arc::new(row)
-}
-
 impl AppState {
     pub(in crate::app) fn capture_project_task_refresh(&self) -> ProjectTaskRefresh {
         let rows = self.snapshot_observations.project_tasks.lock().unwrap();
@@ -165,13 +202,16 @@ impl AppState {
             projects: self
                 .projects
                 .iter()
-                .map(|project| ProjectTaskScope {
-                    id: project.id.clone(),
-                    registration: ProjectRegistration::capture(project),
-                    generation: rows
+                .map(|project| {
+                    let row = rows
                         .get(&project.id)
-                        .filter(|row| row.registration.matches(project))
-                        .map_or(0, |row| row.generation),
+                        .filter(|row| row.registration.matches(project));
+                    ProjectTaskScope {
+                        id: project.id.clone(),
+                        registration: ProjectRegistration::capture(project),
+                        generation: row.map_or(0, |row| row.generation),
+                        prior: row.map(|row| row.watched.clone()).unwrap_or_default(),
+                    }
                 })
                 .collect(),
         }
@@ -200,17 +240,7 @@ impl AppState {
             if rows.get(&scope.id).map_or(0, |row| row.generation) != scope.generation {
                 continue;
             }
-            let prior = rows
-                .get(&scope.id)
-                .into_iter()
-                .flat_map(|project| &project.watched)
-                .filter_map(|row| Some((row["task_id"].as_str()?, row)))
-                .collect::<HashMap<_, _>>();
-            let watched = watched
-                .iter()
-                .filter_map(|observation| self.watched_task_observation_row(&scope.id, observation))
-                .map(|row| reuse_watched_row(&prior, row))
-                .collect();
+            let watched = watched.into_iter().map(|row| row.install(self)).collect();
             rows.insert(
                 scope.id,
                 ProjectTaskRows {

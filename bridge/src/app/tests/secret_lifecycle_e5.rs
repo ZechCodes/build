@@ -1,5 +1,6 @@
 //! Product lifecycle and private runtime tests using isolated, encrypted grants.
 use super::{environment_deletion::call, project_agent, req, tracker, AppState};
+use crate::app::AppMutex;
 use crate::carrier::SessionSender;
 use crate::execution::session::{
     ClientSessions, DeliveryError, EncodedEvent, Opening, ReplySink, RequestContext, VerifiedCaller,
@@ -17,7 +18,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -33,7 +34,7 @@ const WAIT: Duration = Duration::from_secs(8);
 
 struct Fixture {
     runtime: tokio::runtime::Runtime,
-    app: Arc<Mutex<AppState>>,
+    app: Arc<AppMutex>,
     project: String,
     root: TempDir,
     repo: TempDir,
@@ -50,7 +51,7 @@ impl Fixture {
 
     fn start(root: TempDir, repo: TempDir, app: AppState, project: String) -> Self {
         let app = app.with_secret_vault(root.path(), DEVICE).unwrap();
-        let app = Arc::new(Mutex::new(app));
+        let app = Arc::new(AppMutex::new(app));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()

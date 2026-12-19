@@ -4,6 +4,7 @@
 
 use super::super::project_agent_base::record_spawns;
 use super::*;
+use crate::app::AppMutex;
 
 /// The project's agents with live sessions, all started in the project's
 /// own folder, each holding a known control-plane token.
@@ -14,7 +15,7 @@ struct LiveProject {
     project_id: String,
     owner: String,
     pin: String,
-    shared: Arc<Mutex<AppState>>,
+    shared: Arc<AppMutex>,
     scratch: PathBuf,
     first: String,
     second: String,

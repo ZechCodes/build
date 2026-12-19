@@ -5,6 +5,7 @@
 //! the work that waits for the app is the work that needs it.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::carrier::testing::{client_request, session_init, ChannelWire};
 use crate::carrier::FrameIntake;
 use crate::execution::session::{
@@ -56,7 +57,7 @@ pub(in crate::app::tests) fn http_caller() -> VerifiedCaller {
 }
 
 /// A bridge with an update service, so admission is the real gate.
-pub(in crate::app::tests) fn reconnect_state(root: &Path) -> Arc<Mutex<AppState>> {
+pub(in crate::app::tests) fn reconnect_state(root: &Path) -> Arc<AppMutex> {
     AppState::new_unrooted(root.join("worktrees"), "main", true, "unused.sock")
         .with_update_service(Arc::new(crate::update::UpdateService::disabled(
             "0.2.0".into(),
@@ -160,7 +161,7 @@ pub(in crate::app::tests) struct HeldApp {
 }
 
 impl HeldApp {
-    pub(in crate::app::tests) fn hold(state: &Arc<Mutex<AppState>>) -> Self {
+    pub(in crate::app::tests) fn hold(state: &Arc<AppMutex>) -> Self {
         let (held, taken) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel::<()>();
         let state = Arc::clone(state);
@@ -383,7 +384,7 @@ async fn delayed_read_context_install_preserves_resumed_presence() {
     let (_home, mut app, project) = tracker::tracked(temp.path());
     app.user_session.restore(Default::default());
     let store = app.store.clone().unwrap();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let service = ExecutionService::new(AppState::handler(state.clone()));
     let client = HttpClient::open(&service);
     let context = state.lock().unwrap().read_context.clone();
@@ -411,7 +412,7 @@ async fn presence_persistence_cannot_block_greetings_or_hold_app_state() {
     let (_home, mut app, _) = tracker::tracked(temp.path());
     app.user_session.restore(Default::default());
     let store = app.store.clone().unwrap();
-    let state = Arc::new(Mutex::new(app));
+    let state = Arc::new(AppMutex::new(app));
     let service = ExecutionService::new(AppState::handler(state.clone()));
     let client = HttpClient::open(&service);
     let (release, released) = std::sync::mpsc::channel::<()>();

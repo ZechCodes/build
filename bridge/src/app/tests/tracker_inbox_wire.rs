@@ -8,13 +8,14 @@
 //! through its real subscriptions, cache and rail.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::mcp::DoneServer;
 
 const INBOX_SUBSCRIPTION: &str = "s-inbox";
 
 /// One agent `tools/call` over the MCP stdio server, answered by the daemon
 /// the way a harness's call is.
-fn mcp_call(state: &Arc<Mutex<AppState>>, entity: &str, agent: &str, tool: &str, arguments: Value) {
+fn mcp_call(state: &Arc<AppMutex>, entity: &str, agent: &str, tool: &str, arguments: Value) {
     let frame = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": tool, "arguments": arguments }

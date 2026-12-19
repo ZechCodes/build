@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 fn real_app() -> (tempfile::TempDir, FrameHandler, String) {
     let dir = tempfile::tempdir().unwrap();
@@ -13,7 +14,7 @@ fn real_app() -> (tempfile::TempDir, FrameHandler, String) {
         harness,
     );
     let project = app.add_project(repo, "main".into());
-    let handler = crate::app::AppState::handler(Arc::new(Mutex::new(app)));
+    let handler = crate::app::AppState::handler(Arc::new(AppMutex::new(app)));
     (dir, handler, project)
 }
 

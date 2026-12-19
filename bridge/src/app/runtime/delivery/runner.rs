@@ -1,16 +1,20 @@
 #[cfg(test)]
 #[path = "settlement_probe.rs"]
 pub(in crate::app) mod settlement_probe;
+#[cfg(test)]
+mod tests;
 
 use super::compaction::{send_compaction, CompactionSend};
+use crate::app::runtime::agents::scoped::{drain, spawn::device};
+use crate::app::transactions::AgentWrite;
 use crate::app::{
-    deliver, AppState, DeliveryOutcome, PendingAgentTurn, PendingTurns,
+    deliver, AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, PendingTurns,
     AGENT_START_DECLINED_SESSION_OVER,
 };
 use crate::operation::OperationStatus;
 use crate::timing::{FrameTimer, Priority, WaitTimer};
 use crate::update::AdmissionLease;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Sending the queued turns, off the frame that queued them.
 ///
@@ -27,17 +31,17 @@ use std::sync::{Arc, Mutex};
 pub(in crate::app) struct DeliveryRunner;
 
 impl DeliveryRunner {
-    /// Take whatever the verbs that just ran queued, under one acquisition
-    /// charged to `timer`, and deliver it off this thread. The one call every
+    /// Discover and claim whatever the verbs that just ran queued, charging
+    /// admission to `timer`, and deliver it off this thread. The one call every
     /// path that queues a turn makes once its own state change is durable.
     ///
     /// A turn left settling (a task notice waiting out its window) has
     /// nothing else to drain it when the window ends, so the same acquisition
     /// asks for a wake then.
-    pub(in crate::app) fn drain(state: &Arc<Mutex<AppState>>, timer: &FrameTimer) {
+    pub(in crate::app) fn drain(state: &Arc<AppMutex>, timer: &FrameTimer) {
         #[cfg(test)]
         timer.mark_request("delivery_admission_start");
-        let admission = timer.lock(state).update_admission();
+        let admission = state.update_admission_for(timer);
         let lease = match admission {
             Some(gate) => match gate.try_enter() {
                 Some(lease) => Some(lease),
@@ -52,20 +56,47 @@ impl DeliveryRunner {
     /// The caller retains its original lease through the reply; background
     /// delivery and compaction own this clone until their work finishes.
     pub(in crate::app) fn drain_admitted(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         lease: Option<AdmissionLease>,
     ) {
         let (compactions, turns, settle_wake, usage_limit_wake) = {
-            let mut app = timer.lock(state);
+            let mut app = match drain::claim(state, timer, drain::discover(state, timer)) {
+                Ok(app) => app,
+                Err(reason) => {
+                    // An already committed turn may have no other caller
+                    // coming to drain it. Retry from fresh admission.
+                    eprintln!("delivery drain: {reason}");
+                    Self::wake_at(
+                        state,
+                        timer,
+                        std::time::Instant::now(),
+                        SETTLE_WAKE_METHOD,
+                        |_, _| {},
+                    );
+                    return;
+                }
+            };
+            let global = device(&app);
+            if !global && app.delivery_queue.is_idle() {
+                return;
+            }
             // Before the turns are taken: an agent with a turn queued has
             // its compaction sent ahead of that turn, by the turn's delivery.
-            let compactions = app.take_ready_compactions();
+            let compactions = if global {
+                app.take_ready_compactions()
+            } else {
+                Vec::new()
+            };
             (
                 compactions,
                 app.take_pending_turns(),
                 app.delivery_queue.settle_wake_due(),
-                app.usage_limit_wake_due(),
+                if global {
+                    app.usage_limit_wake_due()
+                } else {
+                    None
+                },
             )
         };
         if let Some(at) = settle_wake {
@@ -93,7 +124,7 @@ impl DeliveryRunner {
     /// thread the way a turn is sent, and return at once. With no runtime
     /// under it they are sent here.
     fn spawn_compactions(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         compactions: Vec<CompactionSend>,
         lease: Option<AdmissionLease>,
@@ -133,7 +164,7 @@ impl DeliveryRunner {
     /// With no runtime under it there is no timer to set, and the synchronous
     /// tests end the window by hand instead.
     fn wake_at(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         timer: &FrameTimer,
         at: std::time::Instant,
         method: &'static str,
@@ -153,7 +184,7 @@ impl DeliveryRunner {
                     return;
                 };
                 let timer = clock.frame(method);
-                fired(&mut timer.lock(&state), at);
+                fired(&mut drain::discover(&state, &timer), at);
                 DeliveryRunner::drain(&state, &timer);
             });
             if let Err(joined) = drained.await {
@@ -178,7 +209,7 @@ impl DeliveryRunner {
     /// awaits, and a delivery that waited for its caller to await would be a
     /// delivery that never left the frame.
     pub(in crate::app) fn spawn(
-        state: &Arc<Mutex<AppState>>,
+        state: &Arc<AppMutex>,
         turns: PendingTurns,
         lease: Option<AdmissionLease>,
     ) {
@@ -211,11 +242,11 @@ impl DeliveryRunner {
     /// conversation's session lineage — the record the thread reads back as
     /// "the revise agent started here". A warm delivery continues the session
     /// already open.
-    pub(in crate::app) fn run(state: &Arc<Mutex<AppState>>, turns: PendingTurns) {
+    pub(in crate::app) fn run(state: &Arc<AppMutex>, turns: PendingTurns) {
         Self::run_queued(state, turns, WaitTimer::start());
     }
 
-    fn run_queued(state: &Arc<Mutex<AppState>>, mut turns: PendingTurns, queued_since: WaitTimer) {
+    fn run_queued(state: &Arc<AppMutex>, mut turns: PendingTurns, queued_since: WaitTimer) {
         let timer = turns
             .clock
             .queued_since(Priority::Foreground, queued_since)
@@ -223,7 +254,9 @@ impl DeliveryRunner {
         let mut completed_delivery_freed_capacity = false;
         while let Some((turn, mark)) = turns.next_turn() {
             if let Some(operation_id) = turn.operation_id.as_deref() {
-                let claimed = timer.lock(state).transition_delivery_operation(
+                let guard = drain::lock_turn(state, &timer, &turn);
+                let mut app = AgentWrite::reserved(state, &timer, guard);
+                let claimed = app.transition_delivery_operation(
                     operation_id,
                     OperationStatus::Queued,
                     OperationStatus::Claimed,
@@ -232,13 +265,12 @@ impl DeliveryRunner {
                 match claimed {
                     Ok(true) => {}
                     Ok(false) => {
-                        mark.settle(&mut timer.lock(state));
+                        mark.settle(&mut app);
                         completed_delivery_freed_capacity = true;
                         continue;
                     }
                     Err(error) => {
                         eprintln!("claim delivery {operation_id}: {error}");
-                        let mut app = timer.lock(state);
                         app.delivery_queue.requeue(turn);
                         mark.settle(&mut app);
                         continue;
@@ -251,7 +283,8 @@ impl DeliveryRunner {
                 !waiting_for_turn_end && !matches!(&delivered, Ok(DeliveryOutcome::Deferred));
             #[cfg(test)]
             settlement_probe::before_settlement(state, turn.operation_id.as_deref());
-            let mut s = timer.lock(state);
+            let guard = drain::lock_settlement(state, &timer, &turn, &delivered);
+            let mut s = AgentWrite::reserved(state, &timer, guard);
             if let Some(operation_id) = turn.operation_id.as_deref() {
                 let next = match &delivered {
                     Ok(DeliveryOutcome::Deferred | DeliveryOutcome::WaitingForTurnEnd) => {

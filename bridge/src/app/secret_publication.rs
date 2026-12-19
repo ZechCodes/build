@@ -1,5 +1,7 @@
 //! Capture registry commits under app; enqueue and deliver through the off-lock flusher.
 use super::AppState;
+use crate::app::AppGuard;
+use crate::app::AppMutex;
 use crate::changes::SecretPublication;
 use crate::secrets::MAX_RETAINED_BLOBS;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,7 +15,7 @@ impl AppState {
         self.changes.wake_secret_publications();
     }
 
-    pub(in crate::app) fn attach_secret_publication_source(state: &Arc<std::sync::Mutex<Self>>) {
+    pub(in crate::app) fn attach_secret_publication_source(state: &Arc<AppMutex>) {
         let app = state.lock().unwrap();
         let bus = Arc::clone(&app.changes);
         let writer = app.store.as_ref().map(|store| store.writer());
@@ -165,9 +167,9 @@ fn bounded_refresh(scopes: &mut BTreeSet<String>, all: &mut bool, scope: String)
 }
 
 fn secret_publication_lock<'a>(
-    state: &'a std::sync::Mutex<AppState>,
+    state: &'a AppMutex,
     bus: &std::sync::Weak<crate::changes::ChangeBus>,
-) -> Option<std::sync::MutexGuard<'a, AppState>> {
+) -> Option<AppGuard<'a>> {
     match state.try_lock() {
         Ok(app) => Some(app),
         Err(_) => {

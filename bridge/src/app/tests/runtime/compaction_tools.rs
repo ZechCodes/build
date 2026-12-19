@@ -7,6 +7,7 @@
 use super::compaction::{CompactingAgent, RUN};
 use super::*;
 use crate::app::tests::project_agent::{added_project, items, project_agent, rooted, workspace};
+use crate::app::AppMutex;
 use crate::harness::{AgentActivity, TurnContext};
 use crate::mcp::BridgeAction;
 
@@ -51,13 +52,13 @@ fn context(context_tokens: u64) -> TurnContext {
 }
 
 /// The drain the MCP socket runs after every tool call.
-fn drain(state: &Arc<Mutex<AppState>>) {
+fn drain(state: &Arc<AppMutex>) {
     DeliveryRunner::drain(state, &a_frame(state));
 }
 
 /// The one `Compaction` row an agent's conversation carries, as the client
 /// reads it.
-fn compaction_row(state: &Arc<Mutex<AppState>>, owner: &str, agent_id: &str) -> Value {
+fn compaction_row(state: &Arc<AppMutex>, owner: &str, agent_id: &str) -> Value {
     let items = items(&mut state.lock().unwrap(), owner, agent_id);
     let rows: Vec<Value> = items
         .into_iter()
@@ -68,7 +69,7 @@ fn compaction_row(state: &Arc<Mutex<AppState>>, owner: &str, agent_id: &str) -> 
 }
 
 /// The harness says it started compacting, then reports what it left.
-fn the_harness_compacts(state: &Arc<Mutex<AppState>>, owner: &str, agent_id: &str, after: u64) {
+fn the_harness_compacts(state: &Arc<AppMutex>, owner: &str, agent_id: &str, after: u64) {
     let mut app = state.lock().unwrap();
     app.record_agent_activity(
         owner,
@@ -198,6 +199,37 @@ async fn compact_self_waits_for_the_turn_and_goes_ahead_of_the_queued_one() {
 fn queue_a_turn(agent: &CompactingAgent, interrupt: bool) {
     let turn = agent.turn(interrupt);
     agent.state.lock().unwrap().delivery_queue.enqueue(turn);
+}
+
+#[tokio::test]
+async fn a_competing_drain_leaves_the_request_for_the_ticketed_turn() {
+    let agent = CompactingAgent::without_background_services().with_context(100_000);
+    let turn = agent.turn(false);
+    let handle = super::compaction::pause_compaction_check(&agent, &turn);
+    agent.state.lock().unwrap().delivery_queue.enqueue(turn);
+    let state = Arc::clone(&agent.state);
+    let delivery = std::thread::spawn(move || drain(&state));
+    handle.wait_for_arrival();
+    // Model the drain after compact_agent. Delay any standalone worker
+    // until the ticketed turn has finished its negative policy poll.
+    let standalone = {
+        let mut app = agent.state.try_lock().unwrap();
+        app.compactions
+            .request(RUN, &agent.agent_id, "keep the rail notes", false);
+        app.take_ready_compactions()
+    };
+    handle.release();
+    delivery.join().unwrap();
+    assert_eq!(agent.log.turns(), ["/compact"]);
+    assert!(standalone.is_empty(), "the turn owns the ready request");
+    assert_eq!(agent.still_queued(), 1);
+
+    // Only the pump can wake the deferred turn after settlement.
+    agent.pump();
+    agent.becomes(AgentStatus::Working).await;
+    agent.becomes(AgentStatus::Waiting).await;
+    assert_eq!(agent.heard(2).await, ["/compact", "warm"]);
+    assert_eq!(agent.still_queued(), 0);
 }
 
 /// Any drain may run while the turn that called `compact_self` is still going
@@ -480,7 +512,7 @@ fn an_automatic_compaction_row_carries_the_context_either_side_of_it() {
 struct ProjectWithWorker {
     _home: tempfile::TempDir,
     _dir: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     project_owner: String,
     project_agent: String,
     owner: String,

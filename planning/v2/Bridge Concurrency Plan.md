@@ -1,6 +1,7 @@
 # Bridge Concurrency Plan
 
-Task #681 — revision 5, amended by #710, 2026-10-20. **Planning only.**
+Task #681 — revision 5, amended by #710, 2026-10-20. The Step 5b
+contract incorporates #23 and the #24 audit as of 2026-12-15.
 Amendment baseline: `82b5ce0c47b3016fb237cd0a2db5376384d019c2`, wire 3.23.0.
 Steps 1–3 are on main; #694 is finishing step 4 and #709 is reducing write-path
 hold time. Their completion is not claimed here. Original inventory/timing baseline:
@@ -23,7 +24,7 @@ an accepted command to finish. The amended sequence is:
 | --- | --- |
 | 1–3 (shipped) | Comparable timings, independent SQL reads, immutable snapshots and safe publication. |
 | 4 (#694) | Independent observation I/O; complete read dispatch avoids app-lock admission/apply/drain too. |
-| 5a (#709), then 5b | Cut write hold time first; remove global finisher maintenance, then establish universal compatibility ownership. Do not make 5a wait for the journal. |
+| 5a (#709), then 5b (#23) | Reduce write hold time, then establish per-section compatibility admission before narrowing any layer. 5a is independent of the journal. |
 | 6a, then 6b | One short SQL writer boundary and durable command/epoch foundation, then ack/confirm on `mcp.control` hot writes, internal `agent.deliver`, `thread.post`, `entity.seen`, `user.present`, `tasks.comment` and `tasks.update`; persistent SPA overlays and recovery ship together. |
 | 7 | Extend ack/confirm and granular ownership to remaining task/conversation, lifecycle, filesystem, Git, config and review writes. |
 | 8 | Complete session/autonomous ownership, MCP action/report coverage and remaining bounded-read/cache contracts. |
@@ -216,10 +217,14 @@ terminals are project-owned; uploads recover scope from their session-owned admi
 Shared config has its own short serialization service; shared physical Git refs use canonical
 common-dir keys.
 
-1. Reserve the complete **device → project → workspace** set, sorted by ID
-   within a level, all-or-none. Child reservations share ancestor intentions:
-   workspace A and B may run together; project deletion excludes its children.
-   No upgrades or partial-set waits; discover another owner, release/recompute.
+[Step 5b](#step-5b--scope-foundation-and-parallel-layer-contract) governs the
+parallel phase. The sequence below is the eventual ownership and lock order.
+#11 flips the Git order after the reverse edges are gone.
+
+1. Reserve the complete set in device → project → workspace → task tier →
+   conversation → agent order, sorted by stable ID within each level. Take all
+   keys together, with shared ancestor intentions and no in-place upgrades.
+   If ownership changed, release, recompute and revalidate.
 2. Lock owner records only to validate/capture owned inputs or apply results.
    Drop every state guard before SQL, filesystem/process work or publication.
    Keep the operation's conflict reservation through commit/publication so
@@ -260,11 +265,11 @@ common-dir keys.
    No blocking state guard crosses `.await`; config/bus/screen/metrics internals
    are leaf services. Existing reset, source, receipt and instance fences remain.
 
-Before enabling scoped writers, every legacy writer takes a conservative exclusive compatibility
-reservation **before its first mutation**, including direct Store background paths. It conflicts
-with migrated writer scopes but never reads. Narrow a family only after auditing its full helper
-footprint. Global reaping must leave finishers before common writes claim sibling progress.
-Snapshot/read lanes can ship while writers still use this conservative gate.
+Before narrowing a writer, account for its full helper footprint and any
+direct Store writer that can race it. For overlapping invariants, every writer
+must participate in the same exclusion or a validated SQL transaction before
+mutation. Global reaping must leave finishers before common writes can claim
+sibling progress. Snapshot and SQL reads remain independent.
 
 ## 4. Implementation steps and tests
 
@@ -388,18 +393,198 @@ Remove `reap_orphaned_terminals` from `finish_plan_mutation`/`finish_run_mutatio
 cleanup commands, checking owner/tab generation before effect. Move scan/probes outside state
 guards; never mutate B's session/board while finishing A. Notification/attention work belonging to
 other owners similarly becomes declared follow-up work. Keep required A-local publication before
-A's reply; unrelated cleanup is asynchronous. **5b** then adds proposed
-`app/scopes.rs::{reserve_all,legacy_exclusive}`. Gate RPC, MCP, pumps/delivery/reclaim/source-sync
-and **PR sync/idle** before mutation; the concrete autonomous inventory is below. Their full
-legacy operation (not just AppState callback) holds the compatibility reservation until
-publication. Tests: A finishes while B's checkout vanishes and B changes concurrently; B cleanup
-waits/rechecks and cannot retire its replacement. Legacy background Store mutation conflicts with
-scoped work; migrated reads remain independent.
+A's reply. Unrelated cleanup is asynchronous.
 
-Wire: **no bump or capability**, unchanged contract. Rollback a producer
-extraction only with committed-snapshot/failed-save tests still passing;
-never put migrated read execution back behind the app mutex. Universal
-writer gating remains a prerequisite to narrowing writer families.
+### Step 5b — Scope foundation and parallel layer contract
+
+#23 establishes compatibility admission. Each device has a scope table beside
+`AppState`. Its private std app mutex sits behind `AppMutex`, and the timing
+wrappers use `ScopedMutex`. Every timed, logged and direct app guard goes through
+the gate. Preserve `LockResult`, `TryLockResult`, poison recovery and existing
+callers' failure behavior. The raw mutex is private to the wrapper.
+
+- Build a sorted, deduplicated set of keys with shared ancestors. Exclusive wins
+  when a key occurs twice. Reservations are all-or-none. Requests conflict when
+  they share a key and either requests exclusive access. FIFO applies among
+  conflicting requests, including try paths. The table mutex protects only
+  admission bookkeeping. Drop releases all keys and wakes waiters on normal
+  completion and unwind.
+- Gate **each synchronous state section**. RPC and MCP ask the agent, tracker and
+  workspace hooks for scope. The three hooks initially defer to
+  `legacy_exclusive` (exclusive Device). This fallback also covers creation and
+  session routes outside `routed`, pumps, delivery, reclaim, source and review
+  sync, idle work and callback/cleanup paths. Published and independent SQL read
+  views take no scope. Live admission and authorization use committed data or a
+  guarded fallback.
+- End the dispatch guard before every `deferred.run()` or equivalent drain.
+  Gate callbacks, settles and cleanup independently. A generic MCP settle with
+  null params uses carried job ownership or falls back to Device. Where a
+  narrowed operation crosses workers, move the Send `Reservation` to the
+  destination worker and enter its non-Send `ActiveReservation` in the
+  synchronous section. `Reservation::from(timed_guard)` unlocks the app
+  without releasing the keys. Use `ActiveReservation::enter` for a synchronous
+  save and `leave` to pass the token to `timer.lock_reserved` for publication.
+  Only the first hold charges the admission wait. Offload blocking waits
+  from async workers. A state guard or thread-local activation cannot cross an
+  await. Keep the shared deferred slot's set/take within one guarded section.
+- When the shared shell/agent spawn predicate must wait, release the reservation
+  while the predicate is protected. Wait on the condition variable and use
+  the returned raw guard only to release the mutex, including on timeout.
+  Reacquire Device then app before rechecking against the original deadline.
+  Keep predicate and notification paired and test a third queued writer.
+- Preserve the five immediate app-lock probes. Update admission tries Device
+  or returns busy. Source-facts hits bypass admission and misses try the shared
+  project/device scope when narrowed. Only the acquisition is immediate.
+  Heartbeat and receiver maintenance retain their fallback. Keep secret
+  publication's writer retry. A failed immediate acquisition preserves
+  `WouldBlock`, and a poisoned acquired guard remains recoverable.
+
+Resolve claims with `read_context.resolve_scope_owner(record, agent)` against
+committed ownership, including during a record borrow. It includes qualifying
+same-project workspace aliases for the typed record. Check for aliases across
+projects before narrowing any operation that touches the same physical checkout.
+Each retirement names a typed record. Use the latest accepted checkout and
+root observations, including new aliases observed during a borrow. Keep
+exclusive Device for uncertain roots. A plan's chain currently omits the
+checkout of its linked implementation. **#8 and #10 must keep exclusive Device
+on every path depending on that checkout**, including conversation location
+in `take_plan`, until a layer includes and revalidates the implementation's claims.
+
+Discover and reserve the complete set. Under the app mutex, reload committed
+ownership and check the actual grant against every required key and mode
+before exposing state. This check runs in release builds. On a miss,
+`Reservation::from(guard)` unlocks state, then `recompute` drops the old grant
+before waiting. Retry at most three times. For unresolved ownership release
+both and take exclusive Device. Charge each admission wait once. For identities
+minted during ensure, preallocate the key or use a verified exclusive ancestor,
+including legacy Device.
+
+| State | Exclusive key or write boundary | Owner |
+| --- | --- | --- |
+| Plan or run roster and all histories embedded in it | Typed `Plan` or `Run` at the task tier, with shared Device, Project and every qualifying Workspace alias. Multiple runs can share a checkout. A project run can have no workspace. A plan ID is independent of a tracker task ID. | #8 |
+| Queued conversation turns and reset fence | `Conversation` plus every record a reset edits and any affected agent/session and authority keys | #8 |
+| Session entry, spawn claim, MCP token | `Agent`, with shared claim, ID allocation and device cap checked under their existing exclusion | #8 |
+| Completion-authority maps | `Agent` | #9 |
+| Task rows, dependency edges, delivery intents and custody receipts | Versioned SQL transaction for SQL-only work. Mixed effects use the in-memory owners below as well. Board moves update status and neighbors are dependency edges. | #9 |
+| Task admission and in-flight delivery | `Task`. Resolve the delivery **intent ID** to its owning task and recheck the intent on settle. | #9 |
+| Checkout, workspace row, reclaim and creation | `Workspace` and all affected aliases | #10 |
+| Project row, sources and source moves | `Project`, covering member projects through the source-move fence for inherited edits | #10 |
+
+Debug/test checks enforce canonical keys, acquisition before any state guard,
+one active reservation per operation, and live coverage for app locks.
+Assertion e checks exclusive coverage at owner accessors, including plan/run
+take and finish. Audit direct mutations as well, especially reset aliases,
+authority and queues, and deletion of descendant tabs, turns and runs.
+
+#### Lock order during the parallel phase
+
+**Git first, reservation second.** Common-directory keys remain canonical, sorted
+and deduplicated. Until #11, assertion f forbids reserved waits on `SyncLock`
+and review fences with live app callbacks. #10 removes the five Git → app groups in Git deferred calls, base sync,
+source update, workspace directories and environment configuration/source edits,
+including guards carried into a second settle. #9 removes the other two groups,
+opening journal → Git → workspace check and merge lease → Git → progress.
+The old `reviews/actions.rs` app path is retired. #10 leaves assertion f in force.
+
+Keep outer admission distinct from native locks. Reopen and explicit publication
+still call the app under capture/ref fences. Audit the missing-shared-handle
+app → opening-journal fallback. Preserve try-only reverse paths for merge/capture
+and hook registry/directory fences. A reservation holder cannot wait on a fence
+with a live app callback. Replace callbacks with versioned checks or publish
+after releasing the fence before #11 flips the order.
+
+Project deletion's pin planning reaches receiver locks from inside the SQLite
+writer. Explicit push reaches tracking refs inside the review-version transaction,
+including recovery waits. Preplan and acquire the required fences before the
+writer, revalidate inside it and retain the version fence through actual ref
+mutation. Cover the writer and WAL reader isolation and existing receiver pin
+and stale-version regressions.
+
+#### Conditions for narrowing mixed operations
+
+Keep mixed operations device-exclusive until all touched keys and shared
+invariants are covered. Narrowed sections stay short through #11, covering
+memory changes, the commit and publication. Fence slow Git, filesystem-tree,
+process and network work, run it without a reservation, then re-resolve and
+revalidate at settle. Preserve the shared fence semantics and accessors for
+reclaim, creation roots, pending rows, reset, spawn, delivery, task admission
+and source moves. #11 owns fence retirement.
+
+- **#8 — agent and conversation delivery.** Keep post staging, receipt
+  consumption, rollback, related publication and queue coordination together
+  until receipts and rollback are operation-local. Length checkpoints can
+  discard another operation's ordinary turns. A borrowed owner can delay
+  even unrelated committed notices and projections. #8 owns the projection
+  change and must publish each related group against committed peers, coordinate
+  queue draining/tickets and test A failing while B succeeds. Move the spawn
+  claims, predicate and condition variable together. Cover terminal creation's
+  shared shell claims, ID allocation and global cap.
+- **#9 — tracker and reviews.** Use #8's delivery contract before narrowing
+  task effects on workspace reviews, related tasks, admission, tracker,
+  parent and actor threads, MCP completion and reminders. Cover all owners and
+  queues or split into revalidated stages. Preserve the atomic custody save of
+  the actual conversation owner with its receipt and wake. Add a real task-row
+  generation and reject stale writes in the transaction. Cover migrations,
+  whole-row saves in `store/tracker.rs`, direct waiting-on graph and
+  reconciliation updates, stalls and delivery prechecks. A projected sync
+  revision omits some updates. Preserve existing receipt validation.
+- **#10 — workspace and source lifecycle.** Use #9's task-write contract
+  before narrowing reclaim/deletion paths that discover links or append quiet
+  events. Serialize link edits with lifecycle membership, recheck membership
+  and validate the current task row or append events transactionally. Own
+  environment edits, lifecycle handoff and review lease cleanup. Replace
+  device-wide filesystem-job exclusions with affected-owner accounting where
+  qualified. Move slow checks such as reclaim Git probes and upload sweeps
+  behind fences and revalidate. Measure conditional registry reconciliation
+  before attributing settle stalls to it.
+
+#### Ownership, integration and measurement
+
+#8 owns agent/session/conversation delivery, transaction and projection changes
+and terminal creation. After the foundation it owns `app/mcp.rs`. #9 owns tracker,
+task tools, delivery-intent and review stores, task row writers and its review
+Git edges. #10 owns workspace, project, environment, creation, filesystem,
+deferred jobs, recovery and lifecycle. It owns the off-lock job apply families
+and its Git edges. Use existing cross-layer signatures and replace direct
+access with an owner accessor when moving state. For shared changes coordinate
+with the file owner.
+
+The foundation owns the RPC and MCP scope hooks and the test registry entries.
+Layers implement their own `scoped.rs` hooks in the agent, tracker and workspace
+directories and add tests in their assigned modules. #9 narrows its MCP tools
+through the hook and its tracker code. Changes to `scopes.rs` after the
+foundation take a dedicated one-commit review. Layer edits to `app.rs` may only
+remove or retype owned fields. Keep the complexity ratchet at 18. Each layer
+updates its architecture area and the next layer to merge updates the shared
+app-lock description after rebasing. The foundation and #11 own this plan.
+
+Start the three layers in parallel after the foundation and #16. #9 can do
+SQL-only work while #8 builds its delivery contract. #10 can do independent
+lifecycle work while #9 builds its task-write contract. For cross-layer tests
+use a stand-in reserving the same keys until real paths are available, then
+replace it and rerun after rebase. Tests cover sibling progress, cross-layer
+failed saves, late settles, alias/reset/delete races and queued-writer wakeup.
+
+Merge and deploy in order, starting with the foundation, then #8, #9, #10
+and #11. Give each a comparable 17-minute dev window and rebase between
+merges. A path that crosses two layers stays device-exclusive until both
+layers are on dev. The later layer narrows it in its rebase onto the earlier
+one. In particular, #9 needs #8’s delivery contract for task writes that post
+to threads. Reclaim and deletion in #10 need #9’s versioned task writes.
+
+The all-legacy foundation is the control at equal guard lifetimes. Report to #5 the
+`app_lock_hold` totals by label, slow frames, `lock_wait` p95 and max, scope
+wait by family, active agent scopes and load average. Report bounded job/tool
+families for `app.off_lock_job.apply` and `mcp.control` to attribute cost.
+Log `scope_wait=<family>/<ms>` above 100 ms and carry it as a separate frame
+phase so a moved wait remains visible. A queued Device writer can block
+unrelated later requests behind a narrow holder. Preserve FIFO and measure both
+waits, including the scope table in the 40-agent timing workload.
+
+#11 verifies reverse edges are gone, flips the lock order once, retires legacy
+admission and the transitional fences, makes deferred slots request-owned, and
+runs the full 40-agent regression before allowing longer reservations. Step 5b
+has no wire or capability change.
 
 ### Step 6 — Hot write ack/confirm and SQLite writer boundary
 
@@ -463,10 +648,10 @@ Short writes still obey ack/confirm; “already fast” does not mean bypass
 the journal. Retain acceptance-only meanings for service jobs such as size
 measurement; expose their job IDs and later domain progress separately.
 
-Make deferred outcome/reservation state request-owned in
-`runtime/deferred.rs::{dispatch_deferring,defer_job,reserve_row,release_row}`; remove
-`git/deferred.rs::ScopedGitCall::run`'s state reentry. Each patch uses scope/work/apply, the
-existing operation-specific rollback and §3's order.
+Use Step 5b's section/work/settle contract and operation-specific rollback
+through the parallel phase. #10 removes the Git deferred call's state reentry.
+#11 makes deferred outcome and reservation state request-owned and adopts §3's
+target order.
 
 | Patch / functions | Tests for that patch |
 | --- | --- |
@@ -488,8 +673,9 @@ remain required for every enabled family (protocol §7).
 
 ### Step 8 — Session/autonomous completion and bounded read coverage
 
-Migrate each following producer from the step-5 compatibility gate to explicit scopes; no producer
-may bypass the gate while only its callback is coordinated.
+Migrate each following producer from the Step 5b compatibility gate to explicit
+scopes after auditing its full mutation footprint, including direct Store writes
+that can race narrowed sections. Apply Step 5b's ordering until #11.
 
 | Producer / changed functions | Ownership, completion and tests |
 | --- | --- |

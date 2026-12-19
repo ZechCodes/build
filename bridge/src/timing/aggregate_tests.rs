@@ -7,6 +7,7 @@ fn per_verb_intervals_report_counts_sums_and_distributions() {
         record.record(&Spent {
             queued: Duration::from_millis(millis),
             lock_wait: Duration::from_millis(millis * 2),
+            scope_wait: Some(Duration::from_millis(millis)),
             held: Duration::from_millis(millis * 3),
             total: Duration::from_millis(millis * 6),
             permit_wait: None,
@@ -18,6 +19,7 @@ fn per_verb_intervals_report_counts_sums_and_distributions() {
     for (phase, sum, p50, max) in [
         ("queued", 20.0, 5.0, 10.0),
         ("lock_wait", 40.0, 10.0, 20.0),
+        ("scope_wait", 20.0, 5.0, 10.0),
         ("held", 60.0, 10.0, 30.0),
     ] {
         assert_eq!(stats[phase]["count"], 5, "{phase}: {stats}");
@@ -36,11 +38,11 @@ fn per_verb_intervals_report_counts_sums_and_distributions() {
 }
 
 #[test]
-fn frames_without_app_lock_use_recorded_zero_wait_and_hold() {
+fn frames_without_locks_use_recorded_zero_wait_and_hold() {
     let (clock, _) = recording_clock();
     drop(clock.frame("bridge.stats"));
     let stats = clock.stats();
-    for phase in ["lock_wait", "held"] {
+    for phase in ["lock_wait", "scope_wait", "held"] {
         assert_eq!(
             stats["methods"]["bridge.stats"][phase],
             json!({
@@ -82,6 +84,7 @@ fn slow_frame_format_remains_unchanged() {
     let spent = Spent {
         queued: Duration::from_millis(100),
         lock_wait: Duration::from_millis(200),
+        scope_wait: None,
         held: Duration::from_millis(300),
         total: Duration::from_millis(650),
         permit_wait: Some(Duration::from_millis(20)),
@@ -90,4 +93,36 @@ fn slow_frame_format_remains_unchanged() {
     };
     assert_eq!(slow_frame_line("tasks.list", &spent, 2),
         "slow frame tasks.list total=650.0ms queued=100.0ms lock_wait=200.0ms held=300.0ms permit_wait=20.0ms pool_wait=30.0ms waiting=2");
+}
+
+#[test]
+fn scope_wait_accumulates_per_frame_apart_from_app_lock_wait() {
+    let (clock, _) = recording_clock();
+    let samples = clock.capture_phases();
+    let timer = clock.frame("tasks.list");
+    timer.record_scope_wait(Duration::from_millis(175));
+    timer.record_scope_wait(Duration::from_millis(25));
+    let line = slow_frame_line("tasks.list", &timer.spent(), 0);
+    assert!(line.contains(" lock_wait=0.0ms"), "{line}");
+    assert!(line.contains(" scope_wait=200.0ms"), "{line}");
+    drop(timer);
+
+    let stats = clock.stats();
+    let method = &stats["methods"]["tasks.list"];
+    assert_eq!(method["scope_wait"]["count"], 1);
+    assert_eq!(method["scope_wait"]["sum_ms"], 200.0);
+    assert_eq!(method["lock_wait"]["sum_ms"], 0.0);
+    assert_eq!(method["lock_acquisition_wait"]["count"], 0);
+    let exact = samples.snapshot();
+    assert_eq!(exact["tasks.list"]["frame.scope_wait"]["sum_ms"], 200.0);
+    assert_eq!(exact["tasks.list"]["frame.lock_wait"]["sum_ms"], 0.0);
+}
+
+#[test]
+fn measured_zero_scope_wait_appears_in_slow_frame_lines() {
+    let (clock, _) = recording_clock();
+    let timer = clock.frame("tasks.list");
+    timer.record_scope_wait(Duration::ZERO);
+    let line = slow_frame_line("tasks.list", &timer.spent(), 0);
+    assert!(line.contains(" scope_wait=0.0ms"), "{line}");
 }

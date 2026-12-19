@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::AppMutex;
 
 fn reset_params(state: &AppState, owner: &str) -> Value {
     let agent = state.entity_agents(owner).unwrap().primary().unwrap();
@@ -360,7 +361,7 @@ fn conversation_reset_waits_with_lock_free_and_reserves_its_aliases() {
 }
 
 fn assert_reset_reads_available(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     owner: &str,
     agent_id: &str,
     thread_id: &Value,

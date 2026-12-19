@@ -21,41 +21,7 @@ impl GlobalProjection {
         }
         #[cfg(test)]
         drop(_layout_phase);
-        #[cfg(test)]
-        let _owners_phase =
-            crate::timing::phase_samples::phase("publication.incremental.owner_inputs");
-        let mut requested = requested.clone();
-        requested.extend(self.active_owners.iter().cloned());
-        let agent_states = agent_states(app);
-        requested.extend(
-            agent_states
-                .iter()
-                .filter(|(id, states)| self.agent_states.get(*id) != Some(*states))
-                .map(|(id, _)| id.clone()),
-        );
-        let stat_versions = stat_versions(app);
-        requested.extend(
-            stat_versions
-                .iter()
-                .filter(|(id, token)| self.stat_versions.get(*id) != Some(*token))
-                .map(|(id, _)| id.clone()),
-        );
-        let (owners, active_owners) = current.expand_owner_sets(app, &requested);
-        #[cfg(test)]
-        super::super::work_counts::owner_closure::outputs(&owners, &active_owners);
-        #[cfg(test)]
-        drop(_owners_phase);
-        #[cfg(test)]
-        let _clone_phase =
-            crate::timing::phase_samples::phase("publication.incremental.cache_clone");
-        let mut next = self.clone();
-        next.layout = Some(current);
-        next.structure = app.snapshot_projection_structure();
-        next.active_owners = active_owners;
-        next.stat_versions = Arc::new(stat_versions);
-        next.agent_states = Arc::new(agent_states);
-        #[cfg(test)]
-        drop(_clone_phase);
+        let (mut next, owners) = self.refresh_inputs(app, requested, current);
         refresh_runs(app, &owners, &mut next.runs);
         refresh_winners(app, &owners, &mut next.winners);
         refresh_workspaces(app, &owners, &mut next.workspaces)?;
@@ -104,6 +70,50 @@ impl GlobalProjection {
         #[cfg(test)]
         drop(_dynamic_phase);
         Some((next, owners))
+    }
+
+    pub(super) fn refresh_inputs(
+        &self,
+        app: &AppState,
+        requested: &BTreeSet<String>,
+        current: Arc<Layout>,
+    ) -> (Self, BTreeSet<String>) {
+        #[cfg(test)]
+        let _owners_phase =
+            crate::timing::phase_samples::phase("publication.incremental.owner_inputs");
+        let mut requested = requested.clone();
+        requested.extend(self.active_owners.iter().cloned());
+        let agent_states = agent_states(app);
+        requested.extend(
+            agent_states
+                .iter()
+                .filter(|(id, states)| self.agent_states.get(*id) != Some(*states))
+                .map(|(id, _)| id.clone()),
+        );
+        let stat_versions = stat_versions(app);
+        requested.extend(
+            stat_versions
+                .iter()
+                .filter(|(id, token)| self.stat_versions.get(*id) != Some(*token))
+                .map(|(id, _)| id.clone()),
+        );
+        let (owners, active_owners) = current.expand_owner_sets(app, &requested);
+        #[cfg(test)]
+        super::super::work_counts::owner_closure::outputs(&owners, &active_owners);
+        #[cfg(test)]
+        drop(_owners_phase);
+        #[cfg(test)]
+        let _clone_phase =
+            crate::timing::phase_samples::phase("publication.incremental.cache_clone");
+        let mut next = self.clone();
+        next.layout = Some(current);
+        next.structure = app.snapshot_projection_structure();
+        next.active_owners = active_owners;
+        next.stat_versions = Arc::new(stat_versions);
+        next.agent_states = Arc::new(agent_states);
+        #[cfg(test)]
+        drop(_clone_phase);
+        (next, owners)
     }
 }
 

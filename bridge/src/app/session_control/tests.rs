@@ -3,6 +3,7 @@
 //! earlier one's expiry, and the tracking empties as waiters are settled.
 
 use super::*;
+use crate::app::AppMutex;
 use crate::execution::session::Opening;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver as Replies};
@@ -12,7 +13,7 @@ const PROMPT: Duration = Duration::from_secs(5);
 
 struct Fixture {
     _temp: tempfile::TempDir,
-    state: Arc<Mutex<AppState>>,
+    state: Arc<AppMutex>,
     control: Arc<SessionControl>,
     released: Arc<AtomicBool>,
 }

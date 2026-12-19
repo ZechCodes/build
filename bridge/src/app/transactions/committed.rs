@@ -1,5 +1,6 @@
 use super::notices::MutationNotice;
 use crate::agent::Agent;
+use crate::app::scopes::ScopeKey;
 use crate::store::{PersistedPlan, PersistedRun, RESIDENT_CONVERSATION_TAIL};
 use std::collections::{HashMap, HashSet};
 
@@ -109,9 +110,16 @@ impl CommittedEntities {
         }
     }
 
-    pub(in crate::app) fn forget(&mut self, id: &str) {
-        self.plans.remove(id);
-        self.runs.remove(id);
+    pub(in crate::app) fn forget(&mut self, key: &ScopeKey) {
+        match key {
+            ScopeKey::Plan(id) => {
+                self.plans.remove(id);
+            }
+            ScopeKey::Run(id) => {
+                self.runs.remove(id);
+            }
+            _ => unreachable!("only a plan or run has a checkpoint"),
+        }
     }
 
     /// A legacy writer temporarily removes owners from the live maps. Whole
@@ -119,6 +127,36 @@ impl CommittedEntities {
     pub(in crate::app) fn has_borrowed(&self, app: &crate::app::AppState) -> bool {
         self.plans.keys().any(|id| !app.plans.contains_key(id))
             || self.runs.keys().any(|id| !app.runs.contains_key(id))
+    }
+}
+
+impl crate::app::AppState {
+    /// Ticketed deliveries own their settlement and outlive queue removal.
+    pub(in crate::app) fn discard_queued_turns_for_owner(&mut self, owner: &str) {
+        self.delivery_queue
+            .retain_queued(|turn| turn.owner != owner);
+    }
+
+    /// A project binding is keyed by bare ID. It outlives either typed
+    /// checkpoint if the sibling is live or temporarily out of the maps.
+    pub(in crate::app) fn retire_record(&mut self, key: ScopeKey) {
+        self.committed_entities.forget(&key);
+        let (id, sibling) = match &key {
+            ScopeKey::Plan(id) => (id, ScopeKey::Run(id.clone())),
+            ScopeKey::Run(id) => (id, ScopeKey::Plan(id.clone())),
+            _ => unreachable!("only a plan or run can retire"),
+        };
+        if !self.plans.contains_key(id)
+            && !self.runs.contains_key(id)
+            && self.committed_entities.plan(id).is_none()
+            && self.committed_entities.run(id).is_none()
+            && !self.has_read_owner(&sibling)
+        {
+            self.discard_queued_turns_for_owner(id);
+            self.projects.unbind_entity(id);
+            self.board.attention_mut().remove_entity_clocks(id);
+        }
+        self.forget_live_roster_entity(key);
     }
 }
 

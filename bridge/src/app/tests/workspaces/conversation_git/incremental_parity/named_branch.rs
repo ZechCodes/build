@@ -4,6 +4,7 @@ use crate::app::read_view::SharedJson;
 use crate::app::snapshot_projection::work_counts::named_branch as work;
 
 mod lifecycle;
+mod live_digests;
 
 fn agent(app: &AppState, owner: &str) -> String {
     app.runs[owner].agents.iter().next().unwrap().id.clone()

@@ -2,11 +2,12 @@
 use super::execution::{checkpoint_effect, progress, set_step};
 use super::*;
 use crate::app::projects::ProjectSource;
+use crate::app::AppMutex;
 use crate::lifecycle::{CloneRepo, OpenRepo, WorktreeMutation};
 use std::path::{Path, PathBuf};
 
 pub(super) fn reserve(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     method: &str,
     params: &Value,
     operation: &str,
@@ -112,7 +113,7 @@ fn missing_parents(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 pub(super) fn prepare(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
     evidence: &mut Value,
@@ -330,7 +331,7 @@ pub(super) fn prepared(evidence: &Value) -> Result<Vec<ProjectSource>, String> {
 /// The full source rollback is the only source path allowed to write settled.
 /// Failure leaves Started intact, with its reservation and terminal fence held.
 pub(super) fn rollback(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
     evidence: &mut Value,
@@ -366,7 +367,7 @@ pub(super) fn rollback(
     Ok(())
 }
 fn exclude_new_source_owners(
-    state: &Arc<Mutex<AppState>>,
+    state: &Arc<AppMutex>,
     evidence: &Value,
     root: &Path,
 ) -> Result<(), String> {

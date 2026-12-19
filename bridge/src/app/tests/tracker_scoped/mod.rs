@@ -258,7 +258,7 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
     let row = store.load_tracker_task(&ask_task).unwrap().unwrap();
     let ask = add_pending_ask(&store, &row);
     let state = app.shared();
-    let handler = AppState::handler(state.clone());
+    let handler = scoped_tracker_handler(&state);
     assert!(
         state.lock().unwrap().creation_wakeup.is_none(),
         "the interleaving requires the startup creation worker to stay dormant"
@@ -333,6 +333,19 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
             .blocked
     );
     assert!(!ask_pending(&store, &ask));
+}
+
+fn scoped_tracker_handler(state: &std::sync::Arc<crate::app::AppMutex>) -> super::FrameHandler {
+    let (clock, peers) = {
+        let app = state.lock().unwrap();
+        app.initialize_read_context();
+        (app.frame_clock.clone(), app.peers_slot())
+    };
+    let state = state.clone();
+    // Exercise the RPC dispatcher without starting the unrelated creation worker.
+    super::FrameHandler::new(clock, move |sender, frame, timer| {
+        crate::app::dispatch_frame(&state, &peers, sender, frame, timer)
+    })
 }
 
 #[test]

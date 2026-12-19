@@ -8,7 +8,7 @@ use crate::mcp::BridgeAction;
 use crate::reviews::model::ReviewSnapshot;
 use crate::tracker::Actor;
 
-fn save_review(state: &AppState, task_id: &str, workspace_id: &str) {
+pub(super) fn save_review(state: &AppState, task_id: &str, workspace_id: &str) {
     state
         .tracker_store()
         .unwrap()

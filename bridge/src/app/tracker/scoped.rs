@@ -19,6 +19,19 @@ pub(in crate::app) use tracker_notice::BoardNoticeQueue;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_ASK_PUBLICATION: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn pause_before_ask_publication(
+    gate: crate::test_support::off_lock::OffLockGate,
+) {
+    BEFORE_ASK_PUBLICATION.with_borrow_mut(|next| *next = Some(gate));
+}
+
 impl AppState {
     /// Resolve both sides of a bound conversation before claiming its roster.
     pub(super) fn task_notice_owners(&self, owner: &str, agent: &str) -> Option<Vec<OwnerChain>> {
@@ -54,7 +67,7 @@ pub(in crate::app) fn scope(
                 .ok()?
                 .task_id
         }
-        board::UPDATE_TASK => board::request(params)?.task_id,
+        board::UPDATE_TASK => board::request_task(params)?,
         _ => return None,
     };
     let key = ScopeKey::Task(task_id);
@@ -113,6 +126,10 @@ fn dismiss_ask_reserved<'a>(
         .dismiss_task_ask(&project_key, &request.task_id, &request.comment_id)
         .map_err(dismiss_ask_error)?;
 
+    #[cfg(test)]
+    if let Some(gate) = BEFORE_ASK_PUBLICATION.with_borrow_mut(Option::take) {
+        gate.arrive();
+    }
     let app = timer.lock_reserved(state, active.leave());
     let reply = app.finish_ask_dismissal(&project_id, task, &request.comment_id, publication)?;
     let activity = app.observe_user_activity(now_ms());

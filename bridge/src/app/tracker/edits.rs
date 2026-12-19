@@ -13,8 +13,8 @@ use crate::tracker::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-/// The app lock holds both this read and the following task write. A tick
-/// based on an older body refuses the whole update before any field changes.
+/// Check the body observed for this write. The writer compares the observed
+/// row version before applying any fields.
 pub(super) fn check_body_precondition(body: &str, params: &Value) -> Result<(), String> {
     let expected = match params.get("expected_body_hash") {
         None | Some(Value::Null) => return Ok(()),

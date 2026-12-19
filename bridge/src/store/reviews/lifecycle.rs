@@ -11,7 +11,27 @@ use crate::thread::MessageSecret;
 use crate::tracker::TaskState;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_TASK_ACTIVITY_SAVE: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn pause_task_activity_save() {
+    if let Some(gate) = BEFORE_TASK_ACTIVITY_SAVE.with_borrow_mut(Option::take) {
+        gate.arrive();
+    }
+}
+
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn pause_next_task_activity_save_for_test(
+        gate: crate::test_support::off_lock::OffLockGate,
+    ) {
+        BEFORE_TASK_ACTIVITY_SAVE.with_borrow_mut(|next| *next = Some(gate));
+    }
+
     /// Reopening and a fresh published snapshot are one compare-and-swap. The
     /// service proves receiver refs and recoverable placement before entry.
     pub(crate) fn reopen_review_received_snapshot(
@@ -86,6 +106,8 @@ impl Store {
         expected_review_version: Option<u64>,
         now: &str,
     ) -> Result<(crate::store::TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        #[cfg(test)]
+        pause_task_activity_save();
         self.save_review_task_activity_with_receipt(
             None,
             |_| {
@@ -105,23 +127,32 @@ impl Store {
 
     /// The caller owns the task and affected task rows until publication.
     /// Check the affected set alongside the row-version check in the writer.
-    pub(crate) fn save_board_move(
+    pub(crate) fn save_scoped_task_edit(
         &self,
         task: &Task,
         events: &[TaskEvent],
         affected: &BTreeSet<String>,
         now: &str,
     ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        #[cfg(test)]
+        pause_task_activity_save();
         self.in_waiting_on_transaction(|tx| {
             let read = ReadTransaction::new(tx);
-            if read.board_move_affected_tasks(task)?.as_ref() != Some(affected) {
+            let current = require_task(tx, &task.id)?;
+            check_task_row_version(tx, task)?;
+            if read.task_edit_affected_tasks(&current, task)?.as_ref() != Some(affected) {
                 return Err(StoreError::TaskRowChanged {
                     task_id: task.id.clone(),
                 });
             }
             let (saved, additional) =
                 save_activity_in_tx(tx, task, &[], events, &Actor::User, None, now)?;
-            Ok((read.tracker_task_publication(saved, &[])?, additional))
+            let mut parents = Vec::new();
+            if current.links.parent_task_id != saved.links.parent_task_id {
+                parents.extend(current.links.parent_task_id);
+                parents.extend(saved.links.parent_task_id.iter().cloned());
+            }
+            Ok((read.tracker_task_publication(saved, &parents)?, additional))
         })
     }
 

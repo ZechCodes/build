@@ -1,17 +1,23 @@
-//! Ordinary board moves own the card and the affected task rows it publishes.
+//! User task edits own the task and its affected neighbors through publication.
 
-use super::super::{edits, TaskWrite};
+use super::super::{StoredAnswer, TaskWrite};
 use super::task_project;
-use crate::api::{v1::tasks::refine_task_update_error, ApiError};
+use crate::api::{
+    v1::{
+        normalize_as,
+        tasks::{refine_task_update_error, TasksUpdateParams},
+    },
+    ApiError,
+};
 use crate::app::scopes::{
     ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
 };
 use crate::app::session_summaries::{now_ms, persist_activity};
 use crate::app::{AppMutex, AppState, DeferredJob};
 use crate::execution::CallContext;
-use crate::store::{BoardMoveInputs, Store};
+use crate::store::Store;
 use crate::timing::{FrameTimer, LockedFor};
-use crate::tracker::{Actor, TimelineEntry};
+use crate::tracker::TimelineEntry;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -28,23 +34,14 @@ pub(in crate::app) fn pause_before_board_notices(gate: crate::test_support::off_
     BEFORE_BOARD_NOTICES.with_borrow_mut(|next| *next = Some(gate));
 }
 
-pub(super) struct MoveRequest {
-    pub(super) task_id: String,
-    status: String,
-}
-
-pub(super) fn request(params: &Value) -> Option<MoveRequest> {
-    // Every other combination stays with the typed update route, including
-    // secret writes, placement and changes to the task body.
-    if params.as_object()?.len() != 2 {
+pub(super) fn request_task(params: &Value) -> Option<String> {
+    if crate::execution::dispatch::has_task_secret_write_fields(params) {
         return None;
     }
-    let id = params.get("task_id")?.as_str()?;
-    let status = edits::optional_status(params, "status").ok()??;
-    Some(MoveRequest {
-        task_id: crate::renamed_ids::current_id(id),
-        status,
-    })
+    params
+        .get("task_id")?
+        .as_str()
+        .map(crate::renamed_ids::current_id)
 }
 
 pub(super) fn dispatch<'a>(
@@ -61,10 +58,12 @@ pub(super) fn dispatch<'a>(
     {
         return app.dispatch_deferring_with_context(method, params, Some(context));
     }
-    let Some(request) = request(params) else {
-        return (Err(ApiError::invalid_params("expected a board move")), None);
+    let request = match normalize_as::<TasksUpdateParams>(params) {
+        Ok(request) => request,
+        Err(error) => return (Err(error), None),
     };
-    match claim(state, timer, app, &request) {
+    let task = request["task_id"].as_str().expect("typed task ID");
+    match claim(state, timer, app, task, &request) {
         Ok(Some(claimed)) if context.method_is_live(method) => (claimed.save(state, timer), None),
         Ok(Some(_)) => (
             Err(ApiError::unavailable("request authorization has ended")),
@@ -78,73 +77,87 @@ pub(super) fn dispatch<'a>(
                     None,
                 );
             }
+            if let Err(error) = app.guard_archived_rpc(method, &request) {
+                return (Err(error), None);
+            }
             app.dispatch_deferring_with_context(method, params, Some(context))
         }
         Err(error) => (Err(error), None),
     }
 }
 
-struct PreparedMove {
+struct PreparedEdit {
     write: TaskWrite,
     timeline: Vec<TimelineEntry>,
     affected: BTreeSet<String>,
     now: String,
 }
 
-impl PreparedMove {
-    fn new(inputs: BoardMoveInputs, status: &str) -> Self {
-        let BoardMoveInputs {
-            task,
-            mut timeline,
-            affected,
-        } = inputs;
-        let now = crate::store::now_rfc3339();
-        let mut write = TaskWrite::by(Actor::User, task);
-        edits::move_to(&mut write, status, &Actor::User, json!({}), &now);
-        AppState::prepare_task_activity(&mut write, &mut timeline, &now);
-        Self {
-            write,
-            timeline,
-            affected,
-            now,
-        }
+impl PreparedEdit {
+    fn load(
+        store: &Store,
+        project: &str,
+        task_id: &str,
+        params: &Value,
+    ) -> Result<Option<Self>, String> {
+        store.read_task_projection(|read| {
+            let task = read
+                .load_tracker_task(task_id)
+                .stored()?
+                .filter(|task| task.project_path == project)
+                .ok_or_else(|| format!("unknown task_id: {task_id}"))?;
+            let now = crate::store::now_rfc3339();
+            let mut write = AppState::prepare_task_update(task.clone(), params, &now, |id| {
+                read.load_tracker_task(id).stored()
+            })?;
+            let Some(affected) = read.task_edit_affected_tasks(&task, &write.task).stored()? else {
+                return Ok(None);
+            };
+            let mut timeline = read.load_tracker_timeline(task_id).stored()?;
+            AppState::prepare_task_activity(&mut write, &mut timeline, &now);
+            Ok(Some(Self {
+                write,
+                timeline,
+                affected,
+                now,
+            }))
+        })
     }
 }
 
-struct ClaimedMove<'a> {
+struct ClaimedEdit<'a> {
     app: LockedFor<'a, AppState>,
     project: String,
     store: Store,
-    prepared: PreparedMove,
+    prepared: PreparedEdit,
 }
 
 fn claim<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,
     mut app: LockedFor<'a, AppState>,
-    request: &MoveRequest,
-) -> Result<Option<ClaimedMove<'a>>, ApiError> {
+    task_id: &str,
+    params: &Value,
+) -> Result<Option<ClaimedEdit<'a>>, ApiError> {
     let store = app.tracker_store().map_err(ApiError::classify)?.clone();
     for retries in 0..=3 {
         if app.device_lifecycle_dirty.get() {
             return Ok(None);
         }
-        let (project, project_key) = task_project(&app, &request.task_id)?;
+        let (project, project_key) = task_project(&app, task_id)?;
         let active = ActiveReservation::enter(Reservation::from(app));
-        let prepared = store
-            .board_move_inputs(&project_key, &request.task_id)
-            .map_err(|error| ApiError::classify(error.to_string()))?
-            .map(|inputs| PreparedMove::new(inputs, &request.status));
+        let prepared = PreparedEdit::load(&store, &project_key, task_id, params);
         app = timer.lock_reserved(state, active.leave());
+        let prepared = prepared
+            .map_err(|error| refine_task_update_error(&app, ApiError::classify(error), task_id))?;
         let Some(prepared) = prepared else {
             return Ok(None);
         };
-        let Some(required) = move_scope(&app, &project, &request.task_id, &prepared.affected)
-        else {
+        let Some(required) = edit_scope(&app, &project, task_id, &prepared.affected) else {
             return Ok(None);
         };
         if app.reservation().set() == &required {
-            return Ok(Some(ClaimedMove {
+            return Ok(Some(ClaimedEdit {
                 app,
                 project,
                 store,
@@ -156,15 +169,15 @@ fn claim<'a>(
         }
         let grant = Reservation::from(app)
             .recompute(state.scopes(), required, None)
-            .expect("unbounded board reservation");
+            .expect("unbounded task edit reservation");
         app = timer.lock_reserved(state, grant);
     }
     Err(ApiError::busy(
-        "affected tasks changed during board admission",
+        "affected tasks changed during edit admission",
     ))
 }
 
-fn move_scope(
+fn edit_scope(
     app: &AppState,
     project: &str,
     task: &str,
@@ -183,7 +196,7 @@ fn move_scope(
     Some(set.build())
 }
 
-impl<'a> ClaimedMove<'a> {
+impl<'a> ClaimedEdit<'a> {
     fn save(self, state: &'a AppMutex, timer: &'a FrameTimer) -> Result<Value, ApiError> {
         let Self {
             app,
@@ -191,7 +204,7 @@ impl<'a> ClaimedMove<'a> {
             store,
             prepared,
         } = self;
-        let PreparedMove {
+        let PreparedEdit {
             mut write,
             timeline,
             affected,
@@ -199,7 +212,7 @@ impl<'a> ClaimedMove<'a> {
         } = prepared;
         app.capture_task_identities(&mut write.task, &timeline);
         let active = ActiveReservation::enter(Reservation::from(app));
-        let result = store.save_board_move(&write.task, &write.events, &affected, &now);
+        let result = store.save_scoped_task_edit(&write.task, &write.events, &affected, &now);
         let parent_to_notify = result
             .as_ref()
             .ok()

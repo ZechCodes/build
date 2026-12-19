@@ -184,6 +184,56 @@ fn board_move_rechecks_tracking_after_the_row_commits() {
 }
 
 #[test]
+fn mixed_label_and_placement_notifies_only_the_continuously_tracking_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let parent = filed(&mut app, &project, "Destination parent");
+    let parent = parent["id"].as_str().unwrap();
+    let (task, [(owner, retracked), (_, peer)]) = tracked_task(&mut app, &project);
+    let store = app.require_store().unwrap().clone();
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+    let (gate, parked) = OffLockGate::new();
+
+    std::thread::scope(|scope| {
+        let parked = parked;
+        let edit = scope.spawn(|| {
+            crate::app::tracker::scoped::pause_before_board_notices(gate);
+            handler.call(
+                SessionSender::detached("edit and place tracked task"),
+                req(
+                    "tasks.update",
+                    json!({"task_id":task, "labels":["bug"], "parent_task_id":parent}),
+                ),
+            )
+        });
+        parked.wait_for_arrival();
+        let saved = store.load_tracker_task(&task).unwrap().unwrap();
+        assert_eq!(saved.labels, ["bug"]);
+        assert_eq!(saved.links.parent_task_id.as_deref(), Some(parent));
+        {
+            let mut app = state.lock().unwrap();
+            for action in [
+                BridgeAction::TrackerUntrackTask {
+                    task_id: task.clone(),
+                },
+                BridgeAction::TrackerTrackTask {
+                    task_id: task.clone(),
+                },
+            ] {
+                app.on_agent_mcp_action(&owner, &retracked, action).unwrap();
+            }
+        }
+        parked.release();
+        let reply = edit.join().unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+    });
+
+    assert!(task_notice_history(&store, &retracked, &task).is_empty());
+    assert_eq!(task_notice_history(&store, &peer, &task), ["edited"]);
+}
+
+#[test]
 fn finishing_the_last_required_child_rechecks_the_parent_holder() {
     assert_parent_notice_after_child_done(ParentHolderChange::None, 1);
     assert_parent_notice_after_child_done(ParentHolderChange::AssignedToUser, 0);

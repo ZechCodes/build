@@ -345,6 +345,18 @@ CREATE TRIGGER IF NOT EXISTS tracker_notice_reopen_insert
         VALUES (NEW.id, NEW.task_id, 'reopened', 0);
     END;
 
+-- Placement and label notices use the same durable order. A separate trigger
+-- extends eligibility when opening a store with the earlier triggers.
+CREATE TRIGGER IF NOT EXISTS tracker_notice_edit_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') IN ('placed', 'labelled')
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
+        VALUES (NEW.id, NEW.task_id, json_extract(NEW.record, '$.kind'), 0);
+    END;
+
 -- W1: the relation is the sole writable dependency authority. Old tasks
 -- acquire neither edges nor dispatch authority when these empty tables land.
 CREATE TABLE IF NOT EXISTS tracker_task_dependencies (

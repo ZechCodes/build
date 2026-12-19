@@ -50,6 +50,11 @@ struct CompletionWrite<'a> {
 }
 
 impl ReadTransaction<'_> {
+    /// Legacy snapshot reviews and pull requests share this header.
+    pub(super) fn has_review_header(&self, task_id: &str) -> Result<bool, StoreError> {
+        Ok(load_header(self.connection(), task_id)?.is_some())
+    }
+
     /// Complete review metadata from this request's SQLite snapshot.
     pub fn load_review(&self, task_id: &str) -> Result<Option<Review>, StoreError> {
         load_review(self.connection(), task_id)

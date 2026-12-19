@@ -223,14 +223,13 @@ impl AppState {
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
-        let write = self.prepare_task_update(task, params, now, |id| {
+        let write = Self::prepare_task_update(task, params, now, |id| {
             self.tracker_store()?.load_tracker_task(id).stored()
         })?;
         self.commit_task_write(&project_id, write, now)
     }
 
     fn prepare_task_update(
-        &self,
         task: Task,
         params: &Value,
         now: &str,
@@ -651,39 +650,9 @@ impl AppState {
         if write.task.links.parent_task_id.as_deref() == Some(parent_id) {
             return Ok(false);
         }
-        Self::refuse_parent_cycle(&write.task, parent_id, load_parent)?;
+        crate::tracker::placement::checked_parent_chain(&write.task, parent_id, load_parent)?;
         write.task.links.parent_task_id = Some(parent_id.to_string());
         Ok(true)
-    }
-
-    /// Walk up from the proposed parent: reaching this task would close a
-    /// loop. Bounded by the chain it walks, which a refusal keeps acyclic.
-    fn refuse_parent_cycle(
-        task: &Task,
-        parent_id: &str,
-        mut load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
-    ) -> Result<(), String> {
-        let mut at = Some(parent_id.to_string());
-        let mut seen = 0usize;
-        while let Some(id) = at {
-            if id == task.id {
-                return Err(format!(
-                    "task {parent_id} is already below this one — a parent link cannot close a loop"
-                ));
-            }
-            let Some(next) = load_parent(&id)? else {
-                return Err(format!("unknown parent_task_id: {parent_id}"));
-            };
-            if next.project_path != task.project_path {
-                return Err(format!("task {parent_id} is not in this task's project"));
-            }
-            seen += 1;
-            if seen > crate::tracker::MAX_LINKS_PER_KIND {
-                return Err("parent chain is too deep".to_string());
-            }
-            at = next.links.parent_task_id;
-        }
-        Ok(())
     }
 
     /// Refuse a link that names something of another project. A link is what

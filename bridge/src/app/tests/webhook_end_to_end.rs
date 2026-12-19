@@ -935,7 +935,9 @@ fn an_idle_drain_holds_no_app_lock() {
         assert_eq!(report, crate::webhook_inbox::DrainReport::default());
     });
     assert!(
-        lines.iter().all(|line| !line.contains("webhook_delivery.rs")),
+        lines
+            .iter()
+            .all(|line| !line.contains("webhook_delivery.rs")),
         "an idle drain held the app lock: {lines:?}"
     );
 }

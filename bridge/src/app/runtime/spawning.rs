@@ -334,8 +334,7 @@ fn claim_available_spawn<'a>(
                 .spawn_may_retire_tabs(key, request.owner)
         {
             let mut app = AgentWrite::guarded(state, timer, app);
-            let reserved = reserve_agent_spawn_in(&mut app, key, request, scoped)
-                .map_err(StartFailure::Failed)?;
+            let reserved = reserve_agent_spawn_in(&mut app, key, request, scoped)?;
             return Ok(SpawnAdmission::Ready(SpawnDecision::Reserved(Box::new(
                 reserved,
             ))));
@@ -409,6 +408,7 @@ pub(in crate::app) fn reserve_agent_spawn(
     request: &AgentSpawnRequest<'_>,
 ) -> Result<ReservedSpawn, String> {
     reserve_agent_spawn_in(&mut AgentWrite::inline(s), key, request, false)
+        .map_err(|error| error.to_string())
 }
 
 /// Take the spawn reservation and read everything the disk work will need.
@@ -429,14 +429,16 @@ fn reserve_agent_spawn_in(
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
     scoped: bool,
-) -> Result<ReservedSpawn, String> {
+) -> Result<ReservedSpawn, StartFailure> {
     let owner = request.owner;
     let agent_id = request.agent_id;
     let conversation_id = request.conversation_id;
     let model_choice = request.model_choice;
     let force_fresh = request.force_fresh;
     if !spawn_target_exists(s, scoped, key, owner, agent_id, conversation_id) {
-        return Err(format!("agent {agent_id} is no longer attached to {owner}"));
+        return Err(StartFailure::Failed(format!(
+            "agent {agent_id} is no longer attached to {owner}"
+        )));
     }
     // A project whose folder was away is loaded again the moment it is back.
     s.revive_parked_projects();
@@ -456,7 +458,7 @@ fn reserve_agent_spawn_in(
         Err(unknown) if crate::router::is_router_agent(agent_id) => {
             s.default_project().map_err(|_| unknown)?
         }
-        Err(unknown) => return Err(unknown),
+        Err(unknown) => return Err(unknown.into()),
     };
     let mut launch = s.agent_launch_for(&project_id)?;
     let harness = crate::harness::harness_for(model_choice.provider);
@@ -483,6 +485,16 @@ fn reserve_agent_spawn_in(
     };
     let issuer = s.live_mcp_issuer(owner, agent_id)?;
     spawn::assert_agent(agent_id);
+    let root = key.root.clone();
+    let cwd = if scoped {
+        key.root.clone()
+    } else {
+        s.agent_process_cwd(owner, &key.root)
+    };
+    // Acquire the physical checkout while the scope admission that selected
+    // it is still held. Every later disk walk and child start uses these same
+    // handles; reopening the name after admission would reintroduce the race.
+    let directory_pins = crate::delivery::LaunchDirectoryPins::open(&root, &cwd)?;
     let carried = if scoped {
         None
     } else {
@@ -514,12 +526,9 @@ fn reserve_agent_spawn_in(
     Ok(ReservedSpawn {
         plan: AgentSpawnPlan {
             launch,
-            root: key.root.clone(),
-            cwd: if scoped {
-                key.root.clone()
-            } else {
-                s.agent_process_cwd(owner, &key.root)
-            },
+            root,
+            cwd,
+            directory_pins,
             agent_id: agent_id.to_string(),
             model_choice: model_choice.clone(),
             recorded_resume_id,

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus, Stdio};
@@ -105,7 +106,7 @@ impl AppServerProcess {
         limits: ProcessLimits,
         events: TerminalEventSink,
     ) -> Result<(AppServerProcess, ConnectionPipes), HarnessError> {
-        Self::spawn_with_grace_wait(spec, root, limits, events, std::thread::sleep)
+        Self::spawn_with_grace_wait(spec, root, limits, events, std::thread::sleep, &[])
     }
 
     pub(super) fn spawn_with_grace_wait(
@@ -114,14 +115,19 @@ impl AppServerProcess {
         limits: ProcessLimits,
         events: TerminalEventSink,
         wait_for_grace: impl FnOnce(Duration) + Send + 'static,
+        directory_pins: &[crate::delivery::InheritedDirectory],
     ) -> Result<(AppServerProcess, ConnectionPipes), HarnessError> {
         let binary = crate::pty::resolve_binary(spec)?;
         // Placed the way every child of the daemon is (`crate::priority`):
         // in a scope of its own behind the daemon and the user's apps where
         // the user's systemd answers, niced everywhere, before it runs a
         // thing — the same gate a terminal's child goes through.
-        let mut child =
-            ChildPlacement::current().spawn_command(spec.kind, &binary, &spec.args, |command| {
+        let inherited_fds: Vec<_> = directory_pins.iter().map(|pin| pin.raw_fd()).collect();
+        let mut child = ChildPlacement::current().spawn_command(
+            spec.kind,
+            &binary,
+            &spec.args,
+            move |command| {
                 command.current_dir(&root);
                 for key in crate::harness::secret_launch::inherited_keys() {
                     command.env_remove(key);
@@ -136,7 +142,27 @@ impl AppServerProcess {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
-            })?;
+                if !inherited_fds.is_empty() {
+                    // SAFETY: this closure runs after fork in the selected
+                    // child. It changes only that child's descriptor table,
+                    // so no concurrently spawned process inherits the pins.
+                    unsafe {
+                        command.pre_exec(move || {
+                            for fd in &inherited_fds {
+                                let flags = libc::fcntl(*fd, libc::F_GETFD);
+                                if flags < 0
+                                    || libc::fcntl(*fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC)
+                                        < 0
+                                {
+                                    return Err(std::io::Error::last_os_error());
+                                }
+                            }
+                            Ok(())
+                        });
+                    }
+                }
+            },
+        )?;
         let stdin = child
             .stdin
             .take()
@@ -430,6 +456,51 @@ mod tests {
 
     use super::super::limits::AppServerLimits;
     use super::*;
+
+    #[test]
+    fn app_server_uses_the_pinned_cwd_and_handle_after_exec() {
+        let parent = tempfile::tempdir().unwrap();
+        let admitted = parent.path().join("admitted");
+        let parked = parent.path().join("parked");
+        std::fs::create_dir(&admitted).unwrap();
+        let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
+        let pinned_path = pin.process_path();
+        let inherited = pin.inherit_across_exec();
+        std::fs::rename(&admitted, &parked).unwrap();
+        std::fs::create_dir(&admitted).unwrap();
+        let pwd = pinned_path.join("app-server-pwd");
+        let marker = pinned_path.join("app-server-marker");
+        let spec = HarnessSpec::new("sh")
+            .arg("-c")
+            .arg("pwd -P > \"$1\"; : > \"$2\"; cat >/dev/null")
+            .arg("build-app-server-pinned-cwd")
+            .arg(pwd.to_string_lossy())
+            .arg(marker.to_string_lossy());
+        let events: TerminalEventSink = Arc::new(|_| {});
+
+        let (process, pipes) = AppServerProcess::spawn_with_grace_wait(
+            &spec,
+            pinned_path,
+            AppServerLimits::default().process(),
+            events,
+            std::thread::sleep,
+            &[inherited],
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !parked.join("app-server-marker").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::fs::read_to_string(parked.join("app-server-pwd"))
+                .unwrap()
+                .trim(),
+            parked.canonicalize().unwrap().to_string_lossy()
+        );
+        assert!(!admitted.join("app-server-marker").exists());
+        drop(pipes);
+        process.shutdown().unwrap();
+    }
 
     #[test]
     fn stderr_tail_caps_each_line_and_the_aggregate() {

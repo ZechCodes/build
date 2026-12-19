@@ -32,7 +32,7 @@ const CHECKOUT_CHANGED_DURING_START: &str = "checkout changed while the agent wa
 pub(crate) struct PinnedDirectory(Arc<File>);
 
 impl PinnedDirectory {
-    fn open(path: &Path) -> Result<Self, StartFailure> {
+    pub(crate) fn open(path: &Path) -> Result<Self, StartFailure> {
         let opened = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -64,26 +64,38 @@ impl PinnedDirectory {
         PathBuf::from(format!("/dev/fd/{}", self.0.as_raw_fd()))
     }
 
-    pub(crate) fn inherit_across_exec(&self) -> std::io::Result<InheritedDirectory> {
-        let fd = self.0.as_raw_fd();
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+    fn raw_fd(&self) -> libc::c_int {
+        self.0.as_raw_fd()
+    }
+
+    pub(crate) fn inherit_across_exec(&self) -> InheritedDirectory {
         #[cfg(test)]
-        while_inheritable::run(fd);
-        Ok(InheritedDirectory { fd, flags })
+        while_inheritable::run(self.raw_fd());
+        InheritedDirectory(self.clone())
     }
 }
 
-pub(crate) struct InheritedDirectory {
-    fd: libc::c_int,
-    flags: libc::c_int,
+#[derive(Clone)]
+pub(crate) struct InheritedDirectory(PinnedDirectory);
+
+impl InheritedDirectory {
+    pub(crate) fn raw_fd(&self) -> libc::c_int {
+        self.0.raw_fd()
+    }
 }
 
-impl Drop for InheritedDirectory {
-    fn drop(&mut self) {
-        let _ = unsafe { libc::fcntl(self.fd, libc::F_SETFD, self.flags) };
+#[derive(Clone)]
+pub(crate) struct LaunchDirectoryPins {
+    root: PinnedDirectory,
+    cwd: PinnedDirectory,
+}
+
+impl LaunchDirectoryPins {
+    pub(crate) fn open(root: &Path, cwd: &Path) -> Result<Self, StartFailure> {
+        Ok(Self {
+            root: PinnedDirectory::open(root)?,
+            cwd: PinnedDirectory::open(cwd)?,
+        })
     }
 }
 
@@ -187,8 +199,9 @@ pub struct SessionPickup {
 /// One agent spawn's disk work, holding nothing.
 ///
 /// Every field is owned: the agent launch is cloned out of the project, the
-/// probes are `Arc`s, and the checkout is a path. There is no borrow of the
-/// registry here to keep the app mutex alive, which is the whole point.
+/// probes are `Arc`s, and the checkout directories are pinned handles. There
+/// is no borrow of the registry here to keep the app mutex alive, which is the
+/// whole point.
 ///
 /// Built as a literal by the lock-held half of a spawn, which is the only place
 /// that can read these out of the registry — and the only place that could
@@ -203,6 +216,7 @@ pub struct AgentSpawnPlan {
     /// Where the child process stands. The root, for every agent but a
     /// project agent, which stands in its project's base.
     pub cwd: PathBuf,
+    pub(crate) directory_pins: LaunchDirectoryPins,
     pub agent_id: String,
     pub model_choice: ModelChoice,
     pub recorded_resume_id: Option<String>,
@@ -258,8 +272,10 @@ impl AgentSpawnPlan {
     pub fn probe_and_scaffold(self) -> Result<ReadyToSpawn, StartFailure> {
         refuse_unrunnable(&self.cli_readings, &self.model_choice).map_err(StartFailure::Refused)?;
         let provider = self.model_choice.provider;
-        let root_pin = PinnedDirectory::open(&self.root)?;
-        let cwd_pin = PinnedDirectory::open(&self.cwd)?;
+        let LaunchDirectoryPins {
+            root: root_pin,
+            cwd: cwd_pin,
+        } = self.directory_pins;
         let pickup = self
             .probes
             .pickup(&self.cwd, provider, self.recorded_resume_id);
@@ -405,7 +421,7 @@ for line in sys.stdin:
                 String::from_utf8_lossy(&output.stderr)
             );
         });
-        let _inherited = pin.inherit_across_exec().unwrap();
+        let _inherited = pin.inherit_across_exec();
     }
 
     #[test]
@@ -486,6 +502,7 @@ for line in sys.stdin:
             launch: orchestrator.agent_launch(),
             root: repo.clone(),
             cwd: repo.clone(),
+            directory_pins: LaunchDirectoryPins::open(&repo, &repo).unwrap(),
             agent_id: "agent-fixture".into(),
             model_choice: ModelChoice {
                 provider,

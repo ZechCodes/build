@@ -1316,6 +1316,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tui_child_starts_in_the_pinned_directory_after_its_name_is_replaced() {
+        let parent = tempfile::tempdir().unwrap();
+        let admitted = parent.path().join("admitted");
+        let parked = parent.path().join("parked");
+        std::fs::create_dir(&admitted).unwrap();
+        let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
+        let pinned_path = pin.process_path();
+        std::fs::rename(&admitted, &parked).unwrap();
+        std::fs::create_dir(&admitted).unwrap();
+
+        let spec = HarnessSpec::new("sh").arg("-c").arg("read _; pwd -P");
+        let session = PtySession::spawn(&spec, Some(pinned_path), small_pty()).unwrap();
+        let mut rx = session.subscribe();
+        session.write_input(b"go\r").unwrap();
+
+        let parked = parked.canonicalize().unwrap();
+        let out = read_until(&mut rx, parked.file_name().unwrap().to_str().unwrap()).await;
+        assert!(
+            out.contains(&parked.to_string_lossy().to_string()),
+            "TUI child did not keep the admitted cwd: {out:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn exit_code_is_cached_and_survives_repeated_polls() {
         // A harness that exits with a distinct non-zero code — the crash case whose
         // code the attention message must carry.

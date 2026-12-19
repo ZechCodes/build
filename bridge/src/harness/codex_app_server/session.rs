@@ -329,6 +329,7 @@ struct SessionCore {
 pub(super) struct SessionLaunchSettings {
     pub recovery: Option<RecoveryContext>,
     pub thread_config: Option<Value>,
+    pub directory_pins: Vec<crate::delivery::InheritedDirectory>,
 }
 
 impl CodexAppServerSession {
@@ -381,6 +382,7 @@ impl CodexAppServerSession {
             SessionLaunchSettings {
                 recovery,
                 thread_config: None,
+                directory_pins: Vec::new(),
             },
         )
     }
@@ -429,6 +431,7 @@ impl CodexAppServerSession {
             limits.process(),
             Arc::clone(&events),
             wait_for_grace,
+            &settings.directory_pins,
         )?;
         let connection = Arc::new(
             AppServerConnection::new(Box::new(pipes.stdin), limits.connection())

@@ -22,6 +22,11 @@ pub(in crate::app) struct PendingTaskCompletionAuthority {
 }
 
 impl AppState {
+    pub(in crate::app) fn task_completion_claim(&self, agent: &str) -> Option<(&str, &str)> {
+        let active = self.task_completion_authority.get(agent)?;
+        Some((active.task_id.as_str(), active.operation_id.as_str()))
+    }
+
     pub(super) fn assert_tracker_scope(&self, key: impl FnOnce() -> ScopeKey) {
         if cfg!(any(debug_assertions, test)) && (self.self_handle.is_some() || scopes::is_entered())
         {

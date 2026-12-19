@@ -270,10 +270,11 @@ pub(in crate::app) async fn apply_off_the_socket(
             .await
             .expect("the lifecycle job panicked");
         timer.record_pool_wait(pool_wait);
-        match timer
-            .lock(state)
-            .apply_deferred_stage(MCP_CONTROL_METHOD, &Value::Null, done)
-        {
+        match done.lock_settlement(state, timer).apply_deferred_stage(
+            MCP_CONTROL_METHOD,
+            &Value::Null,
+            done,
+        ) {
             DeferredNext::Answered(answer) => return answer,
             DeferredNext::Again(next) => deferred = next,
         }
@@ -481,11 +482,15 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         serde_json::from_value::<DoneReport>(frame.get("report").cloned().unwrap_or(Value::Null))
     {
         let deferred = {
-            let mut app =
-                match state.dispatch_lock(timer, "done", &frame["report"], Some(generation)) {
-                    Ok(app) => app,
-                    Err(error) => return Some(mcp_action_response(Err(error.into()))),
-                };
+            let mut app = match crate::app::runtime::agents::scoped::completion::lock_done(
+                state,
+                timer,
+                generation,
+                report.status,
+            ) {
+                Ok(app) => app,
+                Err(error) => return Some(mcp_action_response(Err(error.into()))),
+            };
             if let Err(error) = generation.guard(&app) {
                 return Some(mcp_action_response(Err(error)));
             }

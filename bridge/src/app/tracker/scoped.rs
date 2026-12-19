@@ -207,16 +207,21 @@ fn task_project(
     app: &LockedFor<'_, AppState>,
     task_id: &str,
 ) -> Result<(String, String), ApiError> {
+    let (project, key) = task_project_identity(app, task_id)?;
+    let grant = app.reservation();
+    if !grant.covers(&ScopeKey::Task(task_id.to_owned()), ScopeMode::Exclusive)
+        || !grant.covers(&ScopeKey::Project(project.clone()), ScopeMode::Shared)
+    {
+        return Err(ApiError::busy("task ownership changed during admission"));
+    }
+    Ok((project, key))
+}
+
+fn task_project_identity(app: &AppState, task_id: &str) -> Result<(String, String), ApiError> {
     let changed = || ApiError::busy("task ownership changed during admission");
     let keys = app.task_admission_keys.borrow();
     let project_key = keys.get(task_id).ok_or_else(changed)?;
     let project = app.project_by_key(project_key).ok_or_else(changed)?;
-    let grant = app.reservation();
-    if !grant.covers(&ScopeKey::Task(task_id.to_owned()), ScopeMode::Exclusive)
-        || !grant.covers(&ScopeKey::Project(project.id.clone()), ScopeMode::Shared)
-    {
-        return Err(changed());
-    }
     app.refuse_archived_project(&project.id)?;
     Ok((project.id.clone(), project_key.clone()))
 }

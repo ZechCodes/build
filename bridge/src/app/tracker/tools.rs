@@ -807,9 +807,14 @@ impl AppState {
                 .and_then(|agent_id| self.agent_context_reading(&scope.entity_id, agent_id)),
         };
         if let Some(check) = metadata.commit_check {
+            let caller = self.mcp_conversation_generation(
+                &scope.entity_id,
+                scope.actor.agent_id().ok_or("comment has no agent")?,
+            )?;
             return self.defer_task_comment(super::comments::DeferredCommentWrite {
                 project_id: scope.project_id.clone(),
                 comment,
+                caller: Some(caller),
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: asks.post,

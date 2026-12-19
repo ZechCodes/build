@@ -1,7 +1,7 @@
 //! Resolve a task write's current neighbors and notice owners before dispatch.
 
 use super::super::StoredAnswer;
-use super::{board::edit_claims, task_project};
+use super::{board::edit_claims, task_project_identity};
 use crate::app::scopes::{
     ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSetBuilder,
 };
@@ -26,6 +26,17 @@ impl<'a> Mutation<'a> {
     pub(super) fn comment(task_id: String) -> Self {
         Self {
             task_id,
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::app) fn for_task(
+        task_id: &str,
+        caller: Option<&'a McpConversationGeneration>,
+    ) -> Self {
+        Self {
+            task_id: task_id.to_owned(),
+            caller,
             ..Self::default()
         }
     }
@@ -115,7 +126,7 @@ impl<'a> Mutation<'a> {
             if app.device_lifecycle_dirty.get() {
                 return None;
             }
-            let (project, project_key) = task_project(&app, &self.task_id).ok()?;
+            let (project, project_key) = task_project_identity(&app, &self.task_id).ok()?;
             let active = ActiveReservation::enter(Reservation::from(app));
             let prepared = self.load(&store, &project_key);
             app = timer.lock_reserved(state, active.leave());
@@ -222,7 +233,7 @@ fn claim_caller(
     add_agent_claims(app, claims, &caller.entity_id, &caller.agent_id)
 }
 
-fn add_agent_claims(
+pub(in crate::app) fn add_agent_claims(
     app: &AppState,
     mut claims: ScopeSetBuilder,
     owner: &str,

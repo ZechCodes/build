@@ -307,6 +307,7 @@ impl AppState {
             return self.defer_task_comment(comments::DeferredCommentWrite {
                 project_id,
                 comment,
+                caller: None,
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: None,

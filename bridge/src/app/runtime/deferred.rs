@@ -7,7 +7,7 @@ use crate::app::{
 };
 use crate::isolation::{Isolation, IsolationAvailability};
 use crate::lifecycle::{PendingRow, WorktreeChange};
-use crate::timing::LoggedAppLock;
+use crate::timing::{FrameTimer, LoggedAppLock};
 use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -151,6 +151,29 @@ pub(in crate::app) struct DeferredDone {
     outcome: DeferredOutcome,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+}
+
+impl DeferredDone {
+    pub(in crate::app) fn lock_settlement<'a>(
+        &self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+    ) -> crate::timing::LockedFor<'a, AppState> {
+        if let DeferredOutcome::Git { git, .. } = &self.outcome {
+            if let Some((task_id, caller)) = git.call.tracker_comment() {
+                if let Ok(app) =
+                    state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
+                {
+                    return crate::app::tracker::scoped::mutation::Mutation::for_task(
+                        task_id, caller,
+                    )
+                    .claim(state, timer, app)
+                    .unwrap_or_else(|| timer.lock(state));
+                }
+            }
+        }
+        timer.lock(state)
+    }
 }
 
 #[cfg(test)]

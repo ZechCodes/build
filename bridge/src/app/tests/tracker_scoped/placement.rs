@@ -59,7 +59,6 @@ fn assert_writer_refuses_parent_cycle(request: impl FnOnce(&str, &str, &str) -> 
     app.test_install_mcp_token(agent.clone(), TOKEN.into());
     assert_ne!(task_owner, watch_owner);
     let store = app.tracker_store().unwrap().clone();
-    let before = store.load_tracker_timeline(&task).unwrap().len();
     let clock = app.frame_clock.clone();
     let plane = ControlPlane::new(&app);
     let state = app.shared();
@@ -87,6 +86,12 @@ fn assert_writer_refuses_parent_cycle(request: impl FnOnce(&str, &str, &str) -> 
     let mut competing_parent = store.load_tracker_task(&parent).unwrap().unwrap();
     competing_parent.links.parent_task_id = Some(task.clone());
     let competing = store.save_tracker_task_activity(&competing_parent, &[], &[]);
+    // The winning parent change contributes a SubtaskAdded on the child's
+    // timeline. Capture the timeline after that commit, before the paused
+    // writer can append any event of its own.
+    let before_release = store
+        .load_tracker_timeline(&task)
+        .map(|timeline| timeline.len());
     parked.release();
     competing.unwrap();
     let answer = worker.join().unwrap();
@@ -107,7 +112,10 @@ fn assert_writer_refuses_parent_cycle(request: impl FnOnce(&str, &str, &str) -> 
             .unwrap()
             .blocked
     );
-    assert_eq!(store.load_tracker_timeline(&task).unwrap().len(), before);
+    assert_eq!(
+        store.load_tracker_timeline(&task).unwrap().len(),
+        before_release.unwrap()
+    );
     assert!(store.thread_items(&watcher).unwrap().iter().all(|item| {
         !matches!(item, ThreadItem::Message(message)
             if message.from_task.as_ref().is_some_and(|source| source.task_id == task))

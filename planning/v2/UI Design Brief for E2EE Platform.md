@@ -83,7 +83,9 @@ chips can be removed and sent chips contain metadata only.
 ## Conversation identity · #1661
 
 Use the topic as the title. Show the harness glyph, agent name and project
-or workspace scope beneath it. Keep the name and controls in place when
+or workspace scope beneath it. When the account has multiple devices, show
+the conversation's device name from the cached account inventory on that
+same line. Keep the name and controls in place when
 the topic changes. Show model controls in the composer. The Agents
 overview remains available from the console bar. In Workspace layout
 keep the inbox opener on the left and Jump reachable on the right.

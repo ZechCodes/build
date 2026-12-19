@@ -1,17 +1,23 @@
 import { expect, it } from "vitest";
-import { mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { shellHtml, SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
 import { expectNewHeadroom } from "./chatLandingAssertions.mjs";
 import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
-async function seedWorkspaceLanding({ delayB = false, readB = false } = {}) {
+async function seedWorkspaceLanding({ delayB = false, readB = false, deviceName } = {}) {
   const { App } = window.__layoutModules.app;
-  const { writeCached } = window.__layoutModules.cache;
+  const { DEVICES_ADDRESS, writeCached } = window.__layoutModules.cache;
   const { stampWorkspace } = window.__layoutModules.merge;
   const deviceId = "landing-device", projectId = "landing-project";
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
   App.selectedDeviceId = deviceId;
+  if (deviceName) {
+    App.devices = [{ id: "home-device", name: "Home", status: "online" },
+      { id: deviceId, name: deviceName, status: "offline" }];
+    await writeCached(DEVICES_ADDRESS, App.devices);
+    App.selectedDeviceId = "home-device";
+  }
   window.__layoutModules.contexts.knownDeviceContext(deviceId);
   const workspaces = ["a", "b"].map((id) => stampWorkspace({
     id: `workspace-${id}`, project_id: projectId, entity_id: `run-${id}`, name: `Workspace ${id}`,
@@ -75,6 +81,35 @@ async function expectNewLanding(page) {
   const position = await page.evaluate(linePosition);
   expectNewHeadroom(position.offset - position.headBottom, JSON.stringify(position));
 }
+
+it("fits a long cached workspace device name on a 320px phone", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    const deviceName = "Workshop Mac — Dedicated build and integration machine";
+    await mountWorkspaceLanding(page, basePath, { deviceName });
+    const header = page.locator(".rail-head");
+    const label = header.locator(".chat-head-device > span");
+    await page.evaluate(() => window.__writeLandingRow("a", { topic: "Check workspace changes" }));
+    await header.getByText("Check workspace changes", { exact: true }).waitFor();
+    await header.getByText(deviceName, { exact: true }).waitFor();
+    expect(await header.locator(".chat-head-scope > span").textContent()).toBe("Workspace a");
+    expect(await header.locator(".chat-head-device").getAttribute("title")).toBe(deviceName);
+    await captureLayout(page, "chat-device-workspace-phone.png");
+    expect(await label.evaluate((node) => {
+      const meta = node.closest(".chat-head-meta");
+      const scope = meta.querySelector(".chat-head-scope > span");
+      const agent = meta.querySelector(".chat-head-identity .rail-who-name");
+      return {
+        clipped: node.scrollWidth > node.clientWidth,
+        readable: node.clientWidth > 40,
+        fits: meta.scrollWidth <= meta.clientWidth,
+        sameLine: node.getBoundingClientRect().top === scope.getBoundingClientRect().top,
+        identityFits: [scope, agent].every((part) => part.scrollWidth <= part.clientWidth),
+      };
+    })).toEqual({ clipped: true, readable: true, fits: true, sameLine: true, identityFits: true });
+    await page.evaluate(() => window.__layoutModules.shell.stopShell());
+  }, { width: 320, height: 740 });
+}, 30_000);
 
 it("lands both workspace switches on New through opening repaints", async () => {
   await withLayoutPage(async ({ page, basePath }) => {

@@ -37,8 +37,18 @@ thread_local! {
 
 impl AppState {
     #[cfg(test)]
-    pub(in crate::app) fn after_reminder_task_list_for_test(run: impl FnOnce() + 'static) {
+    pub(in crate::app) fn after_reminder_task_list_for_test(
+        run: impl FnOnce() + 'static,
+    ) -> impl Drop {
+        struct Probe;
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                AFTER_REMINDER_TASK_LIST.with_borrow_mut(|callback| *callback = None);
+            }
+        }
+
         AFTER_REMINDER_TASK_LIST.with_borrow_mut(|callback| *callback = Some(Box::new(run)));
+        Probe
     }
 
     /// An agent reported Complete: tell it what it still holds.

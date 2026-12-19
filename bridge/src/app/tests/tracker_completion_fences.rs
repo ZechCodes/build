@@ -967,6 +967,11 @@ fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
             store.current_delivery_intent(task).unwrap().unwrap().state,
             "delivered"
         );
+        // Keep the accepted deliveries but remove their fixture workspace links.
+        // The writer and Complete should share only the SQLite records in this race.
+        let mut row = store.load_tracker_task(task).unwrap().unwrap();
+        row.links.workspace_ids.clear();
+        store.save_tracker_task_activity(&row, &[], &[]).unwrap();
     }
     assert!(
         store
@@ -1000,10 +1005,16 @@ fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
         }
     });
     parked.wait_for_arrival();
-    AppState::after_reminder_task_list_for_test({
+    let (listed, observed) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let listed = observed.recv_timeout(Duration::from_secs(30)).is_ok();
+        parked.release();
+        listed
+    });
+    let probe = AppState::after_reminder_task_list_for_test({
         let store = store.clone();
         move || {
-            parked.release();
+            listed.send(()).unwrap();
             // The writer publishes after it regains the app guard. Observe
             // its SQLite commit while Complete still holds that guard.
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -1037,6 +1048,11 @@ fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
             let mut turn = Turn::take(&plane, &timer).await;
             handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn).await
         });
+    drop(probe);
+    assert!(
+        release.join().unwrap(),
+        "Complete waited for the writer's task grant"
+    );
     let moved = writer.join().unwrap();
     assert_eq!(moved["ok"], true, "{moved}");
     assert!(result.is_none());

@@ -26,18 +26,20 @@ import {
 export const REPLY_PLACEHOLDER = "Reply to task…";
 export const OPEN_IN_PROJECT = "Open in project";
 
-const headerHtml = () => `<header class="task-chat-header">
-  <button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
+const taskBack = `<button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
   <span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
-  <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>
-  <div class="task-chat-heading">
-    <h2 class="task-chat-title" data-task-chat-title></h2>
-    <p class="task-chat-identity" data-task-chat-identity hidden></p>
-  </div>
-  ${projectsBackHtml("task-chat-back")}
-  <span class="task-chat-header-slot" data-task-chat-header-slot></span>
-  <button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>
-</header>`;
+  <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>`;
+const taskHeading = `<div class="task-chat-heading">
+  <h2 class="task-chat-title" data-task-chat-title></h2>
+  <p class="task-chat-identity" data-task-chat-identity hidden></p>
+</div>`;
+const projectsBack = projectsBackHtml("task-chat-back");
+const headerSlot = '<span class="task-chat-header-slot" data-task-chat-header-slot></span>';
+const taskOpen = `<button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>`;
+
+const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
+  ? `<div class="task-chat-bar">${taskBack}${projectsBack}<div class="task-chat-header-actions">${taskOpen}${headerSlot}</div></div>${taskHeading}`
+  : taskBack + taskHeading + projectsBack + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
@@ -55,7 +57,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
 
 /** The frame, mounted once: the header, the scrolling transcript, and the
  *  reply box as the last child so the host's own column anchors it. */
-export const taskChatFrameHtml = ({ inputId }) => `${headerHtml()}
+export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
 <div class="task-chat-scroll" data-task-chat-scroll>
   <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
   <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
@@ -71,14 +73,13 @@ export const taskChatCrumbHtml = (task, context) => {
 
 const assigneeHtml = (assignee, context) => (assignee
   ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>` : "");
-const branchHtml = (branch) => (branch
-  ? `<span class="task-chat-identity-branch">${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+const branchHtml = (branch, separated) => (branch
+  ? `<span class="task-chat-identity-branch">${separated ? '<span class="task-chat-identity-dot" aria-hidden="true">·</span>' : ""}${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
 /** Who the task is with and the branch its work is on, as far as the task
  *  itself says. Empty when it says neither. */
 export const taskChatIdentityHtml = (task, context) =>
-  [assigneeHtml(task.assignee, context), branchHtml(task.links?.branches?.[0])].filter(Boolean)
-    .join('<span class="task-chat-identity-dot" aria-hidden="true">·</span>');
+  assigneeHtml(task.assignee, context) + branchHtml(task.links?.branches?.[0], Boolean(task.assignee));
 
 const clock = (at) => {
   const date = new Date(at || "");

@@ -84,7 +84,6 @@ function followTaskHeader() {
   if (!task || task.header === header) return;
   task.header = header;
   task.chat.setHeader(header);
-  fillTaskHeaderSlot();
 }
 
 /** Bring the host in line with the layout and with what is chosen. An agent
@@ -227,6 +226,7 @@ function mountTask(row, context, projectOrigin) {
     writeOperations: context.writeOperations,
     feed: () => mounted.snapshot,
     header: mounted.header,
+    hosted: true,
     shown: detailShown,
     backLabel: "Inbox",
     onBack: closeConversation,

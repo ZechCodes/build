@@ -3,14 +3,15 @@ import { captureLayout, mountLayout, useLayoutSession } from "./layoutHarness.mj
 import { hostedShellHtml } from "./hostedChatShell.mjs";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { sidePanelModules } from "./sidePanelSeed.mjs";
+import { installWindowControls, windowControlsModules } from "./windowControlsSeed.mjs";
 
 const modules = { ...sidePanelModules, tracker: "src/core/trackerCache.js",
   filter: "src/core/deviceFilter.js" };
-const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
+const session = await useLayoutSession([], [...chatOverviewModuleGroups(modules), windowControlsModules].map(Object.values));
 const PAGE = "#/inbox";
 const devices = [{ id: "goblin", name: "Goblin" }, { id: "beast", name: "the-beast" }];
 
-async function seedProjects({ devices, preferred, path }) {
+async function seedProjects({ devices, preferred, path, fullHeader }) {
   const { app, cache, contexts, feed, layout, shell, tracker, ui } = window.__layoutModules;
   const now = new Date().toISOString();
   await cache.writeCached(cache.DEVICES_ADDRESS, devices);
@@ -20,17 +21,26 @@ async function seedProjects({ devices, preferred, path }) {
     const projectKey = `${deviceId}/${projectId}`;
     const project = { id: projectId, project_id: projectId, deviceId, projectKey, name: "Build", entity_id: entityId };
     const agent = { id: "coordinator", name: "Coordinator", topic: `Chat on ${name}`, ordinal: 1, provider: "codex", watched: true };
+    if (fullHeader) Object.assign(agent, { name: `Coordinator for ${name}`, thread_id: "header-thread",
+      topic: `Chat on ${name}`, project_role: "worker", has_terminal: true });
     const row = { kind: "project", project_id: projectId, entity_id: entityId, projectKey, deviceId,
-      pinned_agent_id: agent.id, anchor: now, last_activity: now, agents: [agent] };
+      pinned_agent_id: fullHeader ? "pin" : agent.id, anchor: now, last_activity: now, agents: [agent] };
     const write = (kind, value, entity = "", sub) => cache.writeCached({ deviceId, entityId: entity, kind, sub }, value);
     await write("projects", [project]);
     await write("workspaces", []);
     await write("feed", { items: [row], runs: [row], projects: [project], workspaces: [] });
     await write("row", row, entityId);
+    if (fullHeader) {
+      await write("project-agents-support", { projectWorkers: true });
+      await write("project-agents", row, entityId);
+    }
     await write("thread", { items: [{ type: "message", data: { sequence: 1, role: "agent", body: `Message from ${name}` } }],
-      deliveredSequence: 1 }, entityId, agent.id);
+      deliveredSequence: 1, ...(fullHeader ? { thread_id: agent.thread_id } : {}) }, entityId, agent.id);
     const task = { id: "same-task", project_id: projectId, number: 13, title: `Task on ${name}`,
       body: "", state: "open", status: "in_progress", watched: true, created_at: now, updated_at: now };
+    if (fullHeader) Object.assign(task, { assignee: { kind: "agent", agent_id: agent.id },
+      identities: { [agent.id]: { name: agent.name, provider: agent.provider } },
+      links: { branches: [`feature/${name.toLowerCase().replaceAll(" ", "-")}`] } });
     const backlog = Array.from({ length: 16 }, (_, index) => ({
       ...task, id: `extra-${index}`, number: index + 20, title: `Follow-up ${index + 1}`,
     }));
@@ -95,8 +105,7 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
   await up.waitFor({ timeout: 4000 });
   expect(await up.locator("svg.lucide-arrow-up").count()).toBe(1);
   const arrow = await up.boundingBox();
-  if (split) expect(arrow.x).toBeGreaterThanOrEqual(title.x + title.width);
-  else expect(arrow.y + arrow.height).toBeLessThanOrEqual(title.y);
+  expect(arrow.y + arrow.height).toBeLessThanOrEqual(title.y);
   if (split) {
     expect(await row.isVisible()).toBe(true);
     expect(await row.getAttribute("aria-current")).toBe("true");
@@ -151,4 +160,149 @@ it.each([
     expect(await block("goblin").count()).toBe(0);
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
   }, { width, height });
+}, 60_000);
+
+async function chooseLayoutWithKeyboard(page, mode) {
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Inbox layout" });
+  await menu.waitFor();
+  await page.keyboard.press(mode === "one" ? "Home" : "End");
+  if (mode === "one") await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.locator(`body[data-layout="${mode}"]`).waitFor();
+}
+
+it.each([
+  { preferred: "workspace", width: 320, view: "projects", inset: 0 },
+  { preferred: "workspace", width: 390, view: "projects", inset: 0 },
+  { preferred: "two", width: 1440, view: "projects", inset: 0 },
+  ...["inbox", "projects"].flatMap((view) => [0, 84].map((inset) => ({ preferred: "one", width: 901, view, inset }))),
+  // One column is 34vw here. Subtracting the 84px inset and 9px end padding
+  // puts 1332px and 1333px on opposite sides of a 360px header container.
+  ...[[1245, true], [1332, true], [1333, false]].map(([width, compact]) =>
+    ({ preferred: "one", width, view: "inbox", inset: 84, compact })),
+])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset, compact }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    const fixture = [{ id: "goblin", name: "A deliberately long device and conversation name for narrow panels" }];
+    await page.evaluate(seedProjects, { devices: fixture, preferred, path: PAGE, fullHeader: true });
+    if (inset) {
+      await page.evaluate((x) => {
+        const overlay = new EventTarget();
+        overlay.visible = true;
+        overlay.getTitlebarAreaRect = () => new DOMRect(x, 0, innerWidth - x, 44);
+        Object.defineProperty(navigator, "windowControlsOverlay", { configurable: true, value: overlay });
+      }, inset);
+      await installWindowControls(page, basePath);
+    }
+    await page.locator(`[data-inbox-view="${view}"]`).click();
+    const list = page.locator(`#inbox-list[data-view="${view}"]`);
+    await list.waitFor();
+    if (view === "inbox") {
+      const idle = list.getByRole("button", { name: /^Idle/ });
+      if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
+    }
+    const listLayout = page.locator("#inbox-header [aria-label='Inbox layout']");
+    const icon = await listLayout.locator("svg").evaluate((svg) => svg.outerHTML);
+    const size = await listLayout.boundingBox();
+    expect(await listLayout.evaluate((button) => button.parentElement === button.closest(".inbox-head").lastElementChild)).toBe(true);
+    const capturePrefix = `controls-${width}-${view}-inset-${inset}`;
+    await captureLayout(page, `${capturePrefix}-list.png`);
+    const taskKey = '[data-key="tracker_task:same-task"]';
+    const rows = view === "projects"
+      ? [list.locator(".inbox-project-agent"), list.locator(`${taskKey} [data-project-conversation]`)]
+      : [list.locator(".conversation-row").filter({ hasText: "Coordinator for " }).locator("button[data-conversation-key]"),
+        list.locator(`${taskKey} button[data-conversation-key]`)];
+    const backLabel = view === "projects" ? "Back to Projects" : "Back to Inbox";
+    for (const [kind, row, header, title] of [
+      ["agent", rows[0], ".rail-head", ".rail-who"],
+      ["task", rows[1], ".task-chat-header", ".task-chat-heading"],
+    ]) {
+      if (view === "inbox" && kind === "task" && !(await row.isVisible())) {
+        await list.getByRole("button", { name: /^Unread/ }).click();
+      }
+      await row.click();
+      const host = page.locator(`#conversation-host[data-conversation="${kind}"]`);
+      const head = host.locator(`${header}:visible`);
+      const open = head.getByRole("link", { name: "Open in project" }).or(head.getByRole("button", { name: "Open in project" }));
+      await open.waitFor();
+      const back = view === "projects" ? head.getByRole("button", { name: backLabel })
+        : head.locator(kind === "agent" ? "[data-chat-back]" : "[data-task-chat-back]");
+      const layout = head.getByRole("button", { name: "Inbox layout" });
+      await captureLayout(page, `${capturePrefix}-${kind}.png`);
+      const measured = await head.evaluate((el, title) => {
+        const box = (node) => node.getBoundingClientRect().toJSON();
+        const controls = [...el.querySelectorAll("button, a[href]")].filter((node) => node.getClientRects().length);
+        return { header: box(el), title: box(el.querySelector(title)), endPadding: parseFloat(getComputedStyle(el).paddingRight),
+          controls: controls.map((node) => {
+            const bounds = box(node);
+            const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            return { ...bounds, hit: node.contains(hit), label: node.getAttribute("aria-label") || node.textContent.trim() };
+          }) };
+      }, title);
+      if (process.env.BUILD_LAYOUT_SCREENSHOTS) console.info(JSON.stringify({ width, view, inset, kind, ...measured }));
+      expect(await layout.count()).toBe(1);
+      expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
+      const bounds = await layout.boundingBox();
+      expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
+      const labels = measured.controls.map(({ label }) => label);
+      expect(labels.slice(-2)).toEqual(["Open in project", "Inbox layout"]);
+      expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
+      if (kind === "agent") expect(labels).toEqual([
+        backLabel, "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
+        "Watching", "Conversation menu", "Open in project", "Inbox layout",
+      ]);
+      for (const [index, control] of measured.controls.entries()) {
+        expect(control.hit, control.label).toBe(true);
+        expect(control.right).toBeLessThanOrEqual(measured.header.right);
+        expect(control.left).toBeGreaterThanOrEqual(control.top < 44 ? inset : measured.header.left);
+        expect(control.bottom).toBeLessThanOrEqual(measured.title.top + 1);
+        const previous = measured.controls[index - 1];
+        if (previous && control.top < previous.bottom) expect(control.left).toBeGreaterThanOrEqual(previous.right);
+        if (previous) expect(control.top).toBeGreaterThanOrEqual(previous.top - 4);
+      }
+      if (kind === "agent" && compact !== undefined) {
+        expect(measured.controls[0].width === 28).toBe(compact);
+      }
+      if (kind === "task" && width === 320) {
+        const dot = await head.locator(".task-chat-identity-dot").boundingBox();
+        const branch = await head.locator(".task-chat-identity-branch").boundingBox();
+        expect(dot.y).toBeGreaterThanOrEqual(branch.y);
+        expect(dot.y + dot.height).toBeLessThanOrEqual(branch.y + branch.height);
+      }
+      if (preferred === "one") {
+        const firstMessage = kind === "agent" ? host.getByText(`Message from ${fixture[0].name}`, { exact: true })
+          : host.locator(".task-chat-message").first();
+        await firstMessage.waitFor();
+        expect((await firstMessage.boundingBox()).y).toBeGreaterThanOrEqual(measured.header.bottom);
+        await back.focus();
+        await page.keyboard.press("Tab");
+        const next = kind === "agent" ? head.getByRole("button", { name: "Secrets this agent can use" }) : open;
+        expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
+      }
+      const layoutFocused = () => layout.evaluate((node) => node === document.activeElement);
+      await open.focus();
+      await page.keyboard.press("Tab");
+      expect(await layoutFocused()).toBe(true);
+      await page.keyboard.press("Enter");
+      await page.getByRole("menu", { name: "Inbox layout" }).waitFor();
+      await page.keyboard.press("Escape");
+      expect(await layoutFocused()).toBe(true);
+      if (preferred === "two") {
+        const original = await layout.elementHandle();
+        for (const mode of ["one", "two"]) {
+          await chooseLayoutWithKeyboard(page, mode);
+          expect(await layoutFocused()).toBe(true);
+          expect(await original.evaluate((node) => node === document.activeElement)).toBe(true);
+        }
+        await original.dispose();
+      }
+      await back.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => row.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+      expect(await list.isVisible()).toBe(true);
+    }
+  }, { width, height: 760 });
 }, 60_000);

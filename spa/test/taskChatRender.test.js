@@ -75,8 +75,8 @@ describe("the identity line", () => {
 
     expect(line.querySelector(".task-chat-identity-agent").textContent.trim()).toBe("Atlas");
     expect(line.querySelector(".task-chat-identity-agent .task-avatar.is-harness")).not.toBeNull();
-    expect(line.querySelector(".task-chat-identity-branch").textContent.trim()).toBe("build/mint-task");
-    expect(line.textContent).toContain("·");
+    expect(line.querySelector(".task-chat-identity-branch > span:last-child").textContent).toBe("build/mint-task");
+    expect(line.querySelector(".task-chat-identity-branch .task-chat-identity-dot").textContent).toBe("·");
   });
 
   it("says only what the task carries", () => {

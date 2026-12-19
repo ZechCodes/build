@@ -84,7 +84,9 @@ function syncTrigger(panel, enabled, onOpen) {
     data-chat-secret-grants-trigger title="${title}" aria-label="${title}">${ICON_LOCK}</button>`;
   const trigger = template.content.firstElementChild;
   trigger.onclick = onOpen;
-  head.querySelector(".rail-who")?.after(trigger);
+  const actions = head.querySelector("[data-chat-head-actions]");
+  if (actions) actions.prepend(trigger);
+  else head.querySelector(".rail-who")?.after(trigger);
 }
 
 function restoreHeaderFocus(panel) {

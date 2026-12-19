@@ -1,21 +1,7 @@
-import { projectsBackHtml } from "./hostedChatHead.js";
 // The head of one agent conversation (#1664, under #1661).
 //
-// Three forms, picked by where the conversation is standing:
-//
-//   compact  beside the list: the topic as the title, who it is with and where
-//            it works under it, and the way to its page at the far end. No way
-//            back and no breadcrumb; the list beside it already says both.
-//   single   on a panel of its own: a bar with the way back, the breadcrumb,
-//            the layout menu and the way to its page, then the same title and
-//            identity under it.
-//   plain    a head that is nobody's conversation (the agents overview): one
-//            row with a name, as it always was.
-//
-// The shell (#1667) owns what the three buttons do and wires them by
-// delegation: `[data-chat-back]`, `[data-chat-layout-menu]` and
-// `[data-chat-open-project]`. This module only emits them.
-//
+// Hosted conversations share a navigation and action bar above their identity.
+// A rail mounted on its own page keeps the compact title and controls row.
 // `.rail-head`, `.rail-who`, `.rail-who-name` and `.rail-who-work` are kept on
 // the elements that play those parts: the rail advances a name and a topic in
 // place through them (core/agentRail.js `syncPanelTitle`), and the topic is the
@@ -28,10 +14,11 @@ import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { railWhoHtml } from "./agentRailRender.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { ICON_CHEVRON_LEFT, ICON_COLUMNS, ICON_EXTERNAL_LINK, ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
+import { projectsBackHtml } from "./hostedChatHead.js";
+import { layoutMenuButtonHtml } from "./layoutMenu.js";
+import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK, ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
 
 export const OPEN_IN_PROJECT = "Open in project";
-const LAYOUT_MENU = "Inbox layout";
 const BACK_TO = "Inbox";
 
 /// What each kind of place says a conversation works in. A kind with no entry
@@ -73,6 +60,7 @@ export function chatHeadPlace(place) {
   const known = CRUMBS[place.kind];
   return {
     layout: place.layout,
+    hosted: Boolean(place.hosted),
     scope: conversationScope(place),
     crumbs: (known ? known(place) : []).filter(Boolean),
     openHref: place.hosted && known ? pageHref(place) : "",
@@ -81,6 +69,7 @@ export function chatHeadPlace(place) {
 
 const HEAD_DEFAULTS = Object.freeze({
   layout: "two-column",
+  hosted: false,
   name: "",
   heading: null,
   provider: "",
@@ -123,31 +112,25 @@ function crumbsHtml(crumbs) {
   if (!crumbs.length) return "";
   const parts = crumbs.map((crumb) => `<span class="chat-head-crumb">${esc(crumb)}</span>`)
     .join('<span class="chat-head-crumb-sep" aria-hidden="true">/</span>');
-  return `<span class="chat-head-rule" aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation">${parts}</nav>`;
+  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" data-chat-single aria-label="Conversation">${parts}</nav>`;
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">
+    <button type="button" class="chat-head-back" data-chat-back data-chat-single aria-label="Back to Inbox" title="Back to Inbox">${ICON_CHEVRON_LEFT}<span>${BACK_TO}</span></button>
     ${projectsBackHtml("chat-head-back")}
-    <button type="button" class="chat-head-back" data-chat-back aria-label="Back to Inbox">${ICON_CHEVRON_LEFT}<span>${BACK_TO}</span></button>
     ${crumbsHtml(head.crumbs)}
-    <button type="button" class="chat-head-layout" data-chat-layout-menu aria-haspopup="menu" aria-expanded="false" title="${LAYOUT_MENU}" aria-label="${LAYOUT_MENU}">${ICON_COLUMNS}</button>
-    ${openHtml(head.openHref)}
+    <div class="chat-head-actions" data-chat-head-actions>
+      ${head.controlsHtml}${openHtml(head.openHref)}${layoutMenuButtonHtml()}
+    </div>
   </div>`;
 
-const FORMS = Object.freeze({
-  plain: (head) => `${railWhoHtml(head.name, null)}${head.controlsHtml}`,
-  compact: (head) => `${whoHtml(head)}${projectsBackHtml("chat-head-back")}${head.controlsHtml}${openHtml(head.openHref)}`,
-  single: (head) => `${barHtml(head)}${whoHtml(head)}${head.controlsHtml}`,
-});
-
-const LAYOUT_FORMS = Object.freeze({ single: "single" });
-
-const formOf = (head) => (head.identity ? LAYOUT_FORMS[head.layout] || "compact" : "plain");
+export const chatHeaderForm = (layout) => (layout === "single" ? "single" : "compact");
 
 /** One conversation's head. */
 export function chatHeaderHtml(given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
-  const form = formOf(head);
-  // One class, as the panel's column has always named it; the form is an attribute.
-  return `<div class="rail-head" data-chat-header="${form}">${FORMS[form](head)}</div>`;
+  if (!head.identity) return `<div class="rail-head" data-chat-header="plain">${railWhoHtml(head.name, null)}${head.controlsHtml}</div>`;
+  const form = chatHeaderForm(head.layout);
+  const content = head.hosted ? barHtml(head) + whoHtml(head) : whoHtml(head) + head.controlsHtml + openHtml(head.openHref);
+  return `<div class="rail-head" data-chat-header="${form}"${head.hosted ? " data-hosted-chat-head" : ""}>${content}</div>`;
 }

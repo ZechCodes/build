@@ -2,9 +2,9 @@
 //! under the rules Done's branch deletion keeps (#87): measured once the
 //! checkout is gone, at the commit the checks passed, never a default branch,
 //! never a branch checked out somewhere, never one whose default a remote
-//! cannot confirm. The workspace goes either way. The answer says what became
-//! of each branch in each repository, and so does each linked task, with why
-//! a branch stayed when it did.
+//! cannot confirm. Once Git revalidation authorizes removal, a branch that
+//! cannot be deleted can still outlive its checkout. The answer and each
+//! linked task record what became of each branch and why.
 
 use super::workspace_reclaim::{
     call, finish, linked_workspace, next_reclaim_work, root_and_checkout,
@@ -233,7 +233,7 @@ fn decided(state: &Arc<AppMutex>, ws: &str) -> (Value, DeferredJob) {
     (params, removing)
 }
 
-fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
+fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) -> Result<Value, String> {
     let removed = removing.run();
     let next = state
         .lock()
@@ -242,7 +242,7 @@ fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
     let DeferredNext::Answered(answer) = next else {
         panic!("reclaim deferred more work after removing the workspace");
     };
-    assert!(answer.is_ok(), "{answer:?}");
+    answer
 }
 
 /// Nothing is measured or deleted under the lock: the decision leaves the
@@ -256,18 +256,18 @@ fn the_branch_goes_in_the_removal_off_the_lock() {
 
     let (params, removing) = decided(&state, &ws);
     assert!(has_branch(&source, &branch), "decided under the lock only");
-    settle(&state, &params, removing);
+    settle(&state, &params, removing).unwrap();
 
     assert!(!has_branch(&source, &branch));
 }
 
-/// A commit no remote has lands on the branch after reclaim measured and
-/// decided: the removal still goes ahead, and the branch keeps the commit.
+/// A commit no remote has can land after the removal worker is admitted.
 #[test]
-fn a_commit_landing_after_the_decision_keeps_the_branch() {
+fn a_commit_landing_after_the_decision_keeps_the_checkout_and_branch() {
     let (_tmp, state, _project, ws, task) = linked_workspace();
     finish(&state, &task);
     let (source, branch) = source_and_branch(&state, &ws);
+    let (root, checkout) = root_and_checkout(&state, &ws);
 
     let (params, removing) = decided(&state, &ws);
     let tip = crate::git_process::run_git(&source, &["rev-parse", &branch])
@@ -297,34 +297,57 @@ fn a_commit_landing_after_the_decision_keeps_the_branch() {
             &tip,
         ],
     );
-    settle(&state, &params, removing);
-
-    assert!(has_branch(&source, &branch));
-    let entries = branch_entries(&state, &task);
-    assert_eq!(entries[0]["kind"], "branch_kept", "{entries:?}");
+    let error = settle(&state, &params, removing).unwrap_err();
     assert_eq!(
-        entries[0]["payload"]["reason"],
-        format!("Build cannot delete the branch {branch}: it has commits no remote has.")
+        error,
+        "Build cannot reclaim quiet yet: it has commits no remote has."
     );
+    assert!(root.is_dir() && checkout.join("README.md").is_file());
+    let kept = crate::git_process::run_git(&source, &["rev-parse", &branch]).unwrap();
+    assert_eq!(kept.trim(), local_only);
+    assert!(branch_entries(&state, &task).is_empty());
 }
 
-/// A branch somebody deleted after the decision: nothing to take, and nothing
-/// said about it on the task.
+/// A branch somebody deleted after the decision on a checkout with a known
+/// published HEAD leaves no branch event.
 #[test]
 fn a_branch_already_gone_is_not_reported() {
     let (_tmp, state, _project, ws, task) = linked_workspace();
     finish(&state, &task);
     let (source, branch) = source_and_branch(&state, &ws);
+    let (root, checkout) = root_and_checkout(&state, &ws);
+    git_in(&checkout, &["checkout", "--detach", "HEAD"]);
 
     let (params, removing) = decided(&state, &ws);
     git_in(
         &source,
         &["update-ref", "-d", &format!("refs/heads/{branch}")],
     );
-    settle(&state, &params, removing);
+    settle(&state, &params, removing).unwrap();
 
+    assert!(!root.exists());
     assert!(!has_branch(&source, &branch));
     assert_eq!(branch_entries(&state, &task), Vec::<Value>::new());
+}
+
+#[test]
+fn a_branch_deleted_under_the_checkout_head_refuses_removal() {
+    let (_tmp, state, _project, ws, task) = linked_workspace();
+    finish(&state, &task);
+    let (source, branch) = source_and_branch(&state, &ws);
+    let (root, checkout) = root_and_checkout(&state, &ws);
+
+    let (params, removing) = decided(&state, &ws);
+    git_in(
+        &source,
+        &["update-ref", "-d", &format!("refs/heads/{branch}")],
+    );
+    let error = settle(&state, &params, removing).unwrap_err();
+    assert!(error.starts_with(crate::reclaim::REFUSAL), "{error}");
+
+    assert!(root.is_dir() && checkout.join("README.md").is_file());
+    assert!(!has_branch(&source, &branch));
+    assert!(branch_entries(&state, &task).is_empty());
 }
 
 /// Two sources carrying the same branch name, deleted in one repository and

@@ -8299,6 +8299,8 @@ current page. `layoutController.js` stores the preferred layout locally.
 Workspace floats the panel. One column (the default) docks it from 901 px.
 Two columns shows list and detail together from 1280 px. Narrowing falls
 back to the nearest layout that fits without overwriting the preference.
+Choosing One column or Workspace from Two columns keeps an open conversation
+visible. If the Inbox list had focus, the conversation panel takes focus.
 The outgoing face becomes inert immediately and stops reporting reads.
 Reversing a transition starts at its current position. Reduced motion
 settles both faces immediately.

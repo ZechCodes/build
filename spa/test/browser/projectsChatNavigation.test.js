@@ -303,8 +303,10 @@ it("keeps project and task identity while hiding redundant controls as the layou
 
       await inboxLayout.focus();
       await chooseLayoutWithKeyboard(page, "one");
-      await row.click();
       await back.waitFor();
+      expect(await row.isVisible()).toBe(false);
+      expect(await head.getByText(title, { exact: true }).isVisible()).toBe(true);
+      expect(await page.locator("#conversation-host").evaluate(node => node === document.activeElement)).toBe(true);
       await layout.focus();
       await chooseLayoutWithKeyboard(page, "two");
       expect.soft(await inboxLayout.evaluate(node => node === document.activeElement)).toBe(true);

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
@@ -14,8 +15,12 @@ const connectionFixture = {
       export const deviceRecoverySnapshot = () => [];
       export const onDeviceRecoveryChanged = () => () => {};`;
     if (id === "\0ring-contexts") return `
-      export const liveContexts = () => [window.ringContext];
-      export const onDeviceStateChanged = () => () => {};`;
+      export const liveContexts = () => window.ringContexts;
+      export const openedContext = (id) => window.ringContexts.find((context) => context.deviceId === id);
+      export const onDeviceStateChanged = (paint) => {
+        window.repaintConnectionMenu = paint;
+        return () => { delete window.repaintConnectionMenu; };
+      };`;
     return null;
   },
 };
@@ -26,38 +31,54 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => session?.close());
 
-async function openRing(page, basePath, { mode, entitled = false, styles = "" }) {
-  // The ring stands where the product stands it: in the foot of the view column.
-  await mountLayout(page, `<div id="shell"><div id="view">
-    <div id="status-tools"><div id="connection-status" hidden></div></div></div></div>`, { basePath, styles });
+const shell = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
+  .match(/<body[^>]*>([\s\S]*?)<\/body>/)[1].replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+
+async function openRing(page, basePath, { mode, entitled = false, styles = "", touch = false }) {
+  await mountLayout(page, shell, { basePath, styles });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await loadBrowserModules(page, {
     app: "src/appState.js", ring: "src/connectionStatus.js", http: "src/core/httpConnections.js",
+    endpoint: "src/core/httpEndpoint.js", icons: "src/core/icons.js",
   }, basePath);
   await page.evaluate(async ({ mode, entitled }) => {
-    const { app, ring, http } = window.__layoutModules;
+    const { app, ring, http, endpoint, icons } = window.__layoutModules;
     const accountId = "10000000-0000-4000-8000-000000000061";
-    const origin = "https://127.0.0.1:8443";
+    const origin = "https://foobar.com:8443";
+    const custom = "https://sample-user:sample-password@foobar.com:8443/some/long/path?query=1#fragment";
+    document.querySelector("#nav-account").innerHTML = icons.ICON_SETTINGS;
     document.head.insertAdjacentHTML("beforeend", `<meta name="build-account-id" content="${accountId}">`);
     app.App.deviceTransportPolicy = { accountId, policyAware: true, tunnelAccess: entitled };
-    app.App.devices = [{ id: "dev", name: "Development laptop", transport: {
+    app.App.devices = [{ id: "dev", name: "Development laptop", status: "online", transport: {
       source: entitled ? "hosted" : "personal", rtc_allowed: !entitled, reason: null, origin,
       assignment_revision: entitled ? 1 : null,
     } }];
+    app.App.devices.push(
+      { id: "relay", name: "Build workstation", status: "online" },
+      { id: "offline", name: "Office desktop", status: "offline" },
+    );
     await http.restoreHttpConnections();
     if (!entitled) await http.selectHttpConnection({ deviceId: "dev", origin });
     await http.rememberHttpTerminalMode("dev", mode, () => true);
-    // Deliberately disagree with the committed carrier. The ring's connection
-    // state supplies the HTTPS path, but the terminal label follows the cache.
-    const terminalTransport = entitled ? "webrtc" : "wss";
-    window.ringContext = { deviceId: "dev", session: { transport: "http", terminalTransport } };
+    window.ringContexts = [
+      { deviceId: "dev", session: {
+        transport: "http",
+        transportSource: entitled ? "hosted" : "manual",
+        transportHostname: endpoint.httpEndpointHostname(custom),
+        transportSelectionKey: http.deviceTransportFor("dev").key,
+        terminalTransport: "wss",
+      } },
+      { deviceId: "relay", peerLink: { transportPath: () => "turn" } },
+    ];
     ring.mountConnectionStatus();
   }, { mode, entitled });
-  await page.locator(".connection-status").click();
-  await page.getByRole("menu", { name: "Devices" }).waitFor({ state: "visible" });
+  if (touch) await page.locator(".connection-status").tap({ timeout: 7000 });
+  else await page.locator(".connection-status").click({ timeout: 7000 });
+  await page.getByRole("group", { name: "Devices" }).waitFor({ state: "visible" });
 }
 
 async function expectVisibleLabel(page) {
-  const geometry = await page.locator(".connection-menu .md").evaluate((label) => {
+  const geometry = await page.locator('.connection-menu [data-device="dev"] .md').evaluate((label) => {
     const range = document.createRange();
     range.selectNodeContents(label);
     const bounds = (box) => [box.left, box.top, box.right, box.bottom];
@@ -78,11 +99,18 @@ async function expectVisibleLabel(page) {
 it.each([
   { width: 320, corner: "bottom-right", styles: "" },
   { width: 1280, corner: "bottom-right", styles: "" },
-  { width: 320, corner: "top-left", styles: "#status-tools { inset:0 auto auto 0; }" },
-])("keeps the full HTTPS fallback label visible at $width px in the $corner corner", async ({ width, corner, styles }) => {
+  { width: 320, corner: "top-left", styles: "#global-controls { display:none !important; } #status-tools { inset:0 auto auto 0; }" },
+])("keeps the hostname and settings visible at $width px in the $corner corner", async ({ width, corner, styles }) => {
   await session.withPage(async ({ page, basePath }) => {
-    await openRing(page, basePath, { mode: "webrtc", styles });
-    expect(await page.locator(".connection-menu .md").textContent()).toBe("Connected HTTPS · Terminal over WebRTC");
+    await openRing(page, basePath, { mode: "webrtc", styles, touch: width === 320 && corner === "bottom-right" });
+    const row = page.locator('[data-device="dev"]');
+    const label = row.locator(".md");
+    expect(await label.textContent()).toBe("foobar.com");
+    expect(await label.getAttribute("title")).toBe("foobar.com");
+    expect(await row.ariaSnapshot()).not.toMatch(/sample-password|8443|long\/path|query=1|fragment/);
+    expect(await row.locator(".connection-device-detail").textContent()).toBe("Terminal over WebRTC");
+    const cog = row.getByRole("button", { name: "Settings for Development laptop" });
+    expect(await cog.boundingBox()).toMatchObject({ width: 44, height: 44 });
     const ring = await page.locator(".connection-status").boundingBox();
     if (corner === "bottom-right") {
       expect(width - ring.x - ring.width).toBeLessThan(32);
@@ -93,23 +121,28 @@ it.each([
     }
     await captureLayout(page, `connection-ring-${width}-${corner}.png`);
     await expectVisibleLabel(page);
-  }, { width, height: 480 });
+    if (width === 320 && corner === "bottom-right") {
+      await page.locator("#root").tap();
+      await page.locator(".connection-menu").waitFor({ state: "hidden" });
+    }
+  }, { width, height: 480, hasTouch: width === 320 });
 }, 30_000);
 
 it("updates the manual HTTPS label when terminal compatibility commits a WebRTC fallback", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openRing(page, basePath, { mode: "wss" });
     await captureLayout(page, "connection-ring-https.png");
-    const label = page.locator(".connection-menu .md");
-    expect(await label.textContent()).toBe("Connected HTTPS");
+    const label = page.locator('.connection-menu [data-device="dev"] .md');
+    expect(await label.textContent()).toBe("foobar.com");
     await expectVisibleLabel(page);
     await page.evaluate(() => window.__layoutModules.http.rememberHttpTerminalMode("dev", "webrtc", () => true));
-    expect(await label.textContent()).toBe("Connected HTTPS · Terminal over WebRTC");
+    expect(await label.textContent()).toBe("foobar.com");
+    expect(await page.locator(".connection-device-detail").textContent()).toBe("Terminal over WebRTC");
     await expectVisibleLabel(page);
     await page.setViewportSize({ width: 1280, height: 480 });
     await expect.poll(async () => {
       const ring = await page.locator(".connection-status").boundingBox();
-      const menu = await page.getByRole("menu", { name: "Devices" }).boundingBox();
+      const menu = await page.getByRole("group", { name: "Devices" }).boundingBox();
       return Math.abs(ring.x + ring.width - menu.x - menu.width);
     }).toBeLessThan(2);
     await expectVisibleLabel(page);
@@ -119,8 +152,8 @@ it("updates the manual HTTPS label when terminal compatibility commits a WebRTC 
 it("never labels entitled HTTPS as a WebRTC fallback when terminal compatibility requires an update", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openRing(page, basePath, { mode: "wss", entitled: true });
-    const label = page.locator(".connection-menu .md");
-    expect(await label.textContent()).toBe("Connected HTTPS");
+    const label = page.locator('.connection-menu [data-device="dev"] .md');
+    expect(await label.textContent()).toBe("Tunnel");
 
     const cachedMode = await page.evaluate(async () => {
       const { http } = window.__layoutModules;
@@ -128,7 +161,39 @@ it("never labels entitled HTTPS as a WebRTC fallback when terminal compatibility
       return http.cachedTerminalTransport("dev");
     });
     expect(cachedMode).toBe("update_required");
-    expect(await label.textContent()).toBe("Connected HTTPS");
+    expect(await label.textContent()).toBe("Tunnel");
     await expectVisibleLabel(page);
   }, { width: 320, height: 480 });
+}, 30_000);
+
+it("replaces the active hostname with Tunnel and WebRTC while keeping keyboard focus", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openRing(page, basePath, { mode: "webrtc" });
+    const button = page.locator(".connection-status");
+    const menu = page.getByRole("group", { name: "Devices" });
+    const cog = menu.getByRole("button", { name: "Settings for Development laptop" });
+    await button.focus();
+    await page.keyboard.press("ArrowDown");
+    expect(await cog.evaluate((element) => document.activeElement === element)).toBe(true);
+    await captureLayout(page, "connection-ring-keyboard.png");
+
+    for (const next of ["Tunnel", "WebRTC"]) {
+      await page.evaluate((next) => {
+        const context = window.ringContexts[0];
+        context.session = next === "Tunnel" ? { transport: "http", transportSource: "hosted", transportSelectionKey: "hosted-opening", terminalTransport: "wss" } : undefined;
+        context.peerLink = next === "WebRTC" ? { transportPath: () => "direct" } : undefined;
+        window.repaintConnectionMenu();
+      }, next);
+      expect(await menu.locator('[data-device="dev"] .md').textContent()).toBe(next);
+      expect(await menu.ariaSnapshot()).not.toMatch(/foobar.com|Terminal over WebRTC/);
+      expect(await cog.evaluate((element) => document.activeElement === element)).toBe(true);
+    }
+
+    await page.keyboard.press("End");
+    expect(await page.getByRole("button", { name: "Settings for Build workstation" })
+      .evaluate((element) => document.activeElement === element)).toBe(true);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    expect(await button.evaluate((element) => document.activeElement === element)).toBe(true);
+  }, { width: 1280, height: 700 });
 }, 30_000);

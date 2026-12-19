@@ -52,6 +52,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   let filters = noFilters();
   let notice = null;
   let targets = [];
+  let face = "inbox";
 
   // Keep the same filter object on cache repaints. A response belongs
   // only to the selection that started the read.
@@ -73,7 +74,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
 
   function onReset() {
     if (filters.deviceId != null) onDeviceFilter?.(null);
-    refilter(noFilters());
+    refilter({ ...noFilters(), kind: face === "projects" ? filters.kind : null });
   }
 
   const header = createInboxHeader({ host: document.querySelector("#inbox-header"), jump, onFilter, onReset,
@@ -112,7 +113,8 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
   }
 
-  function update({ list, visible, feed, devices, route, selectedAgentId, ...shell }) {
+  function update({ list, visible, feed, devices, route, selectedAgentId, paintProjects, workspace, ...shell }) {
+    face = paintProjects ? "projects" : "inbox";
     const projects = projectMenuModel({ projects: feed.projects, devices });
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
@@ -121,8 +123,10 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     const result = grouping.project(rows, options);
     if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
-    header.paint({ list, visible, activeCount: activeFilterCount(filters),
-      menu: { devices: deviceChoices(projects, devices, filters.deviceId), projects, filters, matchCount: result.matchCount } });
+    const shownFilters = paintProjects ? { ...filters, kind: null } : filters;
+    const matchCount = paintProjects ? paintProjects(filters.projectKey) : result.matchCount;
+    header.paint({ list, visible: Boolean(paintProjects) || visible, face, workspace, activeCount: activeFilterCount(shownFilters),
+      menu: { devices: deviceChoices(projects, devices, filters.deviceId), projects, filters: shownFilters, matchCount } });
     if (!visible || !list) return result.nextAt;
     targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
     bulk.prepare(targets);
@@ -132,5 +136,5 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     return nextChange(result, expanded, shell.now ?? Date.now(), notice);
   }
 
-  return { update, dispose: () => header.closeMenus() };
+  return { update, closeMenus: header.closeMenus, dispose: header.closeMenus };
 }

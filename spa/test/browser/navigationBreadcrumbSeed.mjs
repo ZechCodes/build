@@ -15,6 +15,15 @@ export async function hoverNavigationControl(page, control) {
   }
 }
 
+export const panelSearchSelector = "[data-inbox-jump]";
+
+export async function showPanelSearch(page) {
+  const search = page.locator(panelSearchSelector);
+  if (!await search.isVisible()) await page.locator("#inbox-open").click();
+  await search.waitFor({ state: "visible" });
+  return search;
+}
+
 export function navigationControlAppearance(control) {
   return control.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -153,7 +162,7 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
     // Mount the actual dynamic header, including railViewSwitchHtml, the layout
     // menu and New project markup. No app boot or device connection is needed.
     if (inboxHeader) await window.__layoutModules.inbox.initInboxRail();
-    document.querySelectorAll("[data-select]").forEach((control) => control.addEventListener("click", () => {
+    document.querySelectorAll("[data-select], [data-inbox-jump]").forEach((control) => control.addEventListener("click", () => {
       window.__navigationHarness.focusInGesture = document.activeElement?.matches(".tb-filter") === true;
     }));
   }, { theme, longNames, kind, duplicateNames, preferred: layout, observeHash, inboxHeader });

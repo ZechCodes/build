@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
-import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+
+const modules = { app: "src/app.js", cache: "src/core/localCache.js",
+  tracker: "src/core/trackerCache.js", feed: "src/core/taskFeed.js", inbox: "src/core/inboxView.js",
+  contexts: "src/core/deviceContexts.js", host: "src/core/conversationHost.js", ...savedLayoutModules };
+const session = await useLayoutSession([], [Object.values(modules)]);
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
@@ -9,7 +14,7 @@ const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").
 // open one with aria-current; Projects keeps its .inbox-entry rows (#1610).
 // An Inbox row opens its discussion in the conversation host and the page
 // stays where it is until Open in project is pressed (#1667); a Projects row
-// is a page link, as it always was. Side by side (Two columns) the list stays
+// also opens its discussion alongside the page. Side by side (Two columns) the list stays
 // in view beside the discussion, so a second row can be pressed.
 const TASK_PAGE = { assigned: "#/device/inbox-device/project/p1/tasks/assigned",
   unassigned: "#/device/inbox-device/project/p1/tasks/unassigned" };
@@ -35,21 +40,14 @@ const FACES = {
     opened: (id) => ({ hash: "#/inbox", shown: "task", discussion: id }),
   },
   projects: {
-    // The assigned task's link names its agent, whose conversation takes the
-    // detail pane: in Two columns the list stays beside it.
     layout: "two",
     row: (key) => `#inbox-list .inbox-entry[data-key="${key}"]`,
     current: "#inbox-list .inbox-entry.active",
     async reveal() {},
     async open(page, row, id) {
-      await row.click();
-      const destination = id === "assigned"
-        ? "#/device/inbox-device/project/p1/workspace/w1/tasks/assigned?agent=a1" : TASK_PAGE.unassigned;
-      await page.waitForFunction((hash) => location.hash === hash, destination);
-      return { hash: destination };
+      return FACES.inbox.open(page, row, id);
     },
-    opened: (id) => ({ hash: id === "assigned"
-      ? "#/device/inbox-device/project/p1/workspace/w1/tasks/assigned?agent=a1" : TASK_PAGE.unassigned }),
+    opened: (id) => FACES.inbox.opened(id),
   },
 };
 
@@ -57,11 +55,9 @@ const currentKeys = (page, face) => page.locator(face.current).evaluateAll((rows
 
 it.each(Object.keys(FACES))("opens assigned and unassigned cached %s tasks and marks only the clicked row current", async (faceName) => {
   const face = FACES[faceName];
-  await withLayoutPage(async ({ page, basePath }) => {
+  await session.withPage(async ({ page, basePath }) => {
     await mountLayout(page, body, { basePath });
-    await loadBrowserModules(page, { app: "src/app.js", cache: "src/core/localCache.js",
-      tracker: "src/core/trackerCache.js", feed: "src/core/taskFeed.js", inbox: "src/core/inboxView.js",
-      contexts: "src/core/deviceContexts.js", host: "src/core/conversationHost.js", ...savedLayoutModules }, basePath);
+    await loadBrowserModules(page, modules, basePath);
     await page.evaluate(standSavedLayout, { preferred: face.layout });
     await page.evaluate(async (faceName) => {
       const { app, cache, tracker, feed, inbox, contexts, host } = window.__layoutModules;
@@ -114,7 +110,6 @@ it.each(Object.keys(FACES))("opens assigned and unassigned cached %s tasks and m
     expect(await currentKeys(page, face)).toEqual(["tracker_task:assigned"]);
     expect(await face.open(page, unassigned, "unassigned")).toEqual(face.opened("unassigned"));
     expect(await currentKeys(page, face)).toEqual(["tracker_task:unassigned"]);
-    if (faceName !== "inbox") return;
     // Open in project is what takes the page to the discussion's task.
     await page.locator("#task-chat [data-chat-open-project]").click();
     await page.waitForFunction((hash) => location.hash === hash, TASK_PAGE.unassigned);

@@ -84,7 +84,7 @@ const openCreateWorkspaceWizard = vi.fn();
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: (...args) => openCreateWorkspaceWizard(...args) }));
 
 const { App } = await import("../src/app.js");
-const { clearToolbarVerb, initToolbar, setToolbarVerb, stopToolbar, toolbarRouteChanged } = await import("../src/core/toolbar.js");
+const { clearToolbarVerb, initToolbar, openJumpFrom, setToolbarVerb, stopToolbar, toolbarRouteChanged } = await import("../src/core/toolbar.js");
 const { routeFromHash } = await import("../src/core/router.js");
 const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
 const { rememberDeviceFilter } = await import("../src/core/deviceFilter.js");
@@ -107,8 +107,11 @@ const menu = () => document.querySelector(".tbmenu");
 const names = () => [...bar().querySelectorAll(".tb-name")]
   .filter((name) => App.route.name === "workspace" || !name.closest('[data-select="workspace"]'))
   .map((name) => name.textContent);
+const panelJump = () => document.querySelector("[data-inbox-jump]");
+const workspaceSwitcher = () => bar().querySelector('[data-select="workspace"]');
+const pickerTrigger = (which) => which === "workspace" ? workspaceSwitcher() : panelJump();
 const openJump = async (which = "project") => {
-  bar().querySelector(`[data-select="${which}"]`).click();
+  pickerTrigger(which).click();
   // Keep this before the first await: a touch gesture must focus search in
   // its activating turn, before UI-store work can consume the gesture.
   expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
@@ -167,6 +170,9 @@ beforeEach(async () => {
   await wipeCache();
   await wipeUiRecords();
   if (!document.getElementById("shell")) document.body.innerHTML = bodyHtml;
+  const header = document.querySelector("#inbox-header");
+  header.innerHTML = '<button type="button" data-inbox-jump aria-label="Jump to a project, workspace or task"></button>';
+  panelJump().onclick = () => openJumpFrom(panelJump());
   localStorage.clear();
   App.gated = false;
   App.route = { name: "branch", deviceId: "dev-1", projectId: "p1", branch: "build/login", tab: "changes" };
@@ -213,12 +219,12 @@ describe("the sentence the toolbar prints", () => {
     expect(names()).toEqual(["relaydb", "Add a health endpoint"]);
   });
 
-  it("keeps the global selector without inventing a project ancestor on an account route", async () => {
+  it("keeps panel search without inventing a project ancestor on an account route", async () => {
     App.route = { name: "inbox" };
     toolbarRouteChanged();
     expect(names()).toEqual([]);
     expect(bar().querySelector(".tb-project")).toBeNull();
-    expect(bar().querySelector('[data-select="project"]')).not.toBeNull();
+    expect(panelJump()).not.toBeNull();
     expect(bar().querySelector('[data-select="item"]')).toBeNull();
   });
 });
@@ -237,7 +243,7 @@ describe("the project's pages", () => {
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
       expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
-      expect(bar().querySelector('[data-select="project"]').getAttribute("aria-label")).toBe("Jump");
+      expect(bar().querySelectorAll("button")).toHaveLength(1);
       expect(bar().querySelector('[data-select="workspace"]').getAttribute("aria-label")).toBe("Switch workspace in relaydb");
     }
   });
@@ -282,9 +288,7 @@ describe("the workspace breadcrumbs", () => {
   it("keeps Jump, project link and workspace selector independent", async () => {
     await standOnWorkspace();
     const project = bar().querySelector(".tb-project");
-    const global = bar().querySelector('[data-select="project"]');
-    expect(global.getAttribute("aria-label")).toBe("Jump");
-    expect(global.textContent).toContain("Jump");
+    expect(bar().contains(panelJump())).toBe(false);
     expect(project.tagName).toBe("A");
     expect(project.textContent.trim()).toBe("relaydb");
     expect(project.closest("nav").getAttribute("aria-label")).toBeTruthy();
@@ -292,14 +296,14 @@ describe("the workspace breadcrumbs", () => {
     expect(picker().contains(project)).toBe(false);
     expect(picker().querySelector(".tb-name").textContent).toBe("payment-work");
     expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
-    expect([...bar().querySelectorAll("button:not([hidden]), a")]).toEqual([project, picker(), bar().querySelector('[data-select="workspace-actions"]'), global]);
+    expect([...bar().querySelectorAll("button:not([hidden]), a")]).toEqual([project, picker(), bar().querySelector('[data-select="workspace-actions"]')]);
     expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
     expect(picker().getAttribute("aria-label")).toBe("Switch workspace in relaydb; current: payment-work");
   });
 
   it("leaves face navigation and contextual verbs on the workspace surface", async () => {
     await standOnWorkspace();
-    expect([...bar().querySelectorAll("button:not([hidden])")]).toEqual([picker(), bar().querySelector('[data-select="workspace-actions"]'), bar().querySelector('[data-select="project"]')]);
+    expect([...bar().querySelectorAll("button:not([hidden])")]).toEqual([picker(), bar().querySelector('[data-select="workspace-actions"]')]);
     for (const gone of [".tb-directories", "[data-directory]", "[data-workspace-tasks]", "[data-workspace-settings]", ".tb-back", "[data-project-back]"]) {
       expect([gone, bar().querySelector(gone)]).toEqual([gone, null]);
     }
@@ -362,7 +366,7 @@ describe("the workspace breadcrumbs", () => {
 
   it.each(["project", "workspace"])("focuses search synchronously and returns Escape to the exact %s trigger", async (which) => {
     await standOnWorkspace();
-    const trigger = bar().querySelector(`[data-select="${which}"]`);
+    const trigger = pickerTrigger(which);
     trigger.focus();
     trigger.click();
     expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
@@ -372,14 +376,14 @@ describe("the workspace breadcrumbs", () => {
     expect(trigger.isConnected).toBe(true);
   });
 
-  it("keeps the global switcher available on legacy and project routes", async () => {
+  it("keeps panel search mounted on legacy and project routes", async () => {
     // The branch itself remains one leaf, even when its name contains slashes.
-    expect(bar().querySelector('[data-select="project"]')).not.toBeNull();
+    expect(panelJump()).not.toBeNull();
     expect(bar().querySelector(".tb-crumb")).toBeNull();
     App.route = { name: "project", deviceId: "dev-1", projectId: "p1" };
     toolbarRouteChanged();
     await flush();
-    expect(bar().querySelector('[data-select="project"]')).not.toBeNull();
+    expect(panelJump()).not.toBeNull();
   });
 });
 
@@ -592,6 +596,21 @@ describe("the project menu", () => {
     expect(menu().querySelector(".mi.current")).toBeNull();
   });
 
+  it("waits for an explicit shortcut when a saved global picker has no visible anchor", async () => {
+    await stopToolbar();
+    const header = panelJump().parentElement;
+    header.hidden = true;
+    try {
+      await writeUiRecord(uiAddress({ view: "toolbar", kind: "menu", sub: "jump" }), {
+        open: true, select: "project", list: "projects", query: "mas",
+      });
+      await initToolbar();
+      expect(menu()).toBeNull();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+      expect(menu().querySelector(".tb-filter").value).toBe("");
+    } finally { header.hidden = false; }
+  });
+
   it("keeps an open global dialog independent of external local scope writes", async () => {
     const menuAddress = uiAddress({ view: "toolbar", kind: "menu", sub: "jump" });
     const scopeAddress = uiAddress({ view: "toolbar", kind: "filter", sub: "project" });
@@ -641,11 +660,11 @@ describe("the project menu", () => {
     await vi.waitFor(() => expect(routeFromHash(location.hash)).toMatchObject({ name: "project", deviceId: "dev-1", projectId: "p2", tab: "tasks" }));
   });
 
-  it("still toggles shut after the feed repaints the button it hangs off", async () => {
+  it("still toggles shut after a feed repaint", async () => {
     await openJump("project");
     await refreshFeed(); // a poll lands under the open menu
     expect(menu()).toBeTruthy();
-    bar().querySelector('[data-select="project"]').click();
+    panelJump().click();
     await waitMenuClosed();
   });
 });
@@ -748,7 +767,7 @@ it("browses another project in the same picker without visiting it", async () =>
   expect(menu()).toBe(dialog);
   expect(dialog.dataset.list).toBe("projects");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-  expect(document.activeElement).toBe(bar().querySelector('[data-select="project"]'));
+  expect(document.activeElement).toBe(panelJump());
   expect(labelsFromLocal(await openJump("workspace"))).toEqual(["payment-work"]);
 });
 
@@ -890,11 +909,29 @@ describe("global workspace creation shortcut", () => {
     } finally { dialog.remove(); }
   });
 
-  it("keeps Ctrl-K opening the destination picker", () => {
-    const event = press(document, { key: "k" });
+  it.each(["ctrlKey", "metaKey"])("routes %s-K through the visible panel search", (modifier) => {
+    const event = press(document, { key: "k", ctrlKey: false, [modifier]: true });
     expect(event.defaultPrevented).toBe(true);
-    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menu().querySelector(".tb-filter"));
+    expect(panelJump().getAttribute("aria-expanded")).toBe("true");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(document.activeElement).toBe(panelJump());
     expect(openCreateWorkspaceWizard).not.toHaveBeenCalled();
+  });
+
+  it.each(["hidden", "inert", "absent"])("opens Jump with the panel search %s and restores the prior focus", (state) => {
+    const header = panelJump().parentElement;
+    const previous = workspaceSwitcher();
+    if (state === "absent") panelJump().remove();
+    else header.setAttribute(state, "");
+    previous.focus();
+    try {
+      expect(press(previous, { key: "k" }).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(menu().querySelector(".tb-filter"));
+      expect(panelJump()?.getAttribute("aria-expanded")).toBeFalsy();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(document.activeElement).toBe(previous);
+    } finally { header.removeAttribute(state); }
   });
 });
 
@@ -1107,7 +1144,7 @@ describe("review regressions", () => {
     const crumb = bar().querySelector("[data-project-return]");
     const selectors = [".identity-kind", ".tb-environment", ".tb-environment-sep", ".tb-name"];
     const nodes = selectors.map(selector => crumb.querySelector(selector));
-    const trigger = bar().querySelector('[data-select="project"]');
+    const trigger = workspaceSwitcher();
     trigger.focus();
     const assertRetainedAndVisible = () => {
       selectors.forEach((selector, index) => {
@@ -1129,7 +1166,7 @@ describe("review regressions", () => {
     assertRetainedAndVisible();
   });
 
-  it.each(["project", "workspace"])("preserves every mounted toolbar node and focused %s control across both capability directions", async select => {
+  it.each(["project", "workspace"])("preserves every mounted toolbar node and focused local control on the %s across both capability directions", async select => {
     await seed();
     if (select === "workspace") await standOnWorkspace();
     else {
@@ -1139,12 +1176,12 @@ describe("review regressions", () => {
     }
     const original = [...bar().querySelectorAll("*")];
     const toolbar = bar();
-    const trigger = bar().querySelector(`[data-select="${select}"]`);
+    const trigger = workspaceSwitcher();
     trigger.focus();
     await support(true);
     expect(bar()).toBe(toolbar);
     expect(original.every(node => node.isConnected && toolbar.contains(node))).toBe(true);
-    expect(bar().querySelector(`[data-select="${select}"]`)).toBe(trigger);
+    expect(workspaceSwitcher()).toBe(trigger);
     expect(document.activeElement).toBe(trigger);
     await support(false);
     expect(bar()).toBe(toolbar);

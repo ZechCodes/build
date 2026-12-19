@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { navigationAppShim, navigationFixtureModules, panelSearchSelector, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 import { mountNavigationPicker, navigationPickerModules } from "./navigationPickerSeed.mjs";
 
 // Real Chromium key presses over the global Jump list. A project row holds the
@@ -9,7 +9,7 @@ let session;
 beforeAll(async () => {
   session = await openLayoutSession({
     plugins: [navigationAppShim],
-    moduleGroups: [navigationFixtureModules(), navigationPickerModules].map(Object.values),
+    moduleGroups: [navigationFixtureModules(true), navigationPickerModules].map(Object.values),
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
@@ -32,7 +32,7 @@ async function pressSequence(page, keys) {
 
 async function openJump(page, basePath, query = "") {
   await mountNavigationPicker(page, basePath);
-  await page.locator('[data-select="project"]').click();
+  await (await showPanelSearch(page)).click();
   await page.waitForFunction(() => document.activeElement?.matches(".tb-filter"));
   if (query) await page.keyboard.type(query);
   await page.waitForFunction(() => document.querySelector(".tbmenu-list [data-navigation-browse-project]"));
@@ -56,7 +56,7 @@ for (const width of [1280, 390]) {
       ]);
       expect(await untouched(page)).toEqual({ navigations: 0, list: "projects" });
       await page.keyboard.press("Escape");
-      expect(await page.locator('[data-select="project"]').evaluate((trigger) => document.activeElement === trigger)).toBe(true);
+      expect(await page.locator(panelSearchSelector).evaluate((trigger) => document.activeElement === trigger)).toBe(true);
     }, { width, height: width === 1280 ? 800 : 844, hasTouch: true });
   }, 40_000);
 }

@@ -18,6 +18,13 @@ import { task } from "./trackerWireFixture.js";
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 const navigate = vi.fn();
+const openChat = vi.fn();
+vi.mock("../src/core/conversationHost.js", () => ({
+  openConversation: (...args) => openChat(...args),
+  selectedConversationKey: () => null,
+  selectedProjectsOrigin: () => null,
+  subscribeConversation: () => () => {},
+}));
 const createWorkspace = vi.fn();
 // Every reader of the feed, not just the rail: the compose box reads it too.
 let subscribers = [];
@@ -169,6 +176,7 @@ beforeEach(async () => {
   subscribers = [];
   hidden = [];
   navigate.mockReset();
+  openChat.mockReset();
   createWorkspace.mockReset();
   newRepoSheet.mockReset();
   projectSettings.mockReset();
@@ -599,22 +607,28 @@ describe("the projects face", () => {
     // Never talked to, Website's agent is not listed (#1215); Chat opens it.
     expect(block.querySelector(".inbox-project-agent")).toBeNull();
     block.querySelector('[data-project-chat="dev-1/project-2"]').click();
-    expect(navigate).toHaveBeenCalledWith({ name: "project", deviceId: "dev-1", projectId: "project-2" });
+    expect(openChat).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat",
+      route: { name: "project", deviceId: "dev-1", projectId: "project-2" } }),
+    { projectOrigin: expect.objectContaining({ heading: true }) });
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("opens a focused project-agent row with Enter, matching click", () => {
     feedTalkingWebsite();
     const agent = document.querySelector('.inbox-project-agent[data-key="project-agent:dev-1/project-2"]');
-    expect(agent.getAttribute("role")).toBe("link");
+    expect(agent.getAttribute("role")).toBe("button");
     expect(agent.tabIndex).toBe(0);
     agent.focus();
     expect(document.activeElement).toBe(agent);
     agent.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    const destination = { name: "project", deviceId: "dev-1", projectId: "project-2" };
-    expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
-    navigate.mockClear();
+    const request = openChat.mock.calls[0];
+    expect(request).toEqual([expect.objectContaining({ kind: "chat",
+      route: expect.objectContaining({ name: "project", deviceId: "dev-1", projectId: "project-2" }) }),
+    { projectOrigin: expect.objectContaining({ projectKey: "dev-1/project-2", heading: false }) }]);
     agent.click();
-    expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+    expect(openChat.mock.calls).toEqual([request, request]);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(workshopCall).not.toHaveBeenCalledWith("entity.seen", expect.anything());
   });
 
   it("keeps a project with no workspaces foldable around its own agent row", async () => {
@@ -656,11 +670,15 @@ describe("the projects face", () => {
       expect(Boolean(block.querySelector(".inbox-project-agent"))).toBe(talking);
       if (talking) {
         block.querySelector('[data-key="project-agent:dev-1/project-2"]').click();
-        expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
-        navigate.mockClear();
+        expect(openChat).toHaveBeenCalledWith(expect.objectContaining({
+          kind: "chat", route: expect.objectContaining(destination),
+        }), { projectOrigin: expect.objectContaining({ heading: false }) });
       }
       block.querySelector("[data-project-chat]").click();
-      expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+      expect(openChat).toHaveBeenLastCalledWith(expect.objectContaining({
+        kind: "chat", route: expect.objectContaining(destination),
+      }), { projectOrigin: expect.objectContaining({ heading: true }) });
+      expect(navigate).not.toHaveBeenCalled();
       expect(block.classList.contains("inbox-folded")).toBe(false);
     },
   );
@@ -1371,7 +1389,6 @@ describe("cached environment inbox", () => {
     const { writeCached } = await import("../src/core/localCache.js");
     const projects = [project("project-1", "Payments", "dev-1", { environment_id: "env" }), project("project-2", "Website", "dev-1", { environment_id: "env" })];
     feed([workspace()], projects);
-    document.querySelector("#inbox-new-project").innerHTML = "<span>New project</span>";
     mountInboxList();
     setInboxView("projects");
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "environments" }, [{ environment_id: "env", name: "Shared", project_ids: ["project-1", "project-2"] }]);
@@ -1384,8 +1401,8 @@ describe("cached environment inbox", () => {
     blocks()[0].querySelector("[data-project-create]").click();
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project-1", deviceId: "dev-1", fixedProject: true }));
     createWorkspace.mockClear();
-    expect(document.querySelector("#inbox-new-project span").textContent).toBe("New workspace");
-    openNewProject();
+    expect(document.querySelector("[data-inbox-create=workspace] .mt").textContent).toBe("New workspace");
+    document.querySelector("[data-inbox-create=workspace]").click();
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false }));
     expect(newRepoSheet).not.toHaveBeenCalled();
     // Each head names its own project under the shared environment.
@@ -1395,17 +1412,17 @@ describe("cached environment inbox", () => {
 it("excludes modern devices from the legacy sheet opened on an older sidebar device",async()=>{
   const {writeCached}=await import('../src/core/localCache.js');
   App.devices=[{id:'dev-1',name:'Modern'},{id:'dev-2',name:'Older'}];feed([workspace()],[project()]);App.deviceFilter=null;
-  document.querySelector('#inbox-new-project').innerHTML='<span>New project</span>';mountInboxList();
+  mountInboxList();setInboxView("projects");
   await writeCached({deviceId:'dev-1',entityId:'',kind:'environment-support'},{list:true,createProject:true,create:true});
-  await vi.waitFor(()=>expect(document.querySelector('#inbox-new-project span').textContent).toBe('New workspace'));
+  await vi.waitFor(()=>expect(document.querySelector('[data-inbox-create=workspace] .mt').textContent).toBe('New workspace'));
   App.deviceFilter='dev-2';openNewProject();
   expect(newRepoSheet.mock.calls[0][1].devices.map(device=>device.id)).toEqual(['dev-2']);
 });
 it('opens the wizard from cached create-only support even without the environment-list flag',async()=>{
  const {writeCached}=await import('../src/core/localCache.js');
  App.devices=[{id:'dev-1',name:'Modern'}];App.deviceFilter='dev-1';feed([workspace()],[project()]);
- document.querySelector('#inbox-new-project').innerHTML='<span>New project</span>';mountInboxList();
+ mountInboxList();setInboxView("projects");
  await writeCached({deviceId:'dev-1',entityId:'',kind:'environment-support'},{create:true,createProject:false,list:false});
- await vi.waitFor(()=>expect(document.querySelector('#inbox-new-project span').textContent).toBe('New workspace'));
+ await vi.waitFor(()=>expect(document.querySelector('[data-inbox-create=workspace] .mt').textContent).toBe('New workspace'));
  openNewProject();expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({deviceId:'dev-1',fixedProject:false}));expect(newRepoSheet).not.toHaveBeenCalled();
 });

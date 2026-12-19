@@ -9,6 +9,7 @@
 //
 // Pure: HTML in, no DOM.
 
+import { projectsBackHtml } from "./hostedChatHead.js";
 import { esc } from "./text.js";
 import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
@@ -25,17 +26,20 @@ import {
 export const REPLY_PLACEHOLDER = "Reply to task…";
 export const OPEN_IN_PROJECT = "Open in project";
 
-const headerHtml = () => `<header class="task-chat-header">
-  <button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
+const taskBack = `<button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>
   <span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
-  <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>
-  <div class="task-chat-heading">
-    <h2 class="task-chat-title" data-task-chat-title></h2>
-    <p class="task-chat-identity" data-task-chat-identity hidden></p>
-  </div>
-  <span class="task-chat-header-slot" data-task-chat-header-slot></span>
-  <button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>
-</header>`;
+  <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>`;
+const taskHeading = `<div class="task-chat-heading">
+  <h2 class="task-chat-title" data-task-chat-title></h2>
+  <p class="task-chat-identity" data-task-chat-identity hidden></p>
+</div>`;
+const projectsBack = projectsBackHtml("task-chat-back");
+const headerSlot = '<span class="task-chat-header-slot" data-task-chat-header-slot></span>';
+const taskOpen = `<button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>`;
+
+const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
+  ? `<div class="task-chat-bar">${taskBack}${projectsBack}<div class="task-chat-header-actions">${taskOpen}${headerSlot}</div></div>${taskHeading}`
+  : taskBack + taskHeading + projectsBack + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
@@ -53,7 +57,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
 
 /** The frame, mounted once: the header, the scrolling transcript, and the
  *  reply box as the last child so the host's own column anchors it. */
-export const taskChatFrameHtml = ({ inputId }) => `${headerHtml()}
+export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
 <div class="task-chat-scroll" data-task-chat-scroll>
   <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
   <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
@@ -69,14 +73,13 @@ export const taskChatCrumbHtml = (task, context) => {
 
 const assigneeHtml = (assignee, context) => (assignee
   ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>` : "");
-const branchHtml = (branch) => (branch
-  ? `<span class="task-chat-identity-branch">${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+const branchHtml = (branch, separated) => (branch
+  ? `<span class="task-chat-identity-branch">${separated ? '<span class="task-chat-identity-dot" aria-hidden="true">·</span>' : ""}${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
 /** Who the task is with and the branch its work is on, as far as the task
  *  itself says. Empty when it says neither. */
 export const taskChatIdentityHtml = (task, context) =>
-  [assigneeHtml(task.assignee, context), branchHtml(task.links?.branches?.[0])].filter(Boolean)
-    .join('<span class="task-chat-identity-dot" aria-hidden="true">·</span>');
+  assigneeHtml(task.assignee, context) + branchHtml(task.links?.branches?.[0], Boolean(task.assignee));
 
 const clock = (at) => {
   const date = new Date(at || "");
@@ -87,14 +90,21 @@ const timeHtml = (at) => {
   return said ? `<time class="task-chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(said)}</time>` : "";
 };
 
-const headHtml = (item, at, context) => (item.head
-  ? `<div class="task-chat-head"><strong class="task-chat-name">${esc(actorName(item.actor, context))}</strong>${chatTimeHtml(at, context.now)}</div>` : "");
-function gutterHtml(item, context) {
-  if (!item.head) return '<div class="task-chat-gutter"></div>';
-  const avatar = item.type === "message" && item.actor?.kind === "user"
-    ? chatAvatarHtml({ kind: "user", title: actorName(item.actor, context) })
+function commentHeadHtml(item, context) {
+  const name = actorName(item.actor, context);
+  const avatar = item.actor?.kind === "user"
+    ? chatAvatarHtml({ kind: "user", title: name })
     : taskAvatarHtml(item.actor, context);
-  return `<div class="task-chat-gutter">${avatar}</div>`;
+  return `<div class="task-entry-head">
+    <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
+    ${chatTimeHtml(item.row.at, context.now)}
+  </div>`;
+}
+
+function actionHeadHtml(item, context) {
+  if (!item.head) return "";
+  const name = actorName(item.actor, context);
+  return `<div class="task-chat-head">${taskAvatarHtml(item.actor, context)}<strong class="task-chat-name">${esc(name)}</strong>${chatTimeHtml(item.rows[0].at, context.now)}</div>`;
 }
 const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
 
@@ -111,34 +121,26 @@ const questionHtml = (row, context) => `<div class="task-chat-question">
     <div class="task-chat-question-actions"><button type="button" class="btn mini" data-task-chat-dismiss="${esc(row.key)}"${context.dismissingAsks.has(row.key) ? " disabled" : ""}>Dismiss</button></div>
   </div>`;
 
-function messageBodyHtml(item, context) {
-  if (item.question) return questionHtml(item.row, context);
-  const body = bodyHtml(item.row, context);
-  return item.actor?.kind === "user" ? `<div class="task-chat-user-body">${body}</div>` : body;
-}
-
 const messageHtml = (item, context) =>
   `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}>
-  ${gutterHtml(item, context)}
-  <div class="task-chat-column">
-    ${headHtml(item, item.row.at, context)}
-    ${messageBodyHtml(item, context)}
+  <div class="task-comment-card${item.actor?.kind === "user" ? " task-chat-user-body" : ""}">
+    ${commentHeadHtml(item, context)}
+    ${item.question ? questionHtml(item.row, context) : bodyHtml(item.row, context)}
   </div>
 </li>`;
 
 const actionLineHtml = (row, context) =>
   `<li><span class="task-chat-run-text">${esc(eventSentence(row, context))}</span>${timeHtml(row.at)}</li>`;
 
-/** One run of an agent's actions: a disclosure in that agent's column. The
+/** One run of an agent's actions: a disclosure under the speaker heading. The
  *  list is always in the document, so opening it is a height the stylesheet
  *  animates, and closed it is inert: nothing in it takes focus or is read. */
 function actionsHtml(item, context) {
   const open = context.openRuns.has(item.key);
   const region = `${context.domId}-${item.key.replace(/[^\w-]/g, "-")}`;
   return `<li class="task-chat-item task-chat-actions${item.head ? " has-head" : ""}${open ? " is-open" : ""}"${rowsAttribute(item)}>
-  ${gutterHtml(item, context)}
   <div class="task-chat-column">
-    ${headHtml(item, item.rows[0].at, context)}
+    ${actionHeadHtml(item, context)}
     <button type="button" class="task-chat-run" data-task-chat-run="${esc(item.key)}" aria-expanded="${open}" aria-controls="${esc(region)}">
       <span class="task-chat-run-glyph" aria-hidden="true">${ICON_TERMINAL}</span>
       <span class="task-chat-run-label">${esc(actionRunLabel(item))}</span>
@@ -153,7 +155,6 @@ function actionsHtml(item, context) {
 
 const eventHtml = (item, context) =>
   `<li class="task-chat-item task-chat-event"${rowsAttribute(item)}>
-  <div class="task-chat-gutter"></div>
   <div class="task-chat-column"><span class="task-chat-event-text"><strong>${esc(actorName(item.actor, context))}</strong> ${esc(eventSentence(item.row, context))}</span>${timeHtml(item.row.at)}</div>
 </li>`;
 

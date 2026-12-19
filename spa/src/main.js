@@ -10,7 +10,7 @@ import "./styles.css";
 import { $ } from "./dom.js";
 import { initBuildChannel } from "./core/buildChannel.js";
 import { App, followNotificationLink, go, initRouter } from "./app.js";
-import { initDevicePicker } from "./devices.js";
+import { mountDeviceFilterCache } from "./core/deviceFilter.js";
 import { installPushOpenListener, registerPushWorker } from "./push.js";
 import { startPushKeySync } from "./core/pushKeySync.js";
 import { createVersionWatcher, fetchServedVersion } from "./core/version.js";
@@ -74,7 +74,7 @@ if (location.pathname.startsWith("/app")) {
 // route reads it, and its approve screen opens over whatever the page shows.
 watchPairLinks(window, openPairingLink);
 initRouter();
-initDevicePicker();
+void mountDeviceFilterCache();
 // Load captures saved by earlier builds so they can flush after connection.
 initCompose();
 mountConnectionStatus();

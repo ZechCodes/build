@@ -135,6 +135,23 @@ describe("opening an agent's conversation", () => {
     expect(host.selectedConversationKey()).toBe(chatRowKey("dev-1/p-1", "agent-2"));
   });
 
+  it("keeps the page's URL and selection when Projects opens a conversation over its own page", () => {
+    const pageRoute = workspace("w-1", { agent: "page-agent" });
+    const pageSelection = standOn(pageRoute);
+    const origin = { key: "project-agent:dev-1/p-1", projectKey: "dev-1/p-1" };
+    host.openConversation(chatRow("w-1", "selected-agent"), { projectOrigin: origin });
+    const rail = mountAgentRail.mock.calls.at(-1)[1];
+    expect(rail.selection).not.toBe(pageSelection);
+    rail.selection.set("selected-agent");
+    expect(shell.standShell(App.route)).toBe(pageSelection);
+    expect(shell.chosenChat()).toMatchObject({ agentId: "selected-agent", projectOrigin: origin });
+    expect(location.hash).toBe(hashFromRoute(pageRoute));
+    host.closeConversation();
+    host.openConversation(taskRow("t-7"), { projectOrigin: { ...origin, key: "task:t-7" } });
+    host.closeConversation();
+    expect(location.hash).toBe(hashFromRoute(pageRoute));
+  });
+
   it("tells its subscribers, until they leave", () => {
     const heard = vi.fn();
     const leave = host.subscribeConversation(heard);

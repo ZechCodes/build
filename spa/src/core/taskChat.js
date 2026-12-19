@@ -108,7 +108,7 @@ export function mountTaskChat(host, options) {
 
   host.classList.add("task-chat");
   // The frame is fixed markup; the id is this module's own counter.
-  host.innerHTML = taskChatFrameHtml({ inputId });
+  host.innerHTML = taskChatFrameHtml({ inputId, hosted: options.hosted });
 
   const groups = () => assignableAgents(state.feed(), state.projectKey);
   const context = () => ({

@@ -1,9 +1,9 @@
 // The view area's toolbar: where you are standing, how to go somewhere else,
 // and what the work you are standing in is doing.
 //
-// Project ancestry stays tied to the active route while the
-// workspace control and Jump open one picker. Its search focuses inside the
-// activating gesture, with persistence following the interaction.
+// Project ancestry stays tied to the active route. The workspace control
+// and panel search open one picker. Search focuses inside the activating
+// gesture, with persistence following the interaction.
 //
 // Right: a slot the standing view can fill with its own verb — a branch's
 // Done, say. The working-time ticker
@@ -67,6 +67,8 @@ import { patchElement } from "./domPatch.js";
 
 const SCOPE_ADDRESS = uiAddress({ view: "toolbar", kind: "filter", sub: "project" });
 const MENU_ADDRESS = uiAddress({ view: "toolbar", kind: "menu", sub: "jump" });
+const WORKSPACE_SWITCHER = '[data-select="workspace"]';
+const PANEL_SEARCH = "[data-inbox-jump]";
 
 // Every machine's rows: where you are standing, and what the project menu lists.
 let feed = { items: [], projects: [] };
@@ -80,7 +82,7 @@ let scopedProjectKey = null;
 // Each project's workspaces as its own machine last listed them, by project
 // key — two machines' `proj-1` are two projects with two sets.
 const workspacesByProject = new Map();
-let open = null; // { element, anchor, mode, dismiss } while the menu is up
+let open = null; // The active picker, including its trigger, scope and query.
 let mounted = false;
 let paintedIdentity = null; // what the bar's OWN markup was last built from — see paint()
 let verbRender = null; // (host) => void, the standing view's own verb-slot paint
@@ -352,15 +354,8 @@ const standingProject = () => ({ id: App.route.projectId, deviceId: App.route.de
 const plainActivation = (event) => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0;
 
 function wireToolbar(host) {
-  if (open) {
-    open.anchor = host.querySelector(`[data-select="${open.select}"]`) || open.anchor;
-    open.anchor.setAttribute("aria-expanded", "true");
-    positionToolbarPopup(open.element, open.anchor);
-  }
-  for (const control of host.querySelectorAll('[data-select="workspace"], [data-select="project"]')) control.onclick = (event) => {
-    event.stopPropagation();
-    activateSwitcher(control);
-  };
+  const control = host.querySelector(WORKSPACE_SWITCHER);
+  if (control) wireWorkspaceSwitcher(control);
   const project = host.querySelector("[data-project-return]");
   if (project) project.onclick = (event) => {
     if (!plainActivation(event)) return;
@@ -372,29 +367,44 @@ function wireToolbar(host) {
   };
 }
 
-/** Open the picker from a control, or close the one that control opened.
- *  Says whether it is open now. */
-function toggleJumpMenu(anchor, list) {
+function wireWorkspaceSwitcher(control) {
+  if (open?.select === "workspace") {
+    open.trigger = control;
+    control.setAttribute("aria-expanded", "true");
+  }
+  control.onclick = (event) => {
+    event.stopPropagation();
+    // A switcher on the page puts the floating panel away.
+    setPanelOpen(false);
+    togglePicker(control, "workspace");
+  };
+}
+
+function visibleElement(element) {
+  if (!element?.isConnected || element.closest("[hidden], [inert]")) return null;
+  return element.checkVisibility?.({ visibilityProperty: true }) === false ? null : element;
+}
+
+const panelSearch = () => visibleElement($(PANEL_SEARCH));
+const panelOpener = () => visibleElement($("#inbox-open"));
+const pickerAnchor = () => visibleElement(open?.trigger) || $("#toolbar");
+
+function togglePicker(trigger, select) {
   closeWorkspaceActions();
-  if (open?.anchor === anchor) {
+  if (trigger && open?.trigger === trigger) {
     closeMenu({ restoreFocus: true });
-    return false;
+    return;
   }
   removeMenu(false);
   // Focus precedes IndexedDB and animation to summon the touch keyboard.
-  openJumpMenu(anchor, { list, focus: true });
-  return true;
+  openPicker(trigger, { select, focus: true });
+  saveOpenMenu();
 }
 
-function activateSwitcher(control) {
-  // The bar's switcher is the page's: a panel floating over the page gives way.
-  setPanelOpen(false);
-  if (toggleJumpMenu(control, MENU_FOR_SELECTOR[control.dataset.select])) saveOpenMenu();
-}
-
-/** The same picker from a control outside the bar (the inbox header's Jump). */
+/** Panel search and Ctrl+K / Cmd+K open the global scope. The shortcut can
+ * still open it directly when the panel's list is out of reach. */
 export function openJumpFrom(anchor) {
-  toggleJumpMenu(anchor, "projects");
+  togglePicker(anchor, "project");
 }
 
 const globalShortcut = (event) => (event.ctrlKey || event.metaKey) && ["k", "n"].includes(event.key.toLowerCase())
@@ -415,10 +425,8 @@ function dispatchGlobalShortcut(event) {
     openCreate({ fromShortcut: true });
     return;
   }
-  const control = document.querySelector('[data-select="project"]');
-  if (!control) return;
   event.preventDefault();
-  activateSwitcher(control);
+  openJumpFrom(panelSearch());
 }
 
 function updateProjectReturnLink(host) {
@@ -444,16 +452,14 @@ async function openProjectPage(project, { newEntry = false } = {}) {
 
 // ---- the menu each selector opens -------------------------------------------
 
-function menuShell(anchor) {
+function menuShell() {
   const element = document.createElement("div");
   element.className = "tbmenu tb-picker";
   element.setAttribute("role", "dialog");
   element.setAttribute("aria-modal", "true");
   element.setAttribute("aria-label", "Jump to project or workspace");
   document.body.append(element);
-  const dismiss = watchToolbarPopup(element, () => open?.anchor || anchor,
-    (restoreFocus) => closeMenu({ restoreFocus }));
-  return { element, anchor, dismiss };
+  return element;
 }
 
 // Active interaction has to settle before its asynchronous persistence echo.
@@ -468,19 +474,28 @@ function closeMenu({ restoreFocus = false, persist = true } = {}) {
 
 function removeMenu(restoreFocus) {
   if (!open) return;
-  const anchor = open.anchor;
-  anchor.setAttribute("aria-expanded", "false");
-  open.dismiss();
-  open.element.remove();
+  const { trigger, previousFocus, dismiss, element } = open;
+  trigger?.setAttribute("aria-expanded", "false");
+  dismiss();
+  element.remove();
   open = null;
-  if (restoreFocus && anchor?.isConnected) anchor.focus();
+  if (restoreFocus) restorePickerFocus(trigger, previousFocus);
+}
+
+function restorePickerFocus(trigger, previousFocus) {
+  const fallback = previousFocus === document.body ? panelOpener() : visibleElement(previousFocus);
+  const target = visibleElement(trigger) || fallback || panelOpener();
+  target?.focus({ preventScroll: true });
 }
 
 const localScopeKey = () => routeProjectKey(App.route) || scopedProject()?.projectKey || null;
 
-function openJumpMenu(anchor, { list, query = "", projectKey = localScopeKey(), focus = false }) {
-  open = { ...menuShell(anchor), select: anchor.dataset.select, list, query, projectKey };
-  anchor.setAttribute("aria-expanded", "true");
+function openPicker(trigger, { select, list = PICKER_START_LIST[select], query = "", projectKey = localScopeKey(), focus = false }) {
+  const element = menuShell();
+  open = { element, trigger, select, list, query, projectKey, previousFocus: document.activeElement };
+  open.dismiss = watchToolbarPopup(element, pickerAnchor,
+    (restoreFocus) => closeMenu({ restoreFocus }), { trigger: () => open?.trigger });
+  trigger?.setAttribute("aria-expanded", "true");
   paintMenuShell(list === "workspaces" ? scopedGroup() : null);
   if (focus) open.element.querySelector(".tb-filter").focus();
   paintMenu();
@@ -494,12 +509,16 @@ function applyMenuRecord(saved) {
   const list = restoredMenuList(saved);
   const query = typeof saved.query === "string" ? saved.query : "";
   const projectKey = typeof saved.projectKey === "string" ? saved.projectKey : localScopeKey();
-  openJumpMenu(anchor, { list, query, projectKey });
+  openPicker(anchor, { select: saved.select, list, query, projectKey });
 }
 
-const restoredMenuAnchor = (select) => Object.hasOwn(MENU_FOR_SELECTOR, select)
-  ? $("#toolbar")?.querySelector(`[data-select="${select}"]`) : null;
-const restoredMenuList = (saved) => Object.hasOwn(MENU_SHELLS, saved.list) ? saved.list : MENU_FOR_SELECTOR[saved.select];
+function restoredMenuAnchor(select) {
+  if (select === "project") return panelSearch();
+  if (select === "workspace") return visibleElement($("#toolbar")?.querySelector(WORKSPACE_SWITCHER));
+  return null;
+}
+
+const restoredMenuList = (saved) => Object.hasOwn(MENU_SHELLS, saved.list) ? saved.list : PICKER_START_LIST[saved.select];
 
 function saveOpenMenu() {
   const { select, list, query, projectKey } = open;
@@ -537,7 +556,7 @@ function paintMenu() {
   open.entries = entries;
   reconcileMenuRows(entries);
   if (open.list === "workspaces") updateLocalDetails(group);
-  positionToolbarPopup(open.element, open.anchor);
+  positionToolbarPopup(open.element, pickerAnchor());
 }
 
 const pickerRows = (list) => [...list.querySelectorAll('a[href], button[data-navigation-browse-project]')];
@@ -672,6 +691,7 @@ async function navigateDestination(route, destination) {
   const hash = hashFromRoute(route);
   requestAnimationFrame(() => {
     if (hashFromRoute(App.route) !== hash) return;
+    setPanelOpen(false);
     // #root is the persistent main landmark. Cache-first async renderers may
     // replace headings after navigation has already been accepted.
     const target = $("#root");
@@ -862,10 +882,8 @@ function workspaceMenuShellHtml(group) {
     </div>`;
 }
 
-/** Which list each selector opens. A selector is a kind, so it is a table
- *  rather than a chain; a trigger this table does not name opens the workspace
- *  list, which is the bar's own. */
-const MENU_FOR_SELECTOR = {
+// The saved trigger names also identify each picker's initial scope.
+const PICKER_START_LIST = {
   project: "projects",
   workspace: "workspaces",
 };

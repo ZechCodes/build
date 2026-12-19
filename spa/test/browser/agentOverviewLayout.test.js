@@ -34,7 +34,7 @@ const rects = () => {
   };
   const action = rect("#workspace-action");
   return {
-    page: rect("#view"), host: rect("#conversation-host"), panel: rect(".rail-panel"),
+    page: rect("#view"), side: rect("#side-panel"), host: rect("#conversation-host"), panel: rect(".rail-panel"),
     pageHit: document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2)?.id || null,
   };
 };
@@ -111,8 +111,10 @@ it("shows the agent overview in the conversation's own box, docked and floating"
     await page.waitForFunction(railSettled, null, { timeout: 5000 });
     const floatingOverview = await page.evaluate(rects);
     assert.equal(floatingOverview.pageHit, "workspace-action");
-    assert.ok(floatingOverview.page.x <= floatingOverview.panel.x
-      && floatingOverview.panel.x + floatingOverview.panel.width < floatingOverview.page.x + floatingOverview.page.width,
+    assert.equal(floatingOverview.side.x, 0, "the floating side panel starts at the viewport edge");
+    const floatingRight = floatingOverview.panel.x + floatingOverview.panel.width;
+    assert.ok(floatingOverview.page.x < floatingRight
+      && floatingRight < floatingOverview.page.x + floatingOverview.page.width,
       "the floating overview lies over the page, which has the side panel's room too");
     assert.ok(floatingOverview.page.width > dockedOverview.page.width, "the page takes the room the dock had");
 

@@ -2,7 +2,7 @@
 // ring, and the words for both.
 //
 // The whole of the decision lives here so it can be read and tested without a
-// document: the icon (core/connectionStatusIcon.js) draws what this answers and
+// document: the icon (connectionStatus.js) draws what this answers and
 // decides nothing of its own.
 //
 // Three states, which are the three things that can be true of an account's
@@ -77,29 +77,24 @@ const connectedLabel = (connectedCount) => {
  *  not a failure. */
 export const OFFLINE = "offline";
 
-/** What a connected machine's row says about HOW it is connected: straight to
- *  the machine, or through a TURN relay. A machine whose path nothing has
- *  answered for yet says the plain word — the reader is told what is known,
- *  and never guessed at. */
-const connectedLabelFor = (path, terminalTransport) => {
-  if (path === "https") {
-    return terminalTransport === "webrtc" ? "Connected HTTPS · Terminal over WebRTC" : "Connected HTTPS";
-  }
-  if (path === "turn") return "Connected TURN";
-  return path === "direct" ? "Connected WebRTC" : "Connected";
-};
+const transportLabels = new Map([
+  ["direct", "WebRTC"],
+  ["turn", "TURN"],
+  ["tunnel", "Tunnel"],
+]);
 
-/** What one row says about one machine. Short by design: a row has the room
- *  for a state, and the ring's own label is where the sentence is. */
-const rowLabel = (status, seconds, path, terminalTransport) => {
-  if (status === CONNECTED) return connectedLabelFor(path, terminalTransport);
-  if (status === OFFLINE) return "Offline";
+const transportLabel = (device) =>
+  (device.path === "custom" ? device.hostname : transportLabels.get(device.path)) || "Transport unknown";
+
+function rowLabel(status, seconds, device) {
+  if (status === CONNECTED) return transportLabel(device);
+  if (status === OFFLINE) return device?.idleLabel || "Offline";
   return status === WAITING && seconds > 0 ? `Reconnecting in ${seconds} s` : "Reconnecting";
-};
+}
 
 const rowFor = (id, name, status, seconds, device) => {
   const path = status === CONNECTED ? device?.path || null : null;
-  return { id, name, status, seconds, path, label: rowLabel(status, seconds, path, device?.terminalTransport) };
+  return { id, name, status, seconds, path, label: rowLabel(status, seconds, device) };
 };
 
 /** Every machine, in the account's own order, each with what is true of IT —

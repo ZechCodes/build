@@ -241,22 +241,25 @@ for (const { label, width, height } of [
   }, 60_000);
 }
 
-for (const { label, width, floating, nameX, groupedNameX } of [
-  { label: "pinned desktop", width: 1280, floating: false, nameX: 33, groupedNameX: 47 },
-  { label: "floating desktop", width: 1280, floating: true, nameX: 46, groupedNameX: 60 },
-  { label: "touch mobile", width: 390, floating: true, nameX: 46, groupedNameX: 60 },
+for (const { label, width, floating } of [
+  { label: "pinned desktop", width: 1280, floating: false },
+  { label: "floating desktop", width: 1280, floating: true },
+  { label: "touch mobile", width: 390, floating: true },
 ]) {
-  it(`preserves main's dotted and dotless name columns on ${label}`, async () => {
+  it(`preserves the Inbox and Projects name insets with and without status dots on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       for (const grouped of [false, true]) {
         await mountStatusDotInbox(page, basePath, { grouped, floating });
+        const panel = await page.locator("#side-panel").boundingBox();
+        expect(panel.x).toBe(0);
         const dotted = page.locator('[data-key="workspace:layout-device/attention"]');
         const dotless = await rowLayout(page.locator('[data-key="workspace:layout-device/read"]'));
         expect(dotless.dot).toBeNull();
-        // Measured in Chromium on main 403fadaba, with the same production fixture;
-        // the grouped column moved 4px left with #1215's tighter Projects-face inset.
-        expect(dotless.name.left).toBe(grouped ? groupedNameX : nameX);
+        // A floating panel's border offsets the rail by a pixel. Both layouts
+        // keep the same inset from the rail.
+        const rail = await page.locator("#inbox-rail").boundingBox();
+        expect(dotless.name.left - rail.x).toBe(grouped ? 37 : 23);
         for (const active of [false, true]) {
           await dotted.evaluate((row, active) => row.classList.toggle("active", active), active);
           const layout = await rowLayout(dotted);
@@ -268,7 +271,8 @@ for (const { label, width, floating, nameX, groupedNameX } of [
         await mountStatusDotInbox(page, basePath, { grouped: true, folded: true, floating });
         const head = page.locator(".inbox-project-head");
         const name = await head.locator(".inbox-project-name").boundingBox();
-        expect(name.x).toBe(groupedNameX);
+        const foldedRail = await page.locator("#inbox-rail").boundingBox();
+        expect(name.x - foldedRail.x).toBe(37);
         const fold = await head.locator(".inbox-fold").boundingBox();
         const dot = await head.locator(".inbox-status-dot").boundingBox();
         expect(dot.x + dot.width).toBeLessThan(fold.x);

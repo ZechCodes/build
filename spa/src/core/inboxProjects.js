@@ -99,16 +99,23 @@ const blockStands = (block, rows, nowMs) => block.running || block.unread
 const listedOnProjectsFace = (nowMs) => (entry) => entry.kind !== PROJECT_AGENT
   || entryIsRunning(entry) || entry.unreadCount > 0 || !!entry.descendantUnread || rowHasFreshActivity(entry, nowMs);
 
-/** One project's block: every listed entry shares the anchor ordering and
- * Recent partition, including a project-agent conversation with news. */
-function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, heldActiveKey) {
-  const agentEntry = rows.find((entry) => entry.kind === PROJECT_AGENT) || null;
-  const grouped = rows.filter(listedOnProjectsFace(nowMs)).sort(byAnchor);
+function partitionProjectRows(rows, nowMs, heldActiveKey, origin) {
+  const visible = listedOnProjectsFace(nowMs);
+  const heldChat = origin && !origin.heading ? origin.key : null;
+  const grouped = rows.filter((entry) => entry.key === heldChat || visible(entry)).sort(byAnchor);
+  const heldRow = origin?.recent ? heldActiveKey : heldChat || heldActiveKey;
   const entries = [];
   const recent = [];
   for (const entry of grouped) {
-    (workspaceIsRecent(entry, nowMs, heldActiveKey) ? recent : entries).push(entry);
+    (workspaceIsRecent(entry, nowMs, heldRow) ? recent : entries).push(entry);
   }
+  return { grouped, entries, recent };
+}
+
+/** Every listed row shares anchor ordering and Recent, including the agent. */
+function workspaceBlockFor(project, rows, tag, nowMs, runningTaskProjectKeys, heldActiveKey, origin) {
+  const agentEntry = rows.find((entry) => entry.kind === PROJECT_AGENT) || null;
+  const { grouped, entries, recent } = partitionProjectRows(rows, nowMs, heldActiveKey, origin);
   const block = {
     key: `project:${project.projectKey}`,
     id: project.id,
@@ -143,7 +150,7 @@ export function projectsUnreadCount(entries = [], projects = []) {
  *  project key and never by a name or a bare id: two machines each mint a
  *  `proj-1`, and two projects may share a name — which is what the device tag
  *  on the head is for. */
-export function workspaceProjectBlocks(entries = [], projects = [], devices = [], offlineDeviceIds = null, nowMs = Date.now(), runningTaskProjectKeys = new Set(), heldActiveKey = null, environmentNavigation = {}) {
+export function workspaceProjectBlocks(entries = [], projects = [], devices = [], offlineDeviceIds = null, nowMs = Date.now(), runningTaskProjectKeys = new Set(), heldActiveKey = null, environmentNavigation = {}, origin = null) {
   entries = visibleProjectRows(entries, projects);
   const named = projectsNamed(projects.filter(project => !projectIsArchived(project)), entries);
   const tags = deviceTags([...named.values()], devices, offlineDeviceIds);
@@ -155,6 +162,7 @@ export function workspaceProjectBlocks(entries = [], projects = [], devices = []
       nowMs,
       runningTaskProjectKeys,
       heldActiveKey,
+      origin?.projectKey === project.projectKey ? origin : null,
     ),
   ).map(block => ({ ...block, environmentIdentity: projectEnvironmentIdentity(named.get(block.projectKey), [...named.values()], { ...environmentNavigation, devices }) }))
     .sort(compareProjectBlocks);

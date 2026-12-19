@@ -263,3 +263,27 @@ it("refuses an environment upload on an old bridge before sealing and wipes the 
   await expect(sinks.service.stage(input)).rejects.toThrow();
   expect(sinks.sealUpload).not.toHaveBeenCalled(); expect(input.value).toBe("");
 });
+
+it("recovers an uncertain conversation row without sending a second create", async () => {
+  const call = vi.fn().mockRejectedValue(new Error("offline"));
+  const sinks = harness({ call });
+  const input = { name: projectMetadata.name, scope: "project", requestId: projectMetadata.request_id };
+  await expect(sinks.service.stage({ ...input, value: "synthetic first attempt" }))
+    .rejects.toMatchObject({ code: "stage_unresolved" });
+  sinks.metadata.findRequest.mockResolvedValue(projectMetadata);
+  const retry = { ...input, value: "synthetic retry input", retry: true };
+  await expect(sinks.service.stage(retry)).resolves.toEqual(projectMetadata);
+  expect(retry.value).toBe("");
+  expect(call).toHaveBeenCalledOnce();
+  expect(sinks.entries()).toEqual([projectMetadata]);
+});
+
+
+it("does not look up a first upload that was definitively refused", async () => {
+  const call = vi.fn().mockRejectedValue(Object.assign(new Error("refused"), { uncertain: false }));
+  const { service, metadata } = harness({ call });
+  await expect(service.stage({ name: projectMetadata.name, scope: "project", value: "synthetic value" }))
+    .rejects.toMatchObject({ code: "stage_refused" });
+  expect(metadata.refresh).not.toHaveBeenCalled();
+  expect(metadata.findRequest).not.toHaveBeenCalled();
+});

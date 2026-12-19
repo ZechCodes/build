@@ -84,7 +84,8 @@ it("opens the capability-gated attach menu and sends cache-rendered secret metad
     await modal.locator("[data-secret-reveal]").click();
     expect(await value.getAttribute("type")).toBe("text");
     await modal.locator('[name="secret-scope"][value="project"]').check();
-    await modal.locator("#secret-ttl").selectOption("3600");
+    await modal.locator("[data-expiry-clock]").click();
+    await modal.getByRole("button", { name: "1 hour", exact: true }).click();
     await modal.locator("[data-secret-submit]").click();
     await page.locator(".modal-secret").waitFor({ state: "detached" });
 
@@ -108,7 +109,7 @@ it("opens the capability-gated attach menu and sends cache-rendered secret metad
 });
 
 
-it("fits This environment scope and stages the user's choice as a metadata chip on mobile", async () => {
+it("stages two metadata chips under the same environment scope on mobile", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountSecretComposer(page, basePath);
     await page.evaluate(() => window.__secretComposer.control.setSecretAttachable(true));
@@ -118,8 +119,15 @@ it("fits This environment scope and stages the user's choice as a metadata chip 
     await page.locator("#secret-key").fill("ENV_TOKEN");
     await page.locator("#secret-value").fill("synthetic environment browser value");
     if (process.env.ENV_SECRET_SCREENSHOT) await page.screenshot({ path: process.env.ENV_SECRET_SCREENSHOT });
+    await page.locator("[data-secret-add]").click();
+    const second = page.locator("[data-secret-row]").last();
+    await second.getByLabel("Name").fill("ENV_SECOND");
+    await second.locator('input[name="secret-value"]').fill("another synthetic value");
     await page.locator("[data-secret-submit]").click();
-    expect((await page.locator(".secret-chip-label").textContent()).trim()).toBe("ENV_TOKEN · Environment · No expiry");
+    await page.locator(".modal-secret").waitFor({ state: "detached" });
+    expect((await page.locator(".secret-chip-label").allTextContents()).map(label => label.trim())).toEqual([
+      "ENV_TOKEN · Environment · No expiry", "ENV_SECOND · Environment · No expiry",
+    ]);
     expect(await page.evaluate(() => JSON.stringify(window.__secretComposer.cache))).not.toContain("synthetic environment browser value");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   }, { width: 390, height: 760 });
@@ -163,4 +171,155 @@ it("opens a project-only task modal without a conversation rail", async () => {
       expect(await browserSinkContains(page, needle)).toBe(false);
     }
   });
+});
+
+
+it.each([320, 900])("keeps two masked rows and linked local expiry controls usable at %spx", async (width) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountLayout(page, '<main><button id="attach" class="btn">Attach secret</button></main>', { basePath });
+    await loadBrowserModules(page, { secretUi: "src/core/secretComposer.js" }, basePath);
+    await page.evaluate(() => {
+      document.querySelector("#attach").onclick = () => window.__layoutModules.secretUi.openSecretModal({
+        mode: "task", stage: async ({ name, scope, ttlSeconds }) => {
+          (window.__taskStages ??= []).push({ name, scope, ttlSeconds });
+          return {};
+        },
+      });
+    });
+    await page.clock.setFixedTime(new Date(2026, 11, 19, 12, 30, 15));
+    await page.locator("#attach").click();
+    const modal = page.locator(".modal-secret");
+    await modal.locator("[data-secret-add]").click();
+    const first = modal.locator("[data-secret-row]").first();
+    const second = modal.locator("[data-secret-row]").last();
+    for (const [row, name] of [[first, "DEMO"], [second, "HOOK"]]) {
+      await row.getByLabel("Name").fill(name);
+      await row.locator('input[name="secret-value"]').fill("synthetic-placeholder");
+    }
+    const value = first.locator('input[name="secret-value"]');
+    await first.getByRole("button", { name: "Show secret" }).click();
+    expect(await value.getAttribute("type")).toBe("text");
+    expect(await value.evaluate(node => document.activeElement === node)).toBe(true);
+    const otherValue = second.locator('input[name="secret-value"]');
+    expect(await otherValue.getAttribute("type")).toBe("password");
+    await second.getByRole("button", { name: "Show secret" }).click();
+    expect(await value.getAttribute("type")).toBe("password");
+    expect(await otherValue.getAttribute("type")).toBe("text");
+    const clock = first.locator("[data-expiry-clock]");
+    const presets = first.locator("[data-expiry-options]");
+    const editor = first.locator("[data-expiry-custom]");
+    await clock.focus();
+    expect(await otherValue.getAttribute("type")).toBe("password");
+    await page.keyboard.press("Enter");
+    expect(await presets.isVisible()).toBe(true);
+    expect(await editor.isVisible()).toBe(false);
+    await page.keyboard.press("Escape");
+    expect(await presets.isVisible()).toBe(false);
+    expect(await clock.evaluate(node => document.activeElement === node)).toBe(true);
+    await clock.click();
+    await second.getByLabel("Name").click();
+    expect(await presets.isVisible()).toBe(false);
+    await clock.click();
+    await first.getByRole("button", { name: "Custom", exact: true }).click();
+    expect(await presets.isVisible()).toBe(false);
+    expect(await editor.isVisible()).toBe(true);
+    const date = first.locator("[data-expiry-date]");
+    const time = first.locator("[data-expiry-time]");
+    const duration = first.locator("[data-expiry-duration]");
+    const unit = first.locator("[data-expiry-unit]");
+    await duration.fill("24");
+    expect(await date.inputValue()).toBe("2026-12-20");
+    expect(await time.inputValue()).toBe("12:30:15");
+    await time.fill("12:31:16");
+    expect(await duration.inputValue()).toBe("24.016944444444");
+    await unit.selectOption("86400");
+    expect(await time.inputValue()).toBe("12:31:16");
+    await unit.selectOption("60");
+    expect(await time.inputValue()).toBe("12:31:16");
+    expect(await duration.inputValue()).toBe("1441.016666666667");
+    await duration.fill("0.5");
+    expect(await date.inputValue()).toBe("");
+    expect(await first.locator("[data-expiry-preview]").textContent()).toMatch(/1 minute to 30 days/);
+    await duration.fill("1");
+    expect(await date.inputValue()).toBe("2026-12-19");
+    expect(await time.inputValue()).toBe("12:31:15");
+    await duration.fill("43200");
+    expect(await date.inputValue()).toBe("2027-01-18");
+    await duration.fill("43200.016666666667");
+    expect(await date.inputValue()).toBe("");
+    await duration.fill("1440");
+    await date.fill("2026-12-21");
+    expect(await duration.inputValue()).toBe("2880");
+    await date.fill("2026-12-20");
+    await page.keyboard.press("Escape");
+    expect(await editor.isVisible()).toBe(false);
+    expect(await presets.isVisible()).toBe(false);
+    expect(await clock.evaluate(node => document.activeElement === node)).toBe(true);
+    const summary = first.locator("[data-expiry-summary]");
+    expect(await summary.textContent()).toMatch(/\b1 day\b/i);
+    await clock.click();
+    expect(await editor.isVisible()).toBe(true);
+    expect(await presets.isVisible()).toBe(false);
+    expect(await unit.inputValue()).toBe("60");
+    expect(await duration.inputValue()).toBe("1440");
+    expect(await date.inputValue()).toBe("2026-12-20");
+    expect(await time.inputValue()).toBe("12:30:15");
+    await clock.click();
+    expect(await editor.isVisible()).toBe(false);
+    expect(await presets.isVisible()).toBe(false);
+    expect(await summary.textContent()).toMatch(/\b1 day\b/i);
+    await clock.click();
+    await first.getByRole("button", { name: "Presets" }).click();
+    expect(await presets.isVisible()).toBe(true);
+    expect(await editor.isVisible()).toBe(false);
+    await page.keyboard.press("Escape");
+    expect(await presets.isVisible()).toBe(false);
+    expect(await editor.isVisible()).toBe(false);
+    await second.locator("[data-expiry-clock]").click();
+    await second.getByRole("button", { name: "7 days", exact: true }).click();
+    expect(await second.locator("[data-expiry-summary]").textContent()).toBe("7 days");
+    await second.locator("[data-expiry-clock]").click();
+    expect(await second.getByRole("button", { name: "7 days", pressed: true }).count()).toBe(1);
+    await page.keyboard.press("Escape");
+    expect(await second.locator("[data-expiry-options]").isVisible()).toBe(false);
+    if (process.env.SECRET_ROW_SCREENSHOTS) {
+      if (width === 320) await page.setViewportSize({ width, height: 740 });
+      await settled(page);
+      await page.screenshot({ path: `${process.env.SECRET_ROW_SCREENSHOTS}/secret-rows-${width}-collapsed.png` });
+      if (width === 320) await page.setViewportSize({ width, height: 640 });
+    }
+    await clock.click();
+    expect(await editor.isVisible()).toBe(true);
+    expect(await presets.isVisible()).toBe(false);
+    expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    expect(await modal.locator('input[type="password"]').count()).toBe(2);
+    if (process.env.SECRET_ROW_SCREENSHOTS) {
+      if (width === 320) await page.setViewportSize({ width, height: 740 });
+      await settled(page);
+      await page.screenshot({ path: `${process.env.SECRET_ROW_SCREENSHOTS}/secret-rows-${width}.png` });
+    }
+    await second.getByLabel("Name").fill("2HOOK");
+    await modal.locator("[data-secret-submit]").click();
+    const error = await modal.locator("[data-secret-error]").textContent();
+    expect(error).toMatch(/secret 2/i);
+    expect(error).toMatch(/re-enter.*values/i);
+    expect(await page.evaluate(() => window.__taskStages)).toBeUndefined();
+    expect(await first.getByLabel("Name").inputValue()).toBe("DEMO");
+    expect(await second.getByLabel("Name").inputValue()).toBe("2HOOK");
+    expect(await summary.textContent()).toMatch(/\b1 day\b/i);
+    expect(await second.locator("[data-expiry-summary]").textContent()).toBe("7 days");
+    expect(await modal.locator('input[type="password"]').evaluateAll(fields => fields.map(field => field.value)))
+      .toEqual(["", ""]);
+    await second.getByLabel("Name").fill("HOOK");
+    await first.locator('input[name="secret-value"]').fill("synthetic-placeholder");
+    await second.locator('input[name="secret-value"]').fill("synthetic-placeholder");
+    await modal.locator("[data-secret-submit]").click();
+    await modal.waitFor({ state: "detached" });
+    expect(await page.evaluate(() => window.__taskStages)).toEqual([
+      { name: "DEMO", scope: "project", ttlSeconds: 86400 },
+      { name: "HOOK", scope: "project", ttlSeconds: 604800 },
+    ]);
+    expect(await browserSinkContains(page, "synthetic-placeholder")).toBe(false);
+  }, { width, height: width === 320 ? 640 : 760 });
 });

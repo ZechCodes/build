@@ -6811,11 +6811,15 @@ with a truncated dismissal delta discards the stale window and reloads
 the latest page while preserving the local outbox.
 
 Secret attachments follow the same cache rule without sharing the file path.
-`secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live
-value exists only in the password field and the immediate sealed request: it is
-masked by default, a user-controlled toggle can reveal only the value still
-being typed, and close or submit wipes and re-masks the field. No later UI can
-retrieve a value.
+`secretComposer.js` owns the shared attachment dialog, including one scope
+selection and up to ten rows. A value can be revealed while its field has focus.
+Submit validates all rows, wipes the fields, and stages rows in order. After a
+partial upload, confirmed rows stay staged and the remaining values must be
+re-entered. A retry of the same row keeps the request ID so the staging service
+can recover a lost response. `secretExpiry.js` links the local date and time
+preview to the exact duration in seconds. The duration starts when the secret
+is attached or the message is sent. Dismissal wipes the live fields and any
+values still waiting to stage.
 `secretDrafts.js` stages and revokes descriptors, while `secretMetadataCache.js`
 stores metadata-only environment, project and conversation-generation records.
 Environment metadata has its own cache key even when names overlap; inherited

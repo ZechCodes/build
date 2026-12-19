@@ -83,13 +83,13 @@ export function createSecretDraftService(provided) {
     return displaySupported() ? cloneEntries(draft.read()) : [];
   }
 
-  function stageRequest({ name, value, scope = "agent", ttlSeconds = null }) {
+  function stageRequest({ name, scope = "agent", ttlSeconds = null, requestId = createRequestId() }) {
     const addressed = recipient();
     const context = stageContext(addressed);
     const environmentId = options.environmentId();
     if (scope === "environment" && capabilities()?.environmentScope !== true) throw safeError("invalid_scope", "Environment secrets are unavailable");
     const grant = grantFor(scope, addressed, projectId, environmentId);
-    return { addressed, context, grant, requestId: createRequestId(), name, value, ttlSeconds };
+    return { addressed, context, grant, requestId, name, ttlSeconds };
   }
 
   async function sealedRequest(request) {
@@ -103,11 +103,18 @@ export function createSecretDraftService(provided) {
         value: request.value,
       });
     } catch {
-      throw safeError("stage_unresolved", "The secret upload could not be confirmed");
+      throw safeError("stage_unavailable", "The secret upload could not be prepared");
     }
   }
 
-  async function createOrResolve(request, sealed, createSettled) {
+  async function findStage(request) {
+    const scopeAddress = requestQueryScope(projectId, request);
+    try { await metadata.refresh(scopeAddress, { requestIds: [request.requestId] }); } catch { /* Try the cached descriptor. */ }
+    try { return await metadata.findRequest?.(scopeAddress, request.requestId); }
+    catch { return null; }
+  }
+
+  async function createOrResolve(request, sealed, createSettled, retry) {
     try {
       const answer = await call("secrets.create", {
         request_id: request.requestId,
@@ -121,11 +128,10 @@ export function createSecretDraftService(provided) {
       });
       createSettled();
       return answer;
-    } catch {
+    } catch (error) {
       createSettled();
-      const scopeAddress = requestQueryScope(projectId, request);
-      try { await metadata.refresh(scopeAddress, { requestIds: [request.requestId] }); } catch { /* The lookup below decides. */ }
-      const answer = await metadata.findRequest?.(scopeAddress, request.requestId);
+      if (!retry && error?.uncertain === false) throw safeError("stage_refused", "The device refused the secret upload");
+      const answer = await findStage(request);
       if (answer) return answer;
       throw safeError("stage_unresolved", "The secret upload could not be confirmed");
     }
@@ -137,10 +143,15 @@ export function createSecretDraftService(provided) {
     if (!sameStage(descriptor, request.context, request.grant, request.requestId, request.name)) {
       throw safeError("stage_mismatch", "The secret upload returned different metadata");
     }
-    await metadata.upsert(descriptor, requestQueryScope(projectId, request));
-    if (!current()) throw safeError("stale_generation", "The recipient conversation changed");
-    draft.write([...cloneEntries(draft.read()), descriptor]);
-    return descriptor;
+    try {
+      await metadata.upsert(descriptor, requestQueryScope(projectId, request));
+      if (!current()) throw safeError("stale_generation", "The recipient conversation changed");
+      const held = cloneEntries(draft.read());
+      if (!held.some(entry => entry.secret_id === descriptor.secret_id)) draft.write([...held, descriptor]);
+      return descriptor;
+    } catch {
+      throw safeError("stage_unresolved", "The secret upload could not be confirmed");
+    }
   }
 
   async function stage(input) {
@@ -156,8 +167,17 @@ export function createSecretDraftService(provided) {
     try {
       if (!wireSupported()) throw safeError("stage_unavailable", "The secret could not be attached");
       request = stageRequest(input);
+      if (input.retry) {
+        const recovered = await findStage(request);
+        if (recovered) {
+          clear();
+          return await acceptStage(request, recovered);
+        }
+        if (!input.value || !current()) return null;
+      }
+      request.value = input.value;
       sealed = await sealedRequest(request);
-      return await acceptStage(request, await createOrResolve(request, sealed, clear));
+      return await acceptStage(request, await createOrResolve(request, sealed, clear, input.retry));
     } finally {
       sealed = "";
       clear();

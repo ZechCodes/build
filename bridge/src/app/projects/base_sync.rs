@@ -23,6 +23,7 @@ use crate::timing::LoggedAppLock;
 use crate::workspace::{TopologyRevision, WorkspaceSource};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -246,6 +247,32 @@ impl Synced {
 
     fn left_the_checkout(&self) -> bool {
         matches!(self.report.outcome, SyncOutcome::CheckoutLeft { .. })
+    }
+}
+
+pub(in crate::app) struct SourceSyncSettlementTiming {
+    install: Duration,
+    install_reconcile_publish: Duration,
+    checkout_handoff: Duration,
+    status_update: Duration,
+    status_persist: Duration,
+    status_reconcile_publish: Duration,
+}
+
+impl SourceSyncSettlementTiming {
+    fn append_to_hold(&self, line: &mut String) {
+        use std::fmt::Write as _;
+
+        for (phase, elapsed) in [
+            ("install", self.install),
+            ("install_reconcile_publish", self.install_reconcile_publish),
+            ("checkout_handoff", self.checkout_handoff),
+            ("status_update", self.status_update),
+            ("status_persist", self.status_persist),
+            ("status_reconcile_publish", self.status_reconcile_publish),
+        ] {
+            write!(line, " {phase}_ms={:.3}", elapsed.as_secs_f64() * 1000.).unwrap();
+        }
     }
 }
 
@@ -811,8 +838,18 @@ impl AppState {
                 Some(sync)
             })
             .collect();
-        LoggedAppLock::lock(state, "project.source_sync.settle")
-            .settle_source_syncs(synced, now_ms);
+        let timing = OnceCell::<SourceSyncSettlementTiming>::new();
+        let mut app =
+            LoggedAppLock::lock_with_suffix(state, "project.source_sync.settle", |line| {
+                if let Some(timing) = timing.get() {
+                    line.push_str(match pass {
+                        SyncPass::Due => " source_sync_pass=due",
+                        SyncPass::Requested => " source_sync_pass=requested",
+                    });
+                    timing.append_to_hold(line);
+                }
+            });
+        let _ = timing.set(app.settle_source_syncs(synced, now_ms));
     }
 
     fn source_sync_subjects(&mut self, pass: SyncPass, now_ms: i64) -> Vec<SyncSubject> {
@@ -919,12 +956,23 @@ impl AppState {
     /// still the one that was synced: a source removed, moved or rebased
     /// meanwhile is not written. A checkout a cut left is handed to the
     /// service.
-    pub(in crate::app) fn settle_source_syncs(&mut self, synced: Vec<Synced>, now_ms: i64) {
+    pub(in crate::app) fn settle_source_syncs(
+        &mut self,
+        synced: Vec<Synced>,
+        now_ms: i64,
+    ) -> SourceSyncSettlementTiming {
+        let install_start = Instant::now();
+        let mut install_reconcile_publish = Duration::ZERO;
         for sync in synced.iter().filter(|sync| sync.changed_repository()) {
             if let Some(refresh) = &sync.environments {
-                refresh.install(self);
+                refresh.install_with_board_note(self, |app, lists| {
+                    let started = Instant::now();
+                    app.note_board_lists_changed(lists);
+                    install_reconcile_publish += started.elapsed();
+                });
             }
         }
+        let handoff_start = Instant::now();
         for left in synced.iter().filter(|synced| synced.left_the_checkout()) {
             if left.is_current(self) {
                 self.request_source_sync(
@@ -933,6 +981,29 @@ impl AppState {
                 );
             }
         }
+        let update_start = Instant::now();
+        let wrote = self.update_source_sync_statuses(synced, now_ms);
+        let persist_start = Instant::now();
+        let (status_persist, status_reconcile_publish) = if wrote {
+            self.persist_source_syncs();
+            let publish_start = Instant::now();
+            self.note_board_lists_changed(BoardLists::PROJECTS);
+            (publish_start - persist_start, publish_start.elapsed())
+        } else {
+            (Duration::ZERO, Duration::ZERO)
+        };
+        SourceSyncSettlementTiming {
+            // Root invalidation can publish the board during each refresh.
+            install: (handoff_start - install_start).saturating_sub(install_reconcile_publish),
+            install_reconcile_publish,
+            checkout_handoff: update_start - handoff_start,
+            status_update: persist_start - update_start,
+            status_persist,
+            status_reconcile_publish,
+        }
+    }
+
+    fn update_source_sync_statuses(&mut self, synced: Vec<Synced>, now_ms: i64) -> bool {
         let mut wrote = false;
         for sync in synced.into_iter().filter(Synced::tells_the_timer) {
             if !sync.is_current(self) {
@@ -951,10 +1022,7 @@ impl AppState {
             ));
             wrote = true;
         }
-        if wrote {
-            self.persist_source_syncs();
-            self.note_board_lists_changed(BoardLists::PROJECTS);
-        }
+        wrote
     }
 
     /// `project.sync_source` — sync one source now, whatever the setting

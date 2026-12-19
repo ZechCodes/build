@@ -155,19 +155,21 @@ export function subscribeThreadReaders(listener) {
   };
 }
 
-const matches = (scope, deviceId, entityId, kind) => {
+const matchesAddress = (scope, deviceId, entityId, kind) => {
   const address = addressOf(scope.address);
-  return address?.deviceId === deviceId && address?.entityId === entityId
-    && address?.kind === kind && scope.active();
+  return address?.deviceId === deviceId && address?.entityId === entityId && address?.kind === kind;
 };
 
-export const visibleTreePaths = (deviceId, entityId) => [...new Set(
-  [...trees].filter((scope) => matches(scope, deviceId, entityId, "tree"))
+const treePaths = (deviceId, entityId, includes) => [...new Set(
+  [...trees].filter((scope) => matchesAddress(scope, deviceId, entityId, "tree") && includes(scope))
     .flatMap((scope) => scope.value()),
 )];
 
+export const visibleTreePaths = (deviceId, entityId) => treePaths(deviceId, entityId, (scope) => scope.active());
+export const mountedTreePaths = (deviceId, entityId) => treePaths(deviceId, entityId, alwaysActive);
+
 export const visibleWorkingDiff = (deviceId, entityId) =>
-  [...diffs].some((scope) => matches(scope, deviceId, entityId, "diff"));
+  [...diffs].some((scope) => matchesAddress(scope, deviceId, entityId, "diff") && scope.active());
 
 /** A mounted pane can stay connected while its root/tab is folded away. */
 export function syncPaneShown(element) {

@@ -90,6 +90,43 @@ it("removes a scoped legacy body subscription on document hide and restores it o
   await vi.waitFor(() => expect(read.mock.calls.filter(([method]) => method === "fs.tree")).toHaveLength(1));
 });
 
+it("shares overlapping Files wake reads and starts fresh for each newer hint", async () => {
+  await greet("3.35.0"); await mountFiles();
+  const { visibleSyncReads } = await import("../src/core/syncVisibleScopes.js");
+  const { applyDirectoryHint } = await import("../src/core/directoryPages.js");
+  const requests = [];
+  read.mockImplementation((method) => method === "fs.tree"
+    ? new Promise((resolve) => requests.push(resolve)) : Promise.resolve({}));
+  changeVisibility(true); await settle();
+  changeVisibility(false);
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  expect(host.querySelector('[data-path="held.txt"]')).not.toBeNull();
+
+  const readCached = vi.spyOn(cache, "readCached");
+  const overlapping = visibleSyncReads(deviceId).find(({ key }) => key.kind === "tree").read();
+  expect(readCached).toHaveBeenCalledWith(address("tree"));
+  await readCached.mock.results[0].value;
+  readCached.mockRestore();
+  try {
+    expect(requests).toHaveLength(1);
+    const files = { paths: ["new.txt"], truncated: false };
+    const firstHint = applyDirectoryHint({ deviceId, entityId, files });
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    const secondHint = applyDirectoryHint({ deviceId, entityId, files });
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    requests[2](listing("new.txt"));
+    await secondHint;
+    requests[1](listing("older-hint.txt"));
+    requests[0](listing("older-wake.txt"));
+    await Promise.all([firstHint, overlapping]);
+    expect((await cache.readCached(address("tree"))).value.entries).toEqual(listing("new.txt").entries);
+    await vi.waitFor(() => expect(host.querySelector('[data-path="new.txt"]')).not.toBeNull());
+  } finally {
+    requests.forEach((release) => release(listing()));
+    await overlapping;
+  }
+});
+
 it("retains modern root-free hints while folded and marks held cache stale without reading", async () => {
   await greet("3.35.0"); await mountFiles(); await toggleRoot();
   expect(liveKinds()).toContain("files.hints"); expect(liveKinds()).not.toContain("files"); read.mockClear();

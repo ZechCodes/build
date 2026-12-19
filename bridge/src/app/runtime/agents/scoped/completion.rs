@@ -1,7 +1,8 @@
 //! Admission for an authenticated report and a consumed task promotion.
 
 use crate::app::mcp::McpConversationGeneration;
-use crate::app::tracker::scoped::mutation::Mutation;
+use crate::app::scopes::{Reservation, ScopeKey, ScopeLevel, ScopeSet};
+use crate::app::tracker::scoped::mutation::{add_agent_claims, Mutation};
 use crate::app::{AppMutex, AppState};
 use crate::mcp::DoneStatus;
 use crate::timing::{FrameTimer, LockedFor};
@@ -49,4 +50,47 @@ fn ordinary_run(app: &AppState, entity: &str) -> bool {
                 && active.revising_stage_id.is_none()
                 && active.current_stage_id.is_none()
         })
+}
+
+pub(in crate::app) fn lock_promotion<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    mut app: LockedFor<'a, AppState>,
+    owner: &str,
+    agent: &str,
+) -> LockedFor<'a, AppState> {
+    if super::spawn::device(&app) {
+        return app;
+    }
+    for _ in 0..=3 {
+        let Some(required) = promotion_scope(&app, owner, agent) else {
+            break;
+        };
+        if app.reservation().set() == &required {
+            return app;
+        }
+        let grant = Reservation::from(app)
+            .recompute(state.scopes(), required, None)
+            .expect("unbounded task promotion admission");
+        app = timer.lock_reserved(state, grant);
+    }
+    drop(app);
+    timer.lock(state)
+}
+
+fn promotion_scope(app: &AppState, owner: &str, agent: &str) -> Option<ScopeSet> {
+    if app.device_lifecycle_dirty.get() {
+        return None;
+    }
+    let mut claims = add_agent_claims(app, ScopeSet::builder(), owner, agent)?;
+    if let Some(task) = app.pending_promotion_task(agent) {
+        let chain = app
+            .resolve_scope_owner(Some(&ScopeKey::Task(task.into())), None)
+            .ok()?;
+        if chain.project.as_deref() != app.projects.project_id_of(owner) {
+            return None;
+        }
+        claims = claims.exclusive(&chain, ScopeLevel::Task);
+    }
+    Some(claims.build())
 }

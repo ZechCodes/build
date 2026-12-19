@@ -296,23 +296,7 @@ fn waiting_on_rpc_mcp_contract_retry_preserves_saved_intent_and_refuses_replacem
         rpc(&mut app, "tasks.get", json!({"task_id":id}))["task"]["dependencies"]["blocked"],
         true
     );
-    for extra in [
-        json!({"assignee":null}),
-        json!({"note":"forged"}),
-        json!({"note":null}),
-        json!({"operation_id":null}),
-        json!({"operation_id":"replacement"}),
-    ] {
-        let mut args = json!({"task_id":id,"retry_deferred_id":intent_id});
-        args.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        assert_eq!(
-            app.handle(req("tasks.assign", args.clone()))["error_code"],
-            "invalid_params"
-        );
-        assert!(DoneServer::new("test").handle_message(&json!({"id":1,"method":"tools/call","params":{"name":"assign_task","arguments":args}}).to_string()).action.is_none());
-    }
+    assert_retry_rejects_replacement_fields(&mut app, id, intent_id);
     let retried = rpc(
         &mut app,
         "tasks.assign",
@@ -351,6 +335,30 @@ fn waiting_on_rpc_mcp_contract_retry_preserves_saved_intent_and_refuses_replacem
         ))["ok"],
         false
     );
+}
+
+fn assert_retry_rejects_replacement_fields(app: &mut AppState, task_id: &str, intent_id: &str) {
+    for extra in [
+        json!({"assignee":null}),
+        json!({"note":"forged"}),
+        json!({"note":null}),
+        json!({"operation_id":null}),
+        json!({"operation_id":"replacement"}),
+    ] {
+        let mut args = json!({"task_id":task_id,"retry_deferred_id":intent_id});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert_eq!(
+            app.handle(req("tasks.assign", args.clone()))["error_code"],
+            "invalid_params"
+        );
+        let handled = DoneServer::new("test").handle_message(
+            &json!({"id":1,"method":"tools/call","params":{"name":"assign_task","arguments":args}})
+                .to_string(),
+        );
+        assert!(handled.action.is_none());
+    }
 }
 
 #[test]

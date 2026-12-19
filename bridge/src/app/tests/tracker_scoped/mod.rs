@@ -227,7 +227,7 @@ fn board_move_waits_for_its_dependency_neighbors_ask_save() {
 }
 
 fn move_while_ask_is_parked(hold_dependent: bool) {
-    use super::{req, tracker, AppState, SessionSender};
+    use super::{req, tracker, SessionSender};
     use crate::test_support::off_lock::OffLockGate;
     use crate::timing::install_test_lock_witness;
     use std::sync::mpsc;
@@ -310,16 +310,7 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
     let moved_reply = move_worker.join().unwrap();
     let dismissal = first.join().unwrap();
 
-    assert!(still_pending);
-    if hold_dependent {
-        assert!(wait.is_ok(), "{wait:?}");
-        assert_eq!(saved_status, "backlog");
-        assert!(blocked);
-    } else {
-        assert_eq!(wait, Err(mpsc::RecvTimeoutError::Disconnected));
-        assert_eq!(saved_status, "done");
-        assert!(!blocked);
-    }
+    assert_board_move_before_ask_save(hold_dependent, wait, &saved_status, blocked, still_pending);
     assert_eq!(moved_reply["ok"], true, "{moved_reply}");
     assert_eq!(
         store.load_tracker_task(&moved).unwrap().unwrap().status,
@@ -333,6 +324,25 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
             .blocked
     );
     assert!(!ask_pending(&store, &ask));
+}
+
+fn assert_board_move_before_ask_save(
+    hold_dependent: bool,
+    wait: Result<(), std::sync::mpsc::RecvTimeoutError>,
+    status: &str,
+    blocked: bool,
+    still_pending: bool,
+) {
+    assert!(still_pending);
+    if hold_dependent {
+        assert!(wait.is_ok(), "{wait:?}");
+        assert_eq!(status, "backlog");
+        assert!(blocked);
+    } else {
+        assert_eq!(wait, Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
+        assert_eq!(status, "done");
+        assert!(!blocked);
+    }
 }
 
 fn scoped_tracker_handler(state: &std::sync::Arc<crate::app::AppMutex>) -> super::FrameHandler {

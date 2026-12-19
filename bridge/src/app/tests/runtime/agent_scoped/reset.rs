@@ -3,11 +3,14 @@
 mod retarget;
 
 use super::super::super::*;
+use crate::app::mcp::McpConversationGeneration;
 use crate::app::runtime::agents::scoped::drain;
 use crate::app::scopes::{ScopeKey, ScopeMode};
 use crate::app::tests::tracker::{filed, tracked};
 use crate::app::AppMutex;
 use crate::operation::OperationStatus;
+use crate::store::Store;
+use crate::tracker::Task;
 
 const RESET: &str = "conversation.reset";
 
@@ -202,36 +205,11 @@ fn check_completion_reset_order(done_first: bool) {
     let (_home, mut app, project) = tracked(dir.path());
     let task = filed(&mut app, &project, "completion facing reset");
     let task_id = task["id"].as_str().unwrap();
-    let assigned = app.handle(req(
-        "tasks.assign",
-        json!({
-            "task_id": task_id, "assignee": {"kind": "project_agent"},
-        }),
-    ));
-    assert_eq!(assigned["ok"], true, "{assigned}");
-    let dispatch = &assigned["result"]["dispatch"];
-    let owner = dispatch["entity_id"].as_str().unwrap();
-    let agent = dispatch["agent_id"].as_str().unwrap();
-    let operation = dispatch["operation_id"].as_str().unwrap();
-    let root = app.entity_agent_root(owner).unwrap();
-    let delivered = SessionLog::default();
-    insert_agent_tab(
-        &mut app,
-        &root,
-        owner,
-        agent,
-        DictatedSession::reporting(AgentStatus::Waiting).recording_into(&delivered),
-    );
+    let (generation, operation, delivered) = assign_completion_task(&mut app, task_id);
+    let owner = generation.entity_id.as_str();
+    let agent = generation.agent_id.as_str();
+    let operation = operation.as_str();
     let store = app.tracker_store().unwrap().clone();
-    let assignment = store
-        .delivery_intent_for_operation(operation)
-        .unwrap()
-        .unwrap();
-    let generation = app.mcp_conversation_generation(owner, agent).unwrap();
-    assert_eq!(
-        assignment.admitted.unwrap()["params"]["thread_id"],
-        generation.thread_id
-    );
     let params = reset_params(&app, owner, agent);
     app.initialize_snapshot_projection();
     app.initialize_read_context();
@@ -249,15 +227,7 @@ fn check_completion_reset_order(done_first: bool) {
     );
     let done = || super::report_done(&state, &generation, "Completed the assigned task");
     if done_first {
-        let reply = done();
-        assert!(reply.is_none(), "{reply:?}");
-        let app = state.lock().unwrap();
-        assert!(!app.task_completion_authority.contains_key(agent));
-        assert!(app.spent_task_completion_operations[agent].contains(operation));
-        assert_eq!(
-            store.load_tracker_task(task_id).unwrap().unwrap().status,
-            "in_review"
-        );
+        assert_done_consumed_authority(&state, &store, task_id, agent, operation, done());
     }
 
     let work = begin_reset(&state, &params).unwrap();
@@ -284,24 +254,97 @@ fn check_completion_reset_order(done_first: bool) {
         "{refused}"
     );
 
+    let expected_status = if done_first {
+        "in_review"
+    } else {
+        original.status.as_str()
+    };
+    assert_reset_cleared_completion(
+        &state,
+        &store,
+        &generation,
+        &original,
+        &receipt.operation_id,
+        expected_status,
+    );
+}
+
+fn assert_done_consumed_authority(
+    state: &AppMutex,
+    store: &Store,
+    task_id: &str,
+    agent: &str,
+    operation: &str,
+    reply: Option<Value>,
+) {
+    assert!(reply.is_none(), "{reply:?}");
+    let app = state.lock().unwrap();
+    assert!(!app.task_completion_authority.contains_key(agent));
+    assert!(app.spent_task_completion_operations[agent].contains(operation));
+    assert_eq!(
+        store.load_tracker_task(task_id).unwrap().unwrap().status,
+        "in_review"
+    );
+}
+
+fn assign_completion_task(
+    app: &mut AppState,
+    task_id: &str,
+) -> (McpConversationGeneration, String, SessionLog) {
+    let assigned = app.handle(req(
+        "tasks.assign",
+        json!({
+            "task_id": task_id, "assignee": {"kind": "project_agent"},
+        }),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+    let dispatch = &assigned["result"]["dispatch"];
+    let owner = dispatch["entity_id"].as_str().unwrap();
+    let agent = dispatch["agent_id"].as_str().unwrap();
+    let operation = dispatch["operation_id"].as_str().unwrap();
+    let root = app.entity_agent_root(owner).unwrap();
+    let delivered = SessionLog::default();
+    insert_agent_tab(
+        app,
+        &root,
+        owner,
+        agent,
+        DictatedSession::reporting(AgentStatus::Waiting).recording_into(&delivered),
+    );
+    let assignment = app
+        .tracker_store()
+        .unwrap()
+        .delivery_intent_for_operation(operation)
+        .unwrap()
+        .unwrap();
+    let generation = app.mcp_conversation_generation(owner, agent).unwrap();
+    assert_eq!(
+        assignment.admitted.unwrap()["params"]["thread_id"],
+        generation.thread_id
+    );
+    (generation, operation.to_owned(), delivered)
+}
+
+fn assert_reset_cleared_completion(
+    state: &AppMutex,
+    store: &Store,
+    generation: &McpConversationGeneration,
+    original: &Task,
+    operation: &str,
+    expected_status: &str,
+) {
+    let agent = generation.agent_id.as_str();
     let mut app = state.lock().unwrap();
     assert!(!app.task_completion_authority.contains_key(agent));
     assert!(!app.spent_task_completion_operations.contains_key(agent));
     assert!(store.operation(operation).unwrap().is_none());
-    app.consume_task_completion_operation(owner, agent, &receipt.operation_id);
+    app.consume_task_completion_operation(&generation.entity_id, agent, operation);
     app.begin_task_completion_turn(agent);
     assert!(!app.task_completion_authority.contains_key(agent));
     assert!(!app.pending_task_completion_authority.contains_key(agent));
     assert!(!app.dispatched_task.contains_key(agent));
-    let current = store.load_tracker_task(task_id).unwrap().unwrap();
-    assert_eq!(
-        current.status,
-        if done_first {
-            "in_review"
-        } else {
-            original.status.as_str()
-        }
-    );
+    let current = store.load_tracker_task(&original.id).unwrap().unwrap();
+    assert_eq!(current.status, expected_status);
     assert_eq!(current.assignee, original.assignee);
     assert_eq!(current.trackers, original.trackers);
     assert_eq!(

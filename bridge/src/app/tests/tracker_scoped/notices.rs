@@ -506,7 +506,7 @@ fn tracker_notices_keep_done_close_and_reopen_in_commit_order() {
         assert_eq!(result["ok"], true, "{result}");
     }
     assert!(current.is_open());
-    assert_eq!(current.trackers, [tracker.clone()]);
+    assert_eq!(current.trackers.as_slice(), std::slice::from_ref(&tracker));
     assert_eq!(
         task_notice_history(&store, &tracker, &task),
         ["done", "closed", "reopened"]

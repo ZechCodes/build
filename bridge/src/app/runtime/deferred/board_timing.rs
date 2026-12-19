@@ -11,8 +11,8 @@ pub(in crate::app) struct BoardNoticeTiming {
 }
 
 pub(in crate::app) enum BoardNoticePhase {
-    RegistryMarker,
-    RegistryReconcile,
+    // Slot zero stays in the log for the retired source-sync dirty marker.
+    RegistryReconcile = 1,
     SnapshotPrepare,
     SnapshotCommit,
     ReadMetadata,

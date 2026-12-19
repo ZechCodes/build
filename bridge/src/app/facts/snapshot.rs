@@ -12,7 +12,7 @@ use crate::changes::{BoardLists, EntityFacts, FactsRequest, ThreadTip, THREAD_PU
 use crate::thread::Thread;
 use serde_json::{json, Value};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
 #[derive(Clone, Default)]
@@ -370,6 +370,28 @@ impl PushFacts {
         }
     }
 
+    pub(in crate::app) fn source_sync_git_inputs(
+        &self,
+    ) -> BTreeMap<&Path, Vec<Option<&crate::source_sync::GitSyncInputs>>> {
+        let mut inputs = BTreeMap::<_, Vec<_>>::new();
+        for (entity, observed) in &self.observed {
+            let Some(evidence) = &observed.source_git else {
+                continue;
+            };
+            if let Some(path) = self
+                .subjects
+                .get(entity)
+                .and_then(|subject| subject.source_sync_root.as_deref())
+            {
+                inputs
+                    .entry(path)
+                    .or_default()
+                    .push(evidence.inputs.as_deref());
+            }
+        }
+        inputs
+    }
+
     pub(super) fn observation_generation(&self, entity: &str) -> Arc<()> {
         Arc::clone(
             self.observation_generations
@@ -505,6 +527,18 @@ impl PushFacts {
         self
     }
 
+    pub(in crate::app) fn with_source_sync_lists(
+        mut self,
+        projects: SharedJson,
+        environments: SharedJson,
+    ) -> Self {
+        let mut lists = self.lists.fields().expect("published list fields").clone();
+        lists.insert("projects".into(), projects);
+        lists.insert("environments".into(), environments);
+        self.lists = SharedJson::object(lists);
+        self
+    }
+
     fn lists(&self, requested: BoardLists) -> Value {
         let fields = [
             ("projects", requested.projects),
@@ -601,7 +635,12 @@ impl AppState {
         #[cfg(test)]
         let _checkouts_phase =
             crate::timing::phase_samples::phase("publication.push_facts.checkouts");
-        for (entity, subject) in subjects {
+        let source_roots = self
+            .projects
+            .live_source_paths()
+            .map(|path| self.cached_snapshot_root(path))
+            .collect::<BTreeSet<_>>();
+        for (entity, mut subject) in subjects {
             {
                 if let Entry::Vacant(entry) = snapshot.states.entry(entity.clone()) {
                     if let Some(state) = state(&entity) {
@@ -612,6 +651,9 @@ impl AppState {
             {
                 let mut scope = subject.terminal_scope();
                 scope.root = self.cached_snapshot_root(&scope.root);
+                if source_roots.contains(&scope.root) {
+                    subject.source_sync_root = Some(scope.root.clone());
+                }
                 snapshot.terminals.insert(
                     entity.clone(),
                     Arc::new(json!({"tabs": self.shell_tabs_for(&scope)})),
@@ -718,6 +760,7 @@ fn checkout_base(subject: &CheckoutSubject) -> Option<&str> {
 
 fn same_checkout(left: &CheckoutSubject, right: &CheckoutSubject) -> bool {
     left.root == right.root
+        && left.source_sync_root == right.source_sync_root
         && left.base_branch == right.base_branch
         && left.namespace == right.namespace
         && checkout_base(left) == checkout_base(right)

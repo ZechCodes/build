@@ -255,6 +255,19 @@ impl ProjectRegistry {
             .collect()
     }
 
+    /// Paths from live rows; a repository worker resolves their aliases off-lock.
+    pub(in crate::app) fn live_source_paths(&self) -> impl Iterator<Item = &Path> {
+        self.projects
+            .iter()
+            .flat_map(|project| &project.sources)
+            .chain(
+                self.environments
+                    .iter()
+                    .flat_map(|environment| &environment.sources),
+            )
+            .map(|source| source.path.as_path())
+    }
+
     /// A repoint replaces one owning record. Equal references belonging to
     /// siblings still constrain containment at the old directory.
     pub(in crate::app) fn registered_sources_except(

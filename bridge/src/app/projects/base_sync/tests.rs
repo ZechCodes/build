@@ -91,6 +91,7 @@ impl Fixture {
             vec![Synced {
                 subject,
                 report,
+                git_observation: None,
                 start: None,
                 environments: None,
                 moves: Vec::new(),
@@ -110,33 +111,18 @@ impl Fixture {
 
 #[test]
 fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
-    let mut fixture = fixture();
-    fixture.state.store =
-        Some(crate::store::Store::new(fixture._dir.path().join("store")).unwrap());
-    let upstream = init_repo_named(fixture._dir.path(), "upstream");
-    let second = init_repo_named(fixture._dir.path(), "second");
-    fixture.state.add_project(second.clone(), "main".into());
-    for path in [&fixture.source().path, &second] {
+    let (fixture, checkouts) = periodic_fixture();
+    for (checkout, upstream) in &checkouts {
         git_in(
-            path,
-            &["remote", "add", "origin", upstream.to_str().unwrap()],
+            upstream,
+            &["commit", "--allow-empty", "-qm", "advance upstream"],
         );
+        assert_ne!(head_of(checkout, "main"), head_of(upstream, "main"));
     }
+
     let state = fixture.state.shared();
-    let lines = crate::timing::capture_raw_holds_for_test(|| {
-        AppState::sync_sources(&state, SyncPass::Due, START_MS);
-    });
-    let holds: Vec<_> = lines
-        .iter()
-        .filter(|line| line.starts_with("app_lock_hold=project.source_sync.settle/"))
-        .collect();
-    assert_eq!(holds.len(), 1, "{lines:?}");
-    let line = holds[0];
-    let fields: HashMap<_, _> = line
-        .split_whitespace()
-        .filter_map(|field| field.split_once('='))
-        .collect();
-    assert_eq!(fields.get("source_sync_pass"), Some(&"due"));
+    let fields = service_hold(&state, SyncPass::Due, START_MS);
+    assert_eq!(fields["source_sync_pass"], "due");
     for field in [
         "install_ms",
         "install_reconcile_publish_ms",
@@ -145,43 +131,278 @@ fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
         "status_persist_ms",
         "status_reconcile_publish_ms",
     ] {
-        assert_hold_duration(fields[field]);
+        assert_hold_duration(&fields[field]);
     }
-    // Each checkout is both a project source and an environment source.
-    for field in ["refreshes_installed", "sources_changed"] {
-        assert_eq!(fields.get(field), Some(&"4"), "{field} in {line}");
+    assert_eq!(fields["sources_changed"], "2");
+    assert_eq!(fields["refreshes_installed"], "2");
+    assert_eq!(fields["install_board_calls"], "0");
+    assert_eq!(fields["status_board_calls"], "1");
+    assert_eq!(fields["status_snapshot_runs"], "1");
+    assert_eq!(fields["status_registry_runs"], "0");
+    assert_board_hold_durations(&fields, "install");
+    assert_board_hold_durations(&fields, "status");
+    assert_eq!(fields["status_registry_marker_ms"], "0.000");
+    for (checkout, upstream) in checkouts {
+        assert_eq!(head_of(&checkout, "main"), head_of(&upstream, "main"));
     }
-    for (prefix, count) in [("install", "4"), ("status", "1")] {
-        for field in ["board_calls", "registry_runs", "snapshot_runs"] {
-            assert_eq!(fields[format!("{prefix}_{field}").as_str()], count);
-        }
-        for phase in [
-            "registry_marker",
-            "registry_reconcile",
-            "snapshot_prepare",
-            "snapshot_commit",
-            "read_metadata",
-            "notice_watchers",
-        ] {
-            let wall = fields[format!("{prefix}_{phase}_ms").as_str()];
-            assert!(wall.parse::<f64>().unwrap() > 0., "{prefix}_{phase}={wall}");
-            let cpu = fields[format!("{prefix}_{phase}_cpu_ms").as_str()];
-            if cpu != "unavailable" {
-                assert_hold_duration(cpu);
-            }
-        }
+    assert_published_sync_status(&state, START_MS);
+}
+
+#[test]
+fn unchanged_source_sync_only_updates_status_rows() {
+    let (fixture, _) = periodic_fixture();
+    let state = fixture.state.shared();
+    AppState::sync_sources(&state, SyncPass::Due, START_MS);
+
+    let later = START_MS + 5 * MINUTE_MS;
+    let fields = service_hold(&state, SyncPass::Due, later);
+    for field in [
+        "sources_changed",
+        "refreshes_installed",
+        "install_board_calls",
+        "status_board_calls",
+        "install_snapshot_runs",
+        "status_snapshot_runs",
+    ] {
+        assert_eq!(fields[field], "0", "{field}");
     }
-    let app = state.lock().unwrap();
-    let status = app.projects.get(&fixture.project_id).unwrap().sources[0]
-        .sync_status
-        .as_ref()
+    assert_published_sync_status(&state, later);
+    {
+        let app = state.lock().unwrap();
+        let previous = app.read_view.load();
+        let delta = crate::app::read_view::SnapshotDelta::new(app.read_view.next_version());
+        assert!(
+            app.prepare_incremental_owner_snapshot(delta, &previous, &Default::default())
+                .is_some(),
+            "a sync timestamp must not require rebuilding the next owner projection"
+        );
+    }
+    let before = state.lock().unwrap().read_view.load();
+    service_hold(&state, SyncPass::Due, later);
+    let after = state.lock().unwrap().read_view.load();
+    assert!(Arc::ptr_eq(&before, &after), "same status republished");
+}
+
+#[test]
+fn a_tracking_ref_advance_counts_even_when_the_local_base_stays_put() {
+    let (fixture, checkouts) = periodic_fixture();
+    let (checkout, upstream) = &checkouts[0];
+    let state = fixture.state.shared();
+    AppState::sync_sources(&state, SyncPass::Due, START_MS);
+    let tracking_before = head_of(checkout, "origin/main");
+    git_in(
+        checkout,
+        &["commit", "--allow-empty", "-qm", "local commit"],
+    );
+    git_in(
+        upstream,
+        &["fetch", "-q", checkout.to_str().unwrap(), "main"],
+    );
+    git_in(upstream, &["reset", "--hard", "FETCH_HEAD"]);
+    let local = head_of(checkout, "main");
+    assert_ne!(local, tracking_before);
+
+    let fields = service_hold(&state, SyncPass::Due, START_MS + 5 * MINUTE_MS);
+
+    assert_eq!(head_of(checkout, "main"), local);
+    assert_eq!(head_of(checkout, "origin/main"), local);
+    assert_eq!(fields["sources_changed"], "1");
+    assert_eq!(fields["refreshes_installed"], "1");
+    assert_eq!(fields["status_board_calls"], "1");
+}
+
+#[test]
+fn a_configured_fetch_mapping_can_change_without_moving_the_base_or_tracking_ref() {
+    let (fixture, checkouts) = periodic_fixture();
+    let (checkout, _) = &checkouts[0];
+    let state = fixture.state.shared();
+    AppState::sync_sources(&state, SyncPass::Due, START_MS);
+    let main = head_of(checkout, "main");
+    git_in(
+        checkout,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "refs/heads/main:refs/remotes/mirror/main",
+        ],
+    );
+
+    let fields = service_hold(&state, SyncPass::Due, START_MS + 5 * MINUTE_MS);
+
+    assert_eq!(head_of(checkout, "main"), main);
+    assert_eq!(head_of(checkout, "origin/main"), main);
+    assert_eq!(head_of(checkout, "mirror/main"), main);
+    assert_eq!(fields["sources_changed"], "1");
+    assert_eq!(fields["status_board_calls"], "1");
+}
+
+#[test]
+fn changed_repository_observation_publishes_even_when_refs_stay_put() {
+    let (fixture, checkouts) = periodic_fixture();
+    let (checkout, upstream) = &checkouts[0];
+    let replacement = fixture._dir.path().join("new-origin");
+    git_in(
+        fixture._dir.path(),
+        &["clone", "-q", upstream.to_str().unwrap(), "new-origin"],
+    );
+    let state = fixture.state.shared();
+    AppState::sync_sources(&state, SyncPass::Due, START_MS);
+    let tracking = head_of(checkout, "origin/main");
+    git_in(
+        checkout,
+        &["remote", "set-url", "origin", replacement.to_str().unwrap()],
+    );
+
+    let fields = service_hold(&state, SyncPass::Due, START_MS + 5 * MINUTE_MS);
+
+    assert_eq!(head_of(checkout, "origin/main"), tracking);
+    assert_eq!(fields["sources_changed"], "1");
+    assert_eq!(fields["status_board_calls"], "1");
+    let view = state.lock().unwrap().read_view.load();
+    let projects = view.get_owned("project.list", "").unwrap();
+    let first = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["project_id"] == fixture.project_id)
         .unwrap();
-    assert_eq!(status.last_fetched_ms, Some(START_MS));
+    assert_eq!(first["sources"][0]["remote"], replacement.to_str().unwrap());
+}
+
+#[test]
+fn service_settlement_does_not_install_observations_for_a_moved_source() {
+    let (mut fixture, checkouts) = periodic_fixture();
+    let (checkout, upstream) = &checkouts[0];
+    git_in(
+        upstream,
+        &["commit", "--allow-empty", "-qm", "advance upstream"],
+    );
+    let source = fixture.source().id.clone();
+    fixture
+        .state
+        .request_source_sync(fixture.project_id.clone(), source);
+    let (gate, control) = crate::app::OffLockGate::new();
+    fixture.state.off_lock_repository_publication_gate = Some(gate);
+    let replacement = init_repo_named(fixture._dir.path(), "replacement");
+    let state = fixture.state.shared();
+
+    let fields = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| service_hold(&state, SyncPass::Requested, START_MS));
+        control.wait_for_arrival();
+        {
+            let mut app = state.lock().unwrap();
+            let mut sources = app.sources_for(&fixture.project_id).unwrap();
+            sources[0].path = replacement.clone();
+            assert!(app.projects.set_sources(&fixture.project_id, sources));
+            app.warm_snapshot_observations_for_test();
+        }
+        control.release();
+        worker.join().unwrap()
+    });
+
+    assert_eq!(head_of(checkout, "main"), head_of(upstream, "main"));
+    let app = state.lock().unwrap();
+    let current = &app.projects.get(&fixture.project_id).unwrap().sources[0];
+    assert_eq!(current.path, replacement);
+    assert_eq!(current.sync_status, None);
+    assert_eq!(fields["refreshes_installed"], "0");
+}
+
+fn periodic_fixture() -> (Fixture, [(PathBuf, PathBuf); 2]) {
+    let mut fixture = fixture();
+    fixture.state.store =
+        Some(crate::store::Store::new(fixture._dir.path().join("store")).unwrap());
+    let first = fixture.source().path.clone();
+    let second = init_repo_named(fixture._dir.path(), "second");
+    fixture.state.add_project(second.clone(), "main".into());
+    let checkouts = [(first, "upstream-one"), (second, "upstream-two")].map(|(path, name)| {
+        let upstream = fixture._dir.path().join(name);
+        git_in(
+            fixture._dir.path(),
+            &["clone", "-q", path.to_str().unwrap(), name],
+        );
+        git_in(
+            &path,
+            &["remote", "add", "origin", upstream.to_str().unwrap()],
+        );
+        (path, upstream)
+    });
+    (fixture, checkouts)
+}
+
+fn service_hold(state: &Arc<AppMutex>, pass: SyncPass, now_ms: i64) -> HashMap<String, String> {
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        AppState::sync_sources(state, pass, now_ms);
+    });
+    let holds: Vec<_> = lines
+        .iter()
+        .filter(|line| line.starts_with("app_lock_hold=project.source_sync.settle/"))
+        .collect();
+    assert_eq!(holds.len(), 1, "{lines:?}");
+    holds[0]
+        .split_whitespace()
+        .filter_map(|field| field.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+fn assert_published_sync_status(state: &Arc<AppMutex>, now_ms: i64) {
+    let app = state.lock().unwrap();
+    let view = app.read_view.load();
+    let persisted = app
+        .store
+        .as_ref()
+        .unwrap()
+        .load_source_syncs::<SyncStatus>()
+        .unwrap();
+    let pushes = crate::app::facts::entity_facts(
+        &app.facts_handle,
+        &[crate::changes::FactsRequest {
+            entity_id: crate::changes::BOARD_ITEM_ID.into(),
+            lists: BoardLists::PROJECTS,
+            ..Default::default()
+        }],
+    );
+    let pushed = pushes[0].state.as_ref().unwrap();
+    for (method, field, id) in [
+        ("project.list", "projects", "project_id"),
+        ("environment.list", "environments", "environment_id"),
+    ] {
+        let value = view.get_owned(method, "").unwrap();
+        assert_eq!(pushed[field], value[field]);
+        let rows = value[field].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{value}");
+        for row in rows {
+            let source = &row["sources"][0];
+            assert_eq!(source["sync"]["last_attempt_ms"], now_ms, "{row}");
+            assert_eq!(source["sync"]["last_fetched_ms"], now_ms, "{row}");
+            let key = status_key(row[id].as_str().unwrap(), source["id"].as_str().unwrap());
+            assert_eq!(persisted[&key].last_attempt_ms, now_ms);
+            assert_eq!(persisted[&key].last_fetched_ms, Some(now_ms));
+        }
+    }
 }
 
 fn assert_hold_duration(value: &str) {
     let parsed = value.parse::<f64>().unwrap();
     assert!(parsed.is_finite() && parsed >= 0., "{value}");
+}
+
+fn assert_board_hold_durations(fields: &HashMap<String, String>, prefix: &str) {
+    for phase in [
+        "registry_marker",
+        "registry_reconcile",
+        "snapshot_prepare",
+        "snapshot_commit",
+        "read_metadata",
+        "notice_watchers",
+    ] {
+        assert_hold_duration(&fields[&format!("{prefix}_{phase}_ms")]);
+        let cpu = &fields[&format!("{prefix}_{phase}_cpu_ms")];
+        if cpu != "unavailable" {
+            assert_hold_duration(cpu);
+        }
+    }
 }
 
 #[test]
@@ -195,6 +416,7 @@ fn cut_settlement_does_not_collect_service_sync_counters() {
         vec![Synced {
             subject,
             report: up_to_date(),
+            git_observation: None,
             start: None,
             environments: Some(refresh),
             moves: Vec::new(),
@@ -224,11 +446,13 @@ fn ordinary_board_note_reconciles_without_invoking_the_registry_observer() {
         Some(crate::store::Store::new(fixture._dir.path().join("store")).unwrap());
     fixture.state.mark_device_lifecycle_dirty().unwrap();
     assert!(fixture.state.device_lifecycle_dirty.get());
+    let before = fixture.state.device_lifecycle_revision.get();
     REGISTRY_OBSERVER_CALLS.with(|calls| calls.set(0));
 
     fixture.state.note_board_lists_changed(BoardLists::PROJECTS);
 
     assert!(!fixture.state.device_lifecycle_dirty.get());
+    assert_eq!(fixture.state.device_lifecycle_revision.get(), before + 1);
     assert_eq!(REGISTRY_OBSERVER_CALLS.with(|calls| calls.get()), 0);
 }
 
@@ -632,6 +856,7 @@ fn cut_settlement_does_not_request_sync_for_a_moved_source() {
                 behind: 1,
                 fetched: true,
             },
+            git_observation: None,
             start: None,
             environments: None,
             moves: Vec::new(),
@@ -647,3 +872,5 @@ fn cut_settlement_does_not_request_sync_for_a_moved_source() {
         "settling a saved input queued a sync of the replacement repository"
     );
 }
+
+mod publication;

@@ -77,7 +77,27 @@ impl AppState {
         self.invalidate_observed_repository_roots_with(roots, Self::note_board_lists_changed);
     }
 
-    pub(super) fn invalidate_observed_repository_roots_with(
+    pub(in crate::app) fn invalidate_source_sync_repository_roots(
+        &mut self,
+        roots: BTreeSet<PathBuf>,
+    ) -> crate::changes::BoardLists {
+        if roots.is_empty() {
+            return crate::changes::BoardLists::default();
+        }
+        self.invalidate_source_sync_checkout_observations(&roots);
+        self.workspaces.record_git_mutations(
+            &roots.into_iter().collect::<Vec<_>>(),
+            self.read_view.next_version(),
+        );
+        crate::changes::BoardLists {
+            projects: true,
+            workspaces: true,
+            environments: true,
+            ..Default::default()
+        }
+    }
+
+    pub(in crate::app) fn invalidate_observed_repository_roots_with(
         &mut self,
         roots: &[PathBuf],
         note_board: impl FnOnce(&Self, crate::changes::BoardLists),

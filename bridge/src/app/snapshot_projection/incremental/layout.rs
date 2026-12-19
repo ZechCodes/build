@@ -142,6 +142,29 @@ impl Layout {
         self.with_owner_inputs(app, |indexes, active| indexes.expand(active, requested))
     }
 
+    /// Keep a status-only publication compatible with the next incremental
+    /// build. Every other captured layout input keeps its original fence.
+    pub(super) fn refresh_source_sync_statuses(&mut self, app: &AppState) {
+        for (row, sources) in self.projects.iter_mut().zip(&mut self.project_sources) {
+            let Some(project) = row["id"].as_str().and_then(|id| app.projects.get(id)) else {
+                continue;
+            };
+            if let Some(next) = super::source_sync::patch_status_row(row, &project.sources) {
+                *row = next;
+            }
+            for source in sources {
+                if let Some(current) = project.sources.iter().find(|current| {
+                    current.id == source.id
+                        && current.path == source.path
+                        && current.base_branch == source.base_branch
+                        && current.is_git == source.is_git
+                }) {
+                    source.sync_status.clone_from(&current.sync_status);
+                }
+            }
+        }
+    }
+
     pub fn expand_owner_sets(
         &self,
         app: &AppState,

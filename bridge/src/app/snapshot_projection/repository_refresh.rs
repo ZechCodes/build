@@ -15,7 +15,11 @@ pub(in crate::app) struct RepositoryRefresh {
 
 enum RefreshState {
     Pending(ProjectSnapshotRefresh, Vec<PathBuf>),
-    Observed(RenderedProjectSnapshotRefresh, Vec<PathBuf>),
+    Observed(
+        RenderedProjectSnapshotRefresh,
+        Vec<PathBuf>,
+        Option<RepositoryAliases>,
+    ),
     Taken,
 }
 
@@ -39,10 +43,38 @@ impl AppState {
             .collect()
     }
     pub(in crate::app) fn capture_repository_refresh(&self) -> RepositoryRefresh {
+        self.repository_refresh(self.capture_repository_roots())
+    }
+
+    pub(in crate::app) fn capture_source_sync_repository_refresh(&self) -> RepositoryRefresh {
+        let roots = self
+            .worktree_roots()
+            .into_values()
+            .chain(
+                self.projects
+                    .live_source_paths()
+                    .map(std::path::Path::to_owned),
+            )
+            .chain(
+                self.workspaces
+                    .list(None)
+                    .into_iter()
+                    .flat_map(|workspace| {
+                        workspace
+                            .directories
+                            .iter()
+                            .map(|directory| directory.path.clone())
+                    }),
+            )
+            .collect();
+        self.repository_refresh(roots)
+    }
+
+    fn repository_refresh(&self, roots: Vec<PathBuf>) -> RepositoryRefresh {
         RepositoryRefresh {
             state: Arc::new(Mutex::new(RefreshState::Pending(
                 self.capture_project_snapshot_refresh(),
-                self.capture_repository_roots(),
+                roots,
             ))),
             clock: self.read_view.clone(),
             #[cfg(test)]
@@ -68,6 +100,25 @@ impl RepositoryRefresh {
     /// Called after Git work, while its repository locks are still held. Both
     /// common-directory discovery and source/availability probes run off-lock.
     pub(in crate::app) fn observe(&self, roots: &[PathBuf]) {
+        self.observe_with(roots, |candidates| {
+            (affected_repository_roots(candidates, roots), None)
+        });
+    }
+
+    pub(in crate::app) fn observe_for_source_sync(&self, root: &std::path::Path) {
+        let roots = [root.to_path_buf()];
+        self.observe_with(&roots, |candidates| {
+            let aliases =
+                RepositoryAliases::observe(candidates.into_iter().chain(roots.iter().cloned()));
+            (aliases.expand(&roots[0]).cloned().collect(), Some(aliases))
+        });
+    }
+
+    fn observe_with(
+        &self,
+        roots: &[PathBuf],
+        affected_roots: impl FnOnce(Vec<PathBuf>) -> (Vec<PathBuf>, Option<RepositoryAliases>),
+    ) {
         let RefreshState::Pending(mut refresh, candidates) =
             std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
         else {
@@ -77,7 +128,7 @@ impl RepositoryRefresh {
         if let Some(gate) = &self.publication_gate {
             gate.arrive();
         }
-        let affected = affected_repository_roots(candidates, roots);
+        let (affected, aliases) = affected_roots(candidates);
         // Order observations when their read starts, rather than when a delayed
         // result settles. A prior read cannot overwrite a newer producer.
         refresh.version = self.clock.next_version();
@@ -87,7 +138,7 @@ impl RepositoryRefresh {
         }
         refresh.select_environment_edit("", roots);
         let observed = refresh.render();
-        *self.state.lock().unwrap() = RefreshState::Observed(observed, affected);
+        *self.state.lock().unwrap() = RefreshState::Observed(observed, affected, aliases);
     }
 
     /// Installation checks the current source inputs and the observation version
@@ -101,22 +152,94 @@ impl RepositoryRefresh {
         app: &mut AppState,
         note_board: impl FnOnce(&AppState, crate::changes::BoardLists),
     ) {
-        self.install_with_board_note_and_observer(app, note_board, || {});
-    }
-
-    pub(in crate::app) fn install_with_board_note_and_observer(
-        &self,
-        app: &mut AppState,
-        note_board: impl FnOnce(&AppState, crate::changes::BoardLists),
-        installed: impl FnOnce(),
-    ) {
-        if let RefreshState::Observed(refresh, roots) =
+        if let RefreshState::Observed(refresh, roots, _) =
             std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
         {
             app.install_project_snapshot_refresh(refresh);
             app.invalidate_observed_repository_roots_with(&roots, note_board);
-            installed();
         }
+    }
+
+    /// Settlement batches root invalidation across all service refreshes.
+    /// A stale source result may still have mutated the old repository on
+    /// disk. Keep those alias fences without installing its observations.
+    pub(in crate::app) fn install_for_source_sync(
+        &self,
+        app: &AppState,
+        current: bool,
+        git_changed: bool,
+        changes: &mut SourceSyncRepositoryChanges,
+    ) -> bool {
+        let RefreshState::Observed(refresh, roots, Some(aliases)) =
+            std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
+        else {
+            return false;
+        };
+        if git_changed {
+            changes.roots.extend(roots);
+        }
+        if !current {
+            return false;
+        }
+        let mut changed_observations = BTreeSet::new();
+        refresh.install_source_sync_observations(app, &mut changed_observations);
+        for path in &changed_observations {
+            changes.roots.extend(aliases.expand(path).cloned());
+        }
+        changes.aliases = Some(aliases);
+        git_changed || !changed_observations.is_empty()
+    }
+}
+
+#[derive(Default)]
+pub(in crate::app) struct SourceSyncRepositoryChanges {
+    roots: BTreeSet<PathBuf>,
+    aliases: Option<RepositoryAliases>,
+}
+
+impl SourceSyncRepositoryChanges {
+    pub(in crate::app) fn finish(mut self, app: &mut AppState) -> crate::changes::BoardLists {
+        if let Some(aliases) = self.aliases {
+            for path in app.unpublished_source_repositories() {
+                self.roots.extend(aliases.expand(&path).cloned());
+            }
+        }
+        app.invalidate_source_sync_repository_roots(self.roots)
+    }
+}
+
+/// Each observed path resolves to exactly one common Git directory. The
+/// observation may contain sibling repositories, so look up the path whose
+/// values changed instead of reusing the roots of the triggering sync.
+struct RepositoryAliases {
+    identities: BTreeMap<PathBuf, PathBuf>,
+    roots: BTreeMap<PathBuf, Vec<PathBuf>>,
+}
+
+impl RepositoryAliases {
+    fn observe(candidates: impl Iterator<Item = PathBuf>) -> Self {
+        let mut roots = BTreeMap::<_, Vec<_>>::new();
+        let identities = candidates
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|path| {
+                let identity = crate::source_sync::sync_lock_identity(&path);
+                roots
+                    .entry(identity.clone())
+                    .or_default()
+                    .push(path.clone());
+                (path, identity)
+            })
+            .collect();
+        Self { identities, roots }
+    }
+
+    fn expand<'a>(&'a self, path: &'a PathBuf) -> impl Iterator<Item = &'a PathBuf> + 'a {
+        self.identities
+            .get(path)
+            .and_then(|identity| self.roots.get(identity))
+            .map_or(std::slice::from_ref(path), Vec::as_slice)
+            .iter()
     }
 }
 

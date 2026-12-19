@@ -144,7 +144,7 @@ it("B4 duplicate project names expose their cached device qualifier", async () =
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
-it("B2 search and Close stay reachable after the touch keyboard reduces the viewport", async () => {
+it("B2 search and workspace rows stay reachable after the touch keyboard reduces the viewport", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath);
     await page.locator('[data-select="workspace"]').tap();
@@ -152,10 +152,9 @@ it("B2 search and Close stay reachable after the touch keyboard reduces the view
     await page.locator(".tb-filter").fill("Sibling");
     const bounds = await page.evaluate(() => {
       const box = (selector) => { const { top, bottom, height } = document.querySelector(selector).getBoundingClientRect(); return { top, bottom, height }; };
-      return { search: box(".tb-filter"), close: box("[data-menu-close]"), menu: box(".tbmenu"), list: box(".tbmenu-list"), viewport: innerHeight };
+      return { search: box(".tb-filter"), menu: box(".tbmenu"), list: box(".tbmenu-list"), viewport: innerHeight };
     });
     expect(bounds.search.top).toBeGreaterThanOrEqual(0);
-    expect(bounds.close.bottom).toBeLessThanOrEqual(bounds.viewport);
     expect(bounds.menu.bottom).toBeLessThanOrEqual(bounds.viewport);
     expect(bounds.list.height).toBeGreaterThan(30);
     await page.keyboard.press("Enter");

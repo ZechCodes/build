@@ -173,7 +173,8 @@ describe("workspace actions review entry", () => {
     state.feed.projects.push({ id: "project", deviceId: "away", projectKey: "away/project", name: "Build" });
     state.App.devices.push({ id: "away", name: "Desktop" });
     await mount();
-    menu().querySelector("[data-projects]").click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
     menu().querySelector('[data-navigation-browse-project="away/project"]').click();
     expect(menu().querySelector(".tb-scope strong").textContent).toContain("Desktop");
     expect(reviewButton()).toBeNull();
@@ -195,26 +196,25 @@ describe("workspace actions review entry", () => {
     await vi.waitFor(() => expect(menu()).toBeNull());
     await openJump();
     expect(reviewButton()).toBeNull();
-    expect(menu().querySelector(".tb-scope").hidden).toBe(true);
+    expect(menu().querySelector(".tb-scope")).toBeNull();
     expect(state.rpc).not.toHaveBeenCalled();
   });
 });
 
 describe("current breadcrumb and picker destinations", () => {
-  it.each(["link", "click"])("returns to the URL project's saved face when only its child roster identifies it (%s)", async (activation) => {
+  it.each(["link", "click"])("returns via the breadcrumb when only its child roster identifies the URL project (%s)", async (activation) => {
     const saved = { name: "project", deviceId: "device", projectId: "project", tab: "files", sourceId: "docs", file: "README.md", line: 12 };
     await rememberProjectRailRoute(saved);
     state.feed = { ...state.feed, projects: [state.feed.projects[1]] };
     deliver([workspace()]);
     await initToolbar();
-    await openJump();
-    const returned = menu().querySelector("[data-project-page]");
+    const returned = document.querySelector("[data-project-return]");
     expect(returned).not.toBeNull();
     if (activation === "link") {
       await vi.waitFor(() => expect(returned.getAttribute("href")).toBe(hashFromRoute(saved)));
     } else {
       returned.click();
-      await vi.waitFor(() => expect(state.go).toHaveBeenCalledExactlyOnceWith(saved, { newEntry: true, beforeCommit: expect.any(Function) }));
+      await vi.waitFor(() => expect(state.go).toHaveBeenCalledExactlyOnceWith(saved));
       expect(menu()).toBeNull();
     }
     expect(state.openCreateWorkspaceWizard).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("current breadcrumb and picker destinations", () => {
     if (action === "list") {
       expect(menu().querySelector('[data-workspace="device/foreign-work"]')).toBeNull();
       expect(menu().textContent).not.toContain("Other project's checkout");
-      expect(menu().querySelector(".tb-scope").hidden).toBe(true);
+      expect(menu().querySelector(".tb-scope")).toBeNull();
     } else {
       if (action === "create") {
         menu().querySelector('[data-create="workspace"]').click();
@@ -257,14 +257,12 @@ describe("current breadcrumb and picker destinations", () => {
     await initToolbar();
     await openJump();
     const filter = menu().querySelector(".tb-filter");
-    const projectLink = menu().querySelector("[data-project-page]");
+    const last = menu().querySelector("[data-manage-workspaces]");
     expect(document.activeElement).toBe(filter);
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(projectLink);
-    const last = menu().querySelector("[data-manage-workspaces]");
-    last.focus();
+    expect(document.activeElement).toBe(last);
     last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(menu().querySelector("[data-projects]"));
+    expect(document.activeElement).toBe(filter);
   });
 
   it("Enter from search activates Current without calling go", async () => {
@@ -298,14 +296,13 @@ describe("current breadcrumb and picker destinations", () => {
   it.each([
     { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "workspace", tab: "files", sourceId: "docs", file: "README.md", line: 12 },
     { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "workspace", tab: "tasks", taskId: "task", view: "board" },
-    { name: "project", deviceId: "device", projectId: "project", tab: "files", sourceId: "docs", file: "README.md", line: 12 },
   ])("closes a Current picker row without navigating or dropping context (%j)", async (standing) => {
     state.App.route = standing;
     const hash = hashFromRoute(standing);
     history.replaceState(null, "", hash);
     await initToolbar();
     await openJump();
-    const current = menu().querySelector(standing.name === "workspace" ? '[data-workspace="device/workspace"]' : "[data-project-page]");
+    const current = menu().querySelector('[data-workspace="device/workspace"]');
     expect(current.classList.contains("current")).toBe(true);
     current.click();
     await vi.waitFor(() => expect(menu()).toBeNull());

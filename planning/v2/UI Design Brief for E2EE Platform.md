@@ -122,9 +122,10 @@ Changes makes the work visible, without promising worker isolation.
 The linked amendment supplies the copy/route inventory, code contradictions,
 settled decisions and child acceptance tests. It supersedes the early Information
 Architecture, Task view and Terminal descriptions below within this scope.
-#523 owns navigation and breadcrumbs; its sibling picker shares cached
-workspace identities with the Workspaces face and does not duplicate its
-management controls.
+#523 owns navigation and breadcrumbs. The navbar workspace picker opens at
+search for the current project, with workspace rows, New workspace and Manage.
+The project breadcrumb opens the project. Inbox Jump searches across projects
+and can expand a project to browse its workspaces.
 
 
 **Product:** Build (getbuild.ing)

@@ -42,6 +42,11 @@ class FakeRunner:
         self.restart_intent = None
         self.transport_log = None
 
+    def capture(self, args, *, env, text):
+        assert text is False
+        result = self.run(args, env=env, check=False)
+        return subprocess.CompletedProcess(args, result.returncode, b"", result.stderr.encode())
+
     def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False):
         self.calls.append((args, cwd, env))
         output, code, stderr = "", 0, "secret stderr"

@@ -1,6 +1,7 @@
 """Exercise the real CLI and worker with no access to host service commands."""
 
 import json
+import os
 import shlex
 import shutil
 import signal
@@ -139,6 +140,62 @@ def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
     assert "systemd-run" not in result.stderr
     assert "hidden-value" not in result.stderr
     assert not (state / "stopped").exists()
+
+
+def test_worker_reports_install_failure_with_undecodable_output(tmp_path, isolated):
+    state, env = isolated
+    env["FIXTURE_SECRET"] = os.fsdecode(b"fixture-\xff-value")
+    (tmp_path / "install-service").write_text(
+        "printf 'private stdout \\377\\n'\n"
+        "printf 'helper note \\377\\nfixture-\\377-value\\n' >&2\n"
+        "echo 'install failed: cannot write service unit' >&2\n"
+        "exit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        "buildctl: install failed (exit 7)",
+        "helper note \ufffd",
+        "[redacted]",
+        "install failed: cannot write service unit",
+    ]
+    assert not (state / "stopped").exists()
+
+
+@pytest.mark.parametrize(
+    ("credential", "diagnostic"),
+    [
+        (b"\xa9fixture-first\r\nfixture-second", r"\303\251fixture-first\r\nfixture-second"),
+        (b"fixture-first\r\nfixture-second\xc3", r"fixture-first\nfixture-second\303\251"),
+    ],
+    ids=["starts-inside-code-point", "ends-inside-code-point"],
+)
+def test_worker_masks_inherited_bytes_that_join_utf8_neighbors(tmp_path, isolated, credential, diagnostic):
+    _, env = isolated
+    env["FIXTURE_SECRET"] = os.fsdecode(credential)
+    (tmp_path / "install-service").write_text(
+        f"printf 'helper {diagnostic} done\\n' >&2\n"
+        "echo 'install failed: cannot write service unit' >&2\n"
+        "exit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        "buildctl: install failed (exit 7)",
+        "helper [redacted]",
+        "[redacted] done",
+        "install failed: cannot write service unit",
+    ]
 
 
 def test_worker_redacts_install_urls_and_paths_before_reporting_failure(tmp_path, isolated):

@@ -3,6 +3,7 @@
 import hashlib
 from collections import deque
 from heapq import merge
+from itertools import accumulate
 import os
 from pathlib import Path
 import re
@@ -196,20 +197,48 @@ def diagnostic_field_spans(text, recoverable_reason):
             yield start, line_end
 
 
-def redact_diagnostic_spans(text, location_spans, *, recoverable_reason=None):
+def redact_diagnostic_spans(text, location_spans, inherited_spans, *, recoverable_reason=None):
     """Replace the union of sensitive spans without changing line boundaries."""
     spans = list(location_spans)
+    spans.extend(inherited_spans)
     spans.extend(match.span(1) for match in DIAGNOSTIC_BEARER_VALUE.finditer(text))
     spans.extend(diagnostic_jwt_spans(text))
     spans.extend(diagnostic_private_key_spans(text))
     spans.extend(diagnostic_field_spans(text, recoverable_reason or (len(text), len(text))))
-    for value in sensitive_environment_values():
-        spans.extend(literal_spans(text, value))
-        # Runner uses text mode, which normalizes the installer's CRLF and CR to LF.
-        if "\r" in value:
-            spans.extend(literal_spans(text, value.replace("\r\n", "\n").replace("\r", "\n")))
-
     return redact_spans(text, sorted(spans), preserve_lines=True)
+
+
+def normalize_diagnostic_newlines(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def decoded_spans(text, byte_spans):
+    """Map sorted byte spans to character ranges, covering any split character."""
+    widths = (len(char.encode("utf-8", "surrogateescape")) for char in text)
+    character_ends = enumerate(accumulate(widths), start=1)
+    index = offset = 0
+    for start, end in byte_spans:
+        while offset <= start:
+            index, offset = next(character_ends)
+        first = index - 1
+        while offset < end:
+            index, offset = next(character_ends)
+        yield first, index
+
+
+def decode_diagnostic_stderr(stderr: bytes):
+    """Match inherited credentials before UTF-8 decoding can join adjacent bytes."""
+    # Keep universal-newline matching for multiline credentials from text capture.
+    stderr = normalize_diagnostic_newlines(stderr)
+    credentials = {
+        normalize_diagnostic_newlines(os.fsencode(value))
+        for value in sensitive_environment_values()
+    }
+    matches = merge(*(literal_spans(stderr, value) for value in credentials))
+    byte_spans = list(merged_spans(matches, join_adjacent=True))
+    text = stderr.decode("utf-8", errors="surrogateescape")
+    spans = byte_spans if len(text) == len(stderr) else decoded_spans(text, byte_spans)
+    return text, spans
 
 
 def digest(path: Path) -> str:
@@ -218,13 +247,16 @@ def digest(path: Path) -> str:
 
 
 class Runner:
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, input_text=None):
+    def capture(self, args, *, cwd=None, env=None, input_data=None, text=True):
         try:
-            result = subprocess.run(
-                args, cwd=cwd, env=env, text=True, capture_output=True, input=input_text
+            return subprocess.run(
+                args, cwd=cwd, env=env, text=text, capture_output=True, input=input_data
             )
         except OSError as error:
             raise BuildctlError(f"cannot execute {Path(args[0]).name}") from error
+
+    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, input_text=None):
+        result = self.capture(args, cwd=cwd, env=env, input_data=input_text)
         if check and result.returncode:
             message = f"{Path(args[0]).name} failed (exit {result.returncode})"
             detail = (

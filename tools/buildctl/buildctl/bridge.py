@@ -18,6 +18,7 @@ from .registry import clean_environment, full_sha
 from .runtime import (
     BuildctlError,
     LogRedactor,
+    decode_diagnostic_stderr,
     digest,
     display_redacted_tail,
     redact,
@@ -138,11 +139,19 @@ def recoverable_install_reason_span(stderr):
     return len(stderr), len(stderr)
 
 
-def install_diagnostic_tail(stderr):
-    redacted = redact_diagnostic_spans(
-        stderr, install_location_spans(stderr), recoverable_reason=recoverable_install_reason_span(stderr)
+def install_diagnostics(stderr: bytes) -> tuple[str, bool]:
+    text, inherited_spans = decode_diagnostic_stderr(stderr)
+    # The last installer failure determines the hint, even outside the display tail.
+    reason = next(
+        (line for line in reversed(text.splitlines()) if line.startswith(INSTALL_FAILURE_PREFIXES)),
+        "",
     )
-    return display_redacted_tail(stderr, redacted)
+    redacted = redact_diagnostic_spans(
+        text, install_location_spans(text), inherited_spans,
+        recoverable_reason=recoverable_install_reason_span(text),
+    )
+    detail = display_redacted_tail(text, redacted)
+    return re.sub(r"[\udc80-\udcff]", "\ufffd", detail), reason.startswith(PAIRING_INSTALL_REFUSALS)
 
 
 @contextmanager
@@ -411,23 +420,11 @@ class Bridge:
         return {**record, "environment": self.env.name, **evidence}
 
     def install_service(self, binary, child_env):
-        result = self.runner.run(
-            [str(binary), "install-service"], env=child_env, check=False
-        )
+        result = self.runner.capture([str(binary), "install-service"], env=child_env, text=False)
         if not result.returncode:
             return
 
-        # The last installer failure determines the hint, even outside the display tail.
-        reason = next(
-            (
-                line
-                for line in reversed(result.stderr.splitlines())
-                if line.startswith(INSTALL_FAILURE_PREFIXES)
-            ),
-            "",
-        )
-        needs_pairing = reason.startswith(PAIRING_INSTALL_REFUSALS)
-        detail = install_diagnostic_tail(result.stderr)
+        detail, needs_pairing = install_diagnostics(result.stderr)
         message = [f"install failed (exit {result.returncode})"]
         if detail.strip():
             message.append(detail)

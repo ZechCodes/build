@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import pytest
 
-from buildctl.bridge import install_diagnostic_tail
+from buildctl.bridge import install_diagnostics
 from buildctl.runtime import BuildctlError, LogRedactor, Runner, diagnostic_tail, redact
 
 CARGO = [
@@ -23,6 +23,10 @@ CARGO = [
     "--bin",
     "build-bridge",
 ]
+
+
+def install_diagnostic_tail(text):
+    return install_diagnostics(text.encode("utf-8"))[0]
 
 
 @pytest.mark.parametrize("redactor", [redact, install_diagnostic_tail])
@@ -224,13 +228,13 @@ def test_install_diagnostics_process_dense_oversized_line_promptly():
         [sys.executable, "-c", """
 from time import process_time
 
-from buildctl.bridge import install_diagnostic_tail
+from buildctl.bridge import install_diagnostics
 
 field = "token=fixture-credential "
 line = field * (512 * 1024 // len(field)) + "x" * (512 * 1024 % len(field))
 stderr = line + ' password="fixture-opening\\nfixture-continuation"\\n'
 start = process_time()
-output = install_diagnostic_tail(stderr + "install failed: cannot write service unit")
+output, _ = install_diagnostics((stderr + "install failed: cannot write service unit").encode())
 elapsed = process_time() - start
 assert elapsed < 0.9, f"formatter used {elapsed:.3f}s of CPU time"
 print(output)
@@ -266,7 +270,7 @@ import os
 import sys
 from time import process_time
 
-from buildctl.bridge import install_diagnostic_tail
+from buildctl.bridge import install_diagnostics
 
 pattern, width = sys.argv[1], int(sys.argv[2])
 line = pattern * (width // len(pattern))
@@ -277,7 +281,7 @@ diagnostics = (line + "\\n") * (512 * 1024 // width)
 if pattern == "-----END ":
     diagnostics = "-----BEGIN PRIVATE KEY-----\\n" + diagnostics + "-----END PRIVATE KEY-----\\n"
 start = process_time()
-output = install_diagnostic_tail(diagnostics + "install failed: cannot write service unit")
+output, _ = install_diagnostics((diagnostics + "install failed: cannot write service unit").encode())
 elapsed = process_time() - start
 assert elapsed < 1.5, f"formatter used {elapsed:.3f}s of CPU time"
 print(output.splitlines()[-1])

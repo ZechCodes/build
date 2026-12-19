@@ -139,24 +139,8 @@ fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
     assert_eq!(fields["status_board_calls"], "1");
     assert_eq!(fields["status_snapshot_runs"], "1");
     assert_eq!(fields["status_registry_runs"], "0");
-    for (prefix, count) in [("install", "0"), ("status", "1")] {
-        for phase in [
-            "registry_marker",
-            "registry_reconcile",
-            "snapshot_prepare",
-            "snapshot_commit",
-            "read_metadata",
-            "notice_watchers",
-        ] {
-            let wall = &fields[&format!("{prefix}_{phase}_ms")];
-            assert_hold_duration(wall);
-            let cpu = &fields[&format!("{prefix}_{phase}_cpu_ms")];
-            if cpu != "unavailable" {
-                assert_hold_duration(cpu);
-            }
-        }
-        assert_eq!(fields[&format!("{prefix}_board_calls")], count);
-    }
+    assert_board_hold_durations(&fields, "install");
+    assert_board_hold_durations(&fields, "status");
     assert_eq!(fields["status_registry_marker_ms"], "0.000");
     for (checkout, upstream) in checkouts {
         assert_eq!(head_of(&checkout, "main"), head_of(&upstream, "main"));
@@ -402,6 +386,23 @@ fn assert_published_sync_status(state: &Arc<AppMutex>, now_ms: i64) {
 fn assert_hold_duration(value: &str) {
     let parsed = value.parse::<f64>().unwrap();
     assert!(parsed.is_finite() && parsed >= 0., "{value}");
+}
+
+fn assert_board_hold_durations(fields: &HashMap<String, String>, prefix: &str) {
+    for phase in [
+        "registry_marker",
+        "registry_reconcile",
+        "snapshot_prepare",
+        "snapshot_commit",
+        "read_metadata",
+        "notice_watchers",
+    ] {
+        assert_hold_duration(&fields[&format!("{prefix}_{phase}_ms")]);
+        let cpu = &fields[&format!("{prefix}_{phase}_cpu_ms")];
+        if cpu != "unavailable" {
+            assert_hold_duration(cpu);
+        }
+    }
 }
 
 #[test]

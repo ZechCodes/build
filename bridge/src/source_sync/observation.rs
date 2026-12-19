@@ -98,6 +98,21 @@ impl GitSyncObservation {
 }
 
 impl GitSyncInputs {
+    pub(crate) fn matches_checkout_head(&self, branch: Option<&str>, head: Option<&str>) -> bool {
+        let (Some(branch), Some(head)) =
+            (branch, head.and_then(|head| git2::Oid::from_str(head).ok()))
+        else {
+            return false;
+        };
+        match &self.head {
+            RefTip::Object(oid) => branch == "HEAD" && *oid == head,
+            RefTip::Symbolic(name) => {
+                name.strip_prefix(b"refs/heads/") == Some(branch.as_bytes())
+                    && self.refs.get(name) == Some(&RefTip::Object(head))
+            }
+        }
+    }
+
     pub(crate) fn read(path: &Path) -> Result<Self, git2::Error> {
         let mut repo = git2::Repository::open(path)?;
         let refs = repo

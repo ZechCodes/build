@@ -14,12 +14,21 @@ import time
 
 from .migrate import migration_lock
 from .registry import clean_environment, full_sha
-from .runtime import BuildctlError, LogRedactor, digest, redact
+from .runtime import BuildctlError, LogRedactor, diagnostic_tail, digest, redact
 from .service import service_manager
 
 
 CANDIDATE_FILE = "buildctl-candidate"
 PENDING_FILE = "buildctl-pending"
+
+# Bridge install-gate reasons for which pairing or approval can help.
+PAIRING_INSTALL_REFUSALS = (
+    "not installing: this device is not paired to an account",
+    "not installing: this device's pairing is waiting for approval",
+    "not installing: pairing is registered but not approved yet",
+    "not installing: this machine's earlier pairing is no longer valid:",
+    "not installing: the api reports this device approved but owned by no account",
+)
 
 
 @contextmanager
@@ -273,13 +282,7 @@ class Bridge:
         if install_runtime:
             self.install_runtime(binary, child_env)
         self.service.prepare_install()
-        result = self.runner.run(
-            [str(binary), "install-service"], env=child_env, check=False
-        )
-        if result.returncode:
-            raise BuildctlError(
-                "install failed; if unpaired, run bridge pair, approve on dev, then bridge deploy again"
-            )
+        self.install_service(binary, child_env)
         self.service.reload()
         self.service.stop_for_restart()
         cursor = LogCursor(self.env)  # The old process is stopped before the baseline.
@@ -292,6 +295,21 @@ class Bridge:
         )
         pending.unlink()
         return {**record, "environment": self.env.name, **evidence}
+
+    def install_service(self, binary, child_env):
+        result = self.runner.run(
+            [str(binary), "install-service"], env=child_env, check=False
+        )
+        if not result.returncode:
+            return
+
+        detail = diagnostic_tail(result.stderr)
+        message = [f"install failed (exit {result.returncode})"]
+        if detail.strip():
+            message.append(detail)
+        if any(line.startswith(PAIRING_INSTALL_REFUSALS) for line in detail.splitlines()):
+            message.append("If unpaired, run bridge pair, approve on dev, then bridge deploy again")
+        raise BuildctlError("\n".join(message))
 
     def install_runtime(self, binary, child_env):
         result = self.runner.run(

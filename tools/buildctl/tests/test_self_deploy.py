@@ -125,15 +125,18 @@ def test_surviving_caller_gets_verification_result(tmp_path, isolated):
 
 def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
     state, env = isolated
-    (tmp_path / "install-service").write_text("echo private-error >&2\nexit 1\n")
+    (tmp_path / "install-service").write_text(
+        "echo 'install failed: cannot write service unit token=hidden-value' >&2\nexit 1\n"
+    )
     result = subprocess.run(
         [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 1
     assert not result.stdout
-    assert "bridge pair" in result.stderr
+    assert "install failed: cannot write service unit token=[redacted]" in result.stderr
+    assert "bridge pair" not in result.stderr
     assert "systemd-run" not in result.stderr
-    assert "private-error" not in result.stderr
+    assert "hidden-value" not in result.stderr
     assert not (state / "stopped").exists()
 
 

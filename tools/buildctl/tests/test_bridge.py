@@ -27,7 +27,7 @@ class FakeRunner:
         self.installed = None
         self.auth = True
         self.active = True
-        self.install_failure = None
+        self.install_result = (0, "")
         self.build_ok = True
         self.ancestor = True
         self.mismatch = False
@@ -68,8 +68,7 @@ class FakeRunner:
                 "BRIDGE_RELAY_URL",
             }
             assert env["BRIDGE_CHANNEL"] == "dev"
-            if self.install_failure:
-                code, stderr = self.install_failure
+            code, stderr = self.install_result
         result = subprocess.CompletedProcess(args, code, output, stderr)
         if check and code:
             raise BuildctlError("command failed")
@@ -200,7 +199,7 @@ def test_deploy_shows_only_redacted_install_stderr_tail(setup):
     bridge, runner, _ = setup
     stderr = "".join(f"installer message {index}\n" for index in range(60))
     stderr += "token=synthetic-install-credential\ninstall failed: cannot write service unit\n"
-    runner.install_failure = (1, stderr)
+    runner.install_result = (1, stderr)
 
     with pytest.raises(BuildctlError) as caught:
         bridge.deploy()
@@ -228,7 +227,7 @@ def test_deploy_shows_only_redacted_install_stderr_tail(setup):
 def test_deploy_only_hints_for_actionable_pairing_refusals(setup, reason, pairing_hint):
     bridge, runner, _ = setup
     refusal = f"not installing: {reason}"
-    runner.install_failure = (1, f"installer warning\n{refusal}\n")
+    runner.install_result = (1, f"installer warning\n{refusal}\n")
 
     with pytest.raises(BuildctlError) as caught:
         bridge.deploy()
@@ -240,7 +239,7 @@ def test_deploy_only_hints_for_actionable_pairing_refusals(setup, reason, pairin
 
 def test_deploy_reports_exit_code_when_install_stderr_is_empty(setup):
     bridge, runner, _ = setup
-    runner.install_failure = (2, "")
+    runner.install_result = (2, "")
 
     with pytest.raises(BuildctlError) as caught:
         bridge.deploy()
@@ -393,14 +392,14 @@ def test_rollback_reverts_with_legacy_records_and_no_candidate(setup):
 
 def test_first_run_pairs_staged_candidate(setup):
     bridge, runner, _ = setup
-    runner.install_failure = (1, "not installing: this device is not paired to an account\n")
+    runner.install_result = (1, "not installing: this device is not paired to an account\n")
     with pytest.raises(BuildctlError, match="run bridge pair, approve on dev, then bridge deploy again"):
         bridge.deploy()
     assert bridge.records() == {"current": None, "previous": None}
     with pytest.raises(BuildctlError, match="no verified build"):
         bridge.rollback()
     assert "/approve-code" in bridge.pair()
-    runner.install_failure = None
+    runner.install_result = (0, "")
     bridge.deploy()
     assert bridge.records() == {"current": A, "previous": None}
     with pytest.raises(BuildctlError, match="previous"):

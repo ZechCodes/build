@@ -114,7 +114,6 @@ let environmentWatcher = null;
 const unwatched = new Map();
 const everyWatchedTaskRow = options => (watchedTasks?.entries(options) || [])
   .map(entry => ({ ...entry, key: taskConversationKey(entry) })).filter(entry => !heldAway(entry));
-// Tasks are followed on every machine; the Projects face lists the picker's.
 
 function heldAway(entry) {
   if (!unwatched.has(entry.key)) return false;

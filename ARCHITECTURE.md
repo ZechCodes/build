@@ -8302,7 +8302,7 @@ Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
 
-The Inbox face (#1610) shows one row per watched agent chat
+The Inbox (#1610) shows one conversation row per watched agent chat
 or watched task. `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the saved agent name, with
 `Project Agent` for an unnamed coordinator and the usual agent label for
@@ -8312,7 +8312,7 @@ other unnamed agents. Topic changes leave the heading stable.
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
-`inboxGroups.js` excludes Done and Closed tasks and completed agent chats
+With Status grouping, `inboxGroups.js` excludes Done and Closed tasks and completed agent chats
 from Unread, including its counts and active-row holds. Done shows recent
 completions and Closed shows recent discards, both for 72 hours. The SPA uses
 the terminal timestamp, including the legacy timestamp fallback, or `ended_at`
@@ -8325,7 +8325,6 @@ keeps it in place. New unread activity takes precedence on open rows.
 `conversationInbox.js` owns these holds, open groups and device, project and type filters
 for one mounted rail. The clock wakes on the next deadline. The badge counts
 unread messages on open rows before filtering and the filter banner counts hidden ones.
-Projects retains its separate activity ordering and per-project Recent folds.
 
 **Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
 rows and their cached thread sequences or task timeline cursors at each click.
@@ -8358,7 +8357,7 @@ work keep their existing controls. Workspace rows remain where no watched
 chat represents the workspace. The separate project action disclosure opens
 the Workspaces tab, opens the project chat even without a watched row, creates
 a workspace or hides the project. Workspaces exposes keyboard-accessible
-workspace destinations and lifecycle actions.
+workspace destinations, Done, and Reclaim.
 
 Inbox task rows come from cached `tasks.list` / `tasks.get` records through
 `spa/src/core/watchedTaskFollower.js` and `watchedTaskRows.js`.

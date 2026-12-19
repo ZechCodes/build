@@ -32,7 +32,6 @@
     color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
 .task-chat-back { margin-left: -6px; }
-.task-chat[data-header="single"] [data-projects-back] { order: -1; }
 .task-chat-open { width: 28px; justify-content: center; padding: 0; }
 .task-chat-back:hover, .task-chat-open:hover { background: var(--hover, var(--row-hover)); color: var(--text, var(--ink)); }
 .task-chat-back:focus-visible, .task-chat-open:focus-visible, .task-chat-run:focus-visible,

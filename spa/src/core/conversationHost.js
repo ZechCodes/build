@@ -242,7 +242,6 @@ function mountTask(row, context, projectOrigin) {
     header: mounted.header,
     hosted: true,
     shown: detailShown,
-    backLabel: "Inbox",
     onBack: closeConversation,
     onOpenInProject: openInProject,
   });

@@ -266,7 +266,7 @@ describe("opening a task's discussion", () => {
     const [element, options] = mountTaskChat.mock.calls[0];
     expect(element).toBe(document.querySelector("#task-chat"));
     expect(options).toMatchObject({
-      deviceId: "dev-1", projectId: "p-1", projectKey: "dev-1/p-1", taskId: "t-7", header: "compact", backLabel: "Inbox",
+      deviceId: "dev-1", projectId: "p-1", projectKey: "dev-1/p-1", taskId: "t-7", header: "compact", hosted: true,
     });
     const machine = surfaceContext({ deviceId: "dev-1" });
     expect(typeof options.callRpc).toBe("function");

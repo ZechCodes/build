@@ -26,6 +26,88 @@ fn an_edit_after_validation_keeps_the_build_output() {
     assert_eq!(verdict["pruned_bytes"], 0);
 }
 
+/// An edit that lands as the output moves is only seen by the look after
+/// the move, which puts the output back.
+#[test]
+fn an_edit_seen_after_the_move_puts_the_build_output_back() {
+    let (_tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    let edited = std::cell::Cell::new(false);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Moved, || {
+            assert!(!output.exists(), "moved aside before the last look");
+            std::fs::write(checkout.join("README.md"), "changed as it moved\n").unwrap();
+            edited.set(true);
+        }),
+    );
+
+    assert!(edited.get(), "prune moved the output");
+    assert_eq!(
+        std::fs::read(output.join("pkg/index.js")).unwrap(),
+        vec![1u8; 32 * 1024]
+    );
+    let verdict = lifecycle(&state, &ws);
+    assert_eq!(holds(&verdict), ["dirty"], "{verdict:?}");
+    assert_eq!(verdict["pruned_bytes"], 0);
+    assert!(!state.lock().unwrap().workspace_reserved(&ws));
+}
+
+/// A new ignored file outside build output is activity, as it is to the
+/// first measurement, even though Git does not report it.
+#[test]
+fn an_ignored_file_written_after_validation_keeps_the_build_output() {
+    let (_tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    ignore_logs(&checkout);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Validated, || {
+            std::fs::write(checkout.join("debug.log"), "still running\n").unwrap();
+        }),
+    );
+
+    assert!(checkout.join("debug.log").exists());
+    assert!(output.join("pkg/index.js").exists());
+    let verdict = lifecycle(&state, &ws);
+    assert_eq!(verdict["idle"], false, "{verdict:?}");
+    assert_eq!(verdict["pruned_bytes"], 0);
+}
+
+/// Output written into build output is not activity, before the window or
+/// in it: the build that makes it makes it again.
+#[test]
+fn output_written_into_build_output_after_validation_is_still_pruned() {
+    let (_tmp, state, _project, ws, _task, _checkout, output) = ready_to_prune();
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Validated, || {
+            std::fs::write(output.join("pkg/late.js"), "rebuilt\n").unwrap();
+        }),
+    );
+
+    assert!(!output.exists());
+    let verdict = lifecycle(&state, &ws);
+    assert!(verdict["pruned_bytes"].as_u64().unwrap() > 0, "{verdict:?}");
+}
+
+fn ignore_logs(checkout: &Path) {
+    let exclude = git2::Repository::open(checkout)
+        .unwrap()
+        .commondir()
+        .join("info/exclude");
+    let mut rules = std::fs::read_to_string(&exclude).unwrap();
+    rules.push_str("*.log\n");
+    std::fs::write(&exclude, rules).unwrap();
+}
+
 /// An open task linked, after validation, to a workspace whose root lies
 /// outside the target but which shares the target's checkout.
 #[test]

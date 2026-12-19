@@ -312,6 +312,14 @@ impl WorkspaceBoundary {
     }
 }
 
+/// Build output moved into the workspace's trash, with its name there, so a
+/// prune whose last look fails can put it back.
+#[derive(Clone, Debug)]
+pub struct Trashed {
+    pub artifact: Artifact,
+    name: OsString,
+}
+
 pub struct ValidatedBoundary {
     storage: OwnedFd,
     root: OwnedFd,
@@ -441,7 +449,7 @@ impl ValidatedBoundary {
             .map_err(|_| super::Unfinished)
     }
 
-    pub fn move_to_trash(&self, artifacts: &[Artifact], budget: &Budget) -> Vec<Artifact> {
+    pub fn move_to_trash(&self, artifacts: &[Artifact], budget: &Budget) -> Vec<Trashed> {
         if budget.check().is_err() || self.ensure_current().is_err() {
             return Vec::new();
         }
@@ -480,9 +488,49 @@ impl ValidatedBoundary {
                     OsStr::new(&target),
                 )
                 .ok()
-                .map(|()| artifact.clone())
+                .map(|()| Trashed {
+                    artifact: artifact.clone(),
+                    name: target.into(),
+                })
             })
             .collect()
+    }
+
+    /// Put build output moved by `move_to_trash` back where it was. Nothing
+    /// made at its old path since is replaced: that copy stays, and the moved
+    /// one is left in the trash for the next sweep. Answers whether all of it
+    /// went back.
+    pub fn restore_from_trash(&self, trashed: &[Trashed]) -> bool {
+        if self.ensure_current().is_err() {
+            return false;
+        }
+        let Ok(trash) = self.trash(false) else {
+            return false;
+        };
+        trashed.iter().fold(true, |all, item| {
+            let restored = self.restore_one(&trash, item);
+            if let Err(error) = &restored {
+                eprintln!(
+                    "workspace reclaim: put {} back: {error}",
+                    item.artifact.path.display()
+                );
+            }
+            all && restored.is_ok()
+        })
+    }
+
+    fn restore_one(&self, trash: &OwnedFd, item: &Trashed) -> io::Result<()> {
+        let relative = item
+            .artifact
+            .path
+            .strip_prefix(&self.expected_root)
+            .map_err(|_| refused())?;
+        let parent = open_relative(
+            self.root.as_raw_fd(),
+            relative.parent().ok_or_else(refused)?,
+        )?;
+        let name = relative.file_name().ok_or_else(refused)?;
+        rename_child_no_replace(trash.as_raw_fd(), &item.name, parent.as_raw_fd(), name)
     }
 
     pub fn empty_trash(&self, budget: &Budget) -> u64 {
@@ -887,6 +935,40 @@ fn rename_child(from: RawFd, name: &OsStr, to: RawFd, target: &OsStr) -> io::Res
     } else {
         Ok(())
     }
+}
+
+fn rename_child_no_replace(from: RawFd, name: &OsStr, to: RawFd, target: &OsStr) -> io::Result<()> {
+    let name = name_c(name)?;
+    let target = name_c(target)?;
+    if rename_no_replace(from, &name, to, &target) < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn rename_no_replace(from: RawFd, name: &CString, to: RawFd, target: &CString) -> libc::c_int {
+    // SAFETY: both names are relative to live directory descriptors;
+    // RENAME_NOREPLACE atomically refuses a destination made since.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        libc::renameat2(
+            from,
+            name.as_ptr(),
+            to,
+            target.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rename_no_replace(from: RawFd, name: &CString, to: RawFd, target: &CString) -> libc::c_int {
+    // SAFETY: both names are relative to live directory descriptors;
+    // RENAME_EXCL atomically refuses a destination made since.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { libc::renameatx_np(from, name.as_ptr(), to, target.as_ptr(), libc::RENAME_EXCL) }
 }
 
 fn unlink_child(parent: RawFd, name: &OsStr, directory: bool) -> io::Result<()> {

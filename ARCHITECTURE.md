@@ -3994,7 +3994,16 @@ candidates together. The five-second final budget includes that child, taking
 the lock again, cheap checks of holds, index and ignore-rule metadata, and
 candidate paths, and each rename into the workspace's trash (`.build/reclaim`). Deadline checks inside the loops
 stop further work, and any unfinished validation keeps the candidates and
-marks the verdict `unmeasured`. The reservation lasts through the moves.
+marks the verdict `unmeasured`. The holds read under the lock include the
+linked tasks of every workspace whose root or checkout shares a path with the
+target's root, not only the contained aliases deletion retires. No check before
+the rename can see an edit that lands just before it, so a last look after the
+moves, with the lock released, reads Git again and walks activity as the
+measurement does. If a tree is dirty or unpushed, or a file outside build
+output and Build's own files changed after the measured activity, each moved
+directory is renamed back without replacing anything made at its path since.
+Writes into build output are not activity, before or during the prune. The
+reservation lasts until the last look has decided.
 Configuration includes whose input files cannot be identified by libgit2's
 configuration API keep their build output. Build output is an ignored,
 untracked `node_modules`, `target`, `.venv` or `dist` inside one of the

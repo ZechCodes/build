@@ -39,7 +39,7 @@ pub(super) use explicit::Reclaiming;
 
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::reclaim::artifacts::{self, Artifact};
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{Trashed, WorkspaceBoundary};
 use crate::reclaim::{
     Budget, IndexSnapshot, LifecycleRecord, LinkedTask, ReclaimPolicy, Subject, HOLD_LOCKED,
 };
@@ -150,6 +150,9 @@ pub(in crate::app) enum PrunePhase {
     Inspected,
     /// The final child has validated candidates, before the locked move.
     Validated,
+    /// Moved into the trash, before the last look decides whether it stays
+    /// there.
+    Moved,
 }
 
 /// A workspace the project agent is about to hear about.
@@ -442,8 +445,16 @@ impl AppState {
             } else {
                 Vec::new()
             };
-            app.release_reservation(&subject.workspace_id);
+            if moved.is_empty() {
+                app.release_reservation(&subject.workspace_id);
+            }
             moved
+        };
+        let moved = if moved.is_empty() {
+            moved
+        } else {
+            racer(PrunePhase::Moved);
+            Self::keep_if_unchanged(state, &subject, moved, &mut fresh, policy, &stop)
         };
         Self::deliver_after_sweep(state);
         if moved.is_empty() {
@@ -456,12 +467,46 @@ impl AppState {
         {
             guard.empty_trash(&policy.budget(Arc::clone(&stop)));
         }
-        fresh.pruned_bytes += moved.iter().map(|artifact| artifact.bytes).sum::<u64>();
+        fresh.pruned_bytes += moved.iter().map(|moved| moved.artifact.bytes).sum::<u64>();
         fresh.pruned_at_ms = Some(now_ms);
         if !subject.resize(&mut fresh, &policy.budget(stop), now_ms) {
             fresh.unmeasured();
         }
         fresh
+    }
+
+    /// Build output moved aside stays in the trash only if the last look,
+    /// taken after the move, finds the work as it was measured: no check
+    /// before the move can see an edit that lands just before it. Otherwise
+    /// it goes back. The reservation is held until this has decided.
+    fn keep_if_unchanged(
+        state: &Arc<AppMutex>,
+        subject: &Subject,
+        moved: Vec<Trashed>,
+        record: &mut LifecycleRecord,
+        policy: &ReclaimPolicy,
+        stop: &Arc<AtomicBool>,
+    ) -> Vec<Trashed> {
+        let budget = policy.final_check_budget(Arc::clone(stop));
+        let unchanged = subject.unchanged_since_measured(record, policy, &budget);
+        if !unchanged && !Self::restore_build_output(subject, &moved) {
+            record.unmeasured();
+        }
+        LoggedAppLock::lock(state, "workspace.reclaim.verified")
+            .release_reservation(&subject.workspace_id);
+        if unchanged {
+            moved
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn restore_build_output(subject: &Subject, moved: &[Trashed]) -> bool {
+        subject
+            .boundary
+            .as_ref()
+            .and_then(|boundary| boundary.validate().ok())
+            .is_some_and(|guard| guard.restore_from_trash(moved))
     }
 
     /// Only cheap checks remain under the mutex. The same deadline that
@@ -473,7 +518,7 @@ impl AppState {
         record: &mut LifecycleRecord,
         snapshots: &[IndexSnapshot],
         last_look: &Budget,
-    ) -> Vec<Artifact> {
+    ) -> Vec<Trashed> {
         if last_look.check().is_err() {
             record.unmeasured();
             return Vec::new();
@@ -901,8 +946,10 @@ impl AppState {
         Ok(linked)
     }
 
-    /// A destructive reclaim or prune checks links to the same fully
-    /// contained workspace aliases that deletion can retire.
+    /// A destructive reclaim or prune checks the links of every workspace
+    /// that shares a path with the root, not only the fully contained aliases
+    /// deletion can retire: an open task on a workspace rooted elsewhere that
+    /// shares the checkout still needs its build output.
     fn tasks_of_reclaim_root(
         &self,
         workspace_id: &str,
@@ -910,7 +957,7 @@ impl AppState {
     ) -> Result<Vec<LinkedTask>, String> {
         let linked = self.tasks_linking_workspaces()?;
         let aliases = self
-            .workspace_aliases_within(workspace_id, root)
+            .workspaces_sharing(workspace_id, root)
             .map(|alias| alias.id.as_str());
         let mut seen = HashSet::new();
         Ok(std::iter::once(workspace_id)

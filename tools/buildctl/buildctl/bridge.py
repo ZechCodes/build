@@ -3,6 +3,7 @@
 from collections import deque
 from contextlib import contextmanager
 import fcntl
+from heapq import merge
 import json
 import os
 from pathlib import Path
@@ -48,16 +49,80 @@ RECOVERABLE_INSTALL_REASONS = (
     *PAIRING_INSTALL_REFUSALS,
 )
 
-# URLs can contain credentials in the authority, path, query or fragment.
-# With an unquoted path there is no reliable way to tell where a name containing spaces ends.
-INSTALL_DIAGNOSTIC_LOCATIONS = re.compile(
-    r'''(?ix)
-    \b[a-z][a-z0-9+.-]*://[^\s<>"]+
-    | "(?:~?/|\.\.?/)(?:[^"\\]|\\.)*"
-    | '(?:~?/|\.\.?/)[^']*'
-    | (?<![\w/])(?:~?/|\.\.?/|\.[\w.-]+/).+
-    '''
+# Match each maximal candidate run once, even if it contains word boundaries.
+URL_SCHEME_CHAR = r"[a-z0-9+.-]"
+INSTALL_URL_SCHEME = re.compile(rf"(?i)(?<!{URL_SCHEME_CHAR})({URL_SCHEME_CHAR}++)://")
+INSTALL_URL_START = re.compile(r"(?i)\b[a-z]")
+INSTALL_URL_BODY = re.compile(r'''[^\s<>"]++''')
+INSTALL_QUOTED_PATH_START = re.compile(r'''["'](?=(?:~?/|\.\.?/))''')
+INSTALL_PATH_QUOTES = {'"': re.compile(r'\\[\s\S]|"'), "'": re.compile("'")}
+INSTALL_UNQUOTED_PATH_PREFIX = re.compile(
+    r"(?<![\w/])(?:~?/|\.\.?/)|(?<![\w.-])([\w.-]++)(?=/)"
 )
+INSTALL_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
+
+
+def install_url_spans(text):
+    """Mask the authority, path, query and fragment of each complete URL."""
+    end = 0
+    for scheme in INSTALL_URL_SCHEME.finditer(text):
+        if scheme.start() < end:
+            continue
+        start = INSTALL_URL_START.search(text, scheme.start(), scheme.end(1))
+        if start is None:
+            continue
+        body = INSTALL_URL_BODY.match(text, scheme.end())
+        if body is not None:
+            end = body.end()
+            yield start.start(), end
+
+
+def install_path_quote_boundaries(text, quote):
+    # Double-quoted paths support escapes, except an escaped newline.
+    for match in INSTALL_PATH_QUOTES[quote].finditer(text):
+        if match[0] in (quote, "\\\n"):
+            yield match.start(), match[0] == quote
+
+
+def install_quoted_path_spans(text):
+    quotes = {quote: install_path_quote_boundaries(text, quote) for quote in INSTALL_PATH_QUOTES}
+    boundaries = dict.fromkeys(quotes, (-1, False))
+    for opener in INSTALL_QUOTED_PATH_START.finditer(text):
+        quote, start = opener[0], opener.start()
+        while boundaries[quote][0] <= start:
+            boundaries[quote] = next(quotes[quote], (len(text), False))
+        close, valid = boundaries[quote]
+        if valid:
+            yield start, close + 1
+
+
+def install_unquoted_path_spans(text):
+    """A path containing spaces has no reliable end before its line break."""
+    line_end = 0
+    for prefix in INSTALL_UNQUOTED_PATH_PREFIX.finditer(text):
+        start, end = prefix.span()
+        if prefix.start(1) != -1:
+            hidden_path = INSTALL_HIDDEN_PATH_START.search(text, start, end)
+            if hidden_path is None:
+                continue
+            start, end = hidden_path.start(), end + 1  # Include the slash.
+        if line_end <= start:
+            newline = text.find("\n", start)
+            line_end = len(text) if newline == -1 else newline
+        if end < line_end:
+            yield start, line_end
+
+
+def install_location_spans(text):
+    # Prefer the earliest location. For example, a slash inside a quoted path
+    # starts no separate unquoted path that would consume the diagnostic suffix.
+    end = 0
+    for start, stop in merge(
+        install_url_spans(text), install_quoted_path_spans(text), install_unquoted_path_spans(text),
+    ):
+        if start >= end:
+            end = stop
+            yield start, stop
 
 
 def recoverable_install_reason_span(stderr):
@@ -74,9 +139,8 @@ def recoverable_install_reason_span(stderr):
 
 
 def install_diagnostic_tail(stderr):
-    locations = (match.span() for match in INSTALL_DIAGNOSTIC_LOCATIONS.finditer(stderr))
     redacted = redact_diagnostic_spans(
-        stderr, locations, recoverable_reason=recoverable_install_reason_span(stderr)
+        stderr, install_location_spans(stderr), recoverable_reason=recoverable_install_reason_span(stderr)
     )
     return display_redacted_tail(stderr, redacted)
 

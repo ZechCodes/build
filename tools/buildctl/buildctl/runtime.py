@@ -30,9 +30,12 @@ OVERSIZED_DIAGNOSTIC_LINE = "[oversized diagnostic line omitted]"
 LINE_BREAKS = r"\r\n\v\f\x1c-\x1e\x85\u2028\u2029"
 DIAGNOSTIC_LINE_BREAK = re.compile(rf"[{LINE_BREAKS}]")
 DIAGNOSTIC_LINE_CONTENT = re.compile(rf"[^{LINE_BREAKS}]+")
-DIAGNOSTIC_PRIVATE_KEY = re.compile(
-    r"-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|\Z)"
-)
+PRIVATE_KEY_LINE = re.compile(r"[^\r\n]+")
+# The first segment can contain multiple word boundaries. Scan each run once.
+JWT_SEGMENT = r"[A-Za-z0-9_-]"
+DIAGNOSTIC_JWT_SEGMENT = re.compile(rf"(?<!{JWT_SEGMENT}){JWT_SEGMENT}++(?=\.)")
+DIAGNOSTIC_JWT_PREFIX = re.compile(rf"\beyJ(?={JWT_SEGMENT})")
+DIAGNOSTIC_JWT_REST = re.compile(rf"\.{JWT_SEGMENT}++\.{JWT_SEGMENT}+\b")
 
 # Match field headers without consuming their values so fields can overlap.
 DIAGNOSTIC_FIELD = re.compile(r'''(?<![\w-])["']?([\w-]++)["']?\s*+[:=]''')
@@ -57,11 +60,61 @@ def redact(text: str) -> str:
     return STRUCTURED_CREDENTIAL.sub(r"\1[redacted]", text)
 
 
+def next_literal_prefix(value, prefixes, matched, char):
+    while matched and char != value[matched]:
+        matched = prefixes[matched - 1]
+    return matched + (char == value[matched])
+
+
 def literal_spans(text, value):
+    """Find the union of exact matches, including overlapping occurrences."""
     start = text.find(value)
-    while start != -1:
-        yield start, start + len(value)
-        start = text.find(value, start + 1)
+    if start < 0:
+        return
+    # Keep the longest reusable prefix at a mismatch instead of starting over.
+    prefixes = [0] * len(value)
+    for index in range(1, len(value)):
+        prefixes[index] = next_literal_prefix(value, prefixes, prefixes[index - 1], value[index])
+    end = start + len(value)
+    matched = prefixes[-1]
+    for index in range(end, len(text)):
+        matched = next_literal_prefix(value, prefixes, matched, text[index])
+        if matched == len(value):
+            next_start = index + 1 - len(value)
+            if next_start > end:
+                yield start, end
+                start = next_start
+            end = index + 1
+            matched = prefixes[-1]
+    yield start, end
+
+
+def diagnostic_jwt_spans(text):
+    for segment in DIAGNOSTIC_JWT_SEGMENT.finditer(text):
+        prefix = DIAGNOSTIC_JWT_PREFIX.search(text, segment.start(), segment.end())
+        if prefix is not None:
+            rest = DIAGNOSTIC_JWT_REST.match(text, segment.end())
+            if rest is not None:
+                yield prefix.start(), rest.end()
+
+
+def diagnostic_private_key_spans(text):
+    start = None
+    suffix = "PRIVATE KEY-----"
+    for line in PRIVATE_KEY_LINE.finditer(text):
+        label = "-----BEGIN " if start is None else "-----END "
+        end = text.rfind(suffix, line.start(), line.end())
+        if end < 0:
+            continue
+        marker = text.find(label, line.start(), end)
+        if marker >= 0:
+            if start is None:
+                start = marker
+            else:
+                yield start, end + len(suffix)
+                start = None
+    if start is not None:
+        yield start, len(text)
 
 
 def unescaped_quote_positions(text, quote):
@@ -110,8 +163,8 @@ def redact_diagnostic_spans(text, location_spans, *, recoverable_reason=None):
     """Replace the union of sensitive spans without changing line boundaries."""
     spans = list(location_spans)
     spans.extend(match.span(1) for match in DIAGNOSTIC_BEARER_VALUE.finditer(text))
-    spans.extend(match.span() for match in JWT_VALUE.finditer(text))
-    spans.extend(match.span() for match in DIAGNOSTIC_PRIVATE_KEY.finditer(text))
+    spans.extend(diagnostic_jwt_spans(text))
+    spans.extend(diagnostic_private_key_spans(text))
     spans.extend(diagnostic_field_spans(text, recoverable_reason or (len(text), len(text))))
     for value in sensitive_environment_values():
         spans.extend(literal_spans(text, value))

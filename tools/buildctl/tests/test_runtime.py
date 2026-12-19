@@ -201,13 +201,13 @@ print(output)
 @pytest.mark.parametrize(
     "pattern",
     [
-        "a.", ".", "/./", "token=fixture secret:fixture password=fixture ",
+        "a.", ".", "/./", "0://", "token=fixture secret:fixture password=fixture ",
         "Bearer fixture ", 'password="fixture" identity=\'fixture\' ',
         "eyJ-", "-----BEGIN ", "-----END ", "x",
         "install failed; not installing; ",
     ],
     ids=[
-        "dotted-schemes", "dotted-paths", "slash-paths", "fields", "bearer",
+        "dotted-schemes", "dotted-paths", "slash-paths", "invalid-schemes", "fields", "bearer",
         "quotes", "jwt", "private-key-begin", "private-key-end", "inherited", "recovery",
     ],
 )
@@ -255,3 +255,42 @@ def test_install_diagnostics_hide_quoted_path_when_opener_is_outside_tail(quote)
     assert "fixture-secret-continuation" not in output
     assert len(output.splitlines()) == 40
     assert output.endswith("install failed: cannot write service unit")
+
+
+def test_install_diagnostics_hide_private_key_when_begin_marker_is_outside_tail():
+    label = "PRIVATE KEY"
+    lines = [
+        f"-----BEGIN {label}-----",
+        *(["fixture-private-key-content"] * 41),
+        f"-----END {label}-----",
+        "install failed: cannot write service unit",
+    ]
+
+    output = install_diagnostic_tail("\n".join(lines))
+
+    assert output.splitlines() == ["[redacted]"] * 39 + [lines[-1]]
+
+
+def test_install_diagnostics_merge_overlapping_inherited_values_across_line_boundary(monkeypatch):
+    lines = [
+        "fixture-edge", "fixture-link", "fixture-edge", "fixture-link", "fixture-edge",
+        *(["diagnostic note"] * 37),
+        "install failed: cannot write service unit",
+    ]
+    monkeypatch.setenv("FIXTURE_SECRET", "\n".join(lines[:3]))
+
+    output = install_diagnostic_tail("\n".join(lines))
+
+    assert output.splitlines() == ["[redacted]", "[redacted]", *lines[5:]]
+
+
+def test_install_diagnostics_hide_jwt_after_internal_segment_boundary():
+    output = install_diagnostic_tail(
+        "status marker-eyJfixture.fixturePayload.fixtureSignature is invalid\n"
+        "install failed: cannot write service unit\n"
+    )
+
+    assert output.splitlines() == [
+        "status marker-[redacted] is invalid",
+        "install failed: cannot write service unit",
+    ]

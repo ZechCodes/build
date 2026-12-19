@@ -165,6 +165,208 @@ fn reclaim_keeps_an_edit_after_removal_handoff() {
     assert_eq!(reclaim_events(&fixture), 0);
 }
 
+fn checkout_with_reclaim_history(
+    fixture: &Fixture,
+) -> (PathBuf, PathBuf, crate::reclaim::LifecycleRecord) {
+    link_task(fixture, &fixture.alias);
+    super::super::finish(&fixture.state, &fixture.first_task);
+    let (root, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let lifecycle = crate::reclaim::LifecycleRecord {
+        size_bytes: Some(1024),
+        ..Default::default()
+    };
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .workspace_lifecycle
+        .insert(fixture.root.clone(), lifecycle.clone());
+    (root, checkout, lifecycle)
+}
+
+fn assert_reclaim_preserved(
+    fixture: &Fixture,
+    root: &Path,
+    checkout: &Path,
+    lifecycle: &crate::reclaim::LifecycleRecord,
+) {
+    let app = fixture.state.lock().unwrap();
+    assert_eq!(app.workspaces.get(&fixture.root).unwrap().root, root);
+    assert_eq!(app.workspace_lifecycle.get(&fixture.root), Some(lifecycle));
+    assert!(!app.checkout_removal_blocks_writers(checkout));
+    assert_eq!(reclaim_events(fixture), 0);
+}
+
+#[test]
+fn reclaim_removes_the_file_after_a_write_through_a_preopened_descriptor() {
+    use std::io::Write;
+
+    let fixture = Fixture::new();
+    let (root, checkout, _) = checkout_with_reclaim_history(&fixture);
+    let file = checkout.join("README.md");
+    let mut writer = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap();
+    let params = json!({"workspace_id": fixture.root});
+    let measured = checked_probes(&fixture, &params);
+    let original_file = file.clone();
+    crate::app::workspaces::before_reclaim_cleanup_for_test(move |probed_root| {
+        assert!(!original_file.exists());
+        assert!(probed_root.is_dir());
+        writer.write_all(EDIT.as_bytes()).unwrap();
+        writer.sync_all().unwrap();
+    });
+
+    let answer = settle_reclaim(&fixture, &params, measured).unwrap();
+    assert_eq!(answer["deleted"], true);
+    assert!(!root.exists());
+    assert_reclaim_completed(&fixture, &checkout);
+}
+
+fn assert_reclaim_completed(fixture: &Fixture, checkout: &Path) {
+    let app = fixture.state.lock().unwrap();
+    assert!(app.workspaces.get(&fixture.root).is_none());
+    assert!(!app.workspace_lifecycle.contains_key(&fixture.root));
+    assert!(!app.checkout_removal_blocks_writers(checkout));
+    assert_eq!(reclaim_events(fixture), 1);
+}
+
+#[test]
+fn reclaim_keeps_a_path_based_save_between_the_worker_probe_and_cleanup() {
+    let fixture = Fixture::new();
+    let (root, checkout, lifecycle) = checkout_with_reclaim_history(&fixture);
+    let params = json!({"workspace_id": fixture.root});
+    let measured = checked_probes(&fixture, &params);
+    let save_at = checkout.clone();
+    let relative = checkout.strip_prefix(&root).unwrap().to_path_buf();
+    let original = std::fs::read(checkout.join("README.md")).unwrap();
+    crate::app::workspaces::before_reclaim_cleanup_for_test(move |_| {
+        save_at_original_path(&save_at);
+    });
+
+    let refusal = settle_reclaim(&fixture, &params, measured).unwrap_err();
+    let (_, staged) = refusal.split_once("Staged workspace: ").unwrap();
+    assert_eq!(
+        std::fs::read(Path::new(staged).join(relative).join("README.md")).unwrap(),
+        original
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README.md")).unwrap(),
+        EDIT
+    );
+    assert_reclaim_preserved(&fixture, &root, &checkout, &lifecycle);
+}
+
+fn save_at_original_path(checkout: &Path) {
+    std::fs::create_dir_all(checkout).unwrap();
+    std::fs::write(checkout.join("README.md"), EDIT).unwrap();
+}
+
+#[test]
+fn reclaim_keeps_a_save_after_the_last_destination_check() {
+    let fixture = Fixture::new();
+    let (_, checkout, _) = checkout_with_reclaim_history(&fixture);
+    let params = json!({"workspace_id": fixture.root});
+    let measured = checked_probes(&fixture, &params);
+    let save_at = checkout.clone();
+    crate::app::workspaces::before_reclaim_unlink_for_test(move || {
+        save_at_original_path(&save_at);
+    });
+
+    let answer = settle_reclaim(&fixture, &params, measured).unwrap();
+    assert_eq!(answer["deleted"], true);
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README.md")).unwrap(),
+        EDIT
+    );
+    assert_reclaim_completed(&fixture, &checkout);
+}
+
+#[test]
+fn reclaim_keeps_a_replacement_between_the_worker_probe_and_cleanup() {
+    use std::os::unix::fs::MetadataExt;
+
+    let fixture = Fixture::new();
+    let (root, checkout, lifecycle) = checkout_with_reclaim_history(&fixture);
+    let root_inode = std::fs::metadata(&root).unwrap().ino();
+    let relative = checkout.strip_prefix(&root).unwrap().to_path_buf();
+    let params = json!({"workspace_id": fixture.root});
+    let measured = checked_probes(&fixture, &params);
+    let parked = fixture._home.path().join("previous-checkout");
+    let previous = parked.clone();
+    crate::app::workspaces::before_reclaim_cleanup_for_test(move |probed_root| {
+        let probed_checkout = probed_root.join(relative);
+        std::fs::rename(&probed_checkout, &previous).unwrap();
+        std::fs::create_dir(&probed_checkout).unwrap();
+        std::fs::write(probed_checkout.join("replacement.txt"), EDIT).unwrap();
+    });
+
+    let answer = settle_reclaim(&fixture, &params, measured);
+    assert!(
+        answer.is_err(),
+        "reclaim accepted a replacement after the worker probe: {answer:?}"
+    );
+    assert_eq!(std::fs::metadata(&root).unwrap().ino(), root_inode);
+    assert!(parked.join("README.md").is_file());
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("replacement.txt")).unwrap(),
+        EDIT
+    );
+    assert_reclaim_preserved(&fixture, &root, &checkout, &lifecycle);
+}
+
+#[test]
+fn reclaim_refuses_a_checkout_redirected_after_handoff_without_staging() {
+    use std::os::unix::fs::{symlink, MetadataExt};
+
+    let fixture = Fixture::new();
+    let (root, checkout, lifecycle) = checkout_with_reclaim_history(&fixture);
+    {
+        // Keep the linked alias on the root, so the worker must check the
+        // target checkout itself to see the redirection.
+        let mut app = fixture.state.lock().unwrap();
+        let mut alias = app.workspaces.get(&fixture.alias).unwrap().clone();
+        alias.directories.clear();
+        app.workspaces.install_shared_workspace(Arc::new(alias));
+    }
+    let root_inode = std::fs::metadata(&root).unwrap().ino();
+    let params = json!({"workspace_id": fixture.root});
+    let measured = checked_probes(&fixture, &params);
+    let DeferredNext::Again(removing) = fixture
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred_stage(RECLAIM, &params, measured)
+    else {
+        panic!("expected the removal worker");
+    };
+    let parked = fixture._home.path().join("parked-checkout");
+    std::fs::rename(&checkout, &parked).unwrap();
+    let outside = fixture._home.path().join("other-checkout");
+    save_at_original_path(&outside);
+    symlink(&outside, &checkout).unwrap();
+
+    let refusal = settle_reclaim(&fixture, &params, removing.run()).unwrap_err();
+    assert!(refusal.contains("cleanup refused"), "{refusal}");
+    assert_eq!(std::fs::metadata(&root).unwrap().ino(), root_inode);
+    assert_eq!(std::fs::read_link(&checkout).unwrap(), outside);
+    assert_eq!(
+        std::fs::read_to_string(outside.join("README.md")).unwrap(),
+        EDIT
+    );
+    assert!(parked.join("README.md").is_file());
+    assert_reclaim_preserved(&fixture, &root, &checkout, &lifecycle);
+    assert!(!fixture
+        .state
+        .lock()
+        .unwrap()
+        .workspaces
+        .storage_anchor()
+        .checkout_cleanup_started(&root)
+        .unwrap());
+}
+
 #[test]
 fn reclaim_keeps_a_late_link_to_a_distinct_root_sharing_the_checkout() {
     let fixture = Fixture::new();

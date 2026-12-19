@@ -408,6 +408,50 @@ fn a_branch_deleted_in_one_source_and_kept_in_another_is_told_apart() {
     drop(tmp);
 }
 
+#[test]
+fn reclaim_restores_both_checkouts_when_the_second_is_dirty() {
+    let (_tmp, state, project, task) = two_source_project();
+    let ws = super::project_agent::workspace(&mut state.lock().unwrap(), &project, "pair");
+    let linked = link_task(
+        &mut state.lock().unwrap(),
+        json!({ "task_id": task, "workspace_id": ws }),
+    );
+    assert_eq!(linked["ok"], true, "{linked:?}");
+    finish(&state, &task);
+    let (root, paths) = {
+        let app = state.lock().unwrap();
+        let workspace = app.workspaces.get(&ws).unwrap();
+        let paths: Vec<_> = workspace
+            .directories
+            .iter()
+            .map(|dir| dir.path.clone())
+            .collect();
+        (workspace.root.clone(), paths)
+    };
+    let (params, removing) = decided(&state, &ws);
+    let [first, second] = paths.as_slice() else {
+        panic!("expected two checkouts: {paths:?}");
+    };
+    let edited = second.join("README.md");
+    std::fs::write(&edited, b"late edit to the second checkout").unwrap();
+
+    let error = settle(&state, &params, removing).unwrap_err();
+    assert!(error.contains("uncommitted changes"), "{error}");
+    assert!(first.join("README.md").is_file());
+    assert_eq!(
+        std::fs::read(&edited).unwrap(),
+        b"late edit to the second checkout"
+    );
+    assert!(branch_entries(&state, &task).is_empty());
+    let app = state.lock().unwrap();
+    assert_eq!(app.workspaces.get(&ws).unwrap().root, root);
+    assert!(!app
+        .workspaces
+        .storage_anchor()
+        .checkout_cleanup_started(&root)
+        .unwrap());
+}
+
 /// A project over two repositories with origins, and a task:
 /// `(tempdir, state, project, task)`.
 pub(super) fn two_source_project() -> (tempfile::TempDir, Arc<AppMutex>, String, String) {

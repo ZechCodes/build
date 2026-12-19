@@ -15,11 +15,13 @@ use crate::app::workspaces::branch_delete::BranchDeletion;
 use crate::app::workspaces::deletion::Removal;
 use crate::app::workspaces::removal_aliases::RemovalAliases;
 use crate::app::{AppState, DeferredGit, DeferredWork};
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
 use crate::reclaim::{Budget, LinkedTask, ReclaimPolicy};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{TopologyRevision, Workspace};
 use serde_json::{json, Value};
+use std::os::fd::OwnedFd;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -47,10 +49,22 @@ impl Reclaiming {
     pub(in crate::app::workspaces) fn validate_git(
         &self,
         workspace: &Workspace,
-        boundary: &WorkspaceBoundary,
+        checkouts: &[(PathBuf, OwnedFd)],
     ) -> Result<(), String> {
+        let repositories = workspace
+            .directories
+            .iter()
+            .zip(checkouts)
+            .filter(|(directory, _)| directory.is_git)
+            .map(|(_, (path, fd))| fd.try_clone().map(|fd| (path.clone(), fd)))
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|_| reclaim_refusal(&workspace.name, &[crate::reclaim::HOLD_UNMEASURED]))?;
         let budget = self.policy.final_check_budget(Arc::clone(&self.stop));
-        let holds = git_holds(workspace, boundary, &self.policy, &budget);
+        let holds = pinned_git_holds(
+            &repositories,
+            &self.policy.git.for_staged_workdir(),
+            &budget,
+        );
         if holds.is_empty() {
             Ok(())
         } else {
@@ -315,20 +329,34 @@ fn git_holds(
     let Ok(guard) = boundary.validate() else {
         return vec![crate::reclaim::HOLD_UNMEASURED];
     };
-    let Some(repositories): Option<Vec<_>> = workspace
+    let Some(repositories) = pin_git_checkouts(workspace, &guard) else {
+        return vec![crate::reclaim::HOLD_UNMEASURED];
+    };
+    pinned_git_holds(&repositories, &policy.git, budget)
+}
+
+fn pin_git_checkouts(
+    workspace: &Workspace,
+    guard: &ValidatedBoundary,
+) -> Option<Vec<(PathBuf, OwnedFd)>> {
+    workspace
         .directories
         .iter()
         .filter(|directory| directory.is_git)
         .map(|directory| {
             let relative = directory.path.strip_prefix(&workspace.root).ok()?;
             let path = guard.expected_root().join(relative);
-            Some((path.clone(), guard.open_checkout(&path).ok()?))
+            Some((relative.to_path_buf(), guard.open_checkout(&path).ok()?))
         })
         .collect()
-    else {
-        return vec![crate::reclaim::HOLD_UNMEASURED];
-    };
-    let git = crate::reclaim::measure_repositories_pinned(&repositories, budget, &policy.git);
+}
+
+fn pinned_git_holds(
+    repositories: &[(PathBuf, OwnedFd)],
+    probe: &crate::reclaim::GitProbe,
+    budget: &Budget,
+) -> Vec<&'static str> {
+    let git = crate::reclaim::measure_repositories_pinned(repositories, budget, probe);
     let mut found = git.holds;
     if git.unfinished {
         found.push(crate::reclaim::HOLD_UNMEASURED);

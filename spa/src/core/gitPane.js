@@ -366,7 +366,7 @@ export function gitPollKey(status, log, nowSeconds = Date.now() / 1000) {
   // were from being frozen as unchanged once the minute has turned, so the
   // ages come forward with the next thing that does move.
   const minuteBucket = Math.floor(nowSeconds / 60);
-  return [status.status_key, commits, Boolean(log && log.more), String(log?.highlight_key || ""), minuteBucket].join("\x03");
+  return [Boolean(status), status?.status_key, commits, Boolean(log && log.more), String(log?.highlight_key || ""), minuteBucket].join("\x03");
 }
 
 /** What to ask `git.status` with when this pane re-reads a checkout nobody
@@ -630,6 +630,7 @@ export function mountGitPane(
   let renderedKey = null; // gitPollKey of the last painted payloads
   let bodiesUnpainted = false; // a body the pane draws landed unpainted: a file's, or a commit's patch
   let lastStatus = null;
+  let cachedHistoryOpened = false;
   let lastLog = null; // the poll's first page (limit default)
   let lastHighlightKey = null; // the remote-publication boundary used to highlight commits
   let lastUnpushed = null; // the unpushed record, for what the review is against
@@ -1163,9 +1164,11 @@ export function mountGitPane(
     }
   };
 
+  const canRender = () => Boolean(lastLog && (lastStatus || cachedHistoryOpened));
+
   // eslint-disable-next-line complexity -- ratchet: this callback is at 14, cap 10 — reduce it, then drop this line
   const render = () => {
-    if (disposed || !lastStatus || !lastLog) return;
+    if (disposed || !canRender()) return;
     if (!visible) {
       needsPaint = true;
       return;
@@ -1179,7 +1182,7 @@ export function mountGitPane(
     // the verbs, and whatever the selection raises.
     container.querySelector(".gp-toolbar").innerHTML = gitToolbarHtml({
       chips: syncChipState(lastStatus),
-      stat: lastStatus.stat || null,
+      stat: lastStatus?.stat || null,
       selected: marks.selected.size,
       banner: repoControls ? repoStateBanner(lastStatus.repo_state) : null,
       pendingConfirm,
@@ -2157,11 +2160,21 @@ export function mountGitPane(
     render();
   };
 
+  // Open a project deep link while status is pending only when this captured
+  // source has the exact commit in its log and a drawable patch for it.
+  const canOpenCachedHistory = () => {
+    if (!scope.project_id || !scope.source_path || requestedCommit?.length !== 40) return false;
+    const hash = commitInLog(lastLog, requestedCommit);
+    return Boolean(hash && patchHeld(hash));
+  };
+
   const paintRecords = (held) => {
     takeUpBesides(held);
     if (held.status) lastStatus = held.status;
     if (held.log) lastLog = held.log;
-    if (!held.status || !held.log) return false;
+    if (!held.log) return false;
+    cachedHistoryOpened ||= !held.status && canOpenCachedHistory();
+    if (!held.status && !cachedHistoryOpened) return false;
     lastHighlightKey = held.log.highlight_key ?? null;
     selected = recordSelection();
     if (!visible) {

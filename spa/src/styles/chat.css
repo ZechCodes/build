@@ -19,10 +19,7 @@
   background:color-mix(in srgb, var(--chat, var(--panel)) var(--chat-glass-opacity), transparent); }
 .rail-head[data-chat-header="compact"] { border-bottom:1px solid var(--line); }
 .rail-head[data-hosted-chat-head] { flex-direction:column; align-items:stretch; gap:0;
-  padding-block:0; }
-/* The bar's rule runs the panel's whole width whatever inset the head wears. */
-.rail-head[data-hosted-chat-head]::after { content:""; position:absolute; top:46px; right:0; left:0;
-  height:1px; background:var(--line); pointer-events:none; }
+  padding-block:0; container:chat-header / inline-size; }
 
 .rail-head:is([data-chat-header="compact"], [data-chat-header="single"]) > .rail-who { gap:2px; }
 
@@ -48,7 +45,10 @@
 .rail-head .chat-head-meta .rail-harness-icon { width:14px; height:14px; color:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }
 
-.chat-head-bar { flex:0 0 46px; display:flex; align-items:center; gap:6px; min-width:0; }
+.chat-head-bar { --chat-bar-height:46px; flex:0 0 var(--chat-bar-height);
+  display:flex; align-items:center; gap:6px; min-width:0; }
+.chat-head-bar::after { content:""; position:absolute; inset-inline:0; top:var(--chat-bar-height);
+  height:1px; background:var(--line); pointer-events:none; }
 .chat-head-actions { flex:none; display:flex; align-items:center; gap:4px; margin-inline-start:auto; }
 .chat-head-actions > .rail-project-chip { display:block; max-width:90px; }
 .chat-head-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
@@ -57,7 +57,7 @@
   -webkit-tap-highlight-color:transparent; }
 .chat-head-back svg { display:block; width:16px; height:16px; }
 .rail-head[data-chat-header="compact"] [data-chat-single] { display:none; }
-@media (max-width:520px) {
+@container chat-header (width < 330px) {
   .chat-head-bar, .chat-head-actions { gap:2px; }
   .chat-head-back[data-chat-back] { width:28px; padding-inline:4px; }
   .chat-head-back[data-chat-back] > span { display:none; }
@@ -65,6 +65,17 @@
     display:grid; place-items:center; width:28px; padding-inline:0;
   }
   .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:5px; }
+}
+/* Reserve the first 44px for navigation when window controls leave too
+   little space for the actions beside it. The actions use the width below
+   the native controls and keep their right edge aligned. */
+@container chat-header (width < 260px) {
+  .chat-head-bar { --chat-bar-height:74px; display:grid; grid-template-columns:auto auto minmax(0, 1fr);
+    grid-template-rows:44px 30px; row-gap:0; }
+  .chat-head-bar .chat-head-back[data-chat-back] { width:auto; padding-inline-end:8px; }
+  .chat-head-bar .chat-head-back[data-chat-back] > span { display:inline; }
+  .chat-head-actions { grid-area:2 / 1 / 3 / -1; justify-self:end; margin:0; }
+  .rail-head[data-chat-header="single"] > .rail-who { min-height:46px; gap:2px; }
 }
 .chat-head-rule { flex:none; width:1px; height:22px; background:var(--line); }
 .chat-head-crumbs { flex:1 1 auto; display:flex; align-items:baseline; gap:6px; min-width:0;

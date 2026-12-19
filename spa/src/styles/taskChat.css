@@ -59,7 +59,7 @@
   color: var(--secondary, var(--dim)); font-size: 13px;
 }
 .task-chat-identity-agent, .task-chat-identity-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.task-chat-identity-branch > span { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.task-chat-identity-branch > span:last-child { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .task-chat-identity-branch svg { width: 14px; height: 14px; flex: none; }
 .task-chat-identity .task-avatar { flex: 0 0 16px; width: 16px; height: 16px; font-size: 9px; }
 .task-chat-identity .task-avatar .rail-harness-icon,

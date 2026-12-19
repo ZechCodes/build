@@ -73,14 +73,13 @@ export const taskChatCrumbHtml = (task, context) => {
 
 const assigneeHtml = (assignee, context) => (assignee
   ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>` : "");
-const branchHtml = (branch) => (branch
-  ? `<span class="task-chat-identity-branch">${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+const branchHtml = (branch, separated) => (branch
+  ? `<span class="task-chat-identity-branch">${separated ? '<span class="task-chat-identity-dot" aria-hidden="true">·</span>' : ""}${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
 /** Who the task is with and the branch its work is on, as far as the task
  *  itself says. Empty when it says neither. */
 export const taskChatIdentityHtml = (task, context) =>
-  [assigneeHtml(task.assignee, context), branchHtml(task.links?.branches?.[0])].filter(Boolean)
-    .join('<span class="task-chat-identity-dot" aria-hidden="true">·</span>');
+  assigneeHtml(task.assignee, context) + branchHtml(task.links?.branches?.[0], Boolean(task.assignee));
 
 const clock = (at) => {
   const date = new Date(at || "");

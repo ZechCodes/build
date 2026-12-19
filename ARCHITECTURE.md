@@ -8317,7 +8317,9 @@ from Unread, including its counts and active-row holds. Done shows recent
 completions and Closed shows recent discards, both for 72 hours. The SPA uses
 the terminal timestamp, including the legacy timestamp fallback, or `ended_at`
 for chats. Older or undated finishes drop out. Open rows with unseen
-messages go to Unread before Working or Idle.
+messages go to Unread before Working or Idle. Ordinary unread task comments
+contribute to that count. Notifications, mentions and assignments supply task
+attention reasons independently of the numeric badge in both groupings.
 The selected row stays in its expanded group if it would move into a folded
 group or age out, except that terminal tasks leave Unread immediately and
 closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
@@ -8359,7 +8361,9 @@ agents contributes each agent's conversation. Workspaces, pending workspace
 operations and captures are excluded from the Inbox rows and counts. The
 project action disclosure opens Workspaces, opens the project chat, creates a
 workspace or hides the project. Workspaces exposes keyboard-accessible
-workspace destinations, Done, and Reclaim.
+workspace destinations, Done, and Reclaim. The Reclaim button reserves room
+for its pending label so starting the action keeps the workspace name and
+status dot in place.
 
 Inbox task rows come from cached `tasks.list` / `tasks.get` records through
 `spa/src/core/watchedTaskFollower.js` and `watchedTaskRows.js`.

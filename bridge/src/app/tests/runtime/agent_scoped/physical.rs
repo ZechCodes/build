@@ -818,6 +818,45 @@ async fn cold_spawn_uses_its_pinned_checkout_after_revalidation() {
     app.retire_tab(&TabKey::agent(&frozen, &agent), "test shutdown");
 }
 
+#[tokio::test]
+async fn cold_spawn_that_cannot_pin_its_checkout_gives_its_reservation_back() {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let agent = crate::agent::derived_agent_id(A);
+    let (address, launches) = {
+        let mut app = state.lock().unwrap();
+        let address = app.resolve_conversation_address(A, Some(&agent)).unwrap();
+        let launches = super::reset::capture_spawns(&mut app, repo.clone());
+        (address, launches)
+    };
+    // Gone from disk without a cleanup marker: the pin cannot open it.
+    fs::rename(&root, dir.path().join("vanished")).unwrap();
+
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+
+    assert!(result.is_err(), "expected a pin failure, got {result:?}");
+    assert!(launches.lock().unwrap().is_empty());
+    let counts = state.lock().unwrap().session_registry.test_counts();
+    assert_eq!(
+        (counts.tabs, counts.claims, counts.tokens),
+        (0, 0, 0),
+        "a pin failure must give back the claim and revoke the pending MCP token"
+    );
+}
+
 fn check_cold_spawn(replace: bool) {
     let (dir, repo) = init_repo();
     let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);

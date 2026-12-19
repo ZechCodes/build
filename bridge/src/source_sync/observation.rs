@@ -3,8 +3,9 @@ use super::RefTip;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
-type TrackingConfig = Vec<(Vec<u8>, Vec<u8>)>;
+type TrackingConfig = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct GitSyncInputs {
@@ -20,6 +21,7 @@ pub(crate) struct GitSyncInputs {
 }
 
 pub(crate) struct GitSyncObservation {
+    sampled_at: Instant,
     before: Option<Arc<GitSyncInputs>>,
     after: Option<Arc<GitSyncInputs>>,
     baseline: Option<Arc<GitSyncInputs>>,
@@ -35,6 +37,7 @@ impl GitSyncObservation {
         checkout_attempted: bool,
     ) -> Self {
         let after = GitSyncInputs::read(path).ok();
+        let sampled_at = Instant::now();
         // A failing checkout can write files or the index without moving a
         // ref. Unreadable inputs cannot establish that a fetch left it intact.
         let unchanged_during_sync = before == after;
@@ -56,6 +59,7 @@ impl GitSyncObservation {
             after.map(Arc::new)
         };
         Self {
+            sampled_at,
             before,
             after,
             baseline,
@@ -84,13 +88,17 @@ impl GitSyncObservation {
             }
     }
 
+    pub(crate) fn sampled_at(&self) -> Instant {
+        self.sampled_at
+    }
+
     pub(crate) fn accepted_inputs(&self) -> Option<Arc<GitSyncInputs>> {
         self.after.clone()
     }
 }
 
 impl GitSyncInputs {
-    pub(super) fn read(path: &Path) -> Result<Self, git2::Error> {
+    pub(crate) fn read(path: &Path) -> Result<Self, git2::Error> {
         let mut repo = git2::Repository::open(path)?;
         let refs = repo
             .references()?
@@ -125,7 +133,8 @@ fn tracking_config(repo: &git2::Repository) -> Result<TrackingConfig, git2::Erro
         let entry = entry?;
         let name = entry.name_bytes();
         if tracks_checkout(name) {
-            tracking.push((name.to_vec(), entry.value_bytes().to_vec()));
+            let value = entry.has_value().then(|| entry.value_bytes().to_vec());
+            tracking.push((name.to_vec(), value));
         }
     }
     Ok(tracking)

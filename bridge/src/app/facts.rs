@@ -29,6 +29,8 @@ use std::time::Duration;
 /// one cache slot.
 pub(in crate::app) struct CheckoutSubject {
     root: PathBuf,
+    /// The cached physical root when this checkout is also a registered source.
+    source_sync_root: Option<PathBuf>,
     base_branch: Option<String>,
     /// `None` for a plain folder: files and terminals, and no Git to read.
     diff: Option<ReadSubject>,
@@ -63,6 +65,7 @@ impl CheckoutSubject {
         });
         Self {
             root: source.root,
+            source_sync_root: None,
             base_branch: None,
             diff,
             namespace: Some(namespace),
@@ -82,8 +85,10 @@ impl CheckoutSubject {
 /// Everything a `git` item carries, read with the app mutex released: the
 /// status walk, the latest commits, what is unpublished, and the working
 /// tree's diff.
-fn read_git(subject: &CheckoutSubject, diff: &ReadSubject, fact: &mut EntityFacts) {
-    if let Ok((status, key)) = counted_status_shape(&subject.root, GIT_STATUS_MAX_FILES) {
+fn read_git(subject: &CheckoutSubject, diff: &ReadSubject, fact: &mut EntityFacts) -> bool {
+    let status = counted_status_shape(&subject.root, GIT_STATUS_MAX_FILES);
+    let status_read = status.is_ok();
+    if let Ok((status, key)) = status {
         fact.head = status["head"].as_str().map(str::to_string);
         let (status, key) = match &subject.namespace {
             Some(namespace) => (
@@ -110,6 +115,7 @@ fn read_git(subject: &CheckoutSubject, diff: &ReadSubject, fact: &mut EntityFact
         summary
     });
     (fact.diff, fact.diff_bytes) = read_worktree_diff(diff);
+    status_read
 }
 
 /// The working tree's diff, when it is small enough to push — the body this
@@ -359,6 +365,7 @@ impl AppState {
                 id.clone(),
                 CheckoutSubject {
                     root: root.clone(),
+                    source_sync_root: None,
                     base_branch: Some(base_branch.clone()),
                     diff: Some(ReadSubject::Run {
                         worktree_path: root,
@@ -375,6 +382,7 @@ impl AppState {
                 project.id.clone(),
                 CheckoutSubject {
                     root: project.repo_path.clone(),
+                    source_sync_root: None,
                     base_branch: None,
                     diff: Some(ReadSubject::Project {
                         project_id: project.id.clone(),
@@ -393,6 +401,7 @@ impl AppState {
                     checkout.id.clone(),
                     CheckoutSubject {
                         root: checkout.path.clone(),
+                        source_sync_root: None,
                         base_branch: Some(project.base_branch.clone()),
                         diff: Some(ReadSubject::Worktree {
                             external: Box::new(checkout.clone()),

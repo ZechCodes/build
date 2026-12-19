@@ -65,6 +65,21 @@ fn assert_one_publication(fields: &HashMap<String, String>) {
 }
 
 #[test]
+fn source_sync_observation_valueless_config_does_not_abort_the_batch() {
+    let (fixture, checkouts) = periodic_fixture();
+    let (checkout, _) = &checkouts[0];
+    let config = checkout.join(".git/config");
+    let mut body = std::fs::read_to_string(&config).unwrap();
+    body.push_str("\n[checkout]\n\tdefaultRemote\n[init]\n\tdefaultBranch\n");
+    std::fs::write(config, body).unwrap();
+    let state = fixture.state.shared();
+
+    AppState::sync_sources(&state, SyncPass::Due, START_MS);
+
+    assert_published_sync_status(&state, START_MS);
+}
+
+#[test]
 fn failed_fast_forward_fences_a_partially_written_checkout_with_equal_refs() {
     let (fixture, checkout, origin) = single_source();
     let request = source_fact(&fixture.project_id, fixture.source());

@@ -17,8 +17,8 @@ use crate::app::workspaces::filesystem_claims::{
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::source_sync::{
-    sync_base_for_a_cut, sync_base_observing_git, Failure, Fetch, GitSyncObservation, SyncOutcome,
-    SyncReport, CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
+    sync_base_for_a_cut, sync_base_observing_git, Failure, Fetch, GitSyncInputs,
+    GitSyncObservation, SyncOutcome, SyncReport, CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
 };
 use crate::timing::LoggedAppLock;
 use crate::workspace::{TopologyRevision, WorkspaceSource};
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -278,6 +278,11 @@ impl SourceSyncSettlementTiming {
     }
 }
 
+pub(in crate::app) struct SettledSourceGit {
+    inputs: Option<Arc<GitSyncInputs>>,
+    sampled_at: Instant,
+}
+
 #[derive(Default)]
 struct SourceSyncInstallTiming {
     refreshes_installed: usize,
@@ -289,13 +294,17 @@ impl SourceSyncInstallTiming {
         use crate::app::snapshot_projection::SourceSyncRepositoryChanges;
 
         let mut changes = SourceSyncRepositoryChanges::default();
+        let view = app.read_view.load();
+        let accepted = view.facts.source_sync_git_inputs();
         for sync in synced {
             let (Some(refresh), Some(git)) = (&sync.environments, &sync.git_observation) else {
                 continue;
             };
             let current = sync.is_current(app);
             let git_changed = if current {
-                app.accept_source_sync_git_inputs(&sync.subject.path, git)
+                let root = app.cached_snapshot_root(&sync.subject.path);
+                let observed = accepted.get(root.as_path()).map_or(&[][..], Vec::as_slice);
+                app.accept_source_sync_git_inputs(root, git, observed)
             } else {
                 git.may_have_mutated()
             };
@@ -401,7 +410,10 @@ fn sync_for_the_service(
         };
         let common_dir = git.common_dir().map(std::path::Path::to_owned);
         let lease = (!already_claimed).then(|| app.claim_source_sync_filesystem(git));
-        let baseline = app.source_sync_git_inputs.get(&subject.path).cloned();
+        let baseline = app
+            .source_sync_git_inputs
+            .get(&app.cached_snapshot_root(&subject.path))
+            .and_then(|settled| settled.inputs.clone());
         (lease, moves, common_dir, baseline)
     };
     let report = (|| -> Result<_, String> {
@@ -925,25 +937,50 @@ impl AppState {
 
     fn accept_source_sync_git_inputs(
         &mut self,
-        path: &std::path::Path,
+        root: PathBuf,
         git: &GitSyncObservation,
+        published: &[Option<&GitSyncInputs>],
     ) -> bool {
-        let previous = self.source_sync_git_inputs.get(path);
-        let changed = git.differs_from(previous);
-        if let Some(accepted) = git.accepted_inputs() {
-            self.source_sync_git_inputs
-                .insert(path.to_owned(), accepted);
-        } else {
-            self.source_sync_git_inputs.remove(path);
-        }
+        let previous = self.source_sync_git_inputs.get(&root);
+        let inputs = git.accepted_inputs();
+        let changed = git.differs_from(previous.and_then(|settled| settled.inputs.as_ref()))
+            || published
+                .iter()
+                .any(|seen| seen.is_none() || *seen != inputs.as_deref());
+        self.source_sync_git_inputs.insert(
+            root,
+            SettledSourceGit {
+                inputs,
+                sampled_at: git.sampled_at(),
+            },
+        );
         changed
+    }
+
+    pub(in crate::app) fn source_sync_accepts_git_probe(
+        &self,
+        root: &Path,
+        started: Instant,
+        inputs: Option<&GitSyncInputs>,
+    ) -> bool {
+        // A probe can see a transient state between two matching service
+        // samples. Preserve matching warm facts and reject an older probe
+        // that would replace them with different or uncertain Git evidence.
+        self.source_sync_git_inputs.get(root).is_none_or(|settled| {
+            started > settled.sampled_at
+                || (inputs.is_some() && inputs == settled.inputs.as_deref())
+        })
     }
 
     fn source_sync_subjects(&mut self, pass: SyncPass, now_ms: i64) -> Vec<SyncSubject> {
         // The timer is the one look that needs nobody to ask.
         self.revive_parked_projects();
         if !self.source_sync_git_inputs.is_empty() {
-            let paths = self.projects.live_source_paths().collect::<HashSet<_>>();
+            let paths = self
+                .projects
+                .live_source_paths()
+                .map(|path| self.cached_snapshot_root(path))
+                .collect::<HashSet<_>>();
             self.source_sync_git_inputs
                 .retain(|path, _| paths.contains(path.as_path()));
         }

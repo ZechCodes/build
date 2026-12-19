@@ -264,11 +264,11 @@ function fakeSession(deviceId, onLost = () => {}) {
       if (method === "session.hello") return { api_version: "3.24.0", ...(greetings.has(deviceId) ? await greetings.get(deviceId)() : {}) };
       if (method === "board.list") return { items: [boardRows.get(deviceId) || {
         id: `${deviceId}-row`, project_id: "proj-1", title: "Work",
+        run_id: `${deviceId}-workspace`, agents: [{ id: "worker", watched: true, name: "Worker" }],
       }] };
       if (method === "tasks.list") return { tasks: [], columns: [] };
       if (method === "project.list") return { projects: [{ project_id: "proj-1", name: `${deviceId} repo` }] };
-      // The rail lists workspaces, so a machine with none paints no rows at
-      // all: each one keeps a checkout of the project both machines name.
+      // Each workspace gives the watched worker its device-qualified destination.
       if (method === "workspace.list")
         return { workspaces: [{ workspace_id: `${deviceId}-workspace`, project_id: "proj-1", title: "Work", state: "running" }] };
       return { deviceId };
@@ -987,14 +987,14 @@ describe("per-device connections", () => {
     mountInboxList();
     await paintFeed();
     const rowOn = (deviceId) =>
-      [...document.querySelectorAll("#inbox-list .inbox-entry")].find((row) => row.dataset.key.includes(deviceId));
+      [...document.querySelectorAll("#inbox-list .conversation-row")].find((row) => row.dataset.key.includes(deviceId));
     expect(rowOn("dev-a")).toBeTruthy();
 
     unlinkable.add("dev-a");
     await loseTheLink("dev-a");
 
-    expect(rowOn("dev-a").classList.contains("inbox-offline")).toBe(false);
-    expect(rowOn("dev-b").classList.contains("inbox-offline")).toBe(false);
+    expect(rowOn("dev-a").textContent).toContain("Worker");
+    expect(rowOn("dev-b").textContent).toContain("Worker");
   });
 
   it("keeps the same cached online row through a successful retry", async () => {
@@ -1003,8 +1003,9 @@ describe("per-device connections", () => {
     mountInboxList();
     await paintFeed();
     const rowOn = (deviceId) =>
-      [...document.querySelectorAll("#inbox-list .inbox-entry")].find((row) => row.dataset.key.includes(deviceId));
+      [...document.querySelectorAll("#inbox-list .conversation-row")].find((row) => row.dataset.key.includes(deviceId));
     const row = rowOn("dev-a");
+    expect(row).toBeTruthy();
 
     unlinkable.add("dev-a");
     await loseTheLink("dev-a");
@@ -1015,7 +1016,6 @@ describe("per-device connections", () => {
     await flush();
 
     expect(rowOn("dev-a")).toBe(row);
-    expect(rowOn("dev-a").classList.contains("inbox-offline")).toBe(false);
     expect(contextFor("dev-a").blocked).toBe(null);
   });
 

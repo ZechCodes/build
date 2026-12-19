@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The mounted Inbox retains capture drafts and updates watched conversations from cache.
+// The mounted Inbox updates watched conversations from cache.
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -42,78 +42,6 @@ afterEach(() => {
   modules?.taskFeed.stopFeed();
   modules?.contexts.resetDeviceContexts();
   vi.useRealTimers();
-});
-
-async function boot(view, rows, captures = []) {
-  await modules.cache.writeCached(address("workspaces"), rows);
-  await modules.cache.writeCached(address("feed"), { items: captures, runs: [] });
-  modules.inboxView.setInboxView(view);
-  modules.inboxView.mountInboxList();
-  await modules.taskFeed.startFeed();
-  await vi.waitFor(() => expect(captureRow()).not.toBeNull(), WAIT);
-}
-
-const capture = (over = {}) => ({ kind: "capture", capture_id: "draft-capture", title: "Keep my draft",
-  deviceId: DEVICE, project_id: "zulu", projectKey: `${DEVICE}/zulu`, state: "routed",
-  routing: { project_id: "zulu", kind: "branch", target_id: "build/captured" },
-  created_at: new Date(NOW).toISOString(), ...over });
-const captureRow = () => document.querySelector('[data-key="capture:draft-capture"]');
-const branchField = () => captureRow()?.querySelector("[data-reroute-branch]");
-async function openBranch(projectId = "zulu") {
-  if (!captureRow()?.querySelector(".reroute-menu")) captureRow().querySelector("[data-capture-reroute]").click();
-  await vi.waitFor(() => expect(captureRow()?.querySelector(`[data-reroute-branch-open="${projectId}"]`)).not.toBeNull(), WAIT);
-  captureRow().querySelector(`[data-reroute-branch-open="${projectId}"]`).click();
-  await vi.waitFor(() => expect(branchField()?.dataset.rerouteBranch).toBe(projectId), WAIT);
-  return branchField();
-}
-
-it("keeps destination drafts separate across face and rail remounts", async () => {
-  await boot("projects", [], [capture()]);
-  const zulu = await openBranch();
-  zulu.value = "build/zulu-draft";
-  zulu.dispatchEvent(new Event("input", { bubbles: true }));
-  const alpha = await openBranch("alpha");
-  expect(alpha.value).toBe("");
-  alpha.value = "build/alpha-draft";
-  alpha.dispatchEvent(new Event("input", { bubbles: true }));
-  await openBranch("zulu");
-  await vi.waitFor(() => expect(branchField()?.value).toBe("build/zulu-draft"), WAIT);
-  modules.inboxView.setInboxView("inbox");
-  expect(branchField()).toBeUndefined();
-  modules.inboxView.setInboxView("projects");
-  expect(branchField().value).toBe("build/zulu-draft");
-
-  // Teardown flushes the last edits into build-ui. A fresh controller restores
-  // the saved draft even though the field and all draft observers were removed.
-  modules.inboxView.unmountInboxList();
-  modules.inboxView.mountInboxList();
-  await vi.waitFor(() => expect(branchField()?.value).toBe("build/zulu-draft"), WAIT);
-  await openBranch("alpha");
-  await vi.waitFor(() => expect(branchField()?.value).toBe("build/alpha-draft"), WAIT);
-});
-
-it("keeps a capture's branch draft on its original device", async () => {
-  await boot("projects", [], [capture()]);
-  const original = await openBranch();
-  original.value = "build/original-device";
-  original.dispatchEvent(new Event("input", { bubbles: true }));
-  const otherDevice = "other-inbox-device";
-  const { App } = await import("../src/app.js");
-  App.devices.push({ id: otherDevice, name: "Other", status: "online" });
-  await modules.cache.writeCached({ ...address("projects"), deviceId: otherDevice },
-    projects.map((row) => ({ ...row, deviceId: otherDevice, projectKey: `${otherDevice}/${row.id}` })));
-  await modules.cache.writeCached({ ...address("feed"), deviceId: otherDevice }, { items: [capture({
-    deviceId: otherDevice, projectKey: `${otherDevice}/zulu`, title: "Other device capture",
-  })], runs: [] });
-  App.deviceFilter = otherDevice;
-  await modules.taskFeed.startFeed();
-  await vi.waitFor(() => expect(captureRow()?.textContent).toContain("Other device capture"), WAIT);
-  await vi.waitFor(() => expect(branchField()?.value).toBe(""), WAIT);
-  branchField().value = "build/other-device";
-  branchField().dispatchEvent(new Event("input", { bubbles: true }));
-  App.deviceFilter = DEVICE;
-  modules.taskFeed.deliverFeed();
-  await vi.waitFor(() => expect(branchField()?.value).toBe("build/original-device"), WAIT);
 });
 
 it("keeps the selected chat visible until five seconds after leaving, across read pushes and returns", async () => {

@@ -579,6 +579,7 @@ it("shows the same agents and tasks in both groupings without workspace or captu
     const save = async (name) => {
       if (!process.env.INBOX_SCREENSHOTS) return;
       await page.mouse.move(0, 0);
+      await list.locator(".inbox-scroll").evaluate(node => { node.scrollTop = 0; });
       await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + name + ".png" });
     };
     const select = (name, value) => page.locator(`[data-inbox-filter=${name}]`).selectOption(value);
@@ -590,6 +591,7 @@ it("shows the same agents and tasks in both groupings without workspace or captu
       await page.locator("[data-inbox-filter-done]").click();
       const status = await keys();
       expect(parseInt(statusCount, 10)).toBe(status.length);
+      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-status");
 
@@ -598,6 +600,7 @@ it("shows the same agents and tasks in both groupings without workspace or captu
       expect(await count.textContent()).toBe(statusCount);
       await page.locator("[data-inbox-filter-done]").click();
       expect(await keys()).toEqual(status);
+      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-project");
 
@@ -622,5 +625,5 @@ it("shows the same agents and tasks in both groupings without workspace or captu
     await page.clock.fastForward(72 * 3600_000);
     const afterCutoff = await compare();
     expect(afterCutoff).toEqual(initial.filter(key => !key.endsWith(',"done"]') && !key.endsWith(',"closed"]')));
-  }, { width: 1280, height: 900 });
+  }, { width: 1280, height: 1080 });
 }, 30000);

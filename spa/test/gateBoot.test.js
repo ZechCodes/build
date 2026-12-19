@@ -100,7 +100,8 @@ async function warmCache(devices = [device("dev-1")]) {
   await writeUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:face" }, { view: "projects" });
   await writeCached(DEVICES_ADDRESS, devices);
   await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, {
-    items: [],
+    items: [{ kind: "branch", run_id: "ws-1", project_id: "proj-1", deviceId: "dev-1", projectKey: "dev-1/proj-1",
+      agents: [{ id: "cached-agent", name: "Cached agent", watched: true, unread_count: 1 }] }],
     plans: [],
     runs: [],
     externalWorktrees: [],
@@ -115,9 +116,8 @@ async function warmCache(devices = [device("dev-1")]) {
 /** A turn of the event loop, which is what the cache answers on. */
 const tick = () => new Promise((done) => setTimeout(done, 5));
 
-// Every project also has its project agent's row (#103); these tests are
-// about the workspace and capture rows.
-const railEntries = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent)")].map((row) => row.dataset.key);
+const railRows = () => [...document.querySelectorAll("#inbox-list .conversation-row")];
+const railEntries = () => railRows().map(row => row.querySelector(".conversation-name").textContent);
 const unreachableMark = () => document.querySelector(".connection-account-offline");
 const accountId = "592ab99a-62d1-4c17-8c95-3148fcbb6726";
 
@@ -163,13 +163,12 @@ describe("booting from the cache", () => {
 
     void boot();
 
-    await vi.waitFor(() => expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]));
+    await vi.waitFor(() => expect(railEntries()).toEqual(["Cached agent"]));
     expect(App.gated).toBe(false);
     expect(document.body.classList.contains("gated")).toBe(false);
     expect(document.getElementById("connection-status").hidden).toBe(false);
     // The account list is still in flight — nothing here waited on it.
     expect(App.devices).toEqual([device("dev-1")]);
-    expect(document.querySelector('[data-key="workspace:dev-1/ws-1"] .inbox-away')).toBeNull();
   });
 
   it("hydrates each cached device's operation namespace once and shows pending overlays on the first paint", async () => {
@@ -194,7 +193,7 @@ describe("booting from the cache", () => {
     const { setInboxView } = await import("../src/core/inboxView.js");
     account.fetchDevices.mockImplementation(() => {
       setInboxView("projects");
-      firstPaint = document.querySelector('[data-key="workspace:dev-1/ws-1"]')?.textContent;
+      firstPaint = railRows()[0]?.textContent;
       return new Promise(() => {});
     });
     try {
@@ -226,8 +225,8 @@ describe("booting from the cache", () => {
 
     expect(App.gated).toBe(false);
     expect(document.getElementById("waitlist")).toBeNull();
-    await vi.waitFor(() => expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]));
-    expect(document.querySelector('[data-key="workspace:dev-1/ws-1"] .inbox-away')?.textContent).toBe("offline");
+    await vi.waitFor(() => expect(railEntries()).toEqual(["Cached agent"]));
+    expect(App.devices[0].status).toBe("offline");
     expect(unreachableMark()).not.toBeNull();
   });
 
@@ -253,7 +252,7 @@ describe("booting from the cache", () => {
     await boot();
 
     expect(App.gated).toBe(false);
-    await vi.waitFor(() => expect(railEntries()).toEqual(["workspace:dev-1/ws-1"]));
+    await vi.waitFor(() => expect(railEntries()).toEqual(["Cached agent"]));
     expect(unreachableMark()).not.toBeNull();
     // The gate's own three seconds: the one thing that re-enters the app when
     // a machine comes back, now that the painted app has no Retry button.

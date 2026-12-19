@@ -34,16 +34,16 @@ it.each([1280, 390])("shares the conversation card layout across groupings at %s
   }, { width, height: 820, hasTouch: width < 900 });
 }, 30_000);
 
-it("keeps assigned and unassigned captures accessible without a nested Recent", async () => {
+it("omits assigned and unassigned captures from both groupings", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountInboxLayout(page, basePath, { captures: true });
     const list = page.locator("#inbox-list");
     expect(await list.locator(".capture-entry").count()).toBe(0);
     await showInboxLayoutFace(page, "projects");
     const build = projectGroup(page, `${LAYOUT_DEVICE}/live-project`);
-    expect(await build.locator(".capture-entry").count()).toBe(2);
+    expect(await build.locator(".capture-entry").count()).toBe(0);
     const unassigned = projectGroup(page, "unassigned");
-    expect(await unassigned.locator(".capture-entry").count()).toBe(2);
+    expect(await unassigned.count()).toBe(0);
     expect(await list.locator("[data-recent-toggle]").count()).toBe(0);
     await disposeInboxLayout(page);
   }, { width: 1280, height: 820 });

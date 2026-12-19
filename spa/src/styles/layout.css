@@ -98,7 +98,7 @@ body[data-layout="workspace"].panel-open #side-panel { opacity:1; visibility:vis
    is placed in is the shell's whole padding box, not the row inside its gap. */
 body[data-layout="workspace"][data-panel-fills] #side-panel { grid-row:auto; z-index:49; top:0; left:0;
   width:100%; height:100%; border:0; border-radius:0; box-shadow:none; }
-body[data-layout="workspace"][data-panel-fills] #conversation-host { border-radius:0;
+body[data-layout="workspace"][data-panel-fills] #conversation-host { --chat-top-right-radius:0px; border-radius:0;
   padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 
@@ -106,10 +106,13 @@ body[data-layout="workspace"][data-panel-fills] #conversation-host { border-radi
    One of three things stands here: an agent's chat, a task's discussion, or
    the word that nothing is chosen. All three keep their box (a hidden one is
    only not painted), so a conversation left for another comes back as it was. */
-#conversation-host { display:grid; grid-template:minmax(0, 1fr) / minmax(0, 1fr);
-  min-width:0; min-height:0; overflow:hidden; border-radius:10px;
+#conversation-host { --chat-top-left-radius:10px; --chat-top-right-radius:10px;
+  display:grid; grid-template:minmax(0, 1fr) / minmax(0, 1fr);
+  min-width:0; min-height:0; overflow:hidden;
+  border-radius:var(--chat-top-left-radius) var(--chat-top-right-radius) 10px 10px;
   background:var(--chat, var(--panel)); }
-body:not([data-layout="two"]) #conversation-host { border-radius:0 10px 10px 0; }
+body:not([data-layout="two"]) #conversation-host { --chat-top-left-radius:0px;
+  border-bottom-left-radius:0; }
 
 /* The floating panel reaches into the safe area. The list already clears it
    in its own padding, and the conversation needs the same clearance. */
@@ -125,7 +128,9 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
    here: the list beside it, or behind Back, is how a conversation is chosen. */
 #conversation-host > #agent-rail { display:flex; }
 #conversation-host .rail-strip { display:none; }
-#conversation-host .rail-panel { background:var(--chat, var(--panel)); }
+/* The agent panel passes the host's top corners to its glass header. */
+#conversation-host .rail-panel { background:var(--chat, var(--panel));
+  border-top-left-radius:var(--chat-top-left-radius); border-top-right-radius:var(--chat-top-right-radius); }
 #task-chat { display:flex; flex-direction:column; }
 
 /* A head the host dressed itself (core/hostedChatHead.js): Back only where the
@@ -145,7 +150,6 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 @media (max-width:520px) {
   #conversation-host .rail-head:not([data-chat-header]) { gap:4px; }
   #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-right:4px; }
-  #conversation-host .rail-head:not([data-chat-header]) > .chat-back > span { display:none; }
   #conversation-host .rail-head:not([data-chat-header]) > .rail-who { min-width:40px; }
 }
 .chat-open-project { flex:none; display:grid; place-items:center; }

@@ -14,11 +14,10 @@ import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { railWhoHtml } from "./agentRailRender.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
-import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK, ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
+import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
+import { ICON_EXTERNAL_LINK, ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
 
 export const OPEN_IN_PROJECT = "Open in project";
-const BACK_TO = "Inbox";
 
 /// What each kind of place says a conversation works in. A kind with no entry
 /// here has no scope to name.
@@ -115,7 +114,7 @@ function crumbsHtml(crumbs) {
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">
-    <button type="button" class="chat-head-back" data-chat-back data-chat-single aria-label="Back to Inbox" title="Back to Inbox">${ICON_CHEVRON_LEFT}<span>${BACK_TO}</span></button>
+    ${inboxBackHtml("chat-head-back", "data-chat-back data-chat-single")}
     ${projectsBackHtml("chat-head-back")}
     ${crumbsHtml(head.crumbs)}
     <div class="chat-head-actions" data-chat-head-actions>

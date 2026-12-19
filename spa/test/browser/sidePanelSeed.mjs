@@ -18,7 +18,7 @@ export const sidePanelModules = {
   contexts: "src/core/deviceContexts.js", shell: "src/core/inboxShell.js", layout: "src/core/layoutController.js",
   ui: "src/core/localUiStore.js",
 };
-export const sidePanelModuleGroups = () => chatOverviewModuleGroups(sidePanelModules).map(Object.values);
+export const sidePanelModuleGroups = (extra = {}) => chatOverviewModuleGroups({ ...sidePanelModules, ...extra }).map(Object.values);
 
 /** Runs in the page. `preferred` is written as the saved choice before the
  *  shell starts, so it is restored the way a reload restores it. */
@@ -58,10 +58,10 @@ async function startSidePanel({ deviceId, projectId, agentIds, preferred, hash }
  * Mount the page and wait for the inbox's chat rows. `motion` is the reader's
  * motion preference; `preferred` the saved layout (none: the default).
  */
-export async function mountSidePanel(page, basePath, { motion = "no-preference", preferred = null, hash = "#/inbox" } = {}) {
+export async function mountSidePanel(page, basePath, { motion = "no-preference", preferred = null, hash = "#/inbox", modules = {} } = {}) {
   await page.emulateMedia({ reducedMotion: motion });
   await mountLayout(page, body, { basePath });
-  await loadChatOverviewModules(page, basePath, sidePanelModules);
+  await loadChatOverviewModules(page, basePath, { ...sidePanelModules, ...modules });
   await page.evaluate(startSidePanel, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT,
     agentIds: SIDE_PANEL_AGENTS, preferred, hash });
   await page.locator("body[data-layout]").waitFor({ state: "attached" });

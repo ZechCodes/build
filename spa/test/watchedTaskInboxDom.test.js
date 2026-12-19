@@ -395,7 +395,7 @@ describe("a watched task's inbox row", () => {
       conversationFor(review.id).querySelector("button").click();
       // The discussion opens in the conversation pane (#1661); the page stays.
       expect(mountTaskChat).toHaveBeenCalledWith(document.querySelector("#task-chat"),
-        expect.objectContaining({ deviceId: DEVICE, projectId: PROJECT, taskId: review.id, backLabel: "Inbox" }));
+        expect.objectContaining({ deviceId: DEVICE, projectId: PROJECT, taskId: review.id, hosted: true }));
       expect(modules.App.route).toEqual({ name: "inbox" });
       expect(document.querySelector("#conversation-host").dataset.conversation).toBe("task");
       await vi.waitFor(() => expect(conversationFor(review.id).querySelector("button").getAttribute("aria-current")).toBe("page"), WAIT);

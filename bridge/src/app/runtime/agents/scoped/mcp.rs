@@ -50,6 +50,11 @@ pub(in crate::app) fn lock_action<'a>(
     caller: &McpConversationGeneration,
 ) -> Result<LockedFor<'a, AppState>, &'static str> {
     let app = state.dispatch_lock(timer, action.tool_name(), params, Some(caller))?;
+    if let Some(write) = crate::app::tracker::scoped::mutation::Mutation::for_mcp(action, caller) {
+        return Ok(write
+            .claim(state, timer, app)
+            .unwrap_or_else(|| timer.lock(state)));
+    }
     // Starting a turn can promote a consumed assignment. That pending state
     // is live only, so check under the grant before writing either record.
     let promotes_task = matches!(action, BridgeAction::PostThreadMessage { .. })

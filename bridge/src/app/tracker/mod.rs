@@ -116,6 +116,25 @@ pub(in crate::app) struct TaskWrite {
 }
 
 impl TaskWrite {
+    fn apply_publication(
+        &mut self,
+        observation: &crate::store::TrackerTaskPublication,
+        additional: Vec<TaskEvent>,
+    ) {
+        self.task = observation.current.task.clone();
+        if self.task.status == crate::tracker::CLOSED_STATUS
+            && additional
+                .iter()
+                .any(|event| event.kind == TaskEventKind::ReviewCompleted)
+        {
+            self.events.retain(|event| {
+                event.kind != TaskEventKind::Moved
+                    || event.payload["to"] != crate::tracker::DONE_STATUS
+            });
+        }
+        self.events.extend(additional);
+    }
+
     /// A write, and who is making it.
     fn by(actor: Actor, task: Task) -> TaskWrite {
         TaskWrite {
@@ -422,18 +441,7 @@ impl AppState {
         observation: crate::store::TrackerTaskPublication,
         additional: Vec<TaskEvent>,
     ) -> Value {
-        write.task = observation.current.task.clone();
-        if write.task.status == crate::tracker::CLOSED_STATUS
-            && additional
-                .iter()
-                .any(|event| event.kind == TaskEventKind::ReviewCompleted)
-        {
-            write.events.retain(|event| {
-                event.kind != TaskEventKind::Moved
-                    || event.payload["to"] != crate::tracker::DONE_STATUS
-            });
-        }
-        write.events.extend(additional);
+        write.apply_publication(&observation, additional);
         self.publish_observed_task_write(project_id, &write, &observation);
         json!({ "task": self.observed_task_json(project_id, &observation.current) })
     }
@@ -666,6 +674,13 @@ impl AppState {
                     .ok_or_else(|| format!("unknown workspace_id: {value}"))?;
                 if workspace.project_id != project_id {
                     return Err(format!("workspace {value} is not in project {project_id}"));
+                }
+                // The registry retains the workspace and its aliases until
+                // deletion settles. A probe can still lose to a link, but
+                // the checkout removal lease already owns this boundary.
+                if self.checkout_removal_blocks_writers(&self.cached_snapshot_root(&workspace.root))
+                {
+                    return Err(crate::reclaim::BUSY.into());
                 }
             }
             "conversation_id" => {

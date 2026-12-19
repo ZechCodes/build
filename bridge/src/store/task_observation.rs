@@ -35,15 +35,19 @@ pub(crate) struct ParentDigest {
     pub title: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TaskEditFootprint {
+    pub tasks: BTreeSet<String>,
+    pub workspaces: BTreeSet<String>,
+    review: Option<(String, i64)>,
+}
+
 impl ReadTransaction<'_> {
-    pub(crate) fn task_edit_affected_tasks(
+    pub(crate) fn task_edit_footprint(
         &self,
         current: &Task,
         proposed: &Task,
-    ) -> Result<Option<BTreeSet<String>>, StoreError> {
-        if !current.links.workspace_ids.is_empty() || self.has_review_header(&current.id)? {
-            return Ok(None);
-        }
+    ) -> Result<Option<TaskEditFootprint>, StoreError> {
         let mut affected = self.tracker_task_neighbors(&current.id)?;
         if current.title != proposed.title {
             // The rename updates these inbox rows. A concurrent publication
@@ -68,7 +72,20 @@ impl ReadTransaction<'_> {
                 affected.extend(chain);
             }
         }
-        Ok(Some(affected))
+        let review = self.review_workspace_version(&current.id)?;
+        let workspaces = current
+            .links
+            .workspace_ids
+            .iter()
+            .chain(&proposed.links.workspace_ids)
+            .chain(review.iter().map(|(workspace, _)| workspace))
+            .cloned()
+            .collect();
+        Ok(Some(TaskEditFootprint {
+            tasks: affected,
+            workspaces,
+            review,
+        }))
     }
 
     fn include_watched_children(

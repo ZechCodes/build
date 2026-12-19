@@ -51,8 +51,18 @@ struct CompletionWrite<'a> {
 
 impl ReadTransaction<'_> {
     /// Legacy snapshot reviews and pull requests share this header.
-    pub(super) fn has_review_header(&self, task_id: &str) -> Result<bool, StoreError> {
-        Ok(load_header(self.connection(), task_id)?.is_some())
+    pub(super) fn review_workspace_version(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(String, i64)>, StoreError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT workspace_id, version FROM reviews WHERE task_id = ?1",
+                [task_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// Complete review metadata from this request's SQLite snapshot.

@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) use keys::{OwnerChain, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
+pub(crate) use keys::{OwnerChain, ScopeKey, ScopeLevel, ScopeMode, ScopeSet, ScopeSetBuilder};
 pub(crate) use table::{Reservation, ScopeTable};
 
 fn report_wait(family: &'static str, waited: Duration) {

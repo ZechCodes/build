@@ -3,6 +3,7 @@ use super::tracking::dismiss_ask_error;
 use crate::api::{v1::tasks::TasksDismissAskParams, ApiError};
 use crate::app::scopes::{
     ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
+    ScopeSetBuilder,
 };
 use crate::app::session_summaries::{now_ms, persist_activity};
 use crate::app::{mcp::McpConversationGeneration, read_context::ReadContext, AppMutex, AppState};
@@ -11,6 +12,7 @@ use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
 mod board;
+pub(in crate::app) mod mutation;
 mod tracker_notice;
 #[cfg(test)]
 pub(in crate::app) use board::pause_before_board_notices;
@@ -18,6 +20,7 @@ pub(super) use tracker_notice::defer_inline_notices;
 pub(in crate::app) use tracker_notice::BoardNoticeQueue;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
+const COMMENT: &str = "tasks.comment";
 
 #[cfg(test)]
 thread_local! {
@@ -52,23 +55,46 @@ impl AppState {
     }
 }
 
+fn workspace_claims(
+    app: &AppState,
+    mut set: ScopeSetBuilder,
+    project: &str,
+    workspaces: &std::collections::BTreeSet<String>,
+) -> Option<ScopeSetBuilder> {
+    for id in workspaces {
+        if app
+            .workspaces
+            .get(id)
+            .is_some_and(|row| row.project_id != project)
+        {
+            return None;
+        }
+        // Keep the key even for a retired workspace named by historical
+        // review metadata. A task never inherits a different project here.
+        set = set.exclusive(
+            &OwnerChain {
+                workspaces: vec![id.clone()],
+                ..OwnerChain::project(project)
+            },
+            ScopeLevel::Workspace,
+        );
+    }
+    Some(set)
+}
+
 pub(in crate::app) fn scope(
     context: &ReadContext,
     verb: &str,
     params: &Value,
     caller: Option<&McpConversationGeneration>,
 ) -> Option<ScopeSet> {
-    if caller.is_some() {
-        return None;
-    }
-    let task_id = match verb {
-        DISMISS_ASK => {
-            serde_json::from_value::<TasksDismissAskParams>(params.clone())
-                .ok()?
-                .task_id
-        }
-        board::UPDATE_TASK => board::request_task(params)?,
-        _ => return None,
+    let task_id = if let Some(caller) = caller {
+        let action = serde_json::from_value::<crate::mcp::BridgeAction>(params.clone()).ok()?;
+        mutation::Mutation::for_mcp(&action, caller)?
+            .task_id()
+            .to_owned()
+    } else {
+        user_task_id(verb, params)?
     };
     let key = ScopeKey::Task(task_id);
     let owner = context.resolve_scope_owner(Some(&key), None).ok()?;
@@ -79,12 +105,51 @@ pub(in crate::app) fn scope(
     )
 }
 
+fn user_task_id(verb: &str, params: &Value) -> Option<String> {
+    Some(match verb {
+        DISMISS_ASK => {
+            serde_json::from_value::<TasksDismissAskParams>(params.clone())
+                .ok()?
+                .task_id
+        }
+        board::UPDATE_TASK | COMMENT => board::request_task(params)?,
+        _ => return None,
+    })
+}
+
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
     match method {
         DISMISS_ASK => Some(dismiss_ask),
         board::UPDATE_TASK => Some(board::dispatch),
+        COMMENT => Some(comment),
         _ => None,
     }
+}
+
+fn comment<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    app: LockedFor<'a, AppState>,
+    method: &str,
+    params: &Value,
+    context: &CallContext,
+) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>) {
+    let mut app = match user_task_id(method, params) {
+        Some(task_id) => mutation::Mutation::comment(task_id)
+            .claim(state, timer, app)
+            .unwrap_or_else(|| timer.lock(state)),
+        None => app,
+    };
+    if !context.method_is_live(method) {
+        return (
+            Err(ApiError::unavailable("request authorization has ended")),
+            None,
+        );
+    }
+    if let Err(error) = app.guard_archived_rpc(method, params) {
+        return (Err(error), None);
+    }
+    app.dispatch_deferring_with_context(method, params, Some(context))
 }
 
 fn dismiss_ask<'a>(

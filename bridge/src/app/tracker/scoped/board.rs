@@ -10,16 +10,15 @@ use crate::api::{
     ApiError,
 };
 use crate::app::scopes::{
-    ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
+    ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet, ScopeSetBuilder,
 };
 use crate::app::session_summaries::{now_ms, persist_activity};
 use crate::app::{AppMutex, AppState, DeferredJob};
 use crate::execution::CallContext;
-use crate::store::Store;
+use crate::store::{Store, TaskEditFootprint};
 use crate::timing::{FrameTimer, LockedFor};
 use crate::tracker::TimelineEntry;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 
 pub(super) const UPDATE_TASK: &str = "tasks.update";
 
@@ -89,7 +88,7 @@ pub(super) fn dispatch<'a>(
 struct PreparedEdit {
     write: TaskWrite,
     timeline: Vec<TimelineEntry>,
-    affected: BTreeSet<String>,
+    footprint: TaskEditFootprint,
     now: String,
 }
 
@@ -110,7 +109,7 @@ impl PreparedEdit {
             let mut write = AppState::prepare_task_update(task.clone(), params, &now, |id| {
                 read.load_tracker_task(id).stored()
             })?;
-            let Some(affected) = read.task_edit_affected_tasks(&task, &write.task).stored()? else {
+            let Some(footprint) = read.task_edit_footprint(&task, &write.task).stored()? else {
                 return Ok(None);
             };
             let mut timeline = read.load_tracker_timeline(task_id).stored()?;
@@ -118,7 +117,7 @@ impl PreparedEdit {
             Ok(Some(Self {
                 write,
                 timeline,
-                affected,
+                footprint,
                 now,
             }))
         })
@@ -153,9 +152,10 @@ fn claim<'a>(
         let Some(prepared) = prepared else {
             return Ok(None);
         };
-        let Some(required) = edit_scope(&app, &project, task_id, &prepared.affected) else {
+        let Some(required) = edit_claims(&app, &project, task_id, &prepared.footprint) else {
             return Ok(None);
         };
+        let required = required.build();
         if app.reservation().set() == &required {
             return Ok(Some(ClaimedEdit {
                 app,
@@ -177,14 +177,15 @@ fn claim<'a>(
     ))
 }
 
-fn edit_scope(
+pub(super) fn edit_claims(
     app: &AppState,
     project: &str,
     task: &str,
-    affected: &BTreeSet<String>,
-) -> Option<ScopeSet> {
-    let mut set = ScopeSet::builder();
-    for id in std::iter::once(task).chain(affected.iter().map(String::as_str)) {
+    footprint: &TaskEditFootprint,
+) -> Option<ScopeSetBuilder> {
+    let mut set =
+        super::workspace_claims(app, ScopeSet::builder(), project, &footprint.workspaces)?;
+    for id in std::iter::once(task).chain(footprint.tasks.iter().map(String::as_str)) {
         let chain = app
             .resolve_scope_owner(Some(&ScopeKey::Task(id.to_owned())), None)
             .ok()?;
@@ -193,7 +194,7 @@ fn edit_scope(
         }
         set = set.exclusive(&chain, ScopeLevel::Task);
     }
-    Some(set.build())
+    Some(set)
 }
 
 impl<'a> ClaimedEdit<'a> {
@@ -207,12 +208,12 @@ impl<'a> ClaimedEdit<'a> {
         let PreparedEdit {
             mut write,
             timeline,
-            affected,
+            footprint,
             now,
         } = prepared;
         app.capture_task_identities(&mut write.task, &timeline);
         let active = ActiveReservation::enter(Reservation::from(app));
-        let result = store.save_scoped_task_edit(&write.task, &write.events, &affected, &now);
+        let result = store.save_scoped_task_edit(&write.task, &write.events, &footprint, &now);
         let parent_to_notify = result
             .as_ref()
             .ok()
@@ -222,14 +223,16 @@ impl<'a> ClaimedEdit<'a> {
         let (publication, additional) = result.map_err(|error| {
             refine_task_update_error(&app, ApiError::classify(error.to_string()), &write.task.id)
         })?;
-        write.task = publication.current.task.clone();
-        write.events.extend(additional);
+        write.apply_publication(&publication, additional);
         app.publish_task_write_observation(&project, &write, &publication);
         let notices = super::tracker_notice::prepare(&app, &project, &write);
         let parent = parent_to_notify.and_then(|parent| {
             super::tracker_notice::PlannedParentNotice::prepare(&app, &project, &write, parent)
         });
         app.push_task_news(&write);
+        if write.finishes_a_workspace_task() {
+            app.nudge_workspace_reclaim();
+        }
         let reply = json!({ "task": app.observed_task_json(&project, &publication.current) });
         let activity = app.observe_user_activity(now_ms());
         #[cfg(test)]

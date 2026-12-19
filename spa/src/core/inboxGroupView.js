@@ -3,7 +3,7 @@
 // folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
-import { GROUP_NAMES } from "./inboxGroups.js";
+import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
@@ -76,6 +76,7 @@ const projectActions = (project, panelId) => `<button type="button" class="iconb
 
 const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}">
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
+    ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span>' : ""}
     <b></b>${ICON_CHEVRON_RIGHT}
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project, `${foldId}-actions`) : ""}
   <span class="conversation-group-count" aria-hidden="true"></span>
@@ -182,11 +183,14 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
 
 function paintGroupHeading(section, heading, label, rows) {
   say(heading.querySelector("b"), label);
+  const dot = heading.querySelector(".conversation-project-unread");
+  const unread = dot && heading.getAttribute("aria-expanded") === "false" && rows.some(countsAsUnread);
+  if (dot) dot.hidden = !unread;
   const count = rows.length;
   const noun = rows.some(row => row.auxiliary)
     ? (count === 1 ? "entry" : "entries")
     : (count === 1 ? "conversation" : "conversations");
-  heading.setAttribute("aria-label", `${label}, ${count} ${noun}`);
+  heading.setAttribute("aria-label", `${label}, ${count} ${noun}${unread ? ", unread activity" : ""}`);
   section.querySelector("[data-project-tools]")?.setAttribute("aria-label", `Actions for ${label}`);
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
 }

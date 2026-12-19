@@ -76,7 +76,9 @@ conversations remain in their project beside active ones and sort by their
 last message, newest first. Each group shows its label then chevron, and a
 fixed count at the far right, visually capped at 99+. The actual count is
 available to screen readers. Mark all read appears immediately before the
-count on Unread.
+count on Unread. A collapsed project with unread activity after filtering has
+a small dot beside its name. The dot sits in the margin so the name and
+controls stay in place.
 
 The + menu opens New Agent or New Task. Both flows use the filtered project
 when available and let the reader create a project. Agents default to the

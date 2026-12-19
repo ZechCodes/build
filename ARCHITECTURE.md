@@ -8349,6 +8349,9 @@ scrolling stack, including folded headings, in the registration order stored
 by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
+A collapsed project with unread activity on a matching unfinished conversation
+shows a dot in the existing margin and includes unread activity in the
+heading's accessible name.
 
 Both groupings show the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.

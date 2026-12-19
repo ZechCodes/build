@@ -182,12 +182,74 @@ it.each(["reconnect", "foreground", "task push"])("prepares project columns on %
   const projectScope = { kind: "project_tasks", project_id: "p1", filters: {}, order: "number" };
   fake.scopes = [{ scope: projectScope, projectId: "p1", key: "project" }];
   runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
+  await runtime.captureScopedSync("d1");
   fake.columns.mockClear();
   if (trigger === "reconnect") { fake.contexts[0].session = {}; fake.changed(); }
   if (trigger === "foreground") await runtime.wakeScopedSync("d1");
   if (trigger === "task push") await runtime.wakeScopedSyncChanges("d1", [{ entity_id: "p1", tasks: { task_ids: ["task-2"] } }]);
   expect(fake.columns).toHaveBeenCalledWith(expect.objectContaining({ deviceId: "d1", projectId: "p1" }));
   runtime.stopScopedSyncRuntime();
+});
+
+it("shares one held columns read between filters and follows a later hint once", async () => {
+  fake.lock = true;
+  fake.scopes = [{ states: ["open"] }, { states: ["closed"] }].map((filters) => ({
+    scope: { kind: "project_tasks", project_id: "p1", filters, order: "number" }, projectId: "p1",
+  }));
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const request = vi.fn(() => held);
+  fake.columns.mockImplementationOnce(async ({ callRpc }) => callRpc("tasks.columns", { project_id: "p1" }));
+  runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request });
+  try {
+    expect(fake.columns).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(1);
+    const catchingUp = runtime.captureScopedSync("d1");
+    const hint = [{ entity_id: "p1", tasks: { truncated: true } }];
+    const later = runtime.wakeScopedSyncChanges("d1", hint);
+    const another = runtime.wakeScopedSyncChanges("d1", hint);
+    expect(fake.columns).toHaveBeenCalledTimes(1);
+    release(true);
+    await Promise.all([catchingUp, later, another]);
+    expect(fake.columns).toHaveBeenCalledTimes(2);
+    expect(fake.engines[0].track.mock.calls.map(([scope]) => scope)).toEqual(fake.scopes.map(({ scope }) => scope));
+  } finally { release(true); runtime.stopScopedSyncRuntime(); }
+});
+
+it("starts columns on a reconnected opening while the old read is held", async () => {
+  fake.lock = true;
+  fake.scopes = [{ scope: { kind: "project_tasks", project_id: "p1", filters: {}, order: "number" }, projectId: "p1" }];
+  let release;
+  fake.columns.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
+  try {
+    const old = fake.columns.mock.calls[0][0];
+    expect(old.active()).toBe(true);
+    fake.contexts[0].session = {};
+    fake.greeted("d1");
+    expect(fake.columns).toHaveBeenCalledTimes(2);
+    expect(old.active()).toBe(false);
+    expect(fake.columns.mock.calls[1][0].active()).toBe(true);
+  } finally { release(true); runtime.stopScopedSyncRuntime(); }
+});
+
+it("reopens a project's columns after the last filter closes during a read", () => {
+  fake.lock = true;
+  const entry = { scope: { kind: "project_tasks", project_id: "p1", filters: {}, order: "number" }, projectId: "p1" };
+  fake.scopes = [entry];
+  let release;
+  fake.columns.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+  runtime.startScopedSyncRuntime({ ownsLock: () => fake.lock, request: vi.fn() });
+  try {
+    const old = fake.columns.mock.calls[0][0];
+    fake.scopes = [];
+    fake.scopeChanged();
+    fake.scopes = [entry];
+    fake.scopeChanged();
+    expect(fake.columns).toHaveBeenCalledTimes(2);
+    expect(old.active()).toBe(false);
+    expect(fake.columns.mock.calls[1][0].active()).toBe(true);
+  } finally { release(true); runtime.stopScopedSyncRuntime(); }
 });
 
 it("retains the held scope and store while a different mount represents the same live key", async () => {

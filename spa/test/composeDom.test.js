@@ -366,6 +366,40 @@ describe("a route the client is watching", () => {
     expect(pendingCaptureRows(nearlyGone + ROUTED_LINGER_MS + 10).length).toBe(0);
   });
 
+  it("unsubscribes a settled capture when its linger expires without an Inbox read", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { ROUTED_LINGER_MS } = await import("../src/core/compose.js");
+      const { captureRecordAddress } = await import("../src/core/captureRecords.js");
+      const cache = await import("../src/core/localCache.js");
+      const address = captureRecordAddress("dev-1", "capture-1");
+      const subscribe = cache.subscribeCache;
+      const unwatch = vi.fn();
+      const subscriptions = vi.spyOn(cache, "subscribeCache").mockImplementation((key, listener) => {
+        const stop = subscribe(key, listener);
+        if (key.kind !== address.kind || key.entityId !== address.entityId) return stop;
+        return () => { unwatch(); stop(); };
+      });
+      const routed = routedTo({ routing: { project_id: "p1", kind: "task", target_id: "iss-9" } });
+      await settledCapture(routed);
+      const repaints = vi.fn();
+      const unsubscribe = subscribePendingCaptures(repaints);
+      try {
+        await vi.advanceTimersByTimeAsync(ROUTED_LINGER_MS + 1);
+        expect(repaints).toHaveBeenCalledTimes(1);
+        expect(unwatch).toHaveBeenCalledOnce();
+        await cache.writeCached(address, { ...routed, text: "Changed" });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(repaints).toHaveBeenCalledTimes(1);
+      } finally {
+        unsubscribe();
+        subscriptions.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("forgets a capture the client is holding once it is cancelled", async () => {
     await settledCapture(routedTo({ routing: { project_id: "p1", kind: "task", target_id: "iss-9" } }));
     const repaints = vi.fn();

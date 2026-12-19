@@ -185,8 +185,8 @@ it("offers Mark all read beside the open Unread heading only while something can
   renderInboxGroups(list, { ...model, markRead: { count: 2, busy: false } });
   expect(button().hidden).toBe(false);
   expect(button().textContent.trim()).toBe("Mark all read");
-  // Group totals are the only spans directly under a group's buttons: counting them must stay numeric.
-  const counts = [...list.querySelectorAll("[data-inbox-group]:not([hidden]) > button span")].map(count => count.textContent);
+  // The fixed trailing totals remain separate from Mark all read.
+  const counts = [...list.querySelectorAll("[data-inbox-group]:not([hidden]) > .conversation-group-count")].map(count => count.textContent);
   expect(counts).toHaveLength(4);
   expect(counts.every(count => /^\d+$/.test(count))).toBe(true);
   button().click();

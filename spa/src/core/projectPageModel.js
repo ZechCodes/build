@@ -53,6 +53,7 @@ const sizeComing = (workspace, measuresSizes) =>
  *  what it weighs. */
 const pageRow = (entry, workspace, measuresSizes) => ({
   key: entry.key,
+  kind: entry.kind,
   workspaceId: entry.workspaceId,
   workspaceKey: entry.workspaceKey,
   name: entry.name,
@@ -62,6 +63,10 @@ const pageRow = (entry, workspace, measuresSizes) => ({
   unreadCount: entry.unreadCount,
   muted: entry.muted,
   locked: entry.locked,
+  ready: entry.ready,
+  adopted: entry.adopted,
+  canFinish: entry.canFinish,
+  finishBlockers: entry.finishBlockers,
   facts: entry.facts,
   branch: branchOf(workspace),
   status: workspace?.status || "",

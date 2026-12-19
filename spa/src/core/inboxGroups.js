@@ -33,7 +33,7 @@ function naturalGroup(row, now) {
 }
 
 const isNewer = (candidate, kept) =>
-  Number.isFinite(candidate.lastMessageMs) && !(kept.lastMessageMs >= candidate.lastMessageMs);
+  Number.isFinite(candidate.lastMessageMs) && (!Number.isFinite(kept.lastMessageMs) || candidate.lastMessageMs > kept.lastMessageMs);
 
 /** One row per key, the one with the latest message, at its first position. */
 function latestByKey(rows) {
@@ -116,11 +116,13 @@ export function createInboxGroups() {
     const visible = all.filter((row) => matchesFilters(row, options));
     const groups = Object.fromEntries(GROUP_NAMES.map((name) => [name, []]));
     const placed = new Map();
+    const matchedRows = [];
     for (const row of visible) {
       const group = place(row, options);
       if (group === null) continue;
       groups[group].push(row);
       placed.set(row.key, group);
+      matchedRows.push(row);
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
     // Reveal Unread once when promotion would hide a
@@ -134,7 +136,8 @@ export function createInboxGroups() {
     const totalUnread = unreadSum(all);
     return {
       groups,
-      matchCount: placed.size,
+      matchedRows,
+      matchCount: matchedRows.length,
       revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
@@ -143,4 +146,30 @@ export function createInboxGroups() {
   }
 
   return { project };
+}
+
+const projectGroupOf = (row) => `project:${row.projectKey || "unassigned"}`;
+
+/** Keep the order of the account feed's registration lists. Unknown projects
+ * follow the registry in key order, independent of their rows' activity. */
+const includesEmptyProject = (project, filters) => filters.kind == null && matchesFilters(project, filters);
+
+export function projectInboxGroups(status, catalog, filters) {
+  const groups = new Map();
+  const byProject = new Map();
+  for (const row of status.matchedRows) {
+    const id = projectGroupOf(row);
+    if (!byProject.has(id)) byProject.set(id, []);
+    byProject.get(id).push(row);
+  }
+  // An active type filter still uses the catalog's order for matching groups.
+  for (const project of catalog) {
+    const id = projectGroupOf(project);
+    if (byProject.has(id) || includesEmptyProject(project, filters)) groups.set(id, byProject.get(id) || []);
+  }
+  for (const id of [...byProject.keys()].sort()) {
+    if (!groups.has(id)) groups.set(id, byProject.get(id));
+  }
+  for (const entries of groups.values()) entries.sort(byLastMessageDescending);
+  return { ...status, groups: Object.fromEntries(groups) };
 }

@@ -1,12 +1,12 @@
 // The global Inbox (#1666): every watched conversation and task, grouped,
-// under one header. Project navigation stays independent; both rail faces use
+// under one header. Both grouping modes use
 // the same watched message totals for unfinished conversations, including
 // the rows a filter hides.
 import { visibleProjectRows } from "./archivedProjectModel.js";
 import { publishInboxAttentionCount } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { activeFilterCount, deviceChoices, keptFilters, noFilters, withFilter } from "./inboxFilters.js";
-import { createInboxGroups } from "./inboxGroups.js";
+import { createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
 import { renderInboxGroups } from "./inboxGroupView.js";
 import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
@@ -45,7 +45,7 @@ function nextChange(result, expanded, now, notice) {
  * proven; `readPass` replaces the Mark all read pass whole.
  */
 export function createConversationInbox({ redraw, open, create, renderTask, jump = null, onDeviceFilter = null,
-  refreshTaskDetail, readPass = null }) {
+  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, onUnwatch }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
   const bulk = readPass || createInboxMarkAllRead({ io: cachedReadSources({ refreshTask: refreshTaskDetail }) });
@@ -74,10 +74,10 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
 
   function onReset() {
     if (filters.deviceId != null) onDeviceFilter?.(null);
-    refilter({ ...noFilters(), kind: face === "projects" ? filters.kind : null });
+    refilter(noFilters());
   }
 
-  const header = createInboxHeader({ host: document.querySelector("#inbox-header"), jump, onFilter, onReset,
+  const header = createInboxHeader({ host: document.querySelector("#inbox-header"), jump, onFilter, onReset, onGrouping,
     create: (choice, anchor) => create(choice, filters.projectKey, anchor) });
 
   function onClear() {
@@ -87,6 +87,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   }
 
   function onToggle(group) {
+    if (face === "projects") return onProjectToggle(group.slice("project:".length));
     if (expanded.has(group)) expanded.delete(group);
     else expanded.add(group);
     redraw();
@@ -113,28 +114,57 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
   }
 
-  function update({ list, visible, feed, devices, route, selectedAgentId, paintProjects, workspace, ...shell }) {
-    face = paintProjects ? "projects" : "inbox";
+  function drawGroups(list, options, result, metadata, openRows) {
+    targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
+    bulk.prepare(targets);
+    renderInboxGroups(list, { ...options, ...result, metadata, notice, onClear, onToggle, onMarkRead, renderTask,
+      onUnwatch: onUnwatch && (key => onUnwatch(openRows.get(key))), markRead: { count: targets.length, busy: bulk.isRunning() },
+      onOpen: (key) => open(openRows.get(key)) });
+    return nextChange(result, options.expanded, options.now, notice);
+  }
+
+  function update({ list, visible = true, feed, devices, route, selectedAgentId, workspace, ...shell }) {
+    face = shell.face || "inbox";
     const projects = projectMenuModel({ projects: feed.projects, devices });
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
-    const options = { expanded, ...filters, now: shell.now, activeKey };
-    const result = grouping.project(rows, options);
+    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey };
+    const status = grouping.project(rows, options);
+    const projection = face === "projects"
+      ? projectProjection(status, feed.projects, projects, shell, options)
+      : { result: status, options };
+    const { result, metadata } = projection;
     if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
-    const shownFilters = paintProjects ? { ...filters, kind: null } : filters;
-    const matchCount = paintProjects ? paintProjects(filters.projectKey) : result.matchCount;
-    header.paint({ list, visible: Boolean(paintProjects) || visible, face, workspace, activeCount: activeFilterCount(shownFilters),
-      menu: { devices: deviceChoices(projects, devices, filters.deviceId), projects, filters: shownFilters, matchCount } });
+    header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
+      menu: { devices: deviceChoices(projects, devices, filters.deviceId), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;
-    targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
-    bulk.prepare(targets);
-    renderInboxGroups(list, { ...options, ...result, notice, onClear, onToggle, onMarkRead, renderTask,
-      markRead: { count: targets.length, busy: bulk.isRunning() },
-      onOpen: (key) => open(rows.find((row) => row.key === key)) });
-    return nextChange(result, expanded, shell.now ?? Date.now(), notice);
+    const openRows = new Map(Object.values(result.groups).flat().map(row => [row.key, row]));
+    return drawGroups(list, projection.options, result, metadata, openRows);
   }
 
   return { update, closeMenus: header.closeMenus, dispose: header.closeMenus };
+}
+
+function projectGroupLabel(project, rows) {
+  if (!project) return rows[0]?.project || "Unassigned";
+  const device = project.clash && (project.deviceName || project.deviceId);
+  return [project.name, device].filter(Boolean).join(" · ");
+}
+
+function projectProjection(status, catalog, projects, shell, options) {
+  const listed = catalog.filter(project => project.archived_at == null);
+  const result = projectInboxGroups(status, listed, options);
+  const names = new Map(projects.map(project => [project.key, project]));
+  const metadata = new Map();
+  const expanded = new Set();
+  for (const [id, groupRows] of Object.entries(result.groups)) {
+    const projectKey = id.slice("project:".length);
+    const project = names.get(projectKey);
+    const label = projectGroupLabel(project, groupRows);
+    metadata.set(id, { projectKey, label, actions: Boolean(project) });
+    if (!shell.folds?.get(projectKey)) expanded.add(id);
+  }
+  return { result, metadata, options: { ...options, expanded } };
 }

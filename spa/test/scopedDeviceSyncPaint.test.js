@@ -74,7 +74,7 @@ async function mountCachedRows({ workspaces = [], items = [] } = {}) {
   // must paint before this request, or any device-scope request, answers.
   void mountDeviceProjects(host, { deviceId, deviceName: "Synthetic device", callRpc: () => new Promise(() => {}) });
   await vi.waitFor(() => {
-    expect(document.querySelector(`#inbox-list [data-project="${deviceId}/proj-1"] .inbox-project-name`)?.textContent).toBe("Cached project");
+    expect(document.querySelector(`#inbox-list [data-inbox-group="project:${deviceId}/proj-1"] .conversation-heading b`)?.textContent).toBe("Cached project");
     expect(host.querySelector(".pname")?.textContent).toBe("Cached project");
   });
   return host;
@@ -123,7 +123,7 @@ it("keeps cached inbox and directory DOM and records identical through a long fe
   expect(await caughtUp).toBe(true);
   vi.useRealTimers();
   await vi.waitFor(() => {
-    expect(document.querySelector("#inbox-list .inbox-project-name")?.textContent).toBe("Caught-up project");
+    expect(document.querySelector("#inbox-list .conversation-heading b")?.textContent).toBe("Caught-up project");
     expect(host.querySelector(".pname")?.textContent).toBe("Caught-up project");
   });
   expect(onError).not.toHaveBeenCalled();
@@ -142,7 +142,7 @@ it("reports a persisting genuine failure through the engine's existing error cal
   await settledRetry(request, 3, 5000, () => vi.advanceTimersByTimeAsync(2000));
   expect(request).toHaveBeenCalledTimes(3);
   expect(onError).toHaveBeenCalledWith(failure);
-  expect(document.querySelector("#inbox-list .inbox-project-name")?.textContent).toBe("Cached project");
+  expect(document.querySelector("#inbox-list .conversation-heading b")?.textContent).toBe("Cached project");
 });
 
 
@@ -162,7 +162,7 @@ async function ownDeviceScope(ownedDeviceId = deviceId) {
   return { release, activeOwner };
 }
 
-it("paints a runtime pending lifecycle row under device ownership and retains it through a completed snapshot", async () => {
+it("retains a runtime pending lifecycle record through a completed snapshot without an Inbox row", async () => {
   await mountCachedRows();
   const { release, activeOwner } = await ownDeviceScope();
   try {
@@ -173,12 +173,6 @@ it("paints a runtime pending lifecycle row under device ownership and retains it
       title: "Clone workspace", branch: "build/pending-clone", state: "creating", checkout_id: null,
       implements: null, isolation: "worktree", pending_seconds: 1 };
     await enrichDeviceRuntimeBoard(deviceId, { pending: [pending] }, activeOwner);
-    const row = () => [...document.querySelectorAll("#inbox-list .inbox-entry")]
-      .find((entry) => entry.querySelector(".stitle")?.textContent === "build/pending-clone");
-    await vi.waitFor(() => {
-      expect(row()?.querySelector(".stitle")?.textContent).toBe("build/pending-clone");
-      expect(row()?.querySelector(".inbox-facts")?.textContent).toBe("Creating…");
-    });
     const before = (await cache.readCached(address("feed"))).value.pending;
     expect(before).toMatchObject([{ ...pending, deviceId }]);
     const request = vi.fn(async (method) => method === "sync.snapshot"
@@ -189,16 +183,13 @@ it("paints a runtime pending lifecycle row under device ownership and retains it
     expect(await startEngine(request, onError)).toBe(true);
     expect(request.mock.calls.map(([method]) => method)).toEqual(["sync.snapshot", "sync.changes"]);
     expect((await cache.readCached(address("feed"))).value.pending).toEqual(before);
-    await vi.waitFor(() => {
-      expect(row()?.querySelector(".stitle")?.textContent).toBe("build/pending-clone");
-      expect(row()?.querySelector(".inbox-facts")?.textContent).toBe("Creating…");
-    });
+    expect(document.querySelectorAll("#inbox-list .inbox-entry")).toHaveLength(0);
     expect(activeOwner()).toBe(true);
     expect(onError).not.toHaveBeenCalled();
   } finally { release(); }
 });
 
-it("paints identical pending path hashes from two owned devices with distinct stable DOM keys", async () => {
+it("keeps identical pending path hashes in separate device caches", async () => {
   await mountCachedRows();
   const otherDeviceId = "device-paint-second-997";
   const { App } = await import("../src/app.js");
@@ -213,22 +204,15 @@ it("paints identical pending path hashes from two owned devices with distinct st
       branch: "build/first-device", state: "creating", checkout_id: null, implements: null, isolation: "worktree", pending_seconds: 1 };
     await enrichDeviceRuntimeBoard(deviceId, { pending: [pending] }, first.activeOwner);
     await enrichDeviceRuntimeBoard(otherDeviceId, { pending: [{ ...pending, branch: "build/second-device" }] }, second.activeOwner);
-    const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry")]
-      .filter((row) => row.querySelector(".stitle")?.textContent.startsWith("build/"));
-    const distinctRows = () => {
-      expect(rows().map((row) => row.querySelector(".stitle").textContent).sort()).toEqual(["build/first-device", "build/second-device"]);
-      expect(new Set(rows().map((row) => row.dataset.key)).size).toBe(2);
-      expect(rows().every((row) => row.querySelector(".inbox-facts")?.textContent === "Creating…")).toBe(true);
-    };
-    await vi.waitFor(distinctRows);
-    const beforeKeys = rows().map((row) => row.dataset.key).sort();
-    feed.deliverFeed();
-    await vi.waitFor(distinctRows);
-    expect(rows().map((row) => row.dataset.key).sort()).toEqual(beforeKeys);
+    for (const [id, branch] of [[deviceId, "build/first-device"], [otherDeviceId, "build/second-device"]]) {
+      expect((await cache.readCached({ ...address("feed"), deviceId: id })).value.pending)
+        .toMatchObject([{ entity_id: pending.entity_id, deviceId: id, branch }]);
+    }
+    expect(document.querySelectorAll("#inbox-list .inbox-entry")).toHaveLength(0);
   } finally { first.release(); second.release(); feed.dropFeedDevice(otherDeviceId); }
 });
 
-it("paints a standing workspace operation once and retains its pending facts through a completed snapshot", async () => {
+it("retains a standing workspace operation through a completed snapshot without an Inbox row", async () => {
   const workspace = deviceRecords().find((record) => record.kind === "workspace").row;
   const owner = { kind: "branch", entity_id: "owner-1", workspace_id: "workspace-1", project_id: "proj-1", agents: [] };
   await mountCachedRows({ workspaces: [{ ...workspace, entity_id: "owner-1" }], items: [owner] });
@@ -238,15 +222,6 @@ it("paints a standing workspace operation once and retains its pending facts thr
     const pending = { entity_id: "owner-1", project_id: "proj-1", project: "Cached project", title: "Updating workspace",
       branch: "synthetic", state: "updating", checkout_id: "workspace-1", implements: null, isolation: "worktree", pending_seconds: 1 };
     await enrichDeviceRuntimeBoard(deviceId, { pending: [pending] }, activeOwner);
-    const row = () => document.querySelector(`#inbox-list .inbox-entry[data-key="workspace:${deviceId}/workspace-1"]`);
-    const paintedOnce = () => {
-      expect(row()?.querySelector(".stitle")?.textContent).toBe("Synthetic workspace");
-      expect(row()?.querySelector(".inbox-facts")?.textContent).toContain("Updating…");
-      expect(row()?.querySelector(".inbox-status-running")).not.toBeNull();
-      expect(document.querySelectorAll('#inbox-list .inbox-entry[data-key="owner-1"]')).toHaveLength(0);
-      expect([...document.querySelectorAll("#inbox-list .stitle")].filter((title) => title.textContent === "synthetic")).toHaveLength(0);
-    };
-    await vi.waitFor(paintedOnce);
     const before = (await cache.readCached(address("feed"))).value.pending;
     const request = vi.fn(async (method) => method === "sync.snapshot"
       ? reply({ consistency: "leased", lease: { id: "lease-standing", expires_at_ms: Date.now() + 60_000 },
@@ -254,7 +229,7 @@ it("paints a standing workspace operation once and retains its pending facts thr
       : reply({ head: "1", cursor: "cursor-standing", changes: [] }));
     expect(await startEngine(request, vi.fn())).toBe(true);
     expect((await cache.readCached(address("feed"))).value.pending).toEqual(before);
-    await vi.waitFor(paintedOnce);
+    expect(document.querySelectorAll("#inbox-list .inbox-entry")).toHaveLength(0);
   } finally { release(); }
 });
 

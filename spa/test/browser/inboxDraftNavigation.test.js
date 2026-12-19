@@ -1,3 +1,4 @@
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { expect, it } from "vitest";
 import { withLayoutPage } from "./layoutHarness.mjs";
 import { ASK_TASK, mountWatchedTaskInbox, disposeWatchedTaskInbox } from "./watchedTaskInboxSeed.mjs";
@@ -62,7 +63,7 @@ it("restores the editable task draft after visiting an agent conversation", asyn
     await page.getByText("Two columns", { exact: true }).click();
     const idle = page.locator("#inbox-list").getByRole("button", { name: /^Idle/i });
     if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
-    const task = page.locator(`#inbox-list [data-key="tracker_task:${ASK_TASK}"] button`);
+    const task = page.locator(`#inbox-list ${inboxTaskSelector(ASK_TASK)} button[data-conversation-key]`);
     const chat = page.locator('#conversation-host[data-conversation="task"] #task-chat');
     const composer = chat.getByPlaceholder(/reply to task/i);
     const draft = "Two draft";

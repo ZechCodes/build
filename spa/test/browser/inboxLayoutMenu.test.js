@@ -1,6 +1,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession } from "./layoutHarness.mjs";
+import { expectCenteredHeaderIcon } from "./headerIconGeometry.mjs";
+import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim, mountNavigationBreadcrumbs } from "./navigationBreadcrumbSeed.mjs";
 import { agentHeaderModuleGroups, mountAgentHeader } from "./agentHeaderSeed.mjs";
 
@@ -30,10 +31,22 @@ async function useProductionStyles(page) {
 for (const width of [390, 1280]) {
   it(`lays out the inbox choices in rows at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await mountNavigationBreadcrumbs(page, basePath, { theme: "dark", kind: "projectTask", inboxHeader: true, layout: "one" });
       await useProductionStyles(page);
       if (width < 900) await page.locator("#inbox-open").click();
-      await page.locator("#inbox-rail [data-layout-menu]:visible").first().click();
+      const trigger = page.locator("#inbox-rail [data-layout-menu]:visible").first();
+      await trigger.hover();
+      await captureLayout(page, `header-icons-inbox-${width}.png`);
+      await expectCenteredHeaderIcon(trigger);
+      await page.keyboard.press("Tab");
+      await trigger.focus();
+      expect.soft(await trigger.evaluate(node => node.matches(":focus-visible") &&
+        parseFloat(getComputedStyle(node).outlineWidth) > 0)).toBe(true);
+      await expectCenteredHeaderIcon(trigger);
+      await trigger.click();
+      expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+      await expectCenteredHeaderIcon(trigger);
       if (process.env.INBOX_CAPTURE_DIR) await page.locator(".layout-menu").screenshot({ path: `${process.env.INBOX_CAPTURE_DIR}/${width}.png` });
       const rows = page.locator(".layout-menu .layout-option");
       expect(await rows.count()).toBe(3);
@@ -70,9 +83,11 @@ for (const width of [390, 1280]) {
 
 it('opens the same picker from the chat header and selects by touch', async () => {
   await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await mountAgentHeader(page, basePath, { theme: 'dark' });
     await useProductionStyles(page);
     const trigger = page.locator('.rail-head [data-layout-menu]');
+    await expectCenteredHeaderIcon(trigger);
     await trigger.tap();
     expect(await trigger.getAttribute('aria-expanded')).toBe('true');
     await page.locator('[data-layout-choice="two"]').tap();

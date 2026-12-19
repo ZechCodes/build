@@ -9,11 +9,11 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); });
 afterAll(() => session?.close());
 
-async function mount(page, basePath, mobile) {
+async function mount(page, basePath, mobile, extraProjects = []) {
   await page.emulateMedia({ reducedMotion: mobile ? "reduce" : "no-preference" });
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async mobile => {
+  await page.evaluate(async ({ mobile, extraProjects }) => {
     const { app, cache, feed, rail, theme, tracker } = window.__layoutModules;
     const deviceId = "device";
     const address = kind => ({ kind, deviceId, entityId: "" });
@@ -21,7 +21,7 @@ async function mount(page, basePath, mobile) {
       deviceFilter: null, selectedDeviceId: deviceId });
     theme.applyTheme(mobile ? "dark" : "light");
     const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
-    const projects = ["Build", "Notes"].map(id => ({ id, name: id, project_id: id,
+    const projects = ["Build", "Notes", ...extraProjects].map(id => ({ id, name: id, project_id: id,
       projectKey: deviceId + "/" + id, deviceId, entity_id: "run-" + id }));
     const items = projects.map((project, i) => ({ kind: "branch", project_id: project.id,
       deviceId, projectKey: project.projectKey, run_id: project.entity_id,
@@ -42,7 +42,7 @@ async function mount(page, basePath, mobile) {
     await tracker.writeTasksRecord(deviceId, "Build", tracker.tasksRecord([task], []));
     await rail.initInboxRail();
     await feed.startFeed();
-  }, mobile);
+  }, { mobile, extraProjects });
   // A phone is too narrow to dock the inbox: it floats, closed until its
   // button is pressed (#1667).
   if (mobile) await page.locator("#inbox-open").click();
@@ -81,18 +81,15 @@ async function openAndCloseSearch(page, search) {
 async function expectHeaderSpacing(head, controlGap) {
   const gaps = await head.evaluate(node => {
     const box = selector => node.querySelector(selector).getBoundingClientRect();
-    const title = box(".inbox-title");
-    const views = box(".inbox-views");
     const filter = box("[data-inbox-filter-open]");
     const jump = box("[data-inbox-jump]");
     const add = box("#inbox-add button");
     return {
-      titleToSwitch: views.left - title.right,
       filterToJump: jump.left - filter.right,
       jumpToAdd: add.left - jump.right,
     };
   });
-  expect(gaps).toEqual({ titleToSwitch: controlGap * 2, filterToJump: controlGap, jumpToAdd: controlGap });
+  expect(gaps).toEqual({ filterToJump: controlGap, jumpToAdd: controlGap });
 }
 
 async function expectIconSizes(icons, count) {
@@ -109,16 +106,18 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile);
     const head = page.locator("#inbox-header");
-    const inbox = head.getByRole("button", { name: "Inbox", exact: true });
-    const projects = head.getByRole("button", { name: "Projects", exact: true });
+    const title = head.locator(".inbox-title");
     const search = head.locator("[data-inbox-jump]");
     const add = head.locator("#inbox-add button");
     const filter = head.locator("[data-inbox-filter-open]");
-    const blocks = page.locator("#inbox-list .inbox-project");
+    const list = page.locator("#inbox-list");
+    const rail = page.locator("#inbox-rail");
+    const grouping = head.getByRole("combobox", { name: "Group by" });
+    const build = list.locator('[data-inbox-group="project:device/Build"]');
     const settings = page.locator(".inbox-foot #nav-account");
     expect(await settings.isVisible()).toBe(true);
-    expect(await page.locator(".inbox-foot [data-inbox-view]").count()).toBe(0);
-    expect(await inbox.getAttribute("aria-pressed")).toBe("true");
+    expect(await head.locator("[data-inbox-view]").count()).toBe(0);
+    expect(await title.textContent()).toBe("Inbox");
     expect(await search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
     await expect.poll(() => head.evaluate(node => {
       const controls = [...node.querySelectorAll(".inbox-title, button")].filter(el => el.getBoundingClientRect().width);
@@ -126,25 +125,64 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
       return boxes.every((box, index) => box.right <= (boxes[index + 1]?.left ?? node.getBoundingClientRect().right));
     })).toBe(true);
     await expectHeaderSpacing(head, controlGap);
-    if (process.env.SHARED_HEADER_SCREENSHOTS) {
-      await head.screenshot({ path: `${process.env.SHARED_HEADER_SCREENSHOTS}/${width}-inbox.png` });
-    }
+    const captures = process.env.SHARED_HEADER_SCREENSHOTS;
+    if (captures) await rail.screenshot({ path: `${captures}/${width}-status.png` });
 
-    await projects.press("Enter");
-    await expect.poll(() => projects.getAttribute("aria-pressed")).toBe("true");
-    expect(await projects.evaluate(el => el === document.activeElement)).toBe(true);
-    expect(await head.locator(".inbox-title").textContent()).toBe("Projects");
-    await expectHeaderSpacing(head, controlGap);
-    expect(await blocks.count()).toBe(2);
-    if (process.env.SHARED_HEADER_SCREENSHOTS) {
-      await page.locator("#inbox-rail").screenshot({ path: `${process.env.SHARED_HEADER_SCREENSHOTS}/${width}-projects.png` });
-    }
     await filter.press("Space");
-    expect(await page.getByRole("dialog", { name: "Filter projects" }).isVisible()).toBe(true);
-    expect(await page.locator("[data-inbox-filter=kind]").isVisible()).toBe(false);
-    await page.locator("[data-inbox-filter=project]").selectOption("device/Build");
-    expect(await blocks.evaluateAll(nodes => nodes.map(node => node.dataset.project))).toEqual(["device/Build"]);
-    expect(await page.locator("[data-inbox-filter-count]").textContent()).toBe("1 project");
+    const dialog = page.getByRole("dialog", { name: "Filter inbox" });
+    expect(await dialog.isVisible()).toBe(true);
+    const footerItems = dialog.locator(".inbox-filter-foot > *");
+    const footer = await footerItems.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+    const dialogBox = await dialog.boundingBox();
+    expect(footer).toHaveLength(3);
+    for (const [index, item] of footer.entries()) {
+      expect(item.left).toBeGreaterThan(dialogBox.x);
+      expect(item.right).toBeLessThan(footer[index + 1]?.left ?? dialogBox.x + dialogBox.width);
+      expect(item.bottom).toBeLessThan(dialogBox.y + dialogBox.height);
+    }
+    expect(await grouping.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await grouping.inputValue()).toBe("inbox");
+    expect(await grouping.locator("option").allTextContents()).toEqual(["Status", "Project"]);
+    if (captures) await rail.screenshot({ path: `${captures}/${width}-grouping.png` });
+
+    await grouping.focus();
+    await grouping.selectOption("projects");
+    await expect.poll(() => list.getAttribute("data-view")).toBe("projects");
+    await build.locator(".conversation-heading").waitFor({ timeout: 5000 });
+    expect(await grouping.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await title.textContent()).toBe("Inbox");
+    expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
+    await dialog.getByRole("button", { name: "Reset" }).click();
+    expect(await dialog.locator("[data-inbox-filter-count]").textContent()).toBe("7 conversations");
+    expect(await grouping.inputValue()).toBe("projects");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
+    await expectHeaderSpacing(head, controlGap);
+    if (captures) await rail.screenshot({ path: `${captures}/${width}-project.png` });
+    const tools = build.locator("[data-project-tools]");
+    const actions = build.locator("[data-project-workspaces], [data-project-chat], [data-project-create], [data-project-hide]");
+    await tools.press("Enter");
+    expect(await tools.getAttribute("aria-expanded")).toBe("true");
+    expect(await actions.count()).toBeGreaterThan(0);
+    const scroll = await list.locator(".inbox-scroll").boundingBox();
+    for (const action of await actions.all()) {
+      expect(await action.isVisible()).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await action.evaluate(el => el === document.activeElement)).toBe(true);
+      const box = await action.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.y).toBeGreaterThanOrEqual(scroll.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(scroll.y + scroll.height);
+    }
+    await page.keyboard.press("Escape");
+    expect(await tools.getAttribute("aria-expanded")).toBe("false");
+    expect(await tools.evaluate(el => el === document.activeElement)).toBe(true);
+
+    await filter.press("Space");
+    expect(await head.getByRole("combobox", { name: "Type" }).isVisible()).toBe(true);
+    await head.getByRole("combobox", { name: "Project", exact: true }).selectOption("device/Build");
+    expect(await page.locator("[data-inbox-filter-count]").textContent()).toBe("4 conversations");
     expect(await filter.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Escape");
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
@@ -158,8 +196,10 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await page.locator("#inbox-create-scrim").waitFor();
     await page.keyboard.press("Escape");
     expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
-    await inbox.press("Space");
-    await expect.poll(() => inbox.getAttribute("aria-pressed")).toBe("true");
+    await filter.press("Space");
+    await grouping.selectOption("inbox");
+    await expect.poll(() => list.getAttribute("data-view")).toBe("inbox");
+    await page.keyboard.press("Escape");
     await openAndCloseSearch(page, search);
     expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12", "Build · Project"]);
   }, { width, height: 800, hasTouch: mobile });
@@ -208,7 +248,7 @@ for (const width of [1280, 390]) {
       const filter = page.locator("[data-inbox-filter-open]");
       await filter.click();
       const popover = page.locator(".inbox-filter-menu");
-      expect(await page.locator('[data-inbox-filter=device]').evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await page.locator('[data-inbox-group-by]').evaluate(el => document.activeElement === el)).toBe(true);
       const box = await popover.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -458,3 +498,132 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
     expect(await heading("done").evaluate(el => document.activeElement === el)).toBe(true);
   }, { width: 1280, height: 420 });
 });
+
+it("keeps many folded projects and the last project's actions reachable on a phone", async () => {
+  const extra = Array.from({ length: 12 }, (_, index) => `Project ${index + 1}`);
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, true, extra);
+    await page.locator("[data-inbox-filter-open]").click();
+    await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const headings = page.locator("#inbox-list .conversation-heading");
+    await expect.poll(() => headings.count()).toBe(14);
+    for (const heading of (await headings.all()).slice(1)) await heading.click();
+    const list = page.locator("#inbox-list");
+    expect(await groupsIn(list, "inbox-open")).toEqual(
+      ["Build", "Notes", ...extra].map(id => `project:device/${id}`),
+    );
+    expect(await groupsIn(list, "inbox-anchored")).toEqual([]);
+    const tools = list.getByRole("button", { name: "Actions for Project 12", exact: true });
+    await tools.press("Space");
+    await page.keyboard.press("Tab");
+    const action = list.getByRole("button", { name: "Open Workspaces", exact: true });
+    expect(await action.evaluate(node => node === document.activeElement)).toBe(true);
+    await expect.poll(async () => {
+      const box = await action.boundingBox();
+      const scroll = await list.locator(".inbox-scroll").boundingBox();
+      return box.y >= scroll.y && box.y + box.height <= scroll.y + scroll.height;
+    }).toBe(true);
+    await page.keyboard.press("Escape");
+    await headings.first().scrollIntoViewIfNeeded();
+    expect(await headings.first().getAttribute("aria-expanded")).toBe("true");
+  }, { width: 320, height: 620, hasTouch: true });
+});
+
+it("shows the same agents and tasks in both groupings without workspace or capture rows", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false);
+    await page.evaluate(async () => {
+      const { cache, tracker } = window.__layoutModules;
+      const address = kind => ({ kind, deviceId: "device", entityId: "" });
+      const feed = (await cache.readCached(address("feed"))).value;
+      const workspace = (id, name) => ({
+        id, name, status: "ready", project_id: "Build", projectKey: "device/Build", deviceId: "device",
+      });
+      const workspaces = [workspace("shared", "Shared checkout"), workspace("empty", "Empty checkout")];
+      feed.items.push(
+        { kind: "workspace", entity_id: "shared", project_id: "Build", projectKey: "device/Build", deviceId: "device",
+          agents: [
+            { id: "api", name: "API agent", watched: true, unread_count: 2 },
+            { id: "web", name: "Web agent", watched: true },
+          ] },
+        { kind: "capture", capture_id: "queued", title: "Queued capture", project_id: "Build",
+          projectKey: "device/Build", deviceId: "device", state: "routing", unread_count: 30 },
+      );
+      const pending = [{ entity_id: "new-checkout", title: "Creating checkout", branch: "build/pending",
+        project_id: "Build", projectKey: "device/Build", deviceId: "device", state: "creating", pending_seconds: 1 }];
+      await cache.writeCached(address("feed"), { ...feed, workspaces, pending });
+      await cache.writeCached(address("workspaces"), workspaces);
+      const current = await tracker.readTasksRecord("device", "Build");
+      const task = (id, title, hours, status) => ({
+        id, title, status, number: current.tasks.length + hours, project_id: "Build", watched: true,
+        state: status === "closed" ? "closed" : "open",
+        [status === "closed" ? "closed_at" : "done_at"]: new Date(Date.now() - hours * 3600_000).toISOString(),
+      });
+      await tracker.writeTasksRecord("device", "Build", tracker.tasksRecord([
+        ...current.tasks, task("done", "Recently done", 1, "done"), task("closed", "Recently closed", 2, "closed"),
+        task("expired", "Expired task", 73, "done"),
+      ], current.columns));
+    });
+
+    await page.clock.install();
+    const list = page.locator("#inbox-list");
+    await list.getByText("API agent", { exact: true }).waitFor();
+    await list.locator("[data-inbox-group=closed]").waitFor();
+    for (const id of ["working", "idle", "done", "closed"]) {
+      await list.locator(`[data-inbox-group=${id}] .conversation-heading`).click();
+    }
+    const filter = page.locator("[data-inbox-filter-open]");
+    const rows = list.locator(".conversation-row");
+    const keys = () => rows.evaluateAll(nodes => nodes.map(node => node.dataset.key).sort());
+    const save = async (name) => {
+      if (!process.env.INBOX_SCREENSHOTS) return;
+      await page.mouse.move(0, 0);
+      await list.locator(".inbox-scroll").evaluate(node => { node.scrollTop = 0; });
+      await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + name + ".png" });
+    };
+    const select = (name, value) => page.locator(`[data-inbox-filter=${name}]`).selectOption(value);
+    const compare = async (filters = {}, capture = false) => {
+      await filter.click();
+      for (const [name, value] of Object.entries(filters)) await select(name, value);
+      const count = page.locator("[data-inbox-filter-count]");
+      const statusCount = await count.textContent();
+      await page.locator("[data-inbox-filter-done]").click();
+      const status = await keys();
+      expect(parseInt(statusCount, 10)).toBe(status.length);
+      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
+      expect(await list.locator(".inbox-entry").count()).toBe(0);
+      if (capture) await save("inbox-status");
+
+      await filter.click();
+      await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
+      expect(await count.textContent()).toBe(statusCount);
+      await page.locator("[data-inbox-filter-done]").click();
+      expect(await keys()).toEqual(status);
+      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
+      expect(await list.locator(".inbox-entry").count()).toBe(0);
+      if (capture) await save("inbox-project");
+
+      await filter.click();
+      await page.getByRole("combobox", { name: "Group by" }).selectOption("inbox");
+      await page.locator("[data-inbox-filter-done]").click();
+      return status;
+    };
+
+    const names = await rows.locator(".conversation-name").allTextContents();
+    expect(names).toEqual(expect.arrayContaining([
+      "API agent", "Web agent", expect.stringContaining("Fix inbox ordering"), "Recently done", "Recently closed",
+    ]));
+    expect(names).not.toContain("Expired task");
+    const initial = await compare({}, true);
+    await compare({ device: "device" });
+    await compare({ project: "device/Build" });
+    await compare({ kind: "chat" });
+    await compare({ kind: "task" });
+    await compare({ kind: "", project: "", device: "" });
+
+    await page.clock.fastForward(72 * 3600_000);
+    const afterCutoff = await compare();
+    expect(afterCutoff).toEqual(initial.filter(key => !key.endsWith(',"done"]') && !key.endsWith(',"closed"]')));
+  }, { width: 1280, height: 1080 });
+}, 30000);

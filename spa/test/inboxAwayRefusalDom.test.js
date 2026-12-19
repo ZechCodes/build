@@ -10,6 +10,7 @@
 // Real cache, feed, device registry, rail, create dialog and settings sheet;
 // the session's `call` is the only stand-in, and a machine that is away never
 // reaches it.
+import { taskInboxKey } from "./inboxTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -78,9 +79,8 @@ async function connect() {
 const sentVerbs = () => call.mock.calls.map(([method]) => method).filter((method) => method !== "session.hello");
 
 const $ = (selector) => document.querySelector(selector);
-const block = () => $(`[data-project="${PROJECT_KEY}"]`);
-const rowFor = (key) => [...document.querySelectorAll("#inbox-list .inbox-entry")].find((row) => row.dataset.key === key) || null;
-const rowError = (key) => rowFor(key)?.querySelector("[data-done-error]");
+const block = () => $(`[data-inbox-group="project:${PROJECT_KEY}"]`);
+const rowFor = (key) => [...document.querySelectorAll("#inbox-list :is(.inbox-entry, .conversation-row)")].find((row) => row.dataset.key === key) || null;
 const shown = (element) => Boolean(element && !element.hidden && element.textContent);
 
 // The inbox head no longer opens settings. Exercise the sheet through its
@@ -140,23 +140,13 @@ afterEach(() => {
 });
 
 describe("a press on a machine that is away", () => {
-  it("says why a workspace's Done did nothing, on the row", async () => {
-    const key = `workspace:${DEVICE}/ws-1`;
-    await vi.waitFor(() => expect(rowFor(key)?.querySelector("[data-workspace-done]")).toBeTruthy(), WAIT);
-    rowFor(key).querySelector("[data-workspace-done]").click();
-    await vi.waitFor(() => expect(shown(rowError(key))).toBe(true), WAIT);
-    expect(rowError(key).textContent).toBe("Build cannot archive this workspace because this machine is away.");
-    expect(sentVerbs()).toEqual([]);
-  });
-
-  it("says why Stop watching did nothing, on the task's row", async () => {
-    const key = `tracker_task:${watchedTask.id}`;
+  it("reports why Stop watching did nothing", async () => {
+    const key = taskInboxKey(PROJECT_KEY, watchedTask.id);
     await vi.waitFor(() => expect(rowFor(key)).not.toBe(null), WAIT);
-    rowFor(key).querySelector("[data-menu]").click();
     await vi.waitFor(() => expect(rowFor(key).querySelector("[data-unwatch]")).not.toBe(null), WAIT);
     rowFor(key).querySelector("[data-unwatch]").click();
-    await vi.waitFor(() => expect(shown(rowError(key))).toBe(true), WAIT);
-    expect(rowError(key).textContent).toBe("Build cannot stop watching this task because this machine is away.");
+    await vi.waitFor(() => expect($("#notices .notice-detail")?.textContent)
+      .toBe("Build cannot stop watching this task because this machine is away."), WAIT);
     const held = await modules.tracker.readTasksRecord(DEVICE, PROJECT);
     expect(held.tasks[0].watched).toBe(true);
     expect(sentVerbs()).toEqual([]);
@@ -252,54 +242,6 @@ describe("a press on a machine that is away", () => {
     expect(firstCardError().textContent).toBe(refusal);
   });
 
-  it("says the machine went, when it goes while the press is in flight", async () => {
-    await connect();
-    const key = `workspace:${DEVICE}/ws-1`;
-    let drop;
-    call.mockImplementation((method) => (method === "workspace.finish"
-      ? new Promise((_, reject) => { drop = reject; })
-      : answerAll(method)));
-    await vi.waitFor(() => expect(rowFor(key)?.querySelector("[data-workspace-done]")).toBeTruthy(), WAIT);
-    rowFor(key).querySelector("[data-workspace-done]").click();
-    await vi.waitFor(() => expect(drop).toBeTypeOf("function"), WAIT);
-    modules.deviceContexts.setContextOffline(DEVICE, { offline: true });
-    drop(new Error("Device offline"));
-    await vi.waitFor(() => expect(shown(rowError(key))).toBe(true), WAIT);
-    expect(rowError(key).textContent).toBe("Build cannot archive this workspace because this machine is away.");
-  });
-
-  describe("on a machine that is not away", () => {
-    const pressDone = async () => {
-      const key = `workspace:${DEVICE}/ws-1`;
-      await vi.waitFor(() => expect(rowFor(key)?.querySelector("[data-workspace-done]")).toBeTruthy(), WAIT);
-      rowFor(key).querySelector("[data-workspace-done]").click();
-      await vi.waitFor(() => expect(shown(rowError(key))).toBe(true), WAIT);
-      return rowError(key).textContent;
-    };
-
-    it("says this browser could not connect to it, when it is blocked", async () => {
-      const { blockedMark } = await import("../src/core/deviceAway.js");
-      modules.deviceContexts.setContextOffline(DEVICE, blockedMark("no-webrtc"));
-      expect(await pressDone()).toBe(
-        "Build cannot archive this workspace because a direct connection to this machine could not be made: this browser cannot open one.",
-      );
-      expect(sentVerbs()).toEqual([]);
-    });
-
-    it("says this app needs a reload, when the machine's bridge is newer", async () => {
-      // What a greeting in an API major nothing here speaks settles.
-      const context = await connect();
-      modules.deviceContexts.adoptBridgeSelection(context, { unsupported: "app", version: "2.0.0" });
-      call.mockClear();
-      expect(await pressDone()).toBe(
-        "Build cannot archive this workspace because this machine's bridge is newer than this app, which needs a reload.",
-      );
-      expect(sentVerbs()).not.toContain("workspace.finish");
-    });
-  });
-
-  // Done off a row's menu and off a branch's own page both finish through
-  // finishWorkItem, and the page shows what it throws.
   it("says why Done on a branch did nothing", async () => {
     const { finishWorkItem } = modules.inboxView;
     // #87: this machine's bridge keeps the branch, so Done there removes only
@@ -313,7 +255,7 @@ describe("a press on a machine that is away", () => {
   // Hide asks no machine anything, so it is the one press that works while the
   // machine is away — directly on the head, as on every block.
   it("hides the block from its head", async () => {
-    const hide = block().querySelector(".inbox-project-head .inbox-project-hide");
+    const hide = block().querySelector("[data-project-hide]");
     expect(hide.disabled).toBe(false);
     hide.click();
     await vi.waitFor(() => expect(block()).toBe(null), WAIT);

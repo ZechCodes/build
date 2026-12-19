@@ -1,3 +1,4 @@
+import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
@@ -10,56 +11,27 @@ const session = await useLayoutSession([], [Object.values(modules)]);
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
-// The grouped Inbox lists watched tasks as conversation rows and marks the
-// open one with aria-current; Projects keeps its .inbox-entry rows (#1610).
-// An Inbox row opens its discussion in the conversation host and the page
-// stays where it is until Open in project is pressed (#1667); a Projects row
-// also opens its discussion alongside the page. Side by side (Two columns) the list stays
-// in view beside the discussion, so a second row can be pressed.
+// Both groupings open a watched task's conversation beside the page.
 const TASK_PAGE = { assigned: "#/device/inbox-device/project/p1/tasks/assigned",
   unassigned: "#/device/inbox-device/project/p1/tasks/unassigned" };
-const FACES = {
-  inbox: {
-    layout: "two",
-    row: (key) => `#inbox-list .conversation-row[data-kind="task"][data-key="${key}"] button`,
-    current: '#inbox-list .conversation-row:has(> button[aria-current="page"])',
-    async reveal(page) {
-      // Folded groups paint only their counts until opened.
-      await page.waitForFunction(() => [...document.querySelectorAll("#inbox-list [data-inbox-group] > button span")]
-        .reduce((sum, count) => sum + Number(count.textContent || 0), 0) >= 2);
-      const headings = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
-      while (await headings.count()) await headings.first().click();
-    },
-    async open(page, row, id) {
-      await row.click();
-      await page.waitForFunction((id) => window.__taskChats.at(-1) === id, id);
-      // The page behind has not moved.
-      return page.evaluate(() => ({ hash: location.hash, shown: document.querySelector("#conversation-host").dataset.conversation,
-        discussion: document.querySelector("#task-chat [data-stub-task]")?.dataset.stubTask }));
-    },
-    opened: (id) => ({ hash: "#/inbox", shown: "task", discussion: id }),
-  },
-  projects: {
-    layout: "two",
-    row: (key) => `#inbox-list .inbox-entry[data-key="${key}"]`,
-    current: "#inbox-list .inbox-entry.active",
-    async reveal() {},
-    async open(page, row, id) {
-      return FACES.inbox.open(page, row, id);
-    },
-    opened: (id) => FACES.inbox.opened(id),
-  },
-};
+const currentTask = page => page.locator('#inbox-list button[data-conversation-key][aria-current="page"]');
 
-const currentKeys = (page, face) => page.locator(face.current).evaluateAll((rows) => rows.map((row) => row.dataset.key));
+async function open(page, row, id) {
+  await row.click();
+  await page.waitForFunction(id => window.__taskChats.at(-1) === id, id);
+  return page.evaluate(() => ({ hash: location.hash, shown: document.querySelector("#conversation-host").dataset.conversation,
+    discussion: document.querySelector("#task-chat [data-stub-task]")?.dataset.stubTask }));
+}
 
-it.each(Object.keys(FACES))("opens assigned and unassigned cached %s tasks and marks only the clicked row current", async (faceName) => {
-  const face = FACES[faceName];
+const opened = id => ({ hash: "#/inbox", shown: "task", discussion: id });
+
+it.each(["inbox", "projects"])("opens assigned and unassigned cached %s tasks and marks only the clicked row current", async grouping => {
   await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
     await mountLayout(page, body, { basePath });
     await loadBrowserModules(page, modules, basePath);
-    await page.evaluate(standSavedLayout, { preferred: face.layout });
-    await page.evaluate(async (faceName) => {
+    await page.evaluate(standSavedLayout, { preferred: "two" });
+    await page.evaluate(async () => {
       const { app, cache, tracker, feed, inbox, contexts, host } = window.__layoutModules;
       const deviceId = "inbox-device";
       const projectId = "p1";
@@ -98,21 +70,24 @@ it.each(Object.keys(FACES))("opens assigned and unassigned cached %s tasks and m
       } });
       app.initRouter();
       inbox.mountInboxList();
-      inbox.setInboxView(faceName);
       await feed.startFeed();
-    }, faceName);
-    await face.reveal(page);
-    const assigned = page.locator(face.row("tracker_task:assigned"));
-    const unassigned = page.locator(face.row("tracker_task:unassigned"));
-    await assigned.waitFor();
-    await unassigned.waitFor();
-    expect(await face.open(page, assigned, "assigned")).toEqual(face.opened("assigned"));
-    expect(await currentKeys(page, face)).toEqual(["tracker_task:assigned"]);
-    expect(await face.open(page, unassigned, "unassigned")).toEqual(face.opened("unassigned"));
-    expect(await currentKeys(page, face)).toEqual(["tracker_task:unassigned"]);
+    });
+    if (grouping === "projects") {
+      await groupInboxBy(page, grouping);
+      await expandInboxGroup(projectGroup(page, "inbox-device/p1"));
+    } else {
+      for (const id of ["idle", "working"]) await expandInboxGroup(page.locator(`[data-inbox-group="${id}"]`));
+    }
+    const task = id => page.locator(`${inboxTaskSelector(id)} button[data-conversation-key]`);
+    const assigned = task("assigned");
+    const unassigned = task("unassigned");
+    expect(await open(page, assigned, "assigned")).toEqual(opened("assigned"));
+    expect(await currentTask(page).getAttribute("data-conversation-key")).toBe(await assigned.getAttribute("data-conversation-key"));
+    expect(await open(page, unassigned, "unassigned")).toEqual(opened("unassigned"));
+    expect(await currentTask(page).getAttribute("data-conversation-key")).toBe(await unassigned.getAttribute("data-conversation-key"));
     // Open in project is what takes the page to the discussion's task.
     await page.locator("#task-chat [data-chat-open-project]").click();
     await page.waitForFunction((hash) => location.hash === hash, TASK_PAGE.unassigned);
-    expect(await currentKeys(page, face)).toEqual(["tracker_task:unassigned"]);
+    expect(await currentTask(page).getAttribute("data-conversation-key")).toBe(await unassigned.getAttribute("data-conversation-key"));
   }, { width: 1320, height: 840 });
 }, 60_000);

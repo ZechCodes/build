@@ -1,3 +1,4 @@
+import { groupInboxBy } from "./inboxGrouping.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
@@ -38,7 +39,7 @@ for (const { preferred, width, railWidth } of [
         panelGap: 10, right: 10, controlInset: 10, leftCorners: ["0px", "0px", "0px", "0px"] });
       if (preferred === "two") expect.soft(inbox.detailGap).toBe(10);
 
-      await page.locator('[data-inbox-view="projects"]').click();
+      await groupInboxBy(page, "projects");
       await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "visible" });
       await captureLayout(page, `inbox-edge-projects-${preferred}.png`);
       expect(await geometry(page)).toEqual(inbox);

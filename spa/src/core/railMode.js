@@ -1,17 +1,9 @@
-// Which face the inbox rail is showing — the one list across every project, or
-// the projects with their work beneath them — and which project blocks the user
-// has folded shut. Pure functions over an injected Web-Storage-shaped object
-// ({getItem, setItem}) so the module is unit-testable under node; the app
-// passes localStorage. Both choices are conveniences, never fatal — a browser
-// that refuses storage still gets the default rail.
-
-import { esc } from "./text.js";
-import { ICON_FOLDERS, ICON_INBOX } from "./icons.js";
+// Read and write the Inbox preferences in the legacy browser storage format.
 
 export const RAIL_VIEW_KEY = "build.inbox.view";
 export const FOLDED_PROJECTS_KEY = "build.inbox.folded";
 
-/** The two faces, in the order the switch offers them. */
+/** Stored values for Status and Project grouping. */
 export const RAIL_VIEWS = ["inbox", "projects"];
 
 const DEFAULT_RAIL_VIEW = "inbox";
@@ -62,18 +54,4 @@ export function persistProjectFolds(folds, storage) {
   } catch {
     /* storage disabled — the folds last the session */
   }
-}
-
-const VIEW_SWITCH = [
-  { view: "inbox", label: "Inbox", icon: ICON_INBOX },
-  { view: "projects", label: "Projects", icon: ICON_FOLDERS },
-];
-
-/** The switch beside the list title: one icon per face, the standing one
- *  pressed. The icons are build-time constants, never user data. */
-export function railViewSwitchHtml(view) {
-  return VIEW_SWITCH.map(
-    ({ view: face, label, icon }) =>
-      `<button class="iconbtn inbox-view${face === view ? " on" : ""}" type="button" data-inbox-view="${face}" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${face === view ? "true" : "false"}">${icon}</button>`,
-  ).join("");
 }

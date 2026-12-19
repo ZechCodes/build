@@ -1,7 +1,6 @@
-// Capture the review images for #103 and #481 with the production inbox rail: the
-// workspace row's running count and status dot, the project agent's row, and
-// tasks interleaved by anchor on desktop and phone, plus project heads.
+// Capture the production Inbox with mixed watched task and agent conversations.
 // Run from spa/: node test/browser/captureInboxRows.mjs (CAPTURE_DIR to redirect)
+import { expandInboxGroup, groupInboxBy, projectGroup } from "./inboxGrouping.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
@@ -22,7 +21,7 @@ await withLayoutPage(async ({ page, basePath }) => {
     cache: "src/core/localCache.js",
     feed: "src/core/taskFeed.js",
     inbox: "src/core/inboxShell.js",
-    view: "src/core/inboxView.js",
+    layout: "src/core/layoutController.js",
     contexts: "src/core/deviceContexts.js",
     tracker: "src/core/trackerCache.js",
   }, basePath);
@@ -90,58 +89,28 @@ await withLayoutPage(async ({ page, basePath }) => {
     await startFeed();
   }, { device: DEVICE });
 
-  const rowKeys = () => page.$$eval("#inbox-list .inbox-entry", (rows) => rows.map((row) => row.dataset.key));
-  await page.waitForFunction(() => document.querySelectorAll("#inbox-list > .inbox-entry").length === 5);
-  const keys = await rowKeys();
-  const expected = [`workspace:${DEVICE}/inbox-rows`, "tracker_task:row-order", `project-agent:${PROJECT_KEY}`,
-    "tracker_task:watched-tasks", `workspace:${DEVICE}/rail-overview`];
-  if (JSON.stringify(keys) !== JSON.stringify(expected)) throw new Error(`Unexpected inbox rows: ${keys.join(", ")}`);
-  const row = (key) => page.locator(`#inbox-list .inbox-entry[data-key="${key}"]`);
-  await page.locator("#inbox-rail").screenshot({ path: `${directory}inbox-face.png` });
-  await row(expected[0]).screenshot({ path: `${directory}workspace-row.png` });
-  await row(expected[2]).screenshot({ path: `${directory}project-agent-row.png` });
-
-  await page.evaluate(() => window.__layoutModules.view.setInboxView("projects"));
-  const head = page.locator(`#inbox-list .inbox-project[data-project="${PROJECT_KEY}"] > .inbox-project-head`);
-  await head.waitFor();
-  await page.waitForFunction((key) => {
-    const head = document.querySelector(`#inbox-list .inbox-project[data-project="${key}"] .inbox-project-head`);
-    const agent = document.querySelector(`#inbox-list .inbox-entry[data-key="project-agent:${key}"]`);
-    const dot = agent?.querySelector(".inbox-status-dot");
-    return dot?.classList.contains("inbox-status-unread") && !dot.classList.contains("inbox-status-running")
-      && head && !head.querySelector(".inbox-status-dot, .inbox-unread, .sdot")
-      && document.querySelector("#inbox-open .inbox-open-count")?.textContent.trim() === "5";
-  }, PROJECT_KEY);
+  const list = page.locator("#inbox-list");
+  await groupInboxBy(page, "projects");
+  const project = projectGroup(page, PROJECT_KEY);
+  await expandInboxGroup(project);
+  const head = project.locator(".conversation-heading");
+  const rows = project.locator(".conversation-row");
+  await rows.nth(4).waitFor();
   await page.locator("#inbox-rail").screenshot({ path: `${directory}projects-face-expanded.png` });
   await head.screenshot({ path: `${directory}projects-head-expanded.png` });
 
-  await head.locator(".inbox-fold").click();
-  await page.waitForFunction((key) => {
-    const dot = document.querySelector(`#inbox-list .inbox-project[data-project="${key}"] .inbox-project-head .inbox-status-dot`);
-    return dot?.classList.contains("inbox-status-unread") && dot.classList.contains("inbox-status-running")
-      && document.querySelector("#inbox-open .inbox-open-count")?.textContent.trim() === "5";
-  }, PROJECT_KEY);
+  await head.click();
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);
   await page.locator("#inbox-rail").screenshot({ path: `${directory}projects-face-collapsed.png` });
   await head.screenshot({ path: `${directory}projects-head-collapsed.png` });
-  await page.evaluate(() => window.__layoutModules.view.setInboxView("inbox"));
-  await page.locator('[data-recent-toggle="inbox"]').click();
-  const quiet = row("tracker_task:quiet-task");
-  await quiet.waitFor();
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await page.locator("#inbox-rail").screenshot({ path: `${directory}inbox-face-recent.png` });
+
+  await groupInboxBy(page, "inbox");
+  await expandInboxGroup(list.locator("[data-inbox-group=idle]"));
+  await page.locator("#inbox-rail").screenshot({ path: `${directory}inbox-face.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   const session = await page.context().newCDPSession(page);
   await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  await page.evaluate(() => document.body.classList.add("inbox-collapsed", "inbox-popover-open"));
-  const readable = await quiet.evaluate((element) => {
-    const title = element.querySelector(".stitle");
-    const facts = element.querySelector(".inbox-facts");
-    return matchMedia("(pointer:coarse)").matches && title.getBoundingClientRect().width > 100
-      && facts.textContent === "Assigned to you" && !element.querySelector(".inbox-facts-float")
-      && facts.getBoundingClientRect().top >= title.getBoundingClientRect().bottom;
-  });
-  if (!readable) throw new Error("Quiet assigned task title and reason overlap on the phone");
+  await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(true));
   await page.locator("#inbox-rail").screenshot({ path: `${directory}inbox-face-phone.png` });
 }, { width: 1280, height: 520 });

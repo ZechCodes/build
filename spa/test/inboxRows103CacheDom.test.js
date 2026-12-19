@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// #103 wired end to end, with nothing mocked: the real cache, the real task
-// feed and the real rail. The workspace row's running count and watched unread,
-// the project agent's row, and the projects face's head badge all paint from
-// what the cache holds, and a state push written to the cache repaints them.
+// The watched agent rows paint from the real cache and update with feed pushes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -15,10 +12,6 @@ const deviceId = "rows-103-device";
 const projectKey = `${deviceId}/project-1`;
 const address = (kind, entityId = "") => ({ deviceId, entityId, kind });
 const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry")];
-const rowByKey = (key) => rows().find((row) => row.dataset.key === key) || null;
-const dotIn = (element) => element?.querySelector(".inbox-name > .inbox-status-dot") || null;
-const head = () => document.querySelector(`#inbox-list .inbox-project[data-project="${projectKey}"] .inbox-project-head`);
-
 const agent = (id, over = {}) => ({ id, watched: true, working: false, unread_count: 0, ...over });
 
 async function seed() {
@@ -48,6 +41,7 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
+  localStorage.clear();
   ({ App } = await import("../src/app.js"));
   ({ writeCached } = await import("../src/core/localCache.js"));
   ({ startFeed, stopFeed, dropFeedDevice } = await import("../src/core/taskFeed.js"));
@@ -113,31 +107,14 @@ describe("#103 inbox rows, from the cache", () => {
     expect(document.querySelector(".conversation-row, .inbox-entry")).toBeNull();
   });
 
-  it("lists the project agent inside the block and keeps unread on the row until folded", async () => {
+  it("lists each watched agent once in its project group", async () => {
     await seed();
     mountInboxList();
     await startFeed();
     setInboxView("projects");
-    await vi.waitFor(() => expect(dotIn(rowByKey(`project-agent:${projectKey}`))).not.toBeNull());
-    expect(head().querySelector(".inbox-status-dot")).toBeNull();
-    expect(head().querySelector(".inbox-unread")).toBeNull();
-    expect(rows().map((row) => row.dataset.key)).toEqual([
-      `workspace:${deviceId}/workspace-1`, `project-agent:${projectKey}`,
-    ]);
-    const agentRow = rowByKey(`project-agent:${projectKey}`);
-    expect(agentRow.querySelector(".inbox-project-line")).toBeNull();
-    expect(agentRow.querySelector(".inbox-name .stitle").textContent).toBe("Payments");
-    expect(agentRow.querySelector(".inbox-facts").textContent).toBe("0 running");
-    expect(head().querySelector("[data-project-open]")).toBeNull();
-
-    head().querySelector("[data-project-fold]").click();
-    await vi.waitFor(() => expect(head().closest(".inbox-project").classList.contains("inbox-folded")).toBe(true));
-    expect(head().querySelector(".inbox-status-unread")).not.toBeNull();
-    await writeCached(address("row", "run-p"), stampRow({ kind: "branch", project_id: "project-1", run_id: "run-p",
-      agents: [agent("project-agent", { unread_count: 0 })] }, deviceId));
-    expect(head().querySelector(".inbox-status-unread")).not.toBeNull();
-    head().querySelector("[data-project-fold]").click();
-    await vi.waitFor(() => expect(head().closest(".inbox-project").classList.contains("inbox-folded")).toBe(false));
-    await vi.waitFor(() => expect(head().querySelector(".inbox-status-dot")).toBeNull());
+    const group = () => document.querySelector(`[data-inbox-group="project:${projectKey}"]`);
+    await vi.waitFor(() => expect(group()?.querySelectorAll(".conversation-row")).toHaveLength(3));
+    expect([...group().querySelectorAll(".conversation-count")].map((count) => count.textContent).sort()).toEqual(["1", "2", "4"]);
+    expect(group().querySelector(".conversation-group-count").textContent).toBe("3");
   });
 });

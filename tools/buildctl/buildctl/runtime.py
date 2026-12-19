@@ -218,10 +218,13 @@ def digest(path: Path) -> str:
 
 
 class Runner:
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, input_text=None):
+    def run(
+        self, args, *, cwd=None, env=None, check=True, diagnostics=False, input_text=None, errors=None
+    ):
         try:
             result = subprocess.run(
-                args, cwd=cwd, env=env, text=True, capture_output=True, input=input_text
+                args, cwd=cwd, env=env, text=True, capture_output=True, input=input_text,
+                errors=errors,
             )
         except OSError as error:
             raise BuildctlError(f"cannot execute {Path(args[0]).name}") from error

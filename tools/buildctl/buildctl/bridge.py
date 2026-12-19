@@ -142,7 +142,9 @@ def install_diagnostic_tail(stderr):
     redacted = redact_diagnostic_spans(
         stderr, install_location_spans(stderr), recoverable_reason=recoverable_install_reason_span(stderr)
     )
-    return display_redacted_tail(stderr, redacted)
+    detail = display_redacted_tail(stderr, redacted)
+    # Keep undecodable bytes available for exact credential matching until redaction is done.
+    return re.sub(r"[\udc80-\udcff]", "\ufffd", detail)
 
 
 @contextmanager
@@ -412,7 +414,7 @@ class Bridge:
 
     def install_service(self, binary, child_env):
         result = self.runner.run(
-            [str(binary), "install-service"], env=child_env, check=False
+            [str(binary), "install-service"], env=child_env, check=False, errors="surrogateescape"
         )
         if not result.returncode:
             return

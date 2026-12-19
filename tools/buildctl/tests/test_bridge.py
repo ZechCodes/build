@@ -42,7 +42,7 @@ class FakeRunner:
         self.restart_intent = None
         self.transport_log = None
 
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False):
+    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, errors=None):
         self.calls.append((args, cwd, env))
         output, code, stderr = "", 0, "secret stderr"
         if "rev-parse" in args:

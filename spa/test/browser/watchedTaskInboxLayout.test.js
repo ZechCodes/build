@@ -50,6 +50,7 @@ for (const { label, width, height, hasTouch } of [
       const press = (control) => hasTouch ? control.tap() : control.click();
       await press(actions);
       expect(await watch.getAttribute("aria-checked")).toBe("true");
+      expect(await menuGapFromButton(page)).toBeCloseTo(0, 0);
       await captureLayout(page, `watched-task-inbox-row-menu-${label}.png`);
       await press(watch);
       await page.waitForFunction(() => Boolean(window.__settleWatchedTaskUnwatch));
@@ -69,6 +70,12 @@ for (const { label, width, height, hasTouch } of [
     }, { width, height, hasTouch });
   }, 30_000);
 }
+
+/** From its first frame the menu's right edge lines up with the button that opened it. */
+const menuGapFromButton = page => page.evaluate(() => {
+  const right = selector => document.querySelector(selector).getBoundingClientRect().right;
+  return right(".inbox-row-menu") - right('[data-row-menu][aria-expanded="true"]');
+});
 
 async function rowActionIsUsable(page, id) {
   return rowFor(page, id).getByRole("button", { name: /^Actions for/ }).evaluate(button => {

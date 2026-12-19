@@ -278,11 +278,20 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
     let move_worker = std::thread::spawn({
         let moved = moved.clone();
         move || {
-            install_test_lock_witness(signal);
-            handler.call(
+            let completion = if hold_dependent {
+                install_test_lock_witness(signal);
+                None
+            } else {
+                Some(signal)
+            };
+            let response = handler.call(
                 SessionSender::detached("independent-board-move"),
                 req("tasks.update", json!({"task_id":moved, "status":"done"})),
-            )
+            );
+            // An independent move may briefly wait for the app mutex. The
+            // channel closes on completion, proving it passed the parked save.
+            drop(completion);
+            response
         }
     });
     let wait = waited.recv_timeout(Duration::from_secs(5));

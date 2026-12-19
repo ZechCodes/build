@@ -247,13 +247,28 @@ fn reclaim_keeps_a_path_based_save_between_the_worker_probe_and_cleanup() {
 
     let refusal = settle_reclaim(&fixture, &params, measured).unwrap_err();
     let (_, staged) = refusal.split_once("Staged workspace: ").unwrap();
+    let staged = PathBuf::from(staged);
     assert_eq!(
-        std::fs::read(Path::new(staged).join(relative).join("README.md")).unwrap(),
+        std::fs::read(staged.join(&relative).join("README.md")).unwrap(),
         original
     );
     assert_eq!(
         std::fs::read_to_string(checkout.join("README.md")).unwrap(),
         EDIT
+    );
+    let storage = root.parent().unwrap().parent().unwrap();
+    let reopened = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
+    let blocked = reopened
+        .get(&fixture.root)
+        .expect("the staged workspace remains discoverable after reload");
+    assert_eq!(blocked.id, fixture.root);
+    assert_eq!(blocked.status, crate::workspace::WorkspaceStatus::Failed);
+    assert_eq!(blocked.root, staged);
+    assert_eq!(blocked.directories[0].path, staged.join(relative));
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README.md")).unwrap(),
+        EDIT,
+        "loading the staged row changed the recreated original tree"
     );
     assert_reclaim_preserved(&fixture, &root, &checkout, &lifecycle);
 }

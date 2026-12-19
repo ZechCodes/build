@@ -452,6 +452,108 @@ fn reclaim_restores_both_checkouts_when_the_second_is_dirty() {
         .unwrap());
 }
 
+fn staged_reclaim_root(root: &Path) -> PathBuf {
+    std::fs::read_dir(root.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".build-workspace-removing-")
+        })
+        .expect("reclaim created its cleanup marker")
+        .join("checkout")
+}
+
+fn prepared_two_source_reclaim() -> (
+    tempfile::TempDir,
+    Arc<AppMutex>,
+    String,
+    PathBuf,
+    Vec<PathBuf>,
+    Value,
+    DeferredJob,
+) {
+    let (tmp, state, project, task) = two_source_project();
+    let ws = super::project_agent::workspace(&mut state.lock().unwrap(), &project, "pair");
+    let linked = link_task(
+        &mut state.lock().unwrap(),
+        json!({ "task_id": task, "workspace_id": ws }),
+    );
+    assert_eq!(linked["ok"], true, "{linked:?}");
+    finish(&state, &task);
+    let (root, paths) = {
+        let app = state.lock().unwrap();
+        let workspace = app.workspaces.get(&ws).unwrap();
+        (
+            workspace.root.clone(),
+            workspace
+                .directories
+                .iter()
+                .map(|directory| directory.path.clone())
+                .collect(),
+        )
+    };
+    let (params, removing) = decided(&state, &ws);
+    (tmp, state, ws, root, paths, params, removing)
+}
+
+#[test]
+fn reclaim_revalidates_both_checkouts_before_unlink_and_retry() {
+    let (tmp, state, ws, root, paths, params, removing) = prepared_two_source_reclaim();
+    let [first, second] = paths.as_slice() else {
+        panic!("expected two checkouts: {paths:?}");
+    };
+    let second_name = second.file_name().unwrap().to_owned();
+    let parked = tmp.path().join("parked-second-checkout");
+    let root_for_hook = root.clone();
+    let parked_for_hook = parked.clone();
+    crate::app::workspaces::before_reclaim_unlink_for_test(move || {
+        let staged_second = staged_reclaim_root(&root_for_hook).join(second_name);
+        std::fs::rename(&staged_second, &parked_for_hook).unwrap();
+        std::fs::create_dir(&staged_second).unwrap();
+        std::fs::write(staged_second.join("replacement.txt"), b"replacement\n").unwrap();
+    });
+
+    let refusal = settle(&state, &params, removing).unwrap_err();
+    assert!(refusal.contains("cleanup failed"), "{refusal}");
+    assert!(first.join("README.md").is_file());
+    assert!(parked.join("README.md").is_file());
+    assert_eq!(
+        std::fs::read(second.join("replacement.txt")).unwrap(),
+        b"replacement\n"
+    );
+
+    std::fs::remove_dir_all(second).unwrap();
+    std::fs::rename(&parked, second).unwrap();
+    let branches = reclaim(&state, &ws);
+    assert_eq!(branches.len(), 2, "{branches:?}");
+    assert!(!root.exists());
+}
+
+#[test]
+fn reclaim_refuses_a_moved_away_checkout_before_unlinking_its_sibling() {
+    let (tmp, state, _ws, root, paths, params, removing) = prepared_two_source_reclaim();
+    let [first, second] = paths.as_slice() else {
+        panic!("expected two checkouts: {paths:?}");
+    };
+    let second_name = second.file_name().unwrap().to_owned();
+    let parked = tmp.path().join("moved-away-second-checkout");
+    let root_for_hook = root.clone();
+    let parked_for_hook = parked.clone();
+    crate::app::workspaces::before_reclaim_unlink_for_test(move || {
+        let staged_second = staged_reclaim_root(&root_for_hook).join(second_name);
+        std::fs::rename(staged_second, parked_for_hook).unwrap();
+    });
+
+    let refusal = settle(&state, &params, removing).unwrap_err();
+    assert!(refusal.contains("cleanup failed"), "{refusal}");
+    assert!(first.join("README.md").is_file());
+    assert!(parked.join("README.md").is_file());
+    assert!(!second.exists());
+}
+
 /// A project over two repositories with origins, and a task:
 /// `(tempdir, state, project, task)`.
 pub(super) fn two_source_project() -> (tempfile::TempDir, Arc<AppMutex>, String, String) {

@@ -572,6 +572,52 @@ fn authenticated_done_completes_beside_an_unrelated_task_grant() {
     assert_eq!(before_release.status, "in_review");
 }
 
+#[test]
+fn authenticated_filing_commits_beside_an_unrelated_task_grant() {
+    use crate::app::mcp::ControlPlane;
+    use std::time::Duration;
+
+    let mut fixture = DispatchedTask::new();
+    let token = "test-filing-scope";
+    fixture
+        .app
+        .test_install_mcp_token(fixture.agent_id.clone(), token.into());
+    let peer = filed(&mut fixture.app, &fixture.project_id, "Independent task");
+    let scope = unrelated_task_scope(&fixture.project_id, peer["id"].as_str().unwrap());
+    let store = fixture.app.tracker_store().unwrap().clone();
+    let frame = json!({
+        "task_id":fixture.agent_id,"session_token":token,
+        "request":{"action":"tracker_create_task","title":"A newly scoped child","labels":[],"attachments":[],
+            "placement":{"parent":{"under":fixture.task_id}}}
+    });
+    let state = fixture.app.shared();
+    let (clock, plane) = {
+        let app = state.lock().unwrap();
+        app.initialize_read_context();
+        (app.frame_clock.clone(), ControlPlane::new(&app))
+    };
+    let independent = state
+        .scopes()
+        .reserve("test.unrelated_task", scope, None)
+        .unwrap();
+    let answer = begin_done_request(state, clock, plane, frame);
+    let completed = answer.recv_timeout(Duration::from_secs(5));
+    drop(independent);
+    let independent = completed.is_ok();
+    let reply = completed
+        .or_else(|_| answer.recv_timeout(Duration::from_secs(30)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(independent, "an unrelated task grant blocked filing");
+    let child = reply["result"]["task"]["id"].as_str().unwrap();
+    let durable = store.load_tracker_task(child).unwrap().unwrap();
+    assert_eq!(
+        durable.links.parent_task_id.as_deref(),
+        Some(fixture.task_id.as_str())
+    );
+}
+
 fn begin_done_request(
     state: Arc<crate::app::AppMutex>,
     clock: Arc<crate::timing::FrameClock>,

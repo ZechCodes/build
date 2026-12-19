@@ -529,3 +529,101 @@ it("keeps many folded projects and the last project's actions reachable on a pho
     expect(await headings.first().getAttribute("aria-expanded")).toBe("true");
   }, { width: 320, height: 620, hasTouch: true });
 });
+
+it("shows the same agents and tasks in both groupings without workspace or capture rows", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false);
+    await page.evaluate(async () => {
+      const { cache, tracker } = window.__layoutModules;
+      const address = kind => ({ kind, deviceId: "device", entityId: "" });
+      const feed = (await cache.readCached(address("feed"))).value;
+      const workspace = (id, name) => ({
+        id, name, status: "ready", project_id: "Build", projectKey: "device/Build", deviceId: "device",
+      });
+      const workspaces = [workspace("shared", "Shared checkout"), workspace("empty", "Empty checkout")];
+      feed.items.push(
+        { kind: "workspace", entity_id: "shared", project_id: "Build", projectKey: "device/Build", deviceId: "device",
+          agents: [
+            { id: "api", name: "API agent", watched: true, unread_count: 2 },
+            { id: "web", name: "Web agent", watched: true },
+          ] },
+        { kind: "capture", capture_id: "queued", title: "Queued capture", project_id: "Build",
+          projectKey: "device/Build", deviceId: "device", state: "routing", unread_count: 30 },
+      );
+      const pending = [{ entity_id: "new-checkout", title: "Creating checkout", branch: "build/pending",
+        project_id: "Build", projectKey: "device/Build", deviceId: "device", state: "creating", pending_seconds: 1 }];
+      await cache.writeCached(address("feed"), { ...feed, workspaces, pending });
+      await cache.writeCached(address("workspaces"), workspaces);
+      const current = await tracker.readTasksRecord("device", "Build");
+      const task = (id, title, hours, status) => ({
+        id, title, status, number: current.tasks.length + hours, project_id: "Build", watched: true,
+        state: status === "closed" ? "closed" : "open",
+        [status === "closed" ? "closed_at" : "done_at"]: new Date(Date.now() - hours * 3600_000).toISOString(),
+      });
+      await tracker.writeTasksRecord("device", "Build", tracker.tasksRecord([
+        ...current.tasks, task("done", "Recently done", 1, "done"), task("closed", "Recently closed", 2, "closed"),
+        task("expired", "Expired task", 73, "done"),
+      ], current.columns));
+    });
+
+    await page.clock.install();
+    const list = page.locator("#inbox-list");
+    await list.getByText("API agent", { exact: true }).waitFor();
+    await list.locator("[data-inbox-group=closed]").waitFor();
+    for (const id of ["working", "idle", "done", "closed"]) {
+      await list.locator(`[data-inbox-group=${id}] .conversation-heading`).click();
+    }
+    const filter = page.locator("[data-inbox-filter-open]");
+    const rows = list.locator(".conversation-row");
+    const keys = () => rows.evaluateAll(nodes => nodes.map(node => node.dataset.key).sort());
+    const save = async (name) => {
+      if (!process.env.INBOX_SCREENSHOTS) return;
+      await page.mouse.move(0, 0);
+      await list.locator(".inbox-scroll").evaluate(node => { node.scrollTop = 0; });
+      await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + name + ".png" });
+    };
+    const select = (name, value) => page.locator(`[data-inbox-filter=${name}]`).selectOption(value);
+    const compare = async (filters = {}, capture = false) => {
+      await filter.click();
+      for (const [name, value] of Object.entries(filters)) await select(name, value);
+      const count = page.locator("[data-inbox-filter-count]");
+      const statusCount = await count.textContent();
+      await page.locator("[data-inbox-filter-done]").click();
+      const status = await keys();
+      expect(parseInt(statusCount, 10)).toBe(status.length);
+      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
+      expect(await list.locator(".inbox-entry").count()).toBe(0);
+      if (capture) await save("inbox-status");
+
+      await filter.click();
+      await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
+      expect(await count.textContent()).toBe(statusCount);
+      await page.locator("[data-inbox-filter-done]").click();
+      expect(await keys()).toEqual(status);
+      expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
+      expect(await list.locator(".inbox-entry").count()).toBe(0);
+      if (capture) await save("inbox-project");
+
+      await filter.click();
+      await page.getByRole("combobox", { name: "Group by" }).selectOption("inbox");
+      await page.locator("[data-inbox-filter-done]").click();
+      return status;
+    };
+
+    const names = await rows.locator(".conversation-name").allTextContents();
+    expect(names).toEqual(expect.arrayContaining([
+      "API agent", "Web agent", expect.stringContaining("Fix inbox ordering"), "Recently done", "Recently closed",
+    ]));
+    expect(names).not.toContain("Expired task");
+    const initial = await compare({}, true);
+    await compare({ device: "device" });
+    await compare({ project: "device/Build" });
+    await compare({ kind: "chat" });
+    await compare({ kind: "task" });
+    await compare({ kind: "", project: "", device: "" });
+
+    await page.clock.fastForward(72 * 3600_000);
+    const afterCutoff = await compare();
+    expect(afterCutoff).toEqual(initial.filter(key => !key.endsWith(',"done"]') && !key.endsWith(',"closed"]')));
+  }, { width: 1280, height: 1080 });
+}, 30000);

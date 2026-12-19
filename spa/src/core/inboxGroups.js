@@ -20,7 +20,7 @@ function finishExpiry(row) {
   return Number.isFinite(at) ? at + DONE_VISIBLE_MS : null;
 }
 
-const countsAsUnread = (row) => !row.auxiliary && !finished(row) && row.unreadCount > 0;
+const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
 /** The row's own group at `now`, or null once a finished row has aged out. */
 function naturalGroup(row, now) {
@@ -116,11 +116,13 @@ export function createInboxGroups() {
     const visible = all.filter((row) => matchesFilters(row, options));
     const groups = Object.fromEntries(GROUP_NAMES.map((name) => [name, []]));
     const placed = new Map();
+    const matchedRows = [];
     for (const row of visible) {
       const group = place(row, options);
       if (group === null) continue;
       groups[group].push(row);
       placed.set(row.key, group);
+      matchedRows.push(row);
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
     // Reveal Unread once when promotion would hide a
@@ -134,7 +136,8 @@ export function createInboxGroups() {
     const totalUnread = unreadSum(all);
     return {
       groups,
-      matchCount: placed.size,
+      matchedRows,
+      matchCount: matchedRows.length,
       revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
@@ -151,12 +154,10 @@ const projectGroupOf = (row) => `project:${row.projectKey || "unassigned"}`;
  * follow the registry in key order, independent of their rows' activity. */
 const includesEmptyProject = (project, filters) => filters.kind == null && matchesFilters(project, filters);
 
-export function projectInboxGroups(rows, catalog, filters) {
-  const all = latestByKey(rows);
-  const visible = all.filter(row => matchesFilters(row, filters));
+export function projectInboxGroups(status, catalog, filters) {
   const groups = new Map();
   const byProject = new Map();
-  for (const row of visible) {
+  for (const row of status.matchedRows) {
     const id = projectGroupOf(row);
     if (!byProject.has(id)) byProject.set(id, []);
     byProject.get(id).push(row);
@@ -170,11 +171,5 @@ export function projectInboxGroups(rows, catalog, filters) {
     if (!groups.has(id)) groups.set(id, byProject.get(id));
   }
   for (const entries of groups.values()) entries.sort(byLastMessageDescending);
-  const totalUnread = unreadSum(all);
-  return {
-    groups: Object.fromEntries(groups),
-    matchCount: visible.filter(row => !row.auxiliary).length,
-    hiddenUnread: totalUnread - unreadSum(visible),
-    totalUnread,
-  };
+  return { ...status, groups: Object.fromEntries(groups) };
 }

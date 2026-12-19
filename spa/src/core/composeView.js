@@ -22,6 +22,7 @@ import { agentDefaultsFor, agentDefaultsIn, loadAgentDefaults } from "./agentDef
 import { isConfirmOpen } from "./confirm.js";
 import { agentChoiceParams, agentChoicePanelHtml, readAgentChoice, reconcileAgentChoice } from "./agentChoice.js";
 import {
+  ROUTED_LINGER_MS,
   branchOptions,
   captureRow,
   composeBoxHtml,
@@ -40,6 +41,8 @@ import {
   saveCaptureQueue,
   withoutQueued,
 } from "./compose.js";
+import { goFromInbox } from "./inboxShell.js";
+import { hashFromRoute, routeFromHash } from "./router.js";
 import { replyOrNothing } from "./session.js";
 import { esc, messageOf } from "./text.js";
 import { captureRecordAddress } from "./captureRecords.js";
@@ -53,6 +56,8 @@ const CHOICE_PREFIX = "compose-choice";
 
 let queue = []; // captures this client is holding for an absent device
 const tracked = new Map(); // capture id → cache-backed row and its settling state
+let captureExpiry = null;
+let recoveryLinks = "";
 const listeners = new Set(); // who repaints when the held captures change
 // The home device's slice of the feed, never the merge: a capture goes to the
 // device creation goes to, so the destinations this box offers and the project
@@ -103,20 +108,37 @@ function heldCaptureRow(capture, deviceId = captureDeviceId()) {
 
 // ---- what the client is holding ----------------------------------------------
 
-/** The capture rows this client owns: the ones it is holding for an absent
- *  device, and the ones it has sent and is still watching. The inbox merges
- *  these with the feed's own, which win on a tie. */
-export function pendingCaptureRows(nowMs = Date.now()) {
+function expireTrackedCaptures(nowMs) {
   for (const [id, entry] of tracked) {
     if (routedCaptureExpired({ state: entry.row?.state, settledAt: entry.settledAt }, nowMs)) {
       entry.unwatch();
       tracked.delete(id);
     }
   }
+}
+
+/** Captures queued locally or still tracked by this client. */
+export function pendingCaptureRows(nowMs = Date.now()) {
+  expireTrackedCaptures(nowMs);
   return [...queue.map(queuedCaptureRow), ...[...tracked.values()].map((entry) => entry.row).filter(Boolean)];
 }
 
+function scheduleCaptureExpiry() {
+  clearTimeout(captureExpiry);
+  let next = Infinity;
+  for (const entry of tracked.values()) {
+    if (entry.row?.state === "routed" && entry.settledAt) {
+      next = Math.min(next, entry.settledAt + ROUTED_LINGER_MS + 1);
+    }
+  }
+  captureExpiry = Number.isFinite(next) ? setTimeout(() => {
+    expireTrackedCaptures(Date.now());
+    announce();
+  }, Math.max(0, next - Date.now())) : null;
+}
+
 function announce() {
+  scheduleCaptureExpiry();
   listeners.forEach((listener) => listener());
 }
 
@@ -259,6 +281,34 @@ function syncTracked() {
       .catch(() => forgetCaptureRecord(id));
   }
   if (changed) announce();
+}
+
+function captureRecoveryLink(row) {
+  const href = hashFromRoute({ name: "capture", id: row.capture_id });
+  const device = App.devices.length > 1 ? deviceNameOf(App.devices, row.deviceId) : "";
+  const title = row.title || "Capture";
+  return `<li><a href="${esc(href)}">${esc(title)}${device ? ` · ${esc(device)}` : ""}</a></li>`;
+}
+
+/** A capture becomes actionable once its device lists it on the board. */
+function paintCaptureRecovery(items) {
+  const host = $("#compose-recovery");
+  if (!host) return;
+  const links = items.filter(row => row.kind === "capture" && row.capture_id && row.state !== "routed")
+    .map(captureRecoveryLink).join("");
+  if (links === recoveryLinks) return;
+  recoveryLinks = links;
+  host.querySelector("ul").innerHTML = links;
+  host.hidden = !links;
+  if (!links) host.open = false;
+}
+
+function openCaptureRecovery(event) {
+  const link = event.target.closest("a[href]");
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+  if (!link || event.defaultPrevented || event.button !== 0 || modified) return;
+  event.preventDefault();
+  void goFromInbox(routeFromHash(link.hash));
 }
 
 // ---- the box ------------------------------------------------------------------
@@ -681,9 +731,11 @@ export function initCompose() {
   }
   mounted = true;
   queue = loadCaptureQueue();
+  $("#compose-recovery")?.addEventListener("click", openCaptureRecovery);
   subscribeFeed((next) => {
     feed = deviceFeedView(next);
     syncTracked();
+    paintCaptureRecovery(next?.items || []);
     refreshProjectChoices();
   });
   if (!$("#compose")) return;

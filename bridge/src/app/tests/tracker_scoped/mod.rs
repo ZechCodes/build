@@ -257,7 +257,12 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
     let store = app.tracker_store().unwrap().clone();
     let row = store.load_tracker_task(&ask_task).unwrap().unwrap();
     let ask = add_pending_ask(&store, &row);
-    let handler = AppState::handler(app.shared());
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    assert!(
+        state.lock().unwrap().creation_wakeup.is_none(),
+        "the interleaving requires the startup creation worker to stay dormant"
+    );
 
     let (gate, parked) = OffLockGate::new();
     let first = std::thread::spawn({

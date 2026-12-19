@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from unittest.mock import Mock
 from urllib.parse import quote
 
@@ -144,3 +145,51 @@ def test_install_diagnostics_detect_overlapping_multiline_fields(stderr):
 
     assert "fixture-" not in output
     assert "error: permission denied" in output
+
+
+@pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
+def test_install_diagnostics_do_not_end_closed_credential_on_failure_prefix(quote):
+    stderr = "\n".join([
+        f"password={quote}fixture-opening",
+        "install failed: fixture-value",
+        f"fixture-continuation{quote}",
+        "install failed: cannot write service unit",
+    ])
+    output = install_diagnostic_tail(stderr)
+
+    assert "fixture-" not in output
+    assert output.endswith("install failed: cannot write service unit")
+
+
+def test_install_diagnostics_mask_to_end_without_terminal_failure_record():
+    output = install_diagnostic_tail(
+        'password="fixture-opening\n'
+        'install failed: fixture-interior\n'
+        'fixture-continuation\n'
+    )
+
+    assert output.splitlines() == ["password=[redacted]", "[redacted]", "[redacted]"]
+
+def test_install_diagnostics_process_dense_oversized_line_promptly():
+    # Run only the formatter in a child so a slowdown fails within the timeout.
+    result = subprocess.run(
+        [sys.executable, "-c", """
+from time import process_time
+
+from buildctl.bridge import install_diagnostic_tail
+
+field = "token=fixture-credential "
+line = field * (512 * 1024 // len(field)) + "x" * (512 * 1024 % len(field))
+start = process_time()
+output = install_diagnostic_tail(line + "\\ninstall failed: cannot write service unit")
+elapsed = process_time() - start
+assert elapsed < 0.9, f"formatter used {elapsed:.3f}s of CPU time"
+print(output)
+"""],
+        capture_output=True, text=True, timeout=3, check=True,
+    )
+
+    assert result.stdout.splitlines() == [
+        "[oversized diagnostic line omitted]",
+        "install failed: cannot write service unit",
+    ]

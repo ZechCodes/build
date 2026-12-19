@@ -285,6 +285,30 @@ def test_worker_hides_multiline_credential_across_tail_boundary(
     assert len(output_lines) == 41
 
 
+@pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
+@pytest.mark.parametrize("continuation_lines", [1, 39, 42])
+def test_worker_recovers_failure_after_unterminated_credential(
+    tmp_path, isolated, quote, continuation_lines,
+):
+    _, env = isolated
+    failure = "install failed: cannot write service unit"
+    stderr = shlex.join([
+        f"password={quote}fixture-opening",
+        *(["fixture-continuation"] * continuation_lines),
+        f"{failure} token=fixture-terminal-value",
+    ])
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "fixture-" not in result.stderr
+    assert result.stderr.splitlines()[-1] == failure + " token=[redacted]"
+    assert "bridge pair" not in result.stderr
+
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):
     _, env = isolated
     executable(tmp_path / "systemd-run", """

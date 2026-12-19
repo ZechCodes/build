@@ -6451,6 +6451,9 @@ before its name. Its fixed width avoids layout shifts as sources change.
 Changing it or changing faces leaves the selected shell and pane standing.
 Explicit tab close uses the tab's captured source assertion and updates only that roster. Collapse
 and navigation detach client screens without closing server shells.
+Opening and collapsing slide the tray, which can carry a button out from under a
+held press. `movedButtonPress.js` gives that click back to the button when the
+pointer stayed still; both consoles mount it and stop it when disposed.
 
 `projectTerminalSupport.js` remembers `term.projectSources` for cold rendering.
 `projectTerminalRpc.js` checks the current compatible greeting and exact cached

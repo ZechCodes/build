@@ -25,6 +25,20 @@ const CREATE_ACTIONS = [
   { id: "project", label: "New Project", icon: ICON_FOLDER_PLUS },
 ];
 
+const CREATE_MENU_EDGE = 8;
+
+function placeCreateMenu(menu, rail) {
+  if (menu.hidden) return;
+  const viewportWidth = menu.ownerDocument.documentElement.clientWidth;
+  const bounds = rail?.getBoundingClientRect() || { left: 0, right: viewportWidth };
+  menu.style.translate = "";
+  const box = menu.getBoundingClientRect();
+  const left = Math.max(0, bounds.left) + CREATE_MENU_EDGE;
+  const right = Math.min(viewportWidth, bounds.right) - CREATE_MENU_EDGE;
+  const shift = Math.max(left - box.left, 0) || Math.min(right - box.right, 0);
+  if (shift) menu.style.translate = `${shift}px 0`;
+}
+
 export function mountInboxAdd(host, onChoose) {
   host.innerHTML = menuButtonMarkup("", CREATE_ACTIONS, { title: "Create an agent, task, or project", iconHtml: ICON_PLUS });
   for (const { id, icon } of CREATE_ACTIONS) {
@@ -33,7 +47,22 @@ export function mountInboxAdd(host, onChoose) {
     option.insertAdjacentHTML("afterbegin", icon);
     option.querySelector("svg").setAttribute("aria-hidden", "true");
   }
-  return mountSplitMenu(host, { onChoose, liftFromScroller: false });
+  const menu = host.querySelector(".splitmenu");
+  // The fourth action can arrive from a cache paint while the menu is open.
+  const placement = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    placeCreateMenu(menu, host.closest("#inbox-rail"));
+  }) : null;
+  return mountSplitMenu(host, {
+    onChoose,
+    liftFromScroller: false,
+    onOpenChange(open) {
+      if (open) {
+        placement?.observe(menu);
+        const rail = host.closest("#inbox-rail");
+        if (rail) placement?.observe(rail);
+      } else placement?.disconnect();
+    },
+  });
 }
 
 const sectionHtml = (id) => `<section data-inbox-group="${id}">

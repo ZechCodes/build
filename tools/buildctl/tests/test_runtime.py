@@ -5,7 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from buildctl.runtime import BuildctlError, Runner
+from buildctl.bridge import redact_install_locations
+from buildctl.runtime import BuildctlError, Runner, diagnostic_tail
 
 CARGO = [
     "nice",
@@ -75,3 +76,34 @@ def test_diagnostics_hide_secret_value_on_following_line():
     )
     assert "synthetic-next-line-value" not in output
     assert "error: broken build" in output
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "token={first}",
+        "password='{first}'",
+        'password="{first} {second}"',
+        "Authorization: Bearer {first}",
+        "identity_private_key_b64:\n{first} {second}",
+        "https://{first}:{second}@bridge.example.invalid/status",
+        "/fixture/state/{first}/{second}",
+        "password='{first} {second} https://bridge.example.invalid/{third}'",
+        'password="{first} {second} /fixture/state/{third}"',
+    ],
+)
+@pytest.mark.parametrize(
+    ("first", "second", "third"),
+    [
+        ("piece-alpha-173", "piece-beta-592", "piece-gamma-084"),
+        ("sample_17-quad", "sample_29-pent", "sample_36-hex"),
+    ],
+)
+def test_install_diagnostics_hide_every_credential_fragment(template, first, second, third):
+    input_line = template.format(first=first, second=second, third=third)
+    output = diagnostic_tail(
+        f"{input_line}\nerror: permission denied\n", scrub_line=redact_install_locations
+    )
+
+    assert "error: permission denied" in output
+    assert all(fragment not in output for fragment in (first, second, third))

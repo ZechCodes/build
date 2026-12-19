@@ -173,6 +173,27 @@ def test_worker_redacts_install_urls_and_paths_before_reporting_failure(tmp_path
     assert "bridge pair" not in result.stderr
 
 
+@pytest.mark.parametrize("location_kind", ["url", "path"])
+def test_worker_redacts_entire_quoted_password_with_location(tmp_path, isolated, location_kind):
+    state, env = isolated
+    if location_kind == "url":
+        value = "'first-fragment middle-fragment https://bridge.example.invalid/last-fragment'"
+    else:
+        value = f'"first-fragment middle-fragment {state / "last-fragment"}"'
+    failure = shlex.quote(f"install failed: permission denied password={value}")
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {failure} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "install failed: permission denied password=[redacted]" in result.stderr
+    for fragment in ("first-fragment", "middle-fragment", "last-fragment"):
+        assert fragment not in result.stderr
+
+
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):
     _, env = isolated
     executable(tmp_path / "systemd-run", """

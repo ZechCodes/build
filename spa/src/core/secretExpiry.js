@@ -25,9 +25,9 @@ export function secretExpiryOptionsHtml(suffix) {
   </div>
   <div class="secret-expiry-custom" id="secret-expiry-custom${suffix}" data-expiry-custom hidden>
     <div class="secret-expiry-fields">
-      <label>Date<input type="date" data-expiry-date /></label>
-      <label>Local time<input type="time" step="1" data-expiry-time /></label>
-      <label>Duration<input type="number" min="0" step="any" data-expiry-duration /></label>
+      <label>Date<input type="date" autocomplete="off" autocapitalize="off" data-expiry-date /></label>
+      <label>Local time<input type="time" step="1" autocomplete="off" autocapitalize="off" data-expiry-time /></label>
+      <label>Duration<input type="number" min="0" step="any" inputmode="decimal" autocomplete="off" autocapitalize="off" data-expiry-duration /></label>
       <label>Unit<select data-expiry-unit>
         <option value="86400">Days</option><option value="3600" selected>Hours</option><option value="60">Minutes</option>
       </select></label>

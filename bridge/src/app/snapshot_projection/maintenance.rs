@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(rejected.outcome, "rejected");
         assert!(!rejected.checks.wall.is_zero());
         assert!(!rejected.cleanup.wall.is_zero());
-        assert!(rejected.off_lock_drop.wall.is_zero());
+        assert!(!rejected.off_lock_drop.wall.is_zero());
         assert!(rejected.swap.wall.is_zero() && rejected.receipts.wall.is_zero());
 
         state.lock().unwrap().snapshot_observations.ready = false;

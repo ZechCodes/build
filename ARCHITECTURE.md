@@ -1408,8 +1408,9 @@ a stall. The `capture`, `install` and `publish` wall and thread CPU
 totals exclude queueing, observation loads and off-lock assembly. The `apply`,
 `metadata` and `projection` fields break down install. The `checks`, `swap`,
 `drop` and `receipts` fields break down publication. The swap includes building
-the next root and any cleanup inside the atomic operation. The drop measures reference and delta
-release by this thread. Retries of the main root swap accumulate in `checks`,
+the next root and any cleanup inside the atomic operation. The guarded drop
+phase retains root references for release after unlock, including the roots
+from lost swaps. Retries of the main root swap accumulate in `checks`,
 `swap` and `drop` with shared phase boundaries. On acceptance, `receipts`
 includes `publish_scope_observations()` before notices. That work can rebuild
 scope metadata and retry a separate read-context update.
@@ -1418,8 +1419,9 @@ For each clock, the install and publish totals already include their respective
 subphases. Subtracting the subphase sum leaves the time between acquisition
 and the first phase, and between the final phase and release. A deschedule
 in either gap can increase the wall total alone. The separate `off_lock_drop`
-field measures disposal of an ineligible candidate after unlock, outside
-the publish total. Full and incremental candidates are accepted
+field measures release of the retained roots and candidate delta (including
+its row maps and receipts) on the same worker after unlock, outside the publish
+total. An ineligible candidate also drops there. Full and incremental candidates are accepted
 or rejected. A tick that could not capture a candidate reports
 `mode=none outcome=skipped`.
 

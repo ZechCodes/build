@@ -394,12 +394,12 @@ impl AppState {
     }
 
     pub(in crate::app) fn publish_prepared_snapshot_projection(&self, delta: SnapshotDelta) {
-        self.publish_projection_observed(delta, |_| {});
+        self.publish_projection_observed(&delta, |_| {});
     }
 
     fn publish_projection_observed(
         &self,
-        mut delta: SnapshotDelta,
+        delta: &SnapshotDelta,
         finished: impl FnMut(super::read_view::DeltaStep),
     ) -> bool {
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
@@ -407,21 +407,17 @@ impl AppState {
             publication_clock.publication_phase(crate::timing::PublicationPhase::Install);
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.install");
-        let owners = std::mem::take(&mut delta.owner_receipts);
-        let receipts = delta.take_observation_receipts();
-        let attention_notices = delta.take_attention_notice_receipts();
-        let maintenance_notice = delta.maintenance_notice;
         let accepted = self.read_view.publish_delta_observed(delta, finished);
         if accepted {
-            if let Some(receipts) = receipts {
+            if let Some(receipts) = &delta.observation_receipts {
                 receipts.acknowledge(self);
             }
             self.snapshot_observations
                 .pending_owners
-                .acknowledge(&owners);
+                .acknowledge(&delta.owner_receipts);
             self.publish_scope_observations();
-            self.publish_attention_notice_receipts(&attention_notices);
-            self.publish_maintenance_notice(maintenance_notice);
+            self.publish_attention_notice_receipts(&delta.attention_notice_receipts);
+            self.publish_maintenance_notice(delta.maintenance_notice);
         }
         accepted
     }

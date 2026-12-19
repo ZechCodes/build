@@ -56,7 +56,7 @@ import { projectRosterRows } from "./projectRosterFeed.js";
 import { projectAgentsAddress, projectsWithAgentRosters, syncProjectAgents, validProjectRoster } from "./projectAgentsCache.js";
 import { trailingRead } from "./trailingRead.js";
 import { combinePushItems, createPushQueue } from "./pushQueue.js";
-import { subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
+import { captureVisibleSyncThread, subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
 import { createSyncPhases } from "./syncPhases.js";
 import { applyDirectoryHint, fileTouchedByHint, markFileBodiesStale, normalizedDirectoryHint } from "./directoryPages.js";
 import { createBackgroundStreams } from "./syncBackgroundStreams.js";
@@ -76,7 +76,7 @@ import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
 import { createThreadCatchups } from "./threadCatchups.js";
-import { syncThreadWindow, threadWindow } from "./threadSync.js";
+import { acknowledgeThreadCoverage, syncThreadWindow, threadWindow } from "./threadSync.js";
 import { replaceSessionList, sessionListObservation, updateSessionSummary } from "./sessionListCache.js";
 import {
   cachedAddresses,
@@ -316,6 +316,7 @@ const syncContext = (context, turn = null) => {
   return {
     deviceId: context.deviceId,
     call: context.rpc,
+    session,
     requestScope,
     syncTurn: turn,
     backgroundStreams: backgroundStreams.forContext({ deviceId: context.deviceId, session, requestScope, lifetime: startedIn }),
@@ -1692,16 +1693,21 @@ const staleDiffRecord = (held) => (!held || held.stale ? null : { ...held, stale
 /** One conversation, read forward from the sequence the cache holds — or the
  *  latest capability-sized page where it holds none. */
 async function syncThread(context, entityId, agent, priority) {
+  const target = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
+  const mounted = threadReadIsVisible(context, target);
+  const opening = context.session?.bridgeEpoch?.current()?.opening;
+  const reader = { ...context, active: () => context.active() && context.session?.bridgeEpoch?.current()?.opening === opening };
   await syncThreadWindow({
     deviceId: context.deviceId,
-    call: (method, params, envelope) => callWhileActive(context, method, params, envelope,
-      addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id)),
-    active: context.active,
+    session: mounted ? context.session : null,
+    opening,
+    call: (method, params, envelope) => callWhileActive(reader, method, params, envelope, target),
+    active: reader.active,
     entityId,
     agentId: agent.id,
     conversationId: agent.conversation_id,
     threadId: agent.thread_id,
-    priority,
+    priority: mounted ? "foreground" : priority,
   });
 }
 
@@ -1784,21 +1790,20 @@ function followVisibleThread(deviceId) {
   held.threadEntityId = wanted;
   held.thread = wanted ? watchChanges({ ...subscriptionShape(deviceId), id: "s-thread",
     entity: wanted, kinds: ["thread"], mode: "realtime", priority: "foreground",
+    catchUpOnHold: true,
     catchUp: () => catchUpVisibleThread(deviceId, wanted),
   }) : null;
 }
 
 function catchUpVisibleThread(deviceId, entityId) {
-  const thread = visibleSyncThread(deviceId);
+  const captured = captureVisibleSyncThread(deviceId);
   const context = syncContext(contextFor(deviceId));
-  if (!holdingLock || !context || thread?.entityId !== entityId) return;
-  const active = () => {
-    const shown = visibleSyncThread(deviceId);
-    return context.active() && shown?.entityId === entityId && shown.agentId === thread.agentId
-      && shown.conversationId === thread.conversationId && shown.threadId === thread.threadId;
-  };
+  if (!holdingLock || !context || captured?.identity.entityId !== entityId) return;
+  acknowledgeThreadCoverage(context.session);
+  const { agentId, conversationId, threadId } = captured.identity;
+  const active = () => context.active() && captured.active();
   return syncThread({ ...context, active }, entityId, {
-    id: thread.agentId, conversation_id: thread.conversationId, thread_id: thread.threadId,
+    id: agentId, conversation_id: conversationId, thread_id: threadId,
   }, "foreground");
 }
 

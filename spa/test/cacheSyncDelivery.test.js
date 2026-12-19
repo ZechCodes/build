@@ -1238,3 +1238,104 @@ describe("a pass racing the wire", () => {
     expect((await read("run-2", "row"))?.value.branch).toBe("build/signup");
   });
 });
+
+it.each(["cold", "warm", "held opening", "remounted"])("repairs a quiet %s chat after the first subscription ACK", async (temperature) => {
+  lazyReads = true;
+  const deviceId = "dev-1";
+  const identity = { deviceId, entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1" };
+  const address = { deviceId, entityId: identity.entityId, kind: "thread", sub: identity.conversationId };
+  const message = (sequence) => ({ type: "message", data: { sequence, role: "agent", body: String(sequence) } });
+  const ack = Promise.withResolvers();
+  const subscribed = Promise.withResolvers();
+  const transcript = [message(1)];
+  const openingSnapshot = Promise.withResolvers();
+  const sendOpeningReply = Promise.withResolvers();
+  const repairStarted = Promise.withResolvers();
+  const sendRepairReply = Promise.withResolvers();
+  bridge.call = vi.fn(async (method, params) => {
+    if (method === "session.hello") return {
+      api_version: "3.24.0", push_events: true, capabilities: ["changes.subscriptions", "threads.leanActivity"],
+    };
+    if (method === "changes.subscribe" && params.subscription_id === "s-thread") {
+      subscribed.resolve();
+      await ack.promise;
+      return {};
+    }
+    if (method === "thread.page") {
+      const snapshot = {
+        items: transcript.filter((item) => item.data.sequence > (params.after_sequence || 0)),
+        has_more: false, thread_last_sequence: transcript.length,
+      };
+      if (snapshot.thread_last_sequence === 1) {
+        openingSnapshot.resolve();
+        if (temperature === "held opening") await sendOpeningReply.promise;
+      } else if (temperature === "held opening") {
+        repairStarted.resolve();
+        await sendRepairReply.promise;
+      }
+      return snapshot;
+    }
+    return answer(method, params);
+  });
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  await boot();
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const { syncThreadWindow } = await import("../src/core/threadSync.js");
+  let stop = registerSyncThread(() => identity);
+  try {
+    await subscribed.promise;
+    if (temperature === "warm") await cache.writeCached(address, { items: [...transcript], deliveredSequence: 1 });
+    const opening = () => syncThreadWindow({ ...identity, call: bridge.call, session: contexts.get(deviceId).session });
+    const first = opening();
+    await openingSnapshot.promise;
+    if (temperature !== "held opening") {
+      await first;
+      expect((await cache.readCached(address)).value.items).toEqual([message(1)]);
+    }
+    if (temperature === "remounted") {
+      stop();
+      stop = registerSyncThread(() => identity);
+      await Promise.resolve();
+    }
+    transcript.push(message(2));
+    ack.resolve();
+    await changeEvents.subscriptionsSettled();
+    if (temperature === "held opening") {
+      // A read requested during the ACK repair joins that snapshot, while
+      // the opening reply dispatched before the ACK is still outstanding.
+      await repairStarted.promise;
+      const requests = await import("../src/core/readRequests.js");
+      const coordinated = vi.spyOn(requests, "coordinatedRead");
+      try {
+        const concurrent = opening();
+        await vi.waitFor(() => expect(coordinated).toHaveBeenCalled());
+        sendRepairReply.resolve();
+        await concurrent;
+      } finally {
+        coordinated.mockRestore();
+      }
+    }
+    await vi.waitFor(async () => expect((await cache.readCached(address)).value.items).toEqual(transcript));
+    expect(calls("thread.page").map(([, params]) => params.after_sequence)).toEqual([
+      temperature === "warm" ? 1 : undefined, temperature === "held opening" ? undefined : 1,
+    ]);
+    if (temperature === "held opening") {
+      const pushed = { ...message(2), data: { ...message(2).data, body: "updated by push", updated_sequence: 3 } };
+      await flush([{ entity_id: identity.entityId, thread: [{
+        agent_id: identity.agentId, conversation_id: identity.conversationId,
+        since_sequence: 2, last_sequence: 3, items: [pushed],
+      }] }], "s-thread");
+      sendOpeningReply.resolve();
+      await first;
+      expect((await cache.readCached(address)).value).toMatchObject({
+        items: [message(1), pushed], deliveredSequence: 3,
+      });
+      expect(calls("thread.page")).toHaveLength(2);
+    }
+  } finally {
+    ack.resolve();
+    sendOpeningReply.resolve();
+    sendRepairReply.resolve();
+    stop();
+  }
+});

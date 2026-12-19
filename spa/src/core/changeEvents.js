@@ -575,7 +575,7 @@ function confirmSubscription(state, id, wire, watcher) {
   const deferred = state.deferred.delete(id);
   notifySubscriptionRefusal(state, id, watcher, null);
   announceHeld(state.deviceId, id);
-  if (watcher?.catchUpOnHold || uncertain || retried || deferred) refreshCoveredWatcher(state, watcher);
+  if (watcher?.catchUpOnHold || uncertain || retried || deferred) refreshCoveredWatcher(state, id, wire, watcher);
 }
 
 function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
@@ -595,11 +595,21 @@ function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
   scheduleSync(state.deviceId);
 }
 
-function refreshCoveredWatcher(state, watcher) {
+function confirmedWatcher(state, id, wire, watcher) {
+  if (id !== MOUNTED_THREAD_SUBSCRIPTION) return watchers.has(watcher) ? watcher : null;
+  // The reader can leave and return to this entity while admission is held.
+  // The current registration inherits the ACK when the wire scope is identical.
+  const wanted = desiredSubscriptions(state.deviceId).get(id);
+  return wanted && JSON.stringify(wanted.spec) === wire ? wanted.watcher : null;
+}
+
+function refreshCoveredWatcher(state, id, wire, watcher) {
   const call = state.call;
   void Promise.resolve().then(() => {
-    if (state.call !== call || !state.current() || !watchers.has(watcher)) return;
-    return watcher.catchUp ? watcher.catchUp() : deliver(watcher);
+    if (state.call !== call || !state.current()) return;
+    const current = confirmedWatcher(state, id, wire, watcher);
+    if (!current) return;
+    return current.catchUp ? current.catchUp() : deliver(current);
   }).catch((error) => console.warn("Subscription catch-up failed:", error));
 }
 

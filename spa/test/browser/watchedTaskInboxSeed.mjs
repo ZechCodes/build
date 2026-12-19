@@ -21,7 +21,7 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false, ag
     rule: "src/core/needsYouRule.js", contexts: "src/core/deviceContexts.js",
   }, basePath);
   await page.evaluate(async ({ deviceId, projectId, quietId, askId, unread, agentChat }) => {
-    const { app, cache, tracker, feed, rail, inbox, rule } = window.__layoutModules;
+    const { app, cache, tracker, feed, rail, rule } = window.__layoutModules;
     Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: deviceId, name: "This computer" }],
       selectedDeviceId: deviceId, deviceFilter: null });
     const project = { id: projectId, project_id: projectId, name: "Build", deviceId, projectKey: `${deviceId}/${projectId}`,
@@ -72,14 +72,11 @@ export async function mountWatchedTaskInbox(page, basePath, { unread = false, ag
     }
     await rule.rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
     await rail.initInboxRail();
-    // Watched task entries, their eye and byAnchor order live on Projects; the
-    // grouped Inbox lists each as a conversation row (#1610).
-    inbox.setInboxView("projects");
     await feed.startFeed();
     if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
     window.__watchedTaskFixture = tasks;
   }, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, quietId: QUIET_TASK, askId: ASK_TASK, unread, agentChat });
-  await page.locator(`[data-key="tracker_task:${ASK_TASK}"]`).waitFor({ state: "visible" });
+  await page.locator("[data-inbox-group=idle] .conversation-heading").waitFor({ state: "visible" });
   await page.evaluate(sidePanelAtRest);
   await page.evaluate(() => document.fonts.ready);
 }

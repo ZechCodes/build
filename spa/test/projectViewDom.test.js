@@ -176,8 +176,8 @@ describe("the project surface", () => {
     expect(runningDot?.classList.contains("inbox-status-running")).toBe(true);
     expect(unreadDot?.classList.contains("inbox-status-unread")).toBe(true);
     expect(unreadDot.nextElementSibling).toBe(unread.querySelector(".stitle"));
-    expect(unread.querySelector(".inbox-actions .inbox-status-dot")).toBeNull();
-    expect(idle.querySelector(".inbox-actions")).not.toBeNull();
+    expect(unread.querySelector(".project-workspace-actions .inbox-status-dot")).toBeNull();
+    expect(idle.querySelector(".project-workspace-actions")).not.toBeNull();
     expect(idle.querySelector(".inbox-status-dot")).toBeNull();
     expect(document.querySelector(".project-row .sdot, .project-row .inbox-unread")).toBeNull();
   });
@@ -547,6 +547,48 @@ describe("a workspace's lifecycle on the Workspaces tab", () => {
     expect(reclaimButton(rows()[1])).toBeNull();
   });
 
+  it("finishes only a workspace whose cached verdict allows it", async () => {
+    snapshot.workspaces = [
+      workspace("ws-1", { can_finish: true, lifecycle: verdict({ reclaimable: true }) }),
+      workspace("ws-2", { can_finish: false, finish_blockers: ["dirty"] }),
+    ];
+    let finish;
+    here.mockImplementation((method) => method === "workspace.finish"
+      ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({}));
+    await openWorkspacesTab();
+    await flush();
+
+    const done = () => rows()[0]?.querySelector("[data-workspace-done]");
+    expect(done()).not.toBeNull();
+    expect(done().disabled).toBe(false);
+    expect(rows()[1].querySelector("[data-workspace-done]").disabled).toBe(true);
+    expect(rows()[1].querySelector("[data-workspace-done]").title).toBe("Commit or discard changes first");
+    done().click();
+    await vi.waitFor(() => expect(here).toHaveBeenCalledWith("workspace.finish", { workspace_id: "ws-1" }));
+    expect(done().disabled).toBe(true);
+    expect(reclaimButton(rows()[0]).disabled).toBe(true);
+    expect(App.route.tab).toBe("workspaces");
+    finish({});
+    await vi.waitFor(() => expect(rows().map(row => row.dataset.workspace)).toEqual(["dev-1/ws-2"]));
+    expect(refreshFeed).toHaveBeenCalledWith("dev-1");
+  });
+
+  it("leaves a refused workspace available for another Finish", async () => {
+    snapshot.workspaces = [workspace("ws-1", { can_finish: true })];
+    here.mockImplementation(async (method) => {
+      if (method === "workspace.finish") throw new Error("Workspace has local changes");
+      return {};
+    });
+    await openWorkspacesTab();
+    await flush();
+
+    rows()[0].querySelector("[data-workspace-done]").click();
+    await vi.waitFor(() => expect(rows()[0].querySelector("[data-done-error]")?.textContent)
+      .toBe("Workspace has local changes"));
+    expect(rows()[0].querySelector("[data-workspace-done]").disabled).toBe(false);
+    expect(App.route.tab).toBe("workspaces");
+  });
+
   it("reclaims through the bridge without opening the workspace", async () => {
     await openWorkspacesTab();
     await flush();
@@ -664,6 +706,20 @@ describe("the Reclaimable filter and the size column", () => {
 
     expect(document.activeElement).toBe(filter("reclaimable"));
     expect(filter("reclaimable").textContent).toBe("Reclaimable (3)");
+  });
+
+  it("keeps the workspace link focusable after the feed moves", async () => {
+    await openWorkspacesTab();
+    await flush();
+    const link = () => document.querySelector('[data-workspace="dev-1/large"] a[href]');
+    expect(link()?.hash).toContain("/workspace/large");
+    link().focus();
+
+    snapshot = { ...snapshot, workspaces: [...snapshot.workspaces, workspace("huge", { lifecycle: verdict(true, 90_000_000_000) })] };
+    deliver();
+
+    expect(document.activeElement).toBe(link());
+    expect(link().querySelector("[data-workspace-reclaim]")).toBeNull();
   });
 
   it("keeps keyboard focus on a row's Reclaim when the feed moves", async () => {

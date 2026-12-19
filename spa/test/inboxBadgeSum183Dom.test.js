@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// #183, unmocked: the real cache, feed, task follower and rail, with no
-// session at all, so every number comes from what the cache holds. The top
-// badge counts unread messages on unfinished watched rows across both faces,
-// independently of folds and status dots (#380). The report's shape is two
-// projects, a Needs-you row with nothing unread, a watched task nobody holds
-// with a quiet row, finished tasks with unread counts, a workspace in Recent
-// and a folded block.
+// The badge counts messages on unfinished watched rows across both Inbox groupings.
+import { taskInboxSelector } from "./inboxTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -23,13 +18,7 @@ const agent = (id, over = {}) => ({ id, watched: true, working: false, unread_co
 let modules;
 let published;
 
-const head = (projectId) =>
-  document.querySelector(`#inbox-list .inbox-project[data-project="${keyOf(projectId)}"] .inbox-project-head`);
-const headDot = (projectId) => head(projectId)?.querySelector(".inbox-status-dot");
-const block = (projectId) => head(projectId)?.closest(".inbox-project") || null;
-const row = (key) => document.querySelector(`#inbox-list .inbox-entry[data-key="${key}"]`);
-
-async function seed({ buildUnread = 1, buildWorking = false, oldWorking = false } = {}) {
+async function seed() {
   const now = Date.now();
   const project = (id, name) => ({ id, project_id: id, name, entity_id: `run-${id}`,
     session_started_ms: now - HOUR, last_activity_ms: now - 60_000, deviceId: DEVICE, projectKey: keyOf(id) });
@@ -40,14 +29,14 @@ async function seed({ buildUnread = 1, buildWorking = false, oldWorking = false 
   const run = (runId, projectId, agents) => ({ kind: "branch", run_id: runId, project_id: projectId,
     deviceId: DEVICE, projectKey: keyOf(projectId), agents });
   const projects = [project("build", "Build"), project("smarter", "smarter-dev")];
-  // Build's workspace has said nothing for two days: it is in Recent.
+  // Build's workspace has said nothing for two days.
   const workspaces = [workspace("old-work", "build", now - 48 * HOUR), workspace("bot-fix", "smarter", now - 60_000)];
   const items = [
     run("run-build", "build", [
-      agent("build-agent", { unread_count: buildUnread, working: buildWorking }),
+      agent("build-agent", { unread_count: 1 }),
       agent("finished-agent", { state: "ended", ended_at: new Date(now - HOUR).toISOString(), unread_count: 4 }),
     ]),
-    run("run-old-work", "build", [agent("old-agent", { unread_count: 2, working: oldWorking })]),
+    run("run-old-work", "build", [agent("old-agent", { unread_count: 2 })]),
     run("run-smarter", "smarter", [agent("smarter-agent", { unread_count: 1 })]),
     run("run-bot-fix", "smarter", [agent("bot-agent", { unread_count: 1 })]),
   ];
@@ -74,6 +63,7 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
+  localStorage.clear();
   const { App } = await import("../src/app.js");
   Object.assign(App, { route: { name: "inbox" }, devices: [{ id: DEVICE, name: "Laptop", status: "online" }],
     selectedDeviceId: DEVICE, deviceFilter: null });
@@ -102,88 +92,37 @@ afterEach(() => {
   modules.deviceContexts.resetDeviceContexts();
 });
 
-const fold = async (projectId, folded) => {
-  if (block(projectId).classList.contains("inbox-folded") === folded) return;
-  head(projectId).querySelector("[data-project-fold]").click();
-  await vi.waitFor(() => expect(block(projectId).classList.contains("inbox-folded")).toBe(folded), WAIT);
-};
-
-// Build: its agent 1 + #113 2 + the Recent workspace 2. #159 is fully read.
-// smarter-dev: its agent 1 + its workspace 1. #50 and #51 are finished.
-const BUILD = 1 + 2 + 2;
-const SMARTER = 1 + 1;
-
-const expectHeadStatus = (projectId, { unread, running = false }) => {
-  const dot = headDot(projectId);
-  expect(head(projectId).querySelector(".inbox-unread, .sdot")).toBeNull();
-  if (!unread && !running) {
-    expect(dot).toBeNull();
-    return;
-  }
-  expect(dot).not.toBeNull();
-  expect(dot.classList.contains("inbox-status-unread")).toBe(unread);
-  expect(dot.classList.contains("inbox-status-running")).toBe(running);
-  expect(head(projectId).lastElementChild).toBe(dot);
-};
+const EXPECTED_UNREAD = 7;
+const group = (id) => document.querySelector(`[data-inbox-group="project:${keyOf(id)}"]`);
 
 describe("the inbox's top badge", () => {
-  it("counts all watched news while open heads leave status on the agent rows", async () => {
-    await vi.waitFor(() => expect(row("tracker_task:i-159")).not.toBe(null), WAIT);
-    await fold("build", false);
-    await fold("smarter", false);
-    await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
-    expectHeadStatus("build", { unread: false });
-    expectHeadStatus("smarter", { unread: false });
-    for (const id of ["build", "smarter"]) {
-      expect(row(`project-agent:${keyOf(id)}`).querySelector(".inbox-status-unread")).not.toBeNull();
-    }
-    // An old watched task counts even while its row is behind Recent (#481).
-    expect(row("tracker_task:i-113")).toBe(null);
-    block("build").querySelector("[data-recent-toggle]").click();
-    await vi.waitFor(() => expect(row("tracker_task:i-113")?.classList.contains("inbox-quiet")).toBe(true), WAIT);
-    expect(row(`workspace:${DEVICE}/old-work`)?.closest(".inbox-recent")).not.toBe(null);
-    expect(published).toBe(BUILD + SMARTER);
-  });
-
-  it("keeps the numeric total identical while folded heads show aggregate dots", async () => {
-    await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
-    await fold("smarter", true);
-    await fold("build", true);
-    expectHeadStatus("build", { unread: true });
-    expectHeadStatus("smarter", { unread: true });
-    expect(published).toBe(BUILD + SMARTER);
-    await fold("build", false);
-    expect(published).toBe(BUILD + SMARTER);
-  });
-
-  it("keeps open heads clear while folded heads aggregate watched news and Recent activity", async () => {
-    await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
-    await seed({ buildUnread: 0, oldWorking: true });
-    await fold("build", false);
-    await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER - 1), WAIT);
-    expectHeadStatus("build", { unread: false });
-
-    await fold("build", true);
-    expectHeadStatus("build", { unread: true, running: true });
-    expect(published).toBe(BUILD + SMARTER - 1);
-
-    await seed({ buildUnread: 0, oldWorking: false });
-    await vi.waitFor(() => expectHeadStatus("build", { unread: true, running: false }), WAIT);
-    expect(published).toBe(BUILD + SMARTER - 1);
+  it("counts the same watched messages when project groups collapse", async () => {
+    await vi.waitFor(() => expect(published).toBe(EXPECTED_UNREAD), WAIT);
+    const projectGroup = group("build");
+    const heading = projectGroup.querySelector(".conversation-heading");
+    await vi.waitFor(() => expect(projectGroup.querySelector(taskInboxSelector(keyOf("build"), "i-113"))).not.toBeNull(), WAIT);
+    expect(projectGroup.querySelector(".inbox-recent")).toBeNull();
+    heading.click();
+    expect(heading.getAttribute("aria-expanded")).toBe("false");
+    expect(projectGroup.querySelector(".conversation-row")).toBeNull();
+    expect(published).toBe(EXPECTED_UNREAD);
+    heading.click();
+    expect(projectGroup.querySelector(taskInboxSelector(keyOf("build"), "i-113"))).not.toBeNull();
+    expect(published).toBe(EXPECTED_UNREAD);
   });
 
   it("omits finished tasks and chats from Unread and shows Done and Closed separately", async () => {
-    await vi.waitFor(() => expect(published).toBe(BUILD + SMARTER), WAIT);
+    await vi.waitFor(() => expect(published).toBe(EXPECTED_UNREAD), WAIT);
     modules.inboxView.setInboxView("inbox");
-    expect(document.querySelector('#group-unread [data-key="tracker_task:i-50"]')).toBeNull();
-    expect(document.querySelector('#group-unread [data-key="tracker_task:i-51"]')).toBeNull();
+    expect(document.querySelector(`#group-unread ${taskInboxSelector(keyOf("build"), "i-50")}`)).toBeNull();
+    expect(document.querySelector(`#group-unread ${taskInboxSelector(keyOf("build"), "i-51")}`)).toBeNull();
     expect(document.querySelector('#group-unread [data-key*="finished-agent"]')).toBeNull();
     document.querySelector('[aria-controls="group-done"]').click();
-    expect(document.querySelector('#group-done [data-key="tracker_task:i-50"]')).not.toBeNull();
-    expect(document.querySelector('#group-done [data-key="tracker_task:i-51"]')).toBeNull();
+    expect(document.querySelector(`#group-done ${taskInboxSelector(keyOf("build"), "i-50")}`)).not.toBeNull();
+    expect(document.querySelector(`#group-done ${taskInboxSelector(keyOf("build"), "i-51")}`)).toBeNull();
     document.querySelector('[aria-controls="group-closed"]').click();
-    expect(document.querySelector('#group-closed [data-key="tracker_task:i-51"]')).not.toBeNull();
+    expect(document.querySelector(`#group-closed ${taskInboxSelector(keyOf("build"), "i-51")}`)).not.toBeNull();
     expect(document.querySelector('#group-done [data-key*="finished-agent"] .conversation-count').textContent).toBe("4");
-    expect(published).toBe(BUILD + SMARTER);
+    expect(published).toBe(EXPECTED_UNREAD);
   });
 });

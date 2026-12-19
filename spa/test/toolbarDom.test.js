@@ -312,43 +312,6 @@ describe("the workspace breadcrumbs", () => {
     expect(bar().querySelector(".tb-right")).toBeNull();
   });
 
-  // The local picker also exposes the saved project return destination.
-  it("reaches the project's own page from its menu", async () => {
-    await standOnWorkspace();
-    const workspaces = await openJump("workspace");
-    const page = workspaces.querySelector("[data-project-page]");
-    expect(page.textContent).toBe("Open project");
-    page.click();
-    await waitMenuClosed();
-    // Project return resolves remembered local UI state before navigating.
-    await vi.waitFor(() => expect(location.hash).toBe("#/device/dev-1/project/p1"));
-    // …which is the Tasks tab, the project's default (#46). The inbox's
-    // project name writes this same link (core/projectModel.js mints both).
-    expect(routeFromHash(location.hash)).toMatchObject({ name: "project", projectId: "p1", tab: "tasks" });
-  });
-
-  it("returns from a workspace to the remembered project Files face", async () => {
-    await rememberProjectRailRoute({ name: "project", deviceId: "dev-1", projectId: "p1", tab: "files", sourceId: "docs", file: "README.md" });
-    await standOnWorkspace();
-    (await openJump("workspace")).querySelector("[data-project-page]").click();
-    await waitMenuClosed();
-    await vi.waitFor(() => expect(routeFromHash(location.hash)).toMatchObject({
-      name: "project", deviceId: "dev-1", projectId: "p1", tab: "files", sourceId: "docs", file: "README.md",
-    }));
-  });
-
-  it("advertises the saved project face on the return row before a modified click", async () => {
-    const saved = { name: "project", deviceId: "dev-1", projectId: "p1", tab: "files", sourceId: "docs", file: "README.md", line: 12 };
-    await rememberProjectRailRoute(saved);
-    await standOnWorkspace();
-    const row = (await openJump("workspace")).querySelector("[data-project-page]");
-    await vi.waitFor(() => expect(routeFromHash(row.getAttribute("href"))).toMatchObject(saved));
-    const standing = App.route;
-    row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
-    expect(menu()).not.toBeNull();
-    expect(App.route).toBe(standing);
-  });
-
   it("returns through the project crumb in one activation without opening a picker", async () => {
     await rememberProjectRailRoute({ name: "project", deviceId: "dev-1", projectId: "p1", tab: "files", sourceId: "docs", file: "README.md" });
     await standOnWorkspace();
@@ -430,19 +393,62 @@ describe("the workspace toolbar", () => {
     expect(laptopCall).not.toHaveBeenCalled();
   });
 
-  it("widens the local picker to all destinations in the same dialog", async () => {
+  it("starts with search and keeps the workspace list and footer", async () => {
     await standOnWorkspace();
     const workspaces = await openJump("workspace");
+    expect(workspaces.firstElementChild).toBe(workspaces.querySelector(".tb-search"));
+    expect(workspaces.querySelector("[data-projects], [data-menu-close], .tb-scope, [data-project-page]")).toBeNull();
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
-    expect(workspaces.querySelector("[data-projects]").textContent.trim()).toBe("All projects");
-    expect(workspaces.querySelector('[data-create="workspace"]')).not.toBeNull();
-    workspaces.querySelector("[data-projects]").click();
-    await waitMenuList("projects");
-    expect(menu()).toBe(workspaces);
-    expect(projectKeys()).toEqual(["dev-1/p2", "dev-1/p1"]);
-    expect(labels("[data-workspace]")).toEqual([]);
-    expect(menu().querySelector("[data-project-page], [data-create], [data-manage-workspaces]")).toBeNull();
-    expect(document.activeElement).toBe(menu().querySelector(".tb-filter"));
+    expect(workspaces.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
+    expect(workspaces.querySelector("[data-manage-workspaces]").hidden).toBe(false);
+  });
+
+  it.each([
+    { list: "projects", query: "mascot" },
+    { list: "workspaces", projectKey: "dev-1/p2", query: "prototype" },
+    { list: "workspaces", projectKey: "dev-2/p1", query: "prototype" },
+    { list: "workspaces", projectKey: "dev-1/p1", query: "payment" },
+  ])("restores an older navbar record in the current project (%j)", async (saved) => {
+    workshopHolds({ p1: [payments], p2: [{ ...payments, id: "ws-2", workspace_id: "ws-2", project_id: "p2", name: "prototype" }] });
+    const projects = feed.projects;
+    feed = { ...feed, projects: [...projects, { id: "p1", deviceId: "dev-2", projectKey: "dev-2/p1", name: "Laptop project" }] };
+    await standOnWorkspace();
+    await stopToolbar();
+    await writeUiRecord(uiAddress({ view: "toolbar", kind: "menu", sub: "jump" }), {
+      open: true, select: "workspace", ...saved,
+    });
+    await initToolbar();
+    expect(menu()?.dataset.list).toBe("workspaces");
+    expect(menu().firstElementChild).toBe(menu().querySelector(".tb-search"));
+    expect(menu().querySelector(".tb-filter").value).toBe(saved.projectKey === "dev-1/p1" ? "payment" : "");
+    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    feed = { ...feed, projects: feed.projects.map((row) => row.projectKey === "dev-1/p1" ? { ...row, name: "Renamed relaydb" } : row) };
+    await refreshFeed();
+    feed = { ...feed, projects };
+    expect(bar().querySelector("[data-project-return]").textContent).toContain("Renamed relaydb");
+    expect(menu().querySelector('[data-create="workspace"]').textContent).toContain("New workspace in Renamed relaydb");
+    menu().querySelector('[data-create="workspace"]').click();
+    expect(openCreateWorkspaceWizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      deviceId: "dev-1", projectId: "p1", projectName: "Renamed relaydb", fixedProject: true,
+    }));
+  });
+
+  it("updates the navbar search label and footer without replacing the search field", async () => {
+    await standOnWorkspace();
+    const popup = await openJump("workspace");
+    const filter = popup.querySelector(".tb-filter");
+    searchPicker("payment");
+    filter.setSelectionRange(1, 4);
+    const projects = feed.projects;
+    feed = { ...feed, projects: projects.map((row) => row.id === "p1" ? { ...row, name: "Renamed relaydb" } : row) };
+    await refreshFeed();
+    feed = { ...feed, projects };
+    expect(popup.querySelector(".tb-filter")).toBe(filter);
+    expect(document.activeElement).toBe(filter);
+    expect(filter.value).toBe("payment");
+    expect([filter.selectionStart, filter.selectionEnd]).toEqual([1, 4]);
+    expect(filter.getAttribute("aria-label")).toBe("Search workspaces in Renamed relaydb");
+    expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in Renamed relaydb");
   });
 
   // The switcher and the rail row are two lists of the same workspaces, so a
@@ -480,14 +486,13 @@ describe("the workspace toolbar", () => {
     const sandbox = { id: "ws-2", project_id: "p2", name: "prototype", status: "ready", directories: [] };
     workshopHolds({ p1: [payments], p2: [sandbox] });
     await standOnWorkspace();
-    (await openJump("workspace")).querySelector("[data-projects]").click();
-    await waitMenuList("projects");
+    await openJump("project");
     expect(labels("[data-workspace]")).toEqual([]);
     expect(bar().querySelector('[data-select="workspace"] .tb-name').textContent).toBe("payment-work");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await waitMenuClosed();
     const reopened = await openJump("workspace");
-    expect(reopened.querySelector(".tb-scope strong").textContent).toBe("relaydb");
+    expect(reopened.querySelector(".tb-filter").placeholder).toBe("Search workspaces in relaydb");
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
   });
 
@@ -502,7 +507,7 @@ describe("the workspace toolbar", () => {
     const local = await openJump("workspace");
     await new Promise((done) => setTimeout(done, 50));
     expect(menu()).toBe(local);
-    expect(local.querySelector(".tb-scope strong").textContent).toBe("relaydb");
+    expect(local.querySelector(".tb-filter").placeholder).toBe("Search workspaces in relaydb");
     expect(labels("[data-workspace]")).toEqual(["payment-work"]);
     expect(document.activeElement).toBe(local.querySelector(".tb-filter"));
   });
@@ -533,8 +538,7 @@ describe("the workspace toolbar", () => {
   it("keeps the current workspace's exact link when selected from the global dialog", async () => {
     await standOnWorkspace();
     const standing = App.route;
-    (await openJump("workspace")).querySelector("[data-projects]").click();
-    await waitMenuList("projects");
+    await openJump("project");
     searchPicker("payment-work");
     const row = groupedRows('[data-workspace="dev-1/ws-1"]')[0];
     expect(row.getAttribute("aria-current")).toBe("page");
@@ -596,6 +600,21 @@ describe("the project menu", () => {
     expect(menu().querySelector(".mi.current")).toBeNull();
   });
 
+  it("restores Inbox Jump browsing in another project's workspace list", async () => {
+    const sandbox = { ...payments, id: "ws-2", workspace_id: "ws-2", project_id: "p2", name: "prototype" };
+    workshopHolds({ p1: [payments], p2: [sandbox] });
+    await standOnWorkspace();
+    await stopToolbar();
+    await writeUiRecord(uiAddress({ view: "toolbar", kind: "menu", sub: "jump" }), {
+      open: true, select: "project", list: "workspaces", projectKey: "dev-1/p2", query: "proto",
+    });
+    await initToolbar();
+    expect(menu()?.dataset.list).toBe("workspaces");
+    expect(menu().querySelector(".tb-scope strong").textContent).toBe("mascot");
+    expect(menu().querySelector(".tb-filter").value).toBe("proto");
+    expect(labels("[data-workspace]")).toEqual(["prototype"]);
+  });
+
   it("waits for an explicit shortcut when a saved global picker has no visible anchor", async () => {
     await stopToolbar();
     const header = panelJump().parentElement;
@@ -624,7 +643,7 @@ describe("the project menu", () => {
     expect(labels("[data-workspace]")).toEqual([]);
     await writeUiRecord(menuAddress, { open: false });
     expect(menu()).toBe(popup);
-    popup.querySelector("[data-menu-close]").click();
+    popup.querySelector(".tb-filter").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitMenuClosed();
   });
 

@@ -120,7 +120,8 @@ function chatRows(input) {
   return [...rows.values()];
 }
 
-const taskRow = (task) => ({ ...task, kind: TASK_ROW });
+export const taskConversationKey = (task) => `task:${JSON.stringify([task.projectKey, task.taskId || task.key])}`;
+const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK_ROW });
 
 /**
  * Every watched conversation and task as one row each: chats, then tasks.

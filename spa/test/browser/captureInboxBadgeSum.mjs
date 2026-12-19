@@ -6,6 +6,7 @@
 // The top badge stays 3 (Build 2 + smarter-dev 1)
 // while project rows show news expanded and head dots aggregate it folded.
 // Run from spa/: node test/browser/captureInboxBadgeSum.mjs [output directory]
+import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { loadBrowserModules, withLayoutPage } from "./layoutHarness.mjs";
@@ -18,7 +19,7 @@ const DEVICE = "dev-1";
 
 /** Runs in the page: the machine's records and a session answering them. */
 async function seed({ device }) {
-  const { app, cache, feed, merge, contexts, events, trackerCache, shell, inboxView } = window.__layoutModules;
+  const { app, cache, feed, merge, contexts, events, trackerCache, shell } = window.__layoutModules;
   const now = Date.now();
   const minutes = (count) => now - count * 60_000;
   const iso = (ms) => new Date(ms).toISOString();
@@ -93,13 +94,12 @@ async function seed({ device }) {
   await feed.startFeed();
   app.App.route = { name: "inbox" };
   await shell.initInboxRail();
-  inboxView.setInboxView("projects");
 }
 
 const MODULES = {
   app: "src/app.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", merge: "src/core/feedMerge.js",
   contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js", trackerCache: "src/core/trackerCache.js",
-  shell: "src/core/inboxShell.js", inboxView: "src/core/inboxView.js",
+  shell: "src/core/inboxShell.js",
 };
 
 async function mountApp(page, basePath) {
@@ -115,21 +115,9 @@ async function mountApp(page, basePath) {
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** Check the fixed total, expanded row status and folded aggregate status. */
-async function expectBadges(page, folded = false) {
-  await page.waitForFunction((folded) => {
-    const count = (selector) => document.querySelector(selector)?.textContent.trim();
-    const statusMatches = (id) => {
-      const head = document.querySelector(`[data-project="dev-1/${id}"] > .inbox-project-head`);
-      const dot = head?.querySelector(".inbox-status-dot");
-      const agentDot = document.querySelector(`[data-key="project-agent:dev-1/${id}"] .inbox-status-dot`);
-      const matches = folded
-        ? dot?.classList.contains("inbox-status-unread") && !dot.classList.contains("inbox-status-running")
-        : !dot && agentDot?.classList.contains("inbox-status-unread") && !agentDot.classList.contains("inbox-status-running");
-      return head && matches && !head.querySelector(".inbox-unread, .sdot");
-    };
-    return count("#inbox-open .inbox-open-count") === "3" && statusMatches("build") && statusMatches("smarter");
-  }, folded);
+/** The opener's unread total is independent of the visible grouping and folds. */
+async function expectBadges(page) {
+  await page.waitForFunction(() => document.querySelector("#inbox-open .inbox-open-count")?.textContent.trim() === "3");
 }
 
 await withLayoutPage(async ({ page, basePath }) => {
@@ -144,34 +132,19 @@ await withLayoutPage(async ({ page, basePath }) => {
     await page.locator("#inbox-open").click();
   }
   await page.waitForFunction(() => document.body.classList.contains("inbox-popover-open"));
-  for (const id of [159, 31]) {
-    await page.locator(`#inbox-list .inbox-entry[data-key="tracker_task:task-${id}"]`).waitFor();
-  }
+  await groupInboxBy(page, "projects");
+  const groups = ["build", "smarter"].map(id => projectGroup(page, `${DEVICE}/${id}`));
+  for (const group of groups) await expandInboxGroup(group);
+  for (const id of [159, 31]) await page.locator(`#inbox-list ${inboxTaskSelector(`task-${id}`)}`).waitFor();
   await expectBadges(page);
   for (const id of [113, 40]) {
-    const row = page.locator(`#inbox-list .inbox-entry[data-key="tracker_task:task-${id}"]`);
-    await row.waitFor();
-    if (await row.locator(".inbox-status-dot.inbox-status-unread").count() !== 1
-      || await row.locator(".inbox-status-running, .inbox-facts, .inbox-reason").count()) {
-      throw new Error(`Watched task ${id} must show unread activity without needing the user`);
-    }
+    const row = page.locator(`#inbox-list ${inboxTaskSelector(`task-${id}`)}`);
+    await row.locator(".conversation-count").waitFor();
   }
-  const said = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll("#inbox-list .inbox-project-agent")]
-      .map((row) => `${row.querySelector(".stitle").textContent} row ${row.querySelector(".inbox-status-unread") ? "unread" : "read"}`);
-    return `top ${document.querySelector("#inbox-open .inbox-open-count").textContent || 0} · ${rows.join(" · ")}`;
-  });
   await page.mouse.move(0, 0);
   await page.screenshot({ path: `${output}/inbox-popover.png`, animations: "disabled" });
-  console.log(said);
-  for (const project of ["build", "smarter"]) {
-    const fold = page.locator(`.inbox-fold[data-project-fold="${DEVICE}/${project}"]`);
-    await fold.click();
-    await page.waitForFunction((key) =>
-      document.querySelector(`[data-project-fold="${key}"]`)?.getAttribute("aria-expanded") === "false",
-    `${DEVICE}/${project}`);
-  }
-  await expectBadges(page, true);
+  for (const group of groups) await group.locator(".conversation-heading").click();
+  await expectBadges(page);
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);
   await page.screenshot({ path: `${output}/inbox-popover-folded.png`, animations: "disabled" });

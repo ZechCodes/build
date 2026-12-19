@@ -137,7 +137,7 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
    list and the conversation share one panel. `[hidden]` is restated because
    the display would beat it. */
 .chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
-  margin-left:-6px; padding:0 8px 0 4px; border:0; border-radius:8px; background:none;
+  margin-left:-6px; padding:0 6px; border:0; border-radius:8px; background:none;
   color:var(--accent); font:inherit; font-size:13px; font-weight:550; cursor:pointer; }
 .chat-back svg { display:block; width:16px; height:16px; }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
@@ -149,7 +149,7 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
    head that forms its own controls (core/chatHeader.js) lays itself out. */
 @media (max-width:520px) {
   #conversation-host .rail-head:not([data-chat-header]) { gap:4px; }
-  #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-right:4px; }
+  #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-inline:4px; }
   #conversation-host .rail-head:not([data-chat-header]) > .rail-who { min-width:40px; }
 }
 .chat-open-project { flex:none; display:grid; place-items:center; }
@@ -159,7 +159,7 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 /* ---- the layout menu (core/layoutMenu.js) ----
    Laid over everything it can be opened from, the floating panel included, at
    the point the script gives it. */
-.layout-menu-button { flex:none; display:grid; place-items:center; width:28px; height:28px; padding:0; }
+.iconbtn.layout-menu-button { flex:none; display:grid; place-items:center; width:28px; height:28px; padding:0; }
 .layout-menu-button svg { display:block; width:17px; height:17px; }
 .layout-menu-button[aria-expanded="true"] { color:var(--accent); }
 /* A hosted head carries both the layout menu and the X (core/hostedChatHead.js

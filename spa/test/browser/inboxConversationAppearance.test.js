@@ -1,3 +1,4 @@
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import {
@@ -91,7 +92,7 @@ it.each([
       if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
       const codex = list.locator(".conversation-row").filter({ hasText: "Codex implementation" });
       const claude = list.locator(".conversation-row").filter({ hasText: "Claude Code review" });
-      const task = list.locator(`[data-key="tracker_task:${ASK_TASK}"]`);
+      const task = list.locator(inboxTaskSelector(ASK_TASK));
       const claudeButton = claude.locator("button[data-conversation-key]");
       await claude.locator('[data-harness-icon="unknown"]').waitFor();
       await claudeButton.focus();

@@ -199,7 +199,7 @@ describe("the header's stylesheet", () => {
   });
 
   it("draws the way to the page in the accent and never in the fill", () => {
-    expect(ruleOf(".chat-head-open")).toContain("color:var(--accent)");
+    expect(ruleOf(".chat-head-icon")).toContain("color:var(--accent)");
     expect(styles).not.toContain("accent-fill");
   });
 

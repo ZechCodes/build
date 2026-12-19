@@ -159,8 +159,7 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
       document.querySelector("#conversation-host").dataset.conversation = "agent";
     }
     await feed.startFeed(); await toolbar.initToolbar();
-    // Mount the actual dynamic header, including railViewSwitchHtml, the layout
-    // menu and New project markup. No app boot or device connection is needed.
+    // Mount the actual header with filters, layout and creation controls.
     if (inboxHeader) await window.__layoutModules.inbox.initInboxRail();
     document.querySelectorAll("[data-select], [data-inbox-jump]").forEach((control) => control.addEventListener("click", () => {
       window.__navigationHarness.focusInGesture = document.activeElement?.matches(".tb-filter") === true;

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Test-first consumer boundaries through CURRENT public cache/render APIs.
 // No projection lease/export scaffold, private display seed or mocked reducer.
+import { taskInboxSelector } from "./inboxTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { readFileSync } from "node:fs";
@@ -19,14 +20,14 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 const scope = { deviceId: "d5-consumer-device", projectId: "proj-1" };
 const taskId = "d5-consumer-task";
 const project = { id: scope.projectId, project_id: scope.projectId, deviceId: scope.deviceId,
-  projectKey: `${scope.deviceId}|${scope.projectId}`, name: "Build" };
+  projectKey: `${scope.deviceId}/${scope.projectId}`, name: "Build" };
 const WAIT = { timeout: 3000, interval: 10 };
 const full = (extra = {}) => wireTask({ id: taskId, project_id: scope.projectId, number: 18,
   title: "Actually selected consumer3", status: "ready", assignee: { kind: "user" }, watched: true,
   read_through: "tc-10", watch_started_after: "te-15", dismissed_through: "te-05",
   unread_count: 3, unread_mentions: 1, unread_agent_comments: 2,
   updated_at: "2026-10-30T12:00:00Z", attachments: [], ...extra });
-const inboxRow = () => document.querySelector(`[data-key="tracker_task:${taskId}"]`);
+const inboxRow = () => document.querySelector(taskInboxSelector(project.projectKey, taskId));
 
 let cache, tracker, content, pane, shell, taskFeed, follower, delayed, sourceReads;
 const isDisplayAddresses = (addresses) => addresses.length === 6
@@ -147,9 +148,9 @@ async function mountActualInbox(view = "projects") {
   if (view === "inbox") return;
   await vi.waitFor(() => {
     expect(inboxRow()).not.toBeNull();
-    expect(inboxRow().querySelector(".inbox-status-unread")).not.toBeNull();
+    expect(inboxRow().querySelector(".conversation-count")).not.toBeNull();
   }, WAIT);
-  expect(inboxRow()?.querySelector(".stitle")?.textContent).toContain("Actually selected consumer3");
+  expect(inboxRow()?.querySelector(".conversation-name")?.textContent).toContain("Actually selected consumer3");
 }
 
 function failActualTemplateAfterHtml(matches, beforeFailure = () => {}) {
@@ -186,12 +187,12 @@ describe("D5 first actual consumer lifecycle boundaries", () => {
     await mountActualInbox();
     await vi.waitFor(() => expect(writes.captured).toBeGreaterThan(0), WAIT);
     await sourceReadbacks(); const before = writes.captured;
-    const failed = failActualTemplateAfterHtml((html) => html.includes(`tracker_task:${taskId}`),
+    const failed = failActualTemplateAfterHtml((html) => html.includes('data-kind="task"') && html.includes(taskId),
       () => shell.inboxListRouteChanged());
     try { expect(() => shell.inboxListRouteChanged()).toThrow(failed.failure); } finally { failed.restore(); }
     expect(failed.reached).toBe(1);
     expect(inboxRow()).not.toBeNull();
-    expect(inboxRow().querySelector(".inbox-status-unread")).not.toBeNull();
+    expect(inboxRow().querySelector(".conversation-count")).not.toBeNull();
     await sourceReadbacks();
     expect(writes.captured).toBe(before + 1);
     await writes.release();
@@ -201,7 +202,7 @@ describe("D5 first actual consumer lifecycle boundaries", () => {
   it("publishes the grouped Inbox display only once its task conversation row is drawn", async () => {
     await seedActualInputs();
     await mountActualInbox("inbox");
-    const count = () => document.querySelector(`.conversation-row[data-key="tracker_task:${taskId}"] .conversation-count`);
+    const count = () => inboxRow()?.querySelector(".conversation-count");
     await vi.waitFor(() => expect(count()?.textContent).toBe("3"), WAIT);
     expect(count().closest("[data-inbox-group]").dataset.inboxGroup).toBe("unread");
     await vi.waitFor(async () => expect((await note())?.task_unread_display?.inbox?.total).toBe(3), WAIT);

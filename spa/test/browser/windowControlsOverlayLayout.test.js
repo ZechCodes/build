@@ -1,3 +1,4 @@
+import { groupInboxBy } from "./inboxGrouping.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
@@ -18,7 +19,7 @@ const docks = (layout, width) => layout === "one" && width > 900;
 const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 async function showProjects(page) {
-  await page.locator('[data-inbox-view="projects"]').evaluate(button => button.click());
+  await groupInboxBy(page, "projects");
   await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "attached" });
 }
 

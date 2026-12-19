@@ -2211,3 +2211,117 @@ fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
         1
     );
 }
+
+fn receipt_insert_failure_rolls_back_new_custody_owner(dirty: bool) {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(home.path());
+    let work = task(&app, &project, "No partial owner");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let clock = app.frame_clock.clone();
+    let state = app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    if dirty {
+        state.lock().unwrap().mark_device_lifecycle_dirty().unwrap();
+    }
+    assert_eq!(state.lock().unwrap().device_lifecycle_dirty.get(), dirty);
+    store.writer_for_test().execute_batch("CREATE TEMP TRIGGER refuse_receipt BEFORE INSERT ON task_custody_receipts BEGIN SELECT RAISE(ABORT,'test refused custody receipt'); END;").unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let timer = clock.frame("tasks.custody");
+    let err = state
+        .settle_custody_candidate_for_test(&store, &timer, &facts, now)
+        .unwrap_err();
+    assert!(err.contains("test refused custody receipt"));
+    assert!(store.custody_page(&work.project_path, "").unwrap()[0]
+        .receipt
+        .is_none());
+    assert!(state.lock().unwrap().delivery_queue.is_idle());
+    assert!(store.load_all_runs().unwrap().is_empty());
+
+    store
+        .writer_for_test()
+        .execute_batch("DROP TRIGGER refuse_receipt")
+        .unwrap();
+    assert!(state
+        .settle_custody_candidate_for_test(&store, &timer, &facts, now)
+        .unwrap());
+    assert_eq!(store.load_all_runs().unwrap().len(), 1);
+    assert_eq!(
+        store.custody_page(&work.project_path, "").unwrap()[0]
+            .receipt
+            .as_ref()
+            .unwrap()
+            .count,
+        1
+    );
+    let app = state.lock().unwrap();
+    let wakes = app.delivery_queue.drain_candidates().collect::<Vec<_>>();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].phase, "task_custody");
+}
+
+#[test]
+fn cold_custody_receipt_failure_does_not_save_an_owner() {
+    receipt_insert_failure_rolls_back_new_custody_owner(false)
+}
+
+#[test]
+fn cold_custody_receipt_failure_under_device_admission_does_not_save_an_owner() {
+    receipt_insert_failure_rolls_back_new_custody_owner(true)
+}
+
+#[test]
+fn cold_custody_reaches_the_coordinator_for_a_shared_plan_conversation() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let (plan, run) = super::planned_run_in_review(&mut app, "legacy");
+    let agent = app.runs[&run].agents.primary().unwrap().id.clone();
+    let pin = app.plans[&plan].agents.primary().unwrap().id.clone();
+    app.edit_agent_record("test", &run, &agent, |a| {
+        a.bind_conversation(&pin);
+    });
+    app.delivery_queue = Default::default();
+    let mut work = task(&app, &project, "Quiet legacy run");
+    let store = app.tracker_store().unwrap().clone();
+    work.assignee = Some(crate::tracker::Assignee::Agent {
+        agent_id: agent.clone(),
+    });
+    store.save_tracker_task_activity(&work, &[], &[]).unwrap();
+    app.note_tasks_changed(&project, &work.id);
+    app.settle_device_lifecycle();
+    let facts = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let clock = app.frame_clock.clone();
+    let state = app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    assert!(state
+        .lock()
+        .unwrap()
+        .project_snapshot_conversation_run(&project)
+        .is_none());
+    let now = crate::agent::now_ms() as i64 + 15 * MINUTE;
+    let sent = state
+        .settle_custody_candidate_for_test(&store, &clock.frame("tasks.custody"), &facts, now)
+        .unwrap();
+    assert!(sent);
+    assert_eq!(
+        store.custody_page(&work.project_path, "").unwrap()[0]
+            .receipt
+            .as_ref()
+            .unwrap()
+            .count,
+        1
+    );
+    let app = state.lock().unwrap();
+    let owner = app.project_snapshot_conversation_run(&project).unwrap();
+    let coordinator = app.project_pin(&owner).unwrap();
+    assert_eq!(notices(&app, &owner, coordinator).len(), 1);
+}

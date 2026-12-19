@@ -107,13 +107,14 @@ impl AppState {
         now: i64,
     ) -> Option<(CustodyAction<'a>, ScopeSet)> {
         let (project, watch) = self.observe_custody(facts, now)?;
-        if self.device_lifecycle_dirty.get() {
-            return Some(legacy_custody());
-        }
+        let dirty = self.device_lifecycle_dirty.get();
         if let Some((owner, agent)) =
             self.existing_custody_recipient(&project, watch.work, watch.merge)
         {
             let notice = PreparedNotice::address(project, owner, agent, watch, facts, now)?;
+            if dirty {
+                return Some(legacy_custody());
+            }
             return Some(
                 self.plan_custody_recipient(facts, notice)
                     .unwrap_or_else(legacy_custody),
@@ -121,10 +122,22 @@ impl AppState {
         }
         // A restored owner can need rebinding or pin migration. A genuinely
         // new owner uses the same per-project slot as assignment provisioning.
-        if self.project_snapshot_conversation_run(&project).is_some() {
+        let existing = if dirty {
+            self.project_conversation_run(&project)
+        } else {
+            self.project_snapshot_conversation_run(&project)
+        };
+        if existing.is_some() {
             return Some(legacy_custody());
         }
-        let set = self.cold_custody_scopes(facts, &project, &watch)?.build();
+        // A dirty registry or an unresolved legacy alias still needs the
+        // atomic first-owner save. Only the admission becomes broader.
+        let set = if dirty {
+            ScopeSet::legacy_exclusive()
+        } else {
+            self.cold_custody_scopes(facts, &project, &watch)
+                .map_or_else(ScopeSet::legacy_exclusive, ScopeSetBuilder::build)
+        };
         Some((CustodyAction::Provision { project, watch }, set))
     }
 
@@ -422,15 +435,9 @@ impl<'state, 'facts> CustodyAttempt<'state, 'facts> {
         notice: &PreparedNotice<'_>,
         owner: &notice::NewOwner,
     ) -> Result<Option<LockedFor<'state, AppState>>, String> {
-        let Some(base) = app.cold_custody_scopes(self.facts, &notice.project, &notice.watch) else {
-            return Ok(None);
-        };
         // The owner is still private. Reacquire the complete set with its
         // actual conversation before any store save can publish or wake it.
-        let required = owner.claims(base, &notice.project);
-        let grant = Reservation::from(app)
-            .recompute(self.state.scopes(), required, None)
-            .expect("unbounded custody owner reservation");
+        let grant = self.new_owner_grant(app, notice, owner);
         let active = ActiveReservation::enter(grant);
         if !self.observation_is_live()? {
             return Ok(None);
@@ -442,13 +449,37 @@ impl<'state, 'facts> CustodyAttempt<'state, 'facts> {
         Ok(Some(app))
     }
 
+    fn new_owner_grant(
+        &self,
+        app: LockedFor<'state, AppState>,
+        notice: &PreparedNotice<'_>,
+        owner: &notice::NewOwner,
+    ) -> Reservation {
+        let device = ScopeSet::legacy_exclusive();
+        if app.reservation().set().includes(&device) {
+            return Reservation::from(app);
+        }
+        let required = if app.device_lifecycle_dirty.get() {
+            device
+        } else {
+            app.cold_custody_scopes(self.facts, &notice.project, &notice.watch)
+                .map_or(device, |base| owner.claims(base, &notice.project))
+        };
+        Reservation::from(app)
+            .recompute(self.state.scopes(), required, None)
+            .expect("unbounded custody owner reservation")
+    }
+
     fn still_provisions(&self, app: &LockedFor<'_, AppState>, notice: &PreparedNotice<'_>) -> bool {
         let Some((CustodyAction::Provision { project, watch }, required)) =
             app.plan_custody(self.facts, self.now)
         else {
             return false;
         };
-        app.reservation().set().includes(&required)
+        let grant = app.reservation().set();
+        grant.includes(&required)
+            && (!grant.includes(&ScopeSet::legacy_exclusive())
+                || app.project_conversation_run(&project).is_none())
             && project == notice.project
             && watch.since == notice.watch.since
             && watch

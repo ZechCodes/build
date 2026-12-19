@@ -469,9 +469,10 @@ impl AppState {
     }
 
     /// Build output moved aside stays in the trash only if the last look,
-    /// taken after the move, finds the work as it was measured: no check
-    /// before the move can see an edit that lands just before it. Otherwise
-    /// it goes back. The reservation is held until this has decided.
+    /// taken after the move, finds the work as it was measured and nothing
+    /// holding it: no check before the move can see an edit, a link or a
+    /// message that lands just before it. Otherwise it goes back. The
+    /// reservation is held until this has decided.
     fn keep_if_unchanged(
         state: &Arc<AppMutex>,
         subject: &Subject,
@@ -481,17 +482,33 @@ impl AppState {
         stop: &Arc<AtomicBool>,
     ) -> Vec<Trashed> {
         let budget = policy.final_check_budget(Arc::clone(stop));
-        let unchanged = subject.unchanged_since_measured(record, policy, &budget);
-        if !unchanged && !Self::restore_build_output(subject, &moved) {
+        if subject.unchanged_since_measured(record, policy, &budget)
+            && Self::release_if_unheld(state, subject, record)
+        {
+            return moved;
+        }
+        if !Self::restore_build_output(subject, &moved) {
             record.unmeasured();
         }
-        LoggedAppLock::lock(state, "workspace.reclaim.verified")
+        LoggedAppLock::lock(state, "workspace.reclaim.restored")
             .release_reservation(&subject.workspace_id);
-        if unchanged {
-            moved
-        } else {
-            Vec::new()
+        Vec::new()
+    }
+
+    /// The holds and the conversation read again with the reservation still
+    /// held. When nothing holds the workspace the reservation ends under the
+    /// same lock, so nothing lands between the read and the release.
+    fn release_if_unheld(
+        state: &Arc<AppMutex>,
+        subject: &Subject,
+        record: &mut LifecycleRecord,
+    ) -> bool {
+        let mut app = LoggedAppLock::lock(state, "workspace.reclaim.verified");
+        let unheld = app.nothing_holds(subject, record) && !app.spoken_to_since(subject, record);
+        if unheld {
+            app.release_reservation(&subject.workspace_id);
         }
+        unheld
     }
 
     /// Only output whose last look passed is released to be deleted.
@@ -534,13 +551,8 @@ impl AppState {
             record.unmeasured();
             return Vec::new();
         }
-        match self.prune_holds(&subject.workspace_id, true) {
-            Some((holds, _)) if holds.is_empty() => {}
-            Some((holds, _)) => {
-                record.hold(&holds);
-                return Vec::new();
-            }
-            None => return Vec::new(),
+        if !self.nothing_holds(subject, record) {
+            return Vec::new();
         }
         for snapshot in snapshots {
             if last_look.check().is_err() || !snapshot.unchanged() {
@@ -567,6 +579,20 @@ impl AppState {
             record.unmeasured();
         }
         moved
+    }
+
+    /// Whether nothing holds the workspace its reservation holder is pruning,
+    /// with the linked tasks of every workspace sharing its root read again.
+    /// `record` says what holds it.
+    fn nothing_holds(&self, subject: &Subject, record: &mut LifecycleRecord) -> bool {
+        match self.prune_holds(&subject.workspace_id, true) {
+            Some((holds, _)) if holds.is_empty() => true,
+            Some((holds, _)) => {
+                record.hold(&holds);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Whether somebody wrote to the workspace's conversation since `subject`

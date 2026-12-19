@@ -4005,8 +4005,12 @@ directory is renamed back without replacing anything made at its path since.
 Moved directories carry a `held-` name in the trash, which emptying skips,
 until the last look passes. One that cannot be put back keeps it and is
 logged as staged for manual recovery; Build never deletes it. Writes into
-build output are not activity, before or during the prune. The reservation
-lasts until the last look has decided.
+build output are not activity, before or during the prune. The last look
+also reads the holds, including every sharing workspace's linked tasks, and
+the conversation again under the lock with the reservation still held; a
+link, a reopened task or a message since the move puts the output back the
+same way. The reservation lasts until the last look has decided, and is
+released under the lock that read the holds when the output stays moved.
 Configuration includes whose input files cannot be identified by libgit2's
 configuration API keep their build output. Build output is an ignored,
 untracked `node_modules`, `target`, `.venv` or `dist` inside one of the

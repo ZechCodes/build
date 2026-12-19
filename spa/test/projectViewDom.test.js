@@ -220,14 +220,15 @@ describe("the project surface", () => {
 
   // A project with nothing in it is the ordinary first state of a project, and
   // the page says what to do about it rather than looking broken.
-  it("says there are no workspaces yet and points at the +", async () => {
+  it("says there are no workspaces yet and points at the Workspaces picker, not a toolbar +", async () => {
     snapshot = { ...snapshot, workspaces: [] };
     await openWorkspacesTab();
     await flush();
 
     expect(rows()).toHaveLength(0);
     expect(document.querySelector("#root").textContent).toMatch(/no workspaces/i);
-    expect(document.querySelector("#root").textContent).toContain("+");
+    expect(document.querySelector("#root").textContent).toContain("Workspaces menu");
+    expect(document.querySelector("#root").textContent).not.toContain("+");
   });
 
   // The rail is the project's own agent. Its owner is minted by the bridge in a
@@ -280,33 +281,33 @@ describe("the project surface", () => {
     expect(ensured[0][1]).toEqual({ project_id: "proj-1" });
   });
 
-  // The verb slot is where this page's verb lives, and it says which project
-  // it is about: the bar names one project, and so does it. The settings are
-  // the rail's now (#274).
-  it("offers the project's + on the toolbar, named for it, and no cog", async () => {
-    await openProject();
-    await flush();
+  // The page puts nothing in the toolbar's verb slot (#1725): workspaces are
+  // created from the Workspaces picker, the Inbox and the project list, so the
+  // slot stays empty — no button, no focus stop, no spacer — at every width,
+  // and leaving and coming back does not bring a + with it.
+  for (const width of [390, 1280]) {
+    it(`leaves the toolbar verb slot empty at ${width}px, across leaving and returning`, async () => {
+      widthIs(width);
+      await openWorkspacesTab();
+      await flush();
+      const slot = () => document.querySelector("#tb-verb");
+      const empty = () => {
+        expect(document.querySelector("[data-project-create]")).toBeNull();
+        expect(slot().children).toHaveLength(0);
+        expect(slot().innerHTML).toBe("");
+      };
+      empty();
 
-    const create = document.querySelector("[data-project-create]");
-    expect(create.getAttribute("aria-label")).toBe("New workspace in Build");
-    expect(document.querySelector("#tb-verb [data-project-settings]")).toBeNull();
+      App.viewDispose();
+      App.viewDispose = null;
+      empty();
 
-    create.click();
-    expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: "proj-1", deviceId: "dev-1", projectName: "Build" }),
-    );
-  });
-
-  it("hands the verb slot back when the surface goes", async () => {
-    await openProject();
-    await flush();
-    expect(document.querySelector("[data-project-create]")).toBeTruthy();
-
-    App.viewDispose();
-    App.viewDispose = null;
-
-    expect(document.querySelector("[data-project-create]")).toBeNull();
-  });
+      await openWorkspacesTab();
+      await flush();
+      empty();
+      expect(openCreateWorkspaceWizard).not.toHaveBeenCalled();
+    });
+  }
 
   // A machine that cannot answer has nothing under this link: the surface names
   // it rather than standing a frame up over calls that can only be refused.

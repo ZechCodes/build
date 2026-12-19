@@ -6,6 +6,13 @@ const interactive = (event) => event.target.closest?.('button, input, .splitmenu
 
 /** A delegated menu for cache-rendered rows (core/popupMenu.js). */
 export function mountFileContextMenu(host, { itemsFor, onChoose }) {
+  // The long press listens first: it consumes the click that ends a hold, which
+  // the menu would otherwise take for a press outside and shut on.
+  const longPress = mountLongPress(host, {
+    targetOf: rowOf, canStart: (event) => !interactive(event),
+    onReveal: (row) => { row.classList.add("fupload-revealed"); show(row); },
+    onDismiss: (row) => row.classList.remove("fupload-revealed"),
+  });
   const menu = createPopupMenu(host.ownerDocument, { title: "File actions", className: "file-context-menu", onChoose });
   const show = (row, point = null) => {
     const box = row.getBoundingClientRect();
@@ -22,11 +29,6 @@ export function mountFileContextMenu(host, { itemsFor, onChoose }) {
     const row = rowOf(event);
     if (row && !interactive(event) && show(row)) { event.preventDefault(); event.stopPropagation(); }
   };
-  const longPress = mountLongPress(host, {
-    targetOf: rowOf, canStart: (event) => !interactive(event),
-    onReveal: (row) => { row.classList.add("fupload-revealed"); show(row); },
-    onDismiss: (row) => row.classList.remove("fupload-revealed"),
-  });
   const observer = new MutationObserver(() => { if (menu.owner() && !host.contains(menu.owner())) menu.close(); });
   observer.observe(host, { childList: true, subtree: true });
   host.addEventListener("contextmenu", onContextMenu);

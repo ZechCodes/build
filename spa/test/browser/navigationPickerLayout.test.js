@@ -545,7 +545,11 @@ for (const width of [320, 1280]) {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationPicker(page, basePath, { theme: "dark" });
       await showPanelSearch(page);
-      await page.locator('[data-inbox-view="projects"]').click();
+      await page.evaluate(async () => {
+        const { ui } = window.__layoutModules;
+        await ui.writeUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:face" }, { view: "projects" });
+      });
+      await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "attached" });
       await page.emulateMedia({ reducedMotion: "reduce" });
       const opener = page.locator("#inbox-add .caret");
       const menu = page.locator("#inbox-add .splitmenu");

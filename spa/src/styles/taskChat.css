@@ -81,8 +81,9 @@
 
 /* ── Transcript ────────────────────────────────────────────────────────── */
 .task-chat-scroll {
+  --task-chat-scroll-top: 12px;
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 12px var(--task-chat-side) 16px;
+  padding: var(--task-chat-scroll-top) var(--task-chat-side) 16px;
 }
 .task-chat-empty { margin: 24px 0; color: var(--secondary, var(--dim)); font-size: 13px; text-align: center; }
 .task-chat-earlier { display: block; margin: 0 auto 8px; }
@@ -94,7 +95,23 @@
 .task-chat-column { min-width: 0; }
 .task-chat-message { padding-top: 10px; }
 .task-chat-message > .task-chat-user-body { --task-comment-background: color-mix(in srgb, var(--mint) 12%, var(--chat)); }
-.task-chat-message .task-entry-head { top: 0; }
+/* A pinned author row stands at the transcript's top edge: sticky offsets
+   start inside the scroller's top padding, so `top:0` left a strip of moving
+   text above it (#1723). The row's glass reaches up through the card's 9px top
+   padding, given back by a negative margin, and holds its 4px gap as padding.
+   At rest that glass lies on the card's own colour, so the message keeps its
+   spacing; pinned, it is the row's air above and below the name. Nothing
+   changes size as the row pins or lets go. Padding does not collapse with the
+   next block's margin as the old 4px margin did, so that margin gives up the
+   part the gap already holds. */
+.task-chat-message .task-entry-head {
+  --task-chat-head-air: 9px;
+  top: calc(0px - var(--task-chat-scroll-top));
+  margin-top: calc(0px - var(--task-chat-head-air)); padding-top: var(--task-chat-head-air);
+  margin-bottom: 0; padding-bottom: 4px;
+}
+.task-chat-message .task-entry-head + .task-chat-body { margin-top: 0; }
+.task-chat-message .task-entry-head + .task-chat-question { margin-top: 2px; }
 .task-chat-message .task-entry-head .chat-time { font-size: 11px; }
 .task-chat-message .task-comment-author > .chat-avatar { flex: 0 0 18px; width: 18px; height: 18px; }
 .task-chat-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }

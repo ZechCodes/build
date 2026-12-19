@@ -100,12 +100,15 @@ impl RepositoryRefresh {
         &self,
         app: &mut AppState,
         note_board: impl FnOnce(&AppState, crate::changes::BoardLists),
-    ) {
+    ) -> bool {
         if let RefreshState::Observed(refresh, roots) =
             std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
         {
             app.install_project_snapshot_refresh(refresh);
             app.invalidate_observed_repository_roots_with(&roots, note_board);
+            true
+        } else {
+            false
         }
     }
 }

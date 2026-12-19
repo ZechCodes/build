@@ -41,7 +41,7 @@ impl AppState {
             && self.project_deletion_operations.is_empty()
     }
 
-    pub(in crate::app) fn reconcile_device_lifecycle(&self) -> Result<(), String> {
+    fn reconcile_device_lifecycle(&self, started: impl FnOnce()) -> Result<(), String> {
         if !self.can_reconcile_device_lifecycle(0) {
             return Ok(());
         }
@@ -55,6 +55,7 @@ impl AppState {
         else {
             return Ok(());
         };
+        started();
         let markers = writer
             .device_registry_markers()
             .map_err(|error| error.to_string())?;
@@ -68,7 +69,11 @@ impl AppState {
         Ok(())
     }
     pub(in crate::app) fn settle_device_lifecycle(&self) {
-        if let Err(error) = self.reconcile_device_lifecycle() {
+        self.settle_device_lifecycle_observed(|| {});
+    }
+
+    pub(in crate::app) fn settle_device_lifecycle_observed(&self, started: impl FnOnce()) {
+        if let Err(error) = self.reconcile_device_lifecycle(started) {
             eprintln!("device sync reconciliation: {error}");
         }
     }

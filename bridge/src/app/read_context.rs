@@ -14,6 +14,7 @@ pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
 pub(in crate::app) mod mcp_tasks;
 
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
+use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTimer};
 use super::scopes::owners::{record_id, OwnerResolveError, ScopeOwners};
 use super::scopes::{OwnerChain, ScopeKey};
 use super::tracker::{TaskReadContext, TaskReadFence};
@@ -209,9 +210,18 @@ impl AppState {
     /// Project/workspace links are published independently
     /// of roster admission. A board invalidation cannot expose a failed save.
     pub(in crate::app) fn publish_read_metadata(&self) {
-        let _ownership = self.begin_snapshot_ownership();
-        self.publish_snapshot_projection();
-        self.publish_read_metadata_only();
+        self.publish_read_metadata_observed(&mut BoardNoticeTimer::default());
+    }
+
+    pub(in crate::app) fn publish_read_metadata_observed(&self, timer: &mut BoardNoticeTimer<'_>) {
+        let ownership = timer.measure(BoardNoticePhase::SnapshotPrepare, || {
+            self.begin_snapshot_ownership()
+        });
+        self.publish_snapshot_projection_observed(timer);
+        timer.measure(BoardNoticePhase::ReadMetadata, || {
+            self.publish_read_metadata_only();
+            drop(ownership);
+        });
     }
 
     /// Refresh admission metadata after a separately prepared publication.

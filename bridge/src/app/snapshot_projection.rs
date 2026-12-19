@@ -7,6 +7,7 @@ mod source_publication;
 use source_publication::publish_source_observation;
 mod repository_refresh;
 use super::read_view::{ReadView, SnapshotDelta};
+use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTimer};
 use super::workspaces::ProjectionOwnership;
 use super::{AppState, BoardWarmupTimings, ProjectListRow};
 pub(in crate::app) use repository_refresh::affected_repository_roots;
@@ -190,8 +191,29 @@ impl AppState {
     }
 
     pub(in crate::app) fn publish_snapshot_projection(&self) {
+        self.publish_snapshot_projection_observed(&mut BoardNoticeTimer::default());
+    }
+
+    pub(in crate::app) fn publish_snapshot_projection_observed(
+        &self,
+        timer: &mut BoardNoticeTimer<'_>,
+    ) {
+        let prepared = timer.measure(BoardNoticePhase::SnapshotPrepare, || {
+            self.prepare_snapshot_projection()
+        });
+        if let Some((delta, base)) = prepared {
+            timer.record(|timing| timing.snapshot_runs += 1);
+            timer.measure(BoardNoticePhase::SnapshotCommit, || {
+                self.publish_prepared_snapshot_projection(delta);
+                // Retain the capture's root through the commit, as before.
+                drop(base);
+            });
+        }
+    }
+
+    fn prepare_snapshot_projection(&self) -> Option<(SnapshotDelta, Arc<ReadView>)> {
         if !self.can_publish_snapshot_projection() {
-            return;
+            return None;
         }
         let receipts = self.snapshot_observations.pending_owners.snapshot();
         let ownership = self.begin_snapshot_ownership();
@@ -202,7 +224,7 @@ impl AppState {
         let owners = receipts.iter().map(|(key, _)| key.clone()).collect();
         let delta = self.prepare_snapshot_owner_rows(delta, &base, &owners, false);
         drop(ownership);
-        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
+        Some((delta.with_owner_receipts(receipts), base))
     }
 
     /// A committed task observation changes the watched-task rows. Keep the

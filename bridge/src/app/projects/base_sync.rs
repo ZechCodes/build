@@ -10,6 +10,7 @@
 //! project list is noted changed.
 
 use crate::app::git::deferred::{acquire_validated, validate_topology};
+use crate::app::runtime::deferred::{BoardNoticeTimer, BoardNoticeTiming};
 use crate::app::workspaces::filesystem_claims::{
     FilesystemLease, GitRegistrations, GitSourceFootprint,
 };
@@ -250,13 +251,18 @@ impl Synced {
     }
 }
 
-pub(in crate::app) struct SourceSyncSettlementTiming {
+#[derive(Default)]
+struct SourceSyncSettlementTiming {
     install: Duration,
     install_reconcile_publish: Duration,
     checkout_handoff: Duration,
     status_update: Duration,
     status_persist: Duration,
     status_reconcile_publish: Duration,
+    refreshes_installed: usize,
+    sources_changed: usize,
+    install_board: BoardNoticeTiming,
+    status_board: BoardNoticeTiming,
 }
 
 impl SourceSyncSettlementTiming {
@@ -273,6 +279,14 @@ impl SourceSyncSettlementTiming {
         ] {
             write!(line, " {phase}_ms={:.3}", elapsed.as_secs_f64() * 1000.).unwrap();
         }
+        write!(
+            line,
+            " refreshes_installed={} sources_changed={}",
+            self.refreshes_installed, self.sources_changed
+        )
+        .unwrap();
+        self.install_board.append_to_hold(line, "install");
+        self.status_board.append_to_hold(line, "status");
     }
 }
 
@@ -849,7 +863,7 @@ impl AppState {
                     timing.append_to_hold(line);
                 }
             });
-        let _ = timing.set(app.settle_source_syncs(synced, now_ms));
+        let _ = timing.set(app.settle_source_syncs_observed(synced, now_ms, true));
     }
 
     fn source_sync_subjects(&mut self, pass: SyncPass, now_ms: i64) -> Vec<SyncSubject> {
@@ -956,22 +970,19 @@ impl AppState {
     /// still the one that was synced: a source removed, moved or rebased
     /// meanwhile is not written. A checkout a cut left is handed to the
     /// service.
-    pub(in crate::app) fn settle_source_syncs(
+    pub(in crate::app) fn settle_source_syncs(&mut self, synced: Vec<Synced>, now_ms: i64) {
+        self.settle_source_syncs_observed(synced, now_ms, false);
+    }
+
+    fn settle_source_syncs_observed(
         &mut self,
         synced: Vec<Synced>,
         now_ms: i64,
+        measure_board: bool,
     ) -> SourceSyncSettlementTiming {
         let install_start = Instant::now();
-        let mut install_reconcile_publish = Duration::ZERO;
-        for sync in synced.iter().filter(|sync| sync.changed_repository()) {
-            if let Some(refresh) = &sync.environments {
-                refresh.install_with_board_note(self, |app, lists| {
-                    let started = Instant::now();
-                    app.note_board_lists_changed(lists);
-                    install_reconcile_publish += started.elapsed();
-                });
-            }
-        }
+        let mut timing = SourceSyncSettlementTiming::default();
+        self.install_source_sync_refreshes(&synced, &mut timing, measure_board);
         let handoff_start = Instant::now();
         for left in synced.iter().filter(|synced| synced.left_the_checkout()) {
             if left.is_current(self) {
@@ -984,22 +995,43 @@ impl AppState {
         let update_start = Instant::now();
         let wrote = self.update_source_sync_statuses(synced, now_ms);
         let persist_start = Instant::now();
-        let (status_persist, status_reconcile_publish) = if wrote {
+        if wrote {
             self.persist_source_syncs();
             let publish_start = Instant::now();
-            self.note_board_lists_changed(BoardLists::PROJECTS);
-            (publish_start - persist_start, publish_start.elapsed())
-        } else {
-            (Duration::ZERO, Duration::ZERO)
-        };
-        SourceSyncSettlementTiming {
-            // Root invalidation can publish the board during each refresh.
-            install: (handoff_start - install_start).saturating_sub(install_reconcile_publish),
-            install_reconcile_publish,
-            checkout_handoff: update_start - handoff_start,
-            status_update: persist_start - update_start,
-            status_persist,
-            status_reconcile_publish,
+            self.note_board_lists_changed_observed(
+                BoardLists::PROJECTS,
+                BoardNoticeTimer(measure_board.then_some(&mut timing.status_board)),
+            );
+            timing.status_reconcile_publish = publish_start.elapsed();
+            timing.status_persist = publish_start - persist_start;
+        }
+        // Root invalidation can publish the board during each refresh.
+        timing.install =
+            (handoff_start - install_start).saturating_sub(timing.install_reconcile_publish);
+        timing.checkout_handoff = update_start - handoff_start;
+        timing.status_update = persist_start - update_start;
+        timing
+    }
+
+    fn install_source_sync_refreshes(
+        &mut self,
+        synced: &[Synced],
+        timing: &mut SourceSyncSettlementTiming,
+        measure_board: bool,
+    ) {
+        for sync in synced.iter().filter(|sync| sync.changed_repository()) {
+            timing.sources_changed += 1;
+            if let Some(refresh) = &sync.environments {
+                let installed = refresh.install_with_board_note(self, |app, lists| {
+                    let started = Instant::now();
+                    app.note_board_lists_changed_observed(
+                        lists,
+                        BoardNoticeTimer(measure_board.then_some(&mut timing.install_board)),
+                    );
+                    timing.install_reconcile_publish += started.elapsed();
+                });
+                timing.refreshes_installed += usize::from(installed);
+            }
         }
     }
 

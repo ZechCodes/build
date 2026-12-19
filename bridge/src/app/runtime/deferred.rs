@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
+mod board_timing;
+pub(in crate::app) use board_timing::{BoardNoticePhase, BoardNoticeTimer, BoardNoticeTiming};
+
 /// Bounded log labels, captured before the worker consumes the job.
 #[derive(Clone, Copy)]
 pub(in crate::app) enum JobKind {
@@ -1223,26 +1226,56 @@ impl AppState {
     /// next board item carries that list in full. Every other board note
     /// moves rows, which ride their own items.
     pub(in crate::app) fn note_board_lists_changed(&self, lists: crate::changes::BoardLists) {
-        if lists.projects || lists.workspaces || lists.environments {
-            if let Err(error) = self.mark_device_lifecycle_dirty() {
-                eprintln!("device sync registry observation: {error}");
+        self.note_board_lists_changed_observed(lists, BoardNoticeTimer::default());
+    }
+
+    pub(in crate::app) fn note_board_lists_changed_observed(
+        &self,
+        lists: crate::changes::BoardLists,
+        mut timer: BoardNoticeTimer<'_>,
+    ) {
+        timer.record(|timing| timing.board_calls += 1);
+        timer.measure(BoardNoticePhase::RegistryMarker, || {
+            if lists.projects || lists.workspaces || lists.environments {
+                if let Err(error) = self.mark_device_lifecycle_dirty() {
+                    eprintln!("device sync registry observation: {error}");
+                }
             }
-        }
-        self.settle_device_lifecycle();
-        self.note_board_lists_while_reconciling(lists);
+        });
+        let mut ran_registry = false;
+        timer.measure(BoardNoticePhase::RegistryReconcile, || {
+            self.settle_device_lifecycle_observed(|| ran_registry = true);
+        });
+        timer.record(|timing| timing.registry_runs += usize::from(ran_registry));
+        self.note_board_lists_while_reconciling_observed(lists, &mut timer);
     }
 
     pub(in crate::app) fn note_board_lists_while_reconciling(
         &self,
         lists: crate::changes::BoardLists,
     ) {
-        if !self.defer_maintenance_notice(lists) {
-            self.publish_read_metadata();
-            self.changes.note_board_lists(lists);
+        self.note_board_lists_while_reconciling_observed(lists, &mut BoardNoticeTimer::default());
+    }
+
+    fn note_board_lists_while_reconciling_observed(
+        &self,
+        lists: crate::changes::BoardLists,
+        timer: &mut BoardNoticeTimer<'_>,
+    ) {
+        let deferred = timer.measure(BoardNoticePhase::NoticeWatchers, || {
+            self.defer_maintenance_notice(lists)
+        });
+        if !deferred {
+            self.publish_read_metadata_observed(timer);
         }
-        // An entity may have arrived with a checkout or left with one: the
-        // watchers follow the board, off this mutex.
-        self.watchers.board_moved(self.worktree_roots());
+        timer.measure(BoardNoticePhase::NoticeWatchers, || {
+            if !deferred {
+                self.changes.note_board_lists(lists);
+            }
+            // An entity may have arrived with a checkout or left with one:
+            // the watchers follow the board, off this mutex.
+            self.watchers.board_moved(self.worktree_roots());
+        });
     }
 
     /// One entity's detail moved: its thread, stages, git state or diff. The

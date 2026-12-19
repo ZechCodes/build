@@ -143,9 +143,9 @@ def diagnostic_tail(stderr, lines=40, *, scrub_line=None):
         line if len(line) <= 4096 else "[oversized diagnostic line omitted]"
         for line in stderr.splitlines()
     )
+    redacted_lines = map(redactor.line, bounded_lines)
+    tail = deque((line for line in redacted_lines if line is not None), maxlen=lines)
+    # Match whole credential fields before extra scrubbing can alter their quoting.
     if scrub_line is not None:
-        bounded_lines = map(scrub_line, bounded_lines)
-    safe_lines = (redactor.line(line) for line in bounded_lines)
-    return "\n".join(
-        deque((line for line in safe_lines if line is not None), maxlen=lines)
-    )
+        return "\n".join(map(scrub_line, tail))
+    return "\n".join(tail)

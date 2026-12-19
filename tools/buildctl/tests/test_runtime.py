@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from buildctl.bridge import redact_install_locations
-from buildctl.runtime import BuildctlError, Runner, diagnostic_tail
+from buildctl.runtime import BuildctlError, LogRedactor, Runner, diagnostic_tail
 
 CARGO = [
     "nice",
@@ -53,8 +53,6 @@ def test_other_command_failure_still_suppresses_diagnostics(monkeypatch):
 
 
 def test_oversized_diagnostic_line_is_omitted_before_redaction(monkeypatch):
-    from buildctl.runtime import LogRedactor, diagnostic_tail
-
     original = LogRedactor.line
 
     def bounded_line(self, text):
@@ -69,8 +67,6 @@ def test_oversized_diagnostic_line_is_omitted_before_redaction(monkeypatch):
 
 
 def test_diagnostics_hide_secret_value_on_following_line():
-    from buildctl.runtime import diagnostic_tail
-
     output = diagnostic_tail(
         "identity_private_key_b64:\nsynthetic-next-line-value\nerror: broken build\n"
     )

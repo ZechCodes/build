@@ -2,13 +2,14 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { hoverNavigationControl, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { assertEdgeInput, mountWorkspaceSwitcher, standPanel, targetPixels } from "./chevronHitTargetHarness.mjs";
+import { assertCoveredByChat, assertEdgeInput, mountWorkspaceSwitcher, standPanel, targetPixels } from "./chevronHitTargetHarness.mjs";
 
 // The conversation floats over the page in the Workspace layout (#1667). Open,
 // its head lies just under the toolbar, where the old rail's did; closed, the
 // page is clear. The Agents overview is the page's own Agents button: the
 // strip's bubble is gone. On a phone the open panel covers that button, so the
-// panel is put away first, as a press on the page would.
+// panel is put away first, as a press on the page would. A phone's open chat
+// fills the screen (#1720): the switcher is covered until the chat's X.
 const openOverview = async (page) => {
   await standPanel(page, "closed");
   await page.locator("#agents-open").click();
@@ -45,6 +46,10 @@ for (const width of [390, 1280]) for (const panel of ["closed", "open"]) for (co
       const switcher = await mountWorkspaceSwitcher(page, basePath, { panel, badge });
       expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
         .toEqual({ layout: "workspace", open: panel === "open" });
+      if (width <= 520 && panel === "open") {
+        await assertCoveredByChat(page, switcher);
+        await standPanel(page, "closed");
+      }
       const pixels = await targetPixels(switcher);
       expect(pixels.width).toBeGreaterThanOrEqual(44);
       expect(pixels.height).toBe(44);
@@ -73,14 +78,15 @@ async function populateConversation(page) {
 }
 
 for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`opens the workspace picker beside an empty phone workspace conversation, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`covers the workspace picker with an empty phone workspace conversation until its X, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind: "workspace" });
-      await assertEdgeInput(page, switcher, "touch");
+      await assertCoveredByChat(page, switcher);
+      await assertEdgeInput(page, switcher, "touch", "closed");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 
-  it(`routes edge taps with scrolled activity behind the phone conversation's glass, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`covers the workspace picker with a scrolled phone conversation until its X, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind: "workspace" });
       await populateConversation(page);
@@ -90,19 +96,21 @@ for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
         body.scrollTop += head.getBoundingClientRect().top - document.querySelector(".rail-head").getBoundingClientRect().top;
       });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch");
+      await assertCoveredByChat(page, switcher);
+      await assertEdgeInput(page, switcher, "touch", "closed");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
 
 
 for (const kind of ["project", "workspace"]) for (const deviceScaleFactor of [1, 2]) for (const badge of [false, true]) {
-  it(`opens the workspace picker beside the phone ${kind} Agents overview, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
+  it(`covers the workspace picker with the phone ${kind} Agents overview until its X, badge ${badge}, DPR ${deviceScaleFactor}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const switcher = await mountWorkspaceSwitcher(page, basePath, { badge, kind });
       await openOverview(page);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await assertEdgeInput(page, switcher, "touch");
+      await assertCoveredByChat(page, switcher);
+      await assertEdgeInput(page, switcher, "touch", "closed");
     }, { width: 390, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }
@@ -153,7 +161,7 @@ for (const content of ["usage banner", "terminal"]) {
 for (const width of [390, 1280]) {
   it(`keeps hover and keyboard focus visible across the workspace switcher target at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const switcher = await mountWorkspaceSwitcher(page, basePath);
+      const switcher = await mountWorkspaceSwitcher(page, basePath, { panel: width <= 520 ? "closed" : "open" });
       await hoverNavigationControl(page, switcher);
       await expect.poll(async () => {
         const hover = await appearance(switcher);

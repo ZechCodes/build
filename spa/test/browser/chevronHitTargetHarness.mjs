@@ -5,10 +5,27 @@ const panelIsOpen = (page) => page.evaluate(() => document.body.classList.contai
 
 /** Put the floating panel where a case wants it, with the toolbar's own inbox
  *  button. Open, the conversation's head sits right under the toolbar, where
- *  the pinned rail's used to (#1667); closed, the page is clear. */
+ *  the pinned rail's used to (#1667); closed, the page is clear. A phone's open
+ *  chat fills the screen over that button, so its own X puts it away (#1720). */
 export async function standPanel(page, panel) {
-  if (await panelIsOpen(page) !== (panel === "open")) await page.locator("#inbox-open").click();
+  if (await panelIsOpen(page) !== (panel === "open")) {
+    const fills = await page.evaluate(() => document.body.hasAttribute("data-panel-fills"));
+    await page.locator(fills ? "#side-panel [data-panel-close]:visible" : "#inbox-open").click();
+  }
   await page.locator(panel === "open" ? "body.panel-open" : "body:not(.panel-open)").waitFor({ state: "attached" });
+}
+
+/** A phone's open chat fills the screen (#1720): the switcher lies under it,
+ *  out of reach of a tap and of the keyboard, until the chat's X puts it away. */
+export async function assertCoveredByChat(page, switcher) {
+  const covered = await switcher.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    button.focus();
+    return { fills: document.body.hasAttribute("data-panel-fills"), inert: Boolean(button.closest("[inert]")),
+      tapLandsInChat: Boolean(hit?.closest("#side-panel")), focused: document.activeElement === button };
+  });
+  expect(covered).toEqual({ fills: true, inert: true, tapLandsInChat: true, focused: false });
 }
 
 export async function mountWorkspaceSwitcher(page, basePath, { panel = "open", badge = false, kind } = {}) {

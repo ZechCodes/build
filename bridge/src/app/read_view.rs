@@ -212,10 +212,10 @@ pub(in crate::app) struct SnapshotDelta {
     histories: BTreeMap<String, Option<Arc<history::SharedHistory>>>,
     observations: Option<Arc<super::observation_reads::ObservationContext>>,
     observation_patch: Option<super::observation_reads::ObservationPatch>,
-    observation_receipts: Option<super::observation_reads::ObservationReceipts>,
+    pub(super) observation_receipts: Option<super::observation_reads::ObservationReceipts>,
     pub(super) owner_receipts: Vec<(String, u64)>,
     pub(super) maintenance_notice: Option<u64>,
-    attention_notice_receipts: Vec<(String, u64)>,
+    pub(super) attention_notice_receipts: Vec<(String, u64)>,
     global: Option<Option<Arc<super::snapshot_projection::incremental::GlobalProjection>>>,
 }
 
@@ -311,11 +311,6 @@ impl SnapshotDelta {
         self.observation_receipts = Some(receipts);
         self
     }
-    pub(in crate::app) fn take_observation_receipts(
-        &mut self,
-    ) -> Option<super::observation_reads::ObservationReceipts> {
-        self.observation_receipts.take()
-    }
 
     pub(in crate::app) fn set_attention_notice_receipts(
         mut self,
@@ -323,10 +318,6 @@ impl SnapshotDelta {
     ) -> Self {
         self.attention_notice_receipts = receipts;
         self
-    }
-
-    pub(in crate::app) fn take_attention_notice_receipts(&mut self) -> Vec<(String, u64)> {
-        std::mem::take(&mut self.attention_notice_receipts)
     }
 
     pub fn set_facts(mut self, facts: Arc<super::facts::PushFacts>) -> Self {
@@ -353,7 +344,7 @@ impl SnapshotDelta {
 pub(super) enum DeltaStep {
     Checks,
     Swap,
-    Drop,
+    Retire(Arc<ReadView>),
 }
 
 #[derive(Clone, Default)]
@@ -394,38 +385,42 @@ impl ReadViewSlot {
     /// Publish every owner together or reject the entire stale candidate.
     /// Tombstones retain their versions, so old refreshes cannot resurrect rows.
     pub fn publish_delta(&self, delta: SnapshotDelta) -> bool {
-        self.publish_delta_observed(delta, |_| {})
+        self.publish_delta_observed(&delta, |_| {})
     }
 
     pub(super) fn publish_delta_observed(
         &self,
-        delta: SnapshotDelta,
+        delta: &SnapshotDelta,
         mut finished: impl FnMut(DeltaStep),
     ) -> bool {
-        let accepted = loop {
+        loop {
             let previous = self.root.load_full();
-            let valid = previous.accepts(&delta);
+            let valid = previous.accepts(delta);
             finished(DeltaStep::Checks);
             if !valid {
-                break false;
+                finished(DeltaStep::Retire(previous));
+                return false;
             }
             let mut next = (*previous).clone();
-            next.apply(&delta);
-            let replaced = self.root.compare_and_swap(&previous, Arc::new(next));
+            next.apply(delta);
+            // Keep the attempted root alive even when the CAS loses. Maintenance
+            // retains the roots until unlock, synchronous callers drop inline.
+            let next = Arc::new(next);
+            let replaced = self.root.compare_and_swap(&previous, Arc::clone(&next));
             let won = Arc::ptr_eq(&previous, &replaced);
             finished(DeltaStep::Swap);
-            // Release both references in the original order before the next
-            // attempt. The last release can destroy an entire old root.
-            drop(replaced);
-            drop(previous);
             if won {
-                break true;
+                // The guard refers to the same allocation as previous.
+                drop(replaced);
+            } else {
+                finished(DeltaStep::Retire(arc_swap::Guard::into_inner(replaced)));
             }
-            finished(DeltaStep::Drop);
-        };
-        drop(delta);
-        finished(DeltaStep::Drop);
-        accepted
+            finished(DeltaStep::Retire(previous));
+            finished(DeltaStep::Retire(next));
+            if won {
+                return true;
+            }
+        }
     }
 }
 

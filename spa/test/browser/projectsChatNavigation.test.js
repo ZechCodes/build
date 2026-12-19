@@ -264,6 +264,16 @@ it.each([
         expect(dot.y).toBeGreaterThanOrEqual(branch.y);
         expect(dot.y + dot.height).toBeLessThanOrEqual(branch.y + branch.height);
       }
+      if (preferred === "one") {
+        const firstMessage = kind === "agent" ? host.getByText(`Message from ${fixture[0].name}`, { exact: true })
+          : host.locator(".task-chat-message").first();
+        await firstMessage.waitFor();
+        expect((await firstMessage.boundingBox()).y).toBeGreaterThanOrEqual(measured.header.bottom);
+        await back.focus();
+        await page.keyboard.press("Tab");
+        const next = kind === "agent" ? head.getByRole("button", { name: "Secrets this agent can use" }) : open;
+        expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
+      }
       const layoutFocused = () => layout.evaluate((node) => node === document.activeElement);
       await open.focus();
       await page.keyboard.press("Tab");

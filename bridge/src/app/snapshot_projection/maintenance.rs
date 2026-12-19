@@ -15,7 +15,7 @@ use timings::{InstallTimings, PublishTimings};
 pub(in crate::app) struct MaintenanceInputs {
     board: crate::app::board::BoardRefresh,
     workspaces: crate::app::workspaces::WorkspaceSnapshotRefresh,
-    projects: super::ProjectSnapshotRefresh,
+    projects: super::source_publication::PeriodicSources,
     tasks: super::task_observations::ProjectTaskRefresh,
     observations: super::observations::SnapshotObservationRefresh,
 }
@@ -23,7 +23,7 @@ pub(in crate::app) struct MaintenanceInputs {
 pub(in crate::app) struct MaintenanceResults {
     board: crate::app::board::BoardChanges,
     workspaces: crate::app::workspaces::WorkspaceChanges,
-    projects: super::RenderedProjectSnapshotRefresh,
+    projects: super::source_publication::LoadedSources,
     tasks: super::task_observations::LoadedProjectTaskRefresh,
     observations: super::observations::RenderedSnapshotObservations,
 }
@@ -68,7 +68,7 @@ impl MaintenanceInstall<'_> {
         self.0.install_snapshot_observations(results.observations);
         self.0.claim_board_refresh(results.board, jobs);
         self.0.install_project_task_refresh(results.tasks);
-        self.0.install_project_snapshot_refresh(results.projects);
+        results.projects.install(self.0);
     }
 }
 
@@ -101,7 +101,7 @@ impl AppState {
         MaintenanceInputs {
             workspaces: self.capture_workspace_snapshot_refresh(),
             board: self.capture_board_refresh(),
-            projects: self.capture_project_snapshot_refresh(),
+            projects: super::source_publication::PeriodicSources::capture(self),
             tasks: self.capture_project_task_refresh(),
             observations: self.capture_snapshot_observations(),
         }

@@ -564,12 +564,6 @@ impl AppState {
     pub(in crate::app) fn cached_external_worktrees_json(&self) -> ExternalWorktreeRows {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.board_external_rows");
-        let attention_of = self
-            .board
-            .attention()
-            .attention_ids()
-            .map(|id| (id.to_owned(), self.attention_json(id)))
-            .collect::<HashMap<_, _>>();
         // The single-row reader uses the first matching registry entry, even
         // when several agents share a root and report different statuses.
         let agent_signals = self
@@ -604,7 +598,10 @@ impl AppState {
                             .get(&worktree.id)
                             .copied()
                             .unwrap_or((false, false)),
-                        attention_of.get(&worktree.id).cloned(),
+                        self.board
+                            .attention()
+                            .attention(&worktree.id)
+                            .map(|_| self.attention_json(&worktree.id)),
                     )
                 });
                 rows.rows.push(row.clone());

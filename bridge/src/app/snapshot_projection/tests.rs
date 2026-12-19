@@ -115,6 +115,36 @@ fn delayed_project_probe_cannot_replace_a_newer_observation() {
 }
 
 #[test]
+fn maintenance_install_preserves_newer_project_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("plain");
+    std::fs::create_dir(&repo).unwrap();
+    let mut app = fixture(root.path());
+    let project = app.add_project(repo, "main".into());
+    app.initialize_snapshot_projection();
+    let delayed = app.capture_maintenance_inputs().load();
+    let mut newer = app.read_view.load().get("project.list", "").unwrap()["projects"][0].clone();
+    newer["sources"][0]["remote"] = json!("newly-observed-origin");
+    newer["isolation_available"]["rift"] = json!(true);
+    app.record_project_snapshot_observation(app.project_for(&project).unwrap(), &newer);
+    let projection = app.install_maintenance_results(delayed).unwrap();
+    let expected = app.snapshot_project_list();
+    assert_eq!(
+        expected["projects"][0]["sources"][0]["remote"],
+        "newly-observed-origin"
+    );
+    assert_eq!(expected["projects"][0]["isolation_available"]["rift"], true);
+    let environments = app.snapshot_environment_list();
+    app.publish_prepared_snapshot_projection(projection.assemble());
+    let view = app.read_view.load();
+    assert_eq!(view.get("project.list", "").unwrap().as_ref(), &expected);
+    assert_eq!(
+        view.get("board.list", "").unwrap()["environments"],
+        environments["environments"]
+    );
+}
+
+#[test]
 fn owner_projection_uses_the_observed_branch_until_a_producer_refreshes_it() {
     let root = tempfile::tempdir().unwrap();
     let repo = crate::git_fixture::init_repo_named(root.path(), "branch-repo");

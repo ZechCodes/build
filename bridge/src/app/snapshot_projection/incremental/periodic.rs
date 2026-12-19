@@ -49,7 +49,7 @@ impl AppState {
         let workspaces = capture_workspaces(self, &cache, changed);
         let details = self.capture_workspace_snapshot_details(&base, changed, &mut captures);
         let inputs = ListInputs::capture(self);
-        let mut facts = self.capture_periodic_facts(&base.facts, changed);
+        let facts = self.capture_periodic_facts(&base.facts, changed);
         let delta = self.prepare_native_project_snapshots(delta, &base);
         let delta = self.prepare_observation_inputs(delta, &base);
         let delta = self.prepare_attention_notice_receipts(delta, changed);
@@ -68,6 +68,7 @@ impl AppState {
             "full"
         };
         let assemble = Box::new(move || {
+            let mut facts = facts();
             let digests = captures.render();
             runs(&mut cache, &mut facts, &digests);
             board(&mut cache);
@@ -232,7 +233,7 @@ fn capture_board(app: &AppState) -> impl FnOnce(&mut GlobalProjection) + Send + 
     let tasks = app.snapshot_watched_task_shared_rows();
     let pending = app.pending_rows_json();
     let usage = app.usage_limits_json();
-    let mut environments = app.snapshot_environment_list();
+    let environments = app.capture_environment_rows();
     move |cache| {
         cache.tasks = rows::tasks(tasks, &cache.tasks);
         cache.captures = crate::branch::fold_work_items(captures)
@@ -258,7 +259,7 @@ fn capture_board(app: &AppState) -> impl FnOnce(&mut GlobalProjection) + Send + 
             ("scanning", Value::Bool(checkouts.scanning)),
             ("pending", Value::Array(pending)),
             ("usage_limits", usage),
-            ("environments", environments["environments"].take()),
+            ("environments", environments()),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), SharedJson::value(v)))

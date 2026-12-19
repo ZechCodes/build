@@ -587,7 +587,7 @@ pub(in crate::app) fn entity_facts(
 
 impl AppState {
     pub(in crate::app) fn push_facts_shared_snapshot(&self, lists: SharedJson) -> PushFacts {
-        self.capture_owner_facts(&self.read_view.load().facts, lists, None, |id| {
+        self.capture_owner_facts(&self.read_view.load().facts, lists, None, &|id| {
             self.entity_state_shared_item(id)
         })()
     }

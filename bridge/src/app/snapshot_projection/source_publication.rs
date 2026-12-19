@@ -1,6 +1,8 @@
 //! The sole insertion point for producer-owned source remote observations.
+mod periodic;
 use super::*;
 use crate::app::projects::ProjectSource;
+pub(super) use periodic::{LoadedSources, PeriodicSources};
 use std::path::Path;
 
 type SourceInput = (String, String, bool);

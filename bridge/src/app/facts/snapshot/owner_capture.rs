@@ -11,7 +11,7 @@ impl AppState {
         lists: SharedJson,
         owners: &BTreeSet<String>,
     ) -> PushFacts {
-        self.capture_owner_facts(&self.read_view.load().facts, lists, Some(owners), |id| {
+        self.capture_owner_facts(&self.read_view.load().facts, lists, Some(owners), &|id| {
             self.entity_state_shared_item(id)
         })()
     }
@@ -23,7 +23,7 @@ impl AppState {
     ) -> impl FnOnce() -> PushFacts + Send + 'static {
         // The worker supplies the very same named leaf for the board winner
         // and push state. Do not render it here, even through a checkout alias.
-        self.capture_owner_facts(previous, SharedJson::default(), owners, |id| {
+        self.capture_owner_facts(previous, SharedJson::default(), owners, &|id| {
             if self
                 .runs
                 .get(id)
@@ -41,7 +41,7 @@ impl AppState {
         previous: &Arc<PushFacts>,
         lists: SharedJson,
         changed: Option<&BTreeSet<String>>,
-        state: impl Fn(&str) -> Option<SharedJson>,
+        state: &dyn Fn(&str) -> Option<SharedJson>,
     ) -> impl FnOnce() -> PushFacts + Send + 'static {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.push_facts");

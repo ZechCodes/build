@@ -735,8 +735,9 @@ impl AppState {
 pub(in crate::app) fn shell_tab_rows(tabs: &[ShellTabFact], scope: &TerminalScope) -> Vec<Value> {
     let sized = tabs
         .iter()
+        .filter(|tab| tab_matches_scope(tab, scope))
         .filter_map(|tab| Some((tab, tab.screen.as_ref()?.size())));
-    render_shell_tab_rows(sized, scope)
+    render_shell_tab_rows(sized)
 }
 
 /// A candidate owns one observation of membership and dimensions for all
@@ -751,18 +752,26 @@ pub(in crate::app) fn capture_shell_tab_rows(
             Some((tab, size))
         })
         .collect::<Vec<_>>();
-    move |scope| render_shell_tab_rows(sized.iter().map(|(tab, size)| (tab, *size)), scope)
+    move |scope| {
+        render_shell_tab_rows(
+            sized
+                .iter()
+                .filter(|(tab, _)| tab_matches_scope(tab, scope))
+                .map(|(tab, size)| (tab, *size)),
+        )
+    }
+}
+
+fn tab_matches_scope(tab: &ShellTabFact, scope: &TerminalScope) -> bool {
+    tab.key.root == scope.root && scope.accepts(tab.project_source.as_ref())
 }
 
 fn render_shell_tab_rows<'a>(
     tabs: impl Iterator<Item = (&'a ShellTabFact, (u16, u16))>,
-    scope: &TerminalScope,
 ) -> Vec<Value> {
     #[cfg(test)]
     crate::app::snapshot_projection::work_counts::install::charge("terminal rows");
     let mut terminals: Vec<(u64, Value)> = tabs
-        .filter(|(tab, _)| tab.key.root == scope.root)
-        .filter(|(tab, _)| scope.accepts(tab.project_source.as_ref()))
         .map(|(tab, (cols, rows))| {
             (
                 term_id_suffix(&tab.key.tab_id),

@@ -88,6 +88,37 @@ it("drops a project filter that the chosen device does not offer", () => {
   expect(names("#group-unread")).toEqual(["Wave"]);
 });
 
+it("shows collapsed unread activity for matching conversations on each device", () => {
+  mount();
+  const feed = twoDevices();
+  feed.projects[1] = { ...feed.projects[1], name: feed.projects[0].name };
+  feed.tasks = [{ taskId: "quiet-task", title: "Quiet task", deviceId: "laptop",
+    projectId: "project-1", projectKey: "laptop/project-1", unreadCount: 0 }];
+  extra = { feed, face: "projects", folds: new Map([["laptop/project-1", true], ["server/project-1", true]]) };
+  update();
+  const heading = (device) => list.querySelector(`[data-inbox-group="project:${device}/project-1"] .conversation-heading`);
+  const unread = (device) => heading(device)?.getAttribute("aria-label").includes("unread activity");
+  expect(unread("laptop")).toBe(true);
+  expect(unread("server")).toBe(true);
+  const server = feed.items.find(row => row.deviceId === "server");
+  server.agents[0].ended_at = new Date(NOW).toISOString();
+  update();
+  expect(unread("laptop")).toBe(true);
+  expect(unread("server")).toBe(false);
+  choose("device", "laptop");
+  expect(heading("server")).toBeNull();
+  choose("project", "laptop/project-1");
+  expect(unread("laptop")).toBe(true);
+  choose("kind", "task");
+  expect(unread("laptop")).toBe(false);
+  expect(heading("laptop").getAttribute("aria-label")).toContain("1 conversation");
+  choose("kind", "");
+  expect(unread("laptop")).toBe(true);
+  update({ face: "inbox" });
+  expect(list.querySelector('[data-inbox-group="unread"] .conversation-heading').getAttribute("aria-label"))
+    .toBe("Unread, 1 conversation");
+});
+
 it("lets a shell own the device filter", () => {
   const onDeviceFilter = vi.fn((id) => { extra = { deviceFilter: id }; });
   mount({ onDeviceFilter });

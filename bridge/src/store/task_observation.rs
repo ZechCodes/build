@@ -41,12 +41,15 @@ impl ReadTransaction<'_> {
         current: &Task,
         proposed: &Task,
     ) -> Result<Option<BTreeSet<String>>, StoreError> {
-        if !current.links.workspace_ids.is_empty()
-            || self.load_review_summary(&current.id)?.is_some()
-        {
+        if !current.links.workspace_ids.is_empty() || self.has_review_header(&current.id)? {
             return Ok(None);
         }
         let mut affected = self.tracker_task_neighbors(&current.id)?;
+        if current.title != proposed.title {
+            // The rename updates these inbox rows. A concurrent publication
+            // of one of the children can carry the previous parent digest.
+            self.include_watched_children(current, &mut affected)?;
+        }
         if let Some(parent) = &current.links.parent_task_id {
             let ancestors = super::task_stalls::task_ancestor_ids(self.connection(), &current.id)?;
             if !ancestors.contains(parent) {
@@ -66,6 +69,24 @@ impl ReadTransaction<'_> {
             }
         }
         Ok(Some(affected))
+    }
+
+    fn include_watched_children(
+        &self,
+        parent: &Task,
+        affected: &mut BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        let mut statement = self.connection().prepare_cached(
+            "SELECT id FROM tracker_tasks WHERE project_key = ?1
+               AND CASE WHEN json_valid(record) THEN json_extract(record, '$.links.parent_task_id') END = ?2
+               AND json_extract(record, '$.watched') = 1",
+        )?;
+        for child in
+            statement.query_map(params![parent.project_path, parent.id], |row| row.get(0))?
+        {
+            affected.insert(child?);
+        }
+        Ok(())
     }
 
     pub(crate) fn tracker_task_publication(

@@ -194,7 +194,12 @@ fn availability_bypass_for(mixed: impl Fn(&Path) -> String) {
     let (dir, project) = init_repo();
     let bin = dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
-    counting_rift(&bin.join("rift"), &dir.path().join("calls"), "", COMPLETE_HELP);
+    counting_rift(
+        &bin.join("rift"),
+        &dir.path().join("calls"),
+        "",
+        COMPLETE_HELP,
+    );
     let mixed = mixed(&bin);
 
     run_child(
@@ -256,7 +261,10 @@ fn relative_projects_child(complete: &Path, root: &Path) {
 fn mixed_search_path_child(project: &Path, root: &Path) {
     let mixed = std::env::var_os("PATH").unwrap();
     let absolute = std::env::var_os(CHILD_ABSOLUTE_BIN).unwrap();
-    let calls = child_path(CHILD_ABSOLUTE_BIN).parent().unwrap().join("calls");
+    let calls = child_path(CHILD_ABSOLUTE_BIN)
+        .parent()
+        .unwrap()
+        .join("calls");
     let mut counts = Vec::new();
     for search_path in [&mixed, &absolute, &mixed, &absolute] {
         std::env::set_var("PATH", search_path);

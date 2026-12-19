@@ -17,8 +17,8 @@ use crate::app::workspaces::filesystem_claims::{
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::source_sync::{
-    sync_base_for_a_cut, sync_base_observing_refs, Failure, Fetch, SyncOutcome, SyncReport,
-    CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
+    sync_base_for_a_cut, sync_base_observing_git, Failure, Fetch, GitSyncObservation, SyncOutcome,
+    SyncReport, CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
 };
 use crate::timing::LoggedAppLock;
 use crate::workspace::{TopologyRevision, WorkspaceSource};
@@ -213,7 +213,7 @@ pub(in crate::app) enum SyncOrigin {
 pub(in crate::app) struct Synced {
     subject: SyncSubject,
     report: SyncReport,
-    refs_changed: bool,
+    git_observation: Option<GitSyncObservation>,
     start: Option<String>,
     environments: Option<crate::app::snapshot_projection::RepositoryRefresh>,
     moves: Vec<TopologyRevision>,
@@ -286,18 +286,22 @@ struct SourceSyncInstallTiming {
 
 impl SourceSyncInstallTiming {
     fn install_refreshes(&mut self, app: &mut AppState, synced: &[Synced]) -> BoardLists {
-        let mut roots = Vec::new();
+        use crate::app::snapshot_projection::SourceSyncRepositoryChanges;
+
+        let mut changes = SourceSyncRepositoryChanges::default();
         for sync in synced {
-            let Some(refresh) = &sync.environments else {
+            let (Some(refresh), Some(git)) = (&sync.environments, &sync.git_observation) else {
                 continue;
             };
-            let installed = refresh.install_for_source_sync(
-                app,
-                sync.is_current(app),
-                sync.refs_changed,
-                &mut roots,
-            );
-            if installed || sync.refs_changed {
+            let current = sync.is_current(app);
+            let git_changed = if current {
+                app.accept_source_sync_git_inputs(&sync.subject.path, git)
+            } else {
+                git.may_have_mutated()
+            };
+            let installed =
+                refresh.install_for_source_sync(app, current, git_changed, &mut changes);
+            if installed || git_changed {
                 self.sources_changed += 1;
                 #[cfg(test)]
                 tests::record_service_counter_writes(1, 0);
@@ -308,11 +312,7 @@ impl SourceSyncInstallTiming {
                 tests::record_service_counter_writes(0, 1);
             }
         }
-        roots.sort();
-        roots.dedup();
-        let mut lists = BoardLists::default();
-        app.invalidate_observed_repository_roots_with(&roots, |_, changed| lists.merge(changed));
-        lists
+        changes.finish(app)
     }
 
     fn append_to_hold(&self, line: &mut String) {
@@ -384,7 +384,7 @@ fn sync_for_the_service(
     git_wait: Duration,
     registrations: &Arc<GitRegistrations>,
 ) -> Option<Synced> {
-    let (filesystem, moves, common_dir) = {
+    let (filesystem, moves, common_dir, baseline) = {
         let mut app = state.lock().unwrap();
         subject.validate(&app).ok()?;
         let git = GitSourceFootprint::new(subject.path.clone(), Arc::clone(registrations));
@@ -401,7 +401,8 @@ fn sync_for_the_service(
         };
         let common_dir = git.common_dir().map(std::path::Path::to_owned);
         let lease = (!already_claimed).then(|| app.claim_source_sync_filesystem(git));
-        (lease, moves, common_dir)
+        let baseline = app.source_sync_git_inputs.get(&subject.path).cloned();
+        (lease, moves, common_dir, baseline)
     };
     let report = (|| -> Result<_, String> {
         let held = acquire_validated(
@@ -418,13 +419,14 @@ fn sync_for_the_service(
         {
             return Err(super::MOVED_GIT_SOURCE.to_string());
         }
-        Ok(sync_base_observing_refs(
+        Ok(sync_base_observing_git(
             &subject.path,
             &subject.base_branch,
             subject.fetch,
+            baseline,
         ))
     })();
-    let Ok((report, refs_changed)) = report else {
+    let Ok((report, git_observation)) = report else {
         // The Git guard has dropped. Recheck the captured source before
         // returning a blocked manual request to the next service pass.
         drop(filesystem);
@@ -433,12 +435,15 @@ fn sync_for_the_service(
         }
         return None;
     };
-    let refresh = state.lock().unwrap().capture_repository_refresh();
-    refresh.observe(std::slice::from_ref(&subject.path));
+    let refresh = state
+        .lock()
+        .unwrap()
+        .capture_source_sync_repository_refresh();
+    refresh.observe_for_source_sync(&subject.path);
     Some(Synced {
         subject,
         report,
-        refs_changed,
+        git_observation: Some(git_observation),
         start: None,
         environments: Some(refresh),
         moves,
@@ -487,7 +492,7 @@ fn sync_for_a_cut(subject: SyncSubject, deadline: Instant) -> Result<Synced, Str
     Ok(Synced {
         subject,
         report,
-        refs_changed: false,
+        git_observation: None,
         start: Some(start),
         environments: None,
         moves: Vec::new(),
@@ -918,9 +923,30 @@ impl AppState {
         let _ = timing.set((phases, install, status));
     }
 
+    fn accept_source_sync_git_inputs(
+        &mut self,
+        path: &std::path::Path,
+        git: &GitSyncObservation,
+    ) -> bool {
+        let previous = self.source_sync_git_inputs.get(path);
+        let changed = git.differs_from(previous);
+        if let Some(accepted) = git.accepted_inputs() {
+            self.source_sync_git_inputs
+                .insert(path.to_owned(), accepted);
+        } else {
+            self.source_sync_git_inputs.remove(path);
+        }
+        changed
+    }
+
     fn source_sync_subjects(&mut self, pass: SyncPass, now_ms: i64) -> Vec<SyncSubject> {
         // The timer is the one look that needs nobody to ask.
         self.revive_parked_projects();
+        if !self.source_sync_git_inputs.is_empty() {
+            let paths = self.projects.live_source_paths().collect::<HashSet<_>>();
+            self.source_sync_git_inputs
+                .retain(|path, _| paths.contains(path.as_path()));
+        }
         let requested = std::mem::take(&mut self.source_sync_requested);
         let fetch = Fetch::Within(SERVICE_FETCH_DEADLINE);
         let mut subjects: Vec<_> = requested.into_values().collect();
@@ -1119,18 +1145,30 @@ impl AppState {
                 continue;
             }
             let subject = &sync.subject;
-            let Some(source) = self.sync_reference_mut(&subject.project_id, &subject.source_id)
-            else {
+            let Some(next) = self.next_source_sync_status(&sync, now_ms, skip_unchanged) else {
                 continue;
             };
-            let next = SyncStatus::after(source.sync_status.as_ref(), &sync.report, now_ms);
-            if skip_unchanged && source.sync_status.as_ref() == Some(&next) {
-                continue;
+            if let Some(source) = self.sync_reference_mut(&subject.project_id, &subject.source_id) {
+                source.sync_status = Some(next);
+                wrote = true;
             }
-            source.sync_status = Some(next);
-            wrote = true;
         }
         wrote
+    }
+
+    fn next_source_sync_status(
+        &self,
+        sync: &Synced,
+        now_ms: i64,
+        skip_unchanged: bool,
+    ) -> Option<SyncStatus> {
+        let subject = &sync.subject;
+        let previous = self
+            .sync_reference(&subject.project_id, &subject.source_id)?
+            .sync_status
+            .as_ref();
+        let next = SyncStatus::after(previous, &sync.report, now_ms);
+        (!skip_unchanged || previous != Some(&next)).then_some(next)
     }
 
     /// `project.sync_source` — sync one source now, whatever the setting

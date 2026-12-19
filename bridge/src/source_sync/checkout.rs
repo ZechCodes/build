@@ -44,6 +44,7 @@ pub(super) fn fast_forward_checkout(
     path: &Path,
     tracking: &str,
     cap: Duration,
+    checkout_attempted: &mut bool,
 ) -> Step<()> {
     refuse_uncommitted(repo)?;
     let merge = [
@@ -53,6 +54,7 @@ pub(super) fn fast_forward_checkout(
         "--quiet",
         tracking,
     ];
+    *checkout_attempted = true;
     let started = SystemTime::now();
     match sync_git_within(path, &merge, cap) {
         Ok(output) if output.status.success() => Ok(()),

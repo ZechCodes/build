@@ -27,6 +27,8 @@
 mod checkout;
 mod git;
 mod in_progress;
+mod observation;
+pub(crate) use observation::{GitSyncInputs, GitSyncObservation};
 mod reason;
 #[cfg(test)]
 mod tests;
@@ -38,8 +40,8 @@ use crate::remote_url::usable_remote_url;
 use git::{sync_git, sync_git_within};
 pub use reason::without_credentials;
 use reason::{fetch_failure, fetch_timeout};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// An unfinished Git operation on a named branch in any checkout of a source.
@@ -136,36 +138,26 @@ pub fn sync_base(path: &Path, base_branch: &str, fetch: Fetch) -> SyncReport {
     )
 }
 
-/// Observe ref changes, including when a fetch updates configured mappings
-/// in addition to the tracking ref named on its command line.
-/// The caller holds the common Git directory lock throughout.
-pub(crate) fn sync_base_observing_refs(
+/// Record mutations and Git projection inputs while the caller holds the
+/// common Git directory lock.
+pub(crate) fn sync_base_observing_git(
     path: &Path,
     base_branch: &str,
     fetch: Fetch,
-) -> (SyncReport, bool) {
-    let mut refs_changed = false;
+    baseline: Option<Arc<GitSyncInputs>>,
+) -> (SyncReport, GitSyncObservation) {
+    let before = GitSyncInputs::read(path).ok();
+    let mut checkout_attempted = false;
     let report = run_base_sync(
         path,
         base_branch,
         Checkout::Within(checkout::CHECKOUT_CAP),
-        |sync, report| {
-            if matches!(fetch, Fetch::Skip) {
-                let result = sync.run(fetch, report);
-                refs_changed = matches!(result, Ok(SyncOutcome::FastForwarded { .. }));
-                return result;
-            }
-            let before = sync.ref_tips();
-            let result = sync.run(fetch, report);
-            refs_changed = match (before, sync.ref_tips()) {
-                (Ok(before), Ok(after)) => before != after,
-                // An unreadable ref cannot establish that it stayed put.
-                _ => report.fetched || matches!(result, Ok(SyncOutcome::FastForwarded { .. })),
-            };
-            result
-        },
+        |sync, report| sync.run(fetch, report, &mut checkout_attempted),
     );
-    (report, refs_changed)
+    (
+        report,
+        GitSyncObservation::new(path, before, baseline, checkout_attempted),
+    )
 }
 
 /// [`sync_base`] for a workspace cut: the fetch and a move of the ref alone,
@@ -190,7 +182,7 @@ fn sync_base_capped(
 
 fn sync_base_with(path: &Path, base_branch: &str, fetch: Fetch, checkout: Checkout) -> SyncReport {
     run_base_sync(path, base_branch, checkout, |sync, report| {
-        sync.run(fetch, report)
+        sync.run(fetch, report, &mut false)
     })
 }
 
@@ -248,7 +240,19 @@ enum RefTip {
     Symbolic(Vec<u8>),
 }
 
-type RefTips = BTreeMap<Vec<u8>, RefTip>;
+impl RefTip {
+    fn of(reference: &git2::Reference<'_>) -> Result<Self, git2::Error> {
+        reference
+            .target()
+            .map(Self::Object)
+            .or_else(|| {
+                reference
+                    .symbolic_target_bytes()
+                    .map(|name| Self::Symbolic(name.to_vec()))
+            })
+            .ok_or_else(|| git2::Error::from_str("ref has no target"))
+    }
+}
 
 impl<'a> BaseSync<'a> {
     fn prepare(path: &'a Path, base: &'a str, checkout: Checkout) -> Step<Self> {
@@ -287,7 +291,12 @@ impl<'a> BaseSync<'a> {
         })
     }
 
-    fn run(&self, fetch: Fetch, report: &mut SyncReport) -> Step<SyncOutcome> {
+    fn run(
+        &self,
+        fetch: Fetch,
+        report: &mut SyncReport,
+        checkout_attempted: &mut bool,
+    ) -> Step<SyncOutcome> {
         if let Fetch::Within(deadline) = fetch {
             self.fetch(deadline)?;
             report.fetched = true;
@@ -316,7 +325,7 @@ impl<'a> BaseSync<'a> {
                 self.base, self.remote
             )));
         }
-        self.fast_forward(&repo, local, upstream)?;
+        self.fast_forward(&repo, local, upstream, checkout_attempted)?;
         report.behind = 0;
         Ok(SyncOutcome::FastForwarded { commits: behind })
     }
@@ -329,26 +338,6 @@ impl<'a> BaseSync<'a> {
     /// `git fetch` would write for it.
     fn tracking_ref(&self) -> String {
         format!("refs/remotes/{}/{}", self.remote, self.followed)
-    }
-
-    fn ref_tips(&self) -> Result<RefTips, git2::Error> {
-        let repo = git2::Repository::open(self.path)?;
-        let references = repo.references()?;
-        references
-            .map(|reference| {
-                let reference = reference?;
-                let tip = reference
-                    .target()
-                    .map(RefTip::Object)
-                    .or_else(|| {
-                        reference
-                            .symbolic_target_bytes()
-                            .map(|name| RefTip::Symbolic(name.to_vec()))
-                    })
-                    .ok_or_else(|| git2::Error::from_str("ref has no target"))?;
-                Ok((reference.name_bytes().to_vec(), tip))
-            })
-            .collect()
     }
 
     fn no_followed_branch(&self) -> String {
@@ -385,15 +374,25 @@ impl<'a> BaseSync<'a> {
         }
     }
 
-    fn fast_forward(&self, repo: &git2::Repository, old: git2::Oid, new: git2::Oid) -> Step<()> {
+    fn fast_forward(
+        &self,
+        repo: &git2::Repository,
+        old: git2::Oid,
+        new: git2::Oid,
+        checkout_attempted: &mut bool,
+    ) -> Step<()> {
         if let Some(unfinished) = in_progress::unfinished_on(repo, self.base) {
             return Err(SyncOutcome::Skipped(unfinished));
         }
         match Placement::of(self.path, &self.local_ref())? {
             Placement::Here => match self.checkout {
-                Checkout::Within(cap) => {
-                    checkout::fast_forward_checkout(repo, self.path, &self.tracking_ref(), cap)
-                }
+                Checkout::Within(cap) => checkout::fast_forward_checkout(
+                    repo,
+                    self.path,
+                    &self.tracking_ref(),
+                    cap,
+                    checkout_attempted,
+                ),
                 Checkout::Leave => {
                     checkout::refuse_what_would_stop(repo, old, new)?;
                     Err(SyncOutcome::CheckoutLeft {

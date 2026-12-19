@@ -91,7 +91,7 @@ impl Fixture {
             vec![Synced {
                 subject,
                 report,
-                refs_changed: false,
+                git_observation: None,
                 start: None,
                 environments: None,
                 moves: Vec::new(),
@@ -416,7 +416,7 @@ fn cut_settlement_does_not_collect_service_sync_counters() {
         vec![Synced {
             subject,
             report: up_to_date(),
-            refs_changed: false,
+            git_observation: None,
             start: None,
             environments: Some(refresh),
             moves: Vec::new(),
@@ -856,7 +856,7 @@ fn cut_settlement_does_not_request_sync_for_a_moved_source() {
                 behind: 1,
                 fetched: true,
             },
-            refs_changed: false,
+            git_observation: None,
             start: None,
             environments: None,
             moves: Vec::new(),
@@ -872,3 +872,5 @@ fn cut_settlement_does_not_request_sync_for_a_moved_source() {
         "settling a saved input queued a sync of the replacement repository"
     );
 }
+
+mod publication;

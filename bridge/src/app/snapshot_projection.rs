@@ -11,7 +11,7 @@ use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTiming};
 use super::workspaces::ProjectionOwnership;
 use super::{AppState, BoardWarmupTimings, ProjectListRow};
 pub(in crate::app) use repository_refresh::affected_repository_roots;
-pub(in crate::app) use repository_refresh::RepositoryRefresh;
+pub(in crate::app) use repository_refresh::{RepositoryRefresh, SourceSyncRepositoryChanges};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;

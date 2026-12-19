@@ -210,6 +210,29 @@ impl AppState {
     /// and aliases of the same checkout share the invalidation.
     pub(in crate::app) fn invalidate_snapshot_checkout_observations(&self, root: &std::path::Path) {
         let root = self.snapshot_root(root);
+        self.invalidate_checkout_observations(|path| self.snapshot_root(path) == root);
+    }
+
+    pub(in crate::app) fn invalidate_source_sync_checkout_observations(
+        &self,
+        roots: &std::collections::BTreeSet<std::path::PathBuf>,
+    ) {
+        let cached = roots
+            .iter()
+            .map(|root| self.cached_snapshot_root(root))
+            .collect::<std::collections::BTreeSet<_>>();
+        let matches = |path: &std::path::Path| {
+            roots.contains(path) || cached.contains(&self.cached_snapshot_root(path))
+        };
+        self.invalidate_checkout_observations(matches);
+        for (entity, path) in self.worktree_roots() {
+            if matches(&path) {
+                self.changes.note_kind(&entity, crate::changes::Kind::Git);
+            }
+        }
+    }
+
+    fn invalidate_checkout_observations(&self, matches: impl Fn(&std::path::Path) -> bool) {
         self.read_view.publish_current(|current, version| {
             let entities =
                 current
@@ -217,13 +240,9 @@ impl AppState {
                     .subjects
                     .iter()
                     .filter(|(entity, subject)| {
-                        self.snapshot_root(&subject.root) == root
+                        matches(&subject.root)
                             || current.facts.summaries.get(*entity).is_some_and(
-                                |(_, repositories)| {
-                                    repositories
-                                        .iter()
-                                        .any(|repository| self.snapshot_root(repository) == root)
-                                },
+                                |(_, repositories)| repositories.iter().any(|root| matches(root)),
                             )
                     })
                     .map(|(entity, _)| entity.clone())

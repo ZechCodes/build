@@ -600,6 +600,8 @@ pub struct AppState {
     /// until the source sync service takes them.
     source_sync_requested:
         std::collections::HashMap<(String, String), self::projects::base_sync::SyncSubject>,
+    /// Git projection inputs from the last settled service observation per checkout.
+    source_sync_git_inputs: HashMap<std::path::PathBuf, Arc<crate::source_sync::GitSyncInputs>>,
     /// Wakes the source sync service for `source_sync_requested`.
     source_sync_nudge: std::sync::Arc<tokio::sync::Notify>,
     source_sync_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1022,6 +1024,7 @@ impl AppState {
             idle_digest_sent: Default::default(),
             reclaim_nudge: Default::default(),
             source_sync_requested: Default::default(),
+            source_sync_git_inputs: Default::default(),
             source_sync_nudge: Default::default(),
             source_sync_stop: Default::default(),
             reclaim_reserved: HashMap::new(),

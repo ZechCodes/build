@@ -1,3 +1,4 @@
+import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { sidePanelAtRest } from "./hostedChatShell.mjs";
@@ -100,12 +101,13 @@ export async function pushBlockedTask(page, taskId, patch) {
   }, { taskId, patch, deviceId: BLOCK_DEVICE, projectId: BLOCK_PROJECT });
 }
 export async function mountBlockedInbox(page, basePath, { question = false, theme = "dark" } = {}) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, shell, { basePath });
   await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
   await loadBrowserModules(page, { app: "src/appState.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
     feed: "src/core/taskFeed.js", rail: "src/core/inboxShell.js", inbox: "src/core/inboxView.js", rule: "src/core/needsYouRule.js" }, basePath);
   await page.evaluate(async ({ tasks, deviceId, projectId, question }) => {
-    const { app, cache, tracker, feed, rail, inbox, rule } = window.__layoutModules;
+    const { app, cache, tracker, feed, rail, rule } = window.__layoutModules;
     Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: deviceId, name: "This computer" }], selectedDeviceId: deviceId, deviceFilter: null });
     const project = { id: projectId, project_id: projectId, name: "Build", deviceId, projectKey: `${deviceId}/${projectId}`, entity_id: "blocked-run" };
     const owner = { run_id: project.entity_id, project_id: projectId, projectKey: project.projectKey, deviceId, kind: "branch",
@@ -121,9 +123,11 @@ export async function mountBlockedInbox(page, basePath, { question = false, them
       await tracker.writeTaskRecord(deviceId, projectId, task.id, tracker.taskRecord(task, timeline));
     }
     await rule.rememberNeedsYouRule(deviceId, { tasks: { commentUserNotifies: true } });
-    await rail.initInboxRail(); inbox.setInboxView("projects"); await feed.startFeed();
+    await rail.initInboxRail(); await feed.startFeed();
     if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
   }, { tasks: blockedTasks(), deviceId: BLOCK_DEVICE, projectId: BLOCK_PROJECT, question });
-  await page.locator('[data-key="tracker_task:blocked-user"]').waitFor();
+  await groupInboxBy(page, "projects");
+  await expandInboxGroup(projectGroup(page, `${BLOCK_DEVICE}/${BLOCK_PROJECT}`));
+  await page.locator(inboxTaskSelector("blocked-user")).waitFor();
   await page.evaluate(sidePanelAtRest);
 }

@@ -57,7 +57,7 @@ function menuElement() {
   menu.setAttribute("aria-label", "Inbox layout");
   menu.dataset.keepsPanel = "";
   const facts = { preferred: layoutState().preferred, width: window.innerWidth };
-  menu.innerHTML = `<div class="menu-group-title" aria-hidden="true">Inbox layout</div>${OPTIONS.map((option) => optionHtml(option, facts)).join("")}`;
+  menu.innerHTML = OPTIONS.map((option) => optionHtml(option, facts)).join("");
   return menu;
 }
 
@@ -86,7 +86,6 @@ export function mountLayoutMenu() {
   let popup = null;
   let button = null;
   let returnTo = null;
-  let pressedShut = null;
 
   const close = ({ restoreFocus = false } = {}) => {
     if (!popup) return;
@@ -138,9 +137,8 @@ export function mountLayoutMenu() {
   const onClick = (event) => {
     const pressed = event.target.closest?.(BUTTONS);
     if (!pressed) return;
-    const shut = pressedShut === pressed;
-    pressedShut = null;
-    if (!shut) open(pressed, { opener: pressed });
+    if (button === pressed) close({ restoreFocus: true });
+    else open(pressed, { opener: pressed });
   };
 
   const onContextMenu = (event) => {
@@ -159,11 +157,9 @@ export function mountLayoutMenu() {
     open(head);
   };
 
-  /** A press elsewhere closes the menu and leaves focus to the press. One on
-   *  the menu's own button would reopen it with the click that follows. */
+  /** The trigger's click owns its toggle, including keyboard activation. */
   const onOutsidePress = (event) => {
-    if (!popup || popup.contains(event.target)) return;
-    pressedShut = button?.contains(event.target) ? button : null;
+    if (!popup || popup.contains(event.target) || button?.contains(event.target)) return;
     close();
   };
 

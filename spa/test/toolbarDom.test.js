@@ -624,7 +624,7 @@ describe("the project menu", () => {
     expect(labels("[data-workspace]")).toEqual([]);
     await writeUiRecord(menuAddress, { open: false });
     expect(menu()).toBe(popup);
-    popup.querySelector("[data-menu-close]").click();
+    popup.querySelector(".tb-filter").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitMenuClosed();
   });
 

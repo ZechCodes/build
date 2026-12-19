@@ -207,6 +207,15 @@ describe("closing", () => {
     expect(popup()).not.toBeNull();
   });
 
+  it("toggles from the opener without a preceding pointer press", async () => {
+    await mountAt(WIDE);
+    const button = $("[data-layout-menu]");
+    button.click();
+    button.click();
+    expect(popup()).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
   it("closes on Tab and when the window is resized", async () => {
     await mountAt(WIDE);
     $("[data-layout-menu]").click();

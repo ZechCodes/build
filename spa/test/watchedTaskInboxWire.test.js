@@ -12,6 +12,7 @@
 // holds the real subscription, its `tasks` applier re-reads the list into
 // the real cache, and the mounted rail paints from that cache. The session's
 // `call` answers with the bridge's own recorded answers for the current step.
+import { taskInboxSelector } from "./inboxTaskFixture.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -41,16 +42,15 @@ const bridgeNow = { list: null, records: new Map() };
 const asked = [];
 let modules;
 
-const rowsNamed = (taskId) => [...document.querySelectorAll("#inbox-list .inbox-entry")]
-  .filter((row) => row.dataset.key === `tracker_task:${taskId}`);
+const rowsNamed = (taskId) => [...document.querySelectorAll("#inbox-list .conversation-row")]
+  .filter((row) => row.matches(taskInboxSelector(`${DEVICE}/${wire.project_id}`, taskId)));
 const rowFor = (taskId) => rowsNamed(taskId)[0] || null;
 const listReads = () => asked.filter((one) => one.method === "tasks.list").length;
 /** The grouped Inbox face (#1610): which group holds the task's conversation row. */
-const conversationFor = (taskId) => document.querySelector(`#inbox-list .conversation-row[data-key="tracker_task:${taskId}"]`);
+const conversationFor = (taskId) => document.querySelector(`#inbox-list ${taskInboxSelector(`${DEVICE}/${wire.project_id}`, taskId)}`);
 const groupOf = (taskId) => conversationFor(taskId)?.closest("[data-inbox-group]")?.dataset.inboxGroup;
 
-/** Look at the grouped Inbox with every group open, then go back to Projects,
- *  which keeps the old row coverage. */
+/** Look at the Inbox grouped by status, with every group open. */
 async function inGroupedInbox(look) {
   modules.inboxView.setInboxView("inbox");
   try {
@@ -109,8 +109,7 @@ beforeAll(async () => {
     installAdapter: (selection) => selection.create(call),
   });
   await greetLiveBridge(context);
-  // Projects keeps the old rows and their reasons; the grouped Inbox is
-  // looked at per step below.
+  // Project grouping keeps each project open while the wire steps land.
   inboxView.setInboxView("projects");
   inboxView.mountInboxList(() => {});
   cacheSync.startCacheSync();
@@ -139,7 +138,7 @@ async function reachQuietly(step, taskId) {
   await reach(step);
   await vi.waitFor(() => expect(detailReads(taskId)).toBeGreaterThan(before), WAIT);
   expect(rowsNamed(taskId)).toHaveLength(1);
-  expect(rowFor(taskId).classList.contains("inbox-quiet")).toBe(true);
+  expect(rowFor(taskId).querySelector(".conversation-count") === null).toBe(true);
 }
 
 describe("a watched task in the inbox, over the real wire", () => {
@@ -151,21 +150,20 @@ describe("a watched task in the inbox, over the real wire", () => {
     const { task_id: taskId, steps: [filed, inReview, assigned, done] } = wire.review;
     // Filed and watched, in Backlog: nothing for the user yet.
     expect(filed.list.tasks.find((one) => one.id === taskId)).toMatchObject({ watched: true, status: "backlog" });
-    await expect.poll(() => rowFor(taskId)?.classList.contains("inbox-quiet"), WAIT).toBe(true);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
 
     // In review between agents is not the user's (#144).
     await reach(inReview);
-    await expect.poll(() => rowFor(taskId)?.classList.contains("inbox-quiet"), WAIT).toBe(true);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
 
     await reach(assigned);
     // The readiness-aware wire names the activity group before the ask.
     expect(assigned.detail.task.dependencies).toMatchObject({ blocked: false });
-    await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-facts")?.textContent, WAIT).toBe("Assigned · Assigned to you");
-    const { number, title } = assigned.detail.task;
-    expect(rowFor(taskId).querySelector(".stitle").textContent).toBe(`#${number} ${title}`);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-context")?.textContent, WAIT).toContain("Assigned · Assigned to you");
+    expect(rowFor(taskId).querySelector(".conversation-name").textContent).toBe(assigned.detail.task.title);
 
     await reach(done);
-    await expect.poll(() => rowsNamed(taskId).length, WAIT).toBe(0);
+
     // The bridge retains unread timeline entries after completion. The
     // finished task belongs in Done even while those entries are unread.
     expect(done.list.tasks.find(task => task.id === taskId).unread_count).toBeGreaterThan(0);
@@ -177,23 +175,22 @@ describe("a watched task in the inbox, over the real wire", () => {
 
   it("keeps agents' own comments quiet, names an ask, and stays quiet once read", async () => {
     const { task_id: taskId, steps: [, chatter, commented, read] } = wire.comment;
-    await expect.poll(() => rowFor(taskId)?.classList.contains("inbox-quiet"), WAIT).toBe(true);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
 
     await reachQuietly(chatter, taskId);
 
     await reach(commented);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-facts")?.textContent, WAIT).toBe("Mentioned you");
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-context")?.textContent, WAIT).toContain("Mentioned you");
     // Both comments remain counted, with one unread indicator on the row.
-    expect(rowFor(taskId).querySelectorAll(".inbox-status-unread")).toHaveLength(1);
-    expect(rowFor(taskId).querySelector(".inbox-unread")).toBe(null);
+    expect(rowFor(taskId).querySelectorAll(".conversation-count")).toHaveLength(1);
     await inGroupedInbox(async () => {
       await expect.poll(() => groupOf(taskId), WAIT).toBe("unread");
       expect(Number(conversationFor(taskId).querySelector(".conversation-count")?.textContent)).toBeGreaterThan(0);
     });
 
     await reach(read);
-    await expect.poll(() => rowFor(taskId)?.classList.contains("inbox-quiet"), WAIT).toBe(true);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-status-unread"), WAIT).toBe(null);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count"), WAIT).toBe(null);
     await inGroupedInbox(async () => {
       await expect.poll(() => groupOf(taskId), WAIT).not.toBe("unread");
       expect(conversationFor(taskId).querySelector(".conversation-count")).toBe(null);
@@ -204,12 +201,11 @@ describe("a watched task in the inbox, over the real wire", () => {
     const { task_id: taskId, steps: [created, read] } = wire.created_ask;
     expect(rowFor(taskId)).toBe(null);
     await reach(created);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-facts")?.textContent, WAIT).toBe("Mentioned you");
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-context")?.textContent, WAIT).toContain("Mentioned you");
     // The created event asked the user and is unread until the read mark passes it.
-    expect(rowFor(taskId).querySelectorAll(".inbox-status-unread")).toHaveLength(1);
-    expect(rowFor(taskId).querySelector(".inbox-unread")).toBe(null);
+    expect(rowFor(taskId).querySelectorAll(".conversation-count")).toHaveLength(1);
     await reach(read);
-    await expect.poll(() => rowFor(taskId)?.classList.contains("inbox-quiet"), WAIT).toBe(true);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".inbox-status-unread"), WAIT).toBe(null);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
+    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count"), WAIT).toBe(null);
   });
 });

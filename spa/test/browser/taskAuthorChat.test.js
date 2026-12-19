@@ -179,7 +179,7 @@ it.each([
       await chatReply(page, "Coordinator").waitFor();
       expect(await readTask(page)).toEqual(beforeSwitch);
       expect(await page.evaluate(() => window.__authorChatState().chat.agentId)).toBe("project-coordinator");
-      expect(await page.getByRole("button", { name: "Back to Projects" }).count()).toBe(0);
+      expect(await page.locator("#conversation-host").getAttribute("data-from-projects")).toBeNull();
       await captureLayout(page, "author-chat-same-host-switch.png");
     }
     if (width === 390) {

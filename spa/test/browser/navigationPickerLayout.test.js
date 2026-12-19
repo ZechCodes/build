@@ -160,7 +160,7 @@ for (const width of [1280, 390]) for (const theme of ["light", "dark"]) {
       await mountNavigationPicker(page, basePath, { theme });
       const history = await page.evaluate(() => window.history.length);
       await (await showPanelSearch(page)).click();
-      expect(await page.locator(".tbmenu-head strong").textContent()).toBe("Jump to");
+      expect(await page.locator(".tbmenu-head, .tb-picker [data-menu-close]").count()).toBe(0);
       await page.locator(".tb-filter").fill("Café 文");
       await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
       await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
@@ -328,7 +328,7 @@ for (const width of [390, 320]) for (const theme of ["light", "dark"]) {
         Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 40 });
         visualViewport.dispatchEvent(new Event("resize"));
       });
-      for (const selector of [".tb-filter", "[data-menu-close]", ".tbmenu-list"]) {
+      for (const selector of [".tb-filter", ".tbmenu-list"]) {
         const box = await page.locator(selector).boundingBox();
         expect(box.y).toBeGreaterThanOrEqual(40); expect(box.y + box.height).toBeLessThanOrEqual(340);
         expect(box.height).toBeGreaterThanOrEqual(selector === ".tb-filter" ? 28 : 32);
@@ -428,6 +428,7 @@ it("keeps Current on the standing project and reviews the standing workspace aft
     await page.locator('[data-navigation-browse-project="away-device/docs"]').click();
     expect(await page.locator(".tb-filter").evaluate((field) => field === window.__beforeBrowseFilter && field === document.activeElement)).toBe(true);
     expect(await page.locator(".tb-scope strong").textContent()).toBe("Docs · Laptop");
+    expect(await page.locator(".tb-picker [data-menu-close]").count()).toBe(0);
     expect(await page.locator('.tbmenu [aria-current="page"]').count()).toBe(0);
     expect(await page.evaluate(() => ({ hash: location.hash, history: history.length }))).toEqual(before);
     await page.locator("[data-projects]").click();
@@ -498,3 +499,108 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
     expect(await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }))).toEqual(before);
   }, { width: 320, height: 740, hasTouch: true });
 }, 40_000);
+
+for (const width of [320, 1280]) {
+  const hasTouch = width < 900;
+
+  it(`toggles and switches Inbox popovers at ${width}px`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mountNavigationPicker(page, basePath, { theme: "dark" });
+      const jump = await showPanelSearch(page);
+      const create = page.locator("#inbox-add .caret");
+      const layout = page.locator("#inbox-header [data-layout-menu]");
+      const activate = (control) => hasTouch ? control.tap() : control.click();
+      const picker = page.getByRole("dialog", { name: "Jump to project or workspace" });
+      const layoutMenu = page.getByRole("menu", { name: "Inbox layout" });
+
+      await activate(jump);
+      await picker.waitFor();
+      await captureLayout(page, `inbox-jump-${width}.png`);
+      await activate(jump);
+      await picker.waitFor({ state: "detached" });
+
+      await activate(jump);
+      await activate(create);
+      await picker.waitFor({ state: "detached" });
+      expect(await create.getAttribute("aria-expanded")).toBe("true");
+      await activate(layout);
+      expect(await create.getAttribute("aria-expanded")).toBe("false");
+      await layoutMenu.waitFor();
+      expect(await layoutMenu.locator(".menu-group-title").count()).toBe(0);
+      await captureLayout(page, `inbox-layout-popover-${width}.png`);
+      await activate(layout);
+      await layoutMenu.waitFor({ state: "detached" });
+
+      await activate(layout);
+      await activate(jump);
+      await layoutMenu.waitFor({ state: "detached" });
+      await picker.waitFor();
+      await activate(page.locator("#inbox-header").locator(".inbox-title"));
+      await picker.waitFor({ state: "detached" });
+      expect(await jump.isVisible()).toBe(true);
+    }, { width, height: 844, hasTouch });
+  }, 40_000);
+
+  it(`fits the dynamic Create rows at both Inbox edges at ${width}px`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mountNavigationPicker(page, basePath, { theme: "dark" });
+      await showPanelSearch(page);
+      await page.evaluate(async () => {
+        const { ui } = window.__layoutModules;
+        await ui.writeUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:face" }, { view: "projects" });
+      });
+      await page.locator('#inbox-list[data-view="projects"]').waitFor({ state: "attached" });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const opener = page.locator("#inbox-add .caret");
+      const menu = page.locator("#inbox-add .splitmenu");
+      const activate = () => hasTouch ? opener.tap() : opener.click();
+
+      for (const edge of ["left", "right"]) {
+        await opener.evaluate((button, side) => {
+          const host = button.closest("#inbox-add");
+          host.style.position = "relative";
+          host.style.left = "";
+          const rail = button.closest("#inbox-rail").getBoundingClientRect();
+          const box = button.getBoundingClientRect();
+          const delta = side === "left" ? rail.left - box.left : Math.min(innerWidth, rail.right) - box.right;
+          host.style.left = `${delta}px`;
+        }, edge);
+        await activate();
+        await menu.waitFor();
+        if (edge === "left") {
+          await page.evaluate(async () => {
+            const { cache } = window.__layoutModules;
+            await cache.writeCached({ deviceId: "nav-device", entityId: "", kind: "environment-support" },
+              { list: true, create: true, createProject: true, addedSources: true });
+          });
+        }
+        await menu.getByRole("menuitem", { name: "New workspace" }).waitFor();
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        expect(await menu.locator(".mi .mt").allTextContents()).toEqual(["New Agent", "New Task", "New Project", "New workspace"]);
+        const geometry = await menu.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const rail = element.closest("#inbox-rail").getBoundingClientRect();
+          const labels = [...element.querySelectorAll(".mt")];
+          return {
+            contained: bounds.left >= Math.max(0, rail.left) && bounds.right <= Math.min(innerWidth, rail.right),
+            noScroll: element.scrollWidth === element.clientWidth,
+            visible: labels.every((label) => {
+              const box = label.getBoundingClientRect();
+              return element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+            }),
+            singleLine: labels.every((label) => {
+              const range = document.createRange();
+              range.selectNodeContents(label);
+              const [line] = range.getClientRects();
+              return range.getClientRects().length === 1 && line.left >= bounds.left && line.right <= bounds.right;
+            }),
+          };
+        });
+        expect(geometry).toEqual({ contained: true, noScroll: true, visible: true, singleLine: true });
+        await captureLayout(page, `inbox-create-${width}-${edge}.png`);
+        await activate();
+        await menu.waitFor({ state: "hidden" });
+      }
+    }, { width, height: 844, hasTouch });
+  }, 40_000);
+}

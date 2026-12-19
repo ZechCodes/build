@@ -223,7 +223,9 @@ for (const theme of ["dark", "light"]) {
   }, { width: 1280, height: 720 });
   await withLayoutPage(async ({ page, basePath }) => {
     await open(page, basePath, theme, { inbox: true });
-    await expectCount(page, '#inbox-list .inbox-entry[data-key^="tracker_task:"]', 1, "inbox task row");
+    const idle = page.locator("[data-inbox-group=idle] .conversation-heading");
+    if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
+    await expectCount(page, '#inbox-list .conversation-row[data-kind="task"]', 1, "inbox task row");
     await settle(page);
     await page.locator("#inbox-rail").screenshot({ path: `${output}/inbox-${theme}.png` });
   }, { width: 1280, height: 520 });

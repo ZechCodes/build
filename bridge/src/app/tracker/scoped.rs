@@ -11,7 +11,7 @@ use crate::execution::CallContext;
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
-mod board;
+pub(super) mod board;
 pub(in crate::app) mod filing;
 pub(in crate::app) mod mutation;
 mod tracker_notice;
@@ -22,6 +22,7 @@ pub(in crate::app) use tracker_notice::BoardNoticeQueue;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
 const COMMENT: &str = "tasks.comment";
+const ASSIGN: &str = "tasks.assign";
 
 #[cfg(test)]
 thread_local! {
@@ -56,7 +57,7 @@ impl AppState {
     }
 }
 
-fn workspace_claims(
+pub(super) fn workspace_claims(
     app: &AppState,
     mut set: ScopeSetBuilder,
     project: &str,
@@ -125,7 +126,7 @@ fn user_task_id(verb: &str, params: &Value) -> Option<String> {
                 .ok()?
                 .task_id
         }
-        board::UPDATE_TASK | COMMENT => board::request_task(params)?,
+        board::UPDATE_TASK | COMMENT | ASSIGN => board::request_task(params)?,
         _ => return None,
     })
 }
@@ -134,12 +135,12 @@ pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRou
     match method {
         DISMISS_ASK => Some(dismiss_ask),
         board::UPDATE_TASK => Some(board::dispatch),
-        COMMENT => Some(comment),
+        COMMENT | ASSIGN => Some(task_mutation),
         _ => None,
     }
 }
 
-fn comment<'a>(
+fn task_mutation<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,
     app: LockedFor<'a, AppState>,
@@ -147,8 +148,24 @@ fn comment<'a>(
     params: &Value,
     context: &CallContext,
 ) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>) {
-    let mut app = match user_task_id(method, params) {
-        Some(task_id) => mutation::Mutation::comment(task_id)
+    let mutation = match method {
+        ASSIGN => {
+            let request = match serde_json::from_value::<crate::api::v1::tasks::TasksAssignParams>(
+                params.clone(),
+            ) {
+                Ok(request) => request,
+                Err(error) => return (Err(ApiError::invalid_params(error.to_string())), None),
+            };
+            let assignee = request
+                .retry_deferred_id
+                .is_none()
+                .then_some(&request.assignee);
+            Some(mutation::Mutation::assignment(request.task_id, assignee))
+        }
+        _ => user_task_id(method, params).map(mutation::Mutation::comment),
+    };
+    let mut app = match mutation {
+        Some(mutation) => mutation
             .claim(state, timer, app)
             .unwrap_or_else(|| timer.lock(state)),
         None => app,
@@ -230,7 +247,10 @@ fn task_project(
     Ok((project, key))
 }
 
-fn task_project_identity(app: &AppState, task_id: &str) -> Result<(String, String), ApiError> {
+pub(super) fn task_project_identity(
+    app: &AppState,
+    task_id: &str,
+) -> Result<(String, String), ApiError> {
     let changed = || ApiError::busy("task ownership changed during admission");
     let keys = app.task_admission_keys.borrow();
     let project_key = keys.get(task_id).ok_or_else(changed)?;

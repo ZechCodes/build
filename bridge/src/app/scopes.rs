@@ -61,6 +61,11 @@ pub(crate) fn assert_no_reserved_wait(fence: &'static str) {
     }
 }
 
+/// The owners of the synchronous operation entered on this thread.
+pub(crate) fn entered_set() -> Option<Arc<ScopeSet>> {
+    ENTERED.with_borrow(Clone::clone)
+}
+
 pub(crate) fn assert_exclusive(key: &ScopeKey) {
     if CHECK_ORDER {
         ENTERED.with_borrow(|current| {

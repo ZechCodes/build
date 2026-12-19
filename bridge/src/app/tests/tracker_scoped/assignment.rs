@@ -279,6 +279,32 @@ fn cold_project_assignment_provisions_without_blocking_an_unrelated_ask() {
 }
 
 #[test]
+fn authenticated_assignment_to_a_new_worker_honors_tracking_and_watching() {
+    let mut fixture = Fixture::new();
+    let unwatched = fixture
+        .app
+        .handle(req("tasks.unwatch", json!({"task_id":fixture.task})));
+    assert_eq!(unwatched["ok"], true, "{unwatched}");
+    let fixture = fixture.finish();
+    let reply = fixture.mcp(json!({
+        "action":"tracker_assign_task", "task_id":fixture.task, "track":true, "notify_user":true,
+        "assignee":{"kind":"new_project_agent","agent_name":"Scoped assignment worker"},
+    }));
+    assert_eq!(reply["ok"], true, "{reply}");
+    let worker = reply["result"]["dispatch"]["agent_id"].as_str().unwrap();
+    let row = fixture
+        .store
+        .load_tracker_task(&fixture.task)
+        .unwrap()
+        .unwrap();
+    assert!(row.watched);
+    assert!(row.trackers.iter().any(|tracker| tracker == worker));
+    assert!(row.trackers.contains(&fixture.agent));
+    assert_eq!(reply["result"]["task"]["trackers"], json!(row.trackers));
+    assert_eq!(reply["result"]["task"]["watched"], true);
+}
+
+#[test]
 fn rpc_retry_waits_for_its_task_without_holding_the_device() {
     retry_does_not_hold_device(false);
 }

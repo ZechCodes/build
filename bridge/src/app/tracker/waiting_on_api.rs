@@ -150,8 +150,11 @@ impl AppState {
         }
         let target = super::AssignTarget::parse(Some(&saved.target))?;
         self.validate_task_delivery_target(&project, &target)?;
-        let intent = self.tracker_store()?.retry_delivery_intent(id).stored()?;
-        self.note_tasks_changed(&project, task_id);
+        let intent = self
+            .tracker_store()?
+            .retry_delivery_intent_checked(&saved)
+            .stored()?;
+        self.publish_task_delivery_state(&intent);
         self.task_delivery_answer(&intent)
     }
 }

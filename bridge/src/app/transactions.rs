@@ -20,6 +20,7 @@ use serde_json::Value;
 /// the durable owner. Ordinary mutations leave registry maintenance alone.
 enum RunMutationKind<'a> {
     Existing,
+    WorkspaceConversation(&'a str),
     Adoption,
     Notice(crate::store::RunNotice<'a>),
     Post(&'a PendingOperationAcceptance),
@@ -61,9 +62,9 @@ fn save_run_record(
                 .map(|_| ())
         }
         RunMutationKind::Notice(notice) => store.save_run_with_roster(record, roster, Some(notice)),
-        RunMutationKind::Existing | RunMutationKind::Adoption => {
-            store.save_run_with_roster(record, roster, None)
-        }
+        RunMutationKind::Existing
+        | RunMutationKind::WorkspaceConversation(_)
+        | RunMutationKind::Adoption => store.save_run_with_roster(record, roster, None),
     }
     .map_err(|e| format!("run store: {e}"))
 }
@@ -344,6 +345,19 @@ impl AppState {
         self.finish_run_mutation_kind(run_id, active, RunMutationKind::Existing)
     }
 
+    pub(in crate::app) fn finish_workspace_conversation(
+        &mut self,
+        workspace: &str,
+        active: ActiveRun,
+    ) -> Result<(), String> {
+        let owner = active.run.id.0.clone();
+        self.finish_run_mutation_kind(
+            owner,
+            active,
+            RunMutationKind::WorkspaceConversation(workspace),
+        )
+    }
+
     pub(in crate::app) fn finish_run_post(
         &mut self,
         run_id: String,
@@ -403,11 +417,26 @@ impl AppState {
         active: ActiveRun,
         kind: RunMutationKind<'_>,
     ) -> Result<(), String> {
-        self.assert_record_scope(|| super::scopes::ScopeKey::Run(run_id.to_string()));
-        let staged_adoption = match kind {
-            RunMutationKind::Existing | RunMutationKind::Notice(..) | RunMutationKind::Post(..) => {
-                None
+        if let RunMutationKind::WorkspaceConversation(workspace) = kind {
+            // The owner is private until its first save. The workspace
+            // serializes the lookup and creation of that owner.
+            assert!(
+                !self.runs.contains_key(&run_id),
+                "workspace owner already exists"
+            );
+            if self.self_handle.is_some() || super::scopes::is_entered() {
+                super::scopes::assert_exclusive(&super::scopes::ScopeKey::Workspace(
+                    workspace.into(),
+                ));
             }
+        } else {
+            self.assert_record_scope(|| super::scopes::ScopeKey::Run(run_id.to_string()));
+        }
+        let staged_adoption = match kind {
+            RunMutationKind::Existing
+            | RunMutationKind::WorkspaceConversation(_)
+            | RunMutationKind::Notice(..)
+            | RunMutationKind::Post(..) => None,
             RunMutationKind::Adoption => self.stage_adoption_workspace(&run_id, &active),
         };
         let now = now_rfc3339();

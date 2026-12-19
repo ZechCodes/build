@@ -35,8 +35,10 @@ pub(in crate::app) use completion_authority::{
 mod deferred_delivery;
 mod deferred_resources;
 mod delivery_acceptance;
+pub(in crate::app) mod delivery_admission;
 mod delivery_notices;
 mod delivery_service;
+mod delivery_settlement;
 #[cfg(test)]
 pub(in crate::app) use delivery_service::delivery_step;
 mod dispatch;

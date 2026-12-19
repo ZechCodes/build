@@ -11,7 +11,7 @@ impl Store {
         events: &[TaskEvent],
         intent: DeliveryIntent,
     ) -> Result<DeliveryIntent, StoreError> {
-        self.accept_delivery_intent_observed(task, events, intent)
+        self.accept_delivery_intent_observed(task, events, intent, None)
             .map(|(intent, _, _)| intent)
     }
 
@@ -20,6 +20,7 @@ impl Store {
         task: &Task,
         events: &[TaskEvent],
         mut intent: DeliveryIntent,
+        admitted: Option<&crate::store::TaskEditFootprint>,
     ) -> Result<
         (
             DeliveryIntent,
@@ -35,6 +36,7 @@ impl Store {
             if matches!(intent.target.get("kind").and_then(Value::as_str), None | Some("user")) {
                 return Err(invalid("delivery requires an explicit agent target"));
             }
+            check_delivery_footprint(&ReadTransaction::new(tx), task, admitted)?;
             let generation: i64 = tx.query_row("SELECT COALESCE(MAX(generation),0)+1 FROM tracker_delivery_intents WHERE task_id=?1", [&task.id], |r| r.get(0))?;
             if !intent.id.is_empty() && load(tx, &intent.id)?.is_some() {
                 return Err(invalid("a new assignment requires a new delivery identity"));
@@ -77,15 +79,37 @@ impl Store {
         id: &str,
         generation: u64,
     ) -> Result<DeliveryClaim, StoreError> {
+        self.claim_delivery_intent_scoped(id, generation, None)
+    }
+
+    pub(crate) fn claim_delivery_intent_scoped(
+        &self,
+        id: &str,
+        generation: u64,
+        admitted: Option<(&Task, &crate::store::TaskEditFootprint)>,
+    ) -> Result<DeliveryClaim, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let Some(mut intent) = load(tx, id)? else {
                 return Ok(DeliveryClaim::Unavailable);
             };
             if intent.generation != generation
                 || !authority(tx, &intent)?
-                || !matches!(intent.state.as_str(), "queued" | "provisioning")
+                || !can_claim_delivery(tx, &intent)?
             {
                 return Ok(DeliveryClaim::Unavailable);
+            }
+            if let Some((admitted, footprint)) = admitted {
+                let read = ReadTransaction::new(tx);
+                let current = read
+                    .load_tracker_task(&intent.task_id)?
+                    .expect("authority checked");
+                if current.row_version != admitted.row_version
+                    || !read
+                        .task_edit_footprint(&current, &current)?
+                        .is_some_and(|actual| footprint.covers(&actual))
+                {
+                    return Ok(DeliveryClaim::Unavailable);
+                }
             }
             if !is_ready(tx, &intent)? && !has_receipt(tx, &intent)? {
                 intent.state = "waiting".into();
@@ -160,27 +184,37 @@ impl Store {
         generation: u64,
         error: &str,
     ) -> Result<bool, StoreError> {
+        self.fail_delivery_intent_observed(id, generation, error)
+            .map(|observation| observation.is_some())
+    }
+
+    pub(crate) fn fail_delivery_intent_observed(
+        &self,
+        id: &str,
+        generation: u64,
+        error: &str,
+    ) -> Result<Option<crate::store::TrackerTaskObservation>, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let Some(mut intent) = load(tx, id)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if intent.generation != generation
                 || matches!(intent.state.as_str(), "failed" | "delivered")
                 || !authority(tx, &intent)?
             {
-                return Ok(false);
+                return Ok(None);
             }
             // Rebuild an outdated assessment on the next delivery pass.
             // Check it in this transaction so a newly closed prerequisite
             // cannot turn an otherwise ready delivery into a stale failure.
             if clear_stale_assessment(tx, &mut intent)? {
-                return Ok(false);
+                return Ok(None);
             }
             let ready = matches!(intent.state.as_str(), "queued" | "provisioning")
                 && is_ready(tx, &intent)?;
             // An accepted delivery is recoverable even if it has reblocked.
             if !ready && !has_receipt(tx, &intent)? {
-                return Ok(false);
+                return Ok(None);
             }
             intent.state = "failed".into();
             intent.error = Some(error.into());
@@ -194,18 +228,45 @@ impl Store {
             );
             tracker::append_activity(tx, &[], std::slice::from_ref(&event))?;
             notices::enqueue(tx, &intent.project_path, &event)?;
-            Ok(true)
+            let current = task(tx, &intent)?.expect("authority checked");
+            ReadTransaction::new(tx)
+                .tracker_task_observation(current)
+                .map(Some)
         })
     }
 
     pub fn retry_delivery_intent(&self, id: &str) -> Result<DeliveryIntent, StoreError> {
+        self.retry_saved_delivery(id, None)
+    }
+
+    pub(crate) fn retry_delivery_intent_checked(
+        &self,
+        expected: &DeliveryIntent,
+    ) -> Result<DeliveryIntent, StoreError> {
+        self.retry_saved_delivery(&expected.id, Some(expected))
+    }
+
+    fn retry_saved_delivery(
+        &self,
+        id: &str,
+        expected: Option<&DeliveryIntent>,
+    ) -> Result<DeliveryIntent, StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            let original = load(tx, id)?.ok_or_else(|| invalid("delivery intent not found"))?;
-            let mut intent = require(tx, id, original.generation)?;
+            let mut intent = load(tx, id)?.ok_or_else(|| invalid("delivery intent not found"))?;
+            if !authority(tx, &intent)?
+                || expected.is_some_and(|expected| {
+                    intent.generation != expected.generation
+                        || intent.task_id != expected.task_id
+                        || intent.project_path != expected.project_path
+                        || intent.target != expected.target
+                })
+            {
+                return Err(invalid("stale delivery intent"));
+            }
             if intent.state != "failed" {
                 return Err(invalid("only the current failed delivery can be retried"));
             }
-            intent.state = if is_ready(tx, &intent)? {
+            intent.state = if is_ready(tx, &intent)? || has_receipt(tx, &intent)? {
                 "queued"
             } else {
                 "waiting"
@@ -235,6 +296,17 @@ impl Store {
         task: &Task,
         events: &[TaskEvent],
     ) -> Result<Option<(crate::store::TrackerTaskPublication, Vec<TaskEvent>)>, StoreError> {
+        self.settle_delivery_intent_scoped(id, generation, task, events, None)
+    }
+
+    pub(crate) fn settle_delivery_intent_scoped(
+        &self,
+        id: &str,
+        generation: u64,
+        task: &Task,
+        events: &[TaskEvent],
+        admitted: Option<&crate::store::TaskEditFootprint>,
+    ) -> Result<Option<(crate::store::TrackerTaskPublication, Vec<TaskEvent>)>, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let Some(mut intent) = load(tx, id)? else {
                 return Ok(None);
@@ -253,6 +325,7 @@ impl Store {
                 return Err(invalid("settlement requires its admitted task delivery"));
             };
             let read = crate::store::ReadTransaction::new(tx);
+            check_delivery_footprint(&read, task, admitted)?;
             let receipt = read
                 .operation(&intent.operation_id)?
                 .ok_or_else(|| invalid("settlement requires its accepted delivery receipt"))?;
@@ -283,6 +356,37 @@ impl Store {
             let observation = read.tracker_task_publication(saved, &[])?;
             Ok(Some((observation, additional)))
         })
+    }
+}
+
+fn check_delivery_footprint(
+    read: &ReadTransaction<'_>,
+    proposed: &Task,
+    admitted: Option<&crate::store::TaskEditFootprint>,
+) -> Result<(), StoreError> {
+    let Some(admitted) = admitted else {
+        return Ok(());
+    };
+    let current = read
+        .load_tracker_task(&proposed.id)?
+        .ok_or_else(|| invalid("assignment task was removed"))?;
+    if !read
+        .task_edit_footprint(&current, proposed)?
+        .is_some_and(|actual| admitted.covers(&actual))
+    {
+        return Err(StoreError::TaskEditRejected(
+            "conflict: assignment owners changed during save".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn can_claim_delivery(tx: &Transaction, intent: &DeliveryIntent) -> Result<bool, StoreError> {
+    match intent.state.as_str() {
+        "queued" | "provisioning" => Ok(true),
+        // Older explicit retries could park an intent with a saved receipt.
+        "waiting" => has_receipt(tx, intent),
+        _ => Ok(false),
     }
 }
 

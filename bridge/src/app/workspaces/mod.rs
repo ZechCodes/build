@@ -500,7 +500,7 @@ impl AppState {
         );
         self.projects
             .bind_entity(run_id.clone(), workspace.project_id);
-        if let Err(error) = self.finish_run_mutation(run_id.clone(), active) {
+        if let Err(error) = self.finish_workspace_conversation(&workspace_id, active) {
             self.runs.remove(&run_id);
             self.forget_run(&run_id);
             return Err(error);

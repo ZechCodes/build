@@ -91,7 +91,8 @@ impl AppState {
         let (entity_id, workspace_id) = match target {
             AssignTarget::Agent { agent_id } => {
                 let entity_id = self.agent_of_this_project(project_id, agent_id)?;
-                let workspace_id = self.workspace_of_conversation(&entity_id);
+                let workspace_id =
+                    self.workspace_of_conversation_in_project(&entity_id, Some(project_id));
                 return Ok((agent_id.clone(), entity_id, workspace_id));
             }
             AssignTarget::ProjectAgent => {
@@ -132,7 +133,7 @@ impl AppState {
     /// A creation identity is global to the saved delivery, including owners
     /// no longer attached in memory. Refuse retirement before minting a new
     /// conversation, which would otherwise lose roster-local deduplication.
-    fn saved_resource_owner(
+    pub(super) fn saved_resource_owner(
         &self,
         project_id: &str,
         creation_id: &str,
@@ -184,7 +185,7 @@ impl AppState {
             AssignTarget::NewProjectAgent { .. } => None,
             _ => return Err("saved creation does not match assignment target".into()),
         };
-        let actual_workspace = self.workspace_of_conversation(owner);
+        let actual_workspace = self.workspace_of_conversation_in_project(owner, Some(project_id));
         if actual_workspace.as_deref() != expected_workspace
             || self.projects.project_id_of(owner) != Some(project_id)
         {
@@ -212,7 +213,7 @@ impl AppState {
             .ok_or_else(|| "the project conversation has no owner".into())
     }
 
-    fn deferred_workspace_owner(
+    pub(super) fn deferred_workspace_owner(
         &mut self,
         project_id: &str,
         workspace_id: &str,

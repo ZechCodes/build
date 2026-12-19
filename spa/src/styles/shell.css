@@ -975,7 +975,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .rail-body-tui { overflow:hidden; margin-top:var(--surface-head); padding:0; }
 .rail-body-tui .agentwrap, .rail-body-tui .termpane { height:100%; }
 /* The transcript shares the panel heading's inset. */
-.rail-body:has(> .review-thread) { padding-inline:var(--chat-inline-inset, 16px) 0; }
+.rail-body:has(> .review-thread) { --thread-rail-inset:var(--chat-inline-inset, 16px);
+  padding-inline:var(--thread-rail-inset) 0; }
 .rail-body .review-thread { padding:0; }
 .rail-body .thread-title { display:none; }
 .rail-body .thread-revision-view { margin-left:0; }
@@ -983,7 +984,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    pull back against this number to sit tight (styles/tasks.css), and a rule
    that set one without the other is how they drifted — the rail said 22 and
    the variable said 18, so the lines sat 8 px apart instead of 4. */
-.rail-body .thread-timeline { --thread-gap:22px; gap:var(--thread-gap); padding:4px 16px 16px 0; }
+.rail-body .thread-timeline { --thread-gap:22px; --thread-start-inset:0px; padding-block:4px 16px; }
 /* Where the conversation would be, on a branch that has no agent yet: which
    agent to start one on. Only the layout is said here — the cards stack,
    because the rail is a column 400px wide and three names side by side would

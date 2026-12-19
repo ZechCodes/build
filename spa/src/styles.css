@@ -2484,7 +2484,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-attachment-video-figure .thread-attachment-preview:hover .thread-attachment-play { background:rgb(0 0 0 / 0.8); }
 
 /* Quiet rows read the timeline gap to sit closer together. */
-.thread-timeline { --thread-gap:20px; gap:var(--thread-gap); padding:20px 16px; }
+.thread-timeline { --thread-gap:20px; --thread-start-inset:16px; gap:var(--thread-gap);
+  padding-block:20px; padding-inline:var(--thread-start-inset) var(--thread-end-inset); }
 .thread-timeline::before { display:none; }
 .thread-message { margin-left:0; }
 .thread-comment-card { min-width:0; overflow:visible; border-radius:0; background:transparent; }
@@ -2505,11 +2506,14 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
 .chat-avatar :is(.rail-harness-icon, svg) { width:12px; height:12px; }
 .chat-avatar.is-user { background:var(--mint); border-color:var(--mint); color:var(--on-mint); }
-/* Extend the tint around the content while keeping the shared text edge. */
-.chat-msg.user > .thread-comment-card {
-  margin-inline:-6px; padding:4px 6px; border-radius:6px;
+/* Paint through both gutters and keep the grid at the shared text edge. */
+.thread-timeline > .chat-msg.user {
+  --user-row-start-inset:calc(var(--thread-start-inset) + var(--thread-rail-inset, 0px));
+  margin-inline:calc(-1 * var(--user-row-start-inset)) calc(-1 * var(--thread-end-inset));
+  padding-inline:var(--user-row-start-inset) var(--thread-end-inset);
   background:color-mix(in srgb, var(--mint) 12%, var(--chat));
 }
+.chat-msg.user > .thread-comment-card { margin-inline:-6px; padding:4px 6px; }
 /* The project's own agent is not a person or a harness: a squared face. */
 .chat-avatar.is-project { border-radius:4px; }
 .chat-msg > :is(.chat-msg-head, .thread-from) { grid-column:2; grid-row:1; }
@@ -2523,9 +2527,12 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-timeline > .chat-msg.thread-continues { margin-top:calc(8px - var(--thread-gap)); }
 /* Reserve the hit area plus space for card paint and wide Markdown content.
    The sticky anchor uses the scroller's content width, inside its scrollbar. */
-.review-thread { --thread-tick-width:28px; --thread-tick-inset:4px; }
-.review-thread:has(> .thread-user-nav .thread-user-tick) > :is(.thread-timeline, .thread-actions) {
-  padding-inline-end:calc(var(--thread-tick-width) + var(--thread-tick-inset) + 12px);
+.review-thread { --thread-tick-width:28px; --thread-tick-inset:4px; --thread-end-inset:16px; }
+.review-thread:has(> .thread-user-nav .thread-user-tick) {
+  --thread-end-inset:calc(var(--thread-tick-width) + var(--thread-tick-inset) + 12px);
+}
+.review-thread:has(> .thread-user-nav .thread-user-tick) > .thread-actions {
+  padding-inline-end:var(--thread-end-inset);
 }
 .thread-user-nav { position:sticky; top:50%; z-index:4; width:0; height:0; margin-inline-start:auto; }
 .thread-user-nav-list { position:absolute; top:0; inset-inline-end:var(--thread-tick-inset); transform:translateY(-50%);

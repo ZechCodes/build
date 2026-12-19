@@ -60,7 +60,6 @@ vi.mock("@build/secure-transport", () => ({
   sealSecretUpload: vi.fn(async () => { throw new Error("Unexpected secret upload in peer upgrade test"); }),
 }));
 vi.mock("../src/devices.js", () => ({
-  paintDevicePicker: () => {},
   pinnedDeviceTransportKey: (...args) => account.pinnedKey(...args),
   refreshDevices: async () => [],
 }));

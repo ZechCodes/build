@@ -26,8 +26,8 @@ export const registerSyncTree = (address, pathsGetter, activeGetter = alwaysActi
 export const registerSyncDiff = (address, activeGetter = alwaysActive) =>
   register(diffs, address, null, activeGetter);
 
-export const registerSyncThread = (identityGetter, activeGetter = alwaysActive) => {
-  const stop = register(threads, identityGetter, null, activeGetter);
+export const registerSyncThread = (identityGetter, activeGetter = alwaysActive, openingGetter = () => null) => {
+  const stop = register(threads, identityGetter, openingGetter, activeGetter);
   // A rail registers while its mount is still initializing its painters.
   queueMicrotask(notifyThreadReaders);
   return () => { stop(); notifyThreadReaders(); };
@@ -80,13 +80,30 @@ export function mountedFilePaths(deviceId, entityId) {
 }
 
 /** The mounted chat may remember a different agent than the URL names. */
-export function visibleSyncThread(deviceId) {
+function visibleThreadScope(deviceId) {
   for (const scope of threads) {
     if (!scope.active()) continue;
     const identity = addressOf(scope.address);
-    if (identity?.deviceId === deviceId && identity.entityId && identity.agentId) return identity;
+    if (identity?.deviceId === deviceId && identity.entityId && identity.agentId) return { scope, identity };
   }
   return null;
+}
+
+export const visibleSyncThread = (deviceId) => visibleThreadScope(deviceId)?.identity || null;
+
+/** A repair belongs to the particular visit, including a return to the same
+ * conversation in the same mounted rail. */
+export function captureVisibleSyncThread(deviceId) {
+  const captured = visibleThreadScope(deviceId);
+  if (!captured) return null;
+  const { scope, identity } = captured;
+  const opening = scope.value();
+  return { identity, active: () => {
+    const shown = visibleThreadScope(deviceId);
+    return shown?.scope === scope && scope.value() === opening
+      && shown.identity.entityId === identity.entityId && shown.identity.agentId === identity.agentId
+      && shown.identity.conversationId === identity.conversationId && shown.identity.threadId === identity.threadId;
+  } };
 }
 
 const presentThreads = () => {

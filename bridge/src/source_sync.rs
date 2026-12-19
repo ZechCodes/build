@@ -38,6 +38,7 @@ use crate::remote_url::usable_remote_url;
 use git::{sync_git, sync_git_within};
 pub use reason::without_credentials;
 use reason::{fetch_failure, fetch_timeout};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -135,8 +136,8 @@ pub fn sync_base(path: &Path, base_branch: &str, fetch: Fetch) -> SyncReport {
     )
 }
 
-/// Observe the refs that the service can mutate, including a fetch that
-/// advances the tracking ref without fast-forwarding the local base.
+/// Observe ref changes, including when a fetch updates configured mappings
+/// in addition to the tracking ref named on its command line.
 /// The caller holds the common Git directory lock throughout.
 pub(crate) fn sync_base_observing_refs(
     path: &Path,
@@ -149,6 +150,11 @@ pub(crate) fn sync_base_observing_refs(
         base_branch,
         Checkout::Within(checkout::CHECKOUT_CAP),
         |sync, report| {
+            if matches!(fetch, Fetch::Skip) {
+                let result = sync.run(fetch, report);
+                refs_changed = matches!(result, Ok(SyncOutcome::FastForwarded { .. }));
+                return result;
+            }
             let before = sync.ref_tips();
             let result = sync.run(fetch, report);
             refs_changed = match (before, sync.ref_tips()) {
@@ -236,6 +242,14 @@ struct BaseSync<'a> {
     checkout: Checkout,
 }
 
+#[derive(PartialEq, Eq)]
+enum RefTip {
+    Object(git2::Oid),
+    Symbolic(Vec<u8>),
+}
+
+type RefTips = BTreeMap<Vec<u8>, RefTip>;
+
 impl<'a> BaseSync<'a> {
     fn prepare(path: &'a Path, base: &'a str, checkout: Checkout) -> Step<Self> {
         refuse_unusable_branch_name(base).map_err(failed)?;
@@ -317,14 +331,24 @@ impl<'a> BaseSync<'a> {
         format!("refs/remotes/{}/{}", self.remote, self.followed)
     }
 
-    fn ref_tips(&self) -> Result<[Option<git2::Oid>; 2], git2::Error> {
+    fn ref_tips(&self) -> Result<RefTips, git2::Error> {
         let repo = git2::Repository::open(self.path)?;
-        let tip = |name: &str| match repo.refname_to_id(name) {
-            Ok(id) => Ok(Some(id)),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
-            Err(error) => Err(error),
-        };
-        Ok([tip(&self.local_ref())?, tip(&self.tracking_ref())?])
+        let references = repo.references()?;
+        references
+            .map(|reference| {
+                let reference = reference?;
+                let tip = reference
+                    .target()
+                    .map(RefTip::Object)
+                    .or_else(|| {
+                        reference
+                            .symbolic_target_bytes()
+                            .map(|name| RefTip::Symbolic(name.to_vec()))
+                    })
+                    .ok_or_else(|| git2::Error::from_str("ref has no target"))?;
+                Ok((reference.name_bytes().to_vec(), tip))
+            })
+            .collect()
     }
 
     fn no_followed_branch(&self) -> String {

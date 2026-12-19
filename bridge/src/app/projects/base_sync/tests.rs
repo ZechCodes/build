@@ -228,6 +228,31 @@ fn a_tracking_ref_advance_counts_even_when_the_local_base_stays_put() {
 }
 
 #[test]
+fn a_configured_fetch_mapping_can_change_without_moving_the_base_or_tracking_ref() {
+    let (fixture, checkouts) = periodic_fixture();
+    let (checkout, _) = &checkouts[0];
+    let state = fixture.state.shared();
+    AppState::sync_sources(&state, SyncPass::Due, START_MS);
+    let main = head_of(checkout, "main");
+    git_in(
+        checkout,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "refs/heads/main:refs/remotes/mirror/main",
+        ],
+    );
+
+    let fields = service_hold(&state, SyncPass::Due, START_MS + 5 * MINUTE_MS);
+
+    assert_eq!(head_of(checkout, "main"), main);
+    assert_eq!(head_of(checkout, "origin/main"), main);
+    assert_eq!(head_of(checkout, "mirror/main"), main);
+    assert_eq!(fields["sources_changed"], "1");
+    assert_eq!(fields["status_board_calls"], "1");
+}
+
+#[test]
 fn changed_repository_observation_publishes_even_when_refs_stay_put() {
     let (fixture, checkouts) = periodic_fixture();
     let (checkout, upstream) = &checkouts[0];

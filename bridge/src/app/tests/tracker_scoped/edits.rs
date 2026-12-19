@@ -65,8 +65,13 @@ fn independent_asks_commit_during_a_conflicting_general_edit_and_its_retry() {
     assert_eq!(success["ok"], true, "{success}");
     assert_eq!(saved.title, "Edited title");
     assert_eq!(saved.links.parent_task_id.as_deref(), Some(new_parent));
+    assert_eq!(saved.body, "Changed by another writer");
     assert_stalled(&state, &store, new_parent, false);
-    let detached = update(&handler, json!({"task_id":id, "parent_task_id":null}));
+    assert_detach_persists(&handler, &store, id);
+}
+
+fn assert_detach_persists(handler: &FrameHandler, store: &Store, id: &str) {
+    let detached = update(handler, json!({"task_id":id, "parent_task_id":null}));
     assert_eq!(detached["ok"], true, "{detached}");
     assert!(store
         .load_tracker_task(id)
@@ -75,7 +80,6 @@ fn independent_asks_commit_during_a_conflicting_general_edit_and_its_retry() {
         .links
         .parent_task_id
         .is_none());
-    assert_eq!(saved.body, "Changed by another writer");
 }
 
 fn edit_alongside_dismissal(

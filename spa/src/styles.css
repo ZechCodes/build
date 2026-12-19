@@ -2506,10 +2506,14 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
 .chat-avatar :is(.rail-harness-icon, svg) { width:12px; height:12px; }
 .chat-avatar.is-user { background:var(--mint); border-color:var(--mint); color:var(--on-mint); }
-/* Paint through both gutters and keep the grid at the shared text edge. */
+/* Paint through both gutters and keep the grid at the shared text edge. The
+   block inset keeps the head and the delivery line off the tint's edges. The
+   card under it already pads 4px, so the delivery line sits 12px off the foot,
+   matching the air the head's 20px line leaves above the name (#1718). */
 .thread-timeline > .chat-msg.user {
   --user-row-start-inset:calc(var(--thread-start-inset) + var(--thread-rail-inset, 0px));
   margin-inline:calc(-1 * var(--user-row-start-inset)) calc(-1 * var(--thread-end-inset));
+  padding-block:10px 8px;
   padding-inline:var(--user-row-start-inset) var(--thread-end-inset);
   background:color-mix(in srgb, var(--mint) 12%, var(--chat));
 }

@@ -70,7 +70,8 @@
 .task-chat[data-header="compact"] [data-projects-back] { margin-left: 0; }
 .task-chat[data-header="compact"] .task-chat-title { font-size: 17px; }
 
-.task-chat-header:has(> .task-chat-bar) { display: block; }
+.task-chat-header:has(> .task-chat-bar) { display: block; padding-inline-end: 9px; }
+.task-chat-bar + .task-chat-heading { padding-inline-end: calc(var(--task-chat-side) - 9px); }
 .task-chat-bar { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .task-chat-bar .task-chat-back, .task-chat-header-actions { flex: none; }
 .task-chat-bar .task-chat-crumb-number { flex: none; }

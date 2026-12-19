@@ -49,8 +49,8 @@
 .rail-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }
 
 .chat-head-bar { flex:0 0 46px; display:flex; align-items:center; gap:6px; min-width:0; }
-.chat-head-actions { display:flex; align-items:center; gap:4px; min-width:0; margin-inline-start:auto; }
-.chat-head-actions > .rail-project-chip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.chat-head-actions { flex:none; display:flex; align-items:center; gap:4px; margin-inline-start:auto; }
+.chat-head-actions > .rail-project-chip { display:block; max-width:90px; }
 .chat-head-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
   margin-left:-6px; padding:0 8px 0 4px; border:0; border-radius:8px; background:none;
   color:var(--accent); font:inherit; font-size:14px; font-weight:550; cursor:pointer;
@@ -61,6 +61,10 @@
   .chat-head-bar, .chat-head-actions { gap:2px; }
   .chat-head-back[data-chat-back] { width:28px; padding-inline:4px; }
   .chat-head-back[data-chat-back] > span { display:none; }
+  .chat-head-actions > :is(.rail-watch, .chat-secret-grants-trigger) {
+    display:grid; place-items:center; width:28px; padding-inline:0;
+  }
+  .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:5px; }
 }
 .chat-head-rule { flex:none; width:1px; height:22px; background:var(--line); }
 .chat-head-crumbs { flex:1 1 auto; display:flex; align-items:baseline; gap:6px; min-width:0;

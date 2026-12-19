@@ -26,6 +26,7 @@ struct Fixture {
     control: Arc<ControlPlane>,
     clock: Arc<FrameClock>,
     agent: String,
+    independent_agent: String,
     watcher: String,
     project: String,
     root: String,
@@ -52,7 +53,8 @@ impl Fixture {
         let first_task = task_id(&mut app, &project, "First alias link");
         let other_task = task_id(&mut app, &project, "Independent link");
         let watcher = track_task(&mut app, &project, &first_task);
-        app.test_install_mcp_token(watcher.clone(), TOKEN.into());
+        let (_, independent_agent) = coding_agent(&mut app, &project, "Independent writer");
+        app.test_install_mcp_token(independent_agent.clone(), TOKEN.into());
         let store = app.require_store().unwrap().clone();
         let control = ControlPlane::new(&app);
         let clock = app.frame_clock.clone();
@@ -65,6 +67,7 @@ impl Fixture {
             control,
             clock,
             agent,
+            independent_agent,
             watcher,
             project,
             root,
@@ -159,8 +162,11 @@ fn mcp_first_link_claims_the_workspace_and_allows_an_independent_link() {
     let linking = fixture.start_link(&fixture.first_task, &fixture.alias);
     fixture.state.scopes().wait_for_queue_len(1);
     let early_membership = fixture.links(&fixture.first_task);
-    let independent =
-        fixture.start_link_as(&fixture.watcher, &fixture.other_task, &fixture.independent);
+    let independent = fixture.start_link_as(
+        &fixture.independent_agent,
+        &fixture.other_task,
+        &fixture.independent,
+    );
     let reply = independent.recv_timeout(Duration::from_secs(5));
     let independent_links = fixture.links(&fixture.other_task);
     drop(grant);

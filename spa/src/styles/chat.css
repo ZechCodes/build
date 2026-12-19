@@ -35,12 +35,15 @@
 .chat-head-meta { display:flex; align-items:center; gap:6px; min-width:0;
   color:var(--secondary, var(--ink2)); font-size:12px; line-height:16px; }
 .rail-head[data-chat-header="single"] .chat-head-meta { font-size:13px; }
-.chat-head-identity, .chat-head-scope { display:inline-flex; align-items:center; gap:5px; min-width:0; }
+.chat-head-identity, .chat-head-scope, .chat-head-device:not([hidden]) {
+  display:inline-flex; align-items:center; gap:5px; min-width:0; }
 .chat-head-identity { flex:0 1 auto; }
 .chat-head-scope { flex:0 2 auto; }
-.chat-head-scope > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-head-device { flex:none; max-inline-size:min(28%, 14rem); }
+:is(.chat-head-scope, .chat-head-device) > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-head-scope svg { flex:none; display:block; width:13px; height:13px; }
-.chat-head-identity:has(.rail-who-name) + .chat-head-scope::before { content:"·"; flex:none; margin-right:1px; }
+.chat-head-identity:has(.rail-who-name) + .chat-head-scope::before, .chat-head-device::before {
+  content:"·"; flex:none; margin-right:1px; }
 .rail-head .chat-head-meta .rail-who-name { color:inherit; font-size:inherit; font-weight:500; line-height:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon { width:14px; height:14px; color:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }

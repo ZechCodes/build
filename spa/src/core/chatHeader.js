@@ -7,8 +7,6 @@
 // place through them (core/agentRail.js `syncPanelTitle`), and the topic is the
 // one animated node (core/chatTitleMotion.js).
 //
-// Pure: values in, HTML out.
-
 import "../styles/chat.css";
 import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
@@ -96,9 +94,19 @@ function scopeHtml(scope) {
   return `<span class="chat-head-scope" data-scope="${esc(scope.kind)}">${SCOPES[scope.kind]?.icon || ""}<span>${esc(scope.label)}</span></span>`;
 }
 
+export function syncChatHeaderDevice(panel, name) {
+  const device = panel?.querySelector(".chat-head-device");
+  if (!device || device.firstElementChild.textContent === name) return;
+  device.firstElementChild.textContent = name;
+  device.hidden = !name;
+  if (name) device.title = name;
+  else device.removeAttribute("title");
+}
+
 function whoHtml(head) {
   const said = TITLED[Boolean(head.heading?.text)](head);
-  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${harnessIconHtml(head.provider)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
+  const device = head.scope ? '<span class="chat-head-device" hidden><span></span></span>' : "";
+  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${harnessIconHtml(head.provider)}${said.name}</span>${scopeHtml(head.scope)}${device}</span></span>`;
 }
 
 function openHtml(href) {

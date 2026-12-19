@@ -176,6 +176,79 @@ it("opens both real editors from + with the filtered project on a phone", async 
   }, { width: 390, height: 800, hasTouch: true });
 });
 
+it("opens New Project from the keyboard and offers New environment with an empty cache", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, true);
+    await chooseProject(page, "device/Build");
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const address = kind => ({ kind, deviceId: "device", entityId: "" });
+      await cache.writeCached(address("environment-support"), { list: true, create: true, createProject: true });
+      await cache.writeCached(address("environments"), [{ environment_id: "build", name: "Build sources", project_ids: ["Build"] }]);
+    });
+
+    const add = page.getByRole("button", { name: "Create an agent, task, or project" });
+    const menu = page.getByRole("menu", { name: "Create an agent, task, or project" });
+    await add.waitFor({ timeout: 3000 });
+    await add.press("ArrowDown");
+    expect((await menu.getByRole("menuitem").allTextContents()).map(text => text.trim()))
+      .toEqual(["New Agent", "New Task", "New Project"]);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    expect(await add.evaluate(button => button === document.activeElement)).toBe(true);
+
+    await add.press("ArrowUp");
+    const projectAction = menu.getByRole("menuitem", { name: "New Project" });
+    await expect.poll(() => projectAction.evaluate(row => row === document.activeElement)).toBe(true);
+    if (process.env.INBOX_SCREENSHOTS) {
+      await page.screenshot({ path: process.env.INBOX_SCREENSHOTS + "/new-project-menu.png", animations: "disabled" });
+    }
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "New project" });
+    await dialog.waitFor({ timeout: 4000 });
+    expect(await dialog.locator("[data-create-target]").count()).toBe(1);
+    const existing = dialog.getByRole("button", { name: /Build sources/ });
+    expect(await existing.getAttribute("aria-pressed")).toBe("false");
+    await existing.press("Enter");
+    expect(await existing.getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("#inbox-create-scrim").count()).toBe(0);
+    if (process.env.INBOX_SCREENSHOTS) {
+      await page.screenshot({ path: process.env.INBOX_SCREENSHOTS + "/new-project-environments.png", animations: "disabled" });
+    }
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await expect.poll(() => add.evaluate(button => button === document.activeElement)).toBe(true);
+
+    await page.evaluate(() => window.__layoutModules.cache.writeCached(
+      { kind: "environments", deviceId: "device", entityId: "" }, []));
+    await add.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await dialog.getByText("No environments yet").waitFor({ timeout: 4000 });
+    await dialog.getByRole("button", { name: "New environment…" }).click();
+    const createEnvironment = page.getByRole("dialog", { name: "New environment" });
+    await createEnvironment.waitFor({ timeout: 4000 });
+    if (process.env.INBOX_SCREENSHOTS) {
+      await page.screenshot({ path: process.env.INBOX_SCREENSHOTS + "/new-project-new-environment.png", animations: "disabled" });
+    }
+    await createEnvironment.getByRole("button", { name: "Cancel" }).click();
+    await expect.poll(() => add.evaluate(button => button === document.activeElement)).toBe(true);
+  }, { width: 390, height: 800, hasTouch: true });
+}, 30000);
+
+it("uses the existing project sheet from Inbox on an older device", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, true);
+    const add = page.getByRole("button", { name: "Create an agent, task, or project" });
+    await add.click();
+    await page.getByRole("menuitem", { name: "New Project" }).click();
+    const sheet = page.locator("#scrim.show");
+    await sheet.getByRole("button", { name: "Create project" }).waitFor({ timeout: 4000 });
+    expect(await page.locator("#create-scrim, #inbox-create-scrim").count()).toBe(0);
+    await sheet.getByRole("button", { name: "Cancel" }).click({ timeout: 4000 });
+    await expect.poll(() => add.evaluate(button => button === document.activeElement)).toBe(true);
+  }, { width: 390, height: 800, hasTouch: true });
+});
+
 it("shows Closed only when it has recent discarded tasks", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, false);

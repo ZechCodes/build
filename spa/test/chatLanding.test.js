@@ -81,7 +81,7 @@ describe("the opening landing's bounded read wait", () => {
 
   it("keeps following late images after the composer moves the bottom, until the reader takes over", () => {
     const body = document.createElement("div");
-    let height = 1000;
+    let height = 300;
     Object.defineProperty(body, "scrollHeight", { get: () => height });
     let resize;
     vi.stubGlobal("ResizeObserver", class {
@@ -98,10 +98,21 @@ describe("the opening landing's bounded read wait", () => {
     end();
     first.onLand(true, end);
 
+    height = 1000;
+    end();
+    body.dispatchEvent(new Event("scroll"));
+    // A short transcript that reaches its new bottom keeps following.
+    expect(first.canLand()).toBe(true);
+    resize();
+
     height += 18;
     end(); // The floating composer reserves more space and follows the new end.
     resize();
-    height += 663;
+    // Another layout write is still queued when the image grows the scroll range.
+    height += 3;
+    end();
+    height += 660;
+    body.dispatchEvent(new Event("scroll"));
     resize();
     expect(body.scrollTop).toBe(1381);
 

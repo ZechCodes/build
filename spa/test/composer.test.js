@@ -41,6 +41,8 @@ const pasteOf = (data) => {
   return event;
 };
 
+const fileItem = (file) => ({ kind: "file", type: file.type, getAsFile: () => file });
+
 const dropOf = (files) => {
   const event = new Event("drop", { bubbles: true, cancelable: true });
   event.dataTransfer = { files, items: [], types: ["Files"] };
@@ -75,19 +77,17 @@ describe("what a paste means", () => {
     expect(intent.asFile).toBe(null);
   });
 
-  // Chromium on Linux offers a pasted screenshot as a file AND as an item, and
-  // `getAsFile()` mints a new File object each call — so the same image came
-  // through twice, and the tray showed two chips for one paste.
-  it("counts an image the clipboard offers as both a file and an item once", () => {
-    const stamp = 1700000000000;
-    const asFile = new File(["png"], "image.png", { type: "image/png", lastModified: stamp });
-    const asItem = new File(["png"], "image.png", { type: "image/png", lastModified: stamp });
+  it("keeps the distinct file in a mixed clipboard with identical file metadata", () => {
+    const options = { type: "image/png", lastModified: 1700000000000 };
+    const one = new File(["one"], "image.png", options);
+    const two = new File(["two"], "image.png", options);
     const intent = pasteIntent({
-      files: [asFile],
-      items: [{ kind: "file", type: "image/png", getAsFile: () => asItem }],
-      getData: () => "",
+      files: [one],
+      items: [fileItem(one), fileItem(two)],
     });
-    expect(intent.files).toEqual([asFile]);
+    expect(intent.files).toHaveLength(2);
+    expect(intent.files[0]).toBe(one);
+    expect(intent.files[1]).toBe(two);
   });
 
   it("keeps two different files pasted together", () => {
@@ -115,6 +115,28 @@ describe("what a paste means", () => {
 describe("attaching", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
+  });
+
+  it.each(["files", "items", "mixed"])("uploads the pasted images exposed through %s", async (source) => {
+    const options = { type: "image/png", lastModified: 1700000000000 };
+    const one = new File(["one"], "image.png", options);
+    const two = new File(["two"], "image.png", options);
+    const data = {
+      files: source === "items" ? [] : [one],
+      items: source === "files" ? [] : [fileItem(one), fileItem(two)],
+      getData: () => "image.png",
+    };
+    const { host, controller, uploads } = mount();
+    const event = pasteOf(data);
+    const input = host.querySelector("#ti");
+    input.dispatchEvent(event);
+    const expected = source === "files" ? ["one"] : ["one", "two"];
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(input.value).toBe("");
+    expect(host.querySelectorAll(".composer-chip")).toHaveLength(expected.length);
+    await vi.waitFor(() => expect(controller.attachments()).toHaveLength(expected.length));
+    expect(uploads.map(({ contentBase64 }) => atob(contentBase64)).sort()).toEqual(expected);
   });
 
   it("keeps a huge paste out of the textarea and sends it as a file", async () => {

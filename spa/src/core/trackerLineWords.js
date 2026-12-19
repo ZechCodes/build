@@ -133,8 +133,11 @@ const agentName = (agentId, agentLabels, identities = {}) => {
   return agentLabels[agentId] || shortAgentLabel(agentId);
 };
 
-const actorIdentities = (actor, identities) =>
-  actor.identity ? { ...identities, [actor.agent_id]: actor.identity } : identities;
+const actorIdentities = (actor, identities) => {
+  const id = actor.agent_id;
+  const identity = actor.identity || identities[id] || (actor.name && { name: actor.name });
+  return identity ? { ...identities, [id]: identity } : identities;
+};
 
 /**
  * Who did it, as a reader knows them.
@@ -166,7 +169,7 @@ function taggedActorName(actor, reading) {
   const id = String(actor.agent_id || "");
   const known = { ...reading, identities: actorIdentities(actor, identities) };
   return isProjectActor(actor, known) ? projectAgentName(projectName)
-    : agentName(id, agentLabels, actorIdentities(actor, identities));
+    : agentName(id, agentLabels, known.identities);
 }
 
 /** A bare string: an id off the structured field, or a word out of the body's

@@ -232,11 +232,16 @@ it("blocks nested WebRTC packets and leaves the app page usable", async () => {
       console.info("HTML preview WebRTC containment", {
         listener: `stun:127.0.0.1:${port}`, attempt, packets, previewState, appState,
       });
-      expect(attempt.status).toBe("target-error");
-      expect(attempt.message).toContain("Target crashed");
       expect(packets).toEqual([]);
-      expect(previewState).toContain("Target crashed");
       expect(appState).toEqual({ readyState: "complete", clicked: "yes" });
+      // Chromium can enforce the policy without terminating the preview.
+      if (attempt.status === "target-error") {
+        expect(attempt.message).toContain("Target crashed");
+        expect(previewState).toContain("Target crashed");
+      } else {
+        expect(attempt.status).toBe("completed");
+        expect(previewState).toBe("responsive");
+      }
     });
   });
 }, 20_000);

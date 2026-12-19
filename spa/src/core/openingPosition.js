@@ -52,13 +52,15 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     atEnd = Math.abs(expectedTop - scrollEnd()) < 1;
   };
   const moved = () => {
-    if (expectedTop === null || Math.abs(body.scrollTop - expectedTop) < 1) return false;
+    const currentTop = body.scrollTop;
+    if (expectedTop === null || Math.abs(currentTop - expectedTop) < 1) return false;
     // Layout can reduce the scroll range and clamp the last write on its own.
     const maximum = scrollEnd();
-    // Composer clearance also follows a growing end. A scroller still on
-    // that edge has not left its place. Explicit input always takes over.
-    if (atEnd && Math.abs(body.scrollTop - maximum) < 1) return false;
-    return Math.abs(body.scrollTop - Math.min(expectedTop, maximum)) >= 1;
+    // A queued layout write can move an established scrollable tail before
+    // more content arrives. A short transcript can also land at its new end.
+    const advancedFromScrollableEnd = expectedTop > 0 && currentTop > expectedTop;
+    if (atEnd && (advancedFromScrollableEnd || Math.abs(currentTop - maximum) < 1)) return false;
+    return Math.abs(currentTop - Math.min(expectedTop, maximum)) >= 1;
   };
   const scroll = () => {
     if (!abandoned && moved()) takeOver();

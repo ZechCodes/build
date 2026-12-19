@@ -672,9 +672,11 @@ main#root.surface { max-width:none;
   margin:0;
   padding:0 env(safe-area-inset-right, 0px) 0 0;
   /* The locked shell provides the height; the surface just fills its column
-     and hands scrolling to #tabbody. */
+     and hands scrolling to #tabbody. Snap to that geometry before a fixed
+     dock measures the first frame, including under reduced motion. */
   height:100%;
-  display:flex; flex-direction:column; overflow:hidden; }
+  display:flex; flex-direction:column; overflow:hidden;
+  transition-property:none; }
 /* The branch surface has no bar of its own any more: Changes/Files live in the
    narrow branch rail beside this surface, and
    Done lives in the toolbar's verb slot (core/toolbar.js's #tb-verb) — #tabbody
@@ -2526,6 +2528,12 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
   color:var(--text, var(--ink)); font-size:12px; font-weight:700; line-height:1; text-transform:uppercase; }
 .chat-avatar svg { width:16px; height:16px; }
+.chat-avatar.is-user { background:var(--mint); border-color:var(--mint); color:var(--on-mint); }
+/* Extend the tint around the content while keeping the shared text edge. */
+.chat-msg.user > .thread-comment-card, .task-chat .task-chat-user-body {
+  margin-inline:-6px; padding:4px 6px; border-radius:6px;
+  background:color-mix(in srgb, var(--mint) 12%, var(--chat));
+}
 /* The project's own agent is not a person or a harness: a squared face. */
 .chat-avatar.is-project { border-radius:8px; }
 /* The head is as tall as the face, so the name sits on the face's middle and

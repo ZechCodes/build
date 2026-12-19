@@ -97,9 +97,14 @@ it("opens the filter popover beside its button with focus in it, and Escape hand
   expect(document.activeElement).toBe(button);
 });
 
-it("closes the popover on Done and on a press outside it", () => {
+it("closes the popover from its icon, Done or an outside press", () => {
   const { host } = hosted();
   const button = host.querySelector("[data-inbox-filter-open]");
+  button.click();
+  button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  button.click();
+  expect(popover().hidden).toBe(true);
+  expect(document.activeElement).toBe(button);
   button.click();
   popover().querySelector("[data-inbox-filter-done]").click();
   expect(popover().hidden).toBe(true);

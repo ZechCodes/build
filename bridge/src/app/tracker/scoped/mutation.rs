@@ -157,6 +157,8 @@ impl<'a> Mutation<'a> {
                 waiting_on,
                 ..
             } => {
+                // Unlink publishes the graph change without posting to trackers.
+                mutation.quiet = true;
                 mutation.waiting_on = waiting_on.iter().map(String::as_str).collect();
                 task_id
             }

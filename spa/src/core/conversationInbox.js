@@ -12,7 +12,6 @@ import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
 import { isBulkReadTarget } from "./inboxReadBounds.js";
 import { inboxClock } from "./inboxRelativeTime.js";
-import { workspaceKey } from "./deviceKey.js";
 import { projectMenuModel } from "./toolbarModel.js";
 
 const NOTICE_MS = 6000;
@@ -46,7 +45,7 @@ function nextChange(result, expanded, now, notice) {
  * proven; `readPass` replaces the Mark all read pass whole.
  */
 export function createConversationInbox({ redraw, open, create, renderTask, jump = null, onDeviceFilter = null,
-  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, onUnwatch, renderAuxiliary }) {
+  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, onUnwatch }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
   const bulk = readPass || createInboxMarkAllRead({ io: cachedReadSources({ refreshTask: refreshTaskDetail }) });
@@ -116,10 +115,10 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   }
 
   function drawGroups(list, options, result, metadata, openRows) {
-    targets = Object.values(result.groups).flat().filter(row => !row.auxiliary && isBulkReadTarget(row));
+    targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
     bulk.prepare(targets);
     renderInboxGroups(list, { ...options, ...result, metadata, notice, onClear, onToggle, onMarkRead, renderTask,
-      renderAuxiliary, onUnwatch, markRead: { count: targets.length, busy: bulk.isRunning() },
+      onUnwatch: onUnwatch && (key => onUnwatch(openRows.get(key))), markRead: { count: targets.length, busy: bulk.isRunning() },
       onOpen: (key) => open(openRows.get(key)) });
     return nextChange(result, options.expanded, options.now, notice);
   }
@@ -131,9 +130,10 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
     const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey };
+    const status = grouping.project(rows, options);
     const projection = face === "projects"
-      ? projectProjection(rows, feed.projects, projects, shell, options)
-      : { result: grouping.project(rows, options), options };
+      ? projectProjection(status, feed.projects, projects, shell, options)
+      : { result: status, options };
     const { result, metadata } = projection;
     if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
@@ -147,22 +147,15 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   return { update, closeMenus: header.closeMenus, dispose: header.closeMenus };
 }
 
-function unrepresentedRows(rows, auxiliary) {
-  const represented = new Set(rows.filter(row => row.workspaceId)
-    .map(row => workspaceKey(row.deviceId, row.workspaceId)));
-  return auxiliary.filter(row => row.kind !== "workspace" || row.pending || !represented.has(row.workspaceKey));
-}
-
 function projectGroupLabel(project, rows) {
   if (!project) return rows[0]?.project || "Unassigned";
   const device = project.clash && (project.deviceName || project.deviceId);
   return [project.name, device].filter(Boolean).join(" · ");
 }
 
-function projectProjection(rows, catalog, projects, shell, options) {
+function projectProjection(status, catalog, projects, shell, options) {
   const listed = catalog.filter(project => project.archived_at == null);
-  const auxiliary = options.kind == null ? unrepresentedRows(rows, shell.auxiliary || []) : [];
-  const result = projectInboxGroups([...rows, ...auxiliary], listed, options);
+  const result = projectInboxGroups(status, listed, options);
   const names = new Map(projects.map(project => [project.key, project]));
   const metadata = new Map();
   const expanded = new Set();

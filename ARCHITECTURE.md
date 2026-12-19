@@ -8350,13 +8350,15 @@ by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
 
-Project groups include quiet watched chats and tasks in descending message
-order, retaining input order on ties and placing undated rows last. An activity
-update can reorder rows without moving their project. Captures and pending
-work keep their existing controls. Workspace rows remain where no watched
-chat represents the workspace. The separate project action disclosure opens
-the Workspaces tab, opens the project chat even without a watched row, creates
-a workspace or hides the project. Workspaces exposes keyboard-accessible
+Both groupings show the same watched agent conversations and tasks after
+filters, including the same cutoff and navigation hold for Done and Closed.
+Project groups sort those conversations by descending message time, retaining
+input order on ties and placing undated rows last. An activity update can
+reorder rows without moving their project. A workspace with multiple watched
+agents contributes each agent's conversation. Workspaces, pending workspace
+operations and captures are excluded from the Inbox rows and counts. The
+project action disclosure opens Workspaces, opens the project chat, creates a
+workspace or hides the project. Workspaces exposes keyboard-accessible
 workspace destinations, Done, and Reclaim.
 
 Inbox task rows come from cached `tasks.list` / `tasks.get` records through
@@ -8372,8 +8374,10 @@ user RPCs and cache writes do not acquire these background read slots.
 Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. Both modes offer Stop watching
 on open watched task rows and use the same optimistic task watch update and
-rollback. Capture branch drafts are device/capture/destination-project scoped
-`build-ui` records and are restored when the row or field remounts.
+rollback. Compose keeps queued captures and expires its settled capture
+subscriptions after the routing linger period, independently of the Inbox.
+The capture decision page still reads by capture ID and handles routing and
+retry. Discovering a capture without its link needs a separate entry point.
 
 The inbox and agent rail share `agentIsRunning` in
 `spa/src/core/agentRunning.js`: an agent runs while its own loop or an agent

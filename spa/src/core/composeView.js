@@ -22,6 +22,7 @@ import { agentDefaultsFor, agentDefaultsIn, loadAgentDefaults } from "./agentDef
 import { isConfirmOpen } from "./confirm.js";
 import { agentChoiceParams, agentChoicePanelHtml, readAgentChoice, reconcileAgentChoice } from "./agentChoice.js";
 import {
+  ROUTED_LINGER_MS,
   branchOptions,
   captureRow,
   composeBoxHtml,
@@ -53,6 +54,7 @@ const CHOICE_PREFIX = "compose-choice";
 
 let queue = []; // captures this client is holding for an absent device
 const tracked = new Map(); // capture id → cache-backed row and its settling state
+let captureExpiry = null;
 const listeners = new Set(); // who repaints when the held captures change
 // The home device's slice of the feed, never the merge: a capture goes to the
 // device creation goes to, so the destinations this box offers and the project
@@ -103,20 +105,37 @@ function heldCaptureRow(capture, deviceId = captureDeviceId()) {
 
 // ---- what the client is holding ----------------------------------------------
 
-/** The capture rows this client owns: the ones it is holding for an absent
- *  device, and the ones it has sent and is still watching. The inbox merges
- *  these with the feed's own, which win on a tie. */
-export function pendingCaptureRows(nowMs = Date.now()) {
+function expireTrackedCaptures(nowMs) {
   for (const [id, entry] of tracked) {
     if (routedCaptureExpired({ state: entry.row?.state, settledAt: entry.settledAt }, nowMs)) {
       entry.unwatch();
       tracked.delete(id);
     }
   }
+}
+
+/** Captures queued locally or still tracked by this client. */
+export function pendingCaptureRows(nowMs = Date.now()) {
+  expireTrackedCaptures(nowMs);
   return [...queue.map(queuedCaptureRow), ...[...tracked.values()].map((entry) => entry.row).filter(Boolean)];
 }
 
+function scheduleCaptureExpiry() {
+  clearTimeout(captureExpiry);
+  let next = Infinity;
+  for (const entry of tracked.values()) {
+    if (entry.row?.state === "routed" && entry.settledAt) {
+      next = Math.min(next, entry.settledAt + ROUTED_LINGER_MS + 1);
+    }
+  }
+  captureExpiry = Number.isFinite(next) ? setTimeout(() => {
+    expireTrackedCaptures(Date.now());
+    announce();
+  }, Math.max(0, next - Date.now())) : null;
+}
+
 function announce() {
+  scheduleCaptureExpiry();
   listeners.forEach((listener) => listener());
 }
 

@@ -1,54 +1,32 @@
-import { visibleProjectRows } from "./archivedProjectModel.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
-import { $, el } from "../dom.js";
+import { $ } from "../dom.js";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
-import { confirmAction } from "./confirm.js";
-import {
-  activeEntryKey,
-  branchDeleteTooOld,
-  branchDoneConfirm,
-  byAnchor,
-  captureEntries,
-  dismissParamsOf,
-  entryKeyOf,
-  inboxEntries,
-  inboxRowHtml,
-  mergePendingRows,
-  workspaceEntryKey,
-  watchedWorkspaceEntries,
-} from "./inbox.js";
-import { NO_TASK_UNREAD } from "./taskUnread.js";
-import { BRANCH_DONE_OPTION, branchFinishFailureSummary, branchFinishParams, branchFinishNotice } from "./branchFinish.js";
-import { readBranchDelete } from "./branchDeleteSupport.js";
-import { projectOptimistic, reconcileOptimistic, subscribeOptimistic } from "./optimistic.js";
-import { patchFeedRow, removeFeedRow } from "./cachedRows.js";
+import { branchDeleteTooOld, entryKeyOf } from "./inbox.js";
+import { BRANCH_DONE_OPTION, branchFinishParams, branchFinishNotice } from "./branchFinish.js";
+import { reconcileOptimistic } from "./optimistic.js";
 import { notifyError } from "./notify.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { paneShown, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey, splitDeviceKey } from "./deviceKey.js";
 import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
-import { contextFor, deviceContextIdentity, deviceFeedView, whenGreeted } from "./deviceContexts.js";
+import { contextFor, deviceContextIdentity, whenGreeted } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
-import { filterByDevice, onlyDeviceRows, rememberDeviceFilter } from "./deviceFilter.js";
+import { filterByDevice, rememberDeviceFilter } from "./deviceFilter.js";
 import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
 import { CHAT_ROW, taskConversationKey } from "./inboxConversations.js";
 import { conversationRoute } from "./router.js";
 import { openJumpFrom } from "./toolbar.js";
-import { awayRefusal, creationCall, paintOfflineRows, verbCall } from "./inboxDevices.js";
-import { CAPTURE_CONTROLS, captureError, disposeCaptureRows, initCaptureRows, onCaptureInput, onCaptureKeydown,
-  rememberCaptureDrafts, reroutePicker, restoreCaptureDrafts } from "./inboxCaptures.js";
+import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
 import { projectRoute } from "./projectModel.js";
 import { hideProject } from "./projectHide.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { openInboxProject } from "./inboxCreateProject.js";
 import { openNewRepo } from "../sheets/newRepo.js";
-import { branchOptions, mergeCaptureRows } from "./compose.js";
-import { pendingCaptureRows, subscribePendingCaptures } from "./composeView.js";
 import "../styles/shell.css";
 import { shellSelection } from "./shell.js";
 import { messageOf } from "./text.js";
@@ -60,46 +38,20 @@ import { createInboxClock } from "./inboxClock.js";
 let conversations = null;
 let items = [];
 let runs = [];
-// The board's rows for lifecycle verbs in flight (board.list's `pending`): a
-// checkout being cut is on the list while its git runs.
-let pendingLifecycle = [];
-let projects = [];
-// The snapshot those arrays were taken from, kept whole for the one thing that
-// is about a single machine: where a capture can be rerouted to.
-let snapshot = null;
 // The feed before the picker narrowed it. The Inbox takes it whole and filters
 // by machine itself, so its counts cover what a filter hides.
 let wholeFeed = {};
+let projects = [];
 let workspaces = [];
-let entries = [];
 const scrollByView = new Map();
 let view = "inbox";
-let openMenuKey = null;
 // What the user has said of each block's fold (project key → folded). A block
 // they have said nothing about folds as the face decides. Remembered on this
 // device.
 let folds = new Map();
 let foldRecord = null;
-let menuRecord = null;
-// Where a press leaves an open row menu alone: its own action cluster.
-const MENU_ZONES = ".inbox-actions";
-const onOutsideMenu = (event) => {
-  if (!event.target.closest(MENU_ZONES)) closeMenu();
-};
-// Where focus goes once the menu is painted: onto the first item of one that
-// has just opened, or back onto the ⋯ of one the keyboard has just shut.
-// `{ key, into }`, kept until the paint that carries it lands — a menu opens
-// and shuts through its UI record, so the paint comes after the press.
-let menuFocus = null;
-const syncMenuDismissal = () => {
-  document.removeEventListener("pointerdown", onOutsideMenu);
-  if (openMenuKey !== null) document.addEventListener("pointerdown", onOutsideMenu);
-};
 const foldAddress = uiAddress({ view: "inbox", kind: "fold", sub: "projects" });
-const menuAddress = uiAddress({ view: "inbox", kind: "menu", sub: "entry" });
 const writeFolds = () => foldRecord?.write({ entries: [...folds] });
-const errors = new Map(); // row key → the message its row is showing
-const workspacesBeingFinished = new Set();
 // The watched tasks, followed through the cache
 // while the rail is mounted.
 let watchedTasks = null;
@@ -124,67 +76,16 @@ function heldAway(entry) {
 }
 
 
-/** DOM moves can blur a focused control. Keep keyboard focus and
- * input selection while cached activity reorders rows and whole blocks. */
-function preserveRowFocus(list) {
-  const focused = document.activeElement;
-  const retained = focused?.closest(".inbox-entry, [data-project-tool-list]");
-  if (!list.contains(focused) || !retained) return () => {};
-  const { selectionStart, selectionEnd, selectionDirection } = focused;
-  return () => {
-    if (!focused.isConnected) return;
-    if (document.activeElement !== focused) focused.focus({ preventScroll: true });
-    if (typeof selectionStart === "number") focused.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-  };
-}
-
-/** Auxiliary workspace and pending rows for the Project grouping. */
-function workRows(rows) {
-  const taskUnread = watchedTasks?.taskUnread() || NO_TASK_UNREAD;
-  const workspaceRows = watchedWorkspaceEntries(workspaces, projects, rows, runs, taskUnread);
-  return [...workspaceRows, ...pendingOperationEntries(workspaceRows)].sort(byAnchor);
-}
-
-const operationMatchesEntry = (operation, entry) => operation.deviceId === entry.deviceId
-  && operation.projectKey === entry.projectKey
-  && [entry.entityId, entry.workspaceId].filter(Boolean).some((id) => id === operation.entity_id || id === operation.checkout_id);
-
-/** A real lifecycle verb has a row even before its workspace exists. These
- * placeholders carry no agent roster or unread authority. Standing workspace
- * and project rows already show their matched operation, so remain one row. */
-function pendingOperationEntries(entries) {
-  const pending = pendingLifecycle.filter((operation) => !entries.some((entry) => operationMatchesEntry(operation, entry)));
-  return inboxEntries({ items: mergePendingRows([], pending) }).entries.map(scopedPendingEntry);
-}
-
-// Only appended operation placeholders need this key: checkout path hashes can
-// coincide across paired devices. Their entity and eventual route stay intact.
-const scopedPendingEntry = (entry) => ({ ...entry,
-  key: `pending:${JSON.stringify([entry.deviceId, entry.projectKey || entry.projectId, entry.entityId])}`,
-});
-
-/** The one name a row has, which is what the reconciler matches rows by. */
-const keyOf = (entry) => entry.key;
-
 export const INBOX_SCOPE = "inbox";
 
 // The read cursor has its own module (core/inboxSeen.js); its callers still
 // find it here.
 export { markSeen, noteSelfAction };
 
-// The captures this client is holding or watching stand beside the daemon's
-// own rows; the daemon's copy wins wherever both name the same capture. They
-// are narrowed by the picker on the way in — the snapshot's own rows were
-// narrowed as it arrived, and a row is a row whoever is holding it.
-const mergedItems = () =>
-  mergeCaptureRows(mergePendingRows(items, pendingLifecycle), onlyDeviceRows(pendingCaptureRows(), App.deviceFilter));
-
 /** Paint the grouping chosen in the Inbox filter menu. */
 export function setInboxView(next) {
   if (next === view) return;
   view = next;
-  openMenuKey = null;
-  if (menuRecord) void menuRecord.write({ key: null });
   draw();
 }
 
@@ -193,12 +94,6 @@ const inboxFeed = () => ({
   projects: wholeFeed.projects || [], workspaces: wholeFeed.workspaces || [], items: wholeFeed.items || [],
   runs: wholeFeed.runs || [], tasks: everyWatchedTaskRow({ includeFinished: true }),
 });
-
-function auxiliaryRows() {
-  const rows = projectOptimistic(INBOX_SCOPE, mergedItems(), { keyOf: entryKeyOf });
-  return visibleProjectRows([...captureEntries(rows, projects), ...workRows(rows)], projects)
-    .map(entry => ({ ...entry, auxiliary: true }));
-}
 
 const followInboxTasks = () => watchedTasks?.follow(wholeFeed.projects || []);
 const scrollerOf = (list) => list.querySelector(":scope > .inbox-scroll") || list;
@@ -213,109 +108,20 @@ function draw() {
   followInboxTasks();
   const list = $("#inbox-list");
   if (!list || !conversations) return;
-  rememberCaptureDrafts(list);
-  const restoreFocus = preserveRowFocus(list);
   const switched = list.dataset.view !== view;
   if (switched) resetGrouping(list);
   const now = Date.now();
   const feed = inboxFeed();
-  const auxiliary = view === "projects" ? auxiliaryRows() : [];
-  entries = [...auxiliary, ...feed.tasks];
   const deadline = conversations.update({
-    list, route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now, feed, auxiliary,
+    list, route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now, feed,
     activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter || null, face: view, folds,
     workspace: offersNewWorkspace(),
   });
   clock?.update(deadline, now);
   if (switched) scrollerOf(list).scrollTop = scrollByView.get(view) || 0;
-  restoreListControls(list, restoreFocus);
 }
 
-function restoreListControls(list, restoreFocus) {
-  const offline = new Set(App.devices.filter(device => device.id && device.status === "offline").map(device => device.id));
-  paintErrors(list);
-  paintOfflineRows(list, entryOf, offline);
-  restoreCaptureDrafts(list);
-  restoreFocus();
-  placeMenuFocus(list);
-}
-
-function renderAuxiliary(entry) {
-  const destinations = deviceFeedView(snapshot, entry.deviceId);
-  const picker = reroutePicker();
-  const row = el(inboxRowHtml(entry, {
-    activeKey: activeEntryKey(App.route, entries), openMenuKey, projects: destinations.projects, ...picker,
-    rerouteBranches: branchOptions(destinations.items, picker.rerouteBranchProject, destinations.runs),
-    showProject: false, finishingWorkspaces: workspacesBeingFinished,
-  }));
-  if (entry.kind === "workspace" && entry.route) {
-    const body = row.querySelector(".inbox-body");
-    body.tabIndex = 0;
-    body.setAttribute("role", "link");
-    body.dataset.workspaceOpen = entry.key;
-  }
-  return row;
-}
-
-/** A row key is whatever the daemon minted (a worktree's is derived from a
- *  path), so rows are matched by reading their key back, never by building a
- *  selector out of it. */
-function paintErrors(list) {
-  list.querySelectorAll(".inbox-entry").forEach((row) => {
-    const message = errors.get(row.dataset.key) || captureError(row.dataset.capture);
-    const slot = message && row.querySelector("[data-done-error], [data-capture-error]");
-    if (!slot) return;
-    slot.textContent = message;
-    slot.hidden = false;
-  });
-}
-
-/** The two things the wiring keeps of what it last painted, looked up the same
- *  way: a row by its key, and a block by its project key. Nothing is ever found
- *  by a selector built out of an id the daemon minted. */
-function entryOf(key, control) {
-  const projectKey = control?.closest("[data-inbox-group]")?.dataset.inboxGroup?.replace(/^project:/, "");
-  return entries.find((entry) => entry.key === key && (!projectKey || projectKey === "unassigned" || entry.projectKey === projectKey)) || null;
-}
 const projectOf = (projectKey) => projects.find(project => (project.projectKey || deviceKey(project.deviceId, project.id)) === projectKey) || splitDeviceKey(projectKey);
-
-function closeMenu() {
-  if (openMenuKey === null) return;
-  if (menuRecord) void menuRecord.write({ key: null });
-  else {
-    openMenuKey = null;
-    syncMenuDismissal();
-    draw();
-  }
-}
-
-/** One control per attribute a row paints, in the order a press is read in:
- *  the innermost control wins. Each is handed the element that was pressed. */
-const ROW_CONTROLS = [
-  ["data-workspace-done", (control) => finishWorkspace(entryOf(control.dataset.workspaceDone))],
-  ["data-done", (control) => finishRow(control.dataset.done)],
-  ["data-mute", (control) => toggleMute(entryOf(control.dataset.mute))],
-  ["data-dismiss", (control) => dismissEntry(entryOf(control.dataset.dismiss))],
-  ["data-menu", (control) => openMenu(control.dataset.menu)],
-];
-
-/** Done is the one row verb that comes off the menu, so the menu shuts with it. */
-function finishRow(key) {
-  closeMenu();
-  finishEntry(entryOf(key));
-}
-
-/** The press answered off a table of controls: true when it was one of them. */
-function pressed(controls, target) {
-  for (const [attribute, act] of controls) {
-    const control = target.closest(`[${attribute}]`);
-    if (control) {
-      act(control);
-      return true;
-    }
-  }
-  return false;
-}
 
 /** Project tools act on the project key stamped on each button. */
 const BLOCK_CONTROLS = [
@@ -326,108 +132,14 @@ const BLOCK_CONTROLS = [
   ["data-new-project", () => openNewProject()],
 ];
 
-/** Every control the list holds, innermost first: a row's own verbs, then what
- *  a capture row can do to its route, then a block's head. */
-const LIST_CONTROLS = [...ROW_CONTROLS, ...CAPTURE_CONTROLS, ...BLOCK_CONTROLS];
-
-/// Every control in the list, answered in one place.
-///
-/// A row's element survives the paints, but a control inside it does not have
-/// to — Done appears the moment the work can be finished — so nothing is wired
-/// to a row or to a button. The list itself listens, and reads off the DOM which
-/// row was spoken for.
 function onListClick(event) {
-  const { target } = event;
-  if (target.closest("a") || pressed(LIST_CONTROLS, target)) return;
-  // The row's own controls answer for themselves; everything else on it opens.
-  const row = target.closest(".inbox-entry");
-  if (row && !target.closest(".inbox-actions")) openEntry(entryOf(row.dataset.key, row));
-}
-
-/** The row's menu, one step behind the row: it opens, and the next press
- *  anywhere outside it shuts it again. Opening puts focus on its first item,
- *  where the keyboard walks it from. */
-function openMenu(key) {
-  const next = openMenuKey === key ? null : key;
-  menuFocus = next === null ? null : { key: next, into: true };
-  if (menuRecord) void menuRecord.write({ key: next });
-  else {
-    openMenuKey = next;
-    syncMenuDismissal();
-    draw();
+  const button = event.target.closest("button");
+  if (!button) return;
+  for (const [attribute, act] of BLOCK_CONTROLS) {
+    if (!button.hasAttribute(attribute)) continue;
+    act(button);
+    return;
   }
-}
-
-/** The ⋯ a row menu is opened by, and the menu beside it in the actions. */
-const moreButtonOf = (list, key) => [...list.querySelectorAll("[data-menu]")].find((button) => button.dataset.menu === key);
-const menuOf = (more) => more?.closest(".inbox-actions")?.querySelector(".inbox-menu") || null;
-const menuItems = (menu) => [...menu.querySelectorAll(".mi")];
-
-/** Once the paint carrying the menu's new state has landed, focus goes where
- *  `menuFocus` said: into the open menu, or back onto its ⋯. */
-function placeMenuFocus(list) {
-  if (!menuFocus || menuFocus.into !== (openMenuKey === menuFocus.key)) return;
-  const more = moreButtonOf(list, menuFocus.key);
-  const target = menuFocus.into ? menuOf(more)?.querySelector(".mi") : more;
-  menuFocus = null;
-  target?.focus({ preventScroll: true });
-}
-
-/** Shut the open menu from the keyboard, with focus back on its ⋯. */
-function shutMenuToOpener() {
-  menuFocus = { key: openMenuKey, into: false };
-  closeMenu();
-}
-
-/** Move focus to the item `step` along from the focused one, wrapping; `step`
- *  null is Home, and -Infinity End. */
-function walkMenu(menu, step) {
-  const items = menuItems(menu);
-  if (!items.length) return;
-  const at = items.indexOf(document.activeElement);
-  const next = step === null ? 0 : step === -Infinity ? items.length - 1 : at + step;
-  items[((next % items.length) + items.length) % items.length].focus({ preventScroll: true });
-}
-
-/** The keys an open rail menu answers, from inside it: the arrows walk its
- *  items and wrap, Home and End jump, Escape shuts it with focus back on its
- *  ⋯, and Tab shuts it as focus leaves. Enter and Space are the focused item's
- *  own, since each is a button. */
-const MENU_KEYS = {
-  ArrowDown: (menu) => walkMenu(menu, 1),
-  ArrowUp: (menu) => walkMenu(menu, -1),
-  Home: (menu) => walkMenu(menu, null),
-  End: (menu) => walkMenu(menu, -Infinity),
-  Escape: () => shutMenuToOpener(),
-};
-
-/** A key pressed in an open menu, or Escape on the ⋯ of one: true when the
- *  menu answered it. */
-function menuKey(event) {
-  if (openMenuKey === null) return false;
-  const menu = event.target.closest(".inbox-menu");
-  if (!menu) {
-    if (event.key !== "Escape" || !event.target.closest("[data-menu]")) return false;
-    shutMenuToOpener();
-    return true;
-  }
-  if (event.key === "Tab") closeMenu();
-  const act = MENU_KEYS[event.key];
-  if (act) act(menu);
-  return Boolean(act);
-}
-
-function onListKeydown(event) {
-  if (!menuKey(event) && !auxiliaryKey(event)) return onCaptureKeydown(event);
-  event.preventDefault();
-  event.stopPropagation();
-}
-
-function auxiliaryKey(event) {
-  if (!event.target.matches("[data-workspace-open]")) return false;
-  if (event.key !== "Enter" && event.key !== " ") return false;
-  openEntry(entryOf(event.target.dataset.workspaceOpen, event.target));
-  return true;
 }
 
 function openProjectWorkspaces(projectKey) {
@@ -494,30 +206,12 @@ function toggleFold(projectKey) {
   draw();
 }
 
-function openEntry(entry) {
-  if (!entry) return;
-  void markSeen(entry.entityId);
-  if (entry.route) goFromInbox(entry.route);
-}
-
-async function toggleMute(entry) {
-  if (!entry) return;
-  const muted = !entry.muted;
-  closeMenu();
-  await optimisticVerb(entry, {
-    write: () => patchFeedRow(entry.deviceId, entry, { muted }),
-    call: () => verbCall(entry, `${muted ? "mute" : "unmute"} this item`)("entity.mute", { entity_id: entry.entityId, muted }),
-    failureSummary: `Couldn't ${muted ? "mute" : "unmute"} ${entry.branch || "this item"}`,
-  });
-}
-
 /** Stop watching a watched task's row (#125) — its Mute. The cached list
  *  says so at once, which takes the row away and says the same on the Tasks
  *  tab; the push that follows the unwatch confirms it, and a refusal puts the
  *  watch back. Until the list agrees the row is held away (`unwatched`). */
 async function unwatchTask(entry) {
   if (!entry) return;
-  closeMenu();
   const context = contextFor(entry.deviceId), identity = deviceContextIdentity(entry.deviceId), session = deviceSession(entry.deviceId);
   const accept = () => contextFor(entry.deviceId) === context && deviceContextIdentity(entry.deviceId) === identity
     && deviceSession(entry.deviceId) === session && (!context || context.active());
@@ -545,7 +239,7 @@ async function unwatchTask(entry) {
     failureSummary,
   }).catch((error) => {
     if (unwatched.get(entry.key)?.owner === owner) unwatched.delete(entry.key);
-    showRowError(entry.key, error);
+    draw();
     notifyError(failureSummary, messageOf(error));
   });
 }
@@ -563,35 +257,6 @@ async function markCachedWatch(entry, watched, accept) {
   const owner = await beginTaskWatchMutation({ deviceId: entry.deviceId, projectId: entry.projectId }, entry.taskId, { watched, accept });
   if (!owner) throw new Error("Could not save this task's watch change.");
   return owner;
-}
-
-/** Move the row to Recent until a new user or agent message. Nothing is
- *  destroyed, nothing is silenced: for a row with a conversation the daemon
- *  remembers how far every agent conversation had got, and the next message
- *  past any of those markers brings the row back by itself. The dismiss names
- *  the row the way
- *  dismissParamsOf says: an entity by its id, an entity-less row by what it is.
- *
- *  The row moves optimistically on the tap and returns to Inbox if the daemon
- *  refuses. */
-async function dismissEntry(entry) {
-  const params = entry && dismissParamsOf(entry);
-  if (!params) return;
-  closeMenu();
-  await optimisticVerb(entry, {
-    write: () => patchFeedRow(entry.deviceId, entry, { dismissed: true }),
-    call: async () => {
-      // Clearing an unread row also acknowledges its unread notification. The
-      // dismissal controls placement, but preserving read state avoids an
-      // obsolete badge if the entry later returns.
-      const call = verbCall(entry, "clear this item");
-      if (entry.state === "unread" && entry.entityId) {
-        await call("entity.seen", { entity_id: entry.entityId });
-      }
-      await call("entity.dismiss", params);
-    },
-    failureSummary: `Couldn't clear ${entry.branch || "this item"}`,
-  });
 }
 
 /** The RPC behind Done on a branch. It DELETES: the branch (where the bridge
@@ -640,58 +305,6 @@ async function sendBranchFinish(target, call, optionId) {
   return request.sent;
 }
 
-async function finishEntry(entry) {
-  if (!entry) return;
-  // What Done on this machine does to the branch, from the cache (#87).
-  const target = { ...entry, deletesBranch: await readBranchDelete(entry.deviceId) };
-  if (!(await confirmAction(branchDoneConfirm(target)))) return;
-  // Confirmation is the decisive moment: the row goes now, and the git work
-  // (and the push that confirms it) carries on behind it.
-  await optimisticVerb(entry, {
-    write: () => removeFeedRow(entry.deviceId, entry),
-    call: () => finishWorkItem(target),
-    failureSummary: branchFinishFailureSummary(entry.branch),
-  });
-}
-
-/** Put a finished workspace away in one tap. Done removes it: the bridge
- * re-measures the work at execution time, stops every agent and terminal
- * standing in it, hands its checkouts back and walks the root away. No
- * confirmation, because the bridge does not offer Done until the work is
- * already in a remote. */
-async function finishWorkspace(entry) {
-  if (!entry || entry.kind !== "workspace" || !entry.canFinish || workspacesBeingFinished.has(entry.key)) return;
-  workspacesBeingFinished.add(entry.key);
-  errors.delete(entry.key);
-  draw();
-  try {
-    await verbCall(entry, "archive this workspace")("workspace.finish", { workspace_id: entry.workspaceId });
-    workspaces = workspaces.filter((workspace) => workspace.workspaceKey !== entry.workspaceKey);
-    leaveFinishedWorkspace(entry);
-  } catch (error) {
-    errors.set(entry.key, messageOf(error));
-  } finally {
-    workspacesBeingFinished.delete(entry.key);
-    draw();
-  }
-  await refreshFeed();
-}
-
-/** A surface standing in a workspace that is gone has nothing behind it, so
- *  the page leaves for the project the workspace belonged to. A reader
- *  somewhere else is left where they are. */
-function leaveFinishedWorkspace(entry) {
-  const route = App.route;
-  if (route?.name !== "workspace") return;
-  if (route.workspaceId !== entry.workspaceId || route.deviceId !== entry.deviceId) return;
-  goFromInbox(projectRoute({ id: entry.projectId, deviceId: entry.deviceId }));
-}
-
-function showRowError(key, error) {
-  errors.set(key, messageOf(error));
-  draw();
-}
-
 // The rows a verb is in flight for, so a second tap on one is not a second
 // verb. What `isPending` answered while the rail kept its moves in memory.
 const acting = new Set();
@@ -711,14 +324,13 @@ export async function optimisticVerb(entry, { write, call, failureSummary }) {
   // authority through rollback even when the nested RPC has already settled.
   return wrapTaskMutationCall(entry.deviceId, "entity.dismiss", async () => {
     acting.add(entry.key);
-    errors.delete(entry.key);
     try {
       const undo = await write();
       try {
         await call();
       } catch (error) {
         await undo();
-        showRowError(entry.key, error);
+        draw();
         notifyError(failureSummary, messageOf(error));
       }
     } finally {
@@ -736,11 +348,11 @@ let stopSubscriptions = [];
 export function unmountInboxList() {
   if (!mounted) return;
   mounted = false;
-  unwireList($("#inbox-list"));
+  const list = $("#inbox-list");
+  if (list) list.onclick = null;
   stopSubscriptions.forEach((stop) => stop());
   stopSubscriptions = [];
   foldRecord?.dispose();
-  menuRecord?.dispose();
   watchedTasks?.dispose();
   watchedTasks = null;
   environmentWatcher?.dispose();
@@ -751,10 +363,7 @@ export function unmountInboxList() {
   scrollByView.clear();
   clock?.dispose();
   clock = null;
-  document.removeEventListener("pointerdown", onOutsideMenu);
   foldRecord = null;
-  menuRecord = null;
-  disposeCaptureRows();
 }
 
 // Keep the task editor and its styles out of the shell until creation is requested.
@@ -798,18 +407,6 @@ function openRow(row) {
   return opened === false ? openConversation(row) : opened;
 }
 
-function wireList(list) {
-  if (!list) return;
-  list.onclick = onListClick;
-  list.oninput = onCaptureInput;
-  list.onkeydown = onListKeydown;
-}
-
-function unwireList(list) {
-  if (!list) return;
-  list.onclick = list.oninput = list.onkeydown = null;
-}
-
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
 export function mountInboxList({ onGrouping = setInboxView } = {}) {
   if (mounted) {
@@ -817,7 +414,8 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     return;
   }
   mounted = true;
-  wireList($("#inbox-list"));
+  const list = $("#inbox-list");
+  if (list) list.onclick = onListClick;
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
     draw();
@@ -827,52 +425,35 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     open: openRow,
     create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
-    jump: openJumpFrom, onGrouping, onProjectToggle: toggleFold, renderAuxiliary,
-    onUnwatch: key => unwatchTask(entryOf(key)),
+    jump: openJumpFrom, onGrouping, onProjectToggle: toggleFold,
+    onUnwatch: unwatchTask,
     onDeviceFilter: id => void rememberDeviceFilter(id),
   });
   clock = createInboxClock(draw);
   folds = new Map();
-  openMenuKey = null;
   foldRecord = watchUiState(foldAddress, (saved) => {
     folds = new Map(saved?.entries || []);
     draw();
   });
-  menuRecord = watchUiState(menuAddress, (saved) => {
-    openMenuKey = saved?.key || null;
-    syncMenuDismissal();
-    draw();
-  });
-  initCaptureRows({ onChange: draw, entryOf });
   watchedTasks = followWatchedTasks({ onChange: draw });
   // The account listing is a separate cache record from the feed.
   stopSubscriptions = [
     onDevicesChanged(draw),
-    subscribePendingCaptures(draw),
     subscribeConversation(draw),
     subscribeLayout(() => { if (!paneShown("list")) conversations?.closeMenus(); }),
-    subscribeOptimistic(INBOX_SCOPE, draw),
     subscribeFeed((next) => {
       // Which machines the rail lists is the picker's, and it is answered once,
       // here: everything below paints whatever this snapshot holds.
       wholeFeed = next || {};
-      snapshot = filterByDevice(next, App.deviceFilter);
+      const snapshot = filterByDevice(next, App.deviceFilter);
       items = snapshot.items || [];
       runs = snapshot.runs || [];
-      pendingLifecycle = snapshot.pending || [];
       projects = snapshot.projects || [];
       workspaces = snapshot.workspaces || [];
-      const live = new Set([
-        ...items.map(entryKeyOf),
-        ...workspaces.map(workspaceEntryKey),
-        ...everyWatchedTaskRow().map(keyOf),
-      ]);
-      for (const key of errors.keys()) if (!live.has(key)) errors.delete(key);
-      const merged = mergedItems();
       // Every verb that names only an entity — a read report, a self-action —
       // finds its row, and so its device, through this.
-      indexRowsByEntity(merged);
-      reconcileOptimistic(INBOX_SCOPE, merged, { keyOf: entryKeyOf });
+      indexRowsByEntity(items);
+      reconcileOptimistic(INBOX_SCOPE, items, { keyOf: entryKeyOf });
       draw();
     }),
   ];

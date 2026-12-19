@@ -31,7 +31,11 @@ details from the device, the first click requests them and leaves the task
 unread. **Try again** uses the current filters and the latest confirmed
 details, which can include messages received between clicks. Keep collapsed
 group headings accessible at the bottom. Maintain Unread, Working, Idle,
-Done order independently in the scrolling list and in the bottom stack.
+Done and Closed order independently in the scrolling list and in the bottom
+stack. Status and Project show the same watched agents and tasks, including
+the same expiry for finished and closed items. Project groups keep their
+registration order. Manage workspaces from the project’s Workspaces tab or
+the navbar.
 
 Task replies are comments on that task. Keep questions and replies visible.
 Fold consecutive actions by the same agent only when they belong to the

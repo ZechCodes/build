@@ -40,7 +40,10 @@ mod delivery_notices;
 mod delivery_service;
 mod delivery_settlement;
 #[cfg(test)]
+pub(in crate::app) use delivery_service::after_delivery_selection_for_test;
+#[cfg(test)]
 pub(in crate::app) use delivery_service::{delivery_step, review_delivery_step};
+pub(in crate::app) use delivery_settlement::DeliverySettlement;
 mod dispatch;
 #[cfg(test)]
 pub(in crate::app) use deferred_delivery::DeferredDeliveryBoundary;

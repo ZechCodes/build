@@ -455,6 +455,10 @@ CREATE INDEX IF NOT EXISTS tracker_delivery_notices_ready
 -- Notices held for reconciliation, found by task when it reconciles (#1571).
 CREATE INDEX IF NOT EXISTS tracker_delivery_notices_waiting
     ON tracker_delivery_notices(task_id) WHERE state='waiting';
+-- An unfinished head (including one held for reconciliation) orders only
+-- the notices of its own task. The implicit rowid breaks ties in queue order.
+CREATE INDEX IF NOT EXISTS tracker_delivery_notices_task_pending
+    ON tracker_delivery_notices(task_id) WHERE state IN ('queued','waiting');
 
 -- One task review names one workspace. Snapshots are separate rows so adding
 -- one never rewrites older metadata. Git bodies and patches stay in Git.

@@ -88,17 +88,73 @@ fn ready_notices(
     notices
 }
 
+// Use the same head predicate for discovery and readmission by ID.
+macro_rules! ready_head {
+    () => {
+        "notice.state='queued' AND NOT EXISTS (
+            SELECT 1 FROM tracker_delivery_notices AS earlier
+            WHERE earlier.task_id=notice.task_id AND earlier.rowid<notice.rowid
+                AND earlier.state IN ('queued','waiting')
+        )"
+    };
+}
+
 impl Store {
+    pub(crate) fn delivery_notice_end(&self) -> Result<i64, StoreError> {
+        self.read_notice(|tx| {
+            Ok(tx.connection().query_row(
+                "SELECT COALESCE(MAX(rowid), 0) FROM tracker_delivery_notices WHERE state='queued'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    /// The queued head of each task, bounded by the initial rowid horizon.
+    /// A waiting predecessor remains ahead of every younger notice for its task.
+    pub(crate) fn delivery_notice_page(
+        &self,
+        after: i64,
+        through: i64,
+        limit: usize,
+        excluded_projects: &[String],
+    ) -> Result<Vec<(i64, String)>, StoreError> {
+        let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
+        self.read_notice(|tx| {
+            let mut statement = tx.connection().prepare_cached(concat!(
+                "SELECT notice.rowid,notice.id FROM tracker_delivery_notices AS notice WHERE ",
+                ready_head!(),
+                " AND notice.rowid>?1 AND notice.rowid<=?2",
+                " AND notice.project_key NOT IN (SELECT value FROM json_each(?3))",
+                " ORDER BY notice.rowid LIMIT ?4",
+            ))?;
+            let page = statement
+                .query_map(
+                    params![after, through, excluded, limit.clamp(1, 100) as i64],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+                .collect::<Result<_, _>>()?;
+            Ok(page)
+        })
+    }
+
     pub(crate) fn observe_delivery_notice(
         &self,
-        excluded_projects: &[String],
+        id: &str,
     ) -> Result<Option<DeliveryNoticeObservation>, StoreError> {
         let generation = self.task_write_generation();
+        self.read_notice(|tx| observe_notice(tx, id, generation))
+    }
+
+    fn read_notice<T>(
+        &self,
+        read: impl FnOnce(&ReadTransaction<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
         let mut reader = self
             .read_pool()
             .try_acquire()
             .ok_or(StoreError::TaskStallReadBusy)?;
-        reader.read(|tx| observe_notice(tx, excluded_projects, generation))?
+        reader.read(read)?
     }
 
     pub(crate) fn hold_delivery_notice(&self, id: &str) -> Result<bool, StoreError> {
@@ -187,12 +243,21 @@ impl Store {
 
 fn observe_notice(
     tx: &ReadTransaction<'_>,
-    excluded_projects: &[String],
+    id: &str,
     generation: u64,
 ) -> Result<Option<DeliveryNoticeObservation>, StoreError> {
-    let Some(notice) = ready_notices(tx.connection(), 1, excluded_projects)?.pop() else {
+    let raw: Option<String> = tx
+        .connection()
+        .prepare_cached(concat!(
+            "SELECT notice.record FROM tracker_delivery_notices AS notice WHERE notice.id=?1 AND ",
+            ready_head!(),
+        ))?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    let Some(raw) = raw else {
         return Ok(None);
     };
+    let notice: DeliveryNotice = tracker::decode(&raw, "tracker_delivery_notices", id)?;
     let task = tx.load_tracker_task(&notice.task_id)?;
     let intent = tx.current_delivery_intent(&notice.task_id)?;
     let holder_pending = match &intent {
@@ -372,6 +437,27 @@ impl Store {
         reader
             .read(|tx| release_facts(tx, notice))
             .unwrap()
+            .unwrap()
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    pub(crate) fn enqueue_delivery_notice_for_test(
+        &self,
+        project: &str,
+        event: &TaskEvent,
+    ) -> Result<(), StoreError> {
+        self.in_waiting_on_transaction(|tx| enqueue(tx, project, event))
+    }
+
+    pub(crate) fn delivery_notice_states_for_test<const N: usize>(
+        &self,
+        ids: [&str; N],
+    ) -> [String; N] {
+        let mut reader = self.read_pool().try_acquire().unwrap();
+        reader
+            .read(|tx| ids.map(|id| load_notice(tx.connection(), id).unwrap().unwrap().state))
             .unwrap()
     }
 }

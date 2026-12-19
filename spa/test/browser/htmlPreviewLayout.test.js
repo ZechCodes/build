@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mountFilesExplorer, openFile } from "./filesExplorerSeed.mjs";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { serveHtmlPreviewShell } from "./htmlPreviewShellFixture.mjs";
@@ -26,12 +26,15 @@ const htmlFile = {
 };
 
 async function expectReadingPadding(page) {
-  const padding = await page.locator(".file-reading-layer").evaluate((body) => {
-    const style = getComputedStyle(body);
-    const head = body.parentElement.querySelector(".fphead").getBoundingClientRect();
-    return [parseFloat(style.paddingTop) - head.height, ...[style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat)];
+  // The preview head's ResizeObserver updates the padding after a mode change.
+  await vi.waitFor(async () => {
+    const padding = await page.locator(".file-reading-layer").evaluate((body) => {
+      const style = getComputedStyle(body);
+      const head = body.parentElement.querySelector(".fphead").getBoundingClientRect();
+      return [parseFloat(style.paddingTop) - head.height, ...[style.paddingRight, style.paddingBottom, style.paddingLeft].map(parseFloat)];
+    });
+    for (const value of padding) expect(value).toBeCloseTo(14, 1);
   });
-  for (const value of padding) expect(value).toBeCloseTo(14, 1);
 }
 
 it.each([

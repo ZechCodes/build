@@ -33,7 +33,10 @@ async fn deferred_request_keeps_admission(fail: bool, cancel: bool) {
     let updates = update_fixture(dir.path(), false);
     scheduled(&updates).await;
     let app = qa_state(&repo, dir.path()).with_update_service(Arc::clone(&updates));
-    let (state, handler, _) = passive_handler(app);
+    // The one-shot lock probe measures the routed request. A background
+    // creation sweep could otherwise take the app mutex during the probe.
+    let state = Arc::new(AppMutex::new(app));
+    let handler = crate::app::tests::tracker_scoped::scoped_tracker_handler(&state);
     let (entered, arrived) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let weak = Arc::downgrade(&state);

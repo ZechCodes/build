@@ -1,6 +1,7 @@
 //! Interleaving tests for scoped tracker operations.
 
 mod ancestor_watch;
+mod assignment;
 mod edits;
 mod linked;
 mod notices;

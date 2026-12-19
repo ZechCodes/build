@@ -500,7 +500,7 @@ impl AppState {
         );
         self.projects
             .bind_entity(run_id.clone(), workspace.project_id);
-        if let Err(error) = self.finish_run_mutation(run_id.clone(), active) {
+        if let Err(error) = self.finish_workspace_conversation(&workspace_id, active) {
             self.runs.remove(&run_id);
             self.forget_run(&run_id);
             return Err(error);
@@ -737,16 +737,12 @@ impl AppState {
             .map(|(run_id, _)| run_id.clone())
     }
 
-    /// The workspace a conversation belongs to, if it belongs to one.
-    ///
-    /// The other direction of [`Self::workspace_conversation_owner`], asked by
-    /// assignment: handing a task to an agent names a conversation, and what
-    /// the task wants recorded is the checkout that conversation works in.
-    /// `None` for the project's own conversation, which has no workspace.
+    #[cfg(test)]
     pub(in crate::app) fn workspace_of_conversation(&self, entity_id: &str) -> Option<String> {
         self.workspace_of_conversation_in_project(entity_id, None)
     }
 
+    /// The reverse lookup for a conversation's workspace, when it has one.
     /// Thread pushes keep their existing project scope, including for direct
     /// workspace-id owners. Other reverse reads leave the scope unrestricted.
     pub(in crate::app) fn workspace_of_conversation_in_project(

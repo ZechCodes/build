@@ -2,6 +2,7 @@
 use super::dispatch::{assignment_notice, envelope_of, AssignTarget, Delivered};
 use super::{StoredAnswer, TaskWrite};
 use crate::app::git::deferred::DeferredGit;
+use crate::app::transactions::AgentWrite;
 use crate::app::{AgentSender, AppState};
 use crate::store::{DeliveryClaim, DeliveryIntent};
 use crate::tracker::{Actor, Task};
@@ -71,26 +72,33 @@ impl AppState {
         Ok(true)
     }
 
-    /// Claim a single item, retaining the job outside the RPC deferred slot.
+    /// Inline fixtures use the same per-intent writer as the background worker.
+    #[cfg(test)]
     pub(in crate::app) fn prepare_task_delivery(
         &mut self,
     ) -> Result<Option<TaskDeliveryWork>, String> {
         let excluded = self.archived_project_keys();
-        let poll = self
+        let candidates = self
             .tracker_store()?
-            .poll_delivery_intents(100, &excluded)
+            .delivery_candidate_page(0, i64::MAX, 100, &excluded)
             .stored()?;
-        self.publish_reblocked_task_deliveries(&poll.reblocked);
-        let ready = poll
-            .ready
-            .into_iter()
-            .find(|intent| !self.task_delivery_in_flight.contains(&intent.id));
-        let Some(ready) = ready else {
-            return Ok(None);
-        };
-        let Some(mut intent) = self.claim_task_delivery(&ready)? else {
-            return Ok(None);
-        };
+        for (_, candidate) in candidates {
+            if self.task_delivery_in_flight.contains(&candidate.id) {
+                continue;
+            }
+            if let Some(intent) = self.claim_task_delivery(&candidate)? {
+                if let Some(work) = self.prepare_claimed_delivery(intent)? {
+                    return Ok(Some(work));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn prepare_claimed_delivery(
+        &mut self,
+        mut intent: DeliveryIntent,
+    ) -> Result<Option<TaskDeliveryWork>, String> {
         if self.operation_receipt(&intent.operation_id)?.is_some() {
             self.mark_task_delivery_in_flight(&intent);
             return Ok(Some(TaskDeliveryWork { intent, git: None }));
@@ -124,33 +132,26 @@ impl AppState {
         {
             DeliveryClaim::Claimed(intent) => Ok(Some(intent)),
             DeliveryClaim::Reblocked(intent) => {
-                self.publish_reblocked_task_deliveries(std::slice::from_ref(&intent));
+                self.publish_task_delivery_state(&intent);
                 Ok(None)
             }
             DeliveryClaim::Unavailable => Ok(None),
         }
     }
 
-    fn publish_reblocked_task_deliveries(&self, intents: &[DeliveryIntent]) {
-        let mut changed = false;
-        let mut tasks = Vec::new();
-        for intent in intents {
-            let Some(project) = self.project_by_key(&intent.project_path) else {
-                continue;
-            };
-            let assignment = super::inbox::deferred_assignment(intent)
-                .expect("a reblocked intent has a waiting assignment");
-            changed |=
-                self.install_snapshot_task_delivery(&project.id, &intent.task_id, assignment);
-            tasks.push((&project.id, &intent.task_id));
-        }
-        if changed {
+    pub(super) fn publish_task_delivery_state(&self, intent: &DeliveryIntent) {
+        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
+        let Some(project) = self.project_by_key(&intent.project_path) else {
+            return;
+        };
+        let assignment = super::inbox::deferred_assignment(intent)
+            .expect("retry or reblock leaves a pending assignment");
+        if self.install_snapshot_task_delivery(&project.id, &intent.task_id, assignment) {
             self.publish_task_snapshot_projection();
             self.changes.note_board();
         }
-        for (project, task) in tasks {
-            self.changes.note_tasks(project, std::slice::from_ref(task));
-        }
+        self.changes
+            .note_tasks(&project.id, std::slice::from_ref(&intent.task_id));
     }
 
     pub(super) fn prepare_delivery_resource(
@@ -158,6 +159,7 @@ impl AppState {
         intent: &mut DeliveryIntent,
     ) -> Result<Option<DeferredGit>, String> {
         let (project, task, target) = self.guard_task_delivery(intent)?;
+        self.capture_existing_delivery_recipient(intent, &project, &target)?;
         if !matches!(target, AssignTarget::NewWorkspace { .. })
             || intent.reservation["materialized"] == true
         {
@@ -184,21 +186,39 @@ impl AppState {
 
     /// Background work owns its own filesystem claim. Immediate delivery is
     /// already counted and released by the ordinary RPC deferred-job path.
+    #[cfg(test)]
     pub(in crate::app) fn finish_prepared_task_delivery(
         &mut self,
         work: TaskDeliveryWork,
         result: Option<Result<Value, String>>,
     ) -> Result<(), String> {
         // Settlement still holds the app mutex, including every error path.
-        self.release_delivery_filesystem(&work.intent.id);
-        if work.git.as_ref().is_some_and(|git| git.registry_change) {
-            self.active_device_registry_jobs -= 1;
-        }
+        self.release_delivery_resources(&work);
         self.device_lifecycle_holds += 1;
         let finished = self.finish_task_delivery(work.intent, work.git.as_ref(), result);
         self.device_lifecycle_holds -= 1;
         self.settle_device_lifecycle();
         finished
+    }
+
+    pub(super) fn release_delivery_resources(&mut self, work: &TaskDeliveryWork) {
+        self.release_delivery_filesystem(&work.intent.id);
+        if work.git.as_ref().is_some_and(|git| git.registry_change) {
+            self.active_device_registry_jobs -= 1;
+        }
+    }
+
+    pub(super) fn end_delivery_attempt(
+        &mut self,
+        intent: &DeliveryIntent,
+        finished: Result<(), String>,
+    ) -> Result<(), String> {
+        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
+        self.task_delivery_in_flight.remove(&intent.id);
+        if let Err(error) = finished {
+            self.fail_task_delivery(intent, &error)?;
+        }
+        Ok(())
     }
 
     pub(super) fn mark_task_delivery_in_flight(&mut self, intent: &DeliveryIntent) {
@@ -213,12 +233,7 @@ impl AppState {
         result: Option<Result<Value, String>>,
     ) -> Result<(), String> {
         let finished = self.finish_delivery_steps(&mut intent, git, result);
-        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
-        self.task_delivery_in_flight.remove(&intent.id);
-        if let Err(error) = finished {
-            self.fail_task_delivery(&intent, &error)?;
-        }
-        Ok(())
+        self.end_delivery_attempt(&intent, finished)
     }
 
     fn finish_delivery_steps(
@@ -242,10 +257,10 @@ impl AppState {
         {
             return Ok(());
         }
-        self.advance_task_delivery(intent)
+        AgentWrite::inline(self).advance_task_delivery(intent)
     }
 
-    fn settle_delivery_resource(
+    pub(super) fn settle_delivery_resource(
         &mut self,
         intent: &mut DeliveryIntent,
         git: &DeferredGit,
@@ -278,43 +293,7 @@ impl AppState {
         Ok(true)
     }
 
-    fn advance_task_delivery(&mut self, intent: &mut DeliveryIntent) -> Result<(), String> {
-        if let Some(receipt) = self.operation_receipt(&intent.operation_id)? {
-            return self.settle_task_delivery(intent, &receipt.entity_id, &receipt.agent_id);
-        }
-        let (project, task, target) = self.guard_task_delivery(intent)?;
-        if matches!(target, AssignTarget::NewWorkspace { .. })
-            && intent.reservation["materialized"] != true
-        {
-            return Ok(());
-        }
-        if intent.reservation.get("agent_id").is_none() {
-            self.reserve_delivery_agent(intent, &project, &target)?;
-            stop_after!(Agent);
-        }
-        self.guard_task_delivery(intent)?;
-        if intent.admitted.is_some() {
-            if let Some(refreshed) = self.reset_stale_assessment(intent)? {
-                *intent = refreshed;
-            }
-        }
-        if intent.admitted.is_none() {
-            intent.admitted = Some(self.freeze_task_delivery(intent, &task)?);
-            self.checkpoint_task_delivery(intent)?;
-            stop_after!(Frozen);
-        }
-        self.guard_task_delivery(intent)?;
-        self.thread_post_frozen_task(intent.admitted.as_ref().unwrap())?;
-        stop_after!(Posted);
-        let receipt = self
-            .operation_receipt(&intent.operation_id)?
-            .ok_or("task delivery has no admission receipt")?;
-        self.settle_task_delivery(intent, &receipt.entity_id, &receipt.agent_id)?;
-        stop_after!(Settled);
-        Ok(())
-    }
-
-    fn reserve_delivery_agent(
+    pub(super) fn reserve_delivery_agent(
         &mut self,
         intent: &mut DeliveryIntent,
         project: &str,
@@ -329,7 +308,69 @@ impl AppState {
         intent.reservation["agent_id"] = json!(agent);
         intent.reservation["entity_id"] = json!(entity);
         intent.reservation["workspace_id"] = json!(workspace);
+        self.remember_delivery_recipient(intent, &entity, &agent)?;
         self.checkpoint_task_delivery(intent)
+    }
+
+    fn capture_existing_delivery_recipient(
+        &self,
+        intent: &mut DeliveryIntent,
+        project: &str,
+        target: &AssignTarget,
+    ) -> Result<(), String> {
+        if intent.admitted.is_some() || intent.reservation.get("frozen_recipient").is_some() {
+            return Ok(());
+        }
+        if let Some(agent) = self.assignment_recipient(project, target, &intent.reservation) {
+            let entity = self.live_task_delivery_agent(project, &agent)?;
+            self.remember_delivery_recipient(intent, &entity, &agent)?;
+            self.checkpoint_task_delivery(intent)?;
+        }
+        Ok(())
+    }
+
+    fn remember_delivery_recipient(
+        &self,
+        intent: &mut DeliveryIntent,
+        entity: &str,
+        agent: &str,
+    ) -> Result<(), String> {
+        if intent.reservation.get("frozen_recipient").is_none() {
+            let address = self.delivery_recipient_address(entity, agent)?;
+            if intent.reservation.is_null() {
+                intent.reservation = json!({});
+            }
+            intent.reservation["frozen_recipient"] = address;
+        }
+        Ok(())
+    }
+
+    fn delivery_recipient_address(&self, entity: &str, agent: &str) -> Result<Value, String> {
+        let address = self.resolve_conversation_address(entity, Some(agent))?;
+        Ok(json!([
+            entity,
+            agent,
+            address.conversation_id,
+            self.conversation_at(&address)?.id
+        ]))
+    }
+
+    fn guard_delivery_recipient_generation(
+        &self,
+        intent: &DeliveryIntent,
+        project: &str,
+    ) -> Result<(), String> {
+        let Some(saved) = intent.reservation.get("frozen_recipient") else {
+            return Ok(());
+        };
+        let agent = saved[1]
+            .as_str()
+            .ok_or("invalid saved delivery recipient")?;
+        let entity = self.live_task_delivery_agent(project, agent)?;
+        if self.delivery_recipient_address(&entity, agent)? != *saved {
+            return Err("task delivery recipient conversation was reset".into());
+        }
+        Ok(())
     }
 
     fn checkpoint_task_delivery(&self, intent: &DeliveryIntent) -> Result<(), String> {
@@ -344,7 +385,7 @@ impl AppState {
         Ok(())
     }
 
-    fn guard_task_delivery(
+    pub(super) fn guard_task_delivery(
         &mut self,
         intent: &DeliveryIntent,
     ) -> Result<(String, Task, AssignTarget), String> {
@@ -362,11 +403,13 @@ impl AppState {
         self.guard_delivery_sender(intent, &project)?;
         let target = AssignTarget::parse(Some(&intent.target))?;
         self.validate_task_delivery_target(&project, &target)?;
+        self.guard_delivery_recipient_generation(intent, &project)?;
         if let Some(agent) = intent.reservation["agent_id"].as_str() {
             let entity = self.live_task_delivery_agent(&project, agent)?;
             if intent.reservation["entity_id"].as_str() != Some(&entity) {
                 return Err("task delivery target changed".into());
             }
+            self.guard_delivery_workspace(intent, &project, &entity)?;
         }
         Ok((project, task, target))
     }
@@ -517,9 +560,21 @@ impl AppState {
                 .map(crate::tracker::TimelineEntry::Event)
                 .collect::<Vec<_>>(),
         );
+        let sender = intent
+            .sender
+            .as_ref()
+            .and_then(|sender| sender["agent_id"].as_str());
+        let footprint =
+            self.admitted_delivery_footprint(&write.task, &target, &intent.reservation, sender)?;
         if let Some((observation, additional)) = self
             .tracker_store()?
-            .settle_delivery_intent_observed(&intent.id, intent.generation, &write.task, &activity)
+            .settle_delivery_intent_scoped(
+                &intent.id,
+                intent.generation,
+                &write.task,
+                &activity,
+                footprint.as_ref(),
+            )
             .stored()?
         {
             write.task = observation.current.task.clone();
@@ -563,6 +618,30 @@ impl AppState {
         {
             return Err("task delivery receipt target changed".into());
         }
+        self.guard_delivery_workspace(intent, project, entity)
+    }
+
+    fn guard_delivery_workspace(
+        &self,
+        intent: &DeliveryIntent,
+        project: &str,
+        entity: &str,
+    ) -> Result<(), String> {
+        let Some(workspace) = intent.reservation["workspace_id"].as_str() else {
+            return Ok(());
+        };
+        self.refuse_foreign_link(project, "workspace_id", workspace)?;
+        let root = self
+            .workspaces
+            .get(workspace)
+            .map(|row| self.cached_snapshot_root(&row.root));
+        let current = self
+            .workspace_of_conversation_in_project(entity, Some(project))
+            .and_then(|id| self.workspaces.get(&id))
+            .map(|row| self.cached_snapshot_root(&row.root));
+        if current != root {
+            return Err("task delivery recipient moved to another workspace".into());
+        }
         Ok(())
     }
 
@@ -580,15 +659,85 @@ impl AppState {
         intent: &DeliveryIntent,
         error: &str,
     ) -> Result<(), String> {
-        let failed = self
+        let observation = self
             .tracker_store()?
-            .fail_delivery_intent(&intent.id, intent.generation, error)
+            .fail_delivery_intent_observed(&intent.id, intent.generation, error)
             .stored()?;
-        if failed {
-            if let Some(project) = self.project_by_key(&intent.project_path) {
-                self.note_tasks_changed(&project.id, &intent.task_id);
-            }
+        if let Some((current, project)) = observation.zip(self.project_by_key(&intent.project_path))
+        {
+            let publication = crate::store::TrackerTaskPublication {
+                current,
+                related: Vec::new(),
+                stall_cleared_ancestors: Vec::new(),
+            };
+            self.publish_observed_task_rows(&project.id, &publication);
         }
         Ok(())
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(super) fn advance_task_delivery(
+        &mut self,
+        intent: &mut DeliveryIntent,
+    ) -> Result<(), String> {
+        if let Some(receipt) = self.operation_receipt(&intent.operation_id)? {
+            return self.settle_task_delivery(intent, &receipt.entity_id, &receipt.agent_id);
+        }
+        let (project, task, target) = self.guard_task_delivery(intent)?;
+        if matches!(target, AssignTarget::NewWorkspace { .. })
+            && intent.reservation["materialized"] != true
+        {
+            return Ok(());
+        }
+        if intent.reservation.get("agent_id").is_none() {
+            self.reserve_delivery_agent(intent, &project, &target)?;
+            stop_after!(Agent);
+        }
+        self.guard_task_delivery(intent)?;
+        if intent.admitted.is_some() {
+            if let Some(refreshed) = self.reset_stale_assessment(intent)? {
+                *intent = refreshed;
+            }
+        }
+        if intent.admitted.is_none() {
+            intent.admitted = Some(self.freeze_task_delivery(intent, &task)?);
+            self.checkpoint_task_delivery(intent)?;
+            stop_after!(Frozen);
+        }
+        self.guard_task_delivery(intent)?;
+        self.thread_post_frozen_task(intent.admitted.as_ref().unwrap())?;
+        stop_after!(Posted);
+        let receipt = self
+            .operation_receipt(&intent.operation_id)?
+            .ok_or("task delivery has no admission receipt")?;
+        self.settle_task_delivery(intent, &receipt.entity_id, &receipt.agent_id)?;
+        stop_after!(Settled);
+        Ok(())
+    }
+
+    pub(super) fn finish_scoped_delivery(
+        &mut self,
+        mut intent: DeliveryIntent,
+    ) -> Result<(), String> {
+        let outcome = self.advance_if_current(&mut intent);
+        self.end_delivery_attempt(&intent, outcome)
+    }
+
+    fn advance_if_current(&mut self, intent: &mut DeliveryIntent) -> Result<(), String> {
+        if !self
+            .tracker_store()?
+            .delivery_intent_is_current(&intent.id, intent.generation)
+            .stored()?
+            && self.operation_receipt(&intent.operation_id)?.is_none()
+        {
+            return Ok(());
+        }
+        if self.operation_receipt(&intent.operation_id)?.is_none()
+            && !self.delivery_can_post(intent)
+        {
+            return Err("task delivery recipient changed during admission".into());
+        }
+        self.advance_task_delivery(intent)
     }
 }

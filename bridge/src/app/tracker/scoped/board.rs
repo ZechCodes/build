@@ -177,7 +177,7 @@ fn claim<'a>(
     ))
 }
 
-pub(super) fn edit_claims(
+pub(in crate::app::tracker) fn edit_claims(
     app: &AppState,
     project: &str,
     task: &str,

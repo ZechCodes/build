@@ -4,8 +4,11 @@ mod notice;
 mod policy;
 
 use super::StoredAnswer;
+use crate::app::projects::{
+    new_project_conversation, recut_project_scratch, scratch_dir_for_project,
+};
 use crate::app::scopes::{
-    ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet,
+    ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet, ScopeSetBuilder,
 };
 use crate::app::transactions::AgentWrite;
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
@@ -41,6 +44,7 @@ impl AppState {
         let weak = Arc::downgrade(&state);
         let (store, clock) = off_the_workers(move || {
             let app = state.lock().unwrap();
+            app.initialize_read_context();
             (app.store.clone(), app.frame_clock.clone())
         })
         .await;
@@ -101,29 +105,80 @@ impl AppState {
         &self,
         facts: &'a CustodyFacts,
         now: i64,
-    ) -> Result<Option<(PreparedNotice<'a>, ScopeSet)>, NeedsDevice> {
-        let Some((project, watch)) = self.observe_custody(facts, now) else {
-            return Ok(None);
-        };
-        if self.device_lifecycle_dirty.get() {
-            return Err(NeedsDevice);
+    ) -> Option<(CustodyAction<'a>, ScopeSet)> {
+        let (project, watch) = self.observe_custody(facts, now)?;
+        let dirty = self.device_lifecycle_dirty.get();
+        if let Some((owner, agent)) =
+            self.existing_custody_recipient(&project, watch.work, watch.merge)
+        {
+            let notice = PreparedNotice::address(project, owner, agent, watch, facts, now)?;
+            if dirty {
+                return Some(legacy_custody());
+            }
+            return Some(
+                self.plan_custody_recipient(facts, notice)
+                    .unwrap_or_else(legacy_custody),
+            );
         }
-        let (owner, agent) = self
-            .existing_custody_recipient(&project, watch.work, watch.merge)
-            .ok_or(NeedsDevice)?;
-        let Some(notice) = PreparedNotice::address(project, owner, agent, watch, facts, now) else {
-            return Ok(None);
+        // A restored owner can need rebinding or pin migration. A genuinely
+        // new owner uses the same per-project slot as assignment provisioning.
+        let existing = if dirty {
+            self.project_conversation_run(&project)
+        } else {
+            self.project_snapshot_conversation_run(&project)
         };
-        let set = self.custody_scope(facts, &notice).ok_or(NeedsDevice)?;
-        Ok(Some((notice, set)))
+        if existing.is_some() {
+            return Some(legacy_custody());
+        }
+        // A dirty registry or an unresolved legacy alias still needs the
+        // atomic first-owner save. Only the admission becomes broader.
+        let set = if dirty {
+            ScopeSet::legacy_exclusive()
+        } else {
+            self.cold_custody_scopes(facts, &project, &watch)
+                .map_or_else(ScopeSet::legacy_exclusive, ScopeSetBuilder::build)
+        };
+        Some((CustodyAction::Provision { project, watch }, set))
     }
 
-    fn custody_scope(&self, facts: &CustodyFacts, notice: &PreparedNotice<'_>) -> Option<ScopeSet> {
+    fn cold_custody_scopes(
+        &self,
+        facts: &CustodyFacts,
+        project: &str,
+        watch: &policy::Watch<'_>,
+    ) -> Option<ScopeSetBuilder> {
+        Some(self.custody_task_scopes(facts, project, watch)?.exclusive(
+            &OwnerChain::project(project),
+            ScopeLevel::ProjectConversation,
+        ))
+    }
+
+    fn plan_custody_recipient<'a>(
+        &self,
+        facts: &CustodyFacts,
+        notice: PreparedNotice<'a>,
+    ) -> Option<(CustodyAction<'a>, ScopeSet)> {
+        let mut set = self.custody_task_scopes(facts, &notice.project, &notice.watch)?;
+        for chain in self.task_notice_owners(&notice.owner, &notice.agent)? {
+            set = set
+                .exclusive(&chain, ScopeLevel::Record)
+                .exclusive(&chain, ScopeLevel::Conversation)
+                .exclusive(&chain, ScopeLevel::Agent);
+        }
+        Some((CustodyAction::Notice(notice), set.build()))
+    }
+
+    fn custody_task_scopes(
+        &self,
+        facts: &CustodyFacts,
+        project: &str,
+        watch: &policy::Watch<'_>,
+    ) -> Option<ScopeSetBuilder> {
         let mut set = ScopeSet::builder();
         for task in std::iter::once(&facts.task).chain(facts.parent.iter()) {
             let key = ScopeKey::Task(task.id.clone());
             let chain = self.resolve_scope_owner(Some(&key), None).ok()?;
-            if chain.project.as_deref() != Some(notice.project.as_str()) {
+            if chain.project.as_deref() != Some(project) {
                 return None;
             }
             set = if task.id == facts.task.id {
@@ -132,24 +187,33 @@ impl AppState {
                 set.shared(&chain, ScopeLevel::Task)
             };
         }
-        for chain in self.task_notice_owners(&notice.owner, &notice.agent)? {
-            set = set
-                .exclusive(&chain, ScopeLevel::Record)
-                .exclusive(&chain, ScopeLevel::Conversation)
-                .exclusive(&chain, ScopeLevel::Agent);
-        }
-        if let Some(agent) = notice.watch.activity_agent(facts) {
-            let owner = self.live_task_delivery_agent(&notice.project, agent).ok()?;
+        if let Some(agent) = watch.activity_agent(facts) {
+            let owner = self.live_task_delivery_agent(project, agent).ok()?;
             for chain in self.task_notice_owners(&owner, agent)? {
                 set = set.shared(&chain, ScopeLevel::Agent);
             }
         }
-        Some(set.build())
+        Some(set)
     }
 }
 
-/// Cold placement or uncertain roster ownership requires the legacy entry.
-struct NeedsDevice;
+enum CustodyAction<'a> {
+    Notice(PreparedNotice<'a>),
+    Provision {
+        project: String,
+        watch: policy::Watch<'a>,
+    },
+    Legacy,
+}
+
+struct ClaimedCustody<'state, 'facts> {
+    app: LockedFor<'state, AppState>,
+    action: CustodyAction<'facts>,
+}
+
+fn legacy_custody<'a>() -> (CustodyAction<'a>, ScopeSet) {
+    (CustodyAction::Legacy, ScopeSet::legacy_exclusive())
+}
 
 struct PreparedNotice<'a> {
     project: String,
@@ -157,11 +221,6 @@ struct PreparedNotice<'a> {
     agent: String,
     watch: policy::Watch<'a>,
     receipt: CustodyReceipt,
-}
-
-struct ClaimedNotice<'state, 'facts> {
-    app: LockedFor<'state, AppState>,
-    notice: PreparedNotice<'facts>,
 }
 
 impl<'a> PreparedNotice<'a> {
@@ -227,80 +286,226 @@ fn settle_candidate(
     stop: &AtomicBool,
     now: i64,
 ) -> Result<bool, String> {
-    let Some(ClaimedNotice { app, notice }) = claim_custody(state, store, timer, facts, stop, now)?
-    else {
-        return Ok(false);
-    };
-    let active = ActiveReservation::enter(Reservation::from(app));
-    let notice = notice.quote(store)?;
-    let app = timer.lock_reserved(state, active.leave());
-    if stop.load(Ordering::Acquire) {
-        return Ok(false);
+    CustodyAttempt {
+        state,
+        store,
+        timer,
+        facts,
+        stop,
+        now,
     }
-    notice.deliver(&mut AgentWrite::reserved(state, timer, app), facts, now)
+    .settle()
 }
 
-fn claim_custody<'state, 'facts>(
+struct CustodyAttempt<'state, 'facts> {
     state: &'state AppMutex,
-    store: &Store,
+    store: &'state Store,
     timer: &'state FrameTimer,
     facts: &'facts CustodyFacts,
-    stop: &AtomicBool,
+    stop: &'state AtomicBool,
     now: i64,
-) -> Result<Option<ClaimedNotice<'state, 'facts>>, String> {
-    let mut app = discover_custody(state, timer);
-    for retries in 0..=3 {
-        let (notice, required) = match app.plan_custody(facts, now) {
-            Ok(Some(plan)) => plan,
-            Ok(None) => return Ok(None),
-            Err(NeedsDevice) => {
-                drop(app);
-                return claim_cold_custody(state, store, timer, facts, stop, now);
-            }
+}
+
+impl<'state, 'facts> CustodyAttempt<'state, 'facts> {
+    fn settle(self) -> Result<bool, String> {
+        let Some(ClaimedCustody { app, action }) = self.claim()? else {
+            return Ok(false);
         };
-        if app.reservation().set() == &required {
-            return Ok(Some(ClaimedNotice { app, notice }));
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(false);
         }
-        if retries == 3 {
-            break;
+        match action {
+            CustodyAction::Notice(notice) => self.send(app, notice),
+            CustodyAction::Provision { project, watch } => self.provision(app, project, watch),
+            CustodyAction::Legacy => self.send_legacy(app),
         }
-        let grant = Reservation::from(app)
-            .recompute(state.scopes(), required, None)
-            .expect("unbounded custody reservation");
-        app = timer.lock_reserved(state, grant);
     }
-    Err("scope ownership changed during task custody admission".into())
+
+    fn claim(&self) -> Result<Option<ClaimedCustody<'state, 'facts>>, String> {
+        let mut app = discover_custody(self.state, self.timer);
+        for retries in 0..=3 {
+            let Some((action, required)) = app.plan_custody(self.facts, self.now) else {
+                return Ok(None);
+            };
+            if app.reservation().set() == &required {
+                return Ok(Some(ClaimedCustody { app, action }));
+            }
+            if retries == 3 {
+                break;
+            }
+            drop(app);
+            #[cfg(test)]
+            probe_cold_custody_admission(&action);
+            let grant = self
+                .state
+                .scopes()
+                .reserve(self.timer.family(), required, None)
+                .expect("unbounded custody reservation");
+            app = self.timer.lock_reserved(self.state, grant);
+        }
+        Err("scope ownership changed during task custody admission".into())
+    }
+
+    fn send(
+        &self,
+        app: LockedFor<'state, AppState>,
+        notice: PreparedNotice<'facts>,
+    ) -> Result<bool, String> {
+        let active = ActiveReservation::enter(Reservation::from(app));
+        let notice = notice.quote(self.store)?;
+        let app = self.timer.lock_reserved(self.state, active.leave());
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        notice.deliver(
+            &mut AgentWrite::reserved(self.state, self.timer, app),
+            self.facts,
+            self.now,
+        )
+    }
+
+    fn send_legacy(&self, app: LockedFor<'state, AppState>) -> Result<bool, String> {
+        let active = ActiveReservation::enter(Reservation::from(app));
+        if !self.observation_is_live()? {
+            return Ok(false);
+        }
+        let mut app = self.timer.lock_reserved(self.state, active.leave());
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        match app.prepare_custody(self.facts, self.now)? {
+            Some(notice) => self.send(app, notice),
+            None => Ok(false),
+        }
+    }
+
+    fn provision(
+        &self,
+        app: LockedFor<'state, AppState>,
+        project: String,
+        watch: policy::Watch<'facts>,
+    ) -> Result<bool, String> {
+        let row = app
+            .projects
+            .get(&project)
+            .ok_or("custody project was removed")?;
+        let scratch = scratch_dir_for_project(&app.state_root, row);
+        let name = row.name.clone();
+        let choice = app.project_agent_choice_job();
+        let active = ActiveReservation::enter(Reservation::from(app));
+        if !self.observation_is_live()? {
+            return Ok(false);
+        }
+        recut_project_scratch(&scratch)?;
+        let root = AppState::canonical_root(&scratch);
+        let run = new_project_conversation(name, scratch, choice());
+        let agent = run.pinned_agent_id.clone().expect("new coordinator");
+        let Some(notice) = PreparedNotice::address(
+            project,
+            run.run.id.0.clone(),
+            agent,
+            watch,
+            self.facts,
+            self.now,
+        ) else {
+            return Ok(false);
+        };
+        let notice = notice.quote(self.store)?;
+        let body = notice::body(self.facts, &notice.watch, self.now);
+        let owner = notice::NewOwner::prepare(run, root, body)?;
+        let app = self.timer.lock_reserved(self.state, active.leave());
+        let Some(app) = self.claim_new_owner(app, &notice, &owner)? else {
+            return Ok(false);
+        };
+        let mut app = AgentWrite::reserved(self.state, self.timer, app);
+        owner.save_and_wake(
+            &mut app,
+            &notice.project,
+            &CustodyDelivery {
+                facts: self.facts,
+                receipt: notice.receipt,
+            },
+        )?;
+        Ok(true)
+    }
+
+    fn claim_new_owner(
+        &self,
+        app: LockedFor<'state, AppState>,
+        notice: &PreparedNotice<'_>,
+        owner: &notice::NewOwner,
+    ) -> Result<Option<LockedFor<'state, AppState>>, String> {
+        // The owner is still private. Reacquire the complete set with its
+        // actual conversation before any store save can publish or wake it.
+        let grant = self.new_owner_grant(app, notice, owner);
+        let active = ActiveReservation::enter(grant);
+        if !self.observation_is_live()? {
+            return Ok(None);
+        }
+        let app = self.timer.lock_reserved(self.state, active.leave());
+        if self.stop.load(Ordering::Acquire) || !self.still_provisions(&app, notice) {
+            return Ok(None);
+        }
+        Ok(Some(app))
+    }
+
+    fn new_owner_grant(
+        &self,
+        app: LockedFor<'state, AppState>,
+        notice: &PreparedNotice<'_>,
+        owner: &notice::NewOwner,
+    ) -> Reservation {
+        let device = ScopeSet::legacy_exclusive();
+        if app.reservation().set().includes(&device) {
+            return Reservation::from(app);
+        }
+        let required = if app.device_lifecycle_dirty.get() {
+            device
+        } else {
+            app.cold_custody_scopes(self.facts, &notice.project, &notice.watch)
+                .map_or(device, |base| owner.claims(base, &notice.project))
+        };
+        Reservation::from(app)
+            .recompute(self.state.scopes(), required, None)
+            .expect("unbounded custody owner reservation")
+    }
+
+    fn still_provisions(&self, app: &LockedFor<'_, AppState>, notice: &PreparedNotice<'_>) -> bool {
+        let Some((CustodyAction::Provision { project, watch }, required)) =
+            app.plan_custody(self.facts, self.now)
+        else {
+            return false;
+        };
+        let grant = app.reservation().set();
+        grant.includes(&required)
+            && (!grant.includes(&ScopeSet::legacy_exclusive())
+                || app.project_conversation_run(&project).is_none())
+            && project == notice.project
+            && watch.since == notice.watch.since
+            && watch
+                .addressed_to(&notice.agent)
+                .next_receipt(self.facts.receipt.as_ref(), self.now)
+                .as_ref()
+                == Some(&notice.receipt)
+    }
+
+    fn observation_is_live(&self) -> Result<bool, String> {
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.store
+            .custody_observation_is_current(self.facts)
+            .stored()
+    }
 }
 
-fn claim_cold_custody<'state, 'facts>(
-    state: &'state AppMutex,
-    store: &Store,
-    timer: &'state FrameTimer,
-    facts: &'facts CustodyFacts,
-    stop: &AtomicBool,
-    now: i64,
-) -> Result<Option<ClaimedNotice<'state, 'facts>>, String> {
-    #[cfg(test)]
-    if let Some(before) = BEFORE_COLD_CUSTODY.with_borrow_mut(Option::take) {
-        before();
+#[cfg(test)]
+fn probe_cold_custody_admission(action: &CustodyAction<'_>) {
+    if !matches!(action, CustodyAction::Notice(_)) {
+        if let Some(before) = BEFORE_COLD_CUSTODY.with_borrow_mut(Option::take) {
+            before();
+        }
     }
-    let app = timer.lock(state);
-    if stop.load(Ordering::Acquire) {
-        return Ok(None);
-    }
-    // Keep Device admission through provisioning, but release the app mutex
-    // for the same keyed observation check used by receipt settlement.
-    let active = ActiveReservation::enter(Reservation::from(app));
-    if !store.custody_observation_is_current(facts).stored()? {
-        return Ok(None);
-    }
-    let mut app = timer.lock_reserved(state, active.leave());
-    if stop.load(Ordering::Acquire) {
-        return Ok(None);
-    }
-    Ok(app
-        .prepare_custody(facts, now)?
-        .map(|notice| ClaimedNotice { app, notice }))
 }
 
 fn discover_custody<'a>(state: &'a AppMutex, timer: &'a FrameTimer) -> LockedFor<'a, AppState> {

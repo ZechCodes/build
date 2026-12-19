@@ -64,12 +64,31 @@ pub(in crate::app) fn recut_project_scratch(root: &Path) -> Result<(), String> {
     if root.is_dir() {
         return Ok(());
     }
+    #[cfg(test)]
+    if let Some(gate) = BEFORE_SCRATCH_CREATE.with_borrow_mut(Option::take) {
+        gate.arrive();
+    }
     std::fs::create_dir_all(root).map_err(|error| {
         format!(
             "could not cut project scratch at {}: {error}",
             root.display()
         )
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_SCRATCH_CREATE: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn pause_project_scratch_creation(
+    gate: crate::test_support::off_lock::OffLockGate,
+) {
+    BEFORE_SCRATCH_CREATE.with_borrow_mut(|slot| {
+        assert!(slot.replace(gate).is_none());
+    });
 }
 
 fn scratch_key(identity: &Path) -> String {
@@ -80,6 +99,24 @@ fn scratch_key(identity: &Path) -> String {
         .unwrap_or("project");
     let digest = sha256_hex(identity.as_os_str().as_encoded_bytes());
     format!("{}-{}", safe_mount_name(name), &digest[..12])
+}
+
+/// Build the detached owner and its first coordinator. The caller prepares
+/// the scratch and publishes the owner only after its durable save succeeds.
+pub(in crate::app) fn new_project_conversation(
+    name: String,
+    scratch: PathBuf,
+    choice: ModelChoice,
+) -> ActiveRun {
+    let run_id = format!("run-{}", uuid::Uuid::new_v4());
+    let mut active = ActiveRun::workspace_conversation(
+        crate::run::RunId::new(&run_id),
+        name,
+        scratch,
+        choice.clone(),
+    );
+    super::coordinator::pin_new_owner(&run_id, &mut active, choice);
+    active
 }
 
 impl AppState {
@@ -132,16 +169,8 @@ impl AppState {
 
         let model_choice = self.asked_project_agent_choice(params)?;
         recut_project_scratch(&scratch)?;
-        let run_id = format!("run-{}", uuid::Uuid::new_v4());
-        let mut active = ActiveRun::workspace_conversation(
-            crate::run::RunId::new(&run_id),
-            project_name,
-            scratch,
-            model_choice.clone(),
-        );
-        // The owner is born with its one pinned coordinator, so no later call
-        // has a roster position to guess it from.
-        super::coordinator::pin_new_owner(&run_id, &mut active, model_choice);
+        let active = new_project_conversation(project_name, scratch, model_choice);
+        let run_id = active.run.id.0.clone();
         self.projects
             .bind_entity(run_id.clone(), project_id.clone());
         if let Err(error) = self.finish_run_mutation(run_id.clone(), active) {
@@ -157,6 +186,16 @@ impl AppState {
     /// harness of its own.
     pub(in crate::app) fn project_agent_choice(&self) -> ModelChoice {
         self.runnable_default(self.project_agent.resolved(self.default_harness))
+    }
+
+    /// Reading the runnable catalog can inspect the installed CLI. Capture
+    /// the settings under admission so a detached provision can do that off-lock.
+    pub(in crate::app) fn project_agent_choice_job(
+        &self,
+    ) -> impl FnOnce() -> ModelChoice + 'static {
+        let choice = self.project_agent.resolved(self.default_harness);
+        let readings = self.cli_readings.clone();
+        move || crate::app::model_catalog::runnable_default_from(&readings, choice)
     }
 
     /// The harness a project agent falls back to when the caller names none.

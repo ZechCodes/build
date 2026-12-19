@@ -2,12 +2,16 @@
 use super::dispatch::envelope_of;
 use super::notice_words;
 use super::StoredAnswer;
+use crate::app::transactions::AgentWrite;
 use crate::app::AppState;
-use crate::store::{
-    DeliveryIntent, DeliveryNotice, ReleaseFacts, ReleaseStanding, ScreenedRelease,
-};
+#[cfg(test)]
+use crate::store::ScreenedRelease;
+use crate::store::{DeliveryIntent, DeliveryNotice, ReleaseFacts, ReleaseStanding};
 use crate::tracker::{Assignee, Task, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
+
+mod scoped;
+pub(super) use scoped::pump_scoped_delivery_notice;
 
 impl AppState {
     /// Delivers the next ready notice. A release is acted on only with the
@@ -15,6 +19,7 @@ impl AppState {
     /// only while no task write has committed since that screen began; any
     /// other release is left for the next step to screen again. A screened
     /// release that was held counts as progress.
+    #[cfg(test)]
     pub(super) fn pump_task_delivery_notices(
         &mut self,
         screened: Option<ScreenedRelease>,
@@ -60,6 +65,12 @@ impl AppState {
         }
         let event: TaskEvent =
             serde_json::from_value(notice.payload.clone()).map_err(|e| e.to_string())?;
+        let intent = self
+            .tracker_store()?
+            .current_delivery_intent(&task.id)
+            .stored()?;
+        let holder = self.holder_release(&project, &task, standing, intent.as_ref());
+        let mut writer = AgentWrite::inline(self);
         for message in notice
             .admitted
             .as_ref()
@@ -67,68 +78,25 @@ impl AppState {
             .as_array()
             .ok_or("invalid saved dependency notice")?
         {
-            self.post_saved_delivery_notice(&project, &task, &event, message, &release)?;
+            writer.post_saved_delivery_notice(
+                &project,
+                &task,
+                &event,
+                message,
+                holder.as_deref(),
+                &release.facts,
+            )?;
         }
-        self.settle_task_delivery_notice(&notice.id)
+        writer.settle_task_delivery_notice(&notice.id)
     }
 
+    #[cfg(test)]
     fn settle_task_delivery_notice(&self, id: &str) -> Result<bool, String> {
         self.tracker_store()?.settle_delivery_notice(id).stored()?;
         Ok(true)
     }
 
-    fn post_saved_delivery_notice(
-        &mut self,
-        project: &str,
-        task: &Task,
-        event: &TaskEvent,
-        message: &Value,
-        release: &Release,
-    ) -> Result<(), String> {
-        let params = &message["params"];
-        let Some(agent) = params["agent_id"].as_str() else {
-            return Ok(());
-        };
-        // A saved holder release is checked again on every attempt: the
-        // holder may have been reassigned or picked the task up meanwhile.
-        if message["holder_release"].is_string()
-            && self
-                .current_holder_release(project, task, release.standing)?
-                .as_deref()
-                != Some(agent)
-        {
-            return Ok(());
-        }
-        if self
-            .live_task_delivery_agent(project, agent)
-            .ok()
-            .as_deref()
-            != params["entity_id"].as_str()
-        {
-            return Ok(());
-        }
-        if self
-            .operation_receipt(
-                params["operation_id"]
-                    .as_str()
-                    .ok_or("notice has no operation")?,
-            )?
-            .is_some()
-        {
-            return Ok(());
-        }
-        // A reset or retired owner revokes the addressed generation. Do
-        // not redirect an old notice to the replacement conversation.
-        let address =
-            self.resolve_conversation_address(params["entity_id"].as_str().unwrap(), Some(agent))?;
-        if Some(self.conversation_at(&address)?.id.as_str()) != params["thread_id"].as_str() {
-            return Ok(());
-        }
-        let message = refreshed_notice_message(task, event, message, &release.facts);
-        self.thread_post_frozen_task(&message)?;
-        Ok(())
-    }
-
+    #[cfg(test)]
     fn freeze_task_delivery_notice(
         &mut self,
         project: &str,
@@ -140,15 +108,30 @@ impl AppState {
         let event: TaskEvent =
             serde_json::from_value(notice.payload.clone()).map_err(|e| e.to_string())?;
         let recipients = self.task_delivery_notice_recipients(project, task, &event, standing)?;
+        self.freeze_notice_messages(project, task, &event, notice, &release.facts, recipients)
+    }
+
+    fn freeze_notice_messages(
+        &self,
+        project: &str,
+        task: &Task,
+        event: &TaskEvent,
+        notice: &DeliveryNotice,
+        facts: &ReleaseFacts,
+        recipients: NoticeRecipients,
+    ) -> Result<Value, String> {
         let mut messages = Vec::new();
-        for agent in recipients {
-            let Ok(entity) = self.live_task_delivery_agent(project, &agent) else {
+        for agent in &recipients.agents {
+            let Ok(entity) = self.live_task_delivery_agent(project, agent) else {
                 continue;
             };
-            let address = self.resolve_conversation_address(&entity, Some(&agent))?;
-            let audience =
-                self.release_audience(project, task, &event, standing, &entity, &agent)?;
-            let body = task_delivery_notice_body(task, &event, audience, &release.facts);
+            let address = self.resolve_conversation_address(&entity, Some(agent))?;
+            let audience = if event.kind == TaskEventKind::Unblocked {
+                recipients.audience(self, &entity, agent)
+            } else {
+                ReleaseAudience::Tracker
+            };
+            let body = task_delivery_notice_body(task, event, audience, facts);
             let holder_release = (audience == ReleaseAudience::Holder).then_some(&event.id);
             messages.push(json!({
                 "params":{"entity_id":entity,"agent_id":agent,"conversation_id":address.conversation_id,
@@ -161,168 +144,154 @@ impl AppState {
         Ok(json!(messages))
     }
 
+    #[cfg(test)]
     fn task_delivery_notice_recipients(
         &mut self,
         project: &str,
         task: &Task,
         event: &TaskEvent,
         standing: ReleaseStanding,
-    ) -> Result<Vec<String>, String> {
-        if event.kind == TaskEventKind::Unblocked {
-            return self.unblocked_notice_recipients(project, task, standing);
-        }
-        if event.kind == TaskEventKind::DispatchFailed {
-            let owner = self.project_ensure_conversation(&json!({"project_id":project}))?;
-            let entity = owner["run_id"].as_str().ok_or("coordinator has no owner")?;
-            return Ok(vec![self.ensure_primary_agent(entity)?]);
-        }
-        let mut recipients = task.trackers.clone();
+    ) -> Result<NoticeRecipients, String> {
         let intent = self
             .tracker_store()?
             .current_delivery_intent(&task.id)
             .stored()?;
-        if self.task_delivery_notice_holder_is_pending(intent.as_ref())? {
-            let holder = self.pending_delivery_holder(project, task, intent.as_ref().unwrap());
-            recipients.retain(|agent| Some(agent.as_str()) != holder.as_deref());
-            return Ok(recipients);
-        }
-        if let Some(Assignee::Agent { agent_id }) = &task.assignee {
-            if !recipients.contains(agent_id) {
-                recipients.push(agent_id.clone());
+        let pending = match &intent {
+            Some(intent) if intent.state != "delivered" => {
+                self.operation_receipt(&intent.operation_id)?.is_none()
             }
-        }
-        if let Some(intent) = intent {
-            if let Some(agent) = intent.reservation["agent_id"].as_str() {
-                if !recipients.iter().any(|id| id == agent) {
-                    recipients.push(agent.into());
-                }
-            }
-        }
+            _ => false,
+        };
+        let mut recipients =
+            self.notice_recipients(project, task, event, standing, intent.as_ref(), pending);
+        self.ensure_notice_coordinator(project, &mut recipients)?;
         Ok(recipients)
     }
 
-    fn unassigned_task_needs_coordinator(&self, task: &Task) -> Result<bool, String> {
-        Ok(task.assignee.is_none() && self.has_no_live_assignment(task)?)
-    }
-
-    fn release_audience(
+    /// Compute the exact audience without minting a recipient or running SQL.
+    fn notice_recipients(
         &self,
         project: &str,
         task: &Task,
         event: &TaskEvent,
         standing: ReleaseStanding,
-        entity: &str,
-        agent: &str,
-    ) -> Result<ReleaseAudience, String> {
-        if event.kind != TaskEventKind::Unblocked {
-            return Ok(ReleaseAudience::Tracker);
+        intent: Option<&DeliveryIntent>,
+        pending: bool,
+    ) -> NoticeRecipients {
+        match event.kind {
+            TaskEventKind::Unblocked => self.release_recipients(project, task, standing, intent),
+            TaskEventKind::DispatchFailed => NoticeRecipients {
+                coordinator: true,
+                ..Default::default()
+            },
+            _ => self.dependency_recipients(project, task, intent, pending),
         }
-        if self
-            .current_holder_release(project, task, standing)?
-            .as_deref()
-            == Some(agent)
-        {
-            return Ok(ReleaseAudience::Holder);
-        }
-        if self.unassigned_task_needs_coordinator(task)?
-            && self.is_project_coordinator(entity, agent)
-        {
-            return Ok(ReleaseAudience::Coordinator);
-        }
-        Ok(ReleaseAudience::Tracker)
     }
 
-    /// The agent holder of a Ready task with no live assignment: it moved the
-    /// task back to Ready to wait, which cancelled its assignment. The
-    /// release that clears its last wait is its one wake-up.
-    fn stopped_holder(&self, project: &str, task: &Task) -> Result<Option<String>, String> {
-        if !crate::store::holder_stopped_on_a_blocker(task) || !self.has_no_live_assignment(task)? {
-            return Ok(None);
+    fn ensure_notice_coordinator(
+        &mut self,
+        project: &str,
+        recipients: &mut NoticeRecipients,
+    ) -> Result<(), String> {
+        if recipients.coordinator {
+            let coordinator = match self.notice_coordinator(project) {
+                Some(agent) => agent,
+                None => {
+                    let owner = self.project_ensure_conversation(&json!({"project_id":project}))?;
+                    let entity = owner["run_id"].as_str().ok_or("coordinator has no owner")?;
+                    self.ensure_primary_agent(entity)?
+                }
+            };
+            recipients.push(coordinator);
         }
-        Ok(self.holding_agent(project, task))
+        Ok(())
     }
 
-    /// The agent the assignee names: the agent itself, or the project agent
-    /// role's pinned agent.
+    fn notice_coordinator(&self, project: &str) -> Option<String> {
+        let owner = self.project_snapshot_conversation_run(project)?;
+        self.project_pin(&owner).map(str::to_owned)
+    }
+
+    fn dependency_recipients(
+        &self,
+        project: &str,
+        task: &Task,
+        intent: Option<&DeliveryIntent>,
+        pending: bool,
+    ) -> NoticeRecipients {
+        let mut recipients = NoticeRecipients {
+            agents: task.trackers.clone(),
+            ..Default::default()
+        };
+        if let Some(intent) = intent.filter(|_| pending) {
+            let holder = self.pending_delivery_holder(project, task, intent);
+            recipients
+                .agents
+                .retain(|agent| Some(agent.as_str()) != holder.as_deref());
+            return recipients;
+        }
+        if let Some(Assignee::Agent { agent_id }) = &task.assignee {
+            recipients.push(agent_id.clone());
+        }
+        if let Some(agent) = intent.and_then(|intent| intent.reservation["agent_id"].as_str()) {
+            recipients.push(agent.to_owned());
+        }
+        recipients
+    }
+
+    /// Project agent authority names the currently pinned coordinator.
     fn holding_agent(&self, project: &str, task: &Task) -> Option<String> {
         match &task.assignee {
             Some(Assignee::Agent { agent_id }) => Some(agent_id.clone()),
-            Some(Assignee::ProjectAgent) => self
-                .project_conversation_run(project)
-                .and_then(|entity| self.project_pin(&entity).map(str::to_string)),
+            Some(Assignee::ProjectAgent) => self.notice_coordinator(project),
             _ => None,
         }
     }
 
-    /// The stopped holder a release wakes: the task is open, Ready and held
-    /// by it with no live assignment, and the release, screened before the
-    /// app lock, is current. Checked when the notice is frozen and again
-    /// before each delivery attempt.
-    fn current_holder_release(
+    fn holder_release(
         &self,
         project: &str,
         task: &Task,
         standing: ReleaseStanding,
-    ) -> Result<Option<String>, String> {
-        if task.state != crate::tracker::TaskState::Open || standing != ReleaseStanding::Current {
-            return Ok(None);
+        intent: Option<&DeliveryIntent>,
+    ) -> Option<String> {
+        if standing != ReleaseStanding::Current
+            || intent.is_some()
+            || task.state != crate::tracker::TaskState::Open
+            || !crate::store::holder_stopped_on_a_blocker(task)
+        {
+            return None;
         }
-        self.stopped_holder(project, task)
+        self.holding_agent(project, task)
     }
 
-    fn has_no_live_assignment(&self, task: &Task) -> Result<bool, String> {
-        Ok(self
-            .tracker_store()?
-            .current_delivery_intent(&task.id)
-            .stored()?
-            .is_none())
-    }
-
-    /// The release is informational to other trackers. A holder with a live
-    /// assignment gets its brief from dispatch, so a release never grants it
-    /// another turn; a holder that stopped on its waits is woken once here.
-    fn unblocked_notice_recipients(
-        &mut self,
+    fn release_recipients(
+        &self,
         project: &str,
         task: &Task,
         standing: ReleaseStanding,
-    ) -> Result<Vec<String>, String> {
-        let intent = self
-            .tracker_store()?
-            .current_delivery_intent(&task.id)
-            .stored()?;
+        intent: Option<&DeliveryIntent>,
+    ) -> NoticeRecipients {
+        // An active assignment gives the holder its brief through dispatch.
+        // Only a holder who stopped on its wait receives the release wake.
         let holder = intent
-            .as_ref()
             .and_then(|intent| self.pending_delivery_holder(project, task, intent))
             .or_else(|| self.holding_agent(project, task));
-        let mut recipients = task
-            .trackers
-            .iter()
-            .filter(|agent| Some(agent.as_str()) != holder.as_deref())
-            .cloned()
-            .collect::<Vec<_>>();
-        if let Some(stopped) = self.current_holder_release(project, task, standing)? {
-            recipients.push(stopped);
-        }
-        if self.unassigned_task_needs_coordinator(task)? {
-            let owner = self.project_ensure_conversation(&json!({"project_id":project}))?;
-            let entity = owner["run_id"].as_str().ok_or("coordinator has no owner")?;
-            let coordinator = self.ensure_primary_agent(entity)?;
-            if !recipients.contains(&coordinator) {
-                recipients.push(coordinator);
-            }
-        }
-        Ok(recipients)
-    }
-
-    fn task_delivery_notice_holder_is_pending(
-        &self,
-        intent: Option<&DeliveryIntent>,
-    ) -> Result<bool, String> {
-        let Some(intent) = intent else {
-            return Ok(false);
+        let holder_release = self.holder_release(project, task, standing, intent);
+        let mut recipients = NoticeRecipients {
+            agents: task
+                .trackers
+                .iter()
+                .filter(|agent| Some(agent.as_str()) != holder.as_deref())
+                .cloned()
+                .collect(),
+            coordinator: task.assignee.is_none() && intent.is_none(),
+            holder_release: holder_release.clone(),
         };
-        Ok(intent.state != "delivered" && self.operation_receipt(&intent.operation_id)?.is_none())
+        if let Some(holder) = holder_release {
+            recipients.push(holder);
+        }
+        recipients
     }
 
     fn pending_delivery_holder(
@@ -338,8 +307,7 @@ impl AppState {
             return Some(agent.to_string());
         }
         if intent.target["kind"] == "project_agent" {
-            let entity = self.project_conversation_run(project)?;
-            return self.project_pin(&entity).map(str::to_string);
+            return self.notice_coordinator(project);
         }
         None
     }
@@ -373,6 +341,82 @@ impl AppState {
             removed.push((id.to_string(), task.map(|t| (t.number, t.title))));
         }
         Ok(removed_prerequisites_text(&removed))
+    }
+}
+
+impl AgentWrite<'_> {
+    fn post_saved_delivery_notice(
+        &mut self,
+        project: &str,
+        task: &Task,
+        event: &TaskEvent,
+        message: &Value,
+        holder: Option<&str>,
+        facts: &ReleaseFacts,
+    ) -> Result<(), String> {
+        let params = &message["params"];
+        let (Some(agent), Some(entity)) =
+            (params["agent_id"].as_str(), params["entity_id"].as_str())
+        else {
+            return Ok(());
+        };
+        // A saved holder release is checked again on every attempt: the
+        // holder may have been reassigned or picked the task up meanwhile.
+        if message["holder_release"].is_string() && holder != Some(agent) {
+            return Ok(());
+        }
+        if self
+            .live_task_delivery_agent(project, agent)
+            .ok()
+            .as_deref()
+            != Some(entity)
+        {
+            return Ok(());
+        }
+        if self
+            .operation_receipt(
+                params["operation_id"]
+                    .as_str()
+                    .ok_or("notice has no operation")?,
+            )?
+            .is_some()
+        {
+            return Ok(());
+        }
+        // A reset or retired owner revokes the addressed generation. Do
+        // not redirect an old notice to the replacement conversation.
+        let address = self.resolve_conversation_address(entity, Some(agent))?;
+        if Some(self.conversation_at(&address)?.id.as_str()) != params["thread_id"].as_str() {
+            return Ok(());
+        }
+        let message = refreshed_notice_message(task, event, message, facts);
+        self.thread_post_frozen_task(&message)?;
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct NoticeRecipients {
+    agents: Vec<String>,
+    coordinator: bool,
+    holder_release: Option<String>,
+}
+
+impl NoticeRecipients {
+    fn push(&mut self, agent: String) {
+        if !self.agents.contains(&agent) {
+            self.agents.push(agent);
+        }
+    }
+
+    fn audience(&self, app: &AppState, entity: &str, agent: &str) -> ReleaseAudience {
+        if self.holder_release.as_deref() == Some(agent) {
+            return ReleaseAudience::Holder;
+        }
+        if self.coordinator && app.is_project_coordinator(entity, agent) {
+            return ReleaseAudience::Coordinator;
+        }
+        ReleaseAudience::Tracker
     }
 }
 
@@ -439,6 +483,7 @@ fn task_delivery_notice_body(
 }
 
 /// The standing and facts a delivery attempt acts on, from the screen.
+#[cfg(test)]
 struct Release {
     standing: ReleaseStanding,
     facts: ReleaseFacts,

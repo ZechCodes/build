@@ -1,12 +1,14 @@
 //! Resume a saved task workspace through ordinary checkpointed provisioning.
 
 use super::*;
+use crate::app::scopes::{entered_set, OwnerChain, ScopeLevel, ScopeSet};
 
 impl AppState {
     pub(in crate::app) fn prepare_deferred_workspace_snapshot(
         &mut self,
         reserved: &Workspace,
     ) -> Result<DeferredGit, String> {
+        guard_delivery_manifest(reserved)?;
         self.mark_device_lifecycle_dirty()?;
         self.project_for(&reserved.project_id)?;
         if self.workspace_reserved(&reserved.id)
@@ -58,6 +60,22 @@ impl AppState {
             gate: None,
         })
     }
+}
+
+fn guard_delivery_manifest(reserved: &Workspace) -> Result<(), String> {
+    let Some(grant) = entered_set() else {
+        return Ok(());
+    };
+    let owner = OwnerChain {
+        workspaces: vec![reserved.id.clone()],
+        ..OwnerChain::project(&reserved.project_id)
+    };
+    for level in [ScopeLevel::Workspace, ScopeLevel::Project] {
+        if grant.includes(&ScopeSet::builder().exclusive(&owner, level).build()) {
+            return Ok(());
+        }
+    }
+    Err("task delivery workspace changed during manifest admission".into())
 }
 
 pub(super) fn recover_checkout(

@@ -1,6 +1,6 @@
 //! Resolve a task write's current neighbors and notice owners before dispatch.
 
-use super::super::StoredAnswer;
+use super::super::{AssignTarget, StoredAnswer};
 use super::{board::edit_claims, task_project_identity};
 use crate::app::scopes::{
     ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSetBuilder,
@@ -45,12 +45,23 @@ pub(in crate::app) struct Mutation<'a> {
     caller: Option<&'a McpConversationGeneration>,
     may_notify_parent: bool,
     quiet: bool,
+    assignment: Option<AssignTarget>,
 }
 
 impl<'a> Mutation<'a> {
     pub(super) fn comment(task_id: String) -> Self {
         Self {
             task_id,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn assignment(task_id: String, assignee: Option<&serde_json::Value>) -> Self {
+        let assignment = assignee.and_then(|target| AssignTarget::parse(Some(target)).ok());
+        Self {
+            task_id,
+            quiet: assignment.is_none(),
+            assignment,
             ..Self::default()
         }
     }
@@ -63,6 +74,16 @@ impl<'a> Mutation<'a> {
             task_id: task_id.to_owned(),
             caller,
             ..Self::default()
+        }
+    }
+
+    pub(in crate::app::tracker) fn for_assignment_followup(
+        task_id: &str,
+        caller: &'a McpConversationGeneration,
+    ) -> Self {
+        Self {
+            quiet: true,
+            ..Self::for_task(task_id, Some(caller))
         }
     }
 
@@ -85,6 +106,18 @@ impl<'a> Mutation<'a> {
             other => other,
         };
         let target = match action {
+            BridgeAction::TrackerAssignTask {
+                task_id, assignee, ..
+            } => {
+                let target = super::super::tools::provider_for_harness(assignee);
+                mutation.assignment = AssignTarget::parse(Some(&target)).ok();
+                mutation.quiet = mutation.assignment.is_none();
+                task_id
+            }
+            BridgeAction::TrackerRetryTaskDelivery { task_id, .. } => {
+                mutation.quiet = true;
+                task_id
+            }
             BridgeAction::TrackerCommentTask { task_id, .. }
             | BridgeAction::TrackerReviewCommentTask { task_id, .. }
             | BridgeAction::TrackerLabelTask { task_id, .. }
@@ -172,10 +205,7 @@ impl<'a> Mutation<'a> {
             let prepared = self.load(&store, &project_key);
             app = timer.lock_reserved(state, active.leave());
             let prepared = prepared?;
-            let mut claims = edit_claims(&app, &project, &self.task_id, &prepared.footprint)?;
-            for agent in prepared.recipients.iter().map(String::as_str) {
-                claims = claim_agent(&app, claims, agent)?;
-            }
+            let mut claims = self.claims(&app, &project, &prepared)?;
             if let Some(caller) = self.caller {
                 claims = claim_caller(&app, claims, caller, &project)?;
             }
@@ -189,6 +219,33 @@ impl<'a> Mutation<'a> {
             app = timer.lock_reserved(state, next);
         }
         None
+    }
+
+    fn claims(
+        &self,
+        app: &AppState,
+        project: &str,
+        prepared: &Prepared,
+    ) -> Option<ScopeSetBuilder> {
+        if let Some(target) = &self.assignment {
+            // An exact operation replay remains read-only after the previous
+            // target retires. Other requests will refuse before writing.
+            if app.validate_task_delivery_target(project, target).is_err() {
+                return edit_claims(app, project, &self.task_id, &prepared.footprint);
+            }
+            return app.task_delivery_claims(
+                &prepared.task,
+                target,
+                &serde_json::Value::Null,
+                self.caller.map(|caller| caller.agent_id.as_str()),
+                &prepared.footprint,
+            );
+        }
+        let mut claims = edit_claims(app, project, &self.task_id, &prepared.footprint)?;
+        for agent in prepared.recipients.iter().map(String::as_str) {
+            claims = claim_agent(app, claims, agent)?;
+        }
+        Some(claims)
     }
 
     fn load(&self, store: &Store, project: &str) -> Option<Prepared> {
@@ -226,14 +283,16 @@ impl<'a> Mutation<'a> {
                 let caller = self.caller.map(|caller| caller.agent_id.as_str());
                 let recipients = task
                     .trackers
-                    .into_iter()
+                    .iter()
                     .filter(|agent| !self.quiet && Some(agent.as_str()) != caller)
+                    .cloned()
                     .chain(parent.and_then(|row| match row.assignee {
                         Some(Assignee::Agent { agent_id }) => Some(agent_id),
                         _ => None,
                     }))
                     .collect();
                 Ok(Some(Prepared {
+                    task,
                     footprint,
                     recipients,
                 }))
@@ -254,11 +313,16 @@ impl<'a> Mutation<'a> {
 }
 
 struct Prepared {
+    task: Task,
     footprint: TaskEditFootprint,
     recipients: BTreeSet<String>,
 }
 
-fn claim_agent(app: &AppState, claims: ScopeSetBuilder, agent: &str) -> Option<ScopeSetBuilder> {
+pub(in crate::app::tracker) fn claim_agent(
+    app: &AppState,
+    claims: ScopeSetBuilder,
+    agent: &str,
+) -> Option<ScopeSetBuilder> {
     let Some(owner) = app.entity_of_agent(agent) else {
         // An unavailable recipient is skipped by the existing notice writer.
         return Some(claims);

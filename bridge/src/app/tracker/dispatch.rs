@@ -247,6 +247,7 @@ impl AppState {
         let handoff = Handoff {
             note: crate::app::optional_nonempty_string(params, "note")?.map(str::to_string),
             operation_id: crate::app::conversations::optional_operation_id(params)?,
+            allow_owned_deferred: true,
         };
         self.assign_task_to(&project_id, task, target, handoff, Actor::User, None)
     }
@@ -467,6 +468,7 @@ impl AppState {
             Handoff {
                 note: Some(note.into()),
                 operation_id: Some(operation_id.into()),
+                allow_owned_deferred: false,
             },
             actor.clone(),
             sender,

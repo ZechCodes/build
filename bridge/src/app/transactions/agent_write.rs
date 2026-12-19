@@ -8,9 +8,11 @@ use super::{
 use crate::agent::AgentRoster;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeKey, ScopeMode};
 use crate::app::AppMutex;
+use crate::orchestrator::ActiveRun;
 use crate::store::now_rfc3339;
 use crate::timing::{FrameTimer, LockedFor, PublicationPhase};
 use std::ops::{Deref, DerefMut};
+use std::path::Path;
 
 pub(in crate::app) enum AgentWrite<'a> {
     Inline(&'a mut AppState),
@@ -152,6 +154,68 @@ impl<'a> AgentWrite<'a> {
             candidate,
             RunMutationKind::Notice(crate::store::RunNotice::Custody(delivery)),
         )
+    }
+
+    /// A first project owner has no published run or agent to reserve. Its
+    /// project conversation slot stays exclusive through SQL and publication.
+    pub(in crate::app) fn save_new_project_run(
+        &mut self,
+        project: &str,
+        active: ActiveRun,
+        root: &Path,
+        custody: Option<&crate::store::task_custody::CustodyDelivery<'_>>,
+    ) -> Result<(), String> {
+        crate::app::scopes::assert_exclusive(&ScopeKey::ProjectConversation(project.into()));
+        self.refuse_archived_project(project)
+            .map_err(|error| error.message().to_owned())?;
+        if self.project_snapshot_conversation_run(project).is_some() {
+            return Err("project conversation was created during provisioning".into());
+        }
+        let project_key = self.tracker_project_path(project)?;
+        let owner = &active.run.id.0;
+        let now = now_rfc3339();
+        let state = run_state_str(&active.run.state);
+        let clock = self.board.attention().mutation_clock(owner, &state, &now);
+        let mut record = self.run_record_with_branch(
+            owner,
+            &active,
+            clock,
+            active.worktree.recorded_branch.clone(),
+        );
+        record.project_path = project_key;
+        let kind = custody.map_or(RunMutationKind::Existing, |delivery| {
+            RunMutationKind::Notice(crate::store::RunNotice::Custody(delivery))
+        });
+        self.with_store(|store| save_run_record(store, &record, active.agents.agents(), kind))
+            .ok_or("no task store configured")??;
+        self.install_new_project_run(project, active, root, record, state, now);
+        Ok(())
+    }
+
+    fn install_new_project_run(
+        &mut self,
+        project: &str,
+        active: ActiveRun,
+        root: &Path,
+        mut record: PersistedRun,
+        state: String,
+        now: String,
+    ) {
+        let owner = record.id.clone();
+        let raw = active.worktree.path.clone();
+        self.projects.bind_entity(owner.clone(), project.into());
+        self.record_snapshot_root_observation(&raw, root);
+        self.record_repaired_scratch(&owner, raw);
+        self.record_snapshot_run_branch(&owner, record.branch.clone());
+        let dirty = self.commit_mutation_clock(&owner, state, now);
+        let news = self.roster_news(&active.agents);
+        self.note_run_messages(&owner, &active);
+        record.agents = committed::committed_roster(active.agents.agents());
+        self.committed_entities.remember_run(record);
+        self.runs.insert(owner.clone(), active);
+        self.invalidate_run_stat(&owner);
+        let projection = self.prepare_committed_agent_projection(&owner);
+        self.settle_committed_mutation(owner, news, dirty, projection);
     }
 
     /// A parked reply or an alias needs a second durable update. The first

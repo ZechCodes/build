@@ -286,6 +286,84 @@ fn delivery_receipt_recovery_keeps_reblocked_task_column_and_timeline() {
 }
 
 #[test]
+fn retry_keeps_an_accepted_receipt_discoverable_after_a_failed_settlement_and_reblock() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let (intent, receipt) = reblocked_accepted_delivery(&store);
+    assert!(store
+        .fail_delivery_intent(&intent.id, intent.generation, "settlement save failed")
+        .unwrap());
+
+    let retry = store.retry_delivery_intent(&intent.id).unwrap();
+    assert_eq!(
+        retry.state, "queued",
+        "an accepted receipt can settle while reblocked"
+    );
+    assert_eq!(retry.operation_id, intent.operation_id);
+    assert_eq!(retry.generation, intent.generation);
+    assert_eq!(store.delivery_intents_ready(1).unwrap()[0].id, intent.id);
+    assert_eq!(
+        store.operation(&intent.operation_id).unwrap(),
+        Some(receipt)
+    );
+}
+
+#[test]
+fn delivery_discovers_a_legacy_waiting_retry_with_an_accepted_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let (intent, receipt) = reblocked_accepted_delivery(&store);
+    // Older retries rewrote a failed intent to waiting whenever it reblocked,
+    // even with an accepted receipt already in the operation journal.
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE tracker_delivery_intents SET state='waiting',
+         record=json_set(record, '$.state', 'waiting') WHERE id=?1",
+            [&intent.id],
+        )
+        .unwrap();
+
+    let ready = store.delivery_intents_ready(1).unwrap();
+    assert_eq!(
+        ready.first().map(|saved| saved.id.as_str()),
+        Some(intent.id.as_str())
+    );
+    let claimed = store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.state, "provisioning");
+    assert_eq!(
+        store.operation(&intent.operation_id).unwrap(),
+        Some(receipt)
+    );
+}
+
+fn reblocked_accepted_delivery(
+    store: &Store,
+) -> (DeliveryIntent, crate::operation::OperationReceipt) {
+    let (task, intent) = assignment(store);
+    store
+        .claim_delivery_intent(&intent.id, intent.generation)
+        .unwrap();
+    let (plan, receipt) = freeze_post(store, &task, &intent, "owner-recovery");
+    store
+        .accept_thread_post("owner-recovery", &plan.agents, &receipt)
+        .unwrap();
+    let blocker = store
+        .create_tracker_task(
+            Task::drafted(PROJECT, "Reopened blocker", Actor::User, NOW),
+            &[],
+        )
+        .unwrap();
+    store
+        .edit_waiting_on(PROJECT, &task.id, &[blocker.id], &[], &Actor::User, NOW)
+        .unwrap();
+    (intent, receipt)
+}
+
+#[test]
 fn delivery_admission_fences_graph_writes_and_failed_retry() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();

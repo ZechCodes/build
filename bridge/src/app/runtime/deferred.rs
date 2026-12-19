@@ -105,6 +105,8 @@ pub(in crate::app) enum DeferredWork {
     External(Box<dyn FnOnce() -> Result<Value, String> + Send>),
     /// A source edit that makes its own guarded claims and returns a settled reply.
     SourceEdit(Box<dyn FnOnce() -> Result<Value, String> + Send>),
+    /// Assignment work owns its resource and recipient admissions.
+    TaskDelivery(Box<dyn FnOnce() -> Result<Value, String> + Send>),
 }
 
 /// How the drain holds a deferred reply to the result type `api/v1` declares
@@ -159,6 +161,9 @@ impl DeferredDone {
         state: &'a AppMutex,
         timer: &'a FrameTimer,
     ) -> crate::timing::LockedFor<'a, AppState> {
+        if matches!(self.outcome, DeferredOutcome::TaskDelivery(_)) {
+            return crate::app::runtime::agents::scoped::drain::discover(state, timer);
+        }
         if let DeferredOutcome::Git { git, .. } = &self.outcome {
             if let Some((task_id, caller)) = git.call.tracker_comment() {
                 if let Ok(app) =
@@ -183,7 +188,9 @@ impl DeferredDone {
     /// `api/v1` declares for it.
     pub(in crate::app) fn answer_instead(&mut self, value: Value) {
         match &mut self.outcome {
-            DeferredOutcome::Git { result, .. } | DeferredOutcome::Read(result) => {
+            DeferredOutcome::Git { result, .. }
+            | DeferredOutcome::Read(result)
+            | DeferredOutcome::TaskDelivery(result) => {
                 *result = Ok(value);
             }
             DeferredOutcome::Watch(reply) => *reply = value,
@@ -208,7 +215,7 @@ impl DeferredWork {
                 }
                 Some(app.claim_filesystem_paths(paths))
             }
-            Self::Watch(_) | Self::SourceEdit(_) => None,
+            Self::Watch(_) | Self::SourceEdit(_) | Self::TaskDelivery(_) => None,
             Self::Lifecycle(job) => Some(match job.filesystem_paths() {
                 Some(paths) => app.claim_filesystem_paths(paths.iter().map(|path| path.as_path())),
                 None => app.claim_device_filesystem(),
@@ -220,7 +227,11 @@ impl DeferredWork {
         match self {
             Self::Lifecycle(_) => true,
             Self::Git(git) => git.registry_change,
-            Self::Read(_) | Self::Watch(_) | Self::External(_) | Self::SourceEdit(_) => false,
+            Self::Read(_)
+            | Self::Watch(_)
+            | Self::External(_)
+            | Self::SourceEdit(_)
+            | Self::TaskDelivery(_) => false,
         }
     }
     /// The lock-free phase. Consumes the work so nothing can run it twice.
@@ -244,6 +255,7 @@ impl DeferredWork {
             }
             Self::Watch(watch) => DeferredOutcome::Watch(watch.run()),
             Self::External(read) | Self::SourceEdit(read) => DeferredOutcome::Read(read()),
+            Self::TaskDelivery(deliver) => DeferredOutcome::TaskDelivery(deliver()),
         }
     }
 }
@@ -288,6 +300,7 @@ pub(in crate::app) enum DeferredOutcome {
         result: Result<Value, String>,
     },
     Read(Result<Value, String>),
+    TaskDelivery(Result<Value, String>),
     /// The subscribe/unsubscribe reply, watchers reconciled.
     Watch(Value),
 }
@@ -865,7 +878,9 @@ impl AppState {
         if match &done.outcome {
             DeferredOutcome::Lifecycle(_) => true,
             DeferredOutcome::Git { git, .. } => git.registry_change,
-            DeferredOutcome::Read(_) | DeferredOutcome::Watch(_) => false,
+            DeferredOutcome::Read(_)
+            | DeferredOutcome::TaskDelivery(_)
+            | DeferredOutcome::Watch(_) => false,
         } {
             self.active_device_registry_jobs -= 1;
         }
@@ -882,8 +897,9 @@ impl AppState {
         let mutating = match &done {
             DeferredOutcome::Lifecycle(_) => true,
             DeferredOutcome::Git { git, .. } => git.invalidates,
-            DeferredOutcome::Read(_) => false,
-            DeferredOutcome::Watch(_) => false,
+            DeferredOutcome::Read(_)
+            | DeferredOutcome::TaskDelivery(_)
+            | DeferredOutcome::Watch(_) => false,
         };
         let queued_before = self.delivery_queue.checkpoint();
         let (applied, wake_delivery) = self.settle_deferred_outcome(done);
@@ -927,7 +943,9 @@ impl AppState {
                 (answer, wake)
             }
             // A read writes nothing back: its answer is the whole result.
-            DeferredOutcome::Read(result) => (result, false),
+            DeferredOutcome::Read(result) | DeferredOutcome::TaskDelivery(result) => {
+                (result, false)
+            }
             DeferredOutcome::Watch(reply) => (Ok(reply), false),
         }
     }

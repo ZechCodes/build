@@ -12,6 +12,8 @@
 pub(in crate::app) struct Handoff {
     pub(in crate::app) note: Option<String>,
     pub(in crate::app) operation_id: Option<String>,
+    /// The caller drains jobs returned through the request's deferred slot.
+    pub(super) allow_owned_deferred: bool,
 }
 
 impl Handoff {
@@ -21,6 +23,7 @@ impl Handoff {
         Self {
             note,
             operation_id: None,
+            allow_owned_deferred: true,
         }
     }
 }

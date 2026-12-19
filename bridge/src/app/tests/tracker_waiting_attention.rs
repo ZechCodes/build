@@ -1743,6 +1743,87 @@ impl Review6 {
 }
 
 #[test]
+fn current_holder_release_commits_while_an_independent_task_is_reserved() {
+    use super::protocol::status::insert_agent_tab;
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use crate::harness::AgentStatus;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let mut fixture = Review6::saved(true);
+    let notice = fixture
+        .store
+        .delivery_notices_ready(1)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let operation_id = notice.admitted.as_ref().unwrap()[0]["params"]["operation_id"]
+        .as_str()
+        .unwrap();
+    let project = fixture
+        .app
+        .project_by_key(&notice.project_path)
+        .unwrap()
+        .id
+        .clone();
+    let unrelated = id(&filed(&mut fixture.app, &project, "Reserved sibling"));
+    fixture.app.delivery_queue.clear_queued();
+    let root = AppState::canonical_root(&fixture.app.runs[&fixture.owner].worktree.path);
+    insert_agent_tab(
+        &mut fixture.app,
+        &root,
+        &fixture.owner,
+        &fixture.agent,
+        DictatedSession::reporting(AgentStatus::Waiting),
+    );
+    let state = fixture.app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let set = ScopeSet::builder()
+        .exclusive(
+            &OwnerChain {
+                task: Some(unrelated),
+                ..OwnerChain::project(project)
+            },
+            ScopeLevel::Task,
+        )
+        .build();
+    let held = state.scopes().try_reserve("independent task", set).unwrap();
+    let weak = Arc::downgrade(&state);
+    let (send, result) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        send.send(crate::app::tracker::delivery_step(&weak, 1))
+            .unwrap();
+    });
+    // The outbox worker can finish its durable post before the delivery
+    // runner takes ownership of the provider handoff.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut progress = None;
+    let (accepted, pending) = loop {
+        let accepted = fixture.store.operation(operation_id).unwrap();
+        let pending = fixture.store.delivery_notices_ready(1).unwrap();
+        if (accepted.is_some() && pending.is_empty())
+            || progress.is_some()
+            || Instant::now() >= deadline
+        {
+            break (accepted, pending);
+        }
+        progress = result.recv_timeout(Duration::from_millis(20)).ok();
+    };
+    drop(held);
+    worker.join().unwrap();
+
+    assert!(
+        accepted.is_some(),
+        "the holder's release waited for the independent task"
+    );
+    assert!(pending.is_empty(), "the release outbox did not settle");
+    assert!(progress
+        .unwrap_or_else(|| result.recv().unwrap())
+        .unwrap()
+        .unwrap());
+}
+
+#[test]
 fn review6_holder_reblocked_after_current_screen() {
     let mut f = Review6::saved(true);
     let screened = f.store.screen_next_release(&[]).unwrap();

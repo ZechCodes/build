@@ -184,6 +184,37 @@ describe("painting", () => {
     expect(day.textContent).toBe("Yesterday");
   });
 
+  it("skips transcript work for unrelated feed publications and redraws when an actor changes", async () => {
+    const now = new Date(2026, 7, 21, 10, 6).getTime();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    let snapshot = feed;
+    await mounted({ feed: () => snapshot });
+    const row = host.querySelector(".task-chat-message");
+    const input = field();
+    input.focus();
+    const parse = vi.spyOn(Date, "parse");
+
+    for (let index = 0; index < 4; index += 1) {
+      snapshot = { ...feed, items: [...feed.items, { projectKey: "other", run_id: `other-${index}` }] };
+      chat.feedMoved();
+    }
+
+    expect(parse).not.toHaveBeenCalled();
+    expect(host.querySelector(".task-chat-message")).toBe(row);
+    expect(document.activeElement).toBe(input);
+
+    const [owner] = feed.items;
+    snapshot = { ...feed, items: [{ ...owner, agents: [{ ...owner.agents[0], name: "Renamed agent" }] }] };
+    chat.feedMoved();
+    expect(parse).toHaveBeenCalledTimes(TIMELINE.length);
+    expect(host.querySelector(".task-chat-message:last-child .task-actor-name").textContent).toContain("Renamed agent");
+
+    const [renamedOwner] = snapshot.items;
+    snapshot = { ...snapshot, items: [{ ...renamedOwner, agents: [{ ...renamedOwner.agents[0], provider: "codex_app_server" }] }] };
+    chat.feedMoved();
+    expect(host.querySelector(".task-chat-message:last-child .task-avatar.is-harness")).not.toBeNull();
+  });
+
   it("keeps history, hidden replies and backlogs still", async () => {
     await mounted();
     const history = [comment(0), ...TIMELINE];

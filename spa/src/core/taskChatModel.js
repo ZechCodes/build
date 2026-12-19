@@ -68,16 +68,6 @@ const kindOf = (row) => {
   return isAction(row) ? "actions" : "event";
 };
 
-/** How long a run took, when its events establish it: two or more of them,
- *  every stamp readable, and at least a second between first and last. */
-function runDuration(rows) {
-  if (rows.length < 2) return null;
-  const stamps = rows.map(stampMs);
-  if (stamps.includes(null)) return null;
-  const span = Math.max(...stamps) - Math.min(...stamps);
-  return span >= 1000 ? span : null;
-}
-
 const durationParts = (ms) => {
   const seconds = Math.floor(ms / 1000);
   const hours = Math.floor(seconds / 3600);
@@ -106,11 +96,20 @@ const messageItem = (row, ms, head) => ({
 const eventItem = (row, ms) => ({ type: "event", key: row.key, actor: row.actor, row, endMs: ms });
 const ITEM_OF = Object.freeze({ actions: runItem, message: messageItem, event: eventItem });
 
-function extendRun(run, row, ms) {
+function extendRun(run, row, ms, range) {
   run.rows.push(row);
   run.count = run.rows.length;
-  run.durationMs = runDuration(run.rows);
   run.endMs = ms ?? run.endMs;
+  // One unreadable stamp makes the duration unknown for the rest of the run.
+  if (ms === null || range === null) {
+    run.durationMs = null;
+    return null;
+  }
+  range.earliest = Math.min(range.earliest, ms);
+  range.latest = Math.max(range.latest, ms);
+  const span = range.latest - range.earliest;
+  run.durationMs = span >= 1000 ? span : null;
+  return range;
 }
 
 const continuesRun = (last, row) => last?.type === "actions" && isAction(row) && actorKey(last.actor) === actorKey(row.actor);
@@ -140,13 +139,19 @@ function dividersBefore(row, ms, reading) {
 export function taskChatItems(rows, { boundary = null, now = new Date() } = {}) {
   const items = [];
   const reading = { day: "", boundary, now };
+  let range = null;
   for (const row of rows || []) {
     const ms = stampMs(row);
     const dividers = dividersBefore(row, ms, reading);
     items.push(...dividers);
     const last = items.at(-1);
-    if (continuesRun(last, row)) extendRun(last, row, ms);
-    else items.push(ITEM_OF[kindOf(row)](row, ms, needsHead(last, row, ms)));
+    if (continuesRun(last, row)) {
+      range = extendRun(last, row, ms, range);
+    } else {
+      const kind = kindOf(row);
+      items.push(ITEM_OF[kind](row, ms, needsHead(last, row, ms)));
+      range = kind === "actions" && ms !== null ? { earliest: ms, latest: ms } : null;
+    }
   }
   return items;
 }

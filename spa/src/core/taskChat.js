@@ -110,13 +110,16 @@ export function mountTaskChat(host, options) {
   // The frame is fixed markup; the id is this module's own counter.
   host.innerHTML = taskChatFrameHtml({ inputId, hosted: options.hosted });
 
-  const groups = () => assignableAgents(state.feed(), state.projectKey);
-  const context = () => ({
-    deviceId: state.deviceId, projectId: state.projectId, domId,
-    projectName: projectName(state.feed(), state.projectKey),
-    agentLabels: agentLabels(groups()), agentProviders: agentProviders(groups()),
-    identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
-  });
+  const context = () => {
+    const feed = state.feed();
+    const groups = assignableAgents(feed, state.projectKey);
+    return {
+      deviceId: state.deviceId, projectId: state.projectId, domId,
+      projectName: projectName(feed, state.projectKey),
+      agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
+      identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
+    };
+  };
   const timeline = (rows) => (state.task
     ? { task: state.task, rows, partial: state.partial, head: state.head } : null);
 
@@ -151,8 +154,9 @@ export function mountTaskChat(host, options) {
 
   function paint(how) {
     if (state.disposed) return;
-    paintHeader(state.task, context());
-    transcript.paint(how);
+    const drawn = context();
+    paintHeader(state.task, drawn);
+    transcript.paint(how, drawn);
     composer.sync();
     continueOpeningHistory();
     readMarks.schedule();
@@ -255,7 +259,7 @@ export function mountTaskChat(host, options) {
       if (!state.disposed) paintHeader(state.task, context());
     },
     /** The feed moved: the names agents are drawn under may have. */
-    feedMoved: () => paint(),
+    feedMoved: () => paint({ fromFeed: true }),
     focusComposer: () => composer.focus(),
     /** The shell showed or hid the chat without unmounting it. */
     visibilityChanged() {

@@ -98,7 +98,7 @@ fn spawn_review_delivery_service(
 fn review_delivery_step(
     weak: &Weak<AppMutex>,
     store: &Store,
-    clock: &FrameClock,
+    clock: &Arc<FrameClock>,
 ) -> Option<Result<(), String>> {
     let state = weak.upgrade()?;
     Some((|| {

@@ -1,5 +1,5 @@
 // The side panel's chrome (#1661): the button that opens it where it floats,
-// which of the list's two faces is showing, the account entry at its foot and
+// the list's grouping preference, the account entry at its foot and
 // the page's way to its own agents. Where the panel sits and which of its
 // panes is on screen is the layout controller's business; the entries are the
 // inbox view's, and the conversation is the conversation host's.
@@ -66,16 +66,12 @@ function chooseView(view) {
 }
 
 function showProjects() {
-  if ($("#inbox-list")?.dataset.view === "projects" && !$("#projects-header")?.hidden) return;
+  if ($("#inbox-list")?.dataset.view === "projects") return;
   showView("projects");
   chooseView("projects");
 }
 
-function wireViewSwitch() {
-  $("#inbox-header").onclick = (event) => {
-    const button = event.target.closest("[data-inbox-view]");
-    if (button) chooseView(button.dataset.inboxView);
-  };
+function watchGrouping() {
   showView("inbox");
   viewRecord = watchUiState(VIEW_ADDRESS, (saved) => showView(saved?.view === "projects" ? "projects" : "inbox"));
 }
@@ -140,8 +136,8 @@ export function initInboxRail() {
   initConversationHost({ showProjects });
   wireOpener();
   wireAgentsButton();
-  wireViewSwitch();
-  mountInboxList();
+  watchGrouping();
+  mountInboxList({ onGrouping: chooseView });
   keepLayoutSlotsFilled();
   mountPushPrompt($("#push-prompt"));
   inboxRouteChanged();

@@ -6,7 +6,7 @@ const menu = { devices: [{ id: "d1", name: "Laptop" }, { id: "d2", name: "Server
   projects: [{ key: "d1/p", deviceId: "d1", name: "Build" }, { key: "d2/p", deviceId: "d2", name: "Build", clash: true, deviceName: "Server" }],
   filters: { deviceId: null, projectKey: null, kind: null }, matchCount: 12 };
 let calls;
-const options = (extra = {}) => ({ create: calls.create, jump: calls.jump, onFilter: calls.filter, onReset: calls.reset, ...extra });
+const options = (extra = {}) => ({ create: calls.create, jump: calls.jump, onFilter: calls.filter, onReset: calls.reset, onGrouping: calls.group, ...extra });
 const select = (name) => document.querySelector(`[data-inbox-filter="${name}"]`);
 const choose = (name, value) => {
   select(name).value = value;
@@ -15,22 +15,22 @@ const choose = (name, value) => {
 const popover = () => document.querySelector(".inbox-filter-menu");
 
 beforeEach(() => {
-  calls = { create: vi.fn(), jump: vi.fn(), filter: vi.fn(), reset: vi.fn() };
+  calls = { create: vi.fn(), jump: vi.fn(), filter: vi.fn(), reset: vi.fn(), group: vi.fn() };
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
 });
 
-function hosted(extra) {
+function hosted(extra, firstPaint) {
   document.body.innerHTML = '<div id="inbox-rail"><div id="inbox-header" class="inbox-head"></div><div id="inbox-list"></div></div>';
   const host = document.querySelector("#inbox-header");
   const header = createInboxHeader(options({ host, ...extra }));
-  header.paint({ list: document.querySelector("#inbox-list"), visible: true, activeCount: 0, menu });
+  header.paint({ list: document.querySelector("#inbox-list"), visible: true, activeCount: 0, menu, ...firstPaint });
   return { host, header };
 }
 
 it("fills the shell's header in one row and leaves a slot for the layout menu", () => {
   const { host } = hosted();
   expect([...host.children].map((child) => child.id || child.className || Object.keys(child.dataset)[0]))
-    .toEqual(["inbox-title", "inbox-views", "inbox-filter", "inbox-tool", "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
+    .toEqual(["inbox-title", "inbox-filter", "inbox-tool", "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
   expect(host.querySelector(".inbox-title").textContent.trim()).toBe("Inbox");
   const jump = host.querySelector("[data-inbox-jump]");
   expect(jump.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
@@ -83,12 +83,14 @@ it("opens the filter popover beside its button with focus in it, and Escape hand
   button.click();
   expect(popover().hidden).toBe(false);
   expect(popover().getAttribute("role")).toBe("dialog");
+  expect(popover().getAttribute("aria-label")).toBe("Filter inbox");
+  expect(popover().querySelector("h2")).toBeNull();
   expect(button.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(select("device"));
+  expect(document.activeElement).toBe(popover().querySelector("[data-inbox-group-by]"));
   const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
   const outer = vi.fn();
   document.body.addEventListener("keydown", outer);
-  select("device").dispatchEvent(escape);
+  document.activeElement.dispatchEvent(escape);
   document.body.removeEventListener("keydown", outer);
   expect(outer).not.toHaveBeenCalled();
   expect(popover().hidden).toBe(true);
@@ -148,18 +150,37 @@ it("closes the popover when the Inbox is no longer shown", () => {
   expect(popover().hidden).toBe(true);
 });
 
-it("keeps the same buttons and focus when switching to Projects", () => {
+it("changes grouping with the same title, filter controls and focus", () => {
   const { header, host } = hosted();
-  const projects = host.querySelector('[data-inbox-view="projects"]');
-  const search = host.querySelector("[data-inbox-jump]");
-  expect(projects.getAttribute("aria-pressed")).toBe("false");
-  projects.focus();
+  const button = host.querySelector("[data-inbox-filter-open]");
+  button.click();
+  const group = popover().querySelector("[data-inbox-group-by]");
+  expect([...group.options].map(({ text }) => text)).toEqual(["Status", "Project"]);
+  expect(group.value).toBe("inbox");
+  group.focus();
+  group.value = "projects";
+  group.dispatchEvent(new Event("change", { bubbles: true }));
+  expect(calls.group).toHaveBeenCalledWith("projects");
+  expect(calls.filter).not.toHaveBeenCalled();
   header.paint({ face: "projects", visible: true, activeCount: 0, menu: { ...menu, matchCount: 2 } });
-  expect(document.activeElement).toBe(projects);
-  expect(projects.getAttribute("aria-pressed")).toBe("true");
-  expect(host.querySelector(".inbox-title").textContent).toBe("Projects");
-  expect(host.querySelector("[data-inbox-jump]")).toBe(search);
-  expect(host.querySelector("[data-inbox-filter-open]").getAttribute("aria-label")).toBe("Filter projects");
-  expect(select("kind").closest("label").hidden).toBe(true);
-  expect(popover().querySelector("[data-inbox-filter-count]").textContent).toBe("2 projects");
+  expect(document.activeElement).toBe(group);
+  expect(popover().hidden).toBe(false);
+  expect(group.value).toBe("projects");
+  expect(host.querySelector(".inbox-title").textContent).toBe("Inbox");
+  expect(button.getAttribute("aria-label")).toBe("Filter inbox");
+  expect(button.querySelector(".inbox-filter-count").hidden).toBe(true);
+  expect(select("kind").closest("label").hidden).toBe(false);
+  expect(popover().querySelector("[data-inbox-filter-count]").textContent).toBe("2 conversations");
+  popover().querySelector("[data-inbox-filter-reset]").click();
+  expect(group.value).toBe("projects");
+});
+
+it("offers New workspace on the first paint if grouping by Project supports it", () => {
+  const { host } = hosted({}, { face: "projects", workspace: true });
+  const add = host.querySelector("#inbox-add button");
+  const workspace = host.querySelector('[role="menu"] [data-inbox-create="workspace"]');
+  expect(workspace?.textContent).toContain("New workspace");
+  add.click();
+  workspace.click();
+  expect(calls.create).toHaveBeenCalledWith("workspace", add);
 });

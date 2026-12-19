@@ -12,6 +12,6 @@ export function renderInbox() {
   root.innerHTML = `
     <div class="shell-stub">
       <h2>Nothing open</h2>
-      <p>Pick a workspace from the inbox to see its files and changes, or start something new.</p>
+      <p>Open a chat or task from the Inbox, or start something new.</p>
     </div>`;
 }

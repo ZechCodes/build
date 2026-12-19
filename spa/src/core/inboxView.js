@@ -1,9 +1,6 @@
 import { visibleProjectRows } from "./archivedProjectModel.js";
-// The Inbox lists individual watched conversations. Projects keeps workspace
-// controls, captures, and its own per-project activity and Recent ordering.
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
-import { projectEnvironmentIdentity } from "./environmentIdentity.js";
 import { $, el } from "../dom.js";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
@@ -20,30 +17,26 @@ import {
   inboxEntries,
   inboxRowHtml,
   mergePendingRows,
-  recentIsOpen,
-  recentToggleHtml,
   workspaceEntryKey,
-  PROJECT_AGENT, TRACKER_TASK,
+  PROJECT_AGENT,
 } from "./inbox.js";
 import { navigationUnreadEntries } from "./navigationUnread.js";
 import { NO_TASK_UNREAD } from "./taskUnread.js";
-import { patchList } from "./patchList.js";
 import { BRANCH_DONE_OPTION, branchFinishFailureSummary, branchFinishParams, branchFinishNotice } from "./branchFinish.js";
 import { readBranchDelete } from "./branchDeleteSupport.js";
 import { projectOptimistic, reconcileOptimistic, subscribeOptimistic } from "./optimistic.js";
 import { patchFeedRow, removeFeedRow } from "./cachedRows.js";
 import { notifyError } from "./notify.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
-import { patchElement } from "./domPatch.js";
 import { paneShown, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { goFromInbox } from "./inboxShell.js";
-import { routeProjectKey } from "./deviceKey.js";
+import { deviceKey, splitDeviceKey } from "./deviceKey.js";
 import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
 import { contextFor, deviceContextIdentity, deviceFeedView, whenGreeted } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { filterByDevice, onlyDeviceRows, rememberDeviceFilter } from "./deviceFilter.js";
-import { openConversation, selectedConversationKey, selectedProjectsOrigin, subscribeConversation } from "./conversationHost.js";
-import { CHAT_ROW, TASK_ROW } from "./inboxConversations.js";
+import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
+import { CHAT_ROW, taskConversationKey } from "./inboxConversations.js";
 import { conversationRoute } from "./router.js";
 import { openJumpFrom } from "./toolbar.js";
 import { awayRefusal, creationCall, paintOfflineRows, verbCall } from "./inboxDevices.js";
@@ -51,13 +44,6 @@ import { CAPTURE_CONTROLS, captureError, disposeCaptureRows, initCaptureRows, on
   rememberCaptureDrafts, reroutePicker, restoreCaptureDrafts } from "./inboxCaptures.js";
 import { projectRoute } from "./projectModel.js";
 import { hideProject } from "./projectHide.js";
-import {
-  blockIsFolded,
-  projectBlockHtml,
-  projectHeadHtml,
-  rowDeviceNames,
-  workspaceProjectBlocks,
-} from "./inboxProjects.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { openInboxProject } from "./inboxCreateProject.js";
@@ -88,18 +74,13 @@ let wholeFeed = {};
 let workspaces = [];
 let entries = [];
 const scrollByView = new Map();
-let view = "inbox"; // which face the rail is showing: "inbox" or "projects"
+let view = "inbox";
 let openMenuKey = null;
-// Whether each Recent is open, once the user has said — keyed by whose Recent
-// it is: the inbox's, or one project block's. A scope nobody has spoken for
-// keeps its partition closed until the user opens it.
-const recentOpen = new Map();
 // What the user has said of each block's fold (project key → folded). A block
 // they have said nothing about folds as the face decides. Remembered on this
 // device.
 let folds = new Map();
 let foldRecord = null;
-let recentRecord = null;
 let menuRecord = null;
 // Where a press leaves an open row menu alone: its own action cluster.
 const MENU_ZONES = ".inbox-actions";
@@ -116,20 +97,13 @@ const syncMenuDismissal = () => {
   if (openMenuKey !== null) document.addEventListener("pointerdown", onOutsideMenu);
 };
 const foldAddress = uiAddress({ view: "inbox", kind: "fold", sub: "projects" });
-const recentAddress = uiAddress({ view: "inbox", kind: "fold", sub: "recent" });
 const menuAddress = uiAddress({ view: "inbox", kind: "menu", sub: "entry" });
 const writeFolds = () => foldRecord?.write({ entries: [...folds] });
-// Each block as last painted, by project key: what it is called, which is
-// what the create it offers is titled with, and the bare
-// project id every RPC still wants.
-let blocksPainted = new Map();
 const errors = new Map(); // row key → the message its row is showing
 const workspacesBeingFinished = new Set();
 // The watched tasks, followed through the cache
 // while the rail is mounted.
 let watchedTasks = null;
-const renderedInboxRow = (entry, ui) => entry.kind === TRACKER_TASK && watchedTasks
-  ? watchedTasks.renderEntry(entry, () => inboxRowHtml(entry, ui)) : inboxRowHtml(entry, ui);
 let clock = null;
 let environmentNavigation = {};
 let environmentWatcher = null;
@@ -139,9 +113,9 @@ let environmentWatcher = null;
 // that over the row's optimistic move, so the row stays away until the cached
 // list has moved past the unwatch — a watch made after it brings it back.
 const unwatched = new Map();
-const everyWatchedTaskRow = options => (watchedTasks?.entries(options) || []).filter((entry) => !heldAway(entry));
+const everyWatchedTaskRow = options => (watchedTasks?.entries(options) || [])
+  .map(entry => ({ ...entry, key: taskConversationKey(entry) })).filter(entry => !heldAway(entry));
 // Tasks are followed on every machine; the Projects face lists the picker's.
-const watchedTaskRows = options => onlyDeviceRows(everyWatchedTaskRow(options), App.deviceFilter);
 
 function heldAway(entry) {
   if (!unwatched.has(entry.key)) return false;
@@ -156,8 +130,7 @@ function heldAway(entry) {
  * input selection while cached activity reorders rows and whole blocks. */
 function preserveRowFocus(list) {
   const focused = document.activeElement;
-  const retained = focused?.closest(".inbox-project")
-    || focused?.matches("input, .reroute-branch [data-reroute-kind='branch'], .inbox-project-agent[data-project-conversation]");
+  const retained = focused?.closest(".inbox-entry, [data-project-tool-list]");
   if (!list.contains(focused) || !retained) return () => {};
   const { selectionStart, selectionEnd, selectionDirection } = focused;
   return () => {
@@ -167,30 +140,12 @@ function preserveRowFocus(list) {
   };
 }
 
-/** Finish editing before an active capture folds away. A field the reader
- * opened inside Recent stays there; only its existing partition is held. */
-function focusedActiveCapture(list) {
-  const editor = document.activeElement?.closest(".reroute-branch");
-  if (!editor || !list.contains(editor) || editor.closest(".inbox-recent")) return null;
-  return editor.closest(".capture-entry")?.dataset.key || null;
-}
-
-function onCaptureBlur(event) {
-  const editor = event.target.closest(".reroute-branch");
-  // Native focusout checkpoints can run before the receiving button becomes
-  // active. Keep an input-to-Dispatch transfer inside this editor intact.
-  if (!editor || editor.contains(event.relatedTarget)) return;
-  // Keyed moves may briefly blur before preserveRowFocus restores the field.
-  queueMicrotask(() => {
-    if (mounted && !editor.contains(document.activeElement)) draw();
-  });
-}
-
-/** Workspace and project rows on the Projects face. */
+/** Auxiliary workspace and pending rows for the Project grouping. */
 function workRows(rows) {
   const taskUnread = watchedTasks?.taskUnread() || NO_TASK_UNREAD;
   const entries = navigationUnreadEntries({ projects, workspaces, items: rows, runs, taskUnread });
-  return [...entries, ...pendingOperationEntries(entries)].sort(byAnchor);
+  const workspaceRows = entries.filter(entry => entry.kind !== PROJECT_AGENT);
+  return [...workspaceRows, ...pendingOperationEntries(workspaceRows)].sort(byAnchor);
 }
 
 const operationMatchesEntry = (operation, entry) => operation.deviceId === entry.deviceId
@@ -227,8 +182,7 @@ export { markSeen, noteSelfAction };
 const mergedItems = () =>
   mergeCaptureRows(mergePendingRows(items, pendingLifecycle), onlyDeviceRows(pendingCaptureRows(), App.deviceFilter));
 
-/** Show one of the rail's two faces. The shell calls this with what the user
- *  chose (and remembered); the list repaints as that face. */
+/** Paint the grouping chosen in the Inbox filter menu. */
 export function setInboxView(next) {
   if (next === view) return;
   view = next;
@@ -237,210 +191,73 @@ export function setInboxView(next) {
   draw();
 }
 
-/** Projects groups these rows by project after sorting by activity streak. */
-function railRows() {
-  const rows = projectOptimistic(INBOX_SCOPE, mergedItems(), { keyOf: entryKeyOf });
-  return visibleProjectRows([...captureEntries(rows, projects), ...watchedTaskRows(), ...workRows(rows)], projects).sort(byAnchor);
-}
-
 /** What the Inbox groups: every machine's rows. It narrows them itself. */
 const inboxFeed = () => ({
   projects: wholeFeed.projects || [], workspaces: wholeFeed.workspaces || [], items: wholeFeed.items || [],
   runs: wholeFeed.runs || [], tasks: everyWatchedTaskRow({ includeFinished: true }),
 });
 
-function draw() {
-  watchedTasks?.follow(wholeFeed.projects || []);
-  const list = $("#inbox-list");
-  if (!list || !conversations) return;
-  const switched = list.dataset.view !== view;
-  if (switched) resetListFace(list);
-  const now = Date.now();
-  let painted = [];
-  const paintProjects = view === "projects" ? (projectKey) => {
-    painted = railRows().filter((row) => matchesProject(row, projectKey));
-    return paintProjectList(list, painted, projectKey);
-  } : null;
-  const deadline = conversations.update({
-    list, visible: view === "inbox", route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now,
-    activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter || null, feed: inboxFeed(),
-    paintProjects, workspace: offersNewWorkspace(),
-  });
-  clock?.update(painted, now, deadline);
-  if (switched) restoreListScroll(list);
+function auxiliaryRows() {
+  const rows = projectOptimistic(INBOX_SCOPE, mergedItems(), { keyOf: entryKeyOf });
+  return visibleProjectRows([...captureEntries(rows, projects), ...workRows(rows)], projects)
+    .map(entry => ({ ...entry, auxiliary: true }));
 }
 
-const restoreListScroll = (list) => { scrollerOf(list).scrollTop = scrollByView.get(view) || 0; };
+const followInboxTasks = () => watchedTasks?.follow(wholeFeed.projects || []);
 const scrollerOf = (list) => list.querySelector(":scope > .inbox-scroll") || list;
-const matchesProject = (row, projectKey) => !projectKey || row.projectKey === projectKey;
 
-function resetListFace(list) {
+function resetGrouping(list) {
   scrollByView.set(list.dataset.view, scrollerOf(list).scrollTop);
-  rememberCaptureDrafts(list);
   list.dataset.view = view;
   list.replaceChildren();
-  list.onclick = null;
-  list.oninput = null;
-  list.onkeydown = null;
-  list.removeEventListener("focusout", onCaptureBlur);
-  entries = [];
 }
 
-function paintProjectList(list, painted, projectKey) {
+function draw() {
+  followInboxTasks();
+  const list = $("#inbox-list");
+  if (!list || !conversations) return;
   rememberCaptureDrafts(list);
   const restoreFocus = preserveRowFocus(list);
-  const shown = withDeviceNames(painted);
-  const offlineDeviceIds = new Set(App.devices.filter((device) => device.id && device.status === "offline").map((device) => device.id));
-  list.onclick = onListClick;
-  list.oninput = onCaptureInput;
-  list.addEventListener("focusout", onCaptureBlur);
-  list.onkeydown = onListKeydown;
-  const scroll = list.scrollTop;
-  const heldActiveKey = focusedActiveCapture(list);
-  const shownProjects = projects.filter((project) => matchesProject(project, projectKey));
-  const count = drawProjects(list, shown, heldActiveKey, offlineDeviceIds, shownProjects);
-  list.scrollTop = scroll;
+  const switched = list.dataset.view !== view;
+  if (switched) resetGrouping(list);
+  const now = Date.now();
+  const feed = inboxFeed();
+  const auxiliary = view === "projects" ? auxiliaryRows() : [];
+  entries = [...auxiliary, ...feed.tasks];
+  const deadline = conversations.update({
+    list, route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now, feed, auxiliary,
+    activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter || null, face: view, folds,
+    workspace: offersNewWorkspace(),
+  });
+  clock?.update(deadline, now);
+  if (switched) scrollerOf(list).scrollTop = scrollByView.get(view) || 0;
+  restoreListControls(list, restoreFocus);
+}
+
+function restoreListControls(list, restoreFocus) {
+  const offline = new Set(App.devices.filter(device => device.id && device.status === "offline").map(device => device.id));
   paintErrors(list);
-  paintOfflineRows(list, entryOf, offlineDeviceIds);
+  paintOfflineRows(list, entryOf, offline);
   restoreCaptureDrafts(list);
   restoreFocus();
   placeMenuFocus(list);
-  return count;
 }
 
-/** Which machine each row is to say it is on: only where two machines use the
- *  same project name, decided once for the whole list so the row painters print
- *  what they are given. A rail showing one machine's work names no machine at
- *  all, which is every account with one device and every filtered rail. */
-function withDeviceNames(rows) {
-  const names = rowDeviceNames({ items: rows, projects, devices: App.devices });
-  const named = new Map(projects.map(project => [project.projectKey, project]));
-  return rows.map((row) => ({ ...row, deviceName: names.get(row.projectKey) || null,
-    environmentIdentity: projectEnvironmentIdentity(named.get(row.projectKey), projects, { ...environmentNavigation, devices: App.devices }),
-  }));
-}
-
-/** What every row is painted with. `showProject` is whether a row names its
- *  own project — under a project block it has already been told. */
-function rowUi(showProject) {
+function renderAuxiliary(entry) {
+  const destinations = deviceFeedView(snapshot, entry.deviceId);
   const picker = reroutePicker();
-  // A reroute goes to the machine holding the capture, so the destinations it
-  // offers are that machine's — its projects, and the branches they have.
-  const destinations = deviceFeedView(snapshot, entryOf(picker.rerouteKey)?.deviceId);
-  const activeKey = activeEntryKey(App.route, entries);
-  return {
-    activeKey,
-    projectsOrigin: selectedProjectsOrigin(),
-    openMenuKey,
-    projects: destinations.projects,
-    ...picker,
-    // The branches that project already has, off the same feed rows the
-    // compose panel offers: one source for "which branches are there".
+  const row = el(inboxRowHtml(entry, {
+    activeKey: activeEntryKey(App.route, entries), openMenuKey, projects: destinations.projects, ...picker,
     rerouteBranches: branchOptions(destinations.items, picker.rerouteBranchProject, destinations.runs),
-    showProject,
-    folded: new Set(),
-    // The block holding the branch or task the route stands on. A capture's
-    // route names no project; the row it stands on does.
-    activeProjectId: selectedProjectsOrigin()?.projectKey || activeProjectKey(activeKey),
-    finishingWorkspaces: workspacesBeingFinished,
-  };
-}
-
-/** The block the route stands in, named the way every block is named: the row
- *  the route opens says so, and a route that matches no row still names its own
- *  machine and project (core/deviceKey.js). */
-function activeProjectKey(activeKey) {
-  const standing = entries.find((entry) => entry.key === activeKey);
-  if (standing) return standing.projectKey || null;
-  return routeProjectKey(App.route);
-}
-
-/** The projects face: any workspaces whose project nothing lists, then one
- *  block per project — every machine's, each head naming its machine where two
- *  machines use that project name. */
-function drawProjects(list, shown, heldActiveKey, offlineDeviceIds, projects) {
-  const { unsorted, blocks } = workspaceProjectBlocks(
-    shown, projects, App.devices, offlineDeviceIds, Date.now(), watchedTasks?.runningProjectKeys(),
-    heldActiveKey, environmentNavigation, selectedProjectsOrigin(),
-  );
-  entries = [...unsorted, ...blocks.flatMap((block) => [...block.entries, ...block.recent])];
-  blocksPainted = new Map(blocks.map((block) => [block.projectKey, block]));
-  const folded = new Set(blocks.filter((block) => blockIsFolded(block, folds)).map((block) => block.projectKey));
-  const ui = { ...rowUi(false), folded };
-  const frame = projectsFrame(list);
-  patchList(frame.unsorted, unsorted, { keyOf, render: (entry) => renderedInboxRow(entry, ui) });
-  paintBlocks(frame.blocks, blocks, ui);
-  return blocks.length;
-}
-
-/** The projects face's frame, built once: the loose rows' container and the
- *  project blocks'. Projects have no top-level Recent. */
-function projectsFrame(list) {
-  let unsorted = list.querySelector(":scope > .inbox-unsorted");
-  if (!unsorted) {
-    unsorted = el('<div class="inbox-unsorted"></div>');
-    list.append(unsorted, el('<div class="inbox-projects"></div>'));
+    showProject: false, finishingWorkspaces: workspacesBeingFinished,
+  }));
+  if (entry.kind === "workspace" && entry.route) {
+    const body = row.querySelector(".inbox-body");
+    body.tabIndex = 0;
+    body.setAttribute("role", "link");
+    body.dataset.workspaceOpen = entry.key;
   }
-  return { unsorted, blocks: list.querySelector(":scope > .inbox-projects") };
-}
-
-/** The blocks, reconciled by project: a block that is still there keeps its
- *  element — and so its rows keep theirs, since each block's rows are its own
- *  keyed list — and only its head is patched. Blocks are placed back to front,
- *  each in front of the one that follows it, so a project that moved costs
- *  one move and the rest stay put. */
-function paintBlocks(host, blocks, ui) {
-  const wanted = new Set(blocks.map((block) => block.key));
-  const standing = new Map();
-  for (const child of [...host.children]) {
-    if (wanted.has(child.dataset.key)) standing.set(child.dataset.key, child);
-    else child.remove();
-  }
-  let anchor = null;
-  for (let index = blocks.length - 1; index >= 0; index -= 1) {
-    const block = blocks[index];
-    let element = standing.get(block.key);
-    if (!element) {
-      element = el(projectBlockHtml(block, ui));
-      host.insertBefore(element, anchor);
-    } else {
-      element.classList.toggle("inbox-folded", ui.folded.has(block.projectKey));
-      element.classList.toggle("active", ui.activeProjectId === block.projectKey);
-      element.classList.toggle("inbox-offline", block.offline);
-      patchElement(element.querySelector(":scope > .inbox-project-head"), el(projectHeadHtml(block, ui)));
-      if (element.nextSibling !== anchor) host.insertBefore(element, anchor);
-    }
-    const rows = element.querySelector(":scope > .inbox-project-rows");
-    patchList(rows, block.entries, { keyOf, render: (entry) => renderedInboxRow(entry, ui) });
-    paintRecent(element, block.recent, ui, block.projectKey);
-    anchor = element;
-  }
-}
-
-/** Recent: the disclosure at the end of a list, and behind it the rows that
- *  have gone quiet. It is its own container, so the quiet rows are its keyed
- *  children and each list reconciles only its own. `scope` names whose Recent
- *  it is, which is what the user's open-or-shut is remembered under. */
-function paintRecent(host, recent, ui, scope) {
-  if (!recent.length) {
-    host.querySelector(":scope > .inbox-recent")?.remove();
-    return;
-  }
-  let section = host.querySelector(":scope > .inbox-recent");
-  if (!section) {
-    section = document.createElement("div");
-    section.className = "inbox-recent";
-    section.append(el(recentToggleHtml(recent, false, scope)));
-  }
-  // Recent follows the list proper. A row that arrives while nothing was keyed
-  // above it lands after the section, so the section is put back at the end
-  // whenever a paint has left something below it.
-  if (host.lastElementChild !== section) host.appendChild(section);
-  const open = recentIsOpen(recentOpen.get(scope));
-  patchElement(section.querySelector("[data-recent-toggle]"), el(recentToggleHtml(recent, open, scope)));
-  // Inbox Recent keeps the project/name/activity shape. Grouped Recent keeps
-  // compact workspaces and separate title/reason lines for watched tasks.
-  patchList(section, open ? recent : [], { keyOf, render: (entry) => renderedInboxRow(entry, { ...ui, quiet: true }) });
+  return row;
 }
 
 /** A row key is whatever the daemon minted (a worktree's is derived from a
@@ -460,10 +277,10 @@ function paintErrors(list) {
  *  way: a row by its key, and a block by its project key. Nothing is ever found
  *  by a selector built out of an id the daemon minted. */
 function entryOf(key, control) {
-  const projectKey = control?.closest(".inbox-project")?.dataset.project;
-  return entries.find((entry) => entry.key === key && (!projectKey || entry.projectKey === projectKey)) || null;
+  const projectKey = control?.closest("[data-inbox-group]")?.dataset.inboxGroup?.replace(/^project:/, "");
+  return entries.find((entry) => entry.key === key && (!projectKey || projectKey === "unassigned" || entry.projectKey === projectKey)) || null;
 }
-const blockOf = (projectKey) => blocksPainted.get(projectKey) || null;
+const projectOf = (projectKey) => projects.find(project => (project.projectKey || deviceKey(project.deviceId, project.id)) === projectKey) || splitDeviceKey(projectKey);
 
 function closeMenu() {
   if (openMenuKey === null) return;
@@ -481,24 +298,14 @@ const ROW_CONTROLS = [
   ["data-workspace-done", (control) => finishWorkspace(entryOf(control.dataset.workspaceDone))],
   ["data-done", (control) => finishRow(control.dataset.done)],
   ["data-mute", (control) => toggleMute(entryOf(control.dataset.mute))],
-  ["data-unwatch", (control) => unwatchTask(entryOf(control.dataset.unwatch))],
   ["data-dismiss", (control) => dismissEntry(entryOf(control.dataset.dismiss))],
   ["data-menu", (control) => openMenu(control.dataset.menu)],
-  // Recent is one disclosure, and pressing it is the user saying so — from then
-  // on the section stays as they left it, whatever the list above it does.
-  ["data-recent-toggle", (control) => toggleRecent(control)],
 ];
 
 /** Done is the one row verb that comes off the menu, so the menu shuts with it. */
 function finishRow(key) {
   closeMenu();
   finishEntry(entryOf(key));
-}
-
-function toggleRecent(control) {
-  recentOpen.set(control.dataset.recentToggle, control.getAttribute("aria-expanded") !== "true");
-  if (recentRecord) void recentRecord.write({ entries: [...recentOpen] });
-  else draw();
 }
 
 /** The press answered off a table of controls: true when it was one of them. */
@@ -517,7 +324,7 @@ function pressed(controls, target) {
  *  the innermost control wins, so the fold and the + are asked for before the
  *  name they sit beside. Each is handed the element that was pressed. */
 const BLOCK_CONTROLS = [
-  ["data-project-fold", (control) => toggleFold(control.dataset.projectFold)],
+  ["data-project-workspaces", (control) => openProjectWorkspaces(control.dataset.projectWorkspaces)],
   ["data-project-chat", (control) => chatInBlock(control)],
   ["data-project-create", (control) => createInBlock(control.dataset.projectCreate)],
   ["data-project-hide", (control) => hideBlock(control.dataset.projectHide)],
@@ -539,7 +346,7 @@ function onListClick(event) {
   if (target.closest("a") || pressed(LIST_CONTROLS, target)) return;
   // The row's own controls answer for themselves; everything else on it opens.
   const row = target.closest(".inbox-entry");
-  if (row && !target.closest(".inbox-actions")) openEntry(entryOf(row.dataset.key, row), row);
+  if (row && !target.closest(".inbox-actions")) openEntry(entryOf(row.dataset.key, row));
 }
 
 /** The row's menu, one step behind the row: it opens, and the next press
@@ -615,69 +422,47 @@ function menuKey(event) {
   return Boolean(act);
 }
 
-/** Enter and Space activate the focused conversation row. Nested controls
- * retain their own keyboard behavior. */
-function projectRowKey(event) {
-  if (!event.target.matches("[data-project-conversation]")) return false;
-  if (event.key !== "Enter" && event.key !== " ") return false;
-  const row = event.target.closest(".inbox-entry");
-  openEntry(entryOf(row.dataset.key, row), row);
-  return true;
-}
-
 function onListKeydown(event) {
-  if (!menuKey(event) && !projectRowKey(event)) return onCaptureKeydown(event);
+  if (!menuKey(event) && !auxiliaryKey(event)) return onCaptureKeydown(event);
   event.preventDefault();
   event.stopPropagation();
 }
 
-// ---- project blocks -----------------------------------------------------------
-//
-// What a block's head can do: fold, open its project agent's chat, create a
-// workspace on the create surface scoped to its project, and hide it directly.
-// The control above every block creates a new project. Which press is which
-// is the table BLOCK_CONTROLS, up with the other control tables.
-
-/** Chat opens the project agent's conversation by its row's own path, listed
- *  or not (#1215). A block no project listing names has no agent entry; its
- *  route is the same project destination. */
-function chatInBlock(control) {
-  const block = blockOf(control.dataset.projectChat);
-  if (!block) return;
-  const entry = block.agentEntry || { ...block, kind: PROJECT_AGENT, projectId: block.id };
-  openEntry(entry, control);
+function auxiliaryKey(event) {
+  if (!event.target.matches("[data-workspace-open]")) return false;
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  openEntry(entryOf(event.target.dataset.workspaceOpen, event.target));
+  return true;
 }
 
-/** The + opens the create surface on this block's project, with the block
- *  unfolded so the new row has somewhere visible to land. The create surface
- *  talks to one bridge — the machine this block is on — which knows its
- *  projects by the bare id it minted. */
-function createInBlock(projectKey) {
-  const block = blockOf(projectKey);
-  expandFold(projectKey);
-  closeMenu();
-  if (!block) return;
-  openCreateWorkspaceWizard({
-    projectId: block.id,
-    deviceId: block.deviceId,
-    projectName: block.name,
-    fixedProject: true,
-    navigate: goFromInbox,
+function openProjectWorkspaces(projectKey) {
+  const project = projectOf(projectKey);
+  if (project) goFromInbox({ ...projectRoute(project), tab: "workspaces" });
+}
+
+function chatInBlock(control) {
+  const project = projectOf(control.dataset.projectChat);
+  if (!project) return;
+  const { deviceId, projectId } = projectRoute(project);
+  const route = conversationRoute({ kind: "project", deviceId, projectId });
+  return openConversation({ kind: CHAT_ROW, route }, {
+    projectOrigin: { projectKey: control.dataset.projectChat, heading: true },
   });
 }
 
-/** Put a block away: it goes from the rail, and everything cached under it on
- *  its own machine goes with it (core/projectHide.js). Every block
- *  offers it, and the fold the user had set for it goes too — a fold is about a
- *  block that is there, and this one is not coming back the same way. The rail
- *  repaints off the feed the drop delivers. */
+function createInBlock(projectKey) {
+  const project = projectOf(projectKey);
+  if (!project) return;
+  const { projectId, deviceId } = projectRoute(project);
+  openCreateWorkspaceWizard({ projectId, deviceId, projectName: project.name, fixedProject: true, navigate: goFromInbox });
+}
+
 function hideBlock(projectKey) {
-  const block = blockOf(projectKey);
-  closeMenu();
-  if (!block) return;
+  const project = projectOf(projectKey);
+  if (!project) return;
   folds.delete(projectKey);
   void writeFolds();
-  void hideProject({ deviceId: block.deviceId, projectKey });
+  void hideProject({ deviceId: project.deviceId, projectKey });
 }
 
 function offersNewWorkspace() {
@@ -708,43 +493,14 @@ export function openNewProject() {
   });
 }
 
-/** A fold is the user's, and it holds: across the feed, and across reloads. */
 function toggleFold(projectKey) {
-  const block = blockOf(projectKey);
-  if (!block) return;
-  folds.set(projectKey, !blockIsFolded(block, folds));
+  folds.set(projectKey, !folds.get(projectKey));
   if (foldRecord) void writeFolds();
-  else draw();
+  draw();
 }
 
-/** Creating a branch gives the new row somewhere visible to land. */
-function expandFold(projectKey) {
-  const block = blockOf(projectKey);
-  if (!block || !blockIsFolded(block, folds)) return;
-  folds.set(projectKey, false);
-  if (foldRecord) void writeFolds();
-  else draw();
-}
-
-function openProjectsConversation(entry, control) {
-  const projectOrigin = {
-    key: entry.key,
-    projectKey: entry.projectKey,
-    heading: control.hasAttribute("data-project-chat"),
-    recent: Boolean(control.closest(".inbox-recent")),
-  };
-  const row = entry.kind === PROJECT_AGENT
-    ? { ...entry, kind: CHAT_ROW, route: conversationRoute({ ...entry, kind: "project" }) }
-    : { ...entry, kind: TASK_ROW };
-  return openConversation(row, { projectOrigin });
-}
-
-function openEntry(entry, control) {
+function openEntry(entry) {
   if (!entry) return;
-  if ([PROJECT_AGENT, TRACKER_TASK].includes(entry.kind)) {
-    if (entry.route) openProjectsConversation(entry, control);
-    return;
-  }
   void markSeen(entry.entityId);
   if (entry.route) goFromInbox(entry.route);
 }
@@ -985,11 +741,10 @@ let stopSubscriptions = [];
 export function unmountInboxList() {
   if (!mounted) return;
   mounted = false;
-  $("#inbox-list")?.removeEventListener("focusout", onCaptureBlur);
+  unwireList($("#inbox-list"));
   stopSubscriptions.forEach((stop) => stop());
   stopSubscriptions = [];
   foldRecord?.dispose();
-  recentRecord?.dispose();
   menuRecord?.dispose();
   watchedTasks?.dispose();
   watchedTasks = null;
@@ -1003,7 +758,6 @@ export function unmountInboxList() {
   clock = null;
   document.removeEventListener("pointerdown", onOutsideMenu);
   foldRecord = null;
-  recentRecord = null;
   menuRecord = null;
   disposeCaptureRows();
 }
@@ -1041,15 +795,34 @@ function openHeaderCreation(kind, projectKey, anchor) {
 const openCreated = route => goFromInbox(route);
 
 /** A row of the Inbox opens its conversation beside the page, which stays put. */
-const openRow = row => row && openConversation(row);
+function openRow(row) {
+  if (!row) return;
+  const projectOrigin = view === "projects" ? { key: row.key, projectKey: row.projectKey } : null;
+  const opened = openConversation(row, { projectOrigin });
+  if (opened === false && projectOrigin) return openConversation(row);
+  return opened;
+}
+
+function wireList(list) {
+  if (!list) return;
+  list.onclick = onListClick;
+  list.oninput = onCaptureInput;
+  list.onkeydown = onListKeydown;
+}
+
+function unwireList(list) {
+  if (!list) return;
+  list.onclick = list.oninput = list.onkeydown = null;
+}
 
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
-export function mountInboxList() {
+export function mountInboxList({ onGrouping = setInboxView } = {}) {
   if (mounted) {
     draw();
     return;
   }
   mounted = true;
+  wireList($("#inbox-list"));
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
     draw();
@@ -1059,23 +832,15 @@ export function mountInboxList() {
     open: openRow,
     create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
-    jump: openJumpFrom,
+    jump: openJumpFrom, onGrouping, onProjectToggle: toggleFold, renderAuxiliary,
+    onUnwatch: key => unwatchTask(entryOf(key)),
     onDeviceFilter: id => void rememberDeviceFilter(id),
   });
   clock = createInboxClock(draw);
   folds = new Map();
-  recentOpen.clear();
   openMenuKey = null;
   foldRecord = watchUiState(foldAddress, (saved) => {
     folds = new Map(saved?.entries || []);
-    draw();
-  });
-  recentRecord = watchUiState(recentAddress, (saved) => {
-    recentOpen.clear();
-    for (const [key, value] of saved?.entries || []) {
-      // Older clients saved a project-level Recent alongside workspace folds.
-      if (key !== "projects") recentOpen.set(key, value);
-    }
     draw();
   });
   menuRecord = watchUiState(menuAddress, (saved) => {
@@ -1105,7 +870,7 @@ export function mountInboxList() {
       const live = new Set([
         ...items.map(entryKeyOf),
         ...workspaces.map(workspaceEntryKey),
-        ...watchedTaskRows().map(keyOf),
+        ...everyWatchedTaskRow().map(keyOf),
       ]);
       for (const key of errors.keys()) if (!live.has(key)) errors.delete(key);
       const merged = mergedItems();

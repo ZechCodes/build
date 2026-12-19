@@ -1,4 +1,4 @@
-// The shared list header: title, view switch, filter, jump and creation, with
+// The shared list header: title, filter, jump and creation, with
 // a slot the shell fills with its layout menu (#1667).
 //
 // The shell's `#inbox-header` is filled whole. A shell without one keeps its
@@ -9,11 +9,9 @@ import { ICON_FOLDER_PLUS, ICON_SEARCH } from "./icons.js";
 import { createInboxFilterMenu } from "./inboxFilterMenu.js";
 import { mountInboxAdd } from "./inboxGroupView.js";
 import { ICON_FILTER } from "./inboxIcons.js";
-import { railViewSwitchHtml } from "./railMode.js";
 import { inboxMotion } from "./inboxMotion.js";
 
 const TITLE = '<span class="inbox-title">Inbox</span>';
-const SWITCH = `<div class="inbox-views" id="inbox-views" role="group" aria-label="List view">${railViewSwitchHtml("inbox")}</div>`;
 const FILTER = `<span class="inbox-filter">
   <button type="button" class="inbox-tool" data-inbox-filter-open title="Filter inbox">
     ${ICON_FILTER}<span class="inbox-filter-count" hidden></span>
@@ -53,7 +51,7 @@ function projectCreationAction(page, add) {
     }
     const text = workspace ? "New workspace" : "New project";
     if (label.textContent !== text) label.textContent = text;
-    if (!row.parentNode) menu.append(row);
+    if (row.parentNode !== menu) menu.append(row);
   };
 }
 
@@ -65,41 +63,25 @@ function mountCreation(add, host, create) {
 /**
  * `host` is the shell's header element, or null where the shell has none.
  * `create(choice, button)` opens an editor, `jump(button)` the shell's jump
- * menu; the filter popover reports through `onFilter` and `onReset`.
+ * menu; the filter popover reports through `onFilter`, `onReset`, and `onGrouping`.
  */
-export function createInboxHeader({ host, page = document, create, jump = null, onFilter, onReset }) {
+export function createInboxHeader({ host, page = document, create, jump = null, onFilter, onReset, onGrouping }) {
   const row = host || Object.assign(page.createElement("div"), { className: "inbox-toolbar" });
   const add = addAnchor(page);
-  row.replaceChildren(build(page, TITLE + (host ? SWITCH : "") + FILTER + (jump ? JUMP : "")));
+  row.replaceChildren(build(page, TITLE + FILTER + (jump ? JUMP : "")));
   if (host) row.append(add, build(page, SLOT));
   const filterButton = row.querySelector("[data-inbox-filter-open]");
   const badge = filterButton.querySelector(".inbox-filter-count");
-  const filters = createInboxFilterMenu({ button: filterButton, onChange: onFilter, onReset });
+  const filters = createInboxFilterMenu({ button: filterButton, onChange: onFilter, onReset, onGrouping });
   filterButton.after(filters.element);
   const jumpButton = row.querySelector("[data-inbox-jump]");
   jumpButton?.addEventListener("click", () => jump(jumpButton));
   const addMenu = mountCreation(add, host, create);
   const paintCreation = host ? projectCreationAction(page, add) : null;
-  const title = row.querySelector(".inbox-title");
-  const buttons = row.querySelectorAll("[data-inbox-view]");
   let shownCount = null;
-  let shownFace = "inbox";
 
-  function paintFace(face) {
-    if (face === shownFace) return;
-    closeMenus();
-    shownFace = face;
-    title.textContent = face === "projects" ? "Projects" : "Inbox";
-    for (const button of buttons) {
-      const active = button.dataset.inboxView === face;
-      button.classList.toggle("on", active);
-      button.setAttribute("aria-pressed", String(active));
-    }
-  }
-
-  function paintCount(count, label) {
-    filterButton.title = label;
-    filterButton.setAttribute("aria-label", count ? `${label}, ${count} active` : label);
+  function paintCount(count) {
+    filterButton.setAttribute("aria-label", count ? `Filter inbox, ${count} active` : "Filter inbox");
     if (count === shownCount) return;
     badge.hidden = !count;
     badge.textContent = count || "";
@@ -119,10 +101,8 @@ export function createInboxHeader({ host, page = document, create, jump = null, 
   function paint({ list, visible, activeCount, menu, face = "inbox", workspace = false }) {
     stand(list, visible);
     if (!visible) closeMenus();
-    paintFace(face);
-    const label = face === "projects" ? "Filter projects" : "Filter inbox";
-    paintCount(activeCount, label);
-    filters.paint({ ...menu, face, label });
+    paintCount(activeCount);
+    filters.paint({ ...menu, face });
     paintCreation?.(face, workspace);
   }
 

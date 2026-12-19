@@ -8363,7 +8363,8 @@ project action disclosure opens Workspaces, opens the project chat, creates a
 workspace or hides the project. Workspaces exposes keyboard-accessible
 workspace destinations, Done, and Reclaim. The Reclaim button reserves room
 for its pending label so starting the action keeps the workspace name and
-status dot in place.
+status dot in place. On narrow screens, workspace actions move below the name
+and size when Reclaim is available.
 
 Inbox task rows come from cached `tasks.list` / `tasks.get` records through
 `spa/src/core/watchedTaskFollower.js` and `watchedTaskRows.js`.

@@ -66,11 +66,11 @@ function workspaceActionError(row, ui) {
   return `<span class="warn" ${attribute} role="alert">${esc(error.message)}</span>`;
 }
 
+const RECLAIM_PENDING_LABEL = "Reclaiming…";
+
 /** Reclaim, where nothing holds the workspace. It removes the workspace, whose
  *  work is already pushed and whose tasks are finished, so it asks nothing
  *  first: the bridge measures again and refuses if that stopped being true. */
-const RECLAIM_PENDING_LABEL = "Reclaiming…";
-
 const reclaimHtml = (row, ui) => {
   if (!row.locked && !row.lifecycle?.reclaimable) return "";
   const pending = ui.reclaiming.has(row.workspaceKey);

@@ -223,9 +223,15 @@ for (const { label, width, height } of [
       const reclaim = row.locator("[data-workspace-reclaim]");
       if (label === "desktop") await row.hover();
       await expect.poll(() => reclaim.evaluate(button => getComputedStyle(button).opacity)).toBe("1");
-      const reclaimLeft = () => reclaim.evaluate(button => button.getBoundingClientRect().left);
+      const phone = label === "mobile";
+      const expectReclaimClearOf = async (name) => {
+        const button = await reclaim.evaluate(element => element.getBoundingClientRect().toJSON());
+        if (phone) expect(button.top).toBeGreaterThanOrEqual(name.bottom);
+        else expect(button.left).toBeGreaterThanOrEqual(name.right);
+      };
       const before = await rowLayout(row);
-      expect(await reclaimLeft()).toBeGreaterThanOrEqual(before.name.right);
+      if (phone) expect(before.name.width).toBeGreaterThan(before.row.width / 2);
+      await expectReclaimClearOf(before.name);
       expect(before.dot.right).toBeLessThan(before.name.left);
       expect(before.dot.top + 4).toBeCloseTo(before.name.top + before.name.height / 2, 1);
       await captureLayout(page, `inbox-status-dot-${label}-reclaim.png`);
@@ -242,7 +248,7 @@ for (const { label, width, height } of [
       })).toBe(true);
       expect(pending.name).toEqual(before.name);
       expect(pending.dot.left).toBe(before.dot.left);
-      expect(await reclaimLeft()).toBeGreaterThanOrEqual(pending.name.right);
+      await expectReclaimClearOf(pending.name);
       expect(pending.dot.right).toBeLessThan(pending.name.left);
       await captureLayout(page, `inbox-status-dot-${label}-reclaiming.png`);
       await page.evaluate(() => { window.__layoutModules.app.App.viewDispose(); window.__layoutModules.feed.stopFeed(); });

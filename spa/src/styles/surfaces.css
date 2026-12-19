@@ -265,6 +265,14 @@
 .project-workspace-actions [data-workspace-reclaim] > span,
 .project-workspace-actions [data-workspace-reclaim]::after { grid-area:1 / 1; }
 .project-workspace-actions [data-workspace-reclaim]::after { content:attr(data-pending-label); visibility:hidden; }
+@media (max-width: 520px) {
+  .project-page .project-row:has([data-workspace-reclaim]) {
+    display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:start;
+  }
+  .project-page .project-row:has([data-workspace-reclaim]) > .project-workspace-actions {
+    grid-column:1 / -1; justify-self:end;
+  }
+}
 .project-page .inbox-entry > .project-workspace-link > .inbox-name { padding-right:0; }
 .project-page .inbox-entry { cursor:pointer; }
 .project-workspace-link { text-decoration:none; }

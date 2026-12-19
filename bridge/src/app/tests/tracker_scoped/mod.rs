@@ -7,6 +7,7 @@ mod linked;
 mod notices;
 mod placement;
 mod publication;
+mod unlink;
 
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::store::Store;

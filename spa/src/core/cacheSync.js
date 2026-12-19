@@ -487,6 +487,7 @@ function joinRunningPass(deviceId, running, reason) {
 }
 
 function startRequestedPass(deviceId, reason) {
+  if (reason === "visibility") return startPass(deviceId, null, null, reason);
   if (readingSessions.get(deviceId) !== sessionOf(deviceId)) return startPass(deviceId);
   const observed = observedReadGroups.get(deviceId);
   const groups = reason.startsWith("subscription-")
@@ -551,11 +552,11 @@ const sessionOf = (deviceId) => contextFor(deviceId)?.session ?? null;
 /** Run one pass and hold it where the next ask can find it. The promise never
  *  rejects: a pass that threw is a pass that did not finish, and the caller's
  *  question is only ever whether it got all the way through. */
-function startPass(deviceId, connection = null, groups = null) {
+function startPass(deviceId, connection = null, groups = null, reason) {
   const turn = { groups, observed: new Set(), successorGroups: undefined, connection, session: sessionOf(deviceId), superseded: false, reading: false, again: false, next: null, done: null };
   turn.done = (async () => {
     try {
-      return await orderedSync(deviceId, turn);
+      return await orderedSync(deviceId, turn, reason);
     } catch {
       return false;
     } finally {
@@ -594,7 +595,7 @@ function diagnosticStage(turn, name) {
   turn.finishDiagnosticStage = syncDiagnostics.stageStart(turn.diagnostic, name);
 }
 
-async function orderedSync(deviceId, turn) {
+async function orderedSync(deviceId, turn, reason) {
   const context = await greetedContext(deviceId, turn);
   if (!context) return false;
   diagnosticStage(turn, "subscriptions");
@@ -603,7 +604,7 @@ async function orderedSync(deviceId, turn) {
   diagnosticStage(turn, "held");
   await heldBeforeReading(context);
   if (!context.active()) return false;
-  const scopedRecovery = captureScopedSync(deviceId);
+  const scopedRecovery = reason === "visibility" ? wakeScopedSync(deviceId) : captureScopedSync(deviceId);
   if (deviceScopedSyncOwns(deviceId)) await scopedRecovery;
   const recovery = fileRecoveryFor(context, turn.session);
   const recoveryRevision = recovery.revision;
@@ -630,7 +631,7 @@ async function orderedSync(deviceId, turn) {
     sourceTerminalReads: lists.sourceTerminalReads,
     entityContext: (id) => whileOnBoard(context, id, fence),
     readers: workspaceReaders,
-    tasks: createTaskPhases(context, { ask, readReviews: (context, projectId) => readReviews(context, projectId),
+    tasks: createTaskPhases(context, { ask, scopedRecovery, readReviews: (context, projectId) => readReviews(context, projectId),
       serialize: (projectId, operation) => serializeTasks(context, projectId, operation) }),
   });
   turn.context = context;
@@ -1039,10 +1040,7 @@ const projectIds = (view) => (view.projects || []).map((project) => project.proj
  *  tracker at all refuses both and writes nothing, which is a cold Tasks tab
  *  and never an error the reader sees. */
 async function readTasksNow(context, projectId) {
-  if (projectScopedSyncOwns(context.deviceId, projectId)) {
-    await wakeScopedSync(context.deviceId, (scope) => scope.project_id === projectId);
-    return;
-  }
+  if (projectScopedSyncOwns(context.deviceId, projectId)) return;
   const owner = context;
   context = { ...owner, active: () => owner.active() && !projectScopedSyncOwns(owner.deviceId, projectId) };
   if (pagesTasks(context.deviceId)) return readTaskPagesNow(context, projectId);
@@ -2009,7 +2007,8 @@ async function applyChanges(items, deviceId) {
   const context = syncContext(contextFor(deviceId));
   if (!context) return Promise.resolve();
   if (!holdingLock) return wakeScopedSyncChanges(deviceId, items);
-  void wakeScopedSyncChanges(deviceId, items).catch(() => {});
+  // Recover each named scope once, even when the legacy task queue also needs the hint.
+  context.scopedPushRecovery = wakeScopedSyncChanges(deviceId, items).catch(() => {});
   context.pushing = true;
   const queues = queuesFor(context);
   const applied = await queues.body.enqueueApplied(context, admitEnvironmentPushes(context, items));
@@ -2737,10 +2736,8 @@ async function readGitReviews(context, entityId, row) {
 /** Task invalidations carry IDs only. Read the project list first so a new
  * PR summary can discover its metadata without probing ordinary tasks. */
 const applyTasks = async (context, projectId, tasks) => {
-  await wakeScopedSync(context.deviceId, (scope) => scope.project_id === projectId
-    || scope.kind === "task" && (tasks?.truncated || tasks?.task_ids?.includes(scope.task_id)));
   if (!context.active() || lazyViewReadsEnabled(context.deviceId)) return;
-  await readTasks(context, projectId);
+  await Promise.all([readTasks(context, projectId), context.scopedPushRecovery]);
   if (context.active()) await readReviews(context, projectId, tasks?.truncated ? null : tasks?.task_ids || null);
 };
 
@@ -2826,9 +2823,12 @@ async function syncSessionOnce(deviceId, session) {
  *  was away is whatever a pass reads, so every open device gets one. */
 function onVisibilityChange() {
   if (!pageVisible()) return;
-  for (const context of liveContexts()) void wakeScopedSync(context.deviceId).catch(() => {});
-  if (!holdingLock) return;
-  for (const context of liveContexts()) void syncDevice(context.deviceId, "visibility");
+  for (const { deviceId } of liveContexts()) {
+    // A new visibility pass owns its wake. A follower or an already running
+    // pass still has to deliver the hint now.
+    if (!holdingLock || passes.has(deviceId)) void wakeScopedSync(deviceId).catch(() => {});
+    if (holdingLock) void syncDevice(deviceId, "visibility");
+  }
 }
 
 export function startCacheSync() {

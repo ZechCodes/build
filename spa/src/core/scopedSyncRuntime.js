@@ -63,7 +63,7 @@ function createOwner(context, greeting) {
     request: (method, params) => owner.request(context.deviceId, method, params, params.scope),
     storeFor: (scope) => scopeStore(context, entries, scope, active),
   });
-  state = { context, cacheScope, greeting, engine, entries, active, captureRequest, opening: null, bodies: new Map() };
+  state = { context, cacheScope, greeting, engine, entries, active, captureRequest, opening: null, columns: new Map(), bodies: new Map() };
   return state;
 }
 
@@ -74,12 +74,17 @@ function scopeStore(context, entries, scope, active) {
     active: () => active() && entries.get(key) === entry });
 }
 
+const projectIdsOf = (entries) => new Set(entries.filter(({ scope }) => scope.kind === "project_tasks")
+  .map(({ scope }) => scope.project_id));
+
 function reconcileEntries(held, entries) {
   const next = new Map(entries.map((entry) => [JSON.stringify(entry.scope), entry]));
   for (const [key, entry] of held.entries) if (!next.has(key)) {
     held.engine.untrack(entry.scope);
     held.entries.delete(key);
   }
+  const projects = projectIdsOf(entries);
+  for (const projectId of held.columns.keys()) if (!projects.has(projectId)) held.columns.delete(projectId);
   for (const [key, entry] of next) {
     if (held.entries.has(key)) continue;
     held.entries.set(key, entry);
@@ -146,10 +151,37 @@ function refreshOpening(held, opening, previous) {
 
 function prepareScope(held, entry) {
   if (entry.scope.kind !== "project_tasks") return refreshBody(held, entry);
+  return refreshColumns(held, entry.scope.project_id);
+}
+
+const trackedProjectScope = (held, projectId) => [...held.entries.values()]
+  .find(({ scope }) => scope.kind === "project_tasks" && scope.project_id === projectId)?.scope;
+
+function refreshColumns(held, projectId, invalidated = false) {
   const token = held.captureRequest();
   if (!token) return Promise.resolve(false);
-  return refreshScopedProjectColumns({ deviceId: held.context.deviceId, projectId: entry.projectId,
-    active: () => held.active() && token.current(), callRpc: (method, params) => runtime.request(held.context.deviceId, method, params, entry.scope) });
+  const pending = held.columns.get(projectId);
+  if (pending?.token === token) {
+    // A hint received after dispatch needs a trailing read. Filters and
+    // recovery callers sharing the same cut only join that project read.
+    if (invalidated && pending.sent) pending.trailing ||= pending.promise.then(() =>
+      token.current() && pending.completed && trackedProjectScope(held, projectId) ? refreshColumns(held, projectId) : false);
+    return pending.trailing || pending.promise;
+  }
+  const state = { token, sent: false, trailing: null, completed: false };
+  held.columns.set(projectId, state);
+  const active = () => token.current() && held.columns.get(projectId) === state;
+  state.promise = refreshScopedProjectColumns({ deviceId: held.context.deviceId, projectId, active,
+    callRpc: (method, params) => {
+      state.sent = true;
+      return runtime.request(held.context.deviceId, method, params, trackedProjectScope(held, projectId));
+    },
+  }).catch(() => false).finally(() => {
+    if (held.columns.get(projectId) !== state) return;
+    state.completed = true;
+    held.columns.delete(projectId);
+  });
+  return state.promise;
 }
 
 function refreshBody(held, entry) {
@@ -184,18 +216,32 @@ function cacheMoved(address) {
 export function captureScopedSync(deviceId) {
   reconcileScopedSyncRuntime();
   const held = engines.get(deviceId);
-  return Promise.all([...held?.entries.values() || []].map(async (entry) => {
-    const recovered = await held.engine.catchUp(entry.scope);
-    await prepareScope(held, entry);
-    return recovered;
+  if (!held) return Promise.resolve([]);
+  const entries = [...held.entries.values()];
+  const recovery = Promise.all(entries.map(async (entry) => {
+    const result = await held.engine.catchUp(entry.scope);
+    if (entry.scope.kind === "task") await prepareTaskBody(held, entry);
+    return result;
   }));
+  return Promise.all([recovery, refreshProjectColumns(held, entries)]).then(([result]) => result);
+}
+
+function refreshProjectColumns(held, entries, invalidated = false) {
+  const projects = projectIdsOf(entries);
+  return Promise.all([...projects].map((projectId) => refreshColumns(held, projectId, invalidated)));
+}
+
+function prepareTaskBody(held, entry) {
+  if (held.entries.get(JSON.stringify(entry.scope)) === entry) return refreshBody(held, entry);
 }
 
 function wakeOwned(held, predicate) {
-  return held.engine.wake(predicate).then(async (result) => {
-    await Promise.all([...held.entries.values()].filter(({ scope }) => predicate(scope)).map((entry) => prepareScope(held, entry)));
+  const entries = [...held.entries.values()].filter(({ scope }) => predicate(scope));
+  const recovery = held.engine.wake(predicate).then(async (result) => {
+    await Promise.all(entries.filter(({ scope }) => scope.kind === "task").map((entry) => prepareTaskBody(held, entry)));
     return result;
   });
+  return Promise.all([recovery, refreshProjectColumns(held, entries, true)]).then(([result]) => result);
 }
 
 function receiveWake({ deviceId, scopes }) {

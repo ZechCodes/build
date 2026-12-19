@@ -554,7 +554,7 @@ export function mountTasksPane(host, options) {
     void hydrateUnreadTasks().finally(paint);
     paint();
     watchQuery();
-    void refresh();
+    refreshLegacyList();
   });
 
   function focusPendingTask() {
@@ -568,6 +568,10 @@ export function mountTasksPane(host, options) {
   /** The active wire read has its own cache record. It is separate from the
    *  project's whole list so a filtered answer can never empty the menus. */
   const queryParams = () => taskListCacheParams(taskListParams(state.projectId, state.filters, state.columns));
+  const scopedQueryOwnsList = () => {
+    const { project_id: _projectId, ...selected } = queryParams();
+    return scopedSyncOwns(state.deviceId, projectSyncScope(state.projectId, selected));
+  };
   let releaseSyncQuery = null;
   let watchedQueryIdentity = null;
   let queryUnsubscribe = null;
@@ -700,7 +704,7 @@ export function mountTasksPane(host, options) {
     state.columns = columns || [];
     if (priorQuery !== JSON.stringify(queryParams())) {
       watchQuery();
-      if (refreshQuery) void refresh();
+      if (refreshQuery) refreshLegacyList();
     }
     paint();
   }
@@ -1132,14 +1136,21 @@ export function mountTasksPane(host, options) {
     paint();
     watchQuery();
     void paintUserSession();
-    void Promise.all([paintFromCache(), paintColumnsFromCache(false)]).then(() => refresh());
+    void Promise.all([paintFromCache(), paintColumnsFromCache(false)]).then(refreshLegacyList);
   });
-  // The view has no timer. Durable scopes use the engine's 30-second head
-  // checks; legacy reads follow pushes. The tab hears that a task of
-  // this project moved and reads the list again, and the pass behind it
-  // (core/cacheSync.js) is the whole of the safety net.
+  function refreshLegacyList() {
+    if (state.disposed) return;
+    if (scopedQueryOwnsList()) void remoteChoices.ensure();
+    else void refresh();
+  }
+  // Durable queries recover through cache sync and check their heads every
+  // 30 seconds. The mounted watcher still refreshes choices and legacy lists.
   const watcher = watchChanges({
-    refresh: () => { void remoteChoices.refresh(); void refresh(); },
+    // The inbox subscription fans task hints out to all registered queries.
+    refresh: () => {
+      void remoteChoices.refresh();
+      if (!scopedQueryOwnsList() || !tasksPushKinds(state.deviceId).length) void refresh();
+    },
     entity: state.projectId,
     deviceId: state.deviceId,
   // Named only where the bridge carries them (core/trackerPush.js): every

@@ -10,6 +10,17 @@ use crate::source_sync::SyncLock;
 const MINUTE_MS: i64 = 60_000;
 const START_MS: i64 = 1_000_000_000;
 
+thread_local! {
+    static SERVICE_COUNTER_WRITES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(super) fn record_service_counter_writes(sources: usize, refreshes: usize) {
+    SERVICE_COUNTER_WRITES.with(|writes| {
+        let (prior_sources, prior_refreshes) = writes.get();
+        writes.set((prior_sources + sources, prior_refreshes + refreshes));
+    });
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     state: AppState,
@@ -99,12 +110,18 @@ impl Fixture {
 
 #[test]
 fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
-    let fixture = fixture();
+    let mut fixture = fixture();
+    fixture.state.store =
+        Some(crate::store::Store::new(fixture._dir.path().join("store")).unwrap());
     let upstream = init_repo_named(fixture._dir.path(), "upstream");
-    git_in(
-        &fixture.source().path,
-        &["remote", "add", "origin", upstream.to_str().unwrap()],
-    );
+    let second = init_repo_named(fixture._dir.path(), "second");
+    fixture.state.add_project(second.clone(), "main".into());
+    for path in [&fixture.source().path, &second] {
+        git_in(
+            path,
+            &["remote", "add", "origin", upstream.to_str().unwrap()],
+        );
+    }
     let state = fixture.state.shared();
     let lines = crate::timing::capture_raw_holds_for_test(|| {
         AppState::sync_sources(&state, SyncPass::Due, START_MS);
@@ -115,25 +132,44 @@ fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
         .collect();
     assert_eq!(holds.len(), 1, "{lines:?}");
     let line = holds[0];
-    assert!(line.starts_with("app_lock_hold=project.source_sync.settle/125.0 cpu_ms="));
-    assert!(line
+    let fields: HashMap<_, _> = line
         .split_whitespace()
-        .any(|word| word == "source_sync_pass=due"));
+        .filter_map(|field| field.split_once('='))
+        .collect();
+    assert_eq!(fields.get("source_sync_pass"), Some(&"due"));
     for field in [
-        "install_ms=",
-        "install_reconcile_publish_ms=",
-        "checkout_handoff_ms=",
-        "status_update_ms=",
-        "status_persist_ms=",
-        "status_reconcile_publish_ms=",
+        "install_ms",
+        "install_reconcile_publish_ms",
+        "checkout_handoff_ms",
+        "status_update_ms",
+        "status_persist_ms",
+        "status_reconcile_publish_ms",
     ] {
-        let value = line
-            .split_whitespace()
-            .find_map(|word| word.strip_prefix(field))
-            .unwrap_or_else(|| panic!("missing {field} in {line}"))
-            .parse::<f64>()
-            .unwrap();
-        assert!(value.is_finite() && value >= 0., "{field}{value}");
+        assert_hold_duration(fields[field]);
+    }
+    // Each checkout is both a project source and an environment source.
+    for field in ["refreshes_installed", "sources_changed"] {
+        assert_eq!(fields.get(field), Some(&"4"), "{field} in {line}");
+    }
+    for (prefix, count) in [("install", "4"), ("status", "1")] {
+        for field in ["board_calls", "registry_runs", "snapshot_runs"] {
+            assert_eq!(fields[format!("{prefix}_{field}").as_str()], count);
+        }
+        for phase in [
+            "registry_marker",
+            "registry_reconcile",
+            "snapshot_prepare",
+            "snapshot_commit",
+            "read_metadata",
+            "notice_watchers",
+        ] {
+            let wall = fields[format!("{prefix}_{phase}_ms").as_str()];
+            assert!(wall.parse::<f64>().unwrap() > 0., "{prefix}_{phase}={wall}");
+            let cpu = fields[format!("{prefix}_{phase}_cpu_ms").as_str()];
+            if cpu != "unavailable" {
+                assert_hold_duration(cpu);
+            }
+        }
     }
     let app = state.lock().unwrap();
     let status = app.projects.get(&fixture.project_id).unwrap().sources[0]
@@ -141,6 +177,59 @@ fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
         .as_ref()
         .unwrap();
     assert_eq!(status.last_fetched_ms, Some(START_MS));
+}
+
+fn assert_hold_duration(value: &str) {
+    let parsed = value.parse::<f64>().unwrap();
+    assert!(parsed.is_finite() && parsed >= 0., "{value}");
+}
+
+#[test]
+fn cut_settlement_does_not_collect_service_sync_counters() {
+    let mut fixture = fixture();
+    let subject = fixture.subject(SyncOrigin::Cut);
+    let refresh = fixture.state.capture_repository_refresh();
+    refresh.observe(std::slice::from_ref(&subject.path));
+
+    fixture.state.settle_source_syncs(
+        vec![Synced {
+            subject,
+            report: up_to_date(),
+            start: None,
+            environments: Some(refresh),
+            moves: Vec::new(),
+            _filesystem: None,
+        }],
+        START_MS,
+    );
+
+    assert_eq!(SERVICE_COUNTER_WRITES.with(|writes| writes.get()), (0, 0));
+    assert_eq!(fixture.status().unwrap().last_fetched_ms, Some(START_MS));
+}
+
+#[test]
+fn cut_settlement_returns_the_existing_phase_timings() {
+    let timing: SourceSyncSettlementTiming =
+        fixture().state.settle_source_syncs(Vec::new(), START_MS);
+    assert_eq!(timing.install_reconcile_publish, Duration::ZERO);
+    assert_eq!(timing.status_reconcile_publish, Duration::ZERO);
+}
+
+#[test]
+fn ordinary_board_note_reconciles_without_invoking_the_registry_observer() {
+    use crate::app::device_lifecycle::REGISTRY_OBSERVER_CALLS;
+
+    let mut fixture = fixture();
+    fixture.state.store =
+        Some(crate::store::Store::new(fixture._dir.path().join("store")).unwrap());
+    fixture.state.mark_device_lifecycle_dirty().unwrap();
+    assert!(fixture.state.device_lifecycle_dirty.get());
+    REGISTRY_OBSERVER_CALLS.with(|calls| calls.set(0));
+
+    fixture.state.note_board_lists_changed(BoardLists::PROJECTS);
+
+    assert!(!fixture.state.device_lifecycle_dirty.get());
+    assert_eq!(REGISTRY_OBSERVER_CALLS.with(|calls| calls.get()), 0);
 }
 
 #[test]

@@ -14,6 +14,7 @@ pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
 pub(in crate::app) mod mcp_tasks;
 
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
+use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTiming};
 use super::scopes::owners::{record_id, OwnerResolveError, ScopeOwners};
 use super::scopes::{OwnerChain, ScopeKey};
 use super::tracker::{TaskReadContext, TaskReadFence};
@@ -212,6 +213,17 @@ impl AppState {
         let _ownership = self.begin_snapshot_ownership();
         self.publish_snapshot_projection();
         self.publish_read_metadata_only();
+    }
+
+    pub(in crate::app) fn publish_read_metadata_observed(&self, timing: &mut BoardNoticeTiming) {
+        let ownership = timing.measure(BoardNoticePhase::SnapshotPrepare, || {
+            self.begin_snapshot_ownership()
+        });
+        self.publish_snapshot_projection_observed(timing);
+        timing.measure(BoardNoticePhase::ReadMetadata, || {
+            self.publish_read_metadata_only();
+            drop(ownership);
+        });
     }
 
     /// Refresh admission metadata after a separately prepared publication.

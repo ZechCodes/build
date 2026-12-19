@@ -10,6 +10,7 @@
 //! project list is noted changed.
 
 use crate::app::git::deferred::{acquire_validated, validate_topology};
+use crate::app::runtime::deferred::BoardNoticeTiming;
 use crate::app::workspaces::filesystem_claims::{
     FilesystemLease, GitRegistrations, GitSourceFootprint,
 };
@@ -273,6 +274,44 @@ impl SourceSyncSettlementTiming {
         ] {
             write!(line, " {phase}_ms={:.3}", elapsed.as_secs_f64() * 1000.).unwrap();
         }
+    }
+}
+
+#[derive(Default)]
+struct SourceSyncInstallTiming {
+    refreshes_installed: usize,
+    sources_changed: usize,
+    board: BoardNoticeTiming,
+}
+
+impl SourceSyncInstallTiming {
+    fn install_refreshes(&mut self, app: &mut AppState, synced: &[Synced]) -> Duration {
+        app.install_source_sync_refreshes(
+            synced,
+            |app, lists| app.note_board_lists_changed_observed(lists, &mut self.board),
+            || {
+                self.sources_changed += 1;
+                #[cfg(test)]
+                tests::record_service_counter_writes(1, 0);
+            },
+            || {
+                self.refreshes_installed += 1;
+                #[cfg(test)]
+                tests::record_service_counter_writes(0, 1);
+            },
+        )
+    }
+
+    fn append_to_hold(&self, line: &mut String) {
+        use std::fmt::Write as _;
+
+        write!(
+            line,
+            " refreshes_installed={} sources_changed={}",
+            self.refreshes_installed, self.sources_changed
+        )
+        .unwrap();
+        self.board.append_to_hold(line, "install");
     }
 }
 
@@ -838,18 +877,32 @@ impl AppState {
                 Some(sync)
             })
             .collect();
-        let timing = OnceCell::<SourceSyncSettlementTiming>::new();
+        let timing = OnceCell::<(
+            SourceSyncSettlementTiming,
+            SourceSyncInstallTiming,
+            BoardNoticeTiming,
+        )>::new();
         let mut app =
             LoggedAppLock::lock_with_suffix(state, "project.source_sync.settle", |line| {
-                if let Some(timing) = timing.get() {
+                if let Some((phases, install, status)) = timing.get() {
                     line.push_str(match pass {
                         SyncPass::Due => " source_sync_pass=due",
                         SyncPass::Requested => " source_sync_pass=requested",
                     });
-                    timing.append_to_hold(line);
+                    phases.append_to_hold(line);
+                    install.append_to_hold(line);
+                    status.append_to_hold(line, "status");
                 }
             });
-        let _ = timing.set(app.settle_source_syncs(synced, now_ms));
+        let mut install = SourceSyncInstallTiming::default();
+        let mut status = BoardNoticeTiming::default();
+        let phases = app.settle_source_syncs_with(
+            synced,
+            now_ms,
+            |app, synced| install.install_refreshes(app, synced),
+            |app| app.note_board_lists_changed_observed(BoardLists::PROJECTS, &mut status),
+        );
+        let _ = timing.set((phases, install, status));
     }
 
     fn source_sync_subjects(&mut self, pass: SyncPass, now_ms: i64) -> Vec<SyncSubject> {
@@ -961,17 +1014,30 @@ impl AppState {
         synced: Vec<Synced>,
         now_ms: i64,
     ) -> SourceSyncSettlementTiming {
+        self.settle_source_syncs_with(
+            synced,
+            now_ms,
+            |app, synced| {
+                app.install_source_sync_refreshes(
+                    synced,
+                    Self::note_board_lists_changed,
+                    || {},
+                    || {},
+                )
+            },
+            |app| app.note_board_lists_changed(BoardLists::PROJECTS),
+        )
+    }
+
+    fn settle_source_syncs_with(
+        &mut self,
+        synced: Vec<Synced>,
+        now_ms: i64,
+        install: impl FnOnce(&mut Self, &[Synced]) -> Duration,
+        publish_status: impl FnOnce(&Self),
+    ) -> SourceSyncSettlementTiming {
         let install_start = Instant::now();
-        let mut install_reconcile_publish = Duration::ZERO;
-        for sync in synced.iter().filter(|sync| sync.changed_repository()) {
-            if let Some(refresh) = &sync.environments {
-                refresh.install_with_board_note(self, |app, lists| {
-                    let started = Instant::now();
-                    app.note_board_lists_changed(lists);
-                    install_reconcile_publish += started.elapsed();
-                });
-            }
-        }
+        let install_reconcile_publish = install(self, &synced);
         let handoff_start = Instant::now();
         for left in synced.iter().filter(|synced| synced.left_the_checkout()) {
             if left.is_current(self) {
@@ -987,7 +1053,7 @@ impl AppState {
         let (status_persist, status_reconcile_publish) = if wrote {
             self.persist_source_syncs();
             let publish_start = Instant::now();
-            self.note_board_lists_changed(BoardLists::PROJECTS);
+            publish_status(self);
             (publish_start - persist_start, publish_start.elapsed())
         } else {
             (Duration::ZERO, Duration::ZERO)
@@ -1001,6 +1067,31 @@ impl AppState {
             status_persist,
             status_reconcile_publish,
         }
+    }
+
+    fn install_source_sync_refreshes(
+        &mut self,
+        synced: &[Synced],
+        mut note_board: impl FnMut(&Self, BoardLists),
+        mut on_source: impl FnMut(),
+        mut on_install: impl FnMut(),
+    ) -> Duration {
+        let mut reconcile_publish = Duration::ZERO;
+        for sync in synced.iter().filter(|sync| sync.changed_repository()) {
+            on_source();
+            if let Some(refresh) = &sync.environments {
+                refresh.install_with_board_note_and_observer(
+                    self,
+                    |app, lists| {
+                        let started = Instant::now();
+                        note_board(app, lists);
+                        reconcile_publish += started.elapsed();
+                    },
+                    &mut on_install,
+                );
+            }
+        }
+        reconcile_publish
     }
 
     fn update_source_sync_statuses(&mut self, synced: Vec<Synced>, now_ms: i64) -> bool {

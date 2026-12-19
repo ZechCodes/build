@@ -1,4 +1,4 @@
-//! Deliver a committed move under one recipient's grant at a time.
+//! Deliver a committed task notice under one recipient's grant at a time.
 use super::super::notices::finished_untrack;
 use super::super::subtask_notices::{parent_notice_agent, parent_with_finished_children};
 use super::super::{notices::TrackerNotices, StoredAnswer, TaskWrite};
@@ -6,10 +6,10 @@ use crate::app::mcp::McpConversationGeneration;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState};
-use crate::store::{DeliveryIntent, Store};
+use crate::store::{DeliveryIntent, Store, TrackerNoticeAnchor};
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::timing::{FrameTimer, LockedFor};
-use crate::tracker::{Task, TaskEvent, TaskEventKind};
+use crate::tracker::{Task, TaskEventKind};
 use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -26,7 +26,7 @@ struct NoticeContent {
 
 struct Recipient {
     address: RecipientAddress,
-    event_id: String,
+    anchor: TrackerNoticeAnchor,
     finishing: bool,
     body: String,
 }
@@ -48,10 +48,10 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
         notice,
         recipients,
     } = app.prepare_tracker_notices(write)?;
-    let event = queued_event(write, &notice)?;
+    let anchor = queued_anchor(write, &notice)?;
     let recipients = recipients
         .into_iter()
-        .filter_map(|(agent, body)| Recipient::capture(app, project, write, event, &agent, body))
+        .filter_map(|(agent, body)| Recipient::capture(app, project, write, &anchor, &agent, body))
         .collect();
     Some(PlannedNotices {
         content: NoticeContent {
@@ -63,38 +63,48 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
     })
 }
 
-// Use the event describing the actual notice. A mixed edit can label and
-// move a task in one write, while the one notice describes only one event.
-fn queued_event<'a>(write: &'a TaskWrite, notice: &TaskNotice) -> Option<&'a TaskEvent> {
+// Anchor the notice to the timeline entry it describes. For a mixed edit,
+// the notice describes just one of the entries written by the edit.
+fn queued_anchor(write: &TaskWrite, notice: &TaskNotice) -> Option<TrackerNoticeAnchor> {
     let kind = match notice.action.as_str() {
+        "commented" => return notice.comment_id.clone().map(TrackerNoticeAnchor::Comment),
         "edited" => TaskEventKind::Labelled,
         "placed" => TaskEventKind::Placed,
         "moved" => TaskEventKind::Moved,
         "closed" => TaskEventKind::Closed,
         "reopened" => TaskEventKind::Reopened,
+        "linked" => TaskEventKind::Linked,
         _ => return None,
     };
-    write.events.iter().find(|event| event.kind == kind)
+    write
+        .events
+        .iter()
+        .find(|event| event.kind == kind)
+        .map(|event| TrackerNoticeAnchor::Event(event.id.clone()))
 }
 
-/// A Device write can commit while a scoped move is between task publication
+/// A later write can commit while a scoped move is between task publication
 /// and recipient admission. Join its active queue while still publishing the
-/// later write. The existing drainer delivers after the Device grant releases.
+/// later write. The existing drainer delivers once it can claim the recipient.
 pub(in crate::app::tracker) fn defer_inline_notices(
     app: &AppState,
     project: &str,
     write: &TaskWrite,
     notices: &mut TrackerNotices,
 ) {
-    let event = queued_event(write, &notices.notice).or_else(|| {
-        write.events.iter().find(|event| {
-            matches!(
-                event.kind,
-                TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
-            )
-        })
+    let anchor = queued_anchor(write, &notices.notice).or_else(|| {
+        write
+            .events
+            .iter()
+            .find(|event| {
+                matches!(
+                    event.kind,
+                    TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
+                )
+            })
+            .map(|event| TrackerNoticeAnchor::Event(event.id.clone()))
     });
-    let Some(event) = event else {
+    let Some(anchor) = anchor else {
         return;
     };
     let queue = &app.board_notices;
@@ -111,7 +121,7 @@ pub(in crate::app::tracker) fn defer_inline_notices(
         },
     });
     notices.recipients.retain(|(agent, body)| {
-        let Some(recipient) = Recipient::capture(app, project, write, event, agent, body.clone())
+        let Some(recipient) = Recipient::capture(app, project, write, &anchor, agent, body.clone())
         else {
             return true;
         };
@@ -202,7 +212,7 @@ impl PlannedParentNotice {
     }
 }
 
-/// Keep committed moves in order per task and recipient generation.
+/// Keep committed task notices in order per task and recipient generation.
 /// Release the queue lock before admitting or delivering any notice.
 #[derive(Default)]
 pub(in crate::app) struct BoardNoticeQueue {
@@ -335,7 +345,7 @@ impl Recipient {
         app: &AppState,
         project: &str,
         write: &TaskWrite,
-        event: &TaskEvent,
+        anchor: &TrackerNoticeAnchor,
         agent: &str,
         body: String,
     ) -> Option<Self> {
@@ -345,7 +355,9 @@ impl Recipient {
             .find(|event| finished_untrack(event) == Some(agent));
         Some(Self {
             address: RecipientAddress::capture(app, project, &write.task.id, None, agent)?,
-            event_id: finished.unwrap_or(event).id.clone(),
+            anchor: finished
+                .map(|event| TrackerNoticeAnchor::Event(event.id.clone()))
+                .unwrap_or_else(|| anchor.clone()),
             finishing: finished.is_some(),
             body,
         })
@@ -374,7 +386,7 @@ impl Recipient {
             self.address.revalidate(state, timer, app, project, || {
                 store.tracker_notice_candidate(
                     task,
-                    &self.event_id,
+                    &self.anchor,
                     &generation.agent_id,
                     self.finishing,
                 )

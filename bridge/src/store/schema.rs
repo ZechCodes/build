@@ -357,6 +357,33 @@ CREATE TRIGGER IF NOT EXISTS tracker_notice_edit_insert
         VALUES (NEW.id, NEW.task_id, json_extract(NEW.record, '$.kind'), 0);
     END;
 
+CREATE TRIGGER IF NOT EXISTS tracker_notice_link_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') = 'linked'
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
+        VALUES (NEW.id, NEW.task_id, 'linked', 0);
+    END;
+
+-- Order a comment just after the last notice event and before the next.
+-- The event table's AUTOINCREMENT watermark survives deletion of old events.
+-- The local sequence orders comments that share the same watermark.
+CREATE TABLE IF NOT EXISTS tracker_notice_comments (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    comment_id TEXT NOT NULL UNIQUE REFERENCES tracker_comments(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    preceding_event_sequence INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS tracker_notice_comment_insert
+    AFTER INSERT ON tracker_comments
+    BEGIN
+        INSERT INTO tracker_notice_comments(comment_id, task_id, preceding_event_sequence)
+        VALUES (NEW.id, NEW.task_id,
+                COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'tracker_notice_events'), 0));
+    END;
+
 -- W1: the relation is the sole writable dependency authority. Old tasks
 -- acquire neither edges nor dispatch authority when these empty tables land.
 CREATE TABLE IF NOT EXISTS tracker_task_dependencies (

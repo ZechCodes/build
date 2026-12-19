@@ -9,8 +9,32 @@ use crate::app::{mcp::McpConversationGeneration, AppMutex, AppState};
 use crate::mcp::BridgeAction;
 use crate::store::{Store, TaskEditFootprint};
 use crate::timing::{FrameTimer, LockedFor};
-use crate::tracker::{Assignee, ParentChange, Task};
+use crate::tracker::{Assignee, ParentChange, Task, DONE_STATUS};
 use std::collections::BTreeSet;
+
+/// Evidence from the authenticated MCP admission, kept with the action until
+/// its writer has checked the task graph or used the preallocated task ID.
+pub(in crate::app) enum TaskAdmission {
+    Unscoped,
+    Filing(String),
+    Edit(TaskEditFootprint),
+}
+
+impl TaskAdmission {
+    pub(in crate::app) fn filing_id(&self) -> Option<&str> {
+        match self {
+            Self::Filing(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(in crate::app) fn footprint(&self) -> Option<&TaskEditFootprint> {
+        match self {
+            Self::Edit(footprint) => Some(footprint),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(in crate::app) struct Mutation<'a> {
@@ -20,6 +44,7 @@ pub(in crate::app) struct Mutation<'a> {
     waiting_on: Vec<&'a str>,
     caller: Option<&'a McpConversationGeneration>,
     may_notify_parent: bool,
+    quiet: bool,
 }
 
 impl<'a> Mutation<'a> {
@@ -63,11 +88,17 @@ impl<'a> Mutation<'a> {
             BridgeAction::TrackerCommentTask { task_id, .. }
             | BridgeAction::TrackerReviewCommentTask { task_id, .. }
             | BridgeAction::TrackerLabelTask { task_id, .. }
-            | BridgeAction::TrackerCloseTask { task_id, .. }
-            | BridgeAction::TrackerTrackTask { task_id }
-            | BridgeAction::TrackerUntrackTask { task_id } => task_id,
-            BridgeAction::TrackerMoveTask { task_id, .. } => {
-                mutation.may_notify_parent = true;
+            | BridgeAction::TrackerCloseTask { task_id, .. } => task_id,
+            BridgeAction::TrackerTrackTask { task_id }
+            | BridgeAction::TrackerUntrackTask { task_id } => {
+                mutation.quiet = true;
+                task_id
+            }
+            BridgeAction::TrackerMoveTask {
+                task_id, status, ..
+            } => {
+                mutation.may_notify_parent =
+                    crate::tracker::normalize_status(status) == Some(DONE_STATUS);
                 task_id
             }
             BridgeAction::TrackerPlaceTask {
@@ -106,20 +137,30 @@ impl<'a> Mutation<'a> {
         &self.task_id
     }
 
-    /// Release the app guard to read SQLite. A new grant always prompts a
-    /// fresh read. Only the final grant and authenticated caller reach the
-    /// existing synchronous writer, which retains its own version checks.
     pub(in crate::app) fn claim<'s>(
         &self,
         state: &'s AppMutex,
         timer: &'s FrameTimer,
-        mut app: LockedFor<'s, AppState>,
+        app: LockedFor<'s, AppState>,
     ) -> Option<LockedFor<'s, AppState>> {
+        self.claim_for_write(state, timer, app)
+            .map(|(guard, _)| guard)
+    }
+
+    /// Release the app guard to read SQLite. A new grant always prompts a
+    /// fresh read. Keep the admitted footprint for the transaction that
+    /// validates it alongside the task version.
+    pub(in crate::app) fn claim_for_write<'s>(
+        &self,
+        state: &'s AppMutex,
+        timer: &'s FrameTimer,
+        mut app: LockedFor<'s, AppState>,
+    ) -> Option<(LockedFor<'s, AppState>, TaskAdmission)> {
         if app
             .reservation()
             .covers(&ScopeKey::Device, ScopeMode::Exclusive)
         {
-            return Some(app);
+            return Some((app, TaskAdmission::Unscoped));
         }
         let store = app.tracker_store().ok()?.clone();
         for _ in 0..=3 {
@@ -140,7 +181,7 @@ impl<'a> Mutation<'a> {
             }
             let required = claims.build();
             if app.reservation().set() == &required {
-                return Some(app);
+                return Some((app, TaskAdmission::Edit(prepared.footprint)));
             }
             let next = Reservation::from(app)
                 .recompute(state.scopes(), required, None)
@@ -174,7 +215,7 @@ impl<'a> Mutation<'a> {
                         .iter()
                         .map(|id| crate::renamed_ids::current_id(id.trim())),
                 );
-                let parent = if self.may_notify_parent {
+                let parent = if self.may_notify_parent && task.status != DONE_STATUS {
                     match task.links.parent_task_id.as_deref() {
                         Some(id) => read.load_tracker_task(id).stored()?,
                         None => None,
@@ -182,9 +223,11 @@ impl<'a> Mutation<'a> {
                 } else {
                     None
                 };
+                let caller = self.caller.map(|caller| caller.agent_id.as_str());
                 let recipients = task
                     .trackers
                     .into_iter()
+                    .filter(|agent| !self.quiet && Some(agent.as_str()) != caller)
                     .chain(parent.and_then(|row| match row.assignee {
                         Some(Assignee::Agent { agent_id }) => Some(agent_id),
                         _ => None,

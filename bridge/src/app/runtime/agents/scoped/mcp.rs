@@ -3,6 +3,10 @@
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::read_context::ReadContext;
 use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
+use crate::app::tracker::scoped::{
+    filing::Filing,
+    mutation::{Mutation, TaskAdmission},
+};
 use crate::app::{AppMutex, AppState};
 use crate::mcp::BridgeAction;
 use crate::timing::{FrameTimer, LockedFor};
@@ -48,17 +52,23 @@ pub(in crate::app) fn lock_action<'a>(
     action: &BridgeAction,
     params: &Value,
     caller: &McpConversationGeneration,
-) -> Result<LockedFor<'a, AppState>, &'static str> {
+) -> Result<(LockedFor<'a, AppState>, TaskAdmission), &'static str> {
+    if let Some(filing) = Filing::for_action(action) {
+        let guard = filing
+            .claim(state, timer, caller)
+            .unwrap_or_else(|| timer.lock(state));
+        return Ok((guard, TaskAdmission::Filing(filing.task_id)));
+    }
     let app = state.dispatch_lock(timer, action.tool_name(), params, Some(caller))?;
-    if let Some(write) = crate::app::tracker::scoped::mutation::Mutation::for_mcp(action, caller) {
+    if let Some(write) = Mutation::for_mcp(action, caller) {
         return Ok(write
-            .claim(state, timer, app)
-            .unwrap_or_else(|| timer.lock(state)));
+            .claim_for_write(state, timer, app)
+            .unwrap_or_else(|| (timer.lock(state), TaskAdmission::Unscoped)));
     }
     // A pending registry reconciliation also needs the full dispatcher.
     if app.device_lifecycle_dirty.get() && !super::spawn::device(&app) {
         drop(app);
-        return Ok(timer.lock(state));
+        return Ok((timer.lock(state), TaskAdmission::Unscoped));
     }
     if matches!(
         action,
@@ -67,31 +77,16 @@ pub(in crate::app) fn lock_action<'a>(
             ..
         }
     ) {
-        return Ok(super::completion::lock_promotion(
+        let guard = super::completion::lock_promotion(
             state,
             timer,
             app,
             &caller.entity_id,
             &caller.agent_id,
-        ));
+        );
+        return Ok((guard, TaskAdmission::Unscoped));
     }
-    Ok(app)
-}
-
-pub(in crate::app) fn lock_action_with_filing<'a>(
-    state: &'a AppMutex,
-    timer: &'a FrameTimer,
-    action: &BridgeAction,
-    params: &Value,
-    caller: &McpConversationGeneration,
-) -> Result<(LockedFor<'a, AppState>, Option<String>), &'static str> {
-    if let Some(filing) = crate::app::tracker::scoped::filing::Filing::for_action(action) {
-        let guard = filing
-            .claim(state, timer, caller)
-            .unwrap_or_else(|| timer.lock(state));
-        return Ok((guard, Some(filing.task_id)));
-    }
-    lock_action(state, timer, action, params, caller).map(|guard| (guard, None))
+    Ok((app, TaskAdmission::Unscoped))
 }
 
 pub(super) fn scope(

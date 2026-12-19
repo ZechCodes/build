@@ -5,7 +5,7 @@
 //! — the notices a change delivers — is [`super::notices`]; this file is only
 //! the membership and the per-agent read.
 
-use super::TaskWrite;
+use super::{StoredAnswer, TaskWrite};
 use crate::api::ApiError;
 use crate::app::{require_str, AppState};
 use crate::store::{StoreError, TrackerTaskPublication};
@@ -98,20 +98,38 @@ impl AppState {
         baseline: Option<&str>,
     ) -> Result<Value, String> {
         let now = crate::store::now_rfc3339();
-        let mut write = TaskWrite::by(actor.clone(), task);
-        if !write.task.set_watched(watching) {
+        let mut write = TaskWrite::by(actor, task);
+        if !record_watch(&mut write, watching, baseline, &now) {
             return Ok(json!({
                 "task": self.task_json_with_live_identities(project_id, &write.task)?,
             }));
         }
-        write.task.watch_started_after = baseline.map(str::to_string);
-        let kind = if watching {
-            TaskEventKind::Watched
-        } else {
-            TaskEventKind::Unwatched
-        };
-        write.event(&actor, kind, json!({}), &now);
         self.commit_task_write(project_id, write, &now)
+    }
+
+    /// A child's notifying write already owns its ancestor, but it does not own
+    /// the ancestor's dependency neighbors. Watching does not change their rows.
+    pub(super) fn watch_ancestor_after(
+        &mut self,
+        project_id: &str,
+        ancestor: Task,
+        actor: Actor,
+        baseline: Option<&str>,
+    ) -> Result<(), String> {
+        let now = crate::store::now_rfc3339();
+        let mut write = TaskWrite::by(actor, ancestor);
+        if !record_watch(&mut write, true, baseline, &now) {
+            return Ok(());
+        }
+        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(write.task.id.clone()));
+        self.prepare_task_write(&mut write, &now)?;
+        let (publication, additional) = self
+            .tracker_store()?
+            .save_tracker_ancestor_watch_observed(&write.task, &write.events[0])
+            .stored()?;
+        write.apply_publication(&publication, additional);
+        self.publish_observed_task_write(project_id, &write, &publication);
+        Ok(())
     }
 
     /// Dismiss one ask and publish the committed attention state.
@@ -180,6 +198,21 @@ impl AppState {
         // read.
         self.commit_task_write(&project_id, write, &now)
     }
+}
+
+fn record_watch(write: &mut TaskWrite, watching: bool, baseline: Option<&str>, now: &str) -> bool {
+    if !write.task.set_watched(watching) {
+        return false;
+    }
+    write.task.watch_started_after = baseline.map(str::to_string);
+    let kind = if watching {
+        TaskEventKind::Watched
+    } else {
+        TaskEventKind::Unwatched
+    };
+    let actor = write.actor.clone();
+    write.event(&actor, kind, json!({}), now);
+    true
 }
 
 pub(super) fn dismiss_ask_error(error: StoreError) -> ApiError {

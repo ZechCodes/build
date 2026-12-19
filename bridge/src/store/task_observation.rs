@@ -42,6 +42,20 @@ pub(crate) struct TaskEditFootprint {
     review: Option<(String, i64)>,
 }
 
+impl TaskEditFootprint {
+    pub(super) fn covers(&self, current: &Self) -> bool {
+        current.tasks.is_subset(&self.tasks)
+            && current.workspaces.is_subset(&self.workspaces)
+            && current.review == self.review
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum TrackerNoticeAnchor {
+    Event(String),
+    Comment(String),
+}
+
 impl ReadTransaction<'_> {
     pub(crate) fn task_edit_footprint(
         &self,
@@ -242,7 +256,7 @@ impl Store {
     pub(crate) fn tracker_notice_candidate(
         &self,
         task: &Task,
-        event_id: &str,
+        anchor: &TrackerNoticeAnchor,
         agent: &str,
         finishing: bool,
     ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
@@ -256,20 +270,30 @@ impl Store {
             return Ok(None);
         }
         let still_tracking = finishing || current.trackers.iter().any(|tracker| tracker == agent);
+        let (id, comment) = match anchor {
+            TrackerNoticeAnchor::Event(id) => (id, false),
+            TrackerNoticeAnchor::Comment(id) => (id, true),
+        };
         let eligible: bool = transaction
             .query_row(
-                "SELECT NOT EXISTS (
+                "WITH planned(sequence) AS (
+                     SELECT sequence FROM tracker_notice_events
+                     WHERE task_id = ?1 AND event_id = ?2 AND NOT ?5
+                     UNION ALL
+                     SELECT preceding_event_sequence FROM tracker_notice_comments
+                     WHERE task_id = ?1 AND comment_id = ?2 AND ?5
+                 )
+                 SELECT NOT EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
-                     WHERE newer.task_id = planned.task_id AND newer.sequence > planned.sequence
+                     WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
                        AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
                  ) AND (?4 OR EXISTS (
                      SELECT 1 FROM tracker_notice_events AS newer
-                     WHERE newer.task_id = planned.task_id AND newer.sequence > planned.sequence
+                     WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
                        AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
                  ))
-                 FROM tracker_notice_events AS planned
-                 WHERE planned.task_id = ?1 AND planned.event_id = ?2",
-                params![task.id, event_id, agent, still_tracking],
+                 FROM planned",
+                params![task.id, id, agent, still_tracking, comment],
                 |row| row.get(0),
             )
             .optional()?
@@ -377,8 +401,9 @@ mod tests {
         // The current row contains the tracker again after each untrack.
         store.append_tracker_task_event(&untrack(EARLIER)).unwrap();
         let moved = move_task(&store, task.clone(), "ready", LATER);
+        let anchor = TrackerNoticeAnchor::Event(moved.id);
         assert!(store
-            .tracker_notice_candidate(&task, &moved.id, AGENT, false)
+            .tracker_notice_candidate(&task, &anchor, AGENT, false)
             .unwrap()
             .is_some());
 
@@ -386,7 +411,7 @@ mod tests {
             .append_tracker_task_event(&untrack("2026-12-16T21:31:12.125Z"))
             .unwrap();
         assert!(store
-            .tracker_notice_candidate(&task, &moved.id, AGENT, false)
+            .tracker_notice_candidate(&task, &anchor, AGENT, false)
             .unwrap()
             .is_none());
     }

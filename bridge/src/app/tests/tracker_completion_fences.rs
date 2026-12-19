@@ -499,7 +499,7 @@ fn a_consumed_promotion_owns_its_task_without_waiting_on_unrelated_work() {
         let params = json!({"action":"post_thread_message","body":"Working","still_working":true,"options":[]});
         let action = serde_json::from_value(params.clone()).unwrap();
         let timer = clock.frame("post_thread_message");
-        let guard = crate::app::runtime::agents::scoped::mcp::lock_action(
+        let (guard, _) = crate::app::runtime::agents::scoped::mcp::lock_action(
             &state,
             &timer,
             &action,
@@ -947,7 +947,6 @@ fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
     use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
     use crate::store::Store;
     use crate::test_support::off_lock::OffLockGate;
-    use crate::thread::ThreadItem;
     use std::time::{Duration, Instant};
 
     let (mut fixture, prerequisite) = DispatchedTask::prepared(true);
@@ -1063,17 +1062,7 @@ fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
             .blocked
     );
 
-    let reminders = store
-        .thread_items(&fixture.agent_id)
-        .unwrap()
-        .into_iter()
-        .filter_map(|item| match item {
-            ThreadItem::Message(message) if message.body.starts_with("You reported Complete") => {
-                Some(message.body)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let reminders = stored_complete_reminders(&store, &fixture.agent_id);
     assert_eq!(reminders.len(), 1, "{reminders:?}");
     assert!(
         reminders[0].contains("finished prerequisite"),
@@ -1092,4 +1081,42 @@ fn update_reminder_prerequisite(fixture: &mut DispatchedTask, prerequisite: &str
         json!({"task_id":prerequisite,"assignee":{"kind":"agent","agent_id":fixture.agent_id}}),
     ));
     assert_eq!(assigned["ok"], true, "{assigned}");
+}
+
+#[test]
+fn complete_reminder_still_reads_when_the_read_pool_is_busy() {
+    let mut fixture = DispatchedTask::new();
+    let store = fixture.app.tracker_store().unwrap().clone();
+    let pool = store.read_pool();
+    let mut readers = Vec::new();
+    while let Some(reader) = pool.try_acquire() {
+        readers.push(reader);
+    }
+    assert!(!readers.is_empty());
+
+    for _ in 0..2 {
+        fixture
+            .app
+            .remind_of_open_tasks(&fixture.entity_id, &fixture.agent_id);
+    }
+    drop(readers);
+    let reminders = stored_complete_reminders(&store, &fixture.agent_id);
+    assert_eq!(reminders.len(), 1, "{reminders:?}");
+    assert!(reminders[0].contains("started task"), "{reminders:?}");
+}
+
+fn stored_complete_reminders(store: &crate::store::Store, agent: &str) -> Vec<String> {
+    use crate::thread::ThreadItem;
+
+    store
+        .thread_items(agent)
+        .unwrap()
+        .into_iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) if message.body.starts_with("You reported Complete") => {
+                Some(message.body)
+            }
+            _ => None,
+        })
+        .collect()
 }

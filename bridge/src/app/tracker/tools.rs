@@ -12,6 +12,7 @@
 //! agent, so a comment is signed by whoever wrote it and an event by whoever
 //! caused it, rather than by whoever the call claims.
 
+use super::scoped::mutation::TaskAdmission;
 use super::{
     edits,
     secret_receipts::{claim_descriptors, task_secret_store_message},
@@ -21,7 +22,7 @@ use crate::app::AppState;
 use crate::mcp::BridgeAction;
 use crate::store::{
     task_secret_receipts::{ObservedTaskCreate, TaskSecretMutation},
-    StoreError, TaskSecretRequest,
+    StoreError, TaskEditFootprint, TaskSecretRequest,
 };
 use crate::tracker::{Actor, Placement, Task};
 use serde_json::{json, Value};
@@ -35,7 +36,7 @@ impl AppState {
         agent_id: &str,
         action: &BridgeAction,
         secret: Option<TaskSecretRequest>,
-        new_task_id: Option<&str>,
+        task_admission: &TaskAdmission,
     ) -> Option<Result<Value, String>> {
         // Resolved once, before any arm runs: an agent whose owner is bound to
         // no project has no tasks to reach, and saying so once beats each arm
@@ -125,7 +126,7 @@ impl AppState {
                 placement,
                 waiting_on,
                 secret.as_ref(),
-                new_task_id,
+                task_admission.filing_id(),
             ),
             BridgeAction::TrackerCommentTask {
                 task_id,
@@ -266,10 +267,11 @@ impl AppState {
                     ("parent_task_id", parent_task_id),
                 ]),
                 waiting_on,
+                task_admission.footprint(),
             ),
             BridgeAction::TrackerPlaceTask {
                 task_id, placement, ..
-            } => self.place_task_as_agent(&scope, task_id, placement),
+            } => self.place_task_as_agent(&scope, task_id, placement, task_admission.footprint()),
             _ => return None,
         };
         let answered = self.also_track(&scope, action, answered);
@@ -375,14 +377,8 @@ impl AppState {
             }
             let baseline = self.latest_timeline_entry(&top)?;
             let top_id = top.id.clone();
-            self.set_watching_after(
-                project_id,
-                top,
-                true,
-                scope.actor.clone(),
-                baseline.as_deref(),
-            )
-            .map(|_| Some(top_id))
+            self.watch_ancestor_after(project_id, top, scope.actor.clone(), baseline.as_deref())
+                .map(|_| Some(top_id))
         });
         match watched {
             Ok(Some(top_id)) => {
@@ -760,6 +756,7 @@ impl AppState {
         scope: &TaskScope,
         task_id: &str,
         placement: &Placement,
+        footprint: Option<&TaskEditFootprint>,
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         if placement.is_empty() {
@@ -768,7 +765,8 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         self.apply_placement(&mut write, placement, &now)?;
-        let mut answered = self.commit_task_write(&scope.project_id, write, &now)?;
+        let mut answered =
+            self.commit_task_placement_write(&scope.project_id, write, &[], footprint, &now)?;
         if let Ok((_, task)) = self.tracker_task(task_id) {
             answered["placed"] = json!(placed_word(&task));
         }
@@ -969,6 +967,7 @@ impl AppState {
         task_id: &str,
         mut params: Value,
         waiting_on: &[crate::store::WaitingOnEdge],
+        footprint: Option<&TaskEditFootprint>,
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         self.check_scoped_waiting_ids(
@@ -982,11 +981,7 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         self.apply_links(&scope.project_id, &mut write, &asked, &scope.actor, &now)?;
-        if waiting_on.is_empty() {
-            self.commit_task_write(&scope.project_id, write, &now)
-        } else {
-            self.commit_task_dependency_write(&scope.project_id, write, waiting_on, &now)
-        }
+        self.commit_task_placement_write(&scope.project_id, write, waiting_on, footprint, &now)
     }
 
     fn check_scoped_waiting_ids<'a>(

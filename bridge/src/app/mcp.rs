@@ -6,6 +6,7 @@ pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 
 use crate::app::read_context::ReadContextSlot;
 use crate::app::runtime::agents::scoped::mcp as scoped;
+use crate::app::tracker::scoped::mutation::TaskAdmission;
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     apply_thread_action, off_the_workers, AppMutex, AppState, DeferredJob, DeferredNext,
@@ -515,24 +516,13 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
     let (answered, deferred) = {
-        let (guard, task_id) = match scoped::lock_action_with_filing(
-            state,
-            timer,
-            &action,
-            &frame["request"],
-            generation,
-        ) {
-            Ok(app) => app,
-            Err(error) => return Some(mcp_action_response(Err(error.into()))),
-        };
+        let (guard, task_admission) =
+            match scoped::lock_action(state, timer, &action, &frame["request"], generation) {
+                Ok(app) => app,
+                Err(error) => return Some(mcp_action_response(Err(error.into()))),
+            };
         let mut app = AgentWrite::reserved(state, timer, guard);
-        match app.authorized_agent_action(
-            frame,
-            generation,
-            action,
-            &turn.plane,
-            task_id.as_deref(),
-        ) {
+        match app.authorized_agent_action(frame, generation, action, &turn.plane, &task_admission) {
             Ok(dispatched) => dispatched,
             Err(error) => return Some(mcp_action_response(Err(error))),
         }
@@ -728,7 +718,13 @@ impl AppState {
         action: BridgeAction,
         plane: &ControlPlane,
     ) -> Result<AgentActionReply, String> {
-        AgentWrite::inline(self).authorized_agent_action(frame, generation, action, plane, None)
+        AgentWrite::inline(self).authorized_agent_action(
+            frame,
+            generation,
+            action,
+            plane,
+            &TaskAdmission::Unscoped,
+        )
     }
 }
 
@@ -739,7 +735,7 @@ impl AgentWrite<'_> {
         generation: &McpConversationGeneration,
         action: BridgeAction,
         _plane: &ControlPlane,
-        new_task_id: Option<&str>,
+        task_admission: &TaskAdmission,
     ) -> Result<AgentActionReply, String> {
         #[cfg(test)]
         if _plane.legacy_task_secret_admission && action.requires_task_secret_attachments() {
@@ -753,8 +749,12 @@ impl AgentWrite<'_> {
         {
             // No registry reconciliation, deferred job or rollback checkpoint
             // may span a detached save. A send queues only an accepted receipt.
-            let answer =
-                self.on_agent_mcp_action(&generation.entity_id, &generation.agent_id, action, None);
+            let answer = self.on_agent_mcp_action(
+                &generation.entity_id,
+                &generation.agent_id,
+                action,
+                &TaskAdmission::Unscoped,
+            );
             return Ok((answer, None));
         }
         Ok(self.agent_action_with_secret_deferring(
@@ -762,7 +762,7 @@ impl AgentWrite<'_> {
             &generation.agent_id,
             action,
             secret,
-            new_task_id,
+            task_admission,
         ))
     }
 }
@@ -780,7 +780,13 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
     ) -> AgentActionReply {
-        self.agent_action_with_secret_deferring(entity_id, agent_id, action, None, None)
+        self.agent_action_with_secret_deferring(
+            entity_id,
+            agent_id,
+            action,
+            None,
+            &TaskAdmission::Unscoped,
+        )
     }
 
     fn agent_action_with_secret_deferring(
@@ -789,7 +795,7 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
         secret: Option<crate::store::TaskSecretRequest>,
-        new_task_id: Option<&str>,
+        task_admission: &TaskAdmission,
     ) -> AgentActionReply {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
@@ -800,13 +806,19 @@ impl AppState {
         };
         let answered = match secret {
             Some(request) => self
-                .task_surface_action(entity_id, agent_id, &action, Some(request), None)
+                .task_surface_action(
+                    entity_id,
+                    agent_id,
+                    &action,
+                    Some(request),
+                    &TaskAdmission::Unscoped,
+                )
                 .unwrap_or_else(|| Err("invalid MCP action request".into())),
             None => AgentWrite::inline(self).on_agent_mcp_action(
                 entity_id,
                 agent_id,
                 action,
-                new_task_id,
+                task_admission,
             ),
         };
         self.device_lifecycle_holds -= 1;
@@ -1020,7 +1032,12 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
     ) -> Result<Value, String> {
-        AgentWrite::inline(self).on_agent_mcp_action(entity_id, agent_id, action, None)
+        AgentWrite::inline(self).on_agent_mcp_action(
+            entity_id,
+            agent_id,
+            action,
+            &TaskAdmission::Unscoped,
+        )
     }
 }
 
@@ -1032,7 +1049,7 @@ impl AgentWrite<'_> {
         entity_id: &str,
         agent_id: &str,
         mut action: BridgeAction,
-        new_task_id: Option<&str>,
+        task_admission: &TaskAdmission,
     ) -> Result<Value, String> {
         // The surface a session is on is a property of the SESSION — its
         // agent's persisted purpose says which one, never its id's prefix or
@@ -1068,7 +1085,7 @@ impl AgentWrite<'_> {
             return answered;
         }
         if let Some(answered) =
-            self.task_surface_action(entity_id, agent_id, &action, None, new_task_id)
+            self.task_surface_action(entity_id, agent_id, &action, None, task_admission)
         {
             return answered;
         }
@@ -1299,7 +1316,8 @@ mod scope_tests {
         let timer = plane.clock.frame("mcp.control.conversation");
         let frame = json!({"request": request, "task_id": caller.agent_id, "session_token": "sender-token"});
         let action = parse_action_request(&frame).unwrap();
-        let guard = scoped::lock_action(&state, &timer, &action, &request, &caller).unwrap();
+        let (guard, admission) =
+            scoped::lock_action(&state, &timer, &action, &request, &caller).unwrap();
         let grant = guard.reservation();
         assert!(!grant.covers(&ScopeKey::Device, ScopeMode::Exclusive));
         assert!(!grant.covers(&ScopeKey::Run("sibling".into()), ScopeMode::Shared));
@@ -1322,7 +1340,7 @@ mod scope_tests {
         let saved = check_next_save(&state);
         let mut writer = AgentWrite::reserved(&state, &timer, guard);
         let (answer, job) = writer
-            .authorized_agent_action(&frame, &caller, action, &plane, None)
+            .authorized_agent_action(&frame, &caller, action, &plane, &admission)
             .unwrap();
         let reply = answer.unwrap();
         assert!(job.is_none());

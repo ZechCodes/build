@@ -1,7 +1,7 @@
 //! Narrow transport adapters over the durable dependency and delivery services.
 use super::{StoredAnswer, TaskWrite};
 use crate::app::{require_str, AppState};
-use crate::store::WaitingOnEdge;
+use crate::store::{TaskEditFootprint, WaitingOnEdge};
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 
@@ -100,11 +100,12 @@ impl AppState {
             .tasks_waiting_on_blocks(self.tracker_store()?, params)
     }
 
-    pub(super) fn commit_task_dependency_write(
+    pub(super) fn commit_task_placement_write(
         &mut self,
         project: &str,
         mut write: TaskWrite,
-        ids: &[WaitingOnEdge],
+        prerequisites: &[WaitingOnEdge],
+        footprint: Option<&TaskEditFootprint>,
         now: &str,
     ) -> Result<Value, String> {
         write.task.updated_at = now.to_string();
@@ -122,19 +123,15 @@ impl AppState {
         self.capture_task_identities_and_actor(&mut write.task, &timeline, &write.actor);
         let (publication, additional) = self
             .tracker_store()?
-            .save_tracker_task_waiting_on_observed(
+            .save_task_placement_observed(
                 &write.task,
-                &write.comments,
                 &write.events,
-                ids,
-                &[],
+                prerequisites,
                 &write.actor,
+                footprint,
             )
             .stored()?;
-        write.task = publication.current.task.clone();
-        write.events.extend(additional);
-        self.publish_observed_task_write(project, &write, &publication);
-        Ok(json!({"task":self.observed_task_json(project, &publication.current)}))
+        Ok(self.finish_task_write(project, write, publication, additional))
     }
 
     pub(super) fn retry_task_delivery_as(

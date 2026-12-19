@@ -230,6 +230,7 @@ fn terminal_startup_repair_releases_a_waiting_assignment_without_a_historical_no
             NOW,
         )
         .unwrap();
+    let dependent = store.load_tracker_task(&dependent.id).unwrap().unwrap();
     let intent = store
         .accept_delivery_intent(
             &dependent,
@@ -510,7 +511,7 @@ fn stale_ordinary_comment_preserves_concurrent_merge_and_tracker_closure() {
     let timeline = store.load_tracker_timeline(&stale.id).unwrap();
     assert!(matches!(
         store.save_tracker_task_activity(&stale, std::slice::from_ref(&comment), &[]),
-        Err(StoreError::TaskRowChanged { .. })
+        Err(StoreError::TaskTerminal(_))
     ));
     assert_eq!(store.load_tracker_timeline(&stale.id).unwrap(), timeline);
     let error = store
@@ -658,6 +659,7 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
         agent_id: "reviewer".into(),
     });
     save_assignment(&store, &task);
+    let task = store.load_tracker_task(&task.id).unwrap().unwrap();
     record_rejection_with_ask(&store, &task);
     let rejected = store.load_review(&task.id).unwrap().unwrap();
     assert_eq!(

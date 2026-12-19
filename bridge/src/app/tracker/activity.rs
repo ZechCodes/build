@@ -201,7 +201,7 @@ impl AppState {
             .into_iter()
             .filter(|task| !task.is_finished() && task.links.links_workspace(workspace_id))
         {
-            // Closing a child can clear its parent's stall marker and advance
+            // Finishing a child can clear its parent's stall marker and advance
             // the parent's row version before we reach it in this loop.
             let task =
                 match self.reload_workspace_finish_task(&candidate.id, &project_path, workspace_id)
@@ -239,7 +239,7 @@ impl AppState {
         let store = self.tracker_store()?;
         let Some(task) = store.load_tracker_task(task_id).stored()?.filter(|task| {
             task.project_path == project_path
-                && task.state == TaskState::Open
+                && !task.is_finished()
                 && task.links.links_workspace(workspace_id)
         }) else {
             return Ok(None);

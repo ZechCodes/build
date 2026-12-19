@@ -200,9 +200,9 @@ impl Store {
         now: &str,
     ) -> Result<Option<TaskEvent>, StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            check_task_row_version(tx, task)?;
             let before = require_task(tx, &task.id)?;
             lifecycle::guard_terminal_comments(&before, comments)?;
+            check_task_row_version(tx, task)?;
             let header = load_header(tx, &task.id)?;
             if let Some(header) = &header {
                 lifecycle::guard_terminal_move(header, &before, task)?;

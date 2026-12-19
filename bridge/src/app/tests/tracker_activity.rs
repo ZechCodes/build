@@ -560,7 +560,7 @@ fn merged_branch_finish_completes_active_tasks_that_link_its_workspace() {
 }
 
 #[test]
-fn merged_workspace_finish_closes_the_parent_after_the_child_clears_its_stall() {
+fn merged_workspace_finish_completes_the_parent_after_the_child_clears_its_stall() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (mut state, project_id) = tracked_with_origin(&state_root);
@@ -605,10 +605,10 @@ fn merged_workspace_finish_closes_the_parent_after_the_child_clears_its_stall() 
     let finished = state.handle(req("workspace.finish", json!({ "workspace_id": ws })));
     assert_eq!(finished["ok"], true, "{finished}");
 
-    assert_eq!(load(&child).state, crate::tracker::TaskState::Closed);
+    assert_eq!(load(&child).status, "done");
     let parent = load(&parent);
     assert_eq!(parent.stalled, None);
-    assert_eq!(parent.state, crate::tracker::TaskState::Closed);
+    assert_eq!(parent.status, "done");
 }
 
 /// When no live run owns an adopted workspace, its merged history must agree

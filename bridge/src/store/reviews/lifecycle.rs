@@ -269,9 +269,9 @@ pub(in crate::store) fn save_activity_in_tx(
     expected_review_version: Option<u64>,
     now: &str,
 ) -> Result<(Task, Vec<TaskEvent>), StoreError> {
-    check_task_row_version(tx, task)?;
     let before = require_task(tx, &task.id)?;
     guard_terminal_comments(&before, comments)?;
+    check_task_row_version(tx, task)?;
     let mut task = preserve_unmoved_lifecycle(&before, task, events);
     if before.is_finished() && !comments.is_empty() {
         task.watched = before.watched;

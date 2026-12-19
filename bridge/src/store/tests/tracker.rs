@@ -80,7 +80,7 @@ fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
             .ask_pending
     );
 
-    let mut done = active.clone();
+    let mut done = store.load_tracker_task(&active.id).unwrap().unwrap();
     done.status = "done".into();
     store.save_tracker_task_activity(&done, &[], &[]).unwrap();
     assert!(
@@ -102,7 +102,11 @@ fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
     );
     assert!(store.load_tracker_comment(&late.id).unwrap().is_none());
 
-    store.save_tracker_task_activity(&active, &[], &[]).unwrap();
+    let mut reopened = store.load_tracker_task(&active.id).unwrap().unwrap();
+    reopened.set_status(&active.status, NOW);
+    store
+        .save_tracker_task_activity(&reopened, &[], &[])
+        .unwrap();
     assert!(
         !store
             .load_tracker_comment(&ask.id)
@@ -114,8 +118,9 @@ fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
         store.task_ask_resolution(&active.id).unwrap(),
         Some(resolution)
     );
+    let reopened = store.load_tracker_task(&active.id).unwrap().unwrap();
     store
-        .save_tracker_task_activity(&active, &[late], &[])
+        .save_tracker_task_activity(&reopened, &[late], &[])
         .unwrap();
 }
 
@@ -148,6 +153,7 @@ fn terminal_status_migration_resumes_and_repairs_legacy_asks_without_history_eve
     store
         .save_tracker_task_activity(&discarded, &[], &[])
         .unwrap();
+    let discarded = store.load_tracker_task(&discarded.id).unwrap().unwrap();
     let active = filed(&store, "Active control");
     let mut old_ask = comment(&discarded, "Old question", NOW);
     old_ask.mentions_user = true;

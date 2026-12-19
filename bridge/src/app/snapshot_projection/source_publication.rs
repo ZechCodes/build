@@ -23,6 +23,8 @@ fn registered_input(source: &ProjectSource) -> SourceInput {
 
 impl ProjectObservation {
     pub(super) fn new(version: u64, value: Value) -> Self {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::install::charge("source index");
         let source_versions = value["sources"]
             .as_array()
             .into_iter()

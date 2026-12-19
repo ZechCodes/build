@@ -221,6 +221,40 @@ mod tests {
         message.expect("a short tick must log")
     }
 
+    #[tokio::test]
+    async fn maintenance_install_bounds_one_accepted_tick_despite_slow_producers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(root.path().join("wt"), "main", true, "unused");
+        app.add_project(
+            crate::git_fixture::init_repo_named(root.path(), "repo"),
+            "main".into(),
+        );
+        app.initialize_snapshot_projection();
+        app.force_stale_diff_caches = true;
+        let state = Arc::new(AppMutex::new(app));
+        state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
+
+        // Current-thread Tokio keeps the dispatched jobs pending until the
+        // tick has published. The same clock times every guard acquisition.
+        let mut line = String::new();
+        let calls = crate::app::snapshot_projection::work_counts::install::measure(|| {
+            AppState::maintenance_tick(&state, |text| line = text.to_owned());
+        });
+        for stage in ["dispatch", "source index", "terminal rows"] {
+            assert!(calls.contains(&stage), "missing {stage}: {calls:?}");
+        }
+        assert!(line.contains("outcome=accepted"), "{line}");
+        for phase in ["capture_ms=", "install_ms=", "publish_ms="] {
+            let ms: f64 = line
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix(phase))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(ms < 100., "{phase}{ms} exceeded 100 ms: {line}");
+        }
+    }
+
     #[test]
     fn app_lock_short_maintenance_ticks_report_mode_outcome_and_phases() {
         let root = tempfile::tempdir().unwrap();

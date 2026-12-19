@@ -742,6 +742,8 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return Err(job);
     };
+    #[cfg(test)]
+    crate::app::snapshot_projection::work_counts::install::charge("dispatch");
     runtime.spawn(async move {
         let kind = job.kind();
         let claim = job.claim();

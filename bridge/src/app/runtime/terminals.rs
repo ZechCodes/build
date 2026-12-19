@@ -736,6 +736,8 @@ pub(in crate::app) fn shell_tab_rows(
     tabs: &[crate::app::runtime::sessions::ShellTabFact],
     scope: &TerminalScope,
 ) -> Vec<Value> {
+    #[cfg(test)]
+    crate::app::snapshot_projection::work_counts::install::charge("terminal rows");
     let mut terminals: Vec<(u64, Value)> = tabs
         .iter()
         .filter(|tab| tab.key.root == scope.root)

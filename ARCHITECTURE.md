@@ -1953,7 +1953,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   comment record; old anchors keep their original snapshot identity.
   3.8.0 adds `tasks.review.act` (#330): per-source Merge and Push steps against
   saved commits. `tasks.review.get` also returns available destinations and
-  persisted action results. The action capability is independent of review
+  persisted action results. Reading the destinations starts a fixed number of
+  Git children however many remotes the source has, because every review adds
+  one. The action capability is independent of review
   reads, comments and explicit completion.
   3.9.0 adds `fs.projectSources` (#359): `fs.tree`, `fs.read` and
   `fs.write` accept `project_id` plus `source_id`, resolving one configured
@@ -4212,7 +4214,10 @@ commit rail; `trackerTaskPage.js` places the existing task timeline beside it.
 Desktop has commits, Changes/Files and comments in three columns. At widths up
 to 640px, Changes, Files and Comments become tabs and the header opens the
 commit rail as a sheet. PR lifecycle, merge and reclaim controls remain
-under More; legacy reviews offer only Close legacy review there. In PR reviews,
+under More; legacy reviews offer only Close legacy review there. More stays
+hidden until a review is cached. When the first read of an uncached review
+fails, `coldReviewRead.js` asks again a bounded number of times, since the page
+cannot offer a verdict without a saved revision. In PR reviews,
 clicking a Changes or Files line opens an inline comment composer;
 inline threads offer Reply. The Comments column starts with the pending tray,
 whose drafts can be edited, removed or opened at their original line. The

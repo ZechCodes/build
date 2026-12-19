@@ -300,10 +300,10 @@ impl<A: SharedAgents> WebhookRunner<A> {
     /// one at a time. The stop signal is read after the lock wait, before
     /// each admission and again after its receipt and registry reads; a
     /// post that landed before a stop is reconciled by its operation id on
-    /// the next drain.
+    /// the next drain. With nothing due the lock is never taken.
     pub fn drain(&self, limit: usize) -> Result<DrainReport, StoreError> {
         let mut report = DrainReport::default();
-        if self.stop.is_stopped() {
+        if self.stop.is_stopped() || !self.admission_due()? {
             return Ok(report);
         }
         self.reached(Waypoint::AppLock);
@@ -330,6 +330,15 @@ impl<A: SharedAgents> WebhookRunner<A> {
             }
         }
         Ok(report)
+    }
+
+    /// Whether any queued message is due for admission. Read before the app
+    /// lock, so an idle tick takes neither the lock nor its exclusive Device
+    /// scope, and never waits on the store's writer while holding them. A
+    /// message queued just after this read waits for the next tick.
+    fn admission_due(&self) -> Result<bool, StoreError> {
+        let due = self.store.webhook_pending_messages(self.now(), 1)?;
+        Ok(!due.is_empty())
     }
 
     /// One bounded round of background work: return expired leases, run

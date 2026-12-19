@@ -2149,10 +2149,13 @@ probation and the startup secret-profile cleanup.
   hook list are checked again before the pinned script runs off the app
   lock. The script gets the trusted receipt time, so it can check a
   provider signature's freshness.
-- **Admission.** Under the app lock the drain reconciles the message's
-  operation id first, then checks the hook list, the registry, the hook
-  list again and the roster. Only then does it post the script's answer to
-  the agent, as the webhook rather than as the user.
+- **Admission.** Each tick first reads, off the app lock, whether any
+  message is due. An idle tick stops there: it takes neither the lock nor
+  its exclusive Device scope, and never waits on the store's writer while
+  holding them. Otherwise, under the app lock the drain reconciles the
+  message's operation id first, then checks the hook list, the registry,
+  the hook list again and the roster. Only then does it post the script's
+  answer to the agent, as the webhook rather than as the user.
 - **Delivered.** A call counts as delivered only once that message is
   durable. A lost reply or a crash after the post is reconciled by the
   operation id, so each delivery posts at most one message and the script

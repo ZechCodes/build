@@ -12,6 +12,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { called, passesSettled } from "./waits.js";
 import { task as trackerTask } from "./trackerWireFixture.js";
 import { deviceRecords, projectOwnerRecords } from "./fixtures/deviceSync.js";
+import { gitFact, pushedHead } from "./fixtures/gitPush.js";
 
 const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 
@@ -2702,6 +2703,20 @@ it("shares warm project columns across filters and wakes each task cursor once p
     await vi.waitFor(async () => expect((await cache.readCached(address))?.value?.columns).toEqual(columns));
     await settle();
     counts("hint");
+
+    const entityId = "run-mixed";
+    await cache.writeCached({ deviceId: "dev-1", entityId, kind: "row" }, branchItem({ run_id: entityId }));
+    bridge.call.mockClear();
+    await inbox.onChanges([
+      { entity_id: entityId, git: gitFact(pushedHead) },
+      { entity_id: "p1", tasks: { task_ids: ["mixed-task"] } },
+    ], () => true);
+    await settle();
+    counts("mixed frame");
+    expect(calls("git.status")).toHaveLength(0);
+    expect(calls("git.log")).toHaveLength(0);
+    expect((await read(entityId, "status")).value.head).toBe(pushedHead);
+    expect((await read(entityId, "log")).value.newest).toBe(pushedHead);
 
     bridge.call.mockClear();
     const next = [{ id: "custom", name: "Moved first" }, { id: "backlog", name: "Renamed again" }];

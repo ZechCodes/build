@@ -20,7 +20,7 @@
 // option lists) are exported for unit tests; mountGitPane is the only
 // DOM-touching entry point.
 
-import { applyProjectSourceChanges } from "./cacheSync.js";
+import { applyMountedGitChanges, applyProjectSourceChanges } from "./cacheSync.js";
 import { workspaceCommentMessages } from "./workspaceCommentMessages.js";
 import { reviewCommentContext } from "./reviewCommentContext.js";
 import { esc } from "./text.js";
@@ -60,6 +60,7 @@ import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
 import { chooseFilePushKind } from "./directoryPages.js";
 import { writeDirectoryGit } from "./directoryGitCache.js";
+import { completeGitStatus } from "./gitPushCache.js";
 import { cachedSubKeys, mergeCached, mergeCachedRecordsTogether, readCached, readCachedMany, recordWriteOf, subscribeCache, writeCached } from "./localCache.js";
 import { COMMIT_PATCH_MAX_BYTES, PATCH_RECORD_KIND } from "./cacheThresholds.js";
 import { withinBytes } from "./cacheLifetime.js";
@@ -105,13 +106,13 @@ const workspaceDiffKeyFields = (ifDiffKey, address, before) =>
  *  source is not one of them. The shape is the pass's own — the base, the
  *  commit list and the diff key — with the body left out, which the diff
  *  record holds under its own cap. */
-async function keepUnpushed(cacheScope, scope, payload, before, active) {
+async function keepUnpushed(cacheScope, scope, payload, before, active, refreshLog = true) {
   const entityId = directoryCacheId(scope);
   const address = entityId ? cacheScope?.address({ entityId, kind: "unpushed" }) || null : null;
   if (!address) return false;
   const { patch, ...record } = payload;
   const changed = !before?.value || before.value.diff_key !== record.diff_key;
-  await writeDirectoryGit(address, record, { before, active, staleKinds: changed ? ["log"] : [] });
+  await writeDirectoryGit(address, record, { before, active, staleKinds: changed && refreshLog ? ["log"] : [] });
   return true;
 }
 
@@ -2255,28 +2256,36 @@ export function mountGitPane(
    * The review plug checks its own key, which can move independently.
    */
   const readsForItself = () => !cacheScope || !syncWalksCheckout(scope, cacheScope.deviceId);
-  const refreshSyncRecord = async (kind, store, active) => {
+  const refreshSyncRecord = async (kind, store, active, gitPush = false) => {
     const before = await cacheRecord(kind);
     if (!active()) return;
-    const payload = await readCheckoutRecord(kind, before?.value);
+    const held = before?.value;
+    const basis = gitPush && kind === "status" && !completeGitStatus(held) ? null : held;
+    const payload = await readCheckoutRecord(kind, basis);
     if (!disposed && active()) await store(payload, before);
   };
-  const readUnpushedMetadata = async (active) => {
+  const readUnpushedMetadata = async (active, { gitPush } = {}) => {
     const before = await cacheRecord("unpushed");
     if (!active()) return;
     const payload = await callRpc("git.unpushed", { ...scope, patch: false });
     if (active() && !disposed && payload && !payload.unchanged) {
-      await keepUnpushed(cacheScope, scope, payload, before, () => active() && !disposed);
+      // The push already supplied the log or scheduled its own log read.
+      await keepUnpushed(cacheScope, scope, payload, before, () => active() && !disposed, !gitPush);
     }
   };
   const syncReaders = {
-    status: (active) => refreshSyncRecord("status", (payload, before) =>
-      storeStatus(statusAfterRead(payload, before?.value || lastStatus), before, true, [], active), active),
+    status: (active, { gitPush, logCovered } = {}) => refreshSyncRecord("status", (payload, before) => {
+      const staleKinds = gitPush ? statusInvalidations(payload, before) : [];
+      return storeStatus(statusAfterRead(payload, before?.value || lastStatus), before, true,
+        logCovered ? staleKinds : staleKinds.filter((kind) => kind === "refs"), active);
+    }, active, gitPush),
     log: (active) => refreshSyncRecord("log", (payload, before) => storeLog(payload, before, true, active), active),
     unpushed: readUnpushedMetadata,
   };
   const unregisterSyncReads = Object.entries(syncReaders).map(([kind, read]) => registerSyncRead(
-    () => cacheAddress(kind), (active) => Promise.resolve().then(() => read(active)).catch(() => null),
+    () => cacheAddress(kind), (active, options) => Promise.resolve().then(() => read(active, options)).catch((error) => {
+      if (options?.gitPush && kind === "status" && active()) showReadError(error);
+    }),
     () => !disposed && visible && syncPaneShown(container),
   ));
 
@@ -2342,9 +2351,16 @@ export function mountGitPane(
   });
   void Promise.all([draftRecord?.ready, uiRecord?.ready]).then(standUp);
   const unwatchRecords = watchRecords();
-  const applyCheckoutSourceChanges = (items, current) => lazyViewReadsEnabled(cacheScope?.deviceId)
-    ? applyProjectSourceChanges(items, cacheScope?.deviceId, current)
-    : applyProjectSourceChanges(items, cacheScope?.deviceId);
+  const applyCheckoutChanges = async (items, current, coverage) => {
+    const deviceId = cacheScope?.deviceId;
+    if (lazyViewReadsEnabled(deviceId)) {
+      const active = () => current() && checkoutReadsAllowed() && cacheScope?.active?.() !== false;
+      if (await applyMountedGitChanges(items, { deviceId, entityId: cacheEntityId, scope, active, coverage })) return;
+    } else if (scope.project_id && scope.source_path) {
+      await applyProjectSourceChanges(items, deviceId);
+    }
+    if (current()) refreshCheckout(true, current);
+  };
   let checkoutWatcher = null;
   let checkoutBinding = 0;
   let checkoutBindingCurrent = alwaysActive;
@@ -2366,11 +2382,8 @@ export function mountGitPane(
     if (!source || legacyBoardFallback) kinds.unshift("state");
     checkoutWatcher = watchChanges({
       refresh: refreshCheckout,
-      onChanges: async (items) => {
-        if (!current()) return;
-        if (scope.project_id && scope.source_path) await applyCheckoutSourceChanges(items, current);
-        if (current()) refreshCheckout(true, current);
-      },
+      captureCoverage: true,
+      onChanges: (items, coverage) => current() && applyCheckoutChanges(items, current, coverage),
       onSubscriptionRefused: (code) => {
         if (!current()) return;
         checkoutSubscriptionRefused = code !== null;

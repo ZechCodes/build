@@ -107,7 +107,7 @@ impl WorkspaceRegistry {
         registry: &Path,
     ) -> Result<Option<Workspace>, String> {
         let root = marker.join("checkout");
-        if !directory_without_symlink(marker)? || !directory_without_symlink(&root)? {
+        if !staged_directory_without_symlink(marker)? || !staged_directory_without_symlink(&root)? {
             return Ok(None);
         }
         let manifest = root.join(MANIFEST_FILE);
@@ -157,6 +157,24 @@ fn directory_without_symlink(path: &Path) -> Result<bool, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(format!(
             "inspect workspace directory {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn staged_directory_without_symlink(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) || error.raw_os_error() == Some(libc::ENAMETOOLONG) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(format!(
+            "inspect staged workspace directory {}: {error}",
             path.display()
         )),
     }

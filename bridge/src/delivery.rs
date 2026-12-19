@@ -133,8 +133,11 @@ impl LaunchDirectoryPins {
 mod while_inheritable {
     use std::cell::RefCell;
 
+    /// Runs once with the pinned descriptor while it is still inheritable.
+    type InheritableHook = Box<dyn FnOnce(libc::c_int)>;
+
     thread_local! {
-        static NEXT: RefCell<Option<Box<dyn FnOnce(libc::c_int)>>> = const { RefCell::new(None) };
+        static NEXT: RefCell<Option<InheritableHook>> = const { RefCell::new(None) };
     }
 
     pub(super) fn on_next(hook: impl FnOnce(libc::c_int) + 'static) {

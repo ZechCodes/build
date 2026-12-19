@@ -1,6 +1,7 @@
 use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
 use crate::app::scopes::{ScopeLevel, ScopeSet};
 use crate::app::tests::{project_agent::project_agent, req, tracker, tracker_tools::coding_agent};
+use crate::app::AppState;
 use crate::mcp::BridgeAction;
 use serde_json::json;
 use std::sync::mpsc;
@@ -59,16 +60,7 @@ fn assert_unlink_roster(track: bool) {
     let scopes = {
         let app = state.lock().unwrap();
         app.initialize_read_context();
-        if track {
-            let owner = app.resolve_scope_owner(None, Some(&caller)).unwrap();
-            // Shared admission can authenticate. Only the exclusive roster
-            // claim for the write must wait.
-            ScopeSet::builder().shared(&owner, ScopeLevel::Record)
-        } else {
-            let owner = app.resolve_scope_owner(None, Some(&peer)).unwrap();
-            ScopeSet::builder().exclusive(&owner, ScopeLevel::Conversation)
-        }
-        .build()
+        interfering_scope(&app, &caller, &peer, track)
     };
     let grant = state
         .scopes()
@@ -128,4 +120,17 @@ fn assert_unlink_roster(track: bool) {
     let saved = store.load_tracker_task(&task).unwrap().unwrap();
     assert!(saved.trackers.contains(&peer));
     assert_eq!(saved.trackers.contains(&caller), track);
+}
+
+fn interfering_scope(app: &AppState, caller: &str, peer: &str, track: bool) -> ScopeSet {
+    if track {
+        let owner = app.resolve_scope_owner(None, Some(caller)).unwrap();
+        // Shared admission can authenticate. The roster write must wait
+        // until it can take its exclusive claim.
+        ScopeSet::builder().shared(&owner, ScopeLevel::Record)
+    } else {
+        let owner = app.resolve_scope_owner(None, Some(peer)).unwrap();
+        ScopeSet::builder().exclusive(&owner, ScopeLevel::Conversation)
+    }
+    .build()
 }

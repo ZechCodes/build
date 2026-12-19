@@ -95,6 +95,27 @@ async function parkOnAuthor(page, selector = AUTHOR) {
   }, selector);
 }
 
+async function clearStickyHeader(page) {
+  // Parking deep in the timeline queues a header collapse. Wait for its
+  // ResizeObserver to update scroll padding before placing the click target.
+  await page.waitForFunction(() => {
+    const { pane } = window.__retainedTask;
+    const head = pane.querySelector(".task-page-head[data-collapsed]");
+    return head && pane.style.getPropertyValue("--task-page-head-height") === `${head.getBoundingClientRect().height}px`;
+  });
+  await page.evaluate(() => {
+    const { pane, link } = window.__retainedTask;
+    const head = pane.querySelector(".task-page-head");
+    pane.scrollTop += link.getBoundingClientRect().top - head.getBoundingClientRect().bottom - 12;
+  });
+  await page.waitForFunction(() => {
+    const { link } = window.__retainedTask;
+    const { left, right, top, bottom } = link.getBoundingClientRect();
+    return [left + 1, right - 1].every((x) => [top + 1, bottom - 1].every((y) =>
+      link.contains(document.elementFromPoint(x, y))));
+  });
+}
+
 const chatReply = (page, name) =>
   page.locator("#agent-rail").getByText(`task-device reply from ${name}.`, { exact: true });
 
@@ -131,6 +152,8 @@ it.each([
     await author.waitFor();
     await page.locator("#task-pane [data-task-comment-bar] textarea").fill(DRAFT);
     await parkOnAuthor(page);
+    if (activation === "click") await clearStickyHeader(page);
+    else await author.focus();
     const before = await readTask(page);
     expect(before.scroll).toBeGreaterThan(0);
     expect(before.draft).toBe(DRAFT);

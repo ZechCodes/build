@@ -1,5 +1,6 @@
 //! A Complete belongs to a consumed assignment generation, never just an agent.
 
+use crate::app::scopes::{self, ScopeKey};
 use crate::app::AppState;
 use crate::tracker::{Assignee, Task};
 
@@ -9,8 +10,8 @@ pub(in crate::app) struct TaskCompletionAuthority {
     entity_id: String,
     conversation_id: String,
     thread_id: String,
-    intent_id: String,
-    generation: u64,
+    pub(super) intent_id: String,
+    pub(super) generation: u64,
     operation_id: String,
 }
 
@@ -21,6 +22,38 @@ pub(in crate::app) struct PendingTaskCompletionAuthority {
 }
 
 impl AppState {
+    pub(in crate::app) fn task_completion_claim(&self, agent: &str) -> Option<(&str, &str)> {
+        let active = self.task_completion_authority.get(agent)?;
+        Some((active.task_id.as_str(), active.operation_id.as_str()))
+    }
+
+    pub(in crate::app) fn pending_promotion_task(&self, agent: &str) -> Option<&str> {
+        let pending = self.pending_task_completion_authority.get(agent)?;
+        pending
+            .consumed
+            .then_some(pending.authority.task_id.as_str())
+    }
+
+    pub(super) fn assert_tracker_scope(&self, key: impl FnOnce() -> ScopeKey) {
+        if cfg!(any(debug_assertions, test)) && (self.self_handle.is_some() || scopes::is_entered())
+        {
+            scopes::assert_exclusive(&key());
+        }
+    }
+
+    pub(super) fn assert_task_agent_scope(&self, agent_id: &str) {
+        self.assert_tracker_scope(|| ScopeKey::Agent(agent_id.to_owned()));
+    }
+
+    pub(in crate::app) fn clear_task_completion_state(&mut self, agent_id: &str) {
+        self.assert_task_agent_scope(agent_id);
+        self.dispatched_task.remove(agent_id);
+        self.task_completion_authority.remove(agent_id);
+        self.spent_task_completion_operations.remove(agent_id);
+        self.pending_task_completion_authority.remove(agent_id);
+        self.reminded_holdings.remove(agent_id);
+    }
+
     /// Remember which assignment the queued turn will be for. An occupied
     /// turn keeps its old generation until the replacement is actually read.
     pub(in crate::app) fn capture_task_completion_authority(
@@ -31,6 +64,7 @@ impl AppState {
         intent_id: &str,
         generation: u64,
     ) {
+        self.assert_task_agent_scope(agent_id);
         let Some(authority) = self.task_completion_for_intent(entity_id, agent_id, intent_id)
         else {
             return;
@@ -74,6 +108,7 @@ impl AppState {
         agent_id: &str,
         operation_id: &str,
     ) {
+        self.assert_task_agent_scope(agent_id);
         self.record_consumed_failure_operation(entity_id, agent_id, operation_id);
         if self
             .spent_task_completion_operations
@@ -143,6 +178,7 @@ impl AppState {
     /// preceding interval was still Working. Repeated Working snapshots are
     /// deliberately not a boundary.
     pub(in crate::app) fn begin_task_completion_turn(&mut self, agent_id: &str) {
+        self.assert_task_agent_scope(agent_id);
         let consumed = self
             .pending_task_completion_authority
             .get(agent_id)
@@ -153,6 +189,7 @@ impl AppState {
     }
 
     fn promote_task_completion_authority(&mut self, agent_id: &str) {
+        self.assert_task_agent_scope(agent_id);
         let Some(pending) = self.pending_task_completion_authority.remove(agent_id) else {
             return;
         };
@@ -223,7 +260,8 @@ impl AppState {
         &mut self,
         entity_id: &str,
         agent_id: &str,
-    ) -> Option<Task> {
+    ) -> Option<(Task, TaskCompletionAuthority)> {
+        self.assert_task_agent_scope(agent_id);
         self.dispatched_task.remove(agent_id);
         let authority = self.task_completion_authority.remove(agent_id)?;
         self.spent_task_completion_operations
@@ -254,10 +292,11 @@ impl AppState {
         }
         let task = store.load_tracker_task(&authority.task_id).ok()??;
         self.task_is_held_by(&task, entity_id, agent_id)
-            .then_some(task)
+            .then_some((task, authority))
     }
 
     pub(in crate::app) fn task_failure_operation(&self, agent_id: &str) -> Option<&str> {
+        self.assert_task_agent_scope(agent_id);
         self.task_completion_authority
             .get(agent_id)
             .map(|authority| authority.operation_id.as_str())
@@ -271,6 +310,7 @@ impl AppState {
         agent_id: &str,
         operation_id: &str,
     ) -> Option<Task> {
+        self.assert_task_agent_scope(agent_id);
         if self
             .spent_task_completion_operations
             .get(agent_id)

@@ -110,7 +110,7 @@ fn publish_locked(
     let result = refs::with_expected_reference_locked(
         working,
         &binding.dedicated_branch_ref,
-        head,
+        Some(head),
         |packed| {
             validate_head(working, binding, head)?;
             let mut recovery = None;

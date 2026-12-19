@@ -12,17 +12,20 @@
 //! agent, so a comment is signed by whoever wrote it and an event by whoever
 //! caused it, rather than by whoever the call claims.
 
+use super::scoped::mutation::{Mutation, TaskAdmission};
 use super::{
     edits,
     secret_receipts::{claim_descriptors, task_secret_store_message},
     AssignTarget, StoredAnswer, TaskWrite,
 };
-use crate::app::AppState;
+use crate::app::mcp::McpConversationGeneration;
+use crate::app::{AppMutex, AppState, DeferredWork};
 use crate::mcp::BridgeAction;
 use crate::store::{
     task_secret_receipts::{ObservedTaskCreate, TaskSecretMutation},
-    StoreError, TaskSecretRequest,
+    StoreError, TaskEditFootprint, TaskSecretRequest,
 };
+use crate::timing::FrameTimer;
 use crate::tracker::{Actor, Placement, Task};
 use serde_json::{json, Value};
 
@@ -35,6 +38,7 @@ impl AppState {
         agent_id: &str,
         action: &BridgeAction,
         secret: Option<TaskSecretRequest>,
+        task_admission: &TaskAdmission,
     ) -> Option<Result<Value, String>> {
         // Resolved once, before any arm runs: an agent whose owner is bound to
         // no project has no tasks to reach, and saying so once beats each arm
@@ -124,6 +128,7 @@ impl AppState {
                 placement,
                 waiting_on,
                 secret.as_ref(),
+                task_admission.filing_id(),
             ),
             BridgeAction::TrackerCommentTask {
                 task_id,
@@ -264,14 +269,62 @@ impl AppState {
                     ("parent_task_id", parent_task_id),
                 ]),
                 waiting_on,
+                task_admission.footprint(),
             ),
             BridgeAction::TrackerPlaceTask {
                 task_id, placement, ..
-            } => self.place_task_as_agent(&scope, task_id, placement),
+            } => self.place_task_as_agent(&scope, task_id, placement, task_admission.footprint()),
             _ => return None,
         };
+        self.defer_assignment_tracking(&scope, action, watch_baseline.as_deref(), &answered);
         let answered = self.also_track(&scope, action, answered);
         Some(self.also_watch(&scope, action, answered, watch_baseline.as_deref()))
+    }
+
+    fn defer_assignment_tracking(
+        &mut self,
+        scope: &TaskScope,
+        action: &BridgeAction,
+        baseline: Option<&str>,
+        answered: &Result<Value, String>,
+    ) {
+        if !matches!(action, BridgeAction::TrackerAssignTask { .. })
+            || !(wants_tracking(action) || wants_the_user_told(action))
+            || !matches!(self.deferred_work, Some(DeferredWork::TaskDelivery(_)))
+        {
+            return;
+        }
+        let Some(operation) = answered
+            .as_ref()
+            .ok()
+            .and_then(|reply| reply["operation_id"].as_str())
+        else {
+            return;
+        };
+        let Some(state) = self.self_handle.as_ref().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        let Some(agent) = scope.actor.agent_id() else {
+            return;
+        };
+        let Ok(sender) = self.mcp_conversation_generation(&scope.entity_id, agent) else {
+            return;
+        };
+        let Some(DeferredWork::TaskDelivery(deliver)) = self.deferred_work.take() else {
+            unreachable!("assignment work was checked under the app mutex");
+        };
+        let followup = AssignmentFollowup {
+            scope: scope.clone(),
+            sender,
+            action: action.clone(),
+            baseline: baseline.map(str::to_owned),
+            operation: operation.to_owned(),
+        };
+        let clock = self.frame_clock.clone();
+        self.deferred_work = Some(DeferredWork::TaskDelivery(Box::new(move || {
+            let answer = deliver()?;
+            followup.apply(&state, &clock.frame("tasks.delivery.followup"), answer)
+        })));
     }
 
     /// Honour `track` on a write that carried it (spec: Tasks → Tracking).
@@ -373,14 +426,8 @@ impl AppState {
             }
             let baseline = self.latest_timeline_entry(&top)?;
             let top_id = top.id.clone();
-            self.set_watching_after(
-                project_id,
-                top,
-                true,
-                scope.actor.clone(),
-                baseline.as_deref(),
-            )
-            .map(|_| Some(top_id))
+            self.watch_ancestor_after(project_id, top, scope.actor.clone(), baseline.as_deref())
+                .map(|_| Some(top_id))
         });
         match watched {
             Ok(Some(top_id)) => {
@@ -598,6 +645,7 @@ impl AppState {
         placement: &Placement,
         waiting_on: &[crate::store::WaitingOnEdge],
         secret: Option<&TaskSecretRequest>,
+        new_task_id: Option<&str>,
     ) -> Result<Value, String> {
         self.check_scoped_waiting_ids(
             scope,
@@ -613,6 +661,9 @@ impl AppState {
             params["notify_user"] = json!(asked);
         }
         let mut draft = edits::drafted_task(&params, &project_path, scope.actor.clone(), &now)?;
+        if let Some(id) = new_task_id {
+            draft.id = id.to_owned();
+        }
         // Taken in only once the rest of the filing has been read: a refused
         // title should not leave a copied recording behind it.
         params["attachments"] = json!(self.take_in_agent_files(attachments)?);
@@ -754,6 +805,7 @@ impl AppState {
         scope: &TaskScope,
         task_id: &str,
         placement: &Placement,
+        footprint: Option<&TaskEditFootprint>,
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         if placement.is_empty() {
@@ -762,7 +814,8 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         self.apply_placement(&mut write, placement, &now)?;
-        let mut answered = self.commit_task_write(&scope.project_id, write, &now)?;
+        let mut answered =
+            self.commit_task_placement_write(&scope.project_id, write, &[], footprint, &now)?;
         if let Ok((_, task)) = self.tracker_task(task_id) {
             answered["placed"] = json!(placed_word(&task));
         }
@@ -807,9 +860,14 @@ impl AppState {
                 .and_then(|agent_id| self.agent_context_reading(&scope.entity_id, agent_id)),
         };
         if let Some(check) = metadata.commit_check {
+            let caller = self.mcp_conversation_generation(
+                &scope.entity_id,
+                scope.actor.agent_id().ok_or("comment has no agent")?,
+            )?;
             return self.defer_task_comment(super::comments::DeferredCommentWrite {
                 project_id: scope.project_id.clone(),
                 comment,
+                caller: Some(caller),
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: asks.post,
@@ -958,6 +1016,7 @@ impl AppState {
         task_id: &str,
         mut params: Value,
         waiting_on: &[crate::store::WaitingOnEdge],
+        footprint: Option<&TaskEditFootprint>,
     ) -> Result<Value, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         self.check_scoped_waiting_ids(
@@ -971,11 +1030,7 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         self.apply_links(&scope.project_id, &mut write, &asked, &scope.actor, &now)?;
-        if waiting_on.is_empty() {
-            self.commit_task_write(&scope.project_id, write, &now)
-        } else {
-            self.commit_task_dependency_write(&scope.project_id, write, waiting_on, &now)
-        }
+        self.commit_task_placement_write(&scope.project_id, write, waiting_on, footprint, &now)
     }
 
     fn check_scoped_waiting_ids<'a>(
@@ -1234,12 +1289,63 @@ impl TaskScope {
     }
 }
 
+/// A failed assignment never changes the requester's tracking or watch state.
+/// A successful delivery can apply those effects while its owner is current.
+struct AssignmentFollowup {
+    scope: TaskScope,
+    sender: McpConversationGeneration,
+    action: BridgeAction,
+    baseline: Option<String>,
+    operation: String,
+}
+
+impl AssignmentFollowup {
+    fn apply(self, state: &AppMutex, timer: &FrameTimer, answer: Value) -> Result<Value, String> {
+        let Some(task_id) = answer["task"]["id"].as_str() else {
+            return Ok(answer);
+        };
+        let params = serde_json::to_value(&self.action).expect("assignment serializes");
+        let Ok(app) =
+            state.dispatch_lock(timer, self.action.tool_name(), &params, Some(&self.sender))
+        else {
+            return Ok(answer);
+        };
+        let mut app = Mutation::for_assignment_followup(task_id, &self.sender)
+            .claim(state, timer, app)
+            .unwrap_or_else(|| timer.lock(state));
+        if !self.is_current(&mut app, task_id) {
+            return Ok(answer);
+        }
+        let tracked = app.also_track(&self.scope, &self.action, Ok(answer));
+        app.also_watch(&self.scope, &self.action, tracked, self.baseline.as_deref())
+    }
+
+    fn is_current(&self, app: &mut AppState, task_id: &str) -> bool {
+        if self.sender.guard(app).is_err()
+            || app.projects.project_id_of(&self.scope.entity_id)
+                != Some(self.scope.project_id.as_str())
+            || app.refuse_archived_project(&self.scope.project_id).is_err()
+        {
+            return false;
+        }
+        let Ok(task) = app.task_of_this_agents_project(&self.scope, task_id) else {
+            return false;
+        };
+        !task.is_finished()
+            && app
+                .tracker_store()
+                .ok()
+                .and_then(|store| store.current_delivery_intent(task_id).ok().flatten())
+                .is_some_and(|intent| intent.operation_id == self.operation)
+    }
+}
+
 /// A tool's `harness` as the daemon's `provider`.
 ///
 /// The one place the two words meet. Everything above this speaks the tool's
 /// word and everything below it speaks the wire's, so neither surface has to
 /// know about the other's spelling.
-fn provider_for_harness(assignee: &Value) -> Value {
+pub(super) fn provider_for_harness(assignee: &Value) -> Value {
     let mut assignee = assignee.clone();
     let Some(object) = assignee.as_object_mut() else {
         return assignee;

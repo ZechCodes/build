@@ -2,23 +2,68 @@
 //! immutable scope requests; every filesystem/Git probe runs on this worker.
 
 use super::snapshot::PushFacts;
-use super::{read_git, run_stat_of, AppState, CheckoutSubject};
+use super::{read_git, run_stat_of, AppState, CheckoutSubject, ReadSubject};
 use crate::app::read_view::{ReadViewSlot, SnapshotDelta};
 use crate::app::AppMutex;
 use crate::changes::{BoardLists, EntityFacts, Kind};
+use crate::source_sync::GitSyncInputs;
 use crate::timing::LoggedAppLock;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Instant;
 
 const PENDING_OBSERVATIONS: usize = 512;
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(super) struct CheckoutObservation {
     pub(super) facts: EntityFacts,
     stat: Option<Value>,
     summary: Option<(String, Vec<PathBuf>, Value)>,
+    pub(super) source_git: Option<SourceGitEvidence>,
+}
+
+impl CheckoutObservation {
+    fn same_payload(&self, previous: &Self) -> bool {
+        self.facts == previous.facts
+            && self.stat == previous.stat
+            && self.summary == previous.summary
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct SourceGitEvidence {
+    started: Instant,
+    pub(super) inputs: Option<Arc<GitSyncInputs>>,
+}
+
+fn read_git_with_source_evidence(
+    subject: &CheckoutSubject,
+    diff: &ReadSubject,
+    facts: &mut EntityFacts,
+    read: impl FnOnce(&CheckoutSubject, &ReadSubject, &mut EntityFacts) -> bool,
+) -> Option<SourceGitEvidence> {
+    let sample = subject
+        .source_sync_root
+        .as_ref()
+        .map(|_| (Instant::now(), GitSyncInputs::read(&subject.root).ok()));
+    let status_read = read(subject, diff, facts);
+    // A checkout can switch away and back during the status read. Even when
+    // the samples agree, the returned branch and HEAD must match them.
+    sample.map(|(started, before)| SourceGitEvidence {
+        started,
+        inputs: before
+            .filter(|before| {
+                status_read
+                    && facts.status.as_ref().is_some_and(|status| {
+                        before
+                            .matches_checkout_head(status["branch"].as_str(), facts.head.as_deref())
+                    })
+                    && GitSyncInputs::read(&subject.root).is_ok_and(|after| &after == before)
+            })
+            .map(Arc::new),
+    })
 }
 
 #[derive(Clone)]
@@ -65,7 +110,11 @@ impl ObservationRequest {
             && facts.same_observation_generation(&self.entity, &self.generation)
     }
 
-    fn probe(self, facts: &PushFacts) -> Option<ProbeResult> {
+    fn probe(
+        self,
+        facts: &PushFacts,
+        read: impl FnOnce(&CheckoutSubject, &ReadSubject, &mut EntityFacts) -> bool,
+    ) -> Option<ProbeResult> {
         if !self.is_current(facts) {
             return None;
         }
@@ -80,7 +129,8 @@ impl ObservationRequest {
                 super::super::fs::directory_listing(&self.subject.root, "").ok();
         }
         if let (true, Some(diff)) = (self.git, &self.subject.diff) {
-            read_git(&self.subject, diff, &mut observation.facts);
+            observation.source_git =
+                read_git_with_source_evidence(&self.subject, diff, &mut observation.facts, read);
             observation.stat = run_stat_of(&self.subject);
             observation.summary = self.summary.as_ref().map(|(workspace, repositories)| {
                 (
@@ -100,6 +150,19 @@ impl ObservationRequest {
 struct ProbeResult {
     request: ObservationRequest,
     observation: CheckoutObservation,
+}
+
+impl ProbeResult {
+    fn survives_source_sync(&self, app: &AppState) -> bool {
+        let (true, Some(root), Some(evidence)) = (
+            self.request.git,
+            &self.request.subject.source_sync_root,
+            &self.observation.source_git,
+        ) else {
+            return true;
+        };
+        app.source_sync_accepts_git_probe(root, evidence.started, evidence.inputs.as_deref())
+    }
 }
 
 #[derive(Default)]
@@ -185,7 +248,7 @@ impl ObservationSink {
     fn probe_and_apply(&self, requests: Vec<ObservationRequest>) {
         let observations = requests
             .into_iter()
-            .filter_map(|request| request.probe(&self.view.load().facts))
+            .filter_map(|request| request.probe(&self.view.load().facts, read_git))
             .collect();
         self.apply(observations);
     }
@@ -220,13 +283,18 @@ impl ObservationSink {
         let changed = observations
             .into_iter()
             .filter(|result| {
-                result.request.is_current(&current.facts)
-                    && current
-                        .facts
-                        .observed
-                        .get(&result.request.entity)
-                        .map(Arc::as_ref)
-                        != Some(&result.observation)
+                if !result.request.is_current(&current.facts) {
+                    return false;
+                }
+                if !result.survives_source_sync(&app) {
+                    app.changes.note_kind(&result.request.entity, Kind::Git);
+                    return false;
+                }
+                current
+                    .facts
+                    .observed
+                    .get(&result.request.entity)
+                    .is_none_or(|previous| !result.observation.same_payload(previous))
             })
             .collect::<Vec<_>>();
         if changed.is_empty() {
@@ -347,12 +415,149 @@ mod tests {
         state: &Arc<crate::app::AppMutex>,
         entity: &str,
     ) -> (ObservationSink, ProbeResult) {
+        paused_observation_with(state, entity, read_git)
+    }
+
+    fn paused_observation_with(
+        state: &Arc<crate::app::AppMutex>,
+        entity: &str,
+        read: impl FnOnce(&CheckoutSubject, &ReadSubject, &mut EntityFacts) -> bool,
+    ) -> (ObservationSink, ProbeResult) {
         let view = state.lock().unwrap().read_view.clone();
         let snapshot = view.load();
         let subject = snapshot.facts.subjects.get(entity).unwrap();
         let request = ObservationRequest::new(entity, subject, &snapshot.facts, true, true);
-        let result = request.probe(&snapshot.facts).unwrap();
+        let result = request.probe(&snapshot.facts, read).unwrap();
         (ObservationSink::new(view, Arc::downgrade(state)), result)
+    }
+
+    fn sync_observation_fixture() -> (tempfile::TempDir, Arc<AppMutex>, PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = init_repo_named(dir.path(), "repo");
+        git_in(
+            dir.path(),
+            &["clone", "-q", checkout.to_str().unwrap(), "upstream"],
+        );
+        let origin = dir.path().join("upstream");
+        git_in(
+            &checkout,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        git_in(&checkout, &["branch", "topic"]);
+        let mut app = test_app(dir.path());
+        let project = app.add_project(checkout.clone(), "main".into());
+        let state = app.shared();
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_000_000);
+        (dir, state, checkout, project)
+    }
+
+    fn accepted_branch(sink: &ObservationSink, entity: &str) -> Option<String> {
+        let view = sink.view.load();
+        let status = view.facts.observed.get(entity)?.facts.status.as_ref()?;
+        status["branch"].as_str().map(str::to_owned)
+    }
+
+    #[test]
+    fn source_sync_observation_fences_accepted_facts_from_an_intervening_branch() {
+        let (_dir, state, checkout, project) = sync_observation_fixture();
+        git_in(&checkout, &["checkout", "-q", "topic"]);
+        let (sink, topic) = paused_observation(&state, &project);
+        sink.apply(vec![topic]);
+        assert_eq!(accepted_branch(&sink, &project).as_deref(), Some("topic"));
+        git_in(&checkout, &["checkout", "-q", "main"]);
+
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_300_000);
+
+        assert_eq!(accepted_branch(&sink, &project), None);
+    }
+
+    #[test]
+    fn source_sync_observation_rejects_a_delayed_probe_from_an_intervening_branch() {
+        let (_dir, state, checkout, project) = sync_observation_fixture();
+        let (sink, main) = paused_observation(&state, &project);
+        sink.apply(vec![main]);
+        git_in(&checkout, &["checkout", "-q", "topic"]);
+        let (_, topic) = paused_observation(&state, &project);
+        git_in(&checkout, &["checkout", "-q", "main"]);
+
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_300_000);
+        sink.apply(vec![topic]);
+
+        assert_eq!(accepted_branch(&sink, &project).as_deref(), Some("main"));
+    }
+
+    fn switch_branch_during_read(
+        subject: &CheckoutSubject,
+        diff: &ReadSubject,
+        facts: &mut EntityFacts,
+    ) -> bool {
+        git_in(&subject.root, &["checkout", "-q", "topic"]);
+        let status_read = read_git(subject, diff, facts);
+        assert_eq!(facts.status.as_ref().unwrap()["branch"], "topic");
+        git_in(&subject.root, &["checkout", "-q", "main"]);
+        status_read
+    }
+
+    #[test]
+    fn source_sync_observation_fences_a_branch_switch_inside_an_accepted_probe() {
+        let (_dir, state, _, project) = sync_observation_fixture();
+        let (sink, topic) = paused_observation_with(&state, &project, switch_branch_during_read);
+        sink.apply(vec![topic]);
+        assert_eq!(accepted_branch(&sink, &project).as_deref(), Some("topic"));
+
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_300_000);
+
+        assert_eq!(accepted_branch(&sink, &project), None);
+    }
+
+    #[test]
+    fn source_sync_observation_rejects_a_branch_switch_inside_a_delayed_probe() {
+        let (_dir, state, _, project) = sync_observation_fixture();
+        let (sink, main) = paused_observation(&state, &project);
+        sink.apply(vec![main]);
+        let (_, topic) = paused_observation_with(&state, &project, switch_branch_during_read);
+
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_300_000);
+        sink.apply(vec![topic]);
+
+        assert_eq!(accepted_branch(&sink, &project).as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn source_sync_observation_rejects_a_head_change_on_the_same_branch() {
+        let (_dir, state, checkout, project) = sync_observation_fixture();
+        let (sink, main) = paused_observation(&state, &project);
+        let initial_head = main.observation.facts.head.clone().unwrap();
+        sink.apply(vec![main]);
+        let (_, changed) = paused_observation_with(&state, &project, |subject, diff, facts| {
+            git_in(&checkout, &["commit", "--allow-empty", "-qm", "temporary"]);
+            let status_read = read_git(subject, diff, facts);
+            assert_eq!(facts.status.as_ref().unwrap()["branch"], "main");
+            assert_ne!(facts.head.as_deref(), Some(initial_head.as_str()));
+            git_in(&checkout, &["reset", "--soft", &initial_head]);
+            status_read
+        });
+
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_300_000);
+        sink.apply(vec![changed]);
+
+        let view = sink.view.load();
+        let accepted = &view.facts.observed.get(&project).unwrap().facts;
+        assert_eq!(accepted.head.as_deref(), Some(initial_head.as_str()));
+    }
+
+    #[test]
+    fn source_sync_observation_keeps_matching_checkout_facts_warm() {
+        let (_dir, state, _, project) = sync_observation_fixture();
+        let (sink, main) = paused_observation(&state, &project);
+        sink.apply(vec![main]);
+        let before = sink.view.load().facts.observation_generation(&project);
+
+        AppState::sync_sources(&state, crate::app::SyncPass::Due, 1_300_000);
+
+        let after = sink.view.load();
+        assert!(after.facts.same_observation_generation(&project, &before));
+        assert_eq!(accepted_branch(&sink, &project).as_deref(), Some("main"));
     }
 
     #[test]

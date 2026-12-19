@@ -102,7 +102,8 @@ const COMMENT: &str = "fixture-comment";
 fn seed_task_rows(store: &Store) {
     use super::super::TaskSecretCreator;
     store.writer_for_test().execute_batch(
-        "INSERT INTO tracker_tasks VALUES ('fixture-task','project:fixture',1,'closed','done','fixture','fixture','{}');
+        "INSERT INTO tracker_tasks(id,project_key,number,state,status,created_at,updated_at,record)
+         VALUES ('fixture-task','project:fixture',1,'closed','done','fixture','fixture','{}');
          INSERT INTO tracker_comments VALUES ('fixture-comment','fixture-task','fixture','{}');",
     ).unwrap();
     let user = TaskSecretCreator::DeviceUser {

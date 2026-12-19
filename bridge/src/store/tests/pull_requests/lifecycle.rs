@@ -230,6 +230,7 @@ fn terminal_startup_repair_releases_a_waiting_assignment_without_a_historical_no
             NOW,
         )
         .unwrap();
+    let dependent = store.load_tracker_task(&dependent.id).unwrap().unwrap();
     let intent = store
         .accept_delivery_intent(
             &dependent,
@@ -507,8 +508,14 @@ fn stale_ordinary_comment_preserves_concurrent_merge_and_tracker_closure() {
     let before = store.load_tracker_task(&review.task_id).unwrap().unwrap();
     let mut comment = opinion(&review.task_id, Actor::User, ReviewVerdict::Approve);
     comment.opinion = None;
+    let timeline = store.load_tracker_timeline(&stale.id).unwrap();
+    assert!(matches!(
+        store.save_tracker_task_activity(&stale, std::slice::from_ref(&comment), &[]),
+        Err(StoreError::TaskTerminal(_))
+    ));
+    assert_eq!(store.load_tracker_timeline(&stale.id).unwrap(), timeline);
     let error = store
-        .save_tracker_task_activity(&stale, std::slice::from_ref(&comment), &[])
+        .save_tracker_task_activity(&before, std::slice::from_ref(&comment), &[])
         .unwrap_err();
     assert!(matches!(error, StoreError::TaskTerminal(_)));
     assert!(store.load_tracker_comment(&comment.id).unwrap().is_none());
@@ -652,6 +659,7 @@ fn assigned_agent_rejects_and_rejected_review_can_reopen() {
         agent_id: "reviewer".into(),
     });
     save_assignment(&store, &task);
+    let task = store.load_tracker_task(&task.id).unwrap().unwrap();
     record_rejection_with_ask(&store, &task);
     let rejected = store.load_review(&task.id).unwrap().unwrap();
     assert_eq!(
@@ -820,6 +828,7 @@ fn assigning_prior_advisory_approver_enqueues_approval_batch_exactly_once() {
         .load_review_verdict_delivery(&approval.id)
         .unwrap()
         .is_none());
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.assignee = Some(crate::tracker::Assignee::Agent {
         agent_id: "prior-approver".into(),
     });
@@ -833,6 +842,7 @@ fn assigning_prior_advisory_approver_enqueues_approval_batch_exactly_once() {
     assert_eq!(delivery.batch.len(), 1);
     assert_eq!(delivery.batch[0].comment_id, note.id);
     assert_eq!(delivery.batch[0].anchor.line, 12);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     save_assignment(&store, &task);
     assert_eq!(
         store.pending_review_verdict_deliveries(100).unwrap().len(),
@@ -852,17 +862,20 @@ fn deferred_reviewer_resolution_recomputes_status_and_returns_lifecycle_events()
     let home = tempfile::tempdir().unwrap();
     let store = Store::new(home.path()).unwrap();
     let review = publish(&store);
-    let mut task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
+    let task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
+    let owner = "owner-resolved-reviewer";
+    let reviewer = crate::agent::derived_agent_id(owner);
     let verdict = opinion(
         &task.id,
         Actor::Agent {
-            agent_id: "resolved-reviewer".into(),
+            agent_id: reviewer.clone(),
         },
         ReviewVerdict::RequestChanges,
     );
     store
         .save_tracker_task_activity(&task, std::slice::from_ref(&verdict), &[])
         .unwrap();
+    let task = store.load_tracker_task(&review.task_id).unwrap().unwrap();
     let intent = crate::store::DeliveryIntent {
         id: String::new(),
         task_id: task.id.clone(),
@@ -897,17 +910,14 @@ fn deferred_reviewer_resolution_recomputes_status_and_returns_lifecycle_events()
         .claim_delivery_intent(&intent.id, intent.generation)
         .unwrap()
         .unwrap();
+    let mut task = store.load_tracker_task(&task.id).unwrap().unwrap();
+    let (plan, receipt) =
+        super::super::delivery_intents::freeze_post(&store, &task, &intent, owner);
+    assert_eq!(receipt.agent_id, reviewer);
     store
-        .checkpoint_delivery_intent(
-            &intent.id,
-            intent.generation,
-            serde_json::Value::Null,
-            Some(serde_json::json!({"target":"resolved-reviewer"})),
-        )
+        .accept_thread_post(owner, &plan.agents, &receipt)
         .unwrap();
-    task.assignee = Some(crate::tracker::Assignee::Agent {
-        agent_id: "resolved-reviewer".into(),
-    });
+    task.assignee = Some(crate::tracker::Assignee::Agent { agent_id: reviewer });
     let dispatched = TaskEvent::new(
         &task.id,
         Actor::Build,

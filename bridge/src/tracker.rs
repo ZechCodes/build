@@ -275,6 +275,10 @@ pub struct TaskAgentIdentity {
     pub available: bool,
 }
 
+/// The SQLite version a mutable task snapshot was read at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TaskRowVersion(pub(crate) i64);
+
 /// One tracker task.
 ///
 /// `project_path` and not a `proj-N` id, for the reason [`PersistedPlan`] and
@@ -286,6 +290,8 @@ pub struct TaskAgentIdentity {
 /// [`PersistedRun`]: crate::store::PersistedRun
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(skip)]
+    pub(crate) row_version: Option<TaskRowVersion>,
     pub id: String,
     pub project_path: String,
     /// Per-project, sequential from 1, minted inside the insert's own
@@ -557,6 +563,7 @@ impl Task {
     /// A newly filed task, before the store mints its number.
     pub fn drafted(project_path: &str, title: &str, created_by: Actor, now: &str) -> Task {
         Task {
+            row_version: None,
             id: new_task_id(),
             project_path: project_path.to_string(),
             number: 0,

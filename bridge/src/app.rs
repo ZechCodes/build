@@ -312,7 +312,7 @@ pub struct AppState {
     deletion_config_write: bool,
     /// Immutable task ownership for admission; seeded before sharing, published
     /// with committed task observations. Never consult SQLite from a guard.
-    task_admission_keys: std::cell::RefCell<HashMap<String, String>>,
+    task_admission_keys: std::cell::RefCell<imbl::HashMap<String, String>>,
     read_context: read_context::ReadContextSlot,
     committed_entities: transactions::CommittedEntities,
     read_view: read_view::ReadViewSlot,
@@ -600,6 +600,9 @@ pub struct AppState {
     /// until the source sync service takes them.
     source_sync_requested:
         std::collections::HashMap<(String, String), self::projects::base_sync::SyncSubject>,
+    /// Git projection inputs from the last settled service observation per checkout.
+    source_sync_git_inputs:
+        HashMap<std::path::PathBuf, self::projects::base_sync::SettledSourceGit>,
     /// Wakes the source sync service for `source_sync_requested`.
     source_sync_nudge: std::sync::Arc<tokio::sync::Notify>,
     source_sync_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -628,6 +631,8 @@ pub struct AppState {
     /// acceptance awaiting its canonical owner persistence. SQLite remains
     /// authoritative whenever configured.
     operation_ledger: self::conversations::operation_ledger::OperationLedger,
+    /// Shared notice order for scoped moves and Device task writes.
+    board_notices: Arc<tracker::scoped::BoardNoticeQueue>,
     /// Weak self-handle set once at [`AppState::shared`] time, so `&mut self`
     /// hooks can spawn pump tasks that need the `Arc`. Dispatch paths that run
     /// in tests without an Arc simply skip pump spawning (they assert on
@@ -1020,6 +1025,7 @@ impl AppState {
             idle_digest_sent: Default::default(),
             reclaim_nudge: Default::default(),
             source_sync_requested: Default::default(),
+            source_sync_git_inputs: Default::default(),
             source_sync_nudge: Default::default(),
             source_sync_stop: Default::default(),
             reclaim_reserved: HashMap::new(),
@@ -1030,6 +1036,7 @@ impl AppState {
             stall_sweep_wakeup: Default::default(),
             usage_limits: Default::default(),
             operation_ledger: Default::default(),
+            board_notices: Default::default(),
             self_handle: None,
             push_runtime: None,
             next_stream: 1,

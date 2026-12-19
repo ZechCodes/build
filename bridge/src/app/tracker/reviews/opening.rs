@@ -55,6 +55,7 @@ struct LiveOpeningHooks {
     project_path: String,
     request_id: String,
     store: crate::store::Store,
+    source_generation: std::cell::Cell<Option<i64>>,
     /// The creator's admitted conversation, retained while Git runs off lock.
     sender: Option<McpConversationGeneration>,
 }
@@ -215,6 +216,7 @@ impl AppState {
             project_path: request.project_path.clone(),
             request_id: request.request_id.clone(),
             store: store.clone(),
+            source_generation: Default::default(),
             sender,
         };
         let job = OpeningJob {

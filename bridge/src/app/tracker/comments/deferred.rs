@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 pub(in crate::app::tracker) struct DeferredCommentWrite {
     pub project_id: String,
     pub comment: TaskComment,
+    pub caller: Option<crate::app::mcp::McpConversationGeneration>,
     /// Captured before Git work; a later revision must refuse an old opinion.
     pub expected_review_version: Option<u64>,
     pub check: AnchorCommitCheck,
@@ -22,6 +23,24 @@ pub(in crate::app::tracker) struct DeferredCommentWrite {
 }
 
 impl DeferredGitWork for DeferredCommentWrite {
+    fn filesystem_paths(&self) -> Option<Vec<&std::path::Path>> {
+        let dir = &self.check.directory;
+        Some(
+            [dir.path.as_path(), dir.source_path.as_path()]
+                .into_iter()
+                .chain(dir.common_git_dir.as_deref())
+                .collect(),
+        )
+    }
+
+    fn tracker_comment(
+        &self,
+    ) -> Option<(&str, Option<&crate::app::mcp::McpConversationGeneration>)> {
+        self.secret_request
+            .is_none()
+            .then_some((self.comment.task_id.as_str(), self.caller.as_ref()))
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         crate::reviews::read::validate_commit(&self.check.directory, &self.check.commit)?;
         Ok(Value::Null)
@@ -30,6 +49,11 @@ impl DeferredGitWork for DeferredCommentWrite {
     fn invalidate(&self, _: &mut AppState) {}
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+        if let Some(caller) = &self.caller {
+            caller.guard(app)?;
+            app.refuse_archived_entity(&caller.entity_id)?;
+            app.refuse_run_recovery(&caller.entity_id)?;
+        }
         if let Some(post) = &self.post {
             app.validate_deferred_comment_caller(post, &self.comment.task_id)?;
         }

@@ -449,6 +449,18 @@ impl Store {
         reader.read(|tx| latest_comment_by(tx.connection(), task_id, agent_id))?
     }
 
+    /// Recheck a cold candidate before provisioning its recipient.
+    pub(crate) fn custody_observation_is_current(
+        &self,
+        observed: &CustodyFacts,
+    ) -> Result<bool, StoreError> {
+        let mut reader = self
+            .read_pool()
+            .try_acquire()
+            .ok_or(StoreError::TaskStallReadBusy)?;
+        reader.read(|tx| observed.is_current(tx.connection()))?
+    }
+
     /// Ends the parked episodes in `project` whose prerequisite has no
     /// qualifying wait now. Found on a reader; the writer runs only when one
     /// ended, and rechecks only those tasks.
@@ -502,17 +514,7 @@ impl CustodyDelivery<'_> {
     /// The conversation and receipt share a transaction. If a writer changed
     /// the assignment, approval or waits during observation, neither lands.
     pub(super) fn persist(&self, tx: &Transaction<'_>) -> Result<(), StoreError> {
-        let current = facts(
-            tx,
-            &self.facts.project,
-            &self.facts.task.id,
-            Some(&self.facts.task),
-        )?;
-        if !current.as_ref().is_some_and(|current| {
-            current.task == self.facts.task
-                && current.parent == self.facts.parent
-                && current.receipt == self.facts.receipt
-        }) {
+        if !self.facts.is_current(tx)? {
             return Err(StoreError::CustodyChanged);
         }
         tx.prepare_cached(
@@ -526,6 +528,17 @@ impl CustodyDelivery<'_> {
             self.receipt.count
         ])?;
         Ok(())
+    }
+}
+
+impl CustodyFacts {
+    fn is_current(&self, conn: &Connection) -> Result<bool, StoreError> {
+        let current = facts(conn, &self.project, &self.task.id, Some(&self.task))?;
+        Ok(current.is_some_and(|current| {
+            current.task == self.task
+                && current.parent == self.parent
+                && current.receipt == self.receipt
+        }))
     }
 }
 

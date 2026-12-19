@@ -9,7 +9,7 @@ use crate::isolation::{Isolation, IsolationAvailability};
 pub(in crate::app) struct EnvironmentSnapshotRow {
     pub(super) id: String,
     pub(super) sources: Vec<ProjectSource>,
-    worktrees_root: PathBuf,
+    pub(super) worktrees_root: PathBuf,
 }
 
 impl PartialEq for EnvironmentSnapshotRow {
@@ -181,7 +181,7 @@ impl AppState {
     }
 }
 
-fn environment_source_remote(
+pub(super) fn environment_source_remote(
     source: &ProjectSource,
     projects: &[&ProjectObservation],
     cached: Option<&ProjectObservation>,
@@ -204,7 +204,7 @@ fn environment_source_remote(
 }
 
 /// A project's legacy home can differ from the environment's first source.
-fn environment_rift_available(
+pub(super) fn environment_rift_available(
     home: Option<&ProjectSource>,
     projects: &[&ProjectObservation],
     cached: Option<&ProjectObservation>,

@@ -288,6 +288,7 @@ fn native_delivery_changes_and_projection_failure_remain_atomic() {
         summary(&store, "/summary")["deferred_assignment"]["state"],
         retried.state
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.assignee = None;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert!(summary(&store, "/summary")

@@ -29,13 +29,27 @@
 //! that handoff. `failures` records one Build comment for that exact dispatch;
 //! ordinary agent reports keep the behavior described above.
 
-use super::{edits, StoredAnswer, TaskWrite};
+use super::{edits, StoredAnswer, TaskCompletionAuthority, TaskWrite};
 use crate::app::AppState;
 use crate::store::TaskFilter;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState, IN_REVIEW_STATUS};
 use serde_json::json;
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_COMPLETION_SAVE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn before_task_completion_save_for_test(
+        &self,
+        run: impl FnOnce() + 'static,
+    ) {
+        BEFORE_COMPLETION_SAVE.with(|callback| callback.replace(Some(Box::new(run))));
+    }
+
     /// An agent reported Complete. Move the task THIS TURN was dispatched
     /// under, and nothing else.
     ///
@@ -52,7 +66,8 @@ impl AppState {
     /// over; failing to move a card must not turn a finished piece of work
     /// into a failed one.
     pub(in crate::app) fn move_held_task_on_complete(&mut self, entity_id: &str, agent_id: &str) {
-        let Some((project_id, task)) = self.task_this_turn_was_for(entity_id, agent_id) else {
+        let Some((project_id, task, authority)) = self.task_this_turn_was_for(entity_id, agent_id)
+        else {
             return;
         };
         match self.task_has_review(&task.id) {
@@ -63,7 +78,7 @@ impl AppState {
                 return;
             }
         }
-        if let Err(error) = self.hand_held_task_on(&project_id, agent_id, task) {
+        if let Err(error) = self.hand_held_task_on(&project_id, agent_id, task, &authority) {
             eprintln!("move the task {agent_id} holds on its report: {error}");
         }
     }
@@ -73,6 +88,7 @@ impl AppState {
         project_id: &str,
         agent_id: &str,
         task: Task,
+        authority: &TaskCompletionAuthority,
     ) -> Result<(), String> {
         if !task.is_open() || !self.task_holder_has_actionable_work(&task)? {
             return Ok(());
@@ -101,7 +117,24 @@ impl AppState {
             // notify every tracker that the task "changed".
             return Ok(());
         }
-        self.commit_task_write(project_id, write, &now).map(|_| ())
+        #[cfg(test)]
+        if let Some(run) = BEFORE_COMPLETION_SAVE.with(|callback| callback.take()) {
+            run();
+        }
+        self.prepare_task_write(&mut write, &now)?;
+        let (observation, additional) = self
+            .tracker_store()?
+            .save_assigned_task_completion(
+                &write.task,
+                &write.events,
+                &write.actor,
+                &now,
+                &authority.intent_id,
+                authority.generation,
+            )
+            .stored()?;
+        self.finish_task_write(project_id, write, observation, additional);
+        Ok(())
     }
 
     /// The task THIS TURN was dispatched under, when an assignment started it.
@@ -124,13 +157,13 @@ impl AppState {
         &mut self,
         entity_id: &str,
         agent_id: &str,
-    ) -> Option<(String, Task)> {
-        let task = self.take_task_completion_authority(entity_id, agent_id)?;
+    ) -> Option<(String, Task, TaskCompletionAuthority)> {
+        let (task, authority) = self.take_task_completion_authority(entity_id, agent_id)?;
         let project_id = self.projects.project_id_of(entity_id)?.to_string();
         if self.tracker_project_path(&project_id).ok()? != task.project_path {
             return None;
         }
-        Some((project_id, task))
+        Some((project_id, task, authority))
     }
 
     /// A merged workspace is being finished: complete its active ordinary tasks.
@@ -164,21 +197,25 @@ impl AppState {
             return;
         };
         let now = crate::store::now_rfc3339();
-        for task in open
+        for candidate in open
             .into_iter()
             .filter(|task| !task.is_finished() && task.links.links_workspace(workspace_id))
         {
-            match self.task_has_review(&task.id) {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(error) => {
-                    eprintln!(
-                        "check review on task {} during workspace finish: {error}",
-                        task.id
-                    );
-                    continue;
-                }
-            }
+            // Finishing a child can clear its parent's stall marker and advance
+            // the parent's row version before we reach it in this loop.
+            let task =
+                match self.reload_workspace_finish_task(&candidate.id, &project_path, workspace_id)
+                {
+                    Ok(Some(task)) => task,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        eprintln!(
+                            "check task {} during workspace finish: {error}",
+                            candidate.id
+                        );
+                        continue;
+                    }
+                };
             let mut write = TaskWrite::by(Actor::User, task);
             super::edits::move_to(
                 &mut write,
@@ -193,11 +230,29 @@ impl AppState {
         }
     }
 
+    fn reload_workspace_finish_task(
+        &self,
+        task_id: &str,
+        project_path: &str,
+        workspace_id: &str,
+    ) -> Result<Option<Task>, String> {
+        let store = self.tracker_store()?;
+        let Some(task) = store.load_tracker_task(task_id).stored()?.filter(|task| {
+            task.project_path == project_path
+                && !task.is_finished()
+                && task.links.links_workspace(workspace_id)
+        }) else {
+            return Ok(None);
+        };
+        Ok((!self.task_has_review(task_id)?).then_some(task))
+    }
+
     fn task_has_review(&self, task_id: &str) -> Result<bool, String> {
-        self.tracker_store()?
+        Ok(self
+            .tracker_store()?
             .load_review(task_id)
-            .map(|review| review.is_some())
-            .map_err(|error| error.to_string())
+            .stored()?
+            .is_some())
     }
 
     /// Every task of the project that links the workspace or the branch,

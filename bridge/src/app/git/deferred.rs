@@ -226,6 +226,14 @@ pub(in crate::app) trait DeferredGitWork: Send {
         None
     }
 
+    /// A tracker comment settles against a fresh task and recipient grant.
+    /// Git validation retains the filesystem lease, never the task grant.
+    fn tracker_comment(
+        &self,
+    ) -> Option<(&str, Option<&crate::app::mcp::McpConversationGeneration>)> {
+        None
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String>;
 
     /// A refused settlement released a checkout that can receive queued turns.

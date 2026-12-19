@@ -71,7 +71,8 @@ describe("the conversation's header on a panel of its own", () => {
     expect(head.dataset.chatHeader).toBe("single");
     const bar = head.querySelector(".chat-head-bar");
     const back = bar.querySelector("button[data-chat-back]");
-    expect(back.textContent.trim()).toBe("Inbox");
+    expect(back.getAttribute("aria-label")).toBe("Back to Inbox");
+    expect(back.textContent.trim()).toBe("");
     expect(back.querySelector("svg")).not.toBeNull();
     const crumbs = [...bar.querySelectorAll(".chat-head-crumbs .chat-head-crumb")].map((crumb) => crumb.textContent);
     expect(crumbs).toEqual(["Build", "mint-agent"]);

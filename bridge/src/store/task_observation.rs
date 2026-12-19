@@ -5,7 +5,8 @@ use super::{
     TaskFilter,
 };
 use crate::reviews::model::ReviewSummary;
-use crate::tracker::{Task, TimelineEntry};
+use crate::tracker::{Assignee, Task, TimelineEntry, DONE_STATUS};
+use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeSet;
 
 pub(crate) struct TrackerTaskPublication {
@@ -34,16 +35,100 @@ pub(crate) struct ParentDigest {
     pub title: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TaskEditFootprint {
+    pub tasks: BTreeSet<String>,
+    pub workspaces: BTreeSet<String>,
+    review: Option<(String, i64)>,
+}
+
+impl TaskEditFootprint {
+    pub(super) fn covers(&self, current: &Self) -> bool {
+        current.tasks.is_subset(&self.tasks)
+            && current.workspaces.is_subset(&self.workspaces)
+            && current.review == self.review
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum TrackerNoticeAnchor {
+    Event(String),
+    Comment(String),
+}
+
 impl ReadTransaction<'_> {
+    pub(crate) fn task_edit_footprint(
+        &self,
+        current: &Task,
+        proposed: &Task,
+    ) -> Result<Option<TaskEditFootprint>, StoreError> {
+        let mut affected = self.tracker_task_neighbors(&current.id)?;
+        if current.title != proposed.title {
+            // The rename updates these inbox rows. A concurrent publication
+            // of one of the children can carry the previous parent digest.
+            self.include_watched_children(current, &mut affected)?;
+        }
+        if let Some(parent) = &current.links.parent_task_id {
+            let ancestors = super::task_stalls::task_ancestor_ids(self.connection(), &current.id)?;
+            if !ancestors.contains(parent) {
+                return Ok(None);
+            }
+            affected.extend(ancestors);
+        }
+        if current.links.parent_task_id != proposed.links.parent_task_id {
+            if let Some(parent) = &proposed.links.parent_task_id {
+                let chain =
+                    crate::tracker::placement::checked_parent_chain(current, parent, |id| {
+                        self.load_tracker_task(id)
+                            .map_err(|error| error.to_string())
+                    })
+                    .map_err(StoreError::TaskEditRejected)?;
+                affected.extend(chain);
+            }
+        }
+        let review = self.review_workspace_version(&current.id)?;
+        let workspaces = current
+            .links
+            .workspace_ids
+            .iter()
+            .chain(&proposed.links.workspace_ids)
+            .chain(review.iter().map(|(workspace, _)| workspace))
+            .cloned()
+            .collect();
+        Ok(Some(TaskEditFootprint {
+            tasks: affected,
+            workspaces,
+            review,
+        }))
+    }
+
+    fn include_watched_children(
+        &self,
+        parent: &Task,
+        affected: &mut BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        let mut statement = self.connection().prepare_cached(
+            "SELECT id FROM tracker_tasks WHERE project_key = ?1
+               AND CASE WHEN json_valid(record) THEN json_extract(record, '$.links.parent_task_id') END = ?2
+               AND json_extract(record, '$.watched') = 1",
+        )?;
+        for child in
+            statement.query_map(params![parent.project_path, parent.id], |row| row.get(0))?
+        {
+            affected.insert(child?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn tracker_task_publication(
         &self,
         task: Task,
-        removed_dependencies: &[String],
+        extra_related: &[String],
     ) -> Result<TrackerTaskPublication, StoreError> {
         let mut related_ids = self.tracker_task_neighbors(&task.id)?;
         let stall_cleared_ancestors = super::sync::task_stall_clears(self.connection(), &task.id)?;
         related_ids.extend(stall_cleared_ancestors.iter().cloned());
-        related_ids.extend(removed_dependencies.iter().cloned());
+        related_ids.extend(extra_related.iter().cloned());
         related_ids.remove(&task.id);
         let mut related = Vec::new();
         for id in related_ids {
@@ -120,6 +205,107 @@ impl ReadTransaction<'_> {
 }
 
 impl Store {
+    pub(crate) fn parent_notice_candidate(
+        &self,
+        child: &Task,
+        parent: &str,
+        agent: &str,
+        move_event: &str,
+    ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let read = ReadTransaction::new(&transaction);
+        let Some(current) = read.load_tracker_task(&child.id)? else {
+            return Ok(None);
+        };
+        if current.project_path != child.project_path
+            || current.status != DONE_STATUS
+            || current.links.parent_task_id.as_deref() != Some(parent)
+        {
+            return Ok(None);
+        }
+        let Some(holder) = read.load_tracker_task(parent)? else {
+            return Ok(None);
+        };
+        if holder.project_path != child.project_path
+            || holder.assignee.as_ref().and_then(Assignee::agent_id) != Some(agent)
+            || super::subtask_events::parent_with_all_required_done(&transaction, &child.id)?
+                .as_deref()
+                != Some(parent)
+        {
+            return Ok(None);
+        }
+        let latest: Option<String> = transaction
+            .query_row(
+                "SELECT event_id FROM tracker_notice_events WHERE task_id = ?1
+                 AND kind = 'moved' ORDER BY sequence DESC LIMIT 1",
+                [&child.id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if latest.as_deref() != Some(move_event) {
+            return Ok(None);
+        }
+        let pending = pending_notice_intent(&read, &holder.id)?;
+        transaction.commit()?;
+        Ok(Some((holder, pending)))
+    }
+
+    /// Explicit untracking retires earlier notices even after re-tracking.
+    /// Automatic end of tracking preserves earlier notices queued for that watch.
+    pub(crate) fn tracker_notice_candidate(
+        &self,
+        task: &Task,
+        anchor: &TrackerNoticeAnchor,
+        agent: &str,
+        finishing: bool,
+    ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let read = ReadTransaction::new(&transaction);
+        let Some(current) = read.load_tracker_task(&task.id)? else {
+            return Ok(None);
+        };
+        if current.project_path != task.project_path {
+            return Ok(None);
+        }
+        let still_tracking = finishing || current.trackers.iter().any(|tracker| tracker == agent);
+        let (id, comment) = match anchor {
+            TrackerNoticeAnchor::Event(id) => (id, false),
+            TrackerNoticeAnchor::Comment(id) => (id, true),
+        };
+        let eligible: bool = transaction
+            .query_row(
+                "WITH planned(sequence) AS (
+                     SELECT sequence FROM tracker_notice_events
+                     WHERE task_id = ?1 AND event_id = ?2 AND NOT ?5
+                     UNION ALL
+                     SELECT preceding_event_sequence FROM tracker_notice_comments
+                     WHERE task_id = ?1 AND comment_id = ?2 AND ?5
+                 )
+                 SELECT NOT EXISTS (
+                     SELECT 1 FROM tracker_notice_events AS newer
+                     WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
+                       AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
+                 ) AND (?4 OR EXISTS (
+                     SELECT 1 FROM tracker_notice_events AS newer
+                     WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
+                       AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
+                 ))
+                 FROM planned",
+                params![task.id, id, agent, still_tracking, comment],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !eligible {
+            return Ok(None);
+        }
+        let pending = pending_notice_intent(&read, &task.id)?;
+        transaction.commit()?;
+        Ok(Some((current, pending)))
+    }
+
     pub(crate) fn watched_tracker_task_observations(
         &self,
         project: &str,
@@ -130,5 +316,103 @@ impl Store {
             ReadTransaction::new(&transaction).watched_tracker_task_observations(project)?;
         transaction.commit()?;
         Ok(observations)
+    }
+}
+
+fn pending_notice_intent(
+    read: &ReadTransaction<'_>,
+    task_id: &str,
+) -> Result<Option<DeliveryIntent>, StoreError> {
+    match read.current_delivery_intent(task_id)? {
+        Some(intent)
+            if intent.state != "delivered" && read.operation(&intent.operation_id)?.is_none() =>
+        {
+            Ok(Some(intent))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tracker::{Actor, TaskEvent, TaskEventKind};
+    use serde_json::json;
+
+    const EARLIER: &str = "2026-12-16T21:31:12.1Z";
+    const LATER: &str = "2026-12-16T21:31:12.12Z";
+    const AGENT: &str = "parent-and-tracker";
+
+    fn move_task(store: &Store, mut task: Task, to: &str, at: &str) -> TaskEvent {
+        let event = TaskEvent::new(
+            &task.id,
+            Actor::User,
+            TaskEventKind::Moved,
+            json!({"from": task.status, "to": to}),
+            at,
+        );
+        task.status = to.into();
+        task.updated_at = at.into();
+        store
+            .save_tracker_task_activity(&task, &[], std::slice::from_ref(&event))
+            .unwrap();
+        event
+    }
+
+    #[test]
+    fn parent_notice_uses_committed_move_order_with_mixed_fractional_precision() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut parent = Task::drafted("/repo", "Parent", Actor::User, EARLIER);
+        parent.assignee = Some(Assignee::Agent {
+            agent_id: AGENT.into(),
+        });
+        let parent = store.create_tracker_task(parent, &[]).unwrap();
+        let mut child = Task::drafted("/repo", "Required child", Actor::User, EARLIER);
+        child.links.parent_task_id = Some(parent.id.clone());
+        let child = store.create_tracker_task(child, &[]).unwrap();
+
+        move_task(&store, child.clone(), "ready", EARLIER);
+        let ready = store.load_tracker_task(&child.id).unwrap().unwrap();
+        let done = move_task(&store, ready, DONE_STATUS, LATER);
+
+        assert!(store
+            .parent_notice_candidate(&child, &parent.id, AGENT, &done.id)
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn tracker_notice_uses_committed_untrack_order_with_mixed_fractional_precision() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut task = Task::drafted("/repo", "Tracked task", Actor::User, EARLIER);
+        task.track(AGENT).unwrap();
+        let task = store.create_tracker_task(task, &[]).unwrap();
+        let untrack = |at| {
+            TaskEvent::new(
+                &task.id,
+                Actor::User,
+                TaskEventKind::Untracked,
+                json!({"agent_id": AGENT}),
+                at,
+            )
+        };
+        // The current row contains the tracker again after each untrack.
+        store.append_tracker_task_event(&untrack(EARLIER)).unwrap();
+        let moved = move_task(&store, task.clone(), "ready", LATER);
+        let anchor = TrackerNoticeAnchor::Event(moved.id);
+        assert!(store
+            .tracker_notice_candidate(&task, &anchor, AGENT, false)
+            .unwrap()
+            .is_some());
+
+        store
+            .append_tracker_task_event(&untrack("2026-12-16T21:31:12.125Z"))
+            .unwrap();
+        assert!(store
+            .tracker_notice_candidate(&task, &anchor, AGENT, false)
+            .unwrap()
+            .is_none());
     }
 }

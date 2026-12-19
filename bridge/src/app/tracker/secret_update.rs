@@ -135,13 +135,12 @@ impl AppState {
         let task = snapshot
             .load_tracker_task_bounded(task_id)?
             .ok_or(StoreError::TaskSecretUnavailable)?;
-        let mut write = self
-            .prepare_task_update(task, params, now, |id| {
-                snapshot
-                    .load_tracker_task(id)
-                    .map_err(task_secret_store_message)
-            })
-            .map_err(StoreError::TaskEditRejected)?;
+        let mut write = Self::prepare_task_update(task, params, now, |id| {
+            snapshot
+                .load_tracker_task(id)
+                .map_err(task_secret_store_message)
+        })
+        .map_err(StoreError::TaskEditRejected)?;
         let mut timeline = snapshot.load_tracker_timeline(task_id)?;
         Self::prepare_task_activity(&mut write, &mut timeline, now);
         self.capture_task_identities_in(snapshot, &mut write.task, &timeline);

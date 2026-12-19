@@ -1,7 +1,10 @@
 //! Branch-specific remote configuration preserved under owned config locks.
 
 use super::super::model::ReviewBranchBinding;
-use super::super::receivers::{git, validate_binding_receiver, with_local_config_locked};
+use super::super::receivers::{
+    git, locks::RecoveryWait, validate_binding_receiver, with_local_config_locked,
+    with_repository_config_locked,
+};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -54,8 +57,17 @@ pub fn configure_remote(binding: &ReviewBranchBinding) -> Result<(), String> {
 }
 
 pub fn cleanup_remote(binding: &ReviewBranchBinding) -> Result<(), String> {
+    let repository =
+        git2::Repository::open(&binding.working_repository).map_err(|error| error.to_string())?;
+    cleanup_remote_in(binding, &repository)
+}
+
+pub(super) fn cleanup_remote_in(
+    binding: &ReviewBranchBinding,
+    repository: &git2::Repository,
+) -> Result<(), String> {
     let expected = configuration(binding)?;
-    with_local_config_locked(&binding.working_repository, |config, local| {
+    with_repository_config_locked(repository, RecoveryWait::Wait, |config, local| {
         validate_configuration(config, binding, &expected)?;
         for (key, value) in expected.iter().rev() {
             if config_values(local, key)? == [value.as_str()] {

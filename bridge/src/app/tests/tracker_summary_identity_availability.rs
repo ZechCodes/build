@@ -73,6 +73,12 @@ fn live_fixture(root: &Path) -> Fixture {
         .unwrap()
         .save_tracker_task_activity(&task, &[], &[])
         .unwrap();
+    let task = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&task.id)
+        .unwrap()
+        .unwrap();
     Fixture {
         app,
         project,

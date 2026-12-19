@@ -220,6 +220,42 @@ fn sent_poll_preserves_a_final_reply_before_the_work_clock_started() {
 }
 
 #[test]
+fn sent_poll_preserves_a_done_report_before_the_work_clock_started() {
+    use crate::thread::MessageOutcome;
+
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    check_waiting_after_send(state, &fixture.keys[0], false, |agent| {
+        let generation = state
+            .lock()
+            .unwrap()
+            .mcp_conversation_generation(A, agent)
+            .unwrap();
+        let reply = super::report_done(state, &generation, REPLY);
+        assert!(reply.is_none(), "{reply:?}");
+
+        let app = state.lock().unwrap();
+        assert!(!app.entity_agents_working(A));
+        let report = app
+            .agent_conversation(A, Some(agent))
+            .unwrap()
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ThreadItem::Message(message)
+                    if message.body == REPLY
+                        && message.outcome == Some(MessageOutcome::Completed) =>
+                {
+                    Some(message.id.clone())
+                }
+                _ => None,
+            })
+            .expect("the done report must be committed before the poll resumes");
+        Some(report)
+    });
+}
+
+#[test]
 fn sent_poll_preserves_a_final_reply_that_stopped_an_existing_clock() {
     let fixture = Fixture::new();
     check_waiting_after_send(&fixture.state, &fixture.keys[0], true, |agent| {

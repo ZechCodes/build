@@ -64,10 +64,11 @@ fn edge(app: &AppState, project: &str, dependent: &Task, blocker: &Task) {
         .unwrap();
 }
 fn intent(app: &AppState, task: &Task) -> crate::store::DeliveryIntent {
-    app.tracker_store()
-        .unwrap()
+    let store = app.tracker_store().unwrap();
+    let task = store.load_tracker_task(&task.id).unwrap().unwrap();
+    store
         .accept_delivery_intent(
-            task,
+            &task,
             &[],
             crate::store::DeliveryIntent {
                 id: String::new(),

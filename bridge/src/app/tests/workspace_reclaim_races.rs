@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod aliases;
 mod lifecycle;
 mod linked_source_sync;
+mod membership;
 mod physical_aliases;
 mod removal_writes;
 mod reviews;

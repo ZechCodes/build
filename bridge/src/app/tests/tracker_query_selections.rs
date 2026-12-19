@@ -160,6 +160,12 @@ fn exact_attention_requires_source_predicate_and_done_cutoff_is_inclusive() {
         let page = list(&mut app, &project, json!({"attention_rule":rule}));
         assert_eq!(page["tasks"][0]["id"], task.id);
     }
+    task = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&task.id)
+        .unwrap()
+        .unwrap();
     task.status = "done".into();
     task.done_at = Some("2026-10-01T00:00:00Z".into());
     app.tracker_store()
@@ -180,6 +186,12 @@ fn exact_attention_requires_source_predicate_and_done_cutoff_is_inclusive() {
             .unwrap()
             .is_empty()
     );
+    task = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&task.id)
+        .unwrap()
+        .unwrap();
     task.status = "backlog".into();
     app.tracker_store()
         .unwrap()
@@ -287,6 +299,12 @@ fn timestamp_gate_checks_whole_project_beyond_candidate_budget_and_clears_on_cor
         json!({"project_id":project,"number":bad.number}),
     ));
     assert_eq!(lookup["result"]["task"]["id"], bad.id);
+    bad = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&bad.id)
+        .unwrap()
+        .unwrap();
     bad.updated_at = "1999-12-31T23:00:00Z".into();
     bad.created_at = bad.updated_at.clone();
     app.tracker_store()
@@ -329,6 +347,12 @@ fn done_timestamp_gate_is_project_wide_and_delete_clears_it() {
             .len(),
         1
     );
+    bad = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&bad.id)
+        .unwrap()
+        .unwrap();
     bad.status = "backlog".into();
     app.tracker_store()
         .unwrap()
@@ -338,6 +362,12 @@ fn done_timestamp_gate_is_project_wide_and_delete_clears_it() {
         list(&mut app, &project, json!({"done_since":0}))["tasks"],
         json!([])
     );
+    bad = app
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&bad.id)
+        .unwrap()
+        .unwrap();
     bad.status = "done".into();
     app.tracker_store()
         .unwrap()

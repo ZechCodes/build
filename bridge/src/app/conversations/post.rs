@@ -97,6 +97,20 @@ impl AppState {
         &mut self,
         frozen: &Value,
     ) -> Result<Value, String> {
+        AgentWrite::inline(self).thread_post_frozen_task(frozen)
+    }
+
+    fn post_to_thread(&mut self, params: &Value, origin: PostOrigin) -> Result<Value, String> {
+        let posted = AgentWrite::inline(self).prepare_post(params, origin)?;
+        self.accept_post(params, posted)
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(in crate::app) fn thread_post_frozen_task(
+        &mut self,
+        frozen: &Value,
+    ) -> Result<Value, String> {
         let origin = PostOrigin {
             operation_id: None,
             authenticated_user: None,
@@ -111,11 +125,8 @@ impl AppState {
                 .map_err(|e| e.to_string())?,
             from_webhook: None,
         };
-        self.post_to_thread(&frozen["params"], origin)
-    }
-
-    fn post_to_thread(&mut self, params: &Value, origin: PostOrigin) -> Result<Value, String> {
-        let posted = AgentWrite::inline(self).prepare_post(params, origin)?;
+        let params = &frozen["params"];
+        let posted = self.prepare_post(params, origin)?;
         self.accept_post(params, posted)
     }
 }

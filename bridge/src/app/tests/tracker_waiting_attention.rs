@@ -445,15 +445,16 @@ fn waiting_reads_bound_reverse_preview_and_share_summaries() {
 }
 
 #[test]
-fn waiting_on_reconciliation_logs_its_store_hold() {
+fn waiting_on_reconciliation_keeps_both_sql_batches_outside_the_app_hold() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, app, _) = tracked(root.path());
     let state = app.shared();
-    let lines = crate::timing::capture_raw_holds_for_test(|| {
-        AppState::pump_waiting_on_changes_for_test(&state).unwrap();
-    });
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("app_lock_hold=tasks.waiting_on.reconcile/125.0 cpu_ms="));
+    let samples = state.lock().unwrap().frame_clock.capture_phases();
+    AppState::pump_waiting_on_changes_for_test(&state).unwrap();
+    let snapshot = samples.snapshot();
+    let reconciliation = &snapshot["other"];
+    assert_eq!(reconciliation["entered.lock"]["count"], 1, "{snapshot}");
+    assert!(reconciliation.get("entered.sql.write").is_none());
 }
 
 #[test]
@@ -1739,6 +1740,87 @@ impl Review6 {
             "close"
         );
     }
+}
+
+#[test]
+fn current_holder_release_commits_while_an_independent_task_is_reserved() {
+    use super::protocol::status::insert_agent_tab;
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use crate::harness::AgentStatus;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let mut fixture = Review6::saved(true);
+    let notice = fixture
+        .store
+        .delivery_notices_ready(1)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let operation_id = notice.admitted.as_ref().unwrap()[0]["params"]["operation_id"]
+        .as_str()
+        .unwrap();
+    let project = fixture
+        .app
+        .project_by_key(&notice.project_path)
+        .unwrap()
+        .id
+        .clone();
+    let unrelated = id(&filed(&mut fixture.app, &project, "Reserved sibling"));
+    fixture.app.delivery_queue.clear_queued();
+    let root = AppState::canonical_root(&fixture.app.runs[&fixture.owner].worktree.path);
+    insert_agent_tab(
+        &mut fixture.app,
+        &root,
+        &fixture.owner,
+        &fixture.agent,
+        DictatedSession::reporting(AgentStatus::Waiting),
+    );
+    let state = fixture.app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let set = ScopeSet::builder()
+        .exclusive(
+            &OwnerChain {
+                task: Some(unrelated),
+                ..OwnerChain::project(project)
+            },
+            ScopeLevel::Task,
+        )
+        .build();
+    let held = state.scopes().try_reserve("independent task", set).unwrap();
+    let weak = Arc::downgrade(&state);
+    let (send, result) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        send.send(crate::app::tracker::delivery_step(&weak, 1))
+            .unwrap();
+    });
+    // The outbox worker can finish its durable post before the delivery
+    // runner takes ownership of the provider handoff.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut progress = None;
+    let (accepted, pending) = loop {
+        let accepted = fixture.store.operation(operation_id).unwrap();
+        let pending = fixture.store.delivery_notices_ready(1).unwrap();
+        if (accepted.is_some() && pending.is_empty())
+            || progress.is_some()
+            || Instant::now() >= deadline
+        {
+            break (accepted, pending);
+        }
+        progress = result.recv_timeout(Duration::from_millis(20)).ok();
+    };
+    drop(held);
+    worker.join().unwrap();
+
+    assert!(
+        accepted.is_some(),
+        "the holder's release waited for the independent task"
+    );
+    assert!(pending.is_empty(), "the release outbox did not settle");
+    assert!(progress
+        .unwrap_or_else(|| result.recv().unwrap())
+        .unwrap()
+        .unwrap());
 }
 
 #[test]

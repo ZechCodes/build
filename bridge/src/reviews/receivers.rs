@@ -274,6 +274,14 @@ pub(crate) fn with_local_config_locked_with_recovery_wait(
     mutate: impl FnOnce(&git2::Config, &mut git2::Config) -> Result<(), String>,
 ) -> Result<(), String> {
     let repository = git2::Repository::open(path).map_err(|error| error.to_string())?;
+    with_repository_config_locked(&repository, recovery_wait, mutate)
+}
+
+pub(crate) fn with_repository_config_locked(
+    repository: &git2::Repository,
+    recovery_wait: locks::RecoveryWait,
+    mutate: impl FnOnce(&git2::Config, &mut git2::Config) -> Result<(), String>,
+) -> Result<(), String> {
     let parent = repository
         .commondir()
         .canonicalize()

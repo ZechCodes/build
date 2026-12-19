@@ -6,6 +6,7 @@ use crate::app::{AppMutex, AppState};
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::{json, Value};
 
+pub(in crate::app) mod completion;
 pub(in crate::app) mod drain;
 pub(in crate::app) mod mcp;
 pub(in crate::app) mod spawn;

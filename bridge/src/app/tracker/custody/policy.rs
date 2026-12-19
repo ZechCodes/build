@@ -60,18 +60,26 @@ pub(super) struct Watch<'a> {
 }
 
 impl Watch<'_> {
+    pub(super) fn activity_agent<'a>(&'a self, facts: &'a CustodyFacts) -> Option<&'a str> {
+        if !matches!(self.reason, Reason::Idle) {
+            return None;
+        }
+        if self.review_author {
+            facts.task.review.as_ref()?.author.as_deref()
+        } else {
+            self.holder.as_deref()
+        }
+    }
+
     pub(super) fn addressed_to(mut self, agent: &str) -> Self {
         self.episode = json!([self.episode, agent]).to_string();
         self
     }
 
     /// Quotes the holder's latest comment, read once the notice is due.
-    pub(super) fn quote_holder(mut self, app: &AppState) -> Result<Self, String> {
+    pub(super) fn quote_holder(mut self, store: &crate::store::Store) -> Result<Self, String> {
         if let Some(agent) = self.holder.as_deref() {
-            self.note = app
-                .tracker_store()?
-                .custody_holder_note(&self.work.id, agent)
-                .stored()?;
+            self.note = store.custody_holder_note(&self.work.id, agent).stored()?;
         }
         Ok(self)
     }
@@ -270,8 +278,20 @@ impl AppState {
         work: &CustodyTask,
         merge: bool,
     ) -> Result<Option<(String, String)>, String> {
-        if let Some(target) = work
-            .assignment_agent
+        if let Some(target) = self.existing_custody_recipient(project, work, merge) {
+            return Ok(Some(target));
+        }
+        self.project_ensure_conversation(&json!({"project_id":project}))?;
+        Ok(self.existing_custody_recipient(project, work, merge))
+    }
+
+    pub(super) fn existing_custody_recipient(
+        &self,
+        project: &str,
+        work: &CustodyTask,
+        merge: bool,
+    ) -> Option<(String, String)> {
+        work.assignment_agent
             .as_deref()
             .and_then(|agent| self.custody_route(project, agent, merge))
             .or_else(|| {
@@ -280,11 +300,6 @@ impl AppState {
                     .and_then(|agent| self.custody_route(project, agent, false))
             })
             .or_else(|| self.custody_pin(project))
-        {
-            return Ok(Some(target));
-        }
-        self.project_ensure_conversation(&json!({"project_id":project}))?;
-        Ok(self.custody_pin(project))
     }
 
     fn custody_route(

@@ -1,4 +1,6 @@
 use super::*;
+use std::sync::Arc;
+use std::time::Duration;
 
 #[test]
 fn blocked_two_revision_handoffs_compare_from_last_accepted_message() {
@@ -93,6 +95,7 @@ fn blocked_two_revision_handoffs_compare_from_last_accepted_message() {
         Some((first.to_string(), 1)),
         "neither waiting revision is a received baseline"
     );
+    let mut blocker = store.load_tracker_task(&blocker.id).unwrap().unwrap();
     blocker.status = "done".into();
     store
         .save_tracker_task_activity(&blocker, &[], &[])
@@ -154,6 +157,46 @@ fn failure_notes(app: &AppState, task_id: &str) -> Vec<crate::tracker::TaskComme
             _ => None,
         })
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn startup_service_recovers_a_failed_revision_notice_without_a_due_dispatch() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let (task_id, revision) =
+        fail_revision(&mut app, &project, "startup notice", "permanent failure");
+    let store = app.store.as_ref().unwrap().clone();
+    assert!(store
+        .pending_review_revision_dispatches()
+        .unwrap()
+        .is_empty());
+    let failure = store
+        .failed_review_revision_notices()
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(failure.snapshot_id, revision);
+    assert!(store
+        .load_tracker_comment(&failure.comment_id)
+        .unwrap()
+        .is_none());
+
+    let shared = app.shared();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !store.failed_review_revision_notices().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("startup must drain persisted failure notices without a due dispatch");
+    let clock = Arc::clone(&shared.lock().unwrap().frame_clock);
+    crate::app::tracker::review_delivery_step(&Arc::downgrade(&shared), &store, &clock)
+        .unwrap()
+        .unwrap();
+    let notes = failure_notes(&shared.lock().unwrap(), &task_id);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].id, failure.comment_id);
+    assert!(notes[0].mentions_user);
 }
 
 #[test]

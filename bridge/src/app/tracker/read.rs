@@ -1,5 +1,6 @@
 //! Task reads combine one SQL snapshot with a small, immutable live overlay.
 use super::{edits, pages, read_source::TaskReadSource, views, StoredAnswer};
+use crate::app::scopes::{owners::OwnerResolveError, OwnerChain};
 use crate::app::session_summaries::Presence;
 use crate::app::{require_str, AppState};
 use crate::store::{TaskFilter, TaskSeek};
@@ -12,6 +13,7 @@ use std::sync::Arc;
 pub(in crate::app) struct TaskReadContext {
     pub(super) project_paths: imbl::OrdMap<String, String>,
     project_ids: Arc<BTreeMap<String, String>>,
+    pub(in crate::app) admission_keys: imbl::HashMap<String, String>,
     sync_project_paths: imbl::OrdMap<String, String>,
     pub(super) identities: super::read_identities::TaskIdentityContext,
     user_session: Presence,
@@ -57,6 +59,7 @@ impl AppState {
             sync_project_paths: project_paths.clone(),
             project_paths,
             project_ids,
+            admission_keys: self.task_admission_keys.borrow().clone(),
             identities: Default::default(),
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
@@ -69,6 +72,7 @@ impl AppState {
             sync_project_paths: project_paths.clone(),
             project_paths,
             project_ids,
+            admission_keys: self.task_admission_keys.borrow().clone(),
             identities: self.task_identity_context(),
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
@@ -77,6 +81,24 @@ impl AppState {
 }
 
 impl TaskReadContext {
+    pub(in crate::app) fn task_scope_owner(
+        &self,
+        task: &str,
+    ) -> Result<OwnerChain, OwnerResolveError> {
+        let key = self
+            .admission_keys
+            .get(task)
+            .ok_or(OwnerResolveError::UnknownRecord)?;
+        let project = self
+            .project_ids
+            .get(key)
+            .ok_or(OwnerResolveError::UnknownProject)?;
+        Ok(OwnerChain {
+            task: Some(task.to_owned()),
+            ..OwnerChain::project(project)
+        })
+    }
+
     pub(in crate::app) fn secret_stage_project_key(&self, project: &str) -> Option<&str> {
         self.project_paths.get(project).map(String::as_str)
     }

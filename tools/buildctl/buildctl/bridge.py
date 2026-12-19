@@ -3,6 +3,7 @@
 from collections import deque
 from contextlib import contextmanager
 import fcntl
+from heapq import merge
 import json
 import os
 from pathlib import Path
@@ -14,12 +15,143 @@ import time
 
 from .migrate import migration_lock
 from .registry import clean_environment, full_sha
-from .runtime import BuildctlError, LogRedactor, digest, redact
+from .runtime import (
+    BuildctlError,
+    LogRedactor,
+    decode_diagnostic_stderr,
+    digest,
+    display_redacted_tail,
+    redact,
+    redact_diagnostic_spans,
+)
 from .service import service_manager
 
 
 CANDIDATE_FILE = "buildctl-candidate"
 PENDING_FILE = "buildctl-pending"
+
+# Bridge install-gate reasons for which pairing or approval can help.
+PAIRING_INSTALL_REFUSALS = (
+    "not installing: this device is not paired to an account",
+    "not installing: this device's pairing is waiting for approval",
+    "not installing: pairing is registered but not approved yet",
+    "not installing: this machine's earlier pairing is no longer valid:",
+    "not installing: the api reports this device approved but owned by no account",
+)
+INSTALL_FAILURE_PREFIXES = ("not installing: ", "install failed: ", "install-service supports ")
+# Only these fixed phrases may be recovered from an ambiguous credential span.
+RECOVERABLE_INSTALL_REASONS = (
+    "install failed: cannot write service unit",
+    "install failed: Permission denied (os error 13)",
+    "install failed: No space left on device (os error 28)",
+    "install failed: Read-only file system (os error 30)",
+    "not installing: could not load identity",
+    "not installing: could not confirm this device's pairing with the api",
+    *PAIRING_INSTALL_REFUSALS,
+)
+
+# Match each maximal candidate run once, even if it contains word boundaries.
+URL_SCHEME_CHAR = r"[a-z0-9+.-]"
+INSTALL_URL_SCHEME = re.compile(rf"(?i)(?<!{URL_SCHEME_CHAR})({URL_SCHEME_CHAR}++)://")
+INSTALL_URL_START = re.compile(r"(?i)\b[a-z]")
+INSTALL_URL_BODY = re.compile(r'''[^\s<>"]++''')
+INSTALL_QUOTED_PATH_START = re.compile(r'''["'](?=(?:~?/|\.\.?/))''')
+INSTALL_PATH_QUOTES = {'"': re.compile(r'\\[\s\S]|"'), "'": re.compile("'")}
+INSTALL_UNQUOTED_PATH_PREFIX = re.compile(
+    r"(?<![\w/])(?:~?/|\.\.?/)|(?<![\w.-])([\w.-]++)(?=/)"
+)
+INSTALL_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
+
+
+def install_url_spans(text):
+    """Mask the authority, path, query and fragment of each complete URL."""
+    end = 0
+    for scheme in INSTALL_URL_SCHEME.finditer(text):
+        if scheme.start() < end:
+            continue
+        start = INSTALL_URL_START.search(text, scheme.start(), scheme.end(1))
+        if start is None:
+            continue
+        body = INSTALL_URL_BODY.match(text, scheme.end())
+        if body is not None:
+            end = body.end()
+            yield start.start(), end
+
+
+def install_path_quote_boundaries(text, quote):
+    # Double-quoted paths support escapes, except an escaped newline.
+    for match in INSTALL_PATH_QUOTES[quote].finditer(text):
+        if match[0] in (quote, "\\\n"):
+            yield match.start(), match[0] == quote
+
+
+def install_quoted_path_spans(text):
+    quotes = {quote: install_path_quote_boundaries(text, quote) for quote in INSTALL_PATH_QUOTES}
+    boundaries = dict.fromkeys(quotes, (-1, False))
+    for opener in INSTALL_QUOTED_PATH_START.finditer(text):
+        quote, start = opener[0], opener.start()
+        while boundaries[quote][0] <= start:
+            boundaries[quote] = next(quotes[quote], (len(text), False))
+        close, valid = boundaries[quote]
+        if valid:
+            yield start, close + 1
+
+
+def install_unquoted_path_spans(text):
+    """A path containing spaces has no reliable end before its line break."""
+    line_end = 0
+    for prefix in INSTALL_UNQUOTED_PATH_PREFIX.finditer(text):
+        start, end = prefix.span()
+        if prefix.start(1) != -1:
+            hidden_path = INSTALL_HIDDEN_PATH_START.search(text, start, end)
+            if hidden_path is None:
+                continue
+            start, end = hidden_path.start(), end + 1  # Include the slash.
+        if line_end <= start:
+            newline = text.find("\n", start)
+            line_end = len(text) if newline == -1 else newline
+        if end < line_end:
+            yield start, line_end
+
+
+def install_location_spans(text):
+    # Prefer the earliest location. For example, a slash inside a quoted path
+    # starts no separate unquoted path that would consume the diagnostic suffix.
+    end = 0
+    for start, stop in merge(
+        install_url_spans(text), install_quoted_path_spans(text), install_unquoted_path_spans(text),
+    ):
+        if start >= end:
+            end = stop
+            yield start, stop
+
+
+def recoverable_install_reason_span(stderr):
+    """Identify fixed failure text in the final nonblank line."""
+    trimmed = stderr.rstrip()
+    last_line = trimmed.splitlines()[-1] if trimmed else ""
+    start = len(trimmed) - len(last_line)
+    for reason in RECOVERABLE_INSTALL_REASONS:
+        if last_line == reason:
+            return start, len(stderr)
+        if last_line.startswith(f"{reason} "):
+            return start, start + len(reason) + 1
+    return len(stderr), len(stderr)
+
+
+def install_diagnostics(stderr: bytes) -> tuple[str, bool]:
+    text, inherited_spans = decode_diagnostic_stderr(stderr)
+    # The last installer failure determines the hint, even outside the display tail.
+    reason = next(
+        (line for line in reversed(text.splitlines()) if line.startswith(INSTALL_FAILURE_PREFIXES)),
+        "",
+    )
+    redacted = redact_diagnostic_spans(
+        text, install_location_spans(text), inherited_spans,
+        recoverable_reason=recoverable_install_reason_span(text),
+    )
+    detail = display_redacted_tail(text, redacted)
+    return re.sub(r"[\udc80-\udcff]", "\ufffd", detail), reason.startswith(PAIRING_INSTALL_REFUSALS)
 
 
 @contextmanager
@@ -273,13 +405,7 @@ class Bridge:
         if install_runtime:
             self.install_runtime(binary, child_env)
         self.service.prepare_install()
-        result = self.runner.run(
-            [str(binary), "install-service"], env=child_env, check=False
-        )
-        if result.returncode:
-            raise BuildctlError(
-                "install failed; if unpaired, run bridge pair, approve on dev, then bridge deploy again"
-            )
+        self.install_service(binary, child_env)
         self.service.reload()
         self.service.stop_for_restart()
         cursor = LogCursor(self.env)  # The old process is stopped before the baseline.
@@ -292,6 +418,19 @@ class Bridge:
         )
         pending.unlink()
         return {**record, "environment": self.env.name, **evidence}
+
+    def install_service(self, binary, child_env):
+        result = self.runner.capture([str(binary), "install-service"], env=child_env, text=False)
+        if not result.returncode:
+            return
+
+        detail, needs_pairing = install_diagnostics(result.stderr)
+        message = [f"install failed (exit {result.returncode})"]
+        if detail.strip():
+            message.append(detail)
+        if needs_pairing:
+            message.append("If unpaired, run bridge pair, approve on dev, then bridge deploy again")
+        raise BuildctlError("\n".join(message))
 
     def install_runtime(self, binary, child_env):
         result = self.runner.run(

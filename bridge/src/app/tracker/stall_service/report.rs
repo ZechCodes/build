@@ -201,6 +201,7 @@ mod tests {
 
     fn task(number: u64, title: &str, stalled: Option<&str>) -> TaskStallFact {
         TaskStallFact {
+            row_version: crate::tracker::TaskRowVersion(0),
             id: format!("task-{number}"),
             number,
             title: title.into(),

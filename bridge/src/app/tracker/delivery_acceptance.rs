@@ -122,9 +122,15 @@ impl AppState {
             admitted: None,
             error: None,
         };
+        let footprint = self.admitted_delivery_footprint(
+            &write.task,
+            &target,
+            &intent.reservation,
+            sender.map(|sender| sender.agent_id),
+        )?;
         let (intent, observation, additional) = self
             .tracker_store()?
-            .accept_delivery_intent_observed(&write.task, &write.events, intent)
+            .accept_delivery_intent_observed(&write.task, &write.events, intent, footprint.as_ref())
             .stored()?;
         write.task = observation.current.task.clone();
         // The resolved dispatch publishes assignment notices when it settles.
@@ -134,7 +140,7 @@ impl AppState {
         if intent.state == "waiting" {
             return self.task_delivery_answer(&intent);
         }
-        self.start_immediate_task_delivery(intent)
+        self.start_immediate_task_delivery(intent, handoff.allow_owned_deferred)
     }
 
     fn saved_delivery_sender(
@@ -180,10 +186,17 @@ impl AppState {
         Ok(existing)
     }
 
-    fn start_immediate_task_delivery(&mut self, intent: DeliveryIntent) -> Result<Value, String> {
+    fn start_immediate_task_delivery(
+        &mut self,
+        intent: DeliveryIntent,
+        allow_owned_deferred: bool,
+    ) -> Result<Value, String> {
         let Some(mut claimed) = self.claim_task_delivery(&intent)? else {
             return self.task_delivery_answer(&intent);
         };
+        if let Some(state) = self.assignment_worker_state(allow_owned_deferred) {
+            return self.defer_immediate_task_delivery(state, claimed);
+        }
         let git = match self.prepare_delivery_resource(&mut claimed) {
             Ok(git) => git,
             Err(error) => {
@@ -191,7 +204,7 @@ impl AppState {
                 return Err(error);
             }
         };
-        self.task_delivery_in_flight.insert(claimed.id.clone());
+        self.mark_task_delivery_in_flight(&claimed);
         if let Some(git) = git {
             let pending = json!({"task_id":claimed.task_id,"workspace_id":claimed.reservation["workspace"]["id"],"pending":true});
             self.deferred_work = Some(crate::app::DeferredWork::Git(Box::new(DeferredGit {
@@ -209,6 +222,44 @@ impl AppState {
         }
         self.finish_task_delivery(claimed.clone(), None, None)?;
         self.completed_task_delivery_answer(&claimed.id)
+    }
+
+    fn assignment_worker_state(
+        &self,
+        allow_owned_deferred: bool,
+    ) -> Option<std::sync::Arc<crate::app::AppMutex>> {
+        #[cfg(test)]
+        if self.inline_deferred {
+            return None;
+        }
+        if !allow_owned_deferred {
+            return None;
+        }
+        self.self_handle.as_ref().and_then(std::sync::Weak::upgrade)
+    }
+
+    fn defer_immediate_task_delivery(
+        &mut self,
+        state: std::sync::Arc<crate::app::AppMutex>,
+        intent: DeliveryIntent,
+    ) -> Result<Value, String> {
+        let id = intent.id.clone();
+        let Some(work) = self.prepare_claimed_delivery(intent)? else {
+            return self.completed_task_delivery_answer(&id);
+        };
+        let pending = json!({"task_id": work.intent.task_id,
+            "workspace_id": work.intent.reservation["workspace"]["id"], "pending": true,
+            "operation_id": work.intent.operation_id});
+        let clock = self.frame_clock.clone();
+        self.deferred_work = Some(crate::app::DeferredWork::TaskDelivery(Box::new(
+            move || {
+                let timer = clock.frame("tasks.delivery.immediate");
+                super::delivery_settlement::run_delivery_work(&state, &timer, work)?;
+                let mut app = crate::app::runtime::agents::scoped::drain::discover(&state, &timer);
+                app.completed_task_delivery_answer(&id)
+            },
+        )));
+        Ok(pending)
     }
 
     fn completed_task_delivery_answer(&mut self, id: &str) -> Result<Value, String> {

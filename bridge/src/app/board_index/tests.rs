@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
+mod external_scan;
+
 use super::{
     AttentionIndex, CacheEffect, CachePublication, DiffCache, DiffCacheEntry, DiffCacheKey,
 };
@@ -40,6 +42,62 @@ fn release_clears_both_claim_sets_after_supersession() {
 
     assert!(!cache.refresh_is_running(&key));
     assert!(cache.claim_refresh(key).is_some());
+}
+
+#[test]
+fn rescanning_an_unchanged_external_checkout_one_second_later_keeps_the_board_quiet() {
+    use crate::git_fixture::{git_in, init_repo};
+    use crate::worktree::{describe_checkout, ExternalWorktree};
+
+    let (dir, repo) = init_repo();
+    let checkout = dir.path().join("wt-age");
+    git_in(
+        &repo,
+        &["worktree", "add", checkout.to_str().unwrap(), "-b", "topic"],
+    );
+    let git = git2::Repository::open(&checkout).unwrap();
+    let commit = git.head().unwrap().peel_to_commit().unwrap();
+    // Use the same per-checkout scan as discover, with a deterministic clock.
+    let now = commit.time().seconds() + 10;
+    let first = describe_checkout(&checkout, "main", now).unwrap();
+    let second = describe_checkout(&checkout, "main", now + 1).unwrap();
+    assert_eq!((first.head_age_seconds, second.head_age_seconds), (10, 11));
+    assert_eq!(
+        ExternalWorktree {
+            head_age_seconds: first.head_age_seconds,
+            ..second.clone()
+        },
+        first,
+        "only the displayed age may differ"
+    );
+
+    let mut cache = DiffCache::default();
+    let project = "project-1".to_string();
+    cache.register_project(project.clone());
+    let mut publish = |row, at| {
+        let claim = cache
+            .claim_refresh(DiffCacheKey::ExternalScan(project.clone()))
+            .unwrap();
+        cache.publish_refresh(
+            claim,
+            Some(DiffCacheEntry::ExternalScan {
+                project_id: project.clone(),
+                worktrees: vec![row],
+            }),
+            at,
+        )
+    };
+    let start = Instant::now();
+    assert_eq!(publish(first, start), vec![CacheEffect::BoardChanged]);
+    assert_eq!(
+        publish(second, start + Duration::from_secs(1)),
+        Vec::<CacheEffect>::new(),
+        "HEAD aging from 10 to 11 seconds should not change the board"
+    );
+    let scan = cache.external_scan_cache(&project).unwrap();
+    assert_eq!(scan.changed_at, start);
+    assert_eq!(scan.scanned_at, start + Duration::from_secs(1));
+    assert_eq!(scan.worktrees[0].head_age_seconds, 11);
 }
 
 #[test]

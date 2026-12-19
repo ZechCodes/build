@@ -7,11 +7,14 @@ use crate::app::{
 };
 use crate::isolation::{Isolation, IsolationAvailability};
 use crate::lifecycle::{PendingRow, WorktreeChange};
-use crate::timing::LoggedAppLock;
+use crate::timing::{FrameTimer, LoggedAppLock};
 use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
+
+mod board_timing;
+pub(in crate::app) use board_timing::{BoardNoticePhase, BoardNoticeTiming};
 
 /// Bounded log labels, captured before the worker consumes the job.
 #[derive(Clone, Copy)]
@@ -102,6 +105,8 @@ pub(in crate::app) enum DeferredWork {
     External(Box<dyn FnOnce() -> Result<Value, String> + Send>),
     /// A source edit that makes its own guarded claims and returns a settled reply.
     SourceEdit(Box<dyn FnOnce() -> Result<Value, String> + Send>),
+    /// Assignment work owns its resource and recipient admissions.
+    TaskDelivery(Box<dyn FnOnce() -> Result<Value, String> + Send>),
 }
 
 /// How the drain holds a deferred reply to the result type `api/v1` declares
@@ -150,6 +155,32 @@ pub(in crate::app) struct DeferredDone {
     filesystem: Option<FilesystemLease>,
 }
 
+impl DeferredDone {
+    pub(in crate::app) fn lock_settlement<'a>(
+        &self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+    ) -> crate::timing::LockedFor<'a, AppState> {
+        if matches!(self.outcome, DeferredOutcome::TaskDelivery(_)) {
+            return crate::app::runtime::agents::scoped::drain::discover(state, timer);
+        }
+        if let DeferredOutcome::Git { git, .. } = &self.outcome {
+            if let Some((task_id, caller)) = git.call.tracker_comment() {
+                if let Ok(app) =
+                    state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
+                {
+                    return crate::app::tracker::scoped::mutation::Mutation::for_task(
+                        task_id, caller,
+                    )
+                    .claim(state, timer, app)
+                    .unwrap_or_else(|| timer.lock(state));
+                }
+            }
+        }
+        timer.lock(state)
+    }
+}
+
 #[cfg(test)]
 impl DeferredDone {
     /// Answer something else than the implementation did — how a test stands
@@ -157,7 +188,9 @@ impl DeferredDone {
     /// `api/v1` declares for it.
     pub(in crate::app) fn answer_instead(&mut self, value: Value) {
         match &mut self.outcome {
-            DeferredOutcome::Git { result, .. } | DeferredOutcome::Read(result) => {
+            DeferredOutcome::Git { result, .. }
+            | DeferredOutcome::Read(result)
+            | DeferredOutcome::TaskDelivery(result) => {
                 *result = Ok(value);
             }
             DeferredOutcome::Watch(reply) => *reply = value,
@@ -182,7 +215,7 @@ impl DeferredWork {
                 }
                 Some(app.claim_filesystem_paths(paths))
             }
-            Self::Watch(_) | Self::SourceEdit(_) => None,
+            Self::Watch(_) | Self::SourceEdit(_) | Self::TaskDelivery(_) => None,
             Self::Lifecycle(job) => Some(match job.filesystem_paths() {
                 Some(paths) => app.claim_filesystem_paths(paths.iter().map(|path| path.as_path())),
                 None => app.claim_device_filesystem(),
@@ -194,7 +227,11 @@ impl DeferredWork {
         match self {
             Self::Lifecycle(_) => true,
             Self::Git(git) => git.registry_change,
-            Self::Read(_) | Self::Watch(_) | Self::External(_) | Self::SourceEdit(_) => false,
+            Self::Read(_)
+            | Self::Watch(_)
+            | Self::External(_)
+            | Self::SourceEdit(_)
+            | Self::TaskDelivery(_) => false,
         }
     }
     /// The lock-free phase. Consumes the work so nothing can run it twice.
@@ -218,6 +255,7 @@ impl DeferredWork {
             }
             Self::Watch(watch) => DeferredOutcome::Watch(watch.run()),
             Self::External(read) | Self::SourceEdit(read) => DeferredOutcome::Read(read()),
+            Self::TaskDelivery(deliver) => DeferredOutcome::TaskDelivery(deliver()),
         }
     }
 }
@@ -262,6 +300,7 @@ pub(in crate::app) enum DeferredOutcome {
         result: Result<Value, String>,
     },
     Read(Result<Value, String>),
+    TaskDelivery(Result<Value, String>),
     /// The subscribe/unsubscribe reply, watchers reconciled.
     Watch(Value),
 }
@@ -839,7 +878,9 @@ impl AppState {
         if match &done.outcome {
             DeferredOutcome::Lifecycle(_) => true,
             DeferredOutcome::Git { git, .. } => git.registry_change,
-            DeferredOutcome::Read(_) | DeferredOutcome::Watch(_) => false,
+            DeferredOutcome::Read(_)
+            | DeferredOutcome::TaskDelivery(_)
+            | DeferredOutcome::Watch(_) => false,
         } {
             self.active_device_registry_jobs -= 1;
         }
@@ -856,8 +897,9 @@ impl AppState {
         let mutating = match &done {
             DeferredOutcome::Lifecycle(_) => true,
             DeferredOutcome::Git { git, .. } => git.invalidates,
-            DeferredOutcome::Read(_) => false,
-            DeferredOutcome::Watch(_) => false,
+            DeferredOutcome::Read(_)
+            | DeferredOutcome::TaskDelivery(_)
+            | DeferredOutcome::Watch(_) => false,
         };
         let queued_before = self.delivery_queue.checkpoint();
         let (applied, wake_delivery) = self.settle_deferred_outcome(done);
@@ -901,7 +943,9 @@ impl AppState {
                 (answer, wake)
             }
             // A read writes nothing back: its answer is the whole result.
-            DeferredOutcome::Read(result) => (result, false),
+            DeferredOutcome::Read(result) | DeferredOutcome::TaskDelivery(result) => {
+                (result, false)
+            }
             DeferredOutcome::Watch(reply) => (Ok(reply), false),
         }
     }
@@ -1223,13 +1267,41 @@ impl AppState {
     /// next board item carries that list in full. Every other board note
     /// moves rows, which ride their own items.
     pub(in crate::app) fn note_board_lists_changed(&self, lists: crate::changes::BoardLists) {
+        self.mark_registry_for_board_lists(lists);
+        self.settle_device_lifecycle();
+        self.note_board_lists_while_reconciling(lists);
+    }
+
+    fn mark_registry_for_board_lists(&self, lists: crate::changes::BoardLists) {
         if lists.projects || lists.workspaces || lists.environments {
             if let Err(error) = self.mark_device_lifecycle_dirty() {
                 eprintln!("device sync registry observation: {error}");
             }
         }
-        self.settle_device_lifecycle();
-        self.note_board_lists_while_reconciling(lists);
+    }
+
+    pub(in crate::app) fn settle_source_sync_publication(
+        &self,
+        mut lists: crate::changes::BoardLists,
+        status_changed: bool,
+        timing: &mut BoardNoticeTiming,
+    ) -> bool {
+        let registry_pending = self.device_lifecycle_dirty.get();
+        if registry_pending {
+            let mut ran_registry = false;
+            timing.measure(BoardNoticePhase::RegistryReconcile, || {
+                self.settle_device_lifecycle_observed(|| ran_registry = true);
+            });
+            timing.registry_runs += usize::from(ran_registry);
+        }
+        if !lists.is_empty() {
+            timing.board_calls += 1;
+            lists.merge(crate::changes::BoardLists::PROJECTS);
+            self.note_board_lists_while_reconciling_observed(lists, timing);
+        } else if status_changed {
+            self.note_source_sync_status_changed();
+        }
+        !lists.is_empty() || status_changed || registry_pending
     }
 
     pub(in crate::app) fn note_board_lists_while_reconciling(
@@ -1240,9 +1312,28 @@ impl AppState {
             self.publish_read_metadata();
             self.changes.note_board_lists(lists);
         }
-        // An entity may have arrived with a checkout or left with one: the
-        // watchers follow the board, off this mutex.
+        // An entity may have arrived with a checkout or left with one:
+        // the watchers follow the board, off this mutex.
         self.watchers.board_moved(self.worktree_roots());
+    }
+
+    fn note_board_lists_while_reconciling_observed(
+        &self,
+        lists: crate::changes::BoardLists,
+        timing: &mut BoardNoticeTiming,
+    ) {
+        let deferred = timing.measure(BoardNoticePhase::NoticeWatchers, || {
+            self.defer_maintenance_notice(lists)
+        });
+        if !deferred {
+            self.publish_read_metadata_observed(timing);
+        }
+        timing.measure(BoardNoticePhase::NoticeWatchers, || {
+            if !deferred {
+                self.changes.note_board_lists(lists);
+            }
+            self.watchers.board_moved(self.worktree_roots());
+        });
     }
 
     /// One entity's detail moved: its thread, stages, git state or diff. The

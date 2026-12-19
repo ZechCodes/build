@@ -69,8 +69,9 @@ a pairing candidate in `buildctl-candidate`, an unverified attempt marker in
 `buildctl-pending`, and a management lock in
 `buildctl.lock`. No identity contents are read or printed. Known secret fields
 and inherited credential values are redacted from public output. Failed Cargo
-builds and unexpected deployment worker failures show up to 40 redacted lines
-of stderr. Other subprocess failure diagnostics are suppressed. Pairing emits only the expected public
+builds, failed service installs, and unexpected deployment worker failures
+show up to 40 redacted lines of stderr. Other subprocess failure diagnostics
+are suppressed. Pairing emits only the expected public
 approve link while the bridge waits for approval. All inherited `BRIDGE_*`
 variables are removed from both Cargo build and bridge invocations; channel and origins are
 set from the registry. The parent shell's environment stays unchanged.
@@ -108,8 +109,10 @@ atomically, and removes the worktree. Successful builds stay quiet; failed build
 show the last 40 sanitized stderr lines so compiler errors can be diagnosed.
 Individual lines over 4 KiB are omitted before redaction to keep huge generated
 source lines from stalling diagnostic handling.
-Staged binaries are immutable and reused for the same commit. Installer
-stdout/stderr are suppressed. After installation,
+Staged binaries are immutable and reused for the same commit. The service
+installer runs quietly on success. On failure buildctl reports its exit code
+and redacted stderr. Undecodable bytes that remain after redaction appear as
+replacement characters. After installation,
 systemd is reloaded, the dev unit is stopped, log positions are sampled, and the
 unit starts again. Up to 60 seconds are allowed for an active unit, the running
 executable's SHA-256 matching the staged binary, and fresh transport evidence.

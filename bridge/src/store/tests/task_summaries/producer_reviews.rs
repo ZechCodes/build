@@ -208,7 +208,9 @@ fn deciding_user_assignment_yields_to_author_until_the_next_revision() {
         task.read_through = Some(explicit.id.clone());
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
         assert!(asked(), "reading leaves the ask pending");
-        store.dismiss_task_ask(&task.id, &explicit.id).unwrap();
+        store
+            .dismiss_task_ask(&task.project_path, &task.id, &explicit.id)
+            .unwrap();
         assert!(!asked(), "dismissing the ask leaves the author in charge");
         let current = store.load_review(&task.id).unwrap().unwrap();
         let mut next = snapshot();

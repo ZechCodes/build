@@ -35,8 +35,12 @@ pub(in crate::app) use completion_authority::{
 mod deferred_delivery;
 mod deferred_resources;
 mod delivery_acceptance;
+pub(in crate::app) mod delivery_admission;
 mod delivery_notices;
 mod delivery_service;
+mod delivery_settlement;
+#[cfg(test)]
+pub(in crate::app) use delivery_service::{delivery_step, review_delivery_step};
 mod dispatch;
 #[cfg(test)]
 pub(in crate::app) use deferred_delivery::DeferredDeliveryBoundary;
@@ -116,6 +120,25 @@ pub(in crate::app) struct TaskWrite {
 }
 
 impl TaskWrite {
+    fn apply_publication(
+        &mut self,
+        observation: &crate::store::TrackerTaskPublication,
+        additional: Vec<TaskEvent>,
+    ) {
+        self.task = observation.current.task.clone();
+        if self.task.status == crate::tracker::CLOSED_STATUS
+            && additional
+                .iter()
+                .any(|event| event.kind == TaskEventKind::ReviewCompleted)
+        {
+            self.events.retain(|event| {
+                event.kind != TaskEventKind::Moved
+                    || event.payload["to"] != crate::tracker::DONE_STATUS
+            });
+        }
+        self.events.extend(additional);
+    }
+
     /// A write, and who is making it.
     fn by(actor: Actor, task: Task) -> TaskWrite {
         TaskWrite {
@@ -223,14 +246,13 @@ impl AppState {
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
-        let write = self.prepare_task_update(task, params, now, |id| {
+        let write = Self::prepare_task_update(task, params, now, |id| {
             self.tracker_store()?.load_tracker_task(id).stored()
         })?;
         self.commit_task_write(&project_id, write, now)
     }
 
     fn prepare_task_update(
-        &self,
         task: Task,
         params: &Value,
         now: &str,
@@ -289,6 +311,7 @@ impl AppState {
             return self.defer_task_comment(comments::DeferredCommentWrite {
                 project_id,
                 comment,
+                caller: None,
                 expected_review_version: metadata.expected_review_version,
                 check,
                 post: None,
@@ -423,18 +446,7 @@ impl AppState {
         observation: crate::store::TrackerTaskPublication,
         additional: Vec<TaskEvent>,
     ) -> Value {
-        write.task = observation.current.task.clone();
-        if write.task.status == crate::tracker::CLOSED_STATUS
-            && additional
-                .iter()
-                .any(|event| event.kind == TaskEventKind::ReviewCompleted)
-        {
-            write.events.retain(|event| {
-                event.kind != TaskEventKind::Moved
-                    || event.payload["to"] != crate::tracker::DONE_STATUS
-            });
-        }
-        write.events.extend(additional);
+        write.apply_publication(&observation, additional);
         self.publish_observed_task_write(project_id, &write, &observation);
         json!({ "task": self.observed_task_json(project_id, &observation.current) })
     }
@@ -459,6 +471,16 @@ impl AppState {
     }
 
     fn publish_observed_task_write(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+        publication: &crate::store::TrackerTaskPublication,
+    ) {
+        self.publish_task_write_observation(project, write, publication);
+        self.deliver_task_write(project, write);
+    }
+
+    fn publish_task_write_observation(
         &mut self,
         project: &str,
         write: &TaskWrite,
@@ -489,7 +511,6 @@ impl AppState {
             self.changes
                 .note_board_lists(crate::changes::BoardLists::WORKSPACES);
         }
-        self.deliver_task_write(write);
     }
 
     fn note_observed_tasks_changed(
@@ -498,13 +519,24 @@ impl AppState {
         publication: &crate::store::TrackerTaskPublication,
     ) {
         let counts_changed = self.refresh_project_list_counts(project);
+        self.publish_observed_task_rows(project, publication);
+        self.note_project_list_counts(counts_changed);
+    }
+
+    fn publish_observed_task_rows(
+        &self,
+        project: &str,
+        publication: &crate::store::TrackerTaskPublication,
+    ) {
         let observations = std::iter::once(&publication.current).chain(publication.related.iter());
+        self.note_task_admission_keys(observations.clone().map(|observation| {
+            (
+                observation.task.id.as_str(),
+                observation.task.project_path.as_str(),
+            )
+        }));
         let mut changed = publication.stall_cleared_ancestors.clone();
         for observation in observations {
-            self.task_admission_keys.borrow_mut().insert(
-                observation.task.id.clone(),
-                observation.task.project_path.clone(),
-            );
             changed.push(observation.task.id.clone());
             if let Some(parent) = observation
                 .review
@@ -523,7 +555,6 @@ impl AppState {
             self.publish_task_snapshot_projection();
         }
         self.changes.note_tasks(project, &changed);
-        self.note_project_list_counts(counts_changed);
     }
 
     /// Deliver side effects only after the task and its activity are durable.
@@ -532,7 +563,7 @@ impl AppState {
     fn publish_task_write(&mut self, project_id: &str, write: &TaskWrite) {
         self.note_tasks_changed(project_id, &write.task.id);
         self.invalidate_task_parents(project_id, write);
-        self.deliver_task_write(write);
+        self.deliver_task_write(project_id, write);
     }
 
     fn invalidate_task_parents(&self, project: &str, write: &TaskWrite) {
@@ -547,13 +578,13 @@ impl AppState {
         }
     }
 
-    fn deliver_task_write(&mut self, write: &TaskWrite) {
+    fn deliver_task_write(&mut self, project: &str, write: &TaskWrite) {
         if write.finishes_a_workspace_task() {
             self.nudge_workspace_reclaim();
         }
         // A failed conversation write cannot turn a durable task change into
         // a refusal.
-        self.notify_trackers(write);
+        self.notify_trackers(project, write);
         self.tell_parent_when_required_done(write);
         self.push_task_news(write);
         self.say_what_the_agent_did(write);
@@ -563,8 +594,8 @@ impl AppState {
     ///
     /// What happens to a task's workspace (#135) — Build noticing it went
     /// quiet, Build dropping its build output, somebody reclaiming it — is
-    /// bookkeeping about the workspace, not a change to the task. The record
-    /// is saved as it stands, so the task keeps its place in every list, and
+    /// bookkeeping about the workspace. The append leaves the task in its
+    /// place in every list, and
     /// its watchers are not told: the project agent hears about quiet
     /// workspaces in one notice for the whole sweep, and whoever reclaimed one
     /// already knows.
@@ -575,13 +606,13 @@ impl AppState {
         kind: TaskEventKind,
         payload: Value,
     ) -> Result<(), String> {
-        let (project_id, task) = self.tracker_task(task_id)?;
+        let (project_id, _) = self.tracker_task(task_id)?;
         let now = crate::store::now_rfc3339();
-        let event = TaskEvent::new(&task.id, actor.clone(), kind, payload, &now);
+        let event = TaskEvent::new(task_id, actor.clone(), kind, payload, &now);
         self.tracker_store()?
-            .save_tracker_task_activity(&task, &[], &[event])
+            .append_tracker_task_event(&event)
             .stored()?;
-        self.note_tasks_changed(&project_id, &task.id);
+        self.note_tasks_changed(&project_id, task_id);
         Ok(())
     }
 
@@ -632,39 +663,9 @@ impl AppState {
         if write.task.links.parent_task_id.as_deref() == Some(parent_id) {
             return Ok(false);
         }
-        Self::refuse_parent_cycle(&write.task, parent_id, load_parent)?;
+        crate::tracker::placement::checked_parent_chain(&write.task, parent_id, load_parent)?;
         write.task.links.parent_task_id = Some(parent_id.to_string());
         Ok(true)
-    }
-
-    /// Walk up from the proposed parent: reaching this task would close a
-    /// loop. Bounded by the chain it walks, which a refusal keeps acyclic.
-    fn refuse_parent_cycle(
-        task: &Task,
-        parent_id: &str,
-        mut load_parent: impl FnMut(&str) -> Result<Option<Task>, String>,
-    ) -> Result<(), String> {
-        let mut at = Some(parent_id.to_string());
-        let mut seen = 0usize;
-        while let Some(id) = at {
-            if id == task.id {
-                return Err(format!(
-                    "task {parent_id} is already below this one — a parent link cannot close a loop"
-                ));
-            }
-            let Some(next) = load_parent(&id)? else {
-                return Err(format!("unknown parent_task_id: {parent_id}"));
-            };
-            if next.project_path != task.project_path {
-                return Err(format!("task {parent_id} is not in this task's project"));
-            }
-            seen += 1;
-            if seen > crate::tracker::MAX_LINKS_PER_KIND {
-                return Err("parent chain is too deep".to_string());
-            }
-            at = next.links.parent_task_id;
-        }
-        Ok(())
     }
 
     /// Refuse a link that names something of another project. A link is what
@@ -678,6 +679,14 @@ impl AppState {
                     .ok_or_else(|| format!("unknown workspace_id: {value}"))?;
                 if workspace.project_id != project_id {
                     return Err(format!("workspace {value} is not in project {project_id}"));
+                }
+                self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Workspace(value.into()));
+                // The registry retains the workspace and its aliases until
+                // deletion settles. A probe can still lose to a link, but
+                // the checkout removal lease already owns this boundary.
+                if self.checkout_removal_blocks_writers(&self.cached_snapshot_root(&workspace.root))
+                {
+                    return Err(crate::reclaim::BUSY.into());
                 }
             }
             "conversation_id" => {
@@ -752,9 +761,7 @@ impl AppState {
     pub(in crate::app) fn note_tasks_changed(&self, project_id: &str, task_id: &str) {
         let mut changed = vec![task_id.to_string()];
         if let Some(project) = self.projects.get(project_id) {
-            self.task_admission_keys
-                .borrow_mut()
-                .insert(task_id.into(), project.project_key.clone());
+            self.note_task_admission_keys([(task_id, project.project_key.as_str())]);
             if let Some(store) = &self.store {
                 match store.task_stall_ancestor_ids(&project.project_key, task_id) {
                     Ok(ancestors) => changed.extend(ancestors),
@@ -771,6 +778,21 @@ impl AppState {
         }
         self.changes.note_tasks(project_id, &changed);
         self.note_project_list_counts(counts_changed);
+    }
+
+    fn note_task_admission_keys<'a>(&self, entries: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        let mut keys = self.task_admission_keys.borrow_mut();
+        let mut changed = false;
+        for (task, project) in entries {
+            if keys.get(task).map(String::as_str) != Some(project) {
+                self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(task.to_owned()));
+                keys.insert(task.to_owned(), project.to_owned());
+                changed = true;
+            }
+        }
+        if changed {
+            self.publish_task_admission_keys(&keys);
+        }
     }
 
     fn refresh_project_list_counts(&self, project: &str) -> bool {

@@ -1,6 +1,8 @@
 """Exercise the real CLI and worker with no access to host service commands."""
 
 import json
+import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -125,16 +127,268 @@ def test_surviving_caller_gets_verification_result(tmp_path, isolated):
 
 def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
     state, env = isolated
-    (tmp_path / "install-service").write_text("echo private-error >&2\nexit 1\n")
+    (tmp_path / "install-service").write_text(
+        "echo 'install failed: cannot write service unit token=hidden-value' >&2\nexit 1\n"
+    )
     result = subprocess.run(
         [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 1
     assert not result.stdout
-    assert "bridge pair" in result.stderr
+    assert "install failed: cannot write service unit token=[redacted]" in result.stderr
+    assert "bridge pair" not in result.stderr
     assert "systemd-run" not in result.stderr
-    assert "private-error" not in result.stderr
+    assert "hidden-value" not in result.stderr
     assert not (state / "stopped").exists()
+
+
+def test_worker_reports_install_failure_with_undecodable_output(tmp_path, isolated):
+    state, env = isolated
+    env["FIXTURE_SECRET"] = os.fsdecode(b"fixture-\xff-value")
+    (tmp_path / "install-service").write_text(
+        "printf 'private stdout \\377\\n'\n"
+        "printf 'helper note \\377\\nfixture-\\377-value\\n' >&2\n"
+        "echo 'install failed: cannot write service unit' >&2\n"
+        "exit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        "buildctl: install failed (exit 7)",
+        "helper note \ufffd",
+        "[redacted]",
+        "install failed: cannot write service unit",
+    ]
+    assert not (state / "stopped").exists()
+
+
+@pytest.mark.parametrize(
+    ("credential", "diagnostic"),
+    [
+        (b"\xa9fixture-first\r\nfixture-second", r"\303\251fixture-first\r\nfixture-second"),
+        (b"fixture-first\r\nfixture-second\xc3", r"fixture-first\nfixture-second\303\251"),
+    ],
+    ids=["starts-inside-code-point", "ends-inside-code-point"],
+)
+def test_worker_masks_inherited_bytes_that_join_utf8_neighbors(tmp_path, isolated, credential, diagnostic):
+    _, env = isolated
+    env["FIXTURE_SECRET"] = os.fsdecode(credential)
+    (tmp_path / "install-service").write_text(
+        f"printf 'helper {diagnostic} done\\n' >&2\n"
+        "echo 'install failed: cannot write service unit' >&2\n"
+        "exit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        "buildctl: install failed (exit 7)",
+        "helper [redacted]",
+        "[redacted] done",
+        "install failed: cannot write service unit",
+    ]
+
+
+def test_worker_redacts_install_urls_and_paths_before_reporting_failure(tmp_path, isolated):
+    state, env = isolated
+    url = "https://fixture-user:fixture-url-value@bridge.example.invalid/status"
+    pair_link = "https://bridge.example.invalid/app/#/pair/FAKE-CODE"
+    identity = state / "private directory" / "identity.json"
+    lines = [
+        f"status request to {url} failed",
+        f"approval link {pair_link}",
+        f"using state root {state / 'unquoted subdir'}",
+        f"not installing: could not load identity from {json.dumps(str(identity))}: permission denied",
+    ]
+    arguments = shlex.join(lines)
+    (tmp_path / "install-service").write_text(
+        f"echo 'private stdout'\nprintf '%s\\n' {arguments} >&2\nexit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "buildctl: install failed (exit 7)" in result.stderr
+    assert "could not load identity from [redacted]: permission denied" in result.stderr
+    for private in (
+        "fixture-user", "fixture-url-value", "FAKE-CODE", str(state),
+        "unquoted subdir", "private directory", "private stdout",
+    ):
+        assert private not in result.stderr
+    assert "bridge pair" not in result.stderr
+
+
+@pytest.mark.parametrize("location_kind", ["url", "path"])
+def test_worker_redacts_entire_quoted_password_with_location(tmp_path, isolated, location_kind):
+    state, env = isolated
+    if location_kind == "url":
+        value = "'first-fragment middle-fragment https://bridge.example.invalid/last-fragment'"
+    else:
+        value = f'"first-fragment middle-fragment {state / "last-fragment"}"'
+    failure = shlex.quote(f"install failed: permission denied password={value}")
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {failure} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "install failed: permission denied password=[redacted]" in result.stderr
+    for fragment in ("first-fragment", "middle-fragment", "last-fragment"):
+        assert fragment not in result.stderr
+
+
+@pytest.mark.parametrize(("kind", "command"), [("url", "deploy"), ("path", "rollback")])
+def test_worker_hides_location_fragments_in_unquoted_fields(tmp_path, isolated, kind, command):
+    state, env = isolated
+    field = (
+        "token=https://fixture-user:fixture-pass;fixture-suffix@bridge.example.invalid/status"
+        if kind == "url"
+        else f"identity_file={state}/fixture folder/private-fixture-file"
+    )
+    failure = shlex.quote(f"install failed: permission denied {field}")
+    attempts = tmp_path / "install-attempts"
+    records = state / "buildctl.json"
+    original_records = records.read_bytes()
+    (tmp_path / "install-service").write_text(
+        f"printf x >> {shlex.quote(str(attempts))}\nprintf '%s\\n' {failure} >&2\nexit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, command], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "install failed (exit 7)" in result.stderr
+    assert "permission denied" in result.stderr
+    for fragment in (
+        "fixture-user", "fixture-pass", "fixture-suffix", "bridge.example.invalid",
+        str(state), "fixture folder", "private-fixture-file",
+    ):
+        assert fragment not in result.stderr
+    assert attempts.read_text() == "x"
+    assert records.read_bytes() == original_records
+    assert not (state / "stopped").exists()
+
+
+@pytest.mark.parametrize("extra_lines", [0, 40])
+def test_worker_keeps_pairing_hint_with_inherited_channel(tmp_path, isolated, extra_lines):
+    _, env = isolated
+    env["BRIDGE_SECRET_CHANNEL"] = "dev"
+    refusal = "not installing: this device is not paired to an account"
+    stderr = shlex.join([refusal, *(["installer note"] * extra_lines)])
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 1\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert "run bridge pair, approve on dev, then bridge deploy again" in result.stderr
+    assert (refusal in result.stderr) == (extra_lines == 0)
+
+
+@pytest.mark.parametrize(
+    "credential_kind", ["inherited", "bearer", "double-quoted", "single-quoted"]
+)
+@pytest.mark.parametrize("evicted_lines", [0, 1, 2])
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_worker_hides_multiline_credential_across_tail_boundary(
+    tmp_path, isolated, credential_kind, evicted_lines, ending,
+):
+    _, env = isolated
+    fragments = ["fixture-multiline-start", "fixture-multiline-continuation"]
+    if evicted_lines == 2:
+        fragments[1:1] = ["fixture-middle-first", "fixture-middle-second"]
+    middle = fragments[1:-1]
+    credential_lines = {
+        "inherited": fragments,
+        "bearer": ["Authorization: Bearer", *([""] * len(middle)), fragments[-1]],
+        "double-quoted": [f'password="{fragments[0]}', *middle, f'{fragments[-1]}"'],
+        "single-quoted": [f"token='{fragments[0]}", *middle, f"{fragments[-1]}'"],
+    }[credential_kind]
+    if credential_kind == "inherited":
+        env["FIXTURE_SECRET"] = ending.join(fragments)
+    note_count = 39 - len(credential_lines) + evicted_lines
+    failure = "install failed: cannot write service unit"
+    stderr = ending.join([*credential_lines, *(["installer note"] * note_count), failure]) + ending
+    (tmp_path / "install-service").write_text(f"printf '%s' {shlex.quote(stderr)} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert all(fragment not in result.stderr for fragment in fragments)
+    output_lines = result.stderr.splitlines()
+    assert output_lines[0] == "buildctl: install failed (exit 7)"
+    assert output_lines[-1] == failure
+    assert output_lines.count("installer note") == note_count
+    assert len(output_lines) == 41
+
+
+@pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
+@pytest.mark.parametrize("continuation_lines", [1, 39, 42])
+def test_worker_recovers_failure_after_unterminated_credential(
+    tmp_path, isolated, quote, continuation_lines,
+):
+    _, env = isolated
+    failure = "install failed: cannot write service unit"
+    stderr = shlex.join([
+        f"password={quote}fixture-opening",
+        *(["fixture-continuation"] * continuation_lines),
+        failure,
+    ])
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "fixture-" not in result.stderr
+    assert result.stderr.splitlines()[-1] == failure
+    assert "bridge pair" not in result.stderr
+
+
+@pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
+@pytest.mark.parametrize("known_reason", [False, True])
+def test_worker_keeps_ambiguous_failure_suffix_hidden(tmp_path, isolated, quote, known_reason):
+    _, env = isolated
+    reason = "install failed: cannot write service unit" if known_reason else "install failed:"
+    stderr = shlex.join([
+        f"password={quote}fixture-opening",
+        "fixture-continuation",
+        f"{reason} fixture-private-tail",
+    ])
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "fixture-" not in result.stderr
+    assert result.stderr.splitlines()[-1] == (
+        "install failed: cannot write service unit [redacted]" if known_reason else "[redacted]"
+    )
 
 
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):

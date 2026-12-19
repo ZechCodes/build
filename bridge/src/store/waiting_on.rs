@@ -344,18 +344,15 @@ fn invalid(message: &str) -> StoreError {
 }
 
 fn require_task(conn: &Connection, project: &str, id: &str) -> Result<Task, StoreError> {
-    let raw: Option<String> = conn
+    let (raw, version): (String, i64) = conn
         .query_row(
-            "SELECT record FROM tracker_tasks WHERE id = ?1 AND project_key = ?2",
+            "SELECT record, row_version FROM tracker_tasks WHERE id = ?1 AND project_key = ?2",
             rusqlite::params![id, project],
-            |r| r.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?;
-    super::tracker::decode(
-        &raw.ok_or_else(|| invalid("task not found in project"))?,
-        "tracker_tasks",
-        id,
-    )
+        .optional()?
+        .ok_or_else(|| invalid("task not found in project"))?;
+    super::tracker::decode_task(&raw, id, version)
 }
 
 fn changed(conn: &Connection, id: &str) -> Result<(), StoreError> {

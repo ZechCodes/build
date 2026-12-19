@@ -14,6 +14,7 @@ pub(in crate::app) use mcp_bootstrap::{HarnessSettings, McpBootstrap};
 pub(in crate::app) mod mcp_tasks;
 
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
+use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTiming};
 use super::scopes::owners::{record_id, OwnerResolveError, ScopeOwners};
 use super::scopes::{OwnerChain, ScopeKey};
 use super::tracker::{TaskReadContext, TaskReadFence};
@@ -88,6 +89,9 @@ impl ReadContext {
         record: Option<&ScopeKey>,
         agent: Option<&str>,
     ) -> Result<OwnerChain, OwnerResolveError> {
+        if let (Some(ScopeKey::Task(task)), None) = (record, agent) {
+            return self.tasks.task_scope_owner(task);
+        }
         self.scope_owners.resolve(record, agent)
     }
 }
@@ -211,6 +215,17 @@ impl AppState {
         self.publish_read_metadata_only();
     }
 
+    pub(in crate::app) fn publish_read_metadata_observed(&self, timing: &mut BoardNoticeTiming) {
+        let ownership = timing.measure(BoardNoticePhase::SnapshotPrepare, || {
+            self.begin_snapshot_ownership()
+        });
+        self.publish_snapshot_projection_observed(timing);
+        timing.measure(BoardNoticePhase::ReadMetadata, || {
+            self.publish_read_metadata_only();
+            drop(ownership);
+        });
+    }
+
     /// Refresh admission metadata after a separately prepared publication.
     /// Attention changes do not establish that a roster save succeeded.
     pub(in crate::app) fn publish_read_metadata_only(&self) {
@@ -262,6 +277,16 @@ impl AppState {
             let next = update(previous);
             #[cfg(debug_assertions)]
             self.assert_presence_projects(&next);
+            next
+        });
+    }
+
+    /// Task commits can add an admission key without publishing any new agent
+    /// or project observations.
+    pub(in crate::app) fn publish_task_admission_keys(&self, keys: &imbl::HashMap<String, String>) {
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks.admission_keys = keys.clone();
             next
         });
     }

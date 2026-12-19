@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub(crate) enum ScopeKey {
     Device,
     Project(String),
+    ProjectConversation(String),
     Workspace(String),
     Task(String),
     Plan(String),
@@ -22,6 +23,7 @@ impl ScopeKey {
         match self {
             Self::Device => (ScopeLevel::Device, "", 0),
             Self::Project(id) => (ScopeLevel::Project, id, 0),
+            Self::ProjectConversation(id) => (ScopeLevel::ProjectConversation, id, 0),
             Self::Workspace(id) => (ScopeLevel::Workspace, id, 0),
             Self::Plan(id) => (ScopeLevel::Record, id, 0),
             Self::Run(id) => (ScopeLevel::Record, id, 1),
@@ -54,6 +56,8 @@ pub(crate) enum ScopeMode {
 pub(crate) enum ScopeLevel {
     Device,
     Project,
+    // The per-project owner slot before a project conversation has a run ID.
+    ProjectConversation,
     Workspace,
     Task,
     Record,
@@ -84,6 +88,9 @@ impl OwnerChain {
         let single = match level {
             ScopeLevel::Device => Some(ScopeKey::Device),
             ScopeLevel::Project => self.project.clone().map(ScopeKey::Project),
+            ScopeLevel::ProjectConversation => {
+                self.project.clone().map(ScopeKey::ProjectConversation)
+            }
             ScopeLevel::Workspace => None,
             ScopeLevel::Task => self.task.clone().map(ScopeKey::Task),
             ScopeLevel::Record => self
@@ -109,7 +116,7 @@ impl ScopeLevel {
         match self {
             Device => &[],
             Project => &[Device],
-            Workspace => &[Device, Project],
+            ProjectConversation | Workspace => &[Device, Project],
             Task | Record => &[Device, Project, Workspace],
             Conversation => &[Device, Project, Workspace, Record, Task],
             Agent => &[Device, Project, Workspace, Record, Task, Conversation],
@@ -131,6 +138,10 @@ impl ScopeSet {
         Self::builder()
             .exclusive(&OwnerChain::default(), ScopeLevel::Device)
             .build()
+    }
+
+    pub(crate) fn includes(&self, other: &Self) -> bool {
+        other.0.iter().all(|(key, mode)| self.covers(key, *mode))
     }
 
     pub(super) fn covers(&self, key: &ScopeKey, mode: ScopeMode) -> bool {

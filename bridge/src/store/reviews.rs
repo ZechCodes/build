@@ -1,7 +1,10 @@
 //! Review metadata and task completion in SQLite. Git refs are pinned by the
 //! review service before `save_review_snapshot` commits their identities here.
 
-use super::tracker::{append_activity, write_tracker_task};
+use super::tracker::{
+    append_activity, check_task_row_version, require_tracker_task as require_task,
+    write_tracker_task,
+};
 use super::{now_rfc3339, ReadTransaction, Store, StoreError};
 use crate::reviews::model::ReviewSnapshot;
 use crate::reviews::records::{
@@ -47,6 +50,21 @@ struct CompletionWrite<'a> {
 }
 
 impl ReadTransaction<'_> {
+    /// Legacy snapshot reviews and pull requests share this header.
+    pub(super) fn review_workspace_version(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(String, i64)>, StoreError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT workspace_id, version FROM reviews WHERE task_id = ?1",
+                [task_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Complete review metadata from this request's SQLite snapshot.
     pub fn load_review(&self, task_id: &str) -> Result<Option<Review>, StoreError> {
         load_review(self.connection(), task_id)
@@ -199,6 +217,7 @@ impl Store {
         self.in_waiting_on_transaction(|tx| {
             let before = require_task(tx, &task.id)?;
             lifecycle::guard_terminal_comments(&before, comments)?;
+            check_task_row_version(tx, task)?;
             let header = load_header(tx, &task.id)?;
             if let Some(header) = &header {
                 lifecycle::guard_terminal_move(header, &before, task)?;
@@ -435,21 +454,6 @@ fn write_header(tx: &Transaction, header: &ReviewHeader) -> Result<(), StoreErro
     )?;
     super::waiting_on::note_review_change(tx, &header.task_id, &now_rfc3339())?;
     super::task_summaries::metadata_refresh(tx, &header.task_id)
-}
-
-fn require_task(tx: &Transaction, task_id: &str) -> Result<Task, StoreError> {
-    let raw: Option<String> = tx
-        .query_row(
-            "SELECT record FROM tracker_tasks WHERE id = ?1",
-            [task_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    raw.map(|raw| decode(&raw, "tracker_tasks", task_id))
-        .transpose()?
-        .ok_or_else(|| StoreError::ReviewTaskNotFound {
-            task_id: task_id.into(),
-        })
 }
 
 fn check_version(header: &ReviewHeader, expected: u64) -> Result<(), StoreError> {

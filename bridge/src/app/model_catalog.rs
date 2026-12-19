@@ -26,14 +26,6 @@ impl AppState {
         self
     }
 
-    /// Whether this machine's CLI for `provider` runs `model`, as far as it
-    /// has said.
-    fn runs_here(&self, provider: AgentProvider, model: &str) -> bool {
-        model_offer_from(&self.cli_readings, provider)
-            .refusal(model, harness_for(provider).cli_name())
-            .is_none()
-    }
-
     /// The model the user declared first for `role`, of those this machine
     /// runs.
     pub(in crate::app) fn role_model_here(
@@ -52,16 +44,23 @@ impl AppState {
 
     /// `choice`, less a model this machine's CLI cannot run: a default the
     /// user set is started on the harness's own model rather than refused.
-    pub(in crate::app) fn runnable_default(&self, mut choice: ModelChoice) -> ModelChoice {
-        if choice
-            .model
-            .as_deref()
-            .is_some_and(|model| !self.runs_here(choice.provider, model))
-        {
-            choice.model = None;
-        }
-        choice
+    pub(in crate::app) fn runnable_default(&self, choice: ModelChoice) -> ModelChoice {
+        runnable_default_from(&self.cli_readings, choice)
     }
+}
+
+pub(in crate::app) fn runnable_default_from(
+    readings: &Arc<Readings>,
+    mut choice: ModelChoice,
+) -> ModelChoice {
+    if choice.model.as_deref().is_some_and(|model| {
+        model_offer_from(readings, choice.provider)
+            .refusal(model, harness_for(choice.provider).cli_name())
+            .is_some()
+    }) {
+        choice.model = None;
+    }
+    choice
 }
 
 /// Resolve the existing catalogue from captured, committed settings. This may

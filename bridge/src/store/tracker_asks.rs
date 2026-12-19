@@ -93,15 +93,36 @@ fn advance_resolution(tx: &Transaction<'_>, task_id: &str) -> Result<(), StoreEr
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_DISMISS_ASK: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn pause_next_dismiss_ask_for_test(
+        gate: crate::test_support::off_lock::OffLockGate,
+    ) {
+        BEFORE_DISMISS_ASK.with(|next| *next.borrow_mut() = Some(gate));
+    }
+
     pub(crate) fn dismiss_task_ask(
         &self,
+        project_key: &str,
         task_id: &str,
         comment_id: &str,
     ) -> Result<Option<TrackerTaskPublication>, StoreError> {
+        #[cfg(test)]
+        if let Some(gate) = BEFORE_DISMISS_ASK.with(|next| next.take()) {
+            gate.arrive();
+        }
         self.in_transaction(|tx| {
             let read = ReadTransaction::new(tx);
-            let task = read.load_tracker_task(task_id)?.ok_or_else(unknown_ask)?;
+            let task = read
+                .load_tracker_task(task_id)?
+                .filter(|task| task.project_path == project_key)
+                .ok_or_else(|| StoreError::TaskEditRejected(format!("unknown task_id: {task_id}")))?;
             let ask = read.load_tracker_comment(comment_id)?.filter(|comment| {
                 comment.task_id == task_id && comment.mentions_user && matches!(comment.author, Actor::Agent { .. })
             }).ok_or_else(unknown_ask)?;
@@ -112,7 +133,11 @@ impl Store {
             tx.execute("UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending') WHERE id=?1", [comment_id])?;
             advance_resolution(tx, task_id)?;
             task_summaries::ask_resolution_changed(tx, task_id)?;
-            read.tracker_task_publication(task, &[]).map(Some)
+            Ok(Some(TrackerTaskPublication {
+                current: read.tracker_task_observation(task)?,
+                related: Vec::new(),
+                stall_cleared_ancestors: Vec::new(),
+            }))
         })
     }
 

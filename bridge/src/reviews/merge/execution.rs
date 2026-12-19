@@ -16,16 +16,41 @@ pub(super) fn source(
     notify: &impl Fn(),
     checkpoint: &impl Fn(MergeCheckpoint) -> Result<(), String>,
 ) -> Result<(), String> {
-    let _lock = SyncLock::acquire(&prepared.source.source_path, SERVICE_FETCH_DEADLINE);
-    if _lock.is_none() {
+    let lock = SyncLock::acquire(&prepared.source.source_path, SERVICE_FETCH_DEADLINE);
+    if lock.is_none() {
         prepared.source.error =
             Some("Source busy with another Git action; retry when it finishes".into());
     }
+    let previous_version = intent.version;
+    let result = steps(
+        store,
+        intent,
+        prepared,
+        targets,
+        publication_only,
+        checkpoint,
+    );
+    drop(lock);
+    // The app may acquire a reservation to publish the durable progress.
+    if intent.version != previous_version {
+        notify();
+    }
+    result
+}
+
+fn steps(
+    store: &Store,
+    intent: &mut ReviewMergeIntent,
+    prepared: &mut PreparedSource,
+    targets: &mut Targets,
+    publication_only: bool,
+    checkpoint: &impl Fn(MergeCheckpoint) -> Result<(), String>,
+) -> Result<(), String> {
     for index in 0..prepared.action.steps.len() {
         current(store, intent, publication_only)?;
         prepared.action.steps[index].status = StepStatus::Running;
         prepared.action.steps[index].input_head = prepared.head.clone();
-        save(store, intent, prepared, notify)?;
+        save(store, intent, prepared)?;
         checkpoint(MergeCheckpoint::BeforeGit)?;
         current(store, intent, publication_only)?;
         let outcome = execute(store, intent, prepared, index, targets, publication_only);
@@ -40,7 +65,7 @@ pub(super) fn source(
             };
             prepared.action.finished_at = Some(now_rfc3339());
         }
-        save(store, intent, prepared, notify)?;
+        save(store, intent, prepared)?;
         if status == StepStatus::Succeeded && prepared.action.steps[index].kind == StepKind::Merge {
             let source = participant(intent, &prepared.action.directory_id)?;
             targets.insert(
@@ -173,12 +198,10 @@ fn save(
     store: &Store,
     intent: &mut ReviewMergeIntent,
     source: &PreparedSource,
-    notify: &impl Fn(),
 ) -> Result<(), String> {
     *intent = store
         .save_review_merge_action(intent, &source.action)
         .map_err(|error| error.to_string())?;
-    notify();
     Ok(())
 }
 

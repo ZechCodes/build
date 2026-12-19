@@ -112,6 +112,7 @@ async fn current_membership_covers_enter_leave_reassign_unwatch_and_project_dele
         enter["changes"][0]["row"]["assignee"]["agent_id"],
         "Actual\0suffix"
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.assignee = Some(Assignee::User);
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     let leave = changes(
@@ -122,6 +123,7 @@ async fn current_membership_covers_enter_leave_reassign_unwatch_and_project_dele
         10,
     );
     assert_eq!(leave["changes"][0]["member"], false);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watched = false;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     let unwatch = changes(

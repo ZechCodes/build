@@ -95,6 +95,14 @@ it.each([["dark", 1180], ["dark", 320], ["light", 1180], ["light", 320]])("keeps
     expect(body.x).toBe(firstBody.x);
     expect(body.x).toBe(agentBody.x);
     expect(body.x - cardBox.x).toBe(6);
+    // The tint holds the head and the delivery line off its edges (#1718).
+    for (const row of [user, continuation]) {
+      const rowBox = await row.boundingBox();
+      const firstContent = await row.locator(".chat-msg-head:visible, .thread-comment-card").first().boundingBox();
+      const footer = await row.locator(".thread-message-footer").boundingBox();
+      expect(firstContent.y - rowBox.y).toBe(10);
+      expect(rowBox.y + rowBox.height - (footer.y + footer.height)).toBe(12);
+    }
     expect(await page.locator("#chat").evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(width);
     await page.keyboard.press("Tab");
     const attachment = card.locator(".thread-attachments button");

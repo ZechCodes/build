@@ -6,7 +6,7 @@ import { sidePanelModules } from "./sidePanelSeed.mjs";
 import { installWindowControls, windowControlsModules } from "./windowControlsSeed.mjs";
 
 const modules = { ...sidePanelModules, tracker: "src/core/trackerCache.js",
-  filter: "src/core/deviceFilter.js" };
+  filter: "src/core/deviceFilter.js", hostedHead: "src/core/hostedChatHead.js", taskChat: "src/core/taskChat.js" };
 const session = await useLayoutSession([], [...chatOverviewModuleGroups(modules), windowControlsModules].map(Object.values));
 const PAGE = "#/inbox";
 const devices = [{ id: "goblin", name: "Goblin" }, { id: "beast", name: "the-beast" }];
@@ -101,11 +101,11 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
   const title = await page.locator(kind === "agent" ? "#agent-rail .chat-head-title" : "#task-chat .task-chat-title").boundingBox();
   if (kind === "agent") expect((await heading.boundingBox()).x).toBe(title.x);
   else await expectTaskTranscript(page, title.x);
-  const up = page.getByRole("button", { name: "Back to Projects" });
-  await up.waitFor({ timeout: 4000 });
-  expect(await up.locator("svg.lucide-arrow-up").count()).toBe(1);
-  const arrow = await up.boundingBox();
-  expect(arrow.y + arrow.height).toBeLessThanOrEqual(title.y);
+  const back = page.getByRole("button", { name: "Back to Projects" });
+  await back.waitFor({ timeout: 4000 });
+  expect(await back.locator("svg.lucide-chevron-left").count()).toBe(1);
+  const button = await back.boundingBox();
+  expect(button.y + button.height).toBeLessThanOrEqual(title.y);
   if (split) {
     expect(await row.isVisible()).toBe(true);
     expect(await row.getAttribute("aria-current")).toBe("true");
@@ -115,7 +115,7 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
     await page.locator('[data-inbox-view="inbox"]').click();
     await page.locator("#inbox-list[data-view=inbox]").waitFor();
   }
-  await up.focus();
+  await back.focus();
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.activeElement?.closest('.inbox-entry[aria-current="true"]'));
   expect(await row.evaluate((element) => element === document.activeElement.closest(".inbox-entry"))).toBe(true);
@@ -174,14 +174,13 @@ async function chooseLayoutWithKeyboard(page, mode) {
 
 it.each([
   { preferred: "workspace", width: 320, view: "projects", inset: 0 },
-  { preferred: "workspace", width: 390, view: "projects", inset: 0 },
+  ...["inbox", "projects"].map((view) => ({ preferred: "workspace", width: 390, view, inset: 0 })),
   { preferred: "two", width: 1440, view: "projects", inset: 0 },
   ...["inbox", "projects"].flatMap((view) => [0, 84].map((inset) => ({ preferred: "one", width: 901, view, inset }))),
   // One column is 34vw here. Subtracting the 84px inset and 9px end padding
   // puts 1332px and 1333px on opposite sides of a 360px header container.
-  ...[[1245, true], [1332, true], [1333, false]].map(([width, compact]) =>
-    ({ preferred: "one", width, view: "inbox", inset: 84, compact })),
-])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset, compact }) => {
+  ...[1245, 1332, 1333].map((width) => ({ preferred: "one", width, view: "inbox", inset: 84 })),
+])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset }) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
@@ -228,8 +227,10 @@ it.each([
       const head = host.locator(`${header}:visible`);
       const open = head.getByRole("link", { name: "Open in project" }).or(head.getByRole("button", { name: "Open in project" }));
       await open.waitFor();
-      const back = view === "projects" ? head.getByRole("button", { name: backLabel })
-        : head.locator(kind === "agent" ? "[data-chat-back]" : "[data-task-chat-back]");
+      const loadedTitle = kind === "agent" ? `Chat on ${fixture[0].name}` : `Task on ${fixture[0].name}`;
+      await head.getByText(loadedTitle, { exact: true }).waitFor();
+      const back = head.getByRole("button", { name: backLabel });
+      await expectChevronBack(back);
       const layout = head.getByRole("button", { name: "Inbox layout" });
       await captureLayout(page, `${capturePrefix}-${kind}.png`);
       const measured = await head.evaluate((el, title) => {
@@ -263,8 +264,17 @@ it.each([
         if (previous && control.top < previous.bottom) expect(control.left).toBeGreaterThanOrEqual(previous.right);
         if (previous) expect(control.top).toBeGreaterThanOrEqual(previous.top - 4);
       }
-      if (kind === "agent" && compact !== undefined) {
-        expect(measured.controls[0].width === 28).toBe(compact);
+      if (preferred !== "two") {
+        const otherView = view === "inbox" ? "projects" : "inbox";
+        const otherLabel = otherView === "projects" ? "Back to Projects" : "Back to Inbox";
+        const geometry = await backGeometry(back);
+        await host.evaluate((element, fromProjects) => element.toggleAttribute("data-from-projects", fromProjects),
+          otherView === "projects");
+        const otherBack = head.getByRole("button", { name: otherLabel });
+        await expectChevronBack(otherBack);
+        expect(await backGeometry(otherBack)).toEqual(geometry);
+        await host.evaluate((element, fromProjects) => element.toggleAttribute("data-from-projects", fromProjects),
+          view === "projects");
       }
       if (kind === "task" && width === 320) {
         const dot = await head.locator(".task-chat-identity-dot").boundingBox();
@@ -306,3 +316,62 @@ it.each([
     }
   }, { width, height: 760 });
 }, 60_000);
+
+async function expectChevronBack(back) {
+  await back.waitFor();
+  expect((await back.textContent()).trim()).toBe("");
+  expect(await back.locator("svg.lucide-chevron-left").count()).toBe(1);
+}
+
+function backGeometry(back) {
+  return back.evaluate((button) => {
+    const head = button.closest(".rail-head, .task-chat-header");
+    const box = (element) => element.getBoundingClientRect().toJSON();
+    const divider = head.querySelector(".chat-head-rule, .task-chat-rule");
+    const crumb = head.querySelector(".chat-head-crumbs, .task-chat-crumb");
+    const buttonStyle = getComputedStyle(button);
+    return { button: box(button), glyph: box(button.querySelector("svg")), color: buttonStyle.color,
+      crumb: crumb && box(crumb), divider: divider && { box: box(divider), color: getComputedStyle(divider).backgroundColor } };
+  });
+}
+
+it.each([
+  { width: 390, preferred: "workspace" },
+  { width: 901, preferred: "one" },
+])("matches the Inbox and Projects loading headers at $width px", async ({ width, preferred }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(seedProjects, { devices, preferred, path: PAGE });
+    await page.evaluate(() => {
+      const { hostedHead, layout, taskChat } = window.__layoutModules;
+      const host = document.querySelector("#conversation-host");
+      host.dataset.header = "single";
+      host.querySelector("#agent-rail").innerHTML = hostedHead.waitingHeadHtml();
+      taskChat.mountTaskChat(host.querySelector("#task-chat"), {
+        deviceId: "goblin", projectId: "build", projectKey: "goblin/build", taskId: "loading",
+        hosted: true, header: "single", callRpc: () => new Promise(() => {}),
+      });
+      layout.revealFace("detail", { still: true });
+    });
+    const host = page.locator("#conversation-host");
+    for (const [kind, selector] of [["agent", "[data-chat-waiting]"], ["task", ".task-chat-header"]]) {
+      await host.evaluate((element, kind) => {
+        element.dataset.conversation = kind;
+        element.removeAttribute("data-from-projects");
+      }, kind);
+      const head = host.locator(selector);
+      if (kind === "task") expect(await head.locator("h2").textContent()).toBe("");
+      const inboxBack = head.getByRole("button", { name: "Back to Inbox" });
+      await expectChevronBack(inboxBack);
+      const geometry = await backGeometry(inboxBack);
+      await captureLayout(page, `back-loading-${width}-${kind}-inbox.png`);
+      await host.evaluate((element) => element.setAttribute("data-from-projects", ""));
+      const projectsBack = head.getByRole("button", { name: "Back to Projects" });
+      await expectChevronBack(projectsBack);
+      expect(await backGeometry(projectsBack)).toEqual(geometry);
+      await captureLayout(page, `back-loading-${width}-${kind}-projects.png`);
+    }
+  }, { width, height: 760 });
+});

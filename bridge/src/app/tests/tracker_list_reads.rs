@@ -24,6 +24,7 @@ fn task_reads_derive_legacy_fields_without_writing() {
     let mut legacy = store.load_tracker_task(id).unwrap().unwrap();
     legacy.done_at = None;
     store.save_tracker_task_activity(&legacy, &[], &[]).unwrap();
+    let legacy = store.load_tracker_task(id).unwrap().unwrap();
     let connection = rusqlite::Connection::open(tmp.path().join("store/build.db")).unwrap();
     connection
         .execute_batch(

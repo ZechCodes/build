@@ -16,6 +16,17 @@ pub struct DeliveryNotice {
     pub state: String,
 }
 
+/// One queued notice and the task and assignment facts it depends on.
+pub(crate) struct DeliveryNoticeObservation {
+    pub(crate) notice: DeliveryNotice,
+    pub(crate) task: Option<crate::tracker::Task>,
+    pub(crate) intent: Option<DeliveryIntent>,
+    pub(crate) holder_pending: bool,
+    pub(crate) generation: u64,
+    pub(crate) standing: ReleaseStanding,
+    pub(crate) facts: ReleaseFacts,
+}
+
 pub(super) fn enqueue(
     conn: &Connection,
     project: &str,
@@ -78,6 +89,22 @@ fn ready_notices(
 }
 
 impl Store {
+    pub(crate) fn observe_delivery_notice(
+        &self,
+        excluded_projects: &[String],
+    ) -> Result<Option<DeliveryNoticeObservation>, StoreError> {
+        let generation = self.task_write_generation();
+        let mut reader = self
+            .read_pool()
+            .try_acquire()
+            .ok_or(StoreError::TaskStallReadBusy)?;
+        reader.read(|tx| observe_notice(tx, excluded_projects, generation))?
+    }
+
+    pub(crate) fn hold_delivery_notice(&self, id: &str) -> Result<bool, StoreError> {
+        self.in_waiting_on_transaction(|tx| hold_awaiting_release(tx, id))
+    }
+
     pub fn delivery_notices_ready(&self, limit: usize) -> Result<Vec<DeliveryNotice>, StoreError> {
         self.delivery_notices_ready_excluding_projects(limit, &[])
     }
@@ -120,6 +147,7 @@ impl Store {
     /// A current release also carries the facts its message names. Delivery
     /// acts only on a notice screened this way, and only while no task write
     /// has committed since the screen began.
+    #[cfg(test)]
     pub(crate) fn screen_next_release(
         &self,
         excluded_projects: &[String],
@@ -134,7 +162,7 @@ impl Store {
         };
         if let Some(release) = &screened {
             if release.standing == ReleaseStanding::AwaitingReconciliation {
-                self.in_waiting_on_transaction(|tx| hold_awaiting_release(tx, &release.id))?;
+                self.hold_delivery_notice(&release.id)?;
             }
         }
         Ok(screened)
@@ -157,9 +185,59 @@ impl Store {
     }
 }
 
+fn observe_notice(
+    tx: &ReadTransaction<'_>,
+    excluded_projects: &[String],
+    generation: u64,
+) -> Result<Option<DeliveryNoticeObservation>, StoreError> {
+    let Some(notice) = ready_notices(tx.connection(), 1, excluded_projects)?.pop() else {
+        return Ok(None);
+    };
+    let task = tx.load_tracker_task(&notice.task_id)?;
+    let intent = tx.current_delivery_intent(&notice.task_id)?;
+    let holder_pending = match &intent {
+        Some(intent) if intent.state != "delivered" => {
+            tx.operation(&intent.operation_id)?.is_none()
+        }
+        _ => false,
+    };
+    let (standing, facts) = if notice.payload["kind"] == "unblocked" {
+        release_observation(tx, &notice)?
+    } else {
+        (ReleaseStanding::Current, ReleaseFacts::default())
+    };
+    Ok(Some(DeliveryNoticeObservation {
+        notice,
+        task,
+        intent,
+        holder_pending,
+        generation,
+        standing,
+        facts,
+    }))
+}
+
+fn release_observation(
+    tx: &ReadTransaction<'_>,
+    notice: &DeliveryNotice,
+) -> Result<(ReleaseStanding, ReleaseFacts), StoreError> {
+    let standing = release_standing(
+        tx.connection(),
+        &notice.project_path,
+        &notice.task_id,
+        &notice.id,
+    )?;
+    let facts = match standing {
+        ReleaseStanding::Current => release_facts(tx, notice)?,
+        _ => ReleaseFacts::default(),
+    };
+    Ok((standing, facts))
+}
+
 /// A release as screened outside the app lock: its standing, the task write
 /// generation the screen started from, and, when current, the facts its
 /// message names.
+#[cfg(test)]
 pub(crate) struct ScreenedRelease {
     pub(crate) id: String,
     pub(crate) standing: ReleaseStanding,
@@ -172,10 +250,12 @@ pub(crate) struct ScreenedRelease {
 /// it (with their number and title while they still exist).
 #[derive(Default)]
 pub(crate) struct ReleaseFacts {
+    pub(crate) prerequisites: Vec<String>,
     pub(crate) closed: Vec<DependencyDigest>,
     pub(crate) removed: Vec<(String, Option<(u64, String)>)>,
 }
 
+#[cfg(test)]
 fn screen_release(
     tx: &ReadTransaction<'_>,
     excluded_projects: &[String],
@@ -201,12 +281,11 @@ pub(crate) fn release_facts(
     tx: &ReadTransaction<'_>,
     notice: &DeliveryNotice,
 ) -> Result<ReleaseFacts, StoreError> {
-    let closed = tx
+    let mut closed = tx
         .waiting_on_summary(&notice.project_path, &notice.task_id)?
-        .waiting_on
-        .into_iter()
-        .filter(|edge| edge.resolved_by.as_deref() == Some("close"))
-        .collect();
+        .waiting_on;
+    let prerequisites = closed.iter().map(|edge| edge.task_id.clone()).collect();
+    closed.retain(|edge| edge.resolved_by.as_deref() == Some("close"));
     let mut removed = Vec::new();
     for id in notice.payload["payload"]["removed_task_ids"]
         .as_array()
@@ -217,9 +296,14 @@ pub(crate) fn release_facts(
         let task = tx.load_tracker_task(id)?.map(|t| (t.number, t.title));
         removed.push((id.to_string(), task));
     }
-    Ok(ReleaseFacts { closed, removed })
+    Ok(ReleaseFacts {
+        prerequisites,
+        closed,
+        removed,
+    })
 }
 
+#[cfg(test)]
 fn next_release_standing(
     conn: &Connection,
     excluded_projects: &[String],
@@ -238,18 +322,19 @@ fn next_release_standing(
 }
 
 /// Holds a queued release only if it still waits for reconciliation.
-fn hold_awaiting_release(tx: &Connection, id: &str) -> Result<(), StoreError> {
+fn hold_awaiting_release(tx: &Connection, id: &str) -> Result<bool, StoreError> {
     let Some(mut notice) = load_notice(tx, id)? else {
-        return Ok(());
+        return Ok(false);
     };
     if notice.state != "queued"
         || release_standing(tx, &notice.project_path, &notice.task_id, &notice.id)?
             != ReleaseStanding::AwaitingReconciliation
     {
-        return Ok(());
+        return Ok(false);
     }
     notice.state = "waiting".into();
-    write_notice(tx, &notice)
+    write_notice(tx, &notice)?;
+    Ok(true)
 }
 
 /// A reconciliation of `task_id` settles what its held notices waited on.

@@ -46,6 +46,7 @@ fn compact_progress_keeps_exact_totals_and_caps_states_in_task_order() {
             link(&store, &child, std::slice::from_ref(&parent.id));
         }
         if index >= 50 {
+            child = store.load_tracker_task(&child.id).unwrap().unwrap();
             child.status = "done".into();
             store.save_tracker_task_activity(&child, &[], &[]).unwrap();
         }
@@ -110,6 +111,7 @@ fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_
             .3
     };
     let before = revision();
+    other = store.load_tracker_task(&other.id).unwrap().unwrap();
     other.status = "done".into();
     store.save_tracker_task_activity(&other, &[], &[]).unwrap();
     assert_eq!(
@@ -123,8 +125,10 @@ fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_
         "a peer's new progress must be published"
     );
 
+    first = store.load_tracker_task(&first.id).unwrap().unwrap();
     first.status = "done".into();
     store.save_tracker_task_activity(&first, &[], &[]).unwrap();
+    dependent = store.load_tracker_task(&dependent.id).unwrap().unwrap();
     dependent.status = "in_progress".into();
     store
         .save_tracker_task_activity(&dependent, &[], &[])

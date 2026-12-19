@@ -25,11 +25,33 @@
 //! The way out is to finish them, say something on them, or hand them back,
 //! and all three are one tool call.
 
+use super::{waiting_on::holder_has_actionable_work, StoredAnswer};
 use crate::app::{AppState, PendingAgentTurn, TurnText};
-use crate::store::TaskFilter;
+use crate::store::{ReadTransaction, TaskFilter};
 use crate::tracker::{Task, TaskState, STILL_TO_FINISH};
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_REMINDER_TASK_LIST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn after_reminder_task_list_for_test(
+        run: impl FnOnce() + 'static,
+    ) -> impl Drop {
+        struct Probe;
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                AFTER_REMINDER_TASK_LIST.with_borrow_mut(|callback| *callback = None);
+            }
+        }
+
+        AFTER_REMINDER_TASK_LIST.with_borrow_mut(|callback| *callback = Some(Box::new(run)));
+        Probe
+    }
+
     /// An agent reported Complete: tell it what it still holds.
     ///
     /// Quiet about its own failure, for the reason every other automatic
@@ -37,6 +59,7 @@ impl AppState {
     /// conversation that could not be written must not turn a finished piece
     /// of work into a failed one.
     pub(in crate::app) fn remind_of_open_tasks(&mut self, entity_id: &str, agent_id: &str) {
+        self.assert_task_agent_scope(agent_id);
         let held = self.open_tasks_held_by(entity_id, agent_id);
         if held.is_empty() {
             // Nothing held is also nothing to remember: an agent that finishes
@@ -62,37 +85,24 @@ impl AppState {
     /// anybody closed it. Naming either would make the reminder noise, and a
     /// reminder that is noise is one an agent learns to answer without
     /// reading.
-    fn open_tasks_held_by(&mut self, entity_id: &str, agent_id: &str) -> Vec<Task> {
-        let Some(project_id) = self.projects.project_id_of(entity_id).map(str::to_string) else {
+    fn open_tasks_held_by(&self, entity_id: &str, agent_id: &str) -> Vec<Task> {
+        let Some(project_id) = self.projects.project_id_of(entity_id) else {
             return Vec::new();
         };
-        let Ok(project_path) = self.tracker_project_path(&project_id) else {
+        let Ok(project_path) = self.tracker_project_path(project_id) else {
             return Vec::new();
         };
-        let Ok(open) = self.tracker_store().and_then(|store| {
-            store
-                .list_tracker_tasks(
-                    &project_path,
-                    TaskFilter {
-                        state: Some(TaskState::Open),
-                        status: None,
-                    },
-                )
-                .map_err(|error| error.to_string())
-        }) else {
+        let Ok(store) = self.tracker_store() else {
             return Vec::new();
         };
-        open.into_iter()
-            .filter(|task| {
-                STILL_TO_FINISH.contains(&task.status.as_str())
-                    && task
-                        .assignee
-                        .as_ref()
-                        .and_then(crate::tracker::Assignee::agent_id)
-                        == Some(agent_id)
-                    && self.task_holder_has_actionable_work(task).unwrap_or(false)
-            })
-            .collect()
+        let read =
+            |snapshot: &ReadTransaction<'_>| reminder_holdings(snapshot, &project_path, agent_id);
+        let holding = match store.read_pool().try_acquire() {
+            Some(mut reader) => reader.read(read).stored().and_then(std::convert::identity),
+            // A saturated pool must still serve this one-shot reminder.
+            None => store.read_task_projection(read),
+        };
+        holding.unwrap_or_default()
     }
 
     fn deliver_reminder(
@@ -125,6 +135,38 @@ impl AppState {
             });
         Ok(())
     }
+}
+
+fn reminder_holdings(
+    snapshot: &ReadTransaction<'_>,
+    project: &str,
+    agent_id: &str,
+) -> Result<Vec<Task>, String> {
+    let open = snapshot
+        .list_tracker_tasks(
+            project,
+            TaskFilter {
+                state: Some(TaskState::Open),
+                status: None,
+            },
+        )
+        .stored()?;
+    #[cfg(test)]
+    if let Some(run) = AFTER_REMINDER_TASK_LIST.with_borrow_mut(Option::take) {
+        run();
+    }
+    Ok(open
+        .into_iter()
+        .filter(|task| {
+            STILL_TO_FINISH.contains(&task.status.as_str())
+                && task
+                    .assignee
+                    .as_ref()
+                    .and_then(crate::tracker::Assignee::agent_id)
+                    == Some(agent_id)
+                && holder_has_actionable_work(snapshot, task).unwrap_or(false)
+        })
+        .collect())
 }
 
 /// What the reminder says.

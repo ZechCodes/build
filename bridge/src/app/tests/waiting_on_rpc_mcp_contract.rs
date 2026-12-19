@@ -277,27 +277,26 @@ fn waiting_on_rpc_mcp_contract_retry_preserves_saved_intent_and_refuses_replacem
         .load_delivery_intent(intent_id)
         .unwrap()
         .unwrap();
-    app.tracker_store()
-        .unwrap()
+    rpc(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"done"}),
+    );
+    let store = app.tracker_store().unwrap().clone();
+    while store.reconcile_waiting_on(100).unwrap().pending {}
+    assert!(store
         .fail_delivery_intent(intent_id, saved.generation, "injected failure")
-        .unwrap();
-    for extra in [
-        json!({"assignee":null}),
-        json!({"note":"forged"}),
-        json!({"note":null}),
-        json!({"operation_id":null}),
-        json!({"operation_id":"replacement"}),
-    ] {
-        let mut args = json!({"task_id":id,"retry_deferred_id":intent_id});
-        args.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        assert_eq!(
-            app.handle(req("tasks.assign", args.clone()))["error_code"],
-            "invalid_params"
-        );
-        assert!(DoneServer::new("test").handle_message(&json!({"id":1,"method":"tools/call","params":{"name":"assign_task","arguments":args}}).to_string()).action.is_none());
-    }
+        .unwrap());
+    rpc(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":blocker["id"],"status":"backlog"}),
+    );
+    assert_eq!(
+        rpc(&mut app, "tasks.get", json!({"task_id":id}))["task"]["dependencies"]["blocked"],
+        true
+    );
+    assert_retry_rejects_replacement_fields(&mut app, id, intent_id);
     let retried = rpc(
         &mut app,
         "tasks.assign",
@@ -336,6 +335,30 @@ fn waiting_on_rpc_mcp_contract_retry_preserves_saved_intent_and_refuses_replacem
         ))["ok"],
         false
     );
+}
+
+fn assert_retry_rejects_replacement_fields(app: &mut AppState, task_id: &str, intent_id: &str) {
+    for extra in [
+        json!({"assignee":null}),
+        json!({"note":"forged"}),
+        json!({"note":null}),
+        json!({"operation_id":null}),
+        json!({"operation_id":"replacement"}),
+    ] {
+        let mut args = json!({"task_id":task_id,"retry_deferred_id":intent_id});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert_eq!(
+            app.handle(req("tasks.assign", args.clone()))["error_code"],
+            "invalid_params"
+        );
+        let handled = DoneServer::new("test").handle_message(
+            &json!({"id":1,"method":"tools/call","params":{"name":"assign_task","arguments":args}})
+                .to_string(),
+        );
+        assert!(handled.action.is_none());
+    }
 }
 
 #[test]
@@ -531,8 +554,9 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
         details["task"]["identities"][&reviewer.1]["agent_id"],
         reviewer.1
     );
-    assert_pending_review_reassignment(&mut app, &store, &review, dependent_id, &author.1);
+    assert_pending_review_reassignment(&mut app, &store, review_id, dependent_id, &author.1);
 
+    let review = store.load_tracker_task(review_id).unwrap().unwrap();
     let comment: TaskComment = serde_json::from_value(json!({
         "id":"comment-current-approval","task_id":review_id,"author":{"kind":"agent","agent_id":reviewer.1},
         "body":"Approved", "created_at":review.updated_at, "opinion":{"snapshot_id":"revision-1","verdict":"approve"}
@@ -565,7 +589,7 @@ fn waiting_on_rpc_mcp_contract_reads_deciding_reviewer_then_workspace_merge_owne
 fn assert_pending_review_reassignment(
     app: &mut AppState,
     store: &crate::store::Store,
-    review: &crate::tracker::Task,
+    review_id: &str,
     dependent_id: &str,
     author: &str,
 ) {
@@ -573,7 +597,8 @@ fn assert_pending_review_reassignment(
 
     reconcile_custody_changes(store);
 
-    let mut reassigned = review.clone();
+    let mut reassigned = store.load_tracker_task(review_id).unwrap().unwrap();
+    let original_assignee = reassigned.assignee.clone();
     reassigned.assignee = Some(Assignee::Agent {
         agent_id: author.to_owned(),
     });
@@ -591,7 +616,11 @@ fn assert_pending_review_reassignment(
         pending["responsible_actor"],
         json!({"kind":"agent","agent_id":author})
     );
-    store.save_tracker_task_activity(review, &[], &[]).unwrap();
+    let mut restored = store.load_tracker_task(review_id).unwrap().unwrap();
+    restored.assignee = original_assignee;
+    store
+        .save_tracker_task_activity(&restored, &[], &[])
+        .unwrap();
     reconcile_custody_changes(store);
 }
 

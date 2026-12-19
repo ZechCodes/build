@@ -1,4 +1,6 @@
 use super::*;
+use crate::reviews::model::ReviewBranchBinding;
+use std::time::Instant;
 
 /// Startup records interrupted work; it never replays Git or dispatches a reviewer.
 pub fn interrupt_unfinished(store: &Store) -> Result<Vec<ReviewOpening>, String> {
@@ -23,6 +25,31 @@ pub fn interrupt_unfinished(store: &Store) -> Result<Vec<ReviewOpening>, String>
         save(store, opening)?;
     }
     Ok(openings)
+}
+
+/// A failed publication admission may refer to a workspace that has already
+/// changed placement. Unwind only the alias attached to the original owned
+/// branch while its receiver is still empty. Leave branch teardown to cancel.
+pub(super) fn undo_unreceived_remote(
+    task_id: &str,
+    request_id: &str,
+    binding: &mut ReviewBranchBinding,
+    deadline: Instant,
+) -> Result<(), String> {
+    if binding.last_received_head.is_some() {
+        return Err("review already has a recorded received head".into());
+    }
+    let (_source_lock, _) = crate::source_sync::SyncLock::acquire(
+        &binding.source_repository,
+        deadline.saturating_duration_since(Instant::now()),
+    )
+    .ok_or("original review source repository is busy")?;
+    git::with_cleanup_branch(task_id, request_id, binding, |working| {
+        let working = working.ok_or("review branch has no opening ownership stamp")?;
+        publication::cleanup_unreceived_remote(binding, working)
+    })?;
+    binding.preparation = ReviewPreparationState::BranchCreated;
+    Ok(())
 }
 
 /// Explicitly unwind an unpublished opening. Changed refs/config remain in

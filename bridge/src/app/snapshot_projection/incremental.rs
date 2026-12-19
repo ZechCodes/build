@@ -10,6 +10,7 @@ mod periodic;
 pub(in crate::app) use periodic::PeriodicProjection;
 mod refresh;
 mod rows;
+mod source_sync;
 
 pub(in crate::app) use cache::GlobalProjection;
 

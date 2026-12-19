@@ -31,17 +31,17 @@ async function corners(locator) {
 }
 
 it.each([
-  { preferred: "one", width: 1180, theme: "dark", left: "0px" },
-  { preferred: "workspace", width: 390, theme: "light", left: "0px" },
-  { preferred: "two", width: 1720, theme: "dark", left: "10px" },
-])("matches the hosted chat corner in $preferred layout", async ({ preferred, width, theme, left }) => {
+  { preferred: "one", width: 1180, expected: ["0px", "10px"] },
+  { preferred: "workspace", width: 390, expected: ["0px", "0px"] },
+  { preferred: "two", width: 1720, expected: ["10px", "10px"] },
+])("matches the hosted chat corner in $preferred layout at $width px", async ({ preferred, width, expected }) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
     await mountSidePanel(page, basePath, { preferred, motion: "reduce", modules });
-    await page.evaluate((theme) => {
-      document.documentElement.dataset.theme = theme;
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "dark";
       window.__layoutModules.layout.revealFace("list", { still: true });
-    }, theme);
+    });
     await page.evaluate(seedConversations, {
       deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT, agentId: SIDE_PANEL_AGENTS[0],
     });
@@ -62,9 +62,10 @@ it.each([
     expect(overlap.scroll).toBeGreaterThan(0);
     expect(overlap).toMatchObject({ atLeft: true, overCorner: true });
     expect(overlap.tint).not.toBe("rgba(0, 0, 0, 0)");
-    await captureLayout(page, `header-edge-${preferred}-${theme}-agent.png`);
+    await captureLayout(page, `header-edge-${preferred}-${width}-dark-agent.png`);
     const agentCorners = await corners(agentHead);
-    expect(await corners(page.locator(host))).toEqual([left, "10px"]);
+    expect(await corners(page.locator(host))).toEqual(expected);
+    expect(agentCorners).toEqual(expected);
 
     if (preferred !== "two") await page.getByRole("button", { name: "Back to Inbox" }).click();
     const taskRow = page.locator('#inbox-list .conversation-row[data-key="tracker_task:header-task"] button');
@@ -78,9 +79,8 @@ it.each([
       scroller.scrollTop = 100;
       return scroller.scrollTop;
     })).toBeGreaterThan(0);
-    await captureLayout(page, `header-edge-${preferred}-${theme}-task.png`);
-    expect(await corners(page.locator(host))).toEqual([left, "10px"]);
+    await captureLayout(page, `header-edge-${preferred}-${width}-dark-task.png`);
+    expect(await corners(page.locator(host))).toEqual(expected);
     expect(await corners(taskHeader)).toEqual(["0px", "0px"]);
-    expect(agentCorners).toEqual([left, "10px"]);
   }, { width, height: 760 });
 }, 60_000);

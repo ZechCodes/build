@@ -37,9 +37,9 @@ for (const kind of ["project", "workspace"]) {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountAgentHeader(page, basePath, { kind });
-      // The floating panel covers the page's foot: put it away from the
-      // toolbar, then ask the page for its agents.
-      await page.locator("#inbox-open").click();
+      // The phone chat covers the page (#1720): close it with its X, then
+      // ask the page for its agents.
+      await page.locator(".rail-head [data-panel-close]").click();
       await openOverview(page);
       const layout = await overviewHead(page);
       expect(layout.padding).toBe(16);

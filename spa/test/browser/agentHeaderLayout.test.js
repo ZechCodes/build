@@ -9,10 +9,11 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-// The chat's head on a phone (#1661): the conversation is a face of the panel
-// that floats under the toolbar's inbox button, so its head starts with Back
-// and carries the layout menu. The right rail's pin, and the alignment of its
-// harness glyph under the inbox button, went with the rail.
+// The chat's head on a phone (#1661): the conversation is a face of the
+// floating panel, so its head starts with Back. Since #1720 the chat takes the
+// whole screen over the toolbar, and the head ends with an X that closes the
+// panel in place of the layout menu. The right rail's pin, and the alignment
+// of its harness glyph under the inbox button, went with the rail.
 for (const kind of ["project", "workspace"]) for (const directory of [true, false]) for (const inset of [0, 20]) {
   it(`keeps the ${kind} chat's head in the floating panel on a phone, directory ${directory}, safe area ${inset}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
@@ -36,7 +37,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
         const host = rect("#conversation-host");
         const chat = rect("#agent-rail");
         const head = rect(".rail-head");
-        const headerButtons = [".rail-head [data-chat-back]", ".rail-head [data-layout-menu]"];
+        const headerButtons = [".rail-head [data-chat-back]", ".rail-head [data-panel-close]"];
         return {
           layout: document.body.dataset.layout, face: document.body.dataset.panelFace,
           open: document.body.classList.contains("panel-open"),
@@ -49,6 +50,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
           headerButtonsInHead: headerButtons.map((selector) => within(rect(selector), head)),
           harnessInHead: within(rect(".rail-head .rail-harness-icon svg"), head),
           reachable: ["#inbox-open", ...headerButtons, "#railinput"].map(reachable),
+          layoutMenuShown: document.querySelector(".rail-head [data-layout-menu]").getBoundingClientRect().width > 0,
           order: [rect(headerButtons[0]).right <= rect(".rail-head .chat-head-crumbs").left,
             rect(".rail-head .chat-head-crumbs").right <= rect(headerButtons[1]).left,
             rect(".rail-head .chat-head-bar").bottom <= rect(".rail-head .rail-who").top],
@@ -66,13 +68,15 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
       expect(facts.inbox).toBe(21.5 + (directory ? 0 : inset));
       expect(facts.panelLeft).toBe(0);
       expect(facts.panelRight).toBeLessThanOrEqual(390);
-      expect(facts.panelTop).toBeGreaterThanOrEqual(facts.toolbarBottom);
+      expect(facts.panelTop).toBe(0);
+      expect(facts.layoutMenuShown).toBe(false);
       expect(facts).toMatchObject({
         chatInset: inset, headingInset: inset, hostInPanel: true, chatInHost: true, headInChat: true,
         headerButtonsInHead: [true, true],
       });
       expect(facts.harnessInHead).toBe(true);
-      expect(facts.reachable).toEqual([true, true, true, true]);
+      // The opener is under the panel; the X is the way back to it.
+      expect(facts.reachable).toEqual([false, true, true, true]);
       expect(facts.order).toEqual([true, true, true]);
       expect(facts.overflow).toBe(false);
       expect(await page.locator(".rail-head .agent-model-badge").count()).toBe(0);
@@ -103,6 +107,8 @@ for (const width of [320, 390, 1280]) for (const directory of [true, false]) for
       if (!directory) await page.locator("#dir-rail").evaluate((rail) => rail.replaceChildren());
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
+      // A phone's chat covers the page (#1720); its X gives the page back.
+      if (width <= 520) await page.locator(".rail-head [data-panel-close]").click();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const controls = page.locator('#inbox-open, [data-select="workspace"]');
       const hits = await controls.evaluateAll((nodes) => nodes.map((element) => {

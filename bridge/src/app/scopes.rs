@@ -31,8 +31,15 @@ fn report_wait_to(family: &str, waited: Duration, sink: impl FnOnce(&str)) {
     }
 }
 
+struct EnteredScopes {
+    current: Option<Arc<ScopeSet>>,
+    outer: Vec<Arc<ScopeSet>>,
+}
+
 thread_local! {
-    static ENTERED: RefCell<Option<Arc<ScopeSet>>> = const { RefCell::new(None) };
+    static ENTERED: RefCell<EnteredScopes> = const {
+        RefCell::new(EnteredScopes { current: None, outer: Vec::new() })
+    };
     static STATE_GUARDS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -46,7 +53,7 @@ fn assert_can_reserve() {
 }
 
 pub(crate) fn is_entered() -> bool {
-    ENTERED.with_borrow(Option::is_some)
+    ENTERED.with_borrow(|entered| entered.current.is_some())
 }
 
 /// Git can still call back into the app in both tracker and workspace code.
@@ -64,14 +71,15 @@ pub(crate) fn assert_no_reserved_wait(fence: &'static str) {
 /// The owners of the synchronous operation entered on this thread. Writers
 /// use these claims for validation in release builds too.
 pub(crate) fn entered_set() -> Option<Arc<ScopeSet>> {
-    ENTERED.with_borrow(Clone::clone)
+    ENTERED.with_borrow(|entered| entered.current.clone())
 }
 
 pub(crate) fn assert_exclusive(key: &ScopeKey) {
     if CHECK_ORDER {
-        ENTERED.with_borrow(|current| {
+        ENTERED.with_borrow(|entered| {
             assert!(
-                current
+                entered
+                    .current
                     .as_ref()
                     .is_some_and(|set| set.covers(key, ScopeMode::Exclusive)),
                 "missing exclusive owner scope for {key:?}"
@@ -90,13 +98,17 @@ pub(crate) struct ActiveReservation {
 impl ActiveReservation {
     pub(crate) fn enter(reservation: Reservation) -> Self {
         assert_can_reserve();
-        let previous = ENTERED.replace(Some(Arc::clone(reservation.shared_set())));
+        ENTERED.with_borrow_mut(|entered| {
+            if let Some(previous) = entered
+                .current
+                .replace(Arc::clone(reservation.shared_set()))
+            {
+                entered.outer.push(previous);
+            }
+        });
         Self {
             reservation,
-            _local: Activation {
-                previous,
-                _thread: PhantomData,
-            },
+            _local: Activation(PhantomData),
         }
     }
 
@@ -110,14 +122,11 @@ impl ActiveReservation {
     }
 }
 
-struct Activation {
-    previous: Option<Arc<ScopeSet>>,
-    _thread: PhantomData<Rc<()>>,
-}
+struct Activation(PhantomData<Rc<()>>);
 
 impl Drop for Activation {
     fn drop(&mut self) {
-        ENTERED.set(self.previous.take());
+        ENTERED.with_borrow_mut(|entered| entered.current = entered.outer.pop());
     }
 }
 

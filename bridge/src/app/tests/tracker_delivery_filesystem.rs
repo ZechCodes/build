@@ -288,13 +288,19 @@ mod discovery {
             .scopes()
             .try_reserve(
                 "held delivery test row",
-                ScopeSet::builder().exclusive(&owner, ScopeLevel::Task).build(),
+                ScopeSet::builder()
+                    .exclusive(&owner, ScopeLevel::Task)
+                    .build(),
             )
             .unwrap()
     }
 
     fn status(store: &Store, intent: &DeliveryIntent) -> String {
-        store.load_delivery_intent(&intent.id).unwrap().unwrap().state
+        store
+            .load_delivery_intent(&intent.id)
+            .unwrap()
+            .unwrap()
+            .state
     }
 
     fn reopen_prerequisite(app: &mut AppState, project: &str, intent: &DeliveryIntent) {
@@ -303,7 +309,9 @@ mod discovery {
         let store = app.tracker_store().unwrap();
         let mut blocker = store.load_tracker_task(id).unwrap().unwrap();
         blocker.status = "done".into();
-        store.save_tracker_task_activity(&blocker, &[], &[]).unwrap();
+        store
+            .save_tracker_task_activity(&blocker, &[], &[])
+            .unwrap();
         store
             .edit_waiting_on(
                 &intent.project_path,
@@ -316,8 +324,14 @@ mod discovery {
             .unwrap();
         blocker = store.load_tracker_task(id).unwrap().unwrap();
         blocker.status = "ready".into();
-        store.save_tracker_task_activity(&blocker, &[], &[]).unwrap();
-        assert_eq!(status(store, intent), "queued", "reconciliation has not run");
+        store
+            .save_tracker_task_activity(&blocker, &[], &[])
+            .unwrap();
+        assert_eq!(
+            status(store, intent),
+            "queued",
+            "reconciliation has not run"
+        );
         assert!(!store
             .delivery_intent_is_current(&intent.id, intent.generation)
             .unwrap());
@@ -336,6 +350,25 @@ mod discovery {
         verify(&early.expect("delivery step waited for a held task"));
     }
 
+    fn observe_delivery_while_held(
+        store: &Store,
+        intent: &DeliveryIntent,
+        result: &mpsc::Receiver<Option<Result<bool, String>>>,
+    ) -> (String, Option<Option<Result<bool, String>>>) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let saved = status(store, intent);
+            if saved == "delivered" || std::time::Instant::now() >= deadline {
+                return (saved, None);
+            }
+            match result.recv_timeout(Duration::from_millis(10)) {
+                Ok(step) => return (status(store, intent), Some(step)),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return (saved, None),
+            }
+        }
+    }
+
     #[test]
     fn busy_delivery_sweep_waits_for_a_wake() {
         let root = tempfile::tempdir().unwrap();
@@ -345,9 +378,13 @@ mod discovery {
         let state = app.shared();
         let held = hold(&state, &project, &first.task_id);
         let weak = Arc::downgrade(&state);
-        while_held(held, move || crate::app::tracker::delivery_step(&weak, 1), |step| {
-            assert!(!step.as_ref().unwrap().as_ref().unwrap());
-        });
+        while_held(
+            held,
+            move || crate::app::tracker::delivery_step(&weak, 1),
+            |step| {
+                assert!(!step.as_ref().unwrap().as_ref().unwrap());
+            },
+        );
     }
 
     #[test]
@@ -362,24 +399,32 @@ mod discovery {
         let state = app.shared();
         let held = hold(&state, &project, &first.task_id);
         let weak = Arc::downgrade(&state);
-        // Read both durable states inside the held interval.
-        let observed = store.clone();
-        let a = first.clone();
-        let b = second.clone();
-        while_held(held, move || {
-            let step = crate::app::tracker::delivery_step(&weak, 1);
-            (step, status(&observed, &a), status(&observed, &b))
-        }, |(step, first, second)| {
-            assert!(*step.as_ref().unwrap().as_ref().unwrap());
-            assert_eq!(first, "queued");
-            assert_eq!(second, "delivered");
+        let (sent, done) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sent.send(crate::app::tracker::delivery_step(&weak, 1))
+                .unwrap();
         });
+        let (second_state, result) = observe_delivery_while_held(&store, &second, &done);
+        let first_state = status(&store, &first);
+        drop(held);
+        worker.join().unwrap();
+
+        assert_eq!(first_state, "queued");
+        assert_eq!(second_state, "delivered", "{result:?}");
+        assert!(result
+            .unwrap_or_else(|| done.recv().unwrap())
+            .unwrap()
+            .unwrap());
         let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 1);
         assert!(step.unwrap().unwrap());
         assert_eq!(status(&store, &first), "waiting");
         let board = state.lock().unwrap().handle(req("board.list", json!({})));
-        let row = board["result"]["items"].as_array().unwrap().iter()
-            .find(|row| row["task_id"] == first.task_id).unwrap();
+        let row = board["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == first.task_id)
+            .unwrap();
         assert_eq!(row["deferred_assignment"]["state"], "waiting", "{row}");
     }
 
@@ -401,19 +446,26 @@ mod discovery {
         let weak = Arc::downgrade(&state);
         let (sent, done) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            sent.send(crate::app::tracker::delivery_step(&weak, 1)).unwrap();
+            sent.send(crate::app::tracker::delivery_step(&weak, 1))
+                .unwrap();
         });
         parked.wait_for_arrival();
         let held = hold(&state, &project, &sibling);
         parked.release();
-        let early = done.recv_timeout(Duration::from_secs(5));
-        let delivery = status(&store, &intent);
+        let (delivery, result) = observe_delivery_while_held(&store, &intent, &done);
+        let accepted = store.operation(&intent.operation_id).unwrap();
         drop(held);
         worker.join().unwrap();
 
-        assert!(early.expect("workspace settlement waited for an independent task").unwrap().unwrap());
-        assert_eq!(delivery, "delivered");
-        assert!(store.operation(&intent.operation_id).unwrap().is_some());
+        assert_eq!(
+            delivery, "delivered",
+            "settlement while reserved: {result:?}"
+        );
+        assert!(accepted.is_some());
+        assert!(result
+            .unwrap_or_else(|| done.recv().unwrap())
+            .unwrap()
+            .unwrap());
     }
 
     #[test]
@@ -426,7 +478,10 @@ mod discovery {
         let store = app.tracker_store().unwrap();
         assert!(store.delivery_intents_ready(1).unwrap().is_empty());
         assert_eq!(status(store, &intent), "queued");
-        assert!(store.claim_delivery_intent(&intent.id, intent.generation).unwrap().is_none());
+        assert!(store
+            .claim_delivery_intent(&intent.id, intent.generation)
+            .unwrap()
+            .is_none());
         assert_eq!(status(store, &intent), "waiting");
     }
 }

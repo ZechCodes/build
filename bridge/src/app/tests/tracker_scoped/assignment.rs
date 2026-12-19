@@ -10,6 +10,7 @@ use crate::app::tests::{
 use crate::app::{AppMutex, AppState};
 use crate::store::{DeliveryIntent, Store};
 use crate::test_support::off_lock::OffLockGate;
+use crate::timing::FrameClock;
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -103,6 +104,7 @@ impl Fixture {
         self.app.initialize_read_context();
         self.app.initialize_snapshot_projection();
         let control = ControlPlane::new(&self.app);
+        let clock = self.app.frame_clock.clone();
         let state = self.app.shared();
         let handler = scoped_tracker_handler(&state);
         SharedFixture {
@@ -111,6 +113,7 @@ impl Fixture {
             state,
             handler,
             control,
+            clock,
             project: self.project,
             agent: self.agent,
             task: self.task,
@@ -127,6 +130,7 @@ struct SharedFixture {
     state: Arc<AppMutex>,
     handler: FrameHandler,
     control: Arc<ControlPlane>,
+    clock: Arc<FrameClock>,
     project: String,
     agent: String,
     task: String,
@@ -161,13 +165,12 @@ impl SharedFixture {
 
     fn mcp(&self, request: Value) -> Value {
         let frame = json!({"task_id":self.agent, "session_token":TOKEN, "request":request});
-        let clock = self.state.lock().unwrap().frame_clock.clone();
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
             .block_on(async {
-                let timer = clock.frame(MCP_CONTROL_METHOD);
+                let timer = self.clock.frame(MCP_CONTROL_METHOD);
                 let mut turn = Turn::take(&self.control, &timer).await;
                 handle_authenticated_mcp_frame(&self.state, &frame, &timer, &mut turn)
                     .await

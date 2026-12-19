@@ -19,6 +19,7 @@ const connectionFixture = {
       export const onDeviceRecoveryChanged = listener => { window.__channelPaint = listener; return () => {}; };`;
     if (id === "\0channel-contexts") return `
       export const liveContexts = () => window.__channelState.live.map(deviceId => ({ deviceId }));
+      export const openedContext = deviceId => liveContexts().find(context => context.deviceId === deviceId);
       export const onDeviceStateChanged = () => () => {};`;
     return null;
   },

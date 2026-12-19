@@ -57,6 +57,7 @@ pub enum WorkspaceStatus {
     Ready,
     Finished,
     Failed,
+    RecoveryBlocked,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1332,7 +1333,7 @@ fn recover_staged_workspace(
     )?;
     rebase_staged_directories(workspace, staged_root, &actual_staged)?;
     workspace.root = staged_root.to_path_buf();
-    workspace.status = WorkspaceStatus::Failed;
+    workspace.status = WorkspaceStatus::RecoveryBlocked;
     Ok(())
 }
 
@@ -1434,6 +1435,12 @@ fn git_output(path: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn persist(workspace: &Workspace) -> Result<(), String> {
+    if workspace.status == WorkspaceStatus::RecoveryBlocked {
+        return Err(format!(
+            "workspace {} is staged for manual recovery; normal workspace changes are blocked",
+            workspace.id
+        ));
+    }
     let manifest = workspace.root.join(MANIFEST_FILE);
     let bytes = serde_json::to_vec_pretty(workspace)
         .map_err(|error| format!("serialize workspace {}: {error}", workspace.id))?;

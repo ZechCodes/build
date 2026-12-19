@@ -262,7 +262,10 @@ fn reclaim_keeps_a_path_based_save_between_the_worker_probe_and_cleanup() {
         .get(&fixture.root)
         .expect("the staged workspace remains discoverable after reload");
     assert_eq!(blocked.id, fixture.root);
-    assert_eq!(blocked.status, crate::workspace::WorkspaceStatus::Failed);
+    assert_eq!(
+        blocked.status,
+        crate::workspace::WorkspaceStatus::RecoveryBlocked
+    );
     assert_eq!(blocked.root, staged);
     assert_eq!(blocked.directories[0].path, staged.join(relative));
     let manifest = staged.join(crate::workspace::MANIFEST_FILE);
@@ -285,6 +288,10 @@ fn reclaim_keeps_a_path_based_save_between_the_worker_probe_and_cleanup() {
         .get(&fixture.root)
         .expect("the staged workspace remains discoverable after refused mutations");
     assert_eq!(blocked_again.id, fixture.root);
+    assert_eq!(
+        blocked_again.status,
+        crate::workspace::WorkspaceStatus::RecoveryBlocked
+    );
     assert_eq!(blocked_again.root, staged);
     assert_eq!(
         std::fs::read_to_string(checkout.join("README.md")).unwrap(),

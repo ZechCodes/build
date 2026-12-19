@@ -11,6 +11,7 @@
 // the session's `call` is the only stand-in, and a machine that is away never
 // reaches it.
 import { taskInboxKey } from "./inboxTaskFixture.js";
+import { turnOffWatch } from "./inboxRowMenu.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -140,11 +141,11 @@ afterEach(() => {
 });
 
 describe("a press on a machine that is away", () => {
-  it("reports why Stop watching did nothing", async () => {
+  it("reports why turning Watch off did nothing", async () => {
     const key = taskInboxKey(PROJECT_KEY, watchedTask.id);
     await vi.waitFor(() => expect(rowFor(key)).not.toBe(null), WAIT);
-    await vi.waitFor(() => expect(rowFor(key).querySelector("[data-unwatch]")).not.toBe(null), WAIT);
-    rowFor(key).querySelector("[data-unwatch]").click();
+    await vi.waitFor(() => expect(rowFor(key).querySelector("[data-row-menu]")).not.toBe(null), WAIT);
+    turnOffWatch(rowFor(key));
     await vi.waitFor(() => expect($("#notices .notice-detail")?.textContent)
       .toBe("Build cannot stop watching this task because this machine is away."), WAIT);
     const held = await modules.tracker.readTasksRecord(DEVICE, PROJECT);

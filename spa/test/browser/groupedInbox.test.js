@@ -65,6 +65,48 @@ async function expectOneHoverPaint(page, list) {
   await page.mouse.move(0, 0);
 }
 
+/** A heading fills its bar from edge to edge, and only another control's own box interrupts it. */
+async function expectWholeBarFolds(page, group) {
+  const heading = group.locator(".conversation-heading");
+  const bar = await heading.boundingBox();
+  const scroller = await page.locator(".inbox-scroll").evaluate(node => {
+    const { left } = node.getBoundingClientRect();
+    return { left: left + node.clientLeft, right: left + node.clientLeft + node.clientWidth };
+  });
+  expect(bar.x).toBeCloseTo(scroller.left, 0);
+  expect(bar.x + bar.width).toBeCloseTo(scroller.right, 0);
+  expect(await heading.evaluate(node => getComputedStyle(node).borderRadius)).toBe("0px");
+  const count = await group.locator(".conversation-group-count").boundingBox();
+  const points = [bar.x + 2, bar.x + bar.width / 2, count.x + count.width / 2, bar.x + bar.width - 2];
+  for (const x of points) {
+    const before = await heading.getAttribute("aria-expanded");
+    const now = await heading.boundingBox();
+    await page.mouse.move(x, now.y + now.height / 2);
+    expect(await heading.evaluate(node => node.matches(":hover")), `hover at ${x}`).toBe(true);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => heading.getAttribute("aria-expanded"), `press at ${x}`).not.toBe(before);
+    await page.waitForFunction(() => !document.querySelector(".inbox-travelling"));
+  }
+}
+
+it.each([1280, 390])("folds a section from anywhere on its bar at %ipx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expectWholeBarFolds(page, page.locator("[data-inbox-group=idle]"));
+    await groupInboxBy(page, "projects");
+    await expectWholeBarFolds(page, projectGroup(page, "device/Build"));
+    const tools = projectGroup(page, "device/Build").locator("[data-project-tools]");
+    const heading = projectGroup(page, "device/Build").locator(".conversation-heading");
+    const before = await heading.getAttribute("aria-expanded");
+    await tools.click();
+    expect(await tools.getAttribute("aria-expanded")).toBe("true");
+    expect(await heading.getAttribute("aria-expanded")).toBe(before);
+  }, { width, height: 800, hasTouch: mobile });
+}, 30_000);
+
 async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-open]").click();
   await page.locator('[data-inbox-filter=project]').selectOption(key);
@@ -232,7 +274,8 @@ for (const width of [1280, 390]) {
       expect(Math.abs(foot.y + foot.height - (frame.y + frame.height))).toBeLessThan(1);
       const markRead = await list.locator("[data-inbox-mark-read]").boundingBox();
       const unreadHeading = await list.locator("[data-inbox-group=unread] .conversation-heading").boundingBox();
-      expect(markRead.x).toBeGreaterThan(unreadHeading.x + unreadHeading.width - 1);
+      const unreadLabel = await list.locator("[data-inbox-group=unread] .conversation-heading-label").boundingBox();
+      expect(markRead.x).toBeGreaterThan(unreadLabel.x + unreadLabel.width - 1);
       expect(Math.abs(markRead.y + markRead.height / 2 - (unreadHeading.y + unreadHeading.height / 2))).toBeLessThan(1);
       if (!mobile) await expectOneHoverPaint(page, list);
       const working = list.locator("[data-inbox-group=working] button").first();

@@ -8390,9 +8390,12 @@ waits for its cached task list, agent ownership and actual policy, including a
 false policy. Later reads retain per-dependency eviction and session fences;
 user RPCs and cache writes do not acquire these background read slots.
 Task and agent rows open their exact device's hosted conversation in either
-grouping. Back restores list focus and scroll. Both modes offer Stop watching
-on open watched task rows and use the same optimistic task watch update and
-rollback. Compose keeps queued captures and expires its settled capture
+grouping. Back restores list focus and scroll. A row's first line holds its
+name, unread count and time; its second holds where it lives. In both modes an
+open watched task row ends its second line with a menu button, whose checked
+Watch switch (`inboxRowMenu.js`) turns off through the same optimistic task
+watch update and rollback. That menu and the file context menu share
+`popupMenu.js`, which stands on the body so a cache redraw cannot replace it. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page

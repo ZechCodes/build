@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // #125: a watched task's inbox row paints from the cache on a reload, before
-// the bridge answers anything, and Stop watching takes it away at once and
+// the bridge answers anything, and turning Watch off takes it away at once and
 // puts it back if the bridge refuses. Real cache, feed, device registry and
 // rail; the session's `call` is the only stand-in. And (#144) a cold reload
 // with no session at all still paints the row from what the cache holds, and
-// Stop watching takes a question out of the Dashboard's Needs you as well.
+// turning Watch off takes a question out of the Dashboard's Needs you as well.
 import { taskInboxKey, taskInboxSelector } from "./inboxTaskFixture.js";
+import { turnOffWatch } from "./inboxRowMenu.mjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -288,7 +289,7 @@ describe("watched task status from cached agents", () => {
 });
 
 const unwatch = async () => {
-  rowFor(review.id).querySelector("[data-unwatch]").click();
+  turnOffWatch(rowFor(review.id));
 };
 
 describe("a watched task's inbox row", () => {
@@ -320,7 +321,7 @@ describe("a watched task's inbox row", () => {
     }
   });
 
-  it("leaves the grouped Inbox while Stop watching is in flight, and comes back if the bridge refuses", async () => {
+  it("leaves the grouped Inbox while turning Watch off is in flight, and comes back if the bridge refuses", async () => {
     let refuse;
     answers["tasks.unwatch"] = () => new Promise((_, reject) => { refuse = reject; });
     await vi.waitFor(() => expect(rowFor(review.id)).not.toBe(null), WAIT);
@@ -336,7 +337,7 @@ describe("a watched task's inbox row", () => {
     expect(groupOf(review.id)).toBe("idle");
   });
 
-  it("goes the moment Stop watching is pressed, and the cached list says so", async () => {
+  it("goes the moment Watch is turned off, and the cached list says so", async () => {
     answers["tasks.unwatch"] = async () => ({ task: { ...review, watched: false } });
     await vi.waitFor(() => expect(rowFor(review.id)).not.toBe(null), WAIT);
     await unwatch();
@@ -443,7 +444,7 @@ describe("a mentioned creation on a cold reload", () => {
   });
 });
 
-describe("Stop watching a task an agent asked the user about (#144)", () => {
+describe("Turning Watch off on a task an agent asked the user about (#144)", () => {
   // Agent work, so only the unread question put it in Needs you, and the
   // board's feed row for it is from before the question: it counts nothing.
   const asked = task({ id: "task-10", number: 10, title: "Which fix", watched: true, status: "in_progress",
@@ -474,8 +475,8 @@ describe("Stop watching a task an agent asked the user about (#144)", () => {
       .map((row) => row.dataset.task);
   };
   const pressStopWatching = async () => {
-    await vi.waitFor(() => expect(rowFor(asked.id)?.querySelector("[data-unwatch]")).toBeTruthy(), WAIT);
-    rowFor(asked.id).querySelector("[data-unwatch]").click();
+    await vi.waitFor(() => expect(rowFor(asked.id)?.querySelector("[data-row-menu]")).toBeTruthy(), WAIT);
+    turnOffWatch(rowFor(asked.id));
   };
   const heldList = async () => (await modules.cache.readCached(modules.tracker.tasksAddress(DEVICE, PROJECT))).value;
   const watchList = (heard) => modules.cache.subscribeCache(modules.tracker.tasksAddress(DEVICE, PROJECT), heard);
@@ -494,7 +495,7 @@ describe("Stop watching a task an agent asked the user about (#144)", () => {
     await vi.waitFor(() => expect(needsYou()).toEqual([]), WAIT);
   });
 
-  // #129: Stop watching is a list written here, so it is newer than every read
+  // #129: Turning Watch off is a list written here, so it is newer than every read
   // asked before it — including the Dashboard's own answer, asked after the
   // whole list was, which the tab would otherwise keep over it.
   describe("with the Dashboard's own answer newer than the whole list", () => {
@@ -508,7 +509,7 @@ describe("Stop watching a task an agent asked the user about (#144)", () => {
       await vi.waitFor(async () => expect(await modules.needsYouRule.readNeedsYouRule(DEVICE)).toBe(true), WAIT);
     });
 
-    it("leaves the Dashboard's Needs you on Stop watching", async () => {
+    it("leaves the Dashboard's Needs you when Watch is turned off", async () => {
       const needsYou = mountDashboard();
       await vi.waitFor(() => expect(needsYou()).toEqual([asked.id]), WAIT);
 

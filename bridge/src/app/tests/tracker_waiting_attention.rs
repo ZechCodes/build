@@ -1743,6 +1743,64 @@ impl Review6 {
 }
 
 #[test]
+fn current_holder_release_commits_while_an_independent_task_is_reserved() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut fixture = Review6::saved(true);
+    let notice = fixture
+        .store
+        .delivery_notices_ready(1)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let operation_id = notice.admitted.as_ref().unwrap()[0]["params"]["operation_id"]
+        .as_str()
+        .unwrap();
+    let project = fixture
+        .app
+        .project_by_key(&notice.project_path)
+        .unwrap()
+        .id
+        .clone();
+    let unrelated = id(&filed(&mut fixture.app, &project, "Reserved sibling"));
+    let state = fixture.app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let set = ScopeSet::builder()
+        .exclusive(
+            &OwnerChain {
+                task: Some(unrelated),
+                ..OwnerChain::project(project)
+            },
+            ScopeLevel::Task,
+        )
+        .build();
+    let held = state.scopes().try_reserve("independent task", set).unwrap();
+    let weak = Arc::downgrade(&state);
+    let (send, result) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        send.send(crate::app::tracker::delivery_step(&weak, 1))
+            .unwrap();
+    });
+    let progress = result.recv_timeout(Duration::from_secs(5));
+    let accepted = fixture.store.operation(operation_id).unwrap();
+    let pending = fixture.store.delivery_notices_ready(1).unwrap();
+    drop(held);
+    worker.join().unwrap();
+
+    assert!(progress
+        .expect("the release waited for an independent task")
+        .unwrap()
+        .unwrap());
+    assert!(
+        accepted.is_some(),
+        "the holder's release was not committed under its grant"
+    );
+    assert!(pending.is_empty(), "the release outbox did not settle");
+}
+
+#[test]
 fn review6_holder_reblocked_after_current_screen() {
     let mut f = Review6::saved(true);
     let screened = f.store.screen_next_release(&[]).unwrap();

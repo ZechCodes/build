@@ -384,6 +384,39 @@ mod discovery {
     }
 
     #[test]
+    fn workspace_delivery_settles_while_an_independent_task_is_reserved() {
+        use crate::test_support::off_lock::OffLockGate;
+
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let sibling = filed(&mut app, &project, "independent task");
+        let sibling = sibling["id"].as_str().unwrap().to_owned();
+        queue_workspace_assignment(&mut app, &project);
+        let store = app.tracker_store().unwrap().clone();
+        let intent = store.delivery_intents_ready(1).unwrap().pop().unwrap();
+        let state = app.shared();
+        let (gate, parked) = OffLockGate::new();
+        state.lock().unwrap().off_lock_workspace_prepared_gate = Some(gate);
+
+        let weak = Arc::downgrade(&state);
+        let (sent, done) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sent.send(crate::app::tracker::delivery_step(&weak, 1)).unwrap();
+        });
+        parked.wait_for_arrival();
+        let held = hold(&state, &project, &sibling);
+        parked.release();
+        let early = done.recv_timeout(Duration::from_secs(5));
+        let delivery = status(&store, &intent);
+        drop(held);
+        worker.join().unwrap();
+
+        assert!(early.expect("workspace settlement waited for an independent task").unwrap().unwrap());
+        assert_eq!(delivery, "delivered");
+        assert!(store.operation(&intent.operation_id).unwrap().is_some());
+    }
+
+    #[test]
     fn ready_delivery_read_leaves_reblocked_intent_for_the_claim() {
         let root = tempfile::tempdir().unwrap();
         let (_repo, mut app, project) = tracked(root.path());

@@ -2,6 +2,7 @@
 
 mod edits;
 mod notices;
+mod publication;
 
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::store::Store;

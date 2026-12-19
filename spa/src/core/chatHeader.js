@@ -111,7 +111,7 @@ function whoHtml(head) {
 
 function openHtml(href) {
   if (!href) return "";
-  return `<a class="chat-head-open" data-chat-open-project href="${esc(href)}" title="${OPEN_IN_PROJECT}" aria-label="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</a>`;
+  return `<a class="chat-head-icon" data-chat-open-project href="${esc(href)}" title="${OPEN_IN_PROJECT}" aria-label="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</a>`;
 }
 
 function crumbsHtml(crumbs) {

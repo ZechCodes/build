@@ -1,6 +1,7 @@
 import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
 import { expect, it } from "vitest";
 import { captureLayout, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { expectCenteredHeaderIcon } from "./headerIconGeometry.mjs";
 import { hostedShellHtml } from "./hostedChatShell.mjs";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { sidePanelModules } from "./sidePanelSeed.mjs";
@@ -117,7 +118,19 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
     expect(await row.isVisible()).toBe(true);
     expect(await trigger.getAttribute("aria-current")).toBe("page");
   }
+  const host = page.locator("#conversation-host");
+  const layout = host.getByRole("button", { name: "Inbox layout" });
+  const close = host.getByRole("button", { name: "Close chat" });
+  if (split) {
+    await expectCenteredHeaderIcon(layout);
+    expect(await close.isVisible()).toBe(false);
+  } else {
+    expect(await layout.isVisible()).toBe(false);
+    await expectCenteredHeaderIcon(close);
+  }
+  await back.hover();
   if (capture) await captureLayout(page, `projects-${name}-${kind}-${split ? "two" : "narrow"}.png`);
+  await expectCenteredHeaderIcon(back);
   await back.focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);

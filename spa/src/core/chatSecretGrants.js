@@ -81,7 +81,7 @@ function syncTrigger(panel, enabled, onOpen) {
   if (!enabled) { existing?.remove(); return; }
   if (existing) return;
   const template = panel.ownerDocument.createElement("template");
-  template.innerHTML = `<button class="btn mini rail-mode chat-secret-grants-trigger" type="button"
+  template.innerHTML = `<button class="chat-head-icon chat-secret-grants-trigger" type="button"
     data-chat-secret-grants-trigger title="${title}" aria-label="${title}">${ICON_LOCK}</button>`;
   const trigger = template.content.firstElementChild;
   trigger.onclick = onOpen;

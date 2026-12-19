@@ -153,7 +153,7 @@ describe("a hosted rail", () => {
 describe("a hosted rail's head", () => {
   it("carries Back, the layout menu and Open in project", async () => {
     await mountRail();
-    expect(head().querySelector("[data-chat-back]").textContent).toContain("Inbox");
+    expect(head().querySelector("[data-chat-back]").getAttribute("aria-label")).toBe("Back to Inbox");
     expect(head().querySelector("[data-layout-menu], [data-chat-layout-menu]")).not.toBeNull();
     const open = head().querySelector("a[data-chat-open-project]");
     expect(open.getAttribute("href")).toBe(OWN_HREF);

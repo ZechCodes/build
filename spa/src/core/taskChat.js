@@ -78,7 +78,7 @@ function createHeader(host, view) {
   return (task, context) => {
     host.dataset.header = view.header;
     singleOnly.forEach((element) => { element.hidden = view.header === "compact"; });
-    setText(parts.back, view.backLabel);
+    if (parts.back) setText(parts.back, view.backLabel);
     if (task) paintTask(task, context);
   };
 }

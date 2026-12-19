@@ -5,7 +5,7 @@
 // where list and conversation share one panel.
 
 import { setHidden } from "../dom.js";
-import { ICON_ARROW_UP, ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK } from "./icons.js";
+import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK } from "./icons.js";
 import { layoutMenuButtonHtml } from "./layoutMenu.js";
 import { PIN_CLASS } from "./pinControl.js";
 import { esc } from "./text.js";
@@ -14,11 +14,11 @@ const BACK = "[data-chat-back]";
 const OPEN_IN_PROJECT = "[data-chat-open-project]";
 const OPEN_LABEL = "Open in project";
 
-const backHtml = () =>
-  `<button type="button" class="chat-back" data-chat-back aria-label="Back to Inbox">${ICON_CHEVRON_LEFT}<span>Inbox</span></button>`;
+export const inboxBackHtml = (className, attributes = "data-chat-back") =>
+  `<button type="button" class="${className}" ${attributes} aria-label="Back to Inbox" title="Back to Inbox">${ICON_CHEVRON_LEFT}</button>`;
 
 export const projectsBackHtml = (className) =>
-  `<button type="button" class="${className}" data-projects-back aria-label="Back to Projects" title="Back to Projects">${ICON_ARROW_UP}</button>`;
+  `<button type="button" class="${className}" data-projects-back aria-label="Back to Projects" title="Back to Projects">${ICON_CHEVRON_LEFT}</button>`;
 
 const endHtml = (href) => `<a class="iconbtn chat-open-project" data-chat-open-project
     href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>${layoutMenuButtonHtml()}`;
@@ -29,7 +29,7 @@ const WAITING = "data-chat-waiting";
  *  owner is read before its rail goes up): the way back and the layout menu,
  *  so a single panel is never a pane with no way out of it. */
 export const waitingHeadHtml = () =>
-  `<section class="rail-panel" ${WAITING}><header class="rail-head">${backHtml()}${projectsBackHtml("chat-back")}${layoutMenuButtonHtml()}</header></section>`;
+  `<section class="rail-panel" ${WAITING}><header class="rail-head">${inboxBackHtml("chat-back")}${projectsBackHtml("chat-back")}${layoutMenuButtonHtml()}</header></section>`;
 
 /** The stand-in head under `host`, or null once a conversation is there. */
 export const waitingHead = (host) => host?.querySelector(`[${WAITING}]`) || null;
@@ -40,7 +40,7 @@ const formsItsOwnControls = (head) => ["compact", "single"].includes(head.datase
 
 function dress(head, href) {
   if (!head.querySelector(BACK)) {
-    head.insertAdjacentHTML("afterbegin", backHtml() + projectsBackHtml("chat-back"));
+    head.insertAdjacentHTML("afterbegin", inboxBackHtml("chat-back") + projectsBackHtml("chat-back"));
     head.insertAdjacentHTML("beforeend", endHtml(href));
   }
   const open = head.querySelector(OPEN_IN_PROJECT);

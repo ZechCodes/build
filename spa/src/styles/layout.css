@@ -133,7 +133,6 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 @media (max-width:520px) {
   #conversation-host .rail-head:not([data-chat-header]) { gap:4px; }
   #conversation-host .rail-head:not([data-chat-header]) > .chat-back { padding-right:4px; }
-  #conversation-host .rail-head:not([data-chat-header]) > .chat-back > span { display:none; }
   #conversation-host .rail-head:not([data-chat-header]) > .rail-who { min-width:40px; }
 }
 .chat-open-project { flex:none; display:grid; place-items:center; }

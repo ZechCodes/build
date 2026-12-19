@@ -45,7 +45,6 @@ export { default as ICON_CHEVRON_LEFT } from "lucide-static/icons/chevron-left.s
 export { default as ICON_MESSAGE_SQUARE } from "lucide-static/icons/message-square.svg?raw";
 export { default as ICON_EXTERNAL_LINK } from "lucide-static/icons/external-link.svg?raw";
 export { default as ICON_AT_SIGN } from "lucide-static/icons/at-sign.svg?raw";
-export { default as ICON_ARROW_UP } from "lucide-static/icons/arrow-up.svg?raw";
 export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
 export { default as ICON_CHECK } from "lucide-static/icons/check.svg?raw";
 // The chat overview's control in the rail strip (#117): stacked conversations,

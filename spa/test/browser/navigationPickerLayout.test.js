@@ -122,7 +122,7 @@ for (const scope of ["global", "local"]) for (const outcome of ["removed", "fini
   }, 30_000);
 }
 
-it.each(["global", "local project return"])("P1 production_router_adds_one_entry_and_restores_exact_route_on_Back_and_Forward %s", async (scope) => {
+it.each(["global", "local sibling"])("P1 production_router_adds_one_entry_and_restores_exact_route_on_Back_and_Forward %s", async (scope) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath, { observeHash: false });
     await page.evaluate(() => { window.__realRouterBaseModules = window.__layoutModules; });
@@ -139,8 +139,7 @@ it.each(["global", "local project return"])("P1 production_router_adds_one_entry
     const before = await page.evaluate(() => ({ hash: location.hash, entries: history.length }));
     await openPicker(page, scope);
     if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
-    const destination = page.locator(scope === "global" ? `${grouped}[data-workspace="away-device/release"]` : "[data-project-page]");
-    if (scope !== "global") await page.waitForFunction(() => document.querySelector("[data-project-page]")?.getAttribute("href")?.includes("README.md"));
+    const destination = page.locator(scope === "global" ? `${grouped}[data-workspace="away-device/release"]` : '[data-workspace="nav-device/sibling"]');
     const hash = await destination.getAttribute("href");
     await destination.click();
     await page.waitForFunction((hash) => location.hash === hash, hash);
@@ -465,11 +464,10 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
     expect(before.scroll).toBe(180);
     await page.locator('[data-select="workspace"]').tap();
     expect(await page.evaluate(() => document.body.classList.contains("panel-open"))).toBe(false);
-    const names = await page.locator('.tb-scope strong, .tb-workspace-row[aria-current="page"] .mt').evaluateAll((nodes) =>
+    const names = await page.locator('.tb-workspace-row[aria-current="page"] .mt').evaluateAll((nodes) =>
       nodes.map((node) => ({ text: node.textContent, width: node.clientWidth, contentWidth: node.scrollWidth })));
-    expect(names).toHaveLength(2);
-    expect(names[0].text).toContain("independent ellipsis!");
-    expect(names[1].text).toContain("stress the narrow toolbar row");
+    expect(names).toHaveLength(1);
+    expect(names[0].text).toContain("stress the narrow toolbar row");
     for (const name of names) expect(name.contentWidth).toBeLessThanOrEqual(name.width + 1);
     await captureLayout(page, "1621-phone-light-long-task.png");
     expect(await page.locator('.tb-workspace-row[aria-current="page"] .md').textContent()).toContain("Current");
@@ -502,6 +500,41 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
 
 for (const width of [320, 1280]) {
   const hasTouch = width < 900;
+
+  it(`opens at workspace search and dismisses from the navbar at ${width}px`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mountNavigationPicker(page, basePath, { theme: "dark" });
+      const trigger = page.locator('[data-select="workspace"]');
+      const menu = page.locator('.tb-picker[data-list="workspaces"]');
+      const search = menu.locator(".tb-filter");
+      const activate = () => hasTouch ? trigger.tap() : trigger.click();
+      const expectClosed = async () => {
+        await menu.waitFor({ state: "detached" });
+        expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+      };
+
+      await activate();
+      expect(await search.evaluate((field) => field === document.activeElement)).toBe(true);
+      expect(await menu.locator(":scope > :first-child").getAttribute("class")).toBe("tb-search");
+      expect(await menu.locator(".tbmenu-head, .tb-scope, [data-menu-close]").count()).toBe(0);
+      await menu.locator('[data-create="workspace"]').waitFor();
+      await menu.locator("[data-manage-workspaces]").waitFor();
+      await captureLayout(page, `navbar-workspace-picker-${width}.png`);
+
+      await activate();
+      await expectClosed();
+      expect(await trigger.evaluate((control) => control === document.activeElement)).toBe(true);
+      await activate();
+      await page.locator("#root").click({ position: { x: 12, y: 650 } });
+      await expectClosed();
+      await activate();
+      await page.keyboard.press("Escape");
+      await expectClosed();
+      expect(await trigger.evaluate((control) => control === document.activeElement)).toBe(true);
+      await page.locator("[data-project-return]").click();
+      await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "project");
+    }, { width, height: 844, hasTouch });
+  }, 40_000);
 
   it(`toggles and switches Inbox popovers at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {

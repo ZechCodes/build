@@ -20,7 +20,12 @@ The layout icon and the inbox header's context menu offer the same three
 choices. Remember the preference across sessions. When space runs out,
 use One column below 1280 px and Workspace below 901 px. Restore the chosen
 layout as space returns. Carry the draft, focus and reading position with
-the conversation.
+the conversation. When the Inbox, chat and workspace are all visible, use
+the Inbox Layout button and select conversations directly from the list.
+The chat header shows its project and, for a task, its number alongside
+the existing title and conversation details. When the list and chat share
+one panel again, restore Back and the chat Layout button, with Close in
+place of Layout on a phone.
 
 The compact Inbox header puts Group by, device, project and type in one
 popover. Opening it focuses Group by. Show the active filter count and offer

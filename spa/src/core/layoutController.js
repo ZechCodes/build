@@ -104,12 +104,23 @@ function publishStill() {
   body.classList.remove("layout-still");
 }
 
+/** Move focus to the list when a chat control disappears in the split layout. */
+function hidesFocusedChatControl(next) {
+  if (next.effective !== "two" || state.effective === "two") return false;
+  const active = document.activeElement;
+  return mount?.faces.detail?.contains(active) && active.matches(
+    "[data-chat-back], [data-task-chat-back], [data-projects-back], [data-layout-menu], [data-panel-close]",
+  );
+}
+
 function commit(next, { still = false } = {}) {
   if (next === state) return;
   const previous = state;
+  const moveFocus = hidesFocusedChatControl(next);
   state = next;
   if (mount) (still ? publishStill : publish)();
   for (const listener of [...subscribers]) listener(state, previous, { still });
+  if (moveFocus) mount.faces.list?.querySelector("[data-layout-menu]")?.focus({ preventScroll: true });
 }
 
 function persist(mode) {

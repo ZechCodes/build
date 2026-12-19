@@ -669,6 +669,8 @@ pub(in crate::app) fn open_agent_session(
         };
         (context, app.workspaces.storage_anchor())
     };
+    #[cfg(test)]
+    after_spawn_admission::run();
     let choice = plan.model_choice.clone();
     let recovery_context = match context {
         Ok(context) => context,
@@ -728,6 +730,25 @@ pub(in crate::app) fn open_agent_session(
             }))
         }
         Err(error) => Err(holding.abandon(state, error, timer)),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::app) mod after_spawn_admission {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static NEXT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::app) fn on_next(hook: impl FnOnce() + 'static) {
+        NEXT.with(|next| assert!(next.replace(Some(Box::new(hook))).is_none()));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = NEXT.with(RefCell::take) {
+            hook();
+        }
     }
 }
 

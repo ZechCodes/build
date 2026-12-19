@@ -142,6 +142,21 @@ it("closes the phone panel with the X, gives the page and its controls back, and
   }, PHONE);
 });
 
+it("keeps the phone chat head clear of the device's safe area", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34 } });
+    await mountSidePanel(page, basePath);
+    await openChat(page);
+    const panel = await page.locator("#side-panel").boundingBox();
+    const head = await page.locator(HEAD).boundingBox();
+    const composer = await page.locator("#conversation-host #rail-panel textarea").boundingBox();
+    expect(panel.y).toBe(0);
+    expect(head.y).toBeGreaterThanOrEqual(47);
+    expect(composer.y + composer.height).toBeLessThanOrEqual(PHONE.height - 34);
+  }, PHONE);
+});
+
 it("keeps the floating card and the layout menu above the phone width, and the docked panel on a desktop", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountSidePanel(page, basePath);

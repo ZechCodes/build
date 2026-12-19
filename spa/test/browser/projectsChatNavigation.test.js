@@ -230,7 +230,11 @@ it.each([
       await open.waitFor();
       const back = view === "projects" ? head.getByRole("button", { name: backLabel })
         : head.locator(kind === "agent" ? "[data-chat-back]" : "[data-task-chat-back]");
+      // #1720: a phone chat fills the screen and ends with Close chat, not the layout picker.
+      const phone = width <= 520;
+      const endLabel = phone ? "Close chat" : "Inbox layout";
       const layout = head.getByRole("button", { name: "Inbox layout" });
+      const end = head.getByRole("button", { name: endLabel });
       await captureLayout(page, `${capturePrefix}-${kind}.png`);
       const measured = await head.evaluate((el, title) => {
         const box = (node) => node.getBoundingClientRect().toJSON();
@@ -243,16 +247,17 @@ it.each([
           }) };
       }, title);
       if (process.env.BUILD_LAYOUT_SCREENSHOTS) console.info(JSON.stringify({ width, view, inset, kind, ...measured }));
-      expect(await layout.count()).toBe(1);
-      expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
-      const bounds = await layout.boundingBox();
+      expect(await layout.isVisible()).toBe(!phone);
+      expect(await end.count()).toBe(1);
+      if (!phone) expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
+      const bounds = await end.boundingBox();
       expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
       const labels = measured.controls.map(({ label }) => label);
-      expect(labels.slice(-2)).toEqual(["Open in project", "Inbox layout"]);
+      expect(labels.slice(-2)).toEqual(["Open in project", endLabel]);
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
         backLabel, "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
-        "Watching", "Conversation menu", "Open in project", "Inbox layout",
+        "Watching", "Conversation menu", "Open in project", endLabel,
       ]);
       for (const [index, control] of measured.controls.entries()) {
         expect(control.hit, control.label).toBe(true);
@@ -285,11 +290,13 @@ it.each([
       const layoutFocused = () => layout.evaluate((node) => node === document.activeElement);
       await open.focus();
       await page.keyboard.press("Tab");
-      expect(await layoutFocused()).toBe(true);
-      await page.keyboard.press("Enter");
-      await page.getByRole("menu", { name: "Inbox layout" }).waitFor();
-      await page.keyboard.press("Escape");
-      expect(await layoutFocused()).toBe(true);
+      expect(await end.evaluate((node) => node === document.activeElement)).toBe(true);
+      if (!phone) await page.keyboard.press("Enter");
+      if (!phone) {
+        await page.getByRole("menu", { name: "Inbox layout" }).waitFor();
+        await page.keyboard.press("Escape");
+        expect(await layoutFocused()).toBe(true);
+      }
       if (preferred === "two") {
         const original = await layout.elementHandle();
         for (const mode of ["one", "two"]) {

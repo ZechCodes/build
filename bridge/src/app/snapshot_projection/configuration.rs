@@ -77,7 +77,7 @@ impl AppState {
         self.invalidate_observed_repository_roots_with(roots, Self::note_board_lists_changed);
     }
 
-    pub(super) fn invalidate_observed_repository_roots_with(
+    pub(in crate::app) fn invalidate_observed_repository_roots_with(
         &mut self,
         roots: &[PathBuf],
         note_board: impl FnOnce(&Self, crate::changes::BoardLists),

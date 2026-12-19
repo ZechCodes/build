@@ -135,6 +135,33 @@ pub fn sync_base(path: &Path, base_branch: &str, fetch: Fetch) -> SyncReport {
     )
 }
 
+/// Observe the refs that the service can mutate, including a fetch that
+/// advances the tracking ref without fast-forwarding the local base.
+/// The caller holds the common Git directory lock throughout.
+pub(crate) fn sync_base_observing_refs(
+    path: &Path,
+    base_branch: &str,
+    fetch: Fetch,
+) -> (SyncReport, bool) {
+    let mut refs_changed = false;
+    let report = run_base_sync(
+        path,
+        base_branch,
+        Checkout::Within(checkout::CHECKOUT_CAP),
+        |sync, report| {
+            let before = sync.ref_tips();
+            let result = sync.run(fetch, report);
+            refs_changed = match (before, sync.ref_tips()) {
+                (Ok(before), Ok(after)) => before != after,
+                // An unreadable ref cannot establish that it stayed put.
+                _ => report.fetched || matches!(result, Ok(SyncOutcome::FastForwarded { .. })),
+            };
+            result
+        },
+    );
+    (report, refs_changed)
+}
+
 /// [`sync_base`] for a workspace cut: the fetch and a move of the ref alone,
 /// never the source's own checkout, so the cut waits on nothing but the
 /// fetch's deadline. A base checked out there and behind answers
@@ -156,6 +183,17 @@ fn sync_base_capped(
 }
 
 fn sync_base_with(path: &Path, base_branch: &str, fetch: Fetch, checkout: Checkout) -> SyncReport {
+    run_base_sync(path, base_branch, checkout, |sync, report| {
+        sync.run(fetch, report)
+    })
+}
+
+fn run_base_sync(
+    path: &Path,
+    base_branch: &str,
+    checkout: Checkout,
+    run: impl FnOnce(BaseSync<'_>, &mut SyncReport) -> Step<SyncOutcome>,
+) -> SyncReport {
     let mut report = SyncReport {
         outcome: SyncOutcome::UpToDate,
         ahead: 0,
@@ -163,7 +201,7 @@ fn sync_base_with(path: &Path, base_branch: &str, fetch: Fetch, checkout: Checko
         fetched: false,
     };
     report.outcome = match BaseSync::prepare(path, base_branch, checkout)
-        .and_then(|sync| sync.run(fetch, &mut report))
+        .and_then(|sync| run(sync, &mut report))
     {
         Ok(outcome) | Err(outcome) => outcome,
     };
@@ -277,6 +315,16 @@ impl<'a> BaseSync<'a> {
     /// `git fetch` would write for it.
     fn tracking_ref(&self) -> String {
         format!("refs/remotes/{}/{}", self.remote, self.followed)
+    }
+
+    fn ref_tips(&self) -> Result<[Option<git2::Oid>; 2], git2::Error> {
+        let repo = git2::Repository::open(self.path)?;
+        let tip = |name: &str| match repo.refname_to_id(name) {
+            Ok(id) => Ok(Some(id)),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        Ok([tip(&self.local_ref())?, tip(&self.tracking_ref())?])
     }
 
     fn no_followed_branch(&self) -> String {

@@ -33,6 +33,31 @@ impl ProjectObservation {
             .copied()
             .unwrap_or(self.version)
     }
+
+    /// A repository probe owns remotes and isolation availability. The
+    /// captured settings and sync status in its rows are live-owned fields.
+    pub(super) fn repository_facts_changed(&self, version: u64, incoming: &Value) -> bool {
+        let availability_changed = version >= self.version
+            && incoming["path"] == self.value["path"]
+            && incoming["isolation_available"] != self.value["isolation_available"];
+        availability_changed
+            || incoming["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| {
+                    let key = source_input(row);
+                    let previous = self.value["sources"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|previous| source_input(previous) == key);
+                    previous.is_none_or(|previous| {
+                        version >= self.source_version(previous)
+                            && row["remote"] != previous["remote"]
+                    })
+                })
+    }
 }
 
 /// No discovery or IO is permitted here. An observation may describe prospective

@@ -505,6 +505,18 @@ impl PushFacts {
         self
     }
 
+    pub(in crate::app) fn with_source_sync_lists(
+        mut self,
+        projects: SharedJson,
+        environments: SharedJson,
+    ) -> Self {
+        let mut lists = self.lists.fields().expect("published list fields").clone();
+        lists.insert("projects".into(), projects);
+        lists.insert("environments".into(), environments);
+        self.lists = SharedJson::object(lists);
+        self
+    }
+
     fn lists(&self, requested: BoardLists) -> Value {
         let fields = [
             ("projects", requested.projects),

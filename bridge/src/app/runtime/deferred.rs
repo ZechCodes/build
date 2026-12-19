@@ -1262,21 +1262,28 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn note_board_lists_changed_observed(
+    pub(in crate::app) fn settle_source_sync_publication(
         &self,
-        lists: crate::changes::BoardLists,
+        mut lists: crate::changes::BoardLists,
+        status_changed: bool,
         timing: &mut BoardNoticeTiming,
-    ) {
-        timing.board_calls += 1;
-        timing.measure(BoardNoticePhase::RegistryMarker, || {
-            self.mark_registry_for_board_lists(lists);
-        });
-        let mut ran_registry = false;
-        timing.measure(BoardNoticePhase::RegistryReconcile, || {
-            self.settle_device_lifecycle_observed(|| ran_registry = true);
-        });
-        timing.registry_runs += usize::from(ran_registry);
-        self.note_board_lists_while_reconciling_observed(lists, timing);
+    ) -> bool {
+        let registry_pending = self.device_lifecycle_dirty.get();
+        if registry_pending {
+            let mut ran_registry = false;
+            timing.measure(BoardNoticePhase::RegistryReconcile, || {
+                self.settle_device_lifecycle_observed(|| ran_registry = true);
+            });
+            timing.registry_runs += usize::from(ran_registry);
+        }
+        if !lists.is_empty() {
+            timing.board_calls += 1;
+            lists.merge(crate::changes::BoardLists::PROJECTS);
+            self.note_board_lists_while_reconciling_observed(lists, timing);
+        } else if status_changed {
+            self.note_source_sync_status_changed();
+        }
+        !lists.is_empty() || status_changed || registry_pending
     }
 
     pub(in crate::app) fn note_board_lists_while_reconciling(

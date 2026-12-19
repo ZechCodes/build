@@ -101,22 +101,57 @@ impl RepositoryRefresh {
         app: &mut AppState,
         note_board: impl FnOnce(&AppState, crate::changes::BoardLists),
     ) {
-        self.install_with_board_note_and_observer(app, note_board, || {});
-    }
-
-    pub(in crate::app) fn install_with_board_note_and_observer(
-        &self,
-        app: &mut AppState,
-        note_board: impl FnOnce(&AppState, crate::changes::BoardLists),
-        installed: impl FnOnce(),
-    ) {
         if let RefreshState::Observed(refresh, roots) =
             std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
         {
             app.install_project_snapshot_refresh(refresh);
             app.invalidate_observed_repository_roots_with(&roots, note_board);
-            installed();
         }
+    }
+
+    /// Settlement batches root invalidation across all service refreshes.
+    /// A stale source result may still have mutated the old repository on
+    /// disk. Keep those alias fences without installing its observations.
+    pub(in crate::app) fn install_for_source_sync(
+        &self,
+        app: &AppState,
+        current: bool,
+        refs_changed: bool,
+        invalidate: &mut Vec<PathBuf>,
+    ) -> bool {
+        let RefreshState::Observed(refresh, roots) =
+            std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
+        else {
+            return false;
+        };
+        let install = current && (refs_changed || refresh.repository_facts_changed(app));
+        if install {
+            app.install_project_snapshot_refresh(refresh);
+        }
+        if install || refs_changed {
+            invalidate.extend(roots);
+        }
+        install
+    }
+}
+
+impl RenderedProjectSnapshotRefresh {
+    fn repository_facts_changed(&self, app: &AppState) -> bool {
+        let projects = app.snapshot_observations.projects.lock().unwrap();
+        if self.rows.iter().any(|(row, value)| {
+            projects
+                .get(&row.project_id)
+                .is_none_or(|previous| previous.repository_facts_changed(self.version, value))
+        }) {
+            return true;
+        }
+        drop(projects);
+        let environments = app.snapshot_observations.environments.lock().unwrap();
+        self.environments.iter().any(|(row, value)| {
+            environments
+                .get(&row.id)
+                .is_none_or(|previous| previous.repository_facts_changed(self.version, value))
+        })
     }
 }
 

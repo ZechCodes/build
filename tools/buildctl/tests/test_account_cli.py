@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from buildctl.cli import main
+from buildctl.runtime import BuildctlError
 
 
 USER = UUID("81dc4b8d-7551-44e0-a39b-117c5241d412")
@@ -21,6 +22,42 @@ PROD_WHOAMI = [*PROD_KUBE, "auth", "whoami", "-o", "json"]
 PROD_SET = ["--env", "prod", *ARGS, "--type", "admin", "--context", PROD_CONTEXT]
 PROD_CONFIRM = ["--confirm-user-id", str(USER)]
 LAUNCH_CHANNELS = ("prod", "dev", "fixture-unknown-channel")
+
+
+@pytest.mark.parametrize("channel", LAUNCH_CHANNELS)
+@pytest.mark.parametrize("short_first", [True, False], ids=["short-first", "long-first"])
+@pytest.mark.parametrize("failure", [False, True], ids=["json", "stderr"])
+def test_overlapping_inherited_credentials_are_fully_masked(
+    tmp_path, capsys, monkeypatch, channel, short_first, failure,
+):
+    long_value = f"fixture-head-{channel}-fixture-tail"
+    credentials = [("BRIDGE_SECRET_CHANNEL", channel)]
+    if channel in {"dev", "prod"}:
+        credentials.append(("BRIDGE_SESSION_SECRET", channel))
+    credentials.append(("BRIDGE_API_TOKEN", long_value))
+    for name, value in credentials if short_first else reversed(credentials):
+        monkeypatch.setenv(name, value)
+
+    runner = Mock()
+    if failure:
+        runner.run.side_effect = BuildctlError(f"could not contact operator {long_value}")
+    else:
+        runner.run.side_effect = [
+            Mock(stdout='{"status":{"userInfo":{"username":"fixture-operator"}}}'),
+            Mock(stdout=json.dumps({"operator": long_value})),
+        ]
+    args = ["--env", "dev", *ARGS, "--context", "dev-operator", "--type", "admin"]
+    code = main(args, home=tmp_path, runner=runner)
+    output = capsys.readouterr()
+
+    if failure:
+        assert code == 1
+        assert output.out == ""
+        assert output.err == "buildctl: could not contact operator [redacted]\n"
+    else:
+        assert code == 0
+        assert output.err == ""
+        assert json.loads(output.out) == {"operator": "[redacted]"}
 
 
 @pytest.mark.parametrize("launch_channel", LAUNCH_CHANNELS)

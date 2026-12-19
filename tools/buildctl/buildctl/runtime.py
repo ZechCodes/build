@@ -2,6 +2,7 @@
 
 import hashlib
 from collections import deque
+from heapq import merge
 import os
 from pathlib import Path
 import re
@@ -56,8 +57,11 @@ def sensitive_environment_values():
 
 def redact(text: str) -> str:
     """Do not echo inherited credentials, bearer tokens or structured secrets."""
-    for value in sensitive_environment_values():
-        text = text.replace(value, "[redacted]")
+    literal_matches = (
+        literal_spans(text, value, join_adjacent=False)
+        for value in dict.fromkeys(sensitive_environment_values())
+    )
+    text = redact_spans(text, merge(*literal_matches))
     text = BEARER_VALUE.sub("Bearer [redacted]", text)
     text = JWT_VALUE.sub("[redacted]", text)
     return STRUCTURED_CREDENTIAL.sub(r"\1[redacted]", text)
@@ -69,7 +73,7 @@ def next_literal_prefix(value, prefixes, matched, char):
     return matched + (char == value[matched])
 
 
-def literal_spans(text, value):
+def literal_spans(text, value, *, join_adjacent=True):
     """Find the union of exact matches, including overlapping occurrences."""
     start = text.find(value)
     if start < 0:
@@ -84,12 +88,42 @@ def literal_spans(text, value):
         matched = next_literal_prefix(value, prefixes, matched, text[index])
         if matched == len(value):
             next_start = index + 1 - len(value)
-            if next_start > end:
+            if next_start > end or (next_start == end and not join_adjacent):
                 yield start, end
                 start = next_start
             end = index + 1
             matched = prefixes[-1]
     yield start, end
+
+
+def merged_spans(spans, *, join_adjacent):
+    """Merge sorted spans, optionally keeping adjacent spans separate."""
+    covered_start = covered_end = 0
+    for start, end in spans:
+        if start >= end:
+            continue
+        if start > covered_end or (start == covered_end and not join_adjacent):
+            if covered_start < covered_end:
+                yield covered_start, covered_end
+            covered_start = start
+        covered_end = max(covered_end, end)
+    if covered_start < covered_end:
+        yield covered_start, covered_end
+
+
+def redact_spans(text, spans, *, preserve_lines=False):
+    """Mask sorted spans, preserving separators and joining adjacent diagnostic masks."""
+    parts = []
+    previous_end = 0
+    for start, end in merged_spans(spans, join_adjacent=preserve_lines):
+        parts.append(text[previous_end:start])
+        parts.append(
+            DIAGNOSTIC_LINE_CONTENT.sub("[redacted]", text[start:end])
+            if preserve_lines else "[redacted]"
+        )
+        previous_end = end
+    parts.append(text[previous_end:])
+    return "".join(parts)
 
 
 def diagnostic_jwt_spans(text):
@@ -175,18 +209,7 @@ def redact_diagnostic_spans(text, location_spans, *, recoverable_reason=None):
         if "\r" in value:
             spans.extend(literal_spans(text, value.replace("\r\n", "\n").replace("\r", "\n")))
 
-    parts = []
-    covered_start = 0
-    covered_end = 0
-    for start, end in sorted(spans):
-        if start > covered_end:
-            parts.append(DIAGNOSTIC_LINE_CONTENT.sub("[redacted]", text[covered_start:covered_end]))
-            parts.append(text[covered_end:start])
-            covered_start = start
-        covered_end = max(covered_end, end)
-    parts.append(DIAGNOSTIC_LINE_CONTENT.sub("[redacted]", text[covered_start:covered_end]))
-    parts.append(text[covered_end:])
-    return "".join(parts)
+    return redact_spans(text, sorted(spans), preserve_lines=True)
 
 
 def digest(path: Path) -> str:

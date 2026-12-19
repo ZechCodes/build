@@ -1982,3 +1982,137 @@ fn review6_refresh_uses_no_writer_sql_under_lock() {
         .trace_v2(TraceEventCodes::empty(), None);
     assert_eq!(READS.load(Ordering::Relaxed), 0);
 }
+
+fn queued_dependency_notice(app: &AppState, task: &str) -> String {
+    let store = app.tracker_store().unwrap();
+    let row = store.load_tracker_task(task).unwrap().unwrap();
+    let event = crate::tracker::TaskEvent::new(
+        task,
+        Actor::User,
+        crate::tracker::TaskEventKind::Blocked,
+        json!({}),
+        &crate::store::now_rfc3339(),
+    );
+    store
+        .enqueue_delivery_notice_for_test(&row.project_path, &event)
+        .unwrap();
+    event.id
+}
+
+fn notice_queue_tick(state: &Arc<AppMutex>) -> bool {
+    crate::app::tracker::delivery_step(&Arc::downgrade(state), 1)
+        .unwrap()
+        .unwrap()
+}
+
+fn independent_notice_task(app: &mut AppState, root: &std::path::Path) -> String {
+    let repo = crate::git_fixture::init_repo_named(root, "notice-other");
+    let project = super::project_agent::added_project(app, &repo);
+    id(&filed(app, &project, "Independent notice"))
+}
+
+fn notice_queue_with_task_held(same_task_successor: bool) {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    let mut f = Review6::saved(false);
+    let a1 = f.store.delivery_notices_ready(1).unwrap().remove(0);
+    let a2 = same_task_successor.then(|| queued_dependency_notice(&f.app, &f.dependent));
+    let independent = independent_notice_task(&mut f.app, f._root.path());
+    let b1 = queued_dependency_notice(&f.app, &independent);
+    let project = f.app.project_by_key(&a1.project_path).unwrap().id.clone();
+    let state = f.app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let grant = state
+        .scopes()
+        .try_reserve(
+            "held notice task",
+            ScopeSet::builder()
+                .exclusive(
+                    &OwnerChain {
+                        task: Some(f.dependent.clone()),
+                        ..OwnerChain::project(&project)
+                    },
+                    ScopeLevel::Task,
+                )
+                .build(),
+        )
+        .unwrap();
+    let progressed = notice_queue_tick(&state);
+    let states = f.store.delivery_notice_states_for_test([&a1.id, &b1]);
+    if let Some(a2) = &a2 {
+        assert_eq!(f.store.delivery_notice_states_for_test([a2]), ["queued"]);
+    }
+    drop(grant);
+    assert_eq!(states, ["queued", "delivered"]);
+    assert!(progressed);
+    assert!(notice_queue_tick(&state));
+    if let Some(a2) = &a2 {
+        assert_eq!(
+            f.store.delivery_notice_states_for_test([&a1.id, a2]),
+            ["delivered", "queued"]
+        );
+        assert!(notice_queue_tick(&state));
+        assert_eq!(f.store.delivery_notice_states_for_test([a2]), ["delivered"]);
+    } else {
+        assert_eq!(
+            f.store.delivery_notice_states_for_test([&a1.id]),
+            ["delivered"]
+        );
+    }
+}
+
+#[test]
+fn notice_queue_skips_held_oldest_task_with_page_size_one() {
+    notice_queue_with_task_held(false);
+}
+
+#[test]
+fn notice_queue_preserves_fifo_while_task_is_held() {
+    notice_queue_with_task_held(true);
+}
+
+#[test]
+fn notice_queue_preserves_fifo_while_release_awaits_reconciliation() {
+    let mut f = Review6::saved(false);
+    let first = f.store.delivery_notices_ready(1).unwrap().remove(0);
+    let a1 = first.id;
+    f.reopen();
+    let independent = independent_notice_task(&mut f.app, f._root.path());
+    let state = f.app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    assert!(notice_queue_tick(&state));
+    assert_eq!(f.store.delivery_notice_states_for_test([&a1]), ["waiting"]);
+    let app = state.lock().unwrap();
+    let a2 = queued_dependency_notice(&app, &f.dependent);
+    let b1 = queued_dependency_notice(&app, &independent);
+    drop(app);
+
+    assert!(notice_queue_tick(&state));
+    assert_eq!(
+        f.store.delivery_notice_states_for_test([&a1, &a2, &b1]),
+        ["waiting", "queued", "delivered"]
+    );
+
+    // Reconciliation makes the first release superseded. Its durable
+    // settlement still precedes the younger notice.
+    while f.store.reconcile_waiting_on(100).unwrap().pending {}
+    assert_eq!(
+        f.store.delivery_notice_states_for_test([&a1, &a2]),
+        ["queued", "queued"]
+    );
+    assert!(
+        f.store
+            .waiting_on_summary(&first.project_path, &f.dependent)
+            .unwrap()
+            .blocked
+    );
+    assert!(notice_queue_tick(&state));
+    assert_eq!(
+        f.store.delivery_notice_states_for_test([&a1, &a2]),
+        ["delivered", "queued"]
+    );
+    assert!(notice_queue_tick(&state));
+    assert_eq!(
+        f.store.delivery_notice_states_for_test([&a2]),
+        ["delivered"]
+    );
+}

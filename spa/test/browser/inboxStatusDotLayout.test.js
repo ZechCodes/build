@@ -29,6 +29,39 @@ async function rowLayout(row) {
   });
 }
 
+async function expectWorkspaceActionsFit(row) {
+  const layout = await row.evaluate(element => {
+    const bounds = node => node.getBoundingClientRect().toJSON();
+    const [done, reclaim] = [...element.querySelectorAll(".project-workspace-actions > button")].map(bounds);
+    const { left, right, top, bottom } = bounds(element);
+    return {
+      done, reclaim, row: { left, right, top, bottom },
+      scrolls: element.scrollWidth > element.clientWidth,
+    };
+  });
+  expect(layout.scrolls).toBe(false);
+  expect(layout.done.right).toBeLessThanOrEqual(layout.reclaim.left);
+  for (const button of [layout.done, layout.reclaim]) {
+    expect(button.left).toBeGreaterThanOrEqual(layout.row.left);
+    expect(button.right).toBeLessThanOrEqual(layout.row.right);
+    expect(button.top).toBeGreaterThanOrEqual(layout.row.top);
+    expect(button.bottom).toBeLessThanOrEqual(layout.row.bottom);
+  }
+}
+
+async function expectWorkspaceTitleFits(row) {
+  const title = await row.locator(".stitle").evaluate(element => {
+    const style = getComputedStyle(element);
+    const text = document.createElement("canvas").getContext("2d");
+    text.font = style.font;
+    return { availableWidth: element.clientWidth, neededWidth: text.measureText("Workspace…").width,
+      ellipsis: style.textOverflow, overflow: element.scrollWidth > element.clientWidth };
+  });
+  expect(title.overflow).toBe(true);
+  expect(title.ellipsis).toBe("ellipsis");
+  expect(title.availableWidth).toBeGreaterThanOrEqual(title.neededWidth);
+}
+
 for (const { label, width, height } of [
   { label: "desktop", width: 1280, height: 800 },
   { label: "mobile", width: 390, height: 760 },
@@ -230,8 +263,11 @@ for (const { label, width, height } of [
         else expect(button.left).toBeGreaterThanOrEqual(name.right);
       };
       const before = await rowLayout(row);
-      if (phone) expect(before.name.width).toBeGreaterThan(before.row.width / 2);
+      if (phone) await expectWorkspaceTitleFits(row);
+      const size = await row.locator(".project-size").evaluate(element => element.getBoundingClientRect().left);
+      expect(size).toBeGreaterThanOrEqual(before.name.right);
       await expectReclaimClearOf(before.name);
+      await expectWorkspaceActionsFit(row);
       expect(before.dot.right).toBeLessThan(before.name.left);
       expect(before.dot.top + 4).toBeCloseTo(before.name.top + before.name.height / 2, 1);
       await captureLayout(page, `inbox-status-dot-${label}-reclaim.png`);
@@ -250,6 +286,8 @@ for (const { label, width, height } of [
       expect(pending.dot.left).toBe(before.dot.left);
       await expectReclaimClearOf(pending.name);
       expect(pending.dot.right).toBeLessThan(pending.name.left);
+      await expectWorkspaceActionsFit(row);
+      if (phone) await expectWorkspaceTitleFits(row);
       await captureLayout(page, `inbox-status-dot-${label}-reclaiming.png`);
       await page.evaluate(() => { window.__layoutModules.app.App.viewDispose(); window.__layoutModules.feed.stopFeed(); });
     }, { width, height, hasTouch: label === "mobile" });

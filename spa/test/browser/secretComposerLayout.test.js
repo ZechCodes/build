@@ -292,6 +292,22 @@ it.each([320, 900])("keeps two masked rows and linked local expiry controls usab
     expect(await editor.isVisible()).toBe(true);
     expect(await presets.isVisible()).toBe(false);
     expect(await modal.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    // The shared field type keeps its full size here, so each control must be
+    // given room for its whole value rather than shrinking or clipping it.
+    for (const field of [date, time]) {
+      expect(await field.evaluate(node => {
+        const given = node.getBoundingClientRect().width;
+        node.style.cssText = "width:max-content;max-width:none";
+        const needed = node.getBoundingClientRect().width;
+        node.style.cssText = "";
+        return given - needed;
+      })).toBeGreaterThanOrEqual(0);
+    }
+    // A revealed value never runs under its Show button.
+    expect(await value.evaluate(node => {
+      const textEnd = node.getBoundingClientRect().right - parseFloat(getComputedStyle(node).paddingInlineEnd);
+      return node.parentElement.querySelector("[data-secret-reveal]").getBoundingClientRect().left - textEnd;
+    })).toBeGreaterThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     expect(await modal.locator('input[type="password"]').count()).toBe(2);
     if (process.env.SECRET_ROW_SCREENSHOTS) {

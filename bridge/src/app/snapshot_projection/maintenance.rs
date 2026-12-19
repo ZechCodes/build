@@ -2,6 +2,7 @@
 use super::incremental::PeriodicProjection;
 use super::AppState;
 use crate::app::off_the_workers;
+use crate::app::runtime::deferred::ClaimedJobs;
 use crate::app::AppMutex;
 use crate::changes::BoardLists;
 use crate::timing::{ClockSample, LoggedAppLock};
@@ -58,14 +59,14 @@ impl Drop for MaintenanceInstall<'_> {
 }
 
 impl MaintenanceInstall<'_> {
-    fn apply(self, mut results: MaintenanceResults) {
+    fn apply(self, mut results: MaintenanceResults, jobs: &mut ClaimedJobs) {
         self.0.installing_maintenance = true;
         let revived = self
             .0
             .install_workspace_snapshot_refresh(results.workspaces);
         results.tasks.bind_revivals(self.0, &revived);
         self.0.install_snapshot_observations(results.observations);
-        self.0.install_board_refresh(results.board);
+        self.0.claim_board_refresh(results.board, jobs);
         self.0.install_project_task_refresh(results.tasks);
         self.0.install_project_snapshot_refresh(results.projects);
     }
@@ -111,17 +112,21 @@ impl AppState {
         &mut self,
         results: MaintenanceResults,
     ) -> Option<PeriodicProjection> {
-        self.timed_install_maintenance_results(results).0
+        let mut jobs = ClaimedJobs::default();
+        let (projection, _) = self.timed_install_maintenance_results(results, &mut jobs);
+        jobs.dispatch();
+        projection
     }
 
     fn timed_install_maintenance_results(
         &mut self,
         results: MaintenanceResults,
+        jobs: &mut ClaimedJobs,
     ) -> (Option<PeriodicProjection>, InstallTimings) {
         let start = ClockSample::now();
         #[cfg(test)]
         let apply = crate::timing::phase_samples::stage("maintenance.apply");
-        MaintenanceInstall(self).apply(results);
+        MaintenanceInstall(self).apply(results, jobs);
         #[cfg(test)]
         drop(apply);
         let applied = ClockSample::now();
@@ -163,9 +168,11 @@ impl AppState {
         let inputs = app.capture_maintenance_inputs();
         let capture = app.release();
         let results = inputs.load();
+        let mut jobs = ClaimedJobs::default();
         let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.install");
-        let (captured, timings) = app.timed_install_maintenance_results(results);
+        let (captured, timings) = app.timed_install_maintenance_results(results, &mut jobs);
         let install = app.release();
+        jobs.dispatch();
         let (mode, publish) = match captured {
             Some(candidate) => (
                 candidate.mode,

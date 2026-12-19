@@ -3,6 +3,7 @@
 use super::cache::{
     DiffCacheRefresh, EXTERNAL_SCAN_INTERVAL, TASK_STAT_TTL, WORKSPACE_SUMMARY_TTL,
 };
+use crate::app::runtime::deferred::ClaimedJobs;
 use crate::app::runtime::recovery::VanishedRunQuery;
 use crate::app::workspaces::ProjectionOwnership;
 use crate::app::AppState;
@@ -55,7 +56,18 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn install_board_refresh(&mut self, changes: BoardChanges) {
+        let mut jobs = ClaimedJobs::default();
+        self.claim_board_refresh(changes, &mut jobs);
+        jobs.dispatch();
+    }
+
+    pub(in crate::app) fn claim_board_refresh(
+        &mut self,
+        changes: BoardChanges,
+        jobs: &mut ClaimedJobs,
+    ) {
         let ownership = self.capture_snapshot_ownership();
         let mut vanished = Vec::new();
         for (id, tree, checkout) in changes.0 {
@@ -68,12 +80,14 @@ impl AppState {
             }
             match checkout {
                 Checkout::Missing => vanished.extend(self.missing_checkout(&id, &ownership)),
-                Checkout::Present { git } => self.queue_run_stat(id, tree, git, &ownership),
+                Checkout::Present { git } => self.queue_run_stat(id, tree, git, &ownership, jobs),
             }
         }
-        self.schedule_vanished_runs(vanished);
-        self.queue_workspace_summaries();
-        self.queue_checkout_scans();
+        if let Some(sweep) = self.claim_vanished_runs(vanished) {
+            jobs.push(self, sweep);
+        }
+        self.queue_workspace_summaries(jobs);
+        self.queue_checkout_scans(jobs);
         self.reconcile_crossed_dismissal_lines();
     }
 
@@ -110,6 +124,7 @@ impl AppState {
         tree: Worktree,
         git: bool,
         ownership: &ProjectionOwnership,
+        jobs: &mut ClaimedJobs,
     ) {
         let computed = self.board.diff().run_stat(&id).map(|stat| stat.computed_at);
         let root = if git {
@@ -132,22 +147,32 @@ impl AppState {
             run_id: id,
             worktree: root,
         };
-        self.refresh_if_stale(computed, TASK_STAT_TTL, refresh);
+        if computed.is_none_or(|at| self.diff_cache_is_stale(at, TASK_STAT_TTL)) {
+            self.queue_diff_refresh(refresh, jobs);
+        }
     }
 
-    fn queue_workspace_summaries(&mut self) {
+    fn queue_diff_refresh(&mut self, refresh: DiffCacheRefresh, jobs: &mut ClaimedJobs) {
+        if let Some(job) = self.claim_diff_refresh(refresh) {
+            jobs.push(self, job);
+        }
+    }
+
+    fn queue_workspace_summaries(&mut self, jobs: &mut ClaimedJobs) {
         let memberships = self.workspace_summary_memberships();
         self.sync_workspace_summaries(&memberships);
         for (id, repositories) in memberships {
             let computed = self
                 .workspace_summary_of(&id, &repositories)
                 .map(|(at, _)| at);
-            let refresh = self.workspace_summary_refresh(&id, repositories);
-            self.refresh_if_stale(computed, WORKSPACE_SUMMARY_TTL, refresh);
+            if computed.is_none_or(|at| self.diff_cache_is_stale(at, WORKSPACE_SUMMARY_TTL)) {
+                let refresh = self.workspace_summary_refresh(&id, repositories);
+                self.queue_diff_refresh(refresh, jobs);
+            }
         }
     }
 
-    fn queue_checkout_scans(&mut self) {
+    fn queue_checkout_scans(&mut self, jobs: &mut ClaimedJobs) {
         let projects = self
             .projects
             .iter()
@@ -159,7 +184,7 @@ impl AppState {
             let computed = self.board.diff().external_scan(&id).settled_at;
             if computed.is_none_or(|at| self.diff_cache_is_stale(at, EXTERNAL_SCAN_INTERVAL)) {
                 if let Some(refresh) = self.external_scan_refresh(&id) {
-                    self.refresh_now(refresh);
+                    self.queue_diff_refresh(refresh, jobs);
                 }
             }
             // The maintenance pass needs only the attention keys, never the

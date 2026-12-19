@@ -728,6 +728,30 @@ impl ProjectListRow {
     }
 }
 
+/// Keep the claims from one maintenance pass in registration order. Starting
+/// the whole group on Tokio can wake many workers, so wait for guard release.
+/// Without a worker, retain the immediate abandonment or synchronous test path.
+#[derive(Default)]
+#[must_use = "dispatch claimed jobs after releasing the install guard"]
+pub(in crate::app) struct ClaimedJobs(Vec<Box<dyn FnOnce() + Send>>);
+
+impl ClaimedJobs {
+    pub(in crate::app) fn push<J: OffLockJob>(&mut self, app: &mut AppState, job: J) {
+        let state = app.self_handle.as_ref().and_then(std::sync::Weak::upgrade);
+        if let (Some(state), Ok(runtime)) = (state, tokio::runtime::Handle::try_current()) {
+            self.0.push(Box::new(move || spawn_on(runtime, state, job)));
+        } else {
+            app.decide_without_a_runtime(job);
+        }
+    }
+
+    pub(in crate::app) fn dispatch(self) {
+        for launch in self.0 {
+            launch();
+        }
+    }
+}
+
 /// Run a claimed job on the runtime, off every lock, and apply it under the
 /// lock when it has decided — waiting for that lock on the blocking pool too.
 ///
@@ -735,13 +759,15 @@ impl ProjectListRow {
 /// or a bounded fetch, and it must not sit on a runtime worker the relay's read
 /// loop needs. Returns the job back when there is no runtime to spawn onto
 /// (the synchronous unit tests), so the caller can decide what to do with it.
-pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
-    state: Arc<AppMutex>,
-    mut job: J,
-) -> Result<(), J> {
+pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(state: Arc<AppMutex>, job: J) -> Result<(), J> {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return Err(job);
     };
+    spawn_on(runtime, state, job);
+    Ok(())
+}
+
+fn spawn_on<J: OffLockJob>(runtime: tokio::runtime::Handle, state: Arc<AppMutex>, mut job: J) {
     #[cfg(test)]
     crate::app::snapshot_projection::work_counts::install::charge("dispatch");
     runtime.spawn(async move {
@@ -752,7 +778,6 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(
             tokio::task::spawn_blocking(move || job.decide_on_worker(&worker_state)).await;
         off_the_workers(move || settle_job::<J>(&state, kind, claim, decided)).await;
     });
-    Ok(())
 }
 
 fn settle_job<J: OffLockJob>(

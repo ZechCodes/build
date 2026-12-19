@@ -245,6 +245,46 @@ def test_worker_keeps_pairing_hint_with_inherited_channel(tmp_path, isolated, ex
     assert refusal not in result.stderr
 
 
+@pytest.mark.parametrize(
+    "credential_kind", ["inherited", "bearer", "double-quoted", "single-quoted"]
+)
+@pytest.mark.parametrize("evicted_lines", [0, 1, 2])
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_worker_hides_multiline_credential_across_tail_boundary(
+    tmp_path, isolated, credential_kind, evicted_lines, ending,
+):
+    _, env = isolated
+    fragments = ["fixture-multiline-start", "fixture-multiline-continuation"]
+    if evicted_lines == 2:
+        fragments[1:1] = ["fixture-middle-first", "fixture-middle-second"]
+    middle = fragments[1:-1]
+    credential_lines = {
+        "inherited": fragments,
+        "bearer": ["Authorization: Bearer", *([""] * len(middle)), fragments[-1]],
+        "double-quoted": [f'password="{fragments[0]}', *middle, f'{fragments[-1]}"'],
+        "single-quoted": [f"token='{fragments[0]}", *middle, f"{fragments[-1]}'"],
+    }[credential_kind]
+    if credential_kind == "inherited":
+        env["FIXTURE_SECRET"] = ending.join(fragments)
+    note_count = 39 - len(credential_lines) + evicted_lines
+    failure = "install failed: cannot write service unit"
+    stderr = ending.join([*credential_lines, *(["installer note"] * note_count), failure]) + ending
+    (tmp_path / "install-service").write_text(f"printf '%s' {shlex.quote(stderr)} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert all(fragment not in result.stderr for fragment in fragments)
+    output_lines = result.stderr.splitlines()
+    assert output_lines[0] == "buildctl: install failed (exit 7)"
+    assert output_lines[-1] == failure
+    assert output_lines.count("installer note") == note_count
+    assert len(output_lines) == 41
+
+
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):
     _, env = isolated
     executable(tmp_path / "systemd-run", """

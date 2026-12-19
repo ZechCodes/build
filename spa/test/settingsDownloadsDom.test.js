@@ -58,6 +58,7 @@ vi.mock("../src/devices.js", () => ({
   },
 }));
 vi.mock("../src/push.js", () => ({
+  pushSupported: () => false,
   pushState: async () => "unsupported",
   enablePush: async () => {},
   disablePush: async () => {},

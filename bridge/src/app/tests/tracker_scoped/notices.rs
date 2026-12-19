@@ -63,6 +63,10 @@ fn board_move_keeps_committed_status_and_peer_notice_when_a_tracker_save_fails()
     );
     let state = app.shared();
     let handler = AppState::handler(state.clone());
+    assert!(
+        state.lock().unwrap().creation_wakeup.is_none(),
+        "the interleaving requires the startup creation worker to stay dormant"
+    );
     let (gate, parked) = OffLockGate::new();
     let mover = std::thread::spawn({
         let (task, failed, handler, store) =

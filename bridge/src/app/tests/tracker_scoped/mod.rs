@@ -162,7 +162,12 @@ fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
     let asked_again = add_pending_ask(&store, &same_row);
     let asked_elsewhere = add_pending_ask(&store, &second);
 
-    let handler = AppState::handler(app.shared());
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    assert!(
+        state.lock().unwrap().creation_wakeup.is_none(),
+        "the interleaving requires the startup creation worker to stay dormant"
+    );
     let (gate, parked) = OffLockGate::new();
     let initial = std::thread::spawn({
         let (handler, task, ask) = (handler.clone(), first.id.clone(), asked_first.clone());

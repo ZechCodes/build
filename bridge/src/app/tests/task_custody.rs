@@ -1773,6 +1773,10 @@ fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
     let now = crate::session_summary::message_millis(AT).unwrap();
     let state = app.shared();
     let handler = AppState::handler(state.clone());
+    assert!(
+        state.lock().unwrap().creation_wakeup.is_none(),
+        "the interleaving requires the startup creation worker to stay dormant"
+    );
     let mut pump = StatusPublicationProbe::new(&state, key, &session, instance);
     let timeout = Duration::from_secs(10);
 

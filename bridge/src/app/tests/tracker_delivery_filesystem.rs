@@ -194,6 +194,10 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
 
     let state = app.shared();
     let handler = AppState::handler(Arc::clone(&state));
+    assert!(
+        state.lock().unwrap().creation_wakeup.is_none(),
+        "the interleaving requires the startup creation worker to stay dormant"
+    );
     let (gate, parked) = OffLockGate::new();
     let work = {
         let mut app = state.lock().unwrap();

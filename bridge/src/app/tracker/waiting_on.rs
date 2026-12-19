@@ -3,6 +3,7 @@
 use super::StoredAnswer;
 use crate::app::scopes::{ActiveReservation, Reservation};
 use crate::app::{off_the_workers, AppMutex, AppState};
+use crate::store::{ReadTransaction, StoreError};
 use crate::timing::{FrameClock, LoggedAppLock};
 use crate::tracker::Task;
 use serde_json::{json, Value};
@@ -76,21 +77,9 @@ impl AppState {
         Ok(())
     }
 
-    /// Pending assignments and reblocked delivered tasks are not work the
-    /// holder can finish. Legacy assignments without intents remain actionable.
     pub(super) fn task_holder_has_actionable_work(&self, task: &Task) -> Result<bool, String> {
-        let store = self.tracker_store()?;
-        if store
-            .waiting_on_summary(&task.project_path, &task.id)
-            .stored()?
-            .blocked
-        {
-            return Ok(false);
-        }
-        let Some(intent) = store.current_delivery_intent(&task.id).stored()? else {
-            return Ok(true);
-        };
-        Ok(intent.state == "delivered" || self.operation_receipt(&intent.operation_id)?.is_some())
+        self.tracker_store()?
+            .read_task_projection(|snapshot| holder_has_actionable_work(snapshot, task).stored())
     }
 
     /// Quiet pending holders still receive comments written to their task.
@@ -168,6 +157,24 @@ impl AppState {
             }
         });
     }
+}
+
+/// Pending assignments and reblocked delivered tasks are not work the
+/// holder can finish. Legacy assignments without intents remain actionable.
+pub(super) fn holder_has_actionable_work(
+    snapshot: &ReadTransaction<'_>,
+    task: &Task,
+) -> Result<bool, StoreError> {
+    if snapshot
+        .waiting_on_summary(&task.project_path, &task.id)?
+        .blocked
+    {
+        return Ok(false);
+    }
+    let Some(intent) = snapshot.current_delivery_intent(&task.id)? else {
+        return Ok(true);
+    };
+    Ok(intent.state == "delivered" || snapshot.operation(&intent.operation_id)?.is_some())
 }
 
 fn reconcile_page(

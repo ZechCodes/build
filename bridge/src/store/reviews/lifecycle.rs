@@ -5,11 +5,11 @@ use crate::reviews::model::ReviewBranchBinding;
 use crate::store::task_secret_receipts::{ObservedTaskActivity, TaskSecretMutation};
 use crate::store::tracker::append_activity_with_dependency_causes;
 use crate::store::{
-    ReadTransaction, TaskSecretAcceptance, TaskSecretRequest, TrackerTaskPublication,
+    ReadTransaction, TaskEditFootprint, TaskSecretAcceptance, TaskSecretRequest,
+    TrackerTaskPublication,
 };
 use crate::thread::MessageSecret;
 use crate::tracker::TaskState;
-use std::collections::BTreeSet;
 
 #[cfg(test)]
 thread_local! {
@@ -18,7 +18,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn pause_task_activity_save() {
+pub(in crate::store) fn pause_task_activity_save() {
     if let Some(gate) = BEFORE_TASK_ACTIVITY_SAVE.with_borrow_mut(Option::take) {
         gate.arrive();
     }
@@ -131,7 +131,7 @@ impl Store {
         &self,
         task: &Task,
         events: &[TaskEvent],
-        affected: &BTreeSet<String>,
+        footprint: &TaskEditFootprint,
         now: &str,
     ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
         #[cfg(test)]
@@ -140,7 +140,7 @@ impl Store {
             let read = ReadTransaction::new(tx);
             let current = require_task(tx, &task.id)?;
             check_task_row_version(tx, task)?;
-            if read.task_edit_affected_tasks(&current, task)?.as_ref() != Some(affected) {
+            if read.task_edit_footprint(&current, task)?.as_ref() != Some(footprint) {
                 return Err(StoreError::TaskRowChanged {
                     task_id: task.id.clone(),
                 });

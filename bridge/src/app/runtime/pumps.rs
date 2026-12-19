@@ -167,17 +167,32 @@ impl StatusPump {
             timer.lock(state)
         } else {
             let instance = &self.instance;
-            lock_for_report(state, timer, instance, |app| {
+            let needs_device = |app: &AppState| {
                 (self.recorded_limit.succeeded(snapshot) && !app.usage_limits.is_empty())
-                    // A new Working interval can promote a consumed task dispatch.
-                    || (snapshot.status == AgentStatus::Working
-                        && app.pending_task_completion_authority.contains_key(&instance.agent_id))
                     || (new_success(snapshot, self.recorded_completed_success_count)
                         && app.has_managed_compaction_failure(
                             &instance.entity_id,
                             &instance.agent_id,
                         ))
-            })
+            };
+            let app = lock_for_report(state, timer, instance, needs_device);
+            let app = if snapshot.status == AgentStatus::Working {
+                super::agents::scoped::completion::lock_promotion(
+                    state,
+                    timer,
+                    app,
+                    &instance.entity_id,
+                    &instance.agent_id,
+                )
+            } else {
+                app
+            };
+            if !device(&app) && needs_device(&app) {
+                drop(app);
+                timer.lock(state)
+            } else {
+                app
+            }
         };
         AgentWrite::reserved(state, timer, guard)
     }

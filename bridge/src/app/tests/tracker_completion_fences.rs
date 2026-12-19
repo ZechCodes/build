@@ -129,6 +129,24 @@ impl DispatchedTask {
         assert!(consumed, "the dispatched turn was consumed");
     }
 
+    fn queue_consumed_promotion(&mut self) {
+        self.consume_turn();
+        self.app.record_agent_working_since(
+            &self.entity_id,
+            &self.agent_id,
+            Some("old turn".into()),
+        );
+        self.call(
+            "tasks.assign",
+            json!({"assignee":{"kind":"agent","agent_id":self.agent_id}}),
+        );
+        self.consume_turn();
+        // Seen while the old interval is still Working belongs to the queued turn.
+        self.assert_complete_leaves_task("in_progress");
+        self.app
+            .record_agent_working_since(&self.entity_id, &self.agent_id, None);
+    }
+
     fn operation_id(&self) -> String {
         self.app
             .tracker_store()
@@ -445,21 +463,182 @@ fn completion_fence_rejects_unknown_and_foreign_native_receipts() {
 #[test]
 fn completion_fence_promotes_seen_pending_on_next_working_boundary() {
     let mut task = DispatchedTask::new();
-    task.consume_turn();
-    task.app
-        .record_agent_working_since(&task.entity_id, &task.agent_id, Some("old turn".into()));
-    task.call(
-        "tasks.assign",
-        json!({"assignee":{"kind":"agent","agent_id":task.agent_id}}),
-    );
-    task.consume_turn();
-    // Seen while the old interval is still Working belongs to the queued turn.
-    task.assert_complete_leaves_task("in_progress");
-    task.app
-        .record_agent_working_since(&task.entity_id, &task.agent_id, None);
+    task.queue_consumed_promotion();
     task.app
         .record_agent_working_since(&task.entity_id, &task.agent_id, Some("new turn".into()));
     task.assert_finish_reviews_task();
+}
+
+#[test]
+fn a_consumed_promotion_owns_its_task_without_waiting_on_unrelated_work() {
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+    use crate::app::transactions::AgentWrite;
+    use std::time::Duration;
+
+    let mut task = DispatchedTask::new();
+    task.queue_consumed_promotion();
+    let peer = filed(&mut task.app, &task.project_id, "Independent work");
+    let peer = peer["id"].as_str().unwrap();
+    let generation = task
+        .app
+        .mcp_conversation_generation(&task.entity_id, &task.agent_id)
+        .unwrap();
+    let clock = task.app.frame_clock.clone();
+    let state = task.app.shared();
+    state.lock().unwrap().initialize_read_context();
+    let grant = state
+        .scopes()
+        .reserve(
+            "test.unrelated_task",
+            unrelated_task_scope(&task.project_id, peer),
+            None,
+        )
+        .unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let params = json!({"action":"post_thread_message","body":"Working","still_working":true,"options":[]});
+        let action = serde_json::from_value(params.clone()).unwrap();
+        let timer = clock.frame("post_thread_message");
+        let (guard, _) = crate::app::runtime::agents::scoped::mcp::lock_action(
+            &state,
+            &timer,
+            &action,
+            &params,
+            &generation,
+        )
+        .unwrap();
+        let owns_task = guard
+            .reservation()
+            .covers(&ScopeKey::Task(task.task_id.clone()), ScopeMode::Exclusive);
+        let mut app = AgentWrite::reserved(&state, &timer, guard);
+        app.start_agent_working(&generation.entity_id, &generation.agent_id, "new turn");
+        let promoted = app.dispatched_task.get(&generation.agent_id) == Some(&task.task_id);
+        send.send((owns_task, promoted)).unwrap();
+    });
+    let before_release = receive.recv_timeout(Duration::from_secs(5));
+    drop(grant);
+    worker.join().unwrap();
+    assert_eq!(
+        before_release.expect("independent grant blocked promotion"),
+        (true, true)
+    );
+}
+
+fn unrelated_task_scope(project: &str, task_id: &str) -> crate::app::scopes::ScopeSet {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    let peer = OwnerChain {
+        task: Some(task_id.to_owned()),
+        ..OwnerChain::project(project)
+    };
+    ScopeSet::builder()
+        .exclusive(&peer, ScopeLevel::Task)
+        .build()
+}
+
+#[test]
+fn authenticated_done_completes_beside_an_unrelated_task_grant() {
+    use crate::app::mcp::ControlPlane;
+
+    let mut task = DispatchedTask::new();
+    task.consume_turn();
+    task.app
+        .test_install_mcp_token(task.agent_id.clone(), "test-done-scope".into());
+    let peer = filed(&mut task.app, &task.project_id, "Independent work");
+    let store = task.app.tracker_store().unwrap().clone();
+    let frame = json!({
+        "task_id": task.agent_id,
+        "session_token": "test-done-scope",
+        "report": {"status":"completed","summary":"The scoped work is complete"}
+    });
+    let scope = unrelated_task_scope(&task.project_id, peer["id"].as_str().unwrap());
+    let state = task.app.shared();
+    let (clock, plane) = {
+        let app = state.lock().unwrap();
+        app.initialize_read_context();
+        (app.frame_clock.clone(), ControlPlane::new(&app))
+    };
+    let grant = state
+        .scopes()
+        .reserve("test.unrelated_task", scope, None)
+        .unwrap();
+    let answer = begin_done_request(state, clock, plane, frame);
+    let completed = answer.recv_timeout(std::time::Duration::from_secs(5));
+    let before_release = store.load_tracker_task(&task.task_id).unwrap().unwrap();
+    drop(grant);
+    assert!(completed
+        .or_else(|_| answer.recv_timeout(std::time::Duration::from_secs(30)))
+        .unwrap()
+        .is_none());
+    assert_eq!(before_release.status, "in_review");
+}
+
+#[test]
+fn authenticated_filing_commits_beside_an_unrelated_task_grant() {
+    use crate::app::mcp::ControlPlane;
+    use std::time::Duration;
+
+    let mut fixture = DispatchedTask::new();
+    let token = "test-filing-scope";
+    fixture
+        .app
+        .test_install_mcp_token(fixture.agent_id.clone(), token.into());
+    let peer = filed(&mut fixture.app, &fixture.project_id, "Independent task");
+    let scope = unrelated_task_scope(&fixture.project_id, peer["id"].as_str().unwrap());
+    let store = fixture.app.tracker_store().unwrap().clone();
+    let frame = json!({
+        "task_id":fixture.agent_id,"session_token":token,
+        "request":{"action":"tracker_create_task","title":"A newly scoped child","labels":[],"attachments":[],
+            "placement":{"parent":{"under":fixture.task_id}}}
+    });
+    let state = fixture.app.shared();
+    let (clock, plane) = {
+        let app = state.lock().unwrap();
+        app.initialize_read_context();
+        (app.frame_clock.clone(), ControlPlane::new(&app))
+    };
+    let independent = state
+        .scopes()
+        .reserve("test.unrelated_task", scope, None)
+        .unwrap();
+    let answer = begin_done_request(state, clock, plane, frame);
+    let completed = answer.recv_timeout(Duration::from_secs(5));
+    drop(independent);
+    let independent = completed.is_ok();
+    let reply = completed
+        .or_else(|_| answer.recv_timeout(Duration::from_secs(30)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(independent, "an unrelated task grant blocked filing");
+    let child = reply["result"]["task"]["id"].as_str().unwrap();
+    let durable = store.load_tracker_task(child).unwrap().unwrap();
+    assert_eq!(
+        durable.links.parent_task_id.as_deref(),
+        Some(fixture.task_id.as_str())
+    );
+}
+
+fn begin_done_request(
+    state: Arc<crate::app::AppMutex>,
+    clock: Arc<crate::timing::FrameClock>,
+    plane: Arc<crate::app::mcp::ControlPlane>,
+    frame: Value,
+) -> std::sync::mpsc::Receiver<Option<Value>> {
+    use crate::app::mcp::{handle_authenticated_mcp_frame, Turn, MCP_CONTROL_METHOD};
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reply = runtime.block_on(async {
+            let timer = clock.frame(MCP_CONTROL_METHOD);
+            let mut turn = Turn::take(&plane, &timer).await;
+            handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn).await
+        });
+        let _ = send.send(reply);
+    });
+    receive
 }
 
 #[test]
@@ -761,4 +940,183 @@ fn posted_assignment_cannot_replay_after_reset_and_prerequisite_change() {
             item, ThreadItem::Message(message)
                 if message.operation_id.as_deref() == Some(fresh.operation_id.as_str())
         )));
+}
+
+#[test]
+fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
+    use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
+    use crate::store::Store;
+    use crate::test_support::off_lock::OffLockGate;
+    use std::time::{Duration, Instant};
+
+    let (mut fixture, prerequisite) = DispatchedTask::prepared(true);
+    let prerequisite = prerequisite.unwrap();
+    let token = "test-reminder-snapshot";
+    fixture
+        .app
+        .test_install_mcp_token(fixture.agent_id.clone(), token.into());
+    update_reminder_prerequisite(&mut fixture, &prerequisite);
+    let store = fixture.app.tracker_store().unwrap().clone();
+    let project = fixture
+        .app
+        .tracker_project_path(&fixture.project_id)
+        .unwrap();
+    for task in [&prerequisite, &fixture.task_id] {
+        assert_eq!(
+            store.current_delivery_intent(task).unwrap().unwrap().state,
+            "delivered"
+        );
+        // Keep the accepted deliveries but remove their fixture workspace links.
+        // The writer and Complete should share only the SQLite records in this race.
+        let mut row = store.load_tracker_task(task).unwrap().unwrap();
+        row.links.workspace_ids.clear();
+        store.save_tracker_task_activity(&row, &[], &[]).unwrap();
+    }
+    assert!(
+        store
+            .waiting_on_summary(&project, &fixture.task_id)
+            .unwrap()
+            .blocked
+    );
+    assert!(fixture
+        .app
+        .task_completion_claim(&fixture.agent_id)
+        .is_none());
+
+    let state = fixture.app.shared();
+    let handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let (clock, plane) = {
+        let app = state.lock().unwrap();
+        (app.frame_clock.clone(), ControlPlane::new(&app))
+    };
+    let (gate, parked) = OffLockGate::new();
+    let writer = std::thread::spawn({
+        let prerequisite = prerequisite.clone();
+        move || {
+            Store::pause_next_task_activity_save_for_test(gate);
+            handler.call(
+                SessionSender::detached("prerequisite completion"),
+                req(
+                    "tasks.update",
+                    json!({"task_id":prerequisite,"status":"done"}),
+                ),
+            )
+        }
+    });
+    parked.wait_for_arrival();
+    let (listed, observed) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let listed = observed.recv_timeout(Duration::from_secs(30)).is_ok();
+        parked.release();
+        listed
+    });
+    let probe = AppState::after_reminder_task_list_for_test({
+        let store = store.clone();
+        move || {
+            listed.send(()).unwrap();
+            // The writer publishes after it regains the app guard. Observe
+            // its SQLite commit while Complete still holds that guard.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while store
+                .load_tracker_task(&prerequisite)
+                .unwrap()
+                .unwrap()
+                .status
+                != "done"
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "prerequisite write did not commit"
+                );
+                std::thread::yield_now();
+            }
+        }
+    });
+
+    let frame = json!({
+        "task_id":fixture.agent_id,
+        "session_token":token,
+        "report":{"status":"completed","summary":"An unrelated turn completed"}
+    });
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let timer = clock.frame(MCP_CONTROL_METHOD);
+            let mut turn = Turn::take(&plane, &timer).await;
+            handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn).await
+        });
+    drop(probe);
+    assert!(
+        release.join().unwrap(),
+        "Complete waited for the writer's task grant"
+    );
+    let moved = writer.join().unwrap();
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert!(result.is_none());
+    assert!(
+        !store
+            .waiting_on_summary(&project, &fixture.task_id)
+            .unwrap()
+            .blocked
+    );
+
+    let reminders = stored_complete_reminders(&store, &fixture.agent_id);
+    assert_eq!(reminders.len(), 1, "{reminders:?}");
+    assert!(
+        reminders[0].contains("finished prerequisite"),
+        "{reminders:?}"
+    );
+    assert!(!reminders[0].contains("started task"), "{reminders:?}");
+}
+
+fn update_reminder_prerequisite(fixture: &mut DispatchedTask, prerequisite: &str) {
+    let reopened = fixture
+        .app
+        .handle(req("tasks.reopen", json!({"task_id":prerequisite})));
+    assert_eq!(reopened["ok"], true, "{reopened}");
+    let assigned = fixture.app.handle(req(
+        "tasks.assign",
+        json!({"task_id":prerequisite,"assignee":{"kind":"agent","agent_id":fixture.agent_id}}),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+}
+
+#[test]
+fn complete_reminder_still_reads_when_the_read_pool_is_busy() {
+    let mut fixture = DispatchedTask::new();
+    let store = fixture.app.tracker_store().unwrap().clone();
+    let pool = store.read_pool();
+    let mut readers = Vec::new();
+    while let Some(reader) = pool.try_acquire() {
+        readers.push(reader);
+    }
+    assert!(!readers.is_empty());
+
+    for _ in 0..2 {
+        fixture
+            .app
+            .remind_of_open_tasks(&fixture.entity_id, &fixture.agent_id);
+    }
+    drop(readers);
+    let reminders = stored_complete_reminders(&store, &fixture.agent_id);
+    assert_eq!(reminders.len(), 1, "{reminders:?}");
+    assert!(reminders[0].contains("started task"), "{reminders:?}");
+}
+
+fn stored_complete_reminders(store: &crate::store::Store, agent: &str) -> Vec<String> {
+    use crate::thread::ThreadItem;
+
+    store
+        .thread_items(agent)
+        .unwrap()
+        .into_iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) if message.body.starts_with("You reported Complete") => {
+                Some(message.body)
+            }
+            _ => None,
+        })
+        .collect()
 }

@@ -1,6 +1,7 @@
 //! A deterministic gate at the actual Git graph check, independent of the
 //! deferred-work gate, catches accidental validation under the app mutex.
 use super::*;
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::tests::project_agent::project_agent;
 use crate::app::tests::workflow::lifecycle_offlock::frame_on_a_thread;
 use crate::app::AppMutex;
@@ -87,6 +88,52 @@ impl Fixture {
         .recv_timeout(Duration::from_secs(5))
         .expect("an unrelated writer completes while the commit graph check is held")
     }
+
+    fn hold_unrelated_task(&self, created: &Value) -> crate::app::scopes::Reservation {
+        assert_eq!(created["ok"], true, "{created}");
+        let other = created["result"]["task"]["id"].as_str().unwrap();
+        let owner = OwnerChain {
+            task: Some(other.into()),
+            ..OwnerChain::project(&self.project)
+        };
+        self.state
+            .scopes()
+            .reserve(
+                "test.anchor_unrelated",
+                ScopeSet::builder()
+                    .exclusive(&owner, ScopeLevel::Task)
+                    .build(),
+                None,
+            )
+            .unwrap()
+    }
+}
+
+#[test]
+fn anchored_comment_settles_beside_an_unrelated_task_grant() {
+    let fixture = Fixture::new();
+    let held = fixture.hold_validation();
+    let response = frame_on_a_thread(
+        &fixture.state,
+        "anchor-scoped-settlement",
+        "tasks.comment",
+        json!({"task_id":fixture.task,"body":"saved commit line","anchor":fixture.anchor}),
+    );
+    held.wait_for_arrival();
+    let created = fixture.unrelated_write();
+    let unrelated = fixture.hold_unrelated_task(&created);
+    held.release();
+    let completed = response.recv_timeout(Duration::from_secs(5));
+    let settled_independently = completed.is_ok();
+    drop(unrelated);
+    let reply = completed
+        .or_else(|_| response.recv_timeout(Duration::from_secs(30)))
+        .unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(
+        settled_independently,
+        "an unrelated task blocked comment settlement"
+    );
 }
 
 #[test]

@@ -3,6 +3,7 @@ use super::tracking::dismiss_ask_error;
 use crate::api::{v1::tasks::TasksDismissAskParams, ApiError};
 use crate::app::scopes::{
     ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
+    ScopeSetBuilder,
 };
 use crate::app::session_summaries::{now_ms, persist_activity};
 use crate::app::{mcp::McpConversationGeneration, read_context::ReadContext, AppMutex, AppState};
@@ -11,6 +12,8 @@ use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
 mod board;
+pub(in crate::app) mod filing;
+pub(in crate::app) mod mutation;
 mod tracker_notice;
 #[cfg(test)]
 pub(in crate::app) use board::pause_before_board_notices;
@@ -18,6 +21,7 @@ pub(super) use tracker_notice::defer_inline_notices;
 pub(in crate::app) use tracker_notice::BoardNoticeQueue;
 
 const DISMISS_ASK: &str = "tasks.dismiss_ask";
+const COMMENT: &str = "tasks.comment";
 
 #[cfg(test)]
 thread_local! {
@@ -52,26 +56,45 @@ impl AppState {
     }
 }
 
+fn workspace_claims(
+    app: &AppState,
+    mut set: ScopeSetBuilder,
+    project: &str,
+    workspaces: &std::collections::BTreeSet<String>,
+) -> Option<ScopeSetBuilder> {
+    for id in workspaces {
+        if app
+            .workspaces
+            .get(id)
+            .is_some_and(|row| row.project_id != project)
+        {
+            return None;
+        }
+        // Keep the key even for a retired workspace named by historical
+        // review metadata. A task never inherits a different project here.
+        set = set.exclusive(
+            &OwnerChain {
+                workspaces: vec![id.clone()],
+                ..OwnerChain::project(project)
+            },
+            ScopeLevel::Workspace,
+        );
+    }
+    Some(set)
+}
+
 pub(in crate::app) fn scope(
     context: &ReadContext,
     verb: &str,
     params: &Value,
     caller: Option<&McpConversationGeneration>,
 ) -> Option<ScopeSet> {
-    if caller.is_some() {
-        return None;
-    }
-    let task_id = match verb {
-        DISMISS_ASK => {
-            serde_json::from_value::<TasksDismissAskParams>(params.clone())
-                .ok()?
-                .task_id
-        }
-        board::UPDATE_TASK => board::request_task(params)?,
-        _ => return None,
+    let owner = match caller {
+        Some(caller) => mcp_task_owner(context, params, caller)?,
+        None => context
+            .resolve_scope_owner(Some(&ScopeKey::Task(user_task_id(verb, params)?)), None)
+            .ok()?,
     };
-    let key = ScopeKey::Task(task_id);
-    let owner = context.resolve_scope_owner(Some(&key), None).ok()?;
     Some(
         ScopeSet::builder()
             .exclusive(&owner, ScopeLevel::Task)
@@ -79,12 +102,67 @@ pub(in crate::app) fn scope(
     )
 }
 
+fn mcp_task_owner(
+    context: &ReadContext,
+    params: &Value,
+    caller: &McpConversationGeneration,
+) -> Option<OwnerChain> {
+    let action = serde_json::from_value::<crate::mcp::BridgeAction>(params.clone()).ok()?;
+    let write = mutation::Mutation::for_mcp(&action, caller)?;
+    let target = context
+        .resolve_scope_owner(Some(&ScopeKey::Task(write.task_id().into())), None)
+        .ok()?;
+    let sender = context
+        .resolve_scope_owner(None, Some(&caller.agent_id))
+        .ok()?;
+    (sender.project == target.project).then_some(target)
+}
+
+fn user_task_id(verb: &str, params: &Value) -> Option<String> {
+    Some(match verb {
+        DISMISS_ASK => {
+            serde_json::from_value::<TasksDismissAskParams>(params.clone())
+                .ok()?
+                .task_id
+        }
+        board::UPDATE_TASK | COMMENT => board::request_task(params)?,
+        _ => return None,
+    })
+}
+
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
     match method {
         DISMISS_ASK => Some(dismiss_ask),
         board::UPDATE_TASK => Some(board::dispatch),
+        COMMENT => Some(comment),
         _ => None,
     }
+}
+
+fn comment<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    app: LockedFor<'a, AppState>,
+    method: &str,
+    params: &Value,
+    context: &CallContext,
+) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>) {
+    let mut app = match user_task_id(method, params) {
+        Some(task_id) => mutation::Mutation::comment(task_id)
+            .claim(state, timer, app)
+            .unwrap_or_else(|| timer.lock(state)),
+        None => app,
+    };
+    if !context.method_is_live(method) {
+        return (
+            Err(ApiError::unavailable("request authorization has ended")),
+            None,
+        );
+    }
+    if let Err(error) = app.guard_archived_rpc(method, params) {
+        return (Err(error), None);
+    }
+    app.dispatch_deferring_with_context(method, params, Some(context))
 }
 
 fn dismiss_ask<'a>(
@@ -142,16 +220,21 @@ fn task_project(
     app: &LockedFor<'_, AppState>,
     task_id: &str,
 ) -> Result<(String, String), ApiError> {
+    let (project, key) = task_project_identity(app, task_id)?;
+    let grant = app.reservation();
+    if !grant.covers(&ScopeKey::Task(task_id.to_owned()), ScopeMode::Exclusive)
+        || !grant.covers(&ScopeKey::Project(project.clone()), ScopeMode::Shared)
+    {
+        return Err(ApiError::busy("task ownership changed during admission"));
+    }
+    Ok((project, key))
+}
+
+fn task_project_identity(app: &AppState, task_id: &str) -> Result<(String, String), ApiError> {
     let changed = || ApiError::busy("task ownership changed during admission");
     let keys = app.task_admission_keys.borrow();
     let project_key = keys.get(task_id).ok_or_else(changed)?;
     let project = app.project_by_key(project_key).ok_or_else(changed)?;
-    let grant = app.reservation();
-    if !grant.covers(&ScopeKey::Task(task_id.to_owned()), ScopeMode::Exclusive)
-        || !grant.covers(&ScopeKey::Project(project.id.clone()), ScopeMode::Shared)
-    {
-        return Err(changed());
-    }
     app.refuse_archived_project(&project.id)?;
     Ok((project.id.clone(), project_key.clone()))
 }

@@ -198,6 +198,48 @@ impl Store {
         })
     }
 
+    /// Observe only the ancestor whose watch changed. This update has no
+    /// readiness or stall effects, so dependency neighbors remain unpublished.
+    pub(crate) fn save_tracker_ancestor_watch_observed(
+        &self,
+        prepared: &Task,
+        event: &TaskEvent,
+    ) -> Result<(super::TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        if event.kind != crate::tracker::TaskEventKind::Watched || event.task_id != prepared.id {
+            return Err(StoreError::TaskEditRejected(
+                "invalid ancestor watch".into(),
+            ));
+        }
+        self.in_waiting_on_transaction(|tx| {
+            let mut watch = require_tracker_task(tx, &prepared.id)?;
+            watch.row_version = prepared.row_version;
+            watch.watched = true;
+            watch
+                .watch_started_after
+                .clone_from(&prepared.watch_started_after);
+            watch.updated_at.clone_from(&prepared.updated_at);
+            watch.identities.clone_from(&prepared.identities);
+            let (saved, additional) = super::reviews::lifecycle::save_activity_in_tx(
+                tx,
+                &watch,
+                &[],
+                std::slice::from_ref(event),
+                &event.actor,
+                None,
+                &watch.updated_at,
+            )?;
+            let current = ReadTransaction::new(tx).tracker_task_observation(saved)?;
+            Ok((
+                super::TrackerTaskPublication {
+                    current,
+                    related: Vec::new(),
+                    stall_cleared_ancestors: Vec::new(),
+                },
+                additional,
+            ))
+        })
+    }
+
     /// Append quiet bookkeeping without resaving the task or moving it on the board.
     pub fn append_tracker_task_event(&self, event: &TaskEvent) -> Result<(), StoreError> {
         self.in_waiting_on_transaction(|tx| {

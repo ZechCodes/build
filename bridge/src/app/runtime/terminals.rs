@@ -1,3 +1,4 @@
+use super::sessions::ShellTabFact;
 use crate::api::clients::DeclaredClient;
 use crate::api::API_VERSION;
 use crate::app::{
@@ -730,21 +731,40 @@ impl AppState {
     }
 }
 
-/// One rendering for live registry facts and independently published facts.
-/// Screen handles preserve the latest resize without retaining a session.
-pub(in crate::app) fn shell_tab_rows(
-    tabs: &[crate::app::runtime::sessions::ShellTabFact],
+/// Live reads sample the latest completed resize.
+pub(in crate::app) fn shell_tab_rows(tabs: &[ShellTabFact], scope: &TerminalScope) -> Vec<Value> {
+    let sized = tabs
+        .iter()
+        .filter_map(|tab| Some((tab, tab.screen.as_ref()?.size())));
+    render_shell_tab_rows(sized, scope)
+}
+
+/// A candidate owns one observation of membership and dimensions for all
+/// its aliases. Drop the screen handles before passing work to assembly.
+pub(in crate::app) fn capture_shell_tab_rows(
+    tabs: Vec<ShellTabFact>,
+) -> impl Fn(&TerminalScope) -> Vec<Value> + Send + 'static {
+    let sized = tabs
+        .into_iter()
+        .filter_map(|mut tab| {
+            let size = tab.screen.take()?.size();
+            Some((tab, size))
+        })
+        .collect::<Vec<_>>();
+    move |scope| render_shell_tab_rows(sized.iter().map(|(tab, size)| (tab, *size)), scope)
+}
+
+fn render_shell_tab_rows<'a>(
+    tabs: impl Iterator<Item = (&'a ShellTabFact, (u16, u16))>,
     scope: &TerminalScope,
 ) -> Vec<Value> {
     #[cfg(test)]
     crate::app::snapshot_projection::work_counts::install::charge("terminal rows");
     let mut terminals: Vec<(u64, Value)> = tabs
-        .iter()
-        .filter(|tab| tab.key.root == scope.root)
-        .filter(|tab| scope.accepts(tab.project_source.as_ref()))
-        .filter_map(|tab| {
-            let (cols, rows) = tab.screen.as_ref()?.size();
-            Some((
+        .filter(|(tab, _)| tab.key.root == scope.root)
+        .filter(|(tab, _)| scope.accepts(tab.project_source.as_ref()))
+        .map(|(tab, (cols, rows))| {
+            (
                 term_id_suffix(&tab.key.tab_id),
                 json!({
                     "term_id": tab.tab_id,
@@ -753,11 +773,50 @@ pub(in crate::app) fn shell_tab_rows(
                     "rows": rows,
                     "created_at": tab.created_at,
                 }),
-            ))
+            )
         })
         .collect();
     terminals.sort_by_key(|(suffix, _)| *suffix);
     terminals.into_iter().map(|(_, entry)| entry).collect()
+}
+
+#[test]
+fn captured_shell_tab_rows_keep_dimensions_and_scope_across_a_resize() {
+    let source = |id: &str| {
+        crate::changes::ProjectSourceScope::new("project".into(), id.into(), "/root".into())
+    };
+    let tab = |id: &str, project_source| ShellTabFact {
+        key: TabKey {
+            root: "/root".into(),
+            tab_id: id.into(),
+        },
+        tab_id: id.into(),
+        created_at: "now".into(),
+        project_source,
+        screen: Some(crate::screen::ScreenHandle::new(id, 80, 24)),
+    };
+    let tabs = vec![
+        tab("term-10", None),
+        tab("term-2", Some(source("a"))),
+        tab("term-1", Some(source("b"))),
+    ];
+    let scope = TerminalScope {
+        root: "/root".into(),
+        source: Some(source("a")),
+    };
+    let before = shell_tab_rows(&tabs, &scope);
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0]["term_id"], "term-2");
+    assert_eq!(before[1]["term_id"], "term-10");
+    let render = capture_shell_tab_rows(tabs.clone());
+    let (sender, _pushes, _key) = SessionSender::observable("resizing");
+    tabs[1]
+        .screen
+        .as_ref()
+        .unwrap()
+        .attach(&sender, Some((110, 40)));
+    assert_eq!(shell_tab_rows(&tabs, &scope)[0]["cols"], 110);
+    assert_eq!(render(&scope), before);
 }
 
 #[cfg(test)]

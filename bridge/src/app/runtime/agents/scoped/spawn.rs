@@ -149,13 +149,17 @@ impl AppMutex {
     /// the scope reservation is active and the app mutex is released. The
     /// returned handles therefore identify the physical admission itself;
     /// there is no later path reopen for a same-user rename to retarget.
+    ///
+    /// The lock comes back even when pinning failed, so the caller can still
+    /// decide whether the spawn's target is gone or its checkout is being
+    /// cleaned up, and give its reservation back, before acting on the error.
     pub(in crate::app) fn lock_spawn_pinned<'a>(
         &'a self,
         timer: &'a FrameTimer,
         key: &TabKey,
         owner: &str,
         agent: &str,
-    ) -> Result<(LockedFor<'a, AppState>, LaunchDirectoryPins), StartFailure> {
+    ) -> PinnedSpawnLock<'a> {
         if crate::router::is_router_agent(agent) {
             return self.lock_spawn_pinned_device(timer, key, owner, timer.lock(self));
         }
@@ -175,7 +179,7 @@ impl AppMutex {
         // probe; canonicalizing their descriptor paths cannot be separated
         // from the inodes that the caller carries into the spawn.
         let active = ActiveReservation::enter(Reservation::from(app));
-        let pins = LaunchDirectoryPins::admit(root, &cwd, &key.root)?;
+        let pins = LaunchDirectoryPins::admit(root, &cwd, &key.root);
         let scratch_aliases_root = scratch
             .as_ref()
             .is_some_and(|path| crate::app::workspaces::same_path(root, path));
@@ -187,7 +191,7 @@ impl AppMutex {
             && roster_covered(&app, owner, agent)
             && checkout_covered(&app, owner, key)
         {
-            return Ok((app, pins));
+            return (app, pins);
         }
         drop(app);
         self.lock_spawn_pinned_device(timer, key, owner, timer.lock(self))
@@ -199,21 +203,26 @@ impl AppMutex {
         key: &TabKey,
         owner: &str,
         mut app: LockedFor<'a, AppState>,
-    ) -> Result<(LockedFor<'a, AppState>, LaunchDirectoryPins), StartFailure> {
+    ) -> PinnedSpawnLock<'a> {
         for _ in 0..=3 {
             let cwd = app.agent_process_cwd(owner, &key.root);
             let active = ActiveReservation::enter(Reservation::from(app));
-            let pins = LaunchDirectoryPins::admit(&key.root, &cwd, &key.root)?;
+            let pins = LaunchDirectoryPins::admit(&key.root, &cwd, &key.root);
             app = timer.lock_reserved(self, active.leave());
-            if app.agent_process_cwd(owner, &key.root) == cwd {
-                return Ok((app, pins));
+            if pins.is_err() || app.agent_process_cwd(owner, &key.root) == cwd {
+                return (app, pins);
             }
         }
-        Err(StartFailure::Deferred(
-            "checkout changed during terminal admission".into(),
-        ))
+        let moved = StartFailure::Deferred("checkout changed during terminal admission".into());
+        (app, Err(moved))
     }
 }
+
+/// The app lock a cold spawn decides under, and the checkout it pinned.
+pub(in crate::app) type PinnedSpawnLock<'a> = (
+    LockedFor<'a, AppState>,
+    Result<LaunchDirectoryPins, StartFailure>,
+);
 
 fn roster_covered(app: &LockedFor<'_, AppState>, owner: &str, agent: &str) -> bool {
     app.read_context

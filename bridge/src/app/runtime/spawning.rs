@@ -653,7 +653,7 @@ pub(in crate::app) fn open_agent_session(
     let owner = &holding.owner;
     let agent_id = &holding.agent_id;
     let (context, storage, directory_pins) = {
-        let (app, directory_pins) = state.lock_spawn_pinned(timer, key, owner, agent_id)?;
+        let (app, directory_pins) = state.lock_spawn_pinned(timer, key, owner, agent_id);
         if !spawn_target_exists(
             &app,
             !spawn::device(&app),
@@ -688,6 +688,10 @@ pub(in crate::app) fn open_agent_session(
         let deferred = StartFailure::Deferred("Agent checkout is unavailable".into());
         return Err(holding.abandon(state, deferred, timer));
     }
+    let directory_pins = match directory_pins {
+        Ok(pins) => pins,
+        Err(unpinned) => return Err(holding.abandon(state, unpinned, timer)),
+    };
     let cwd = plan.cwd.clone();
     let stands_in = cwd.clone();
     let opened = plan

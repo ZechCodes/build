@@ -79,6 +79,36 @@ impl Placement {
     }
 }
 
+/// Return the parent itself and every ancestor, checking the same placement
+/// constraints during request preparation and in the writer transaction.
+pub(crate) fn checked_parent_chain(
+    task: &super::Task,
+    parent_id: &str,
+    mut load_parent: impl FnMut(&str) -> Result<Option<super::Task>, String>,
+) -> Result<Vec<String>, String> {
+    let mut chain = Vec::new();
+    let mut at = Some(parent_id.to_owned());
+    while let Some(id) = at {
+        if id == task.id {
+            return Err(format!(
+                "task {parent_id} is already below this one — a parent link cannot close a loop"
+            ));
+        }
+        let Some(next) = load_parent(&id)? else {
+            return Err(format!("unknown parent_task_id: {parent_id}"));
+        };
+        if next.project_path != task.project_path {
+            return Err(format!("task {parent_id} is not in this task's project"));
+        }
+        chain.push(id);
+        if chain.len() > super::MAX_LINKS_PER_KIND {
+            return Err("parent chain is too deep".to_string());
+        }
+        at = next.links.parent_task_id;
+    }
+    Ok(chain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

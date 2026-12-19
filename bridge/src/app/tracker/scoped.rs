@@ -54,7 +54,7 @@ pub(in crate::app) fn scope(
                 .ok()?
                 .task_id
         }
-        board::UPDATE_TASK => board::request(params)?.task_id,
+        board::UPDATE_TASK => board::request_task(params)?,
         _ => return None,
     };
     let key = ScopeKey::Task(task_id);

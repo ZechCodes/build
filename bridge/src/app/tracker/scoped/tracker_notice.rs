@@ -43,18 +43,15 @@ pub(super) struct PlannedParentNotice {
 }
 
 pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Option<PlannedNotices> {
-    let moved = write
-        .events
-        .iter()
-        .find(|event| event.kind == TaskEventKind::Moved)?;
     let TrackerNotices {
         envelope,
         notice,
         recipients,
     } = app.prepare_tracker_notices(write)?;
+    let event = queued_event(write, &notice)?;
     let recipients = recipients
         .into_iter()
-        .filter_map(|(agent, body)| Recipient::capture(app, project, write, moved, &agent, body))
+        .filter_map(|(agent, body)| Recipient::capture(app, project, write, event, &agent, body))
         .collect();
     Some(PlannedNotices {
         content: NoticeContent {
@@ -66,6 +63,20 @@ pub(super) fn prepare(app: &AppState, project: &str, write: &TaskWrite) -> Optio
     })
 }
 
+// Use the event describing the actual notice. A mixed edit can label and
+// move a task in one write, while the one notice describes only one event.
+fn queued_event<'a>(write: &'a TaskWrite, notice: &TaskNotice) -> Option<&'a TaskEvent> {
+    let kind = match notice.action.as_str() {
+        "edited" => TaskEventKind::Labelled,
+        "placed" => TaskEventKind::Placed,
+        "moved" => TaskEventKind::Moved,
+        "closed" => TaskEventKind::Closed,
+        "reopened" => TaskEventKind::Reopened,
+        _ => return None,
+    };
+    write.events.iter().find(|event| event.kind == kind)
+}
+
 /// A Device write can commit while a scoped move is between task publication
 /// and recipient admission. Join its active queue while still publishing the
 /// later write. The existing drainer delivers after the Device grant releases.
@@ -75,12 +86,15 @@ pub(in crate::app::tracker) fn defer_inline_notices(
     write: &TaskWrite,
     notices: &mut TrackerNotices,
 ) {
-    let Some(event) = write.events.iter().find(|event| {
-        matches!(
-            event.kind,
-            TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
-        )
-    }) else {
+    let event = queued_event(write, &notices.notice).or_else(|| {
+        write.events.iter().find(|event| {
+            matches!(
+                event.kind,
+                TaskEventKind::Moved | TaskEventKind::Closed | TaskEventKind::Reopened
+            )
+        })
+    });
+    let Some(event) = event else {
         return;
     };
     let queue = &app.board_notices;

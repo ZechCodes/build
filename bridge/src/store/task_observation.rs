@@ -35,27 +35,35 @@ pub(crate) struct ParentDigest {
     pub title: String,
 }
 
-pub(crate) struct BoardMoveInputs {
-    pub task: Task,
-    pub affected: BTreeSet<String>,
-    pub timeline: Vec<TimelineEntry>,
-}
-
 impl ReadTransaction<'_> {
-    pub(crate) fn board_move_affected_tasks(
+    pub(crate) fn task_edit_affected_tasks(
         &self,
-        task: &Task,
+        current: &Task,
+        proposed: &Task,
     ) -> Result<Option<BTreeSet<String>>, StoreError> {
-        if !task.links.workspace_ids.is_empty() || self.load_review_summary(&task.id)?.is_some() {
+        if !current.links.workspace_ids.is_empty()
+            || self.load_review_summary(&current.id)?.is_some()
+        {
             return Ok(None);
         }
-        let mut affected = self.tracker_task_neighbors(&task.id)?;
-        if let Some(parent) = &task.links.parent_task_id {
-            let ancestors = super::task_stalls::task_ancestor_ids(self.connection(), &task.id)?;
+        let mut affected = self.tracker_task_neighbors(&current.id)?;
+        if let Some(parent) = &current.links.parent_task_id {
+            let ancestors = super::task_stalls::task_ancestor_ids(self.connection(), &current.id)?;
             if !ancestors.contains(parent) {
                 return Ok(None);
             }
             affected.extend(ancestors);
+        }
+        if current.links.parent_task_id != proposed.links.parent_task_id {
+            if let Some(parent) = &proposed.links.parent_task_id {
+                let chain =
+                    crate::tracker::placement::checked_parent_chain(current, parent, |id| {
+                        self.load_tracker_task(id)
+                            .map_err(|error| error.to_string())
+                    })
+                    .map_err(StoreError::TaskEditRejected)?;
+                affected.extend(chain);
+            }
         }
         Ok(Some(affected))
     }
@@ -63,12 +71,12 @@ impl ReadTransaction<'_> {
     pub(crate) fn tracker_task_publication(
         &self,
         task: Task,
-        removed_dependencies: &[String],
+        extra_related: &[String],
     ) -> Result<TrackerTaskPublication, StoreError> {
         let mut related_ids = self.tracker_task_neighbors(&task.id)?;
         let stall_cleared_ancestors = super::sync::task_stall_clears(self.connection(), &task.id)?;
         related_ids.extend(stall_cleared_ancestors.iter().cloned());
-        related_ids.extend(removed_dependencies.iter().cloned());
+        related_ids.extend(extra_related.iter().cloned());
         related_ids.remove(&task.id);
         let mut related = Vec::new();
         for id in related_ids {
@@ -234,30 +242,6 @@ impl Store {
         let pending = pending_notice_intent(&read, &task.id)?;
         transaction.commit()?;
         Ok(Some((current, pending)))
-    }
-
-    pub(crate) fn board_move_inputs(
-        &self,
-        project: &str,
-        task_id: &str,
-    ) -> Result<Option<BoardMoveInputs>, StoreError> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let read = ReadTransaction::new(&transaction);
-        let task = read
-            .load_tracker_task(task_id)?
-            .filter(|task| task.project_path == project)
-            .ok_or_else(|| StoreError::TaskEditRejected(format!("unknown task_id: {task_id}")))?;
-        let Some(affected) = read.board_move_affected_tasks(&task)? else {
-            return Ok(None);
-        };
-        let timeline = read.load_tracker_timeline(task_id)?;
-        transaction.commit()?;
-        Ok(Some(BoardMoveInputs {
-            task,
-            affected,
-            timeline,
-        }))
     }
 
     pub(crate) fn watched_tracker_task_observations(

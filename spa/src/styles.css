@@ -426,7 +426,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   box-sizing:border-box; min-width:0; max-width:100%;
   font:14px/1.4 var(--sans); color:var(--ink);
   background:var(--input-field-bg); border:1px solid var(--line); border-radius:var(--select-radius);
-  padding:7px 10px; padding-inline-start:var(--field-icon-inset, 10px);
+  padding:7px 10px; padding-inline:var(--field-icon-inset, 10px) var(--field-end-inset, 10px);
   transition:border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 :where(input:not([type=checkbox], [type=radio], [type=file], [type=hidden],
@@ -2387,10 +2387,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr) auto; gap:6px 8px; align-items:end; }
 .secret-field-label, .secret-expiry-fields label { display:block; color:var(--ink2); font-size:12px; font-weight:600; }
 .secret-row input, .secret-row select { box-sizing:border-box; width:100%; min-width:0; }
-.secret-row input { height:36px; }
 .secret-field-label input, .secret-value-field, .secret-expiry-fields input, .secret-expiry-fields select { margin-top:4px; }
-.secret-value-field { position:relative; }
-.secret-value-field input { padding-inline-end:34px; }
+.secret-value-field { --field-end-inset:34px; position:relative; }
 .secret-reveal { position:absolute; inset-inline-end:2px; top:2px; width:32px; height:32px; color:var(--dim); }
 .secret-row-controls { display:flex; gap:2px; }
 .secret-row-controls .iconbtn { width:34px; height:36px; color:var(--dim); }
@@ -2401,8 +2399,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .secret-expiry-options .btn { padding:5px 8px; }
 .secret-expiry-options .btn[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); }
 .secret-expiry-custom { background:var(--panel2); padding:8px; border-radius:7px; }
-.secret-expiry-fields { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:7px 8px; }
-.secret-expiry-fields input { padding-inline:4px; }
+.secret-expiry-fields { --field-icon-inset:4px; --field-end-inset:4px; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:7px 8px; }
 .secret-expiry-custom-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:5px; margin-top:8px; }
 .secret-expiry-summary, .secret-expiry-custom output { color:var(--dim); font-size:11px; }
 .secret-add { display:inline-flex; align-items:center; gap:4px; }
@@ -2410,8 +2407,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   .modal-secret { padding:12px; }
   .secret-row { padding:7px; gap:6px; }
   .secret-row-controls .iconbtn { width:28px; }
-  .secret-expiry-fields input::-webkit-datetime-edit { font-size:13px; }
-  .secret-expiry-fields input::-webkit-calendar-picker-indicator { margin:0; padding:0; }
+  .secret-expiry-fields label:has(> [data-expiry-date], > [data-expiry-time]) { grid-column:1 / -1; }
 }
 .secret-scope { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin:14px 0 0; padding:0; border:0; }
 .secret-scope legend { grid-column:1 / -1; margin:0 0 1px; color:var(--ink2); font-size:12px; font-weight:600; }

@@ -114,7 +114,7 @@ struct SharedFixture {
     _repo: tempfile::TempDir,
     state: Arc<AppMutex>,
     handler: FrameHandler,
-    control: ControlPlane,
+    control: Arc<ControlPlane>,
     project: String,
     agent: String,
     task: String,

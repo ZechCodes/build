@@ -19,28 +19,14 @@ pub(in crate::app) enum BoardNoticePhase {
     NoticeWatchers,
 }
 
-#[derive(Default)]
-pub(in crate::app) struct BoardNoticeTimer<'a>(pub Option<&'a mut BoardNoticeTiming>);
-
-impl BoardNoticeTimer<'_> {
+impl BoardNoticeTiming {
     pub fn measure<T>(&mut self, phase: BoardNoticePhase, work: impl FnOnce() -> T) -> T {
-        let Some(timing) = self.0.as_deref_mut() else {
-            return work();
-        };
         let start = ClockSample::now();
         let value = work();
-        timing.phases[phase as usize] += ClockSample::now().since(start);
+        self.phases[phase as usize] += ClockSample::now().since(start);
         value
     }
 
-    pub fn record(&mut self, update: impl FnOnce(&mut BoardNoticeTiming)) {
-        if let Some(timing) = self.0.as_deref_mut() {
-            update(timing);
-        }
-    }
-}
-
-impl BoardNoticeTiming {
     pub fn append_to_hold(&self, line: &mut String, prefix: &str) {
         write!(
             line,

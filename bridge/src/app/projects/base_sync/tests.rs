@@ -10,6 +10,17 @@ use crate::source_sync::SyncLock;
 const MINUTE_MS: i64 = 60_000;
 const START_MS: i64 = 1_000_000_000;
 
+thread_local! {
+    static SERVICE_COUNTER_WRITES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(super) fn record_service_counter_writes(sources: usize, refreshes: usize) {
+    SERVICE_COUNTER_WRITES.with(|writes| {
+        let (prior_sources, prior_refreshes) = writes.get();
+        writes.set((prior_sources + sources, prior_refreshes + refreshes));
+    });
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     state: AppState,
@@ -171,6 +182,54 @@ fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
 fn assert_hold_duration(value: &str) {
     let parsed = value.parse::<f64>().unwrap();
     assert!(parsed.is_finite() && parsed >= 0., "{value}");
+}
+
+#[test]
+fn cut_settlement_does_not_collect_service_sync_counters() {
+    let mut fixture = fixture();
+    let subject = fixture.subject(SyncOrigin::Cut);
+    let refresh = fixture.state.capture_repository_refresh();
+    refresh.observe(std::slice::from_ref(&subject.path));
+
+    fixture.state.settle_source_syncs(
+        vec![Synced {
+            subject,
+            report: up_to_date(),
+            start: None,
+            environments: Some(refresh),
+            moves: Vec::new(),
+            _filesystem: None,
+        }],
+        START_MS,
+    );
+
+    assert_eq!(SERVICE_COUNTER_WRITES.with(|writes| writes.get()), (0, 0));
+    assert_eq!(fixture.status().unwrap().last_fetched_ms, Some(START_MS));
+}
+
+#[test]
+fn cut_settlement_returns_the_existing_phase_timings() {
+    let timing: SourceSyncSettlementTiming =
+        fixture().state.settle_source_syncs(Vec::new(), START_MS);
+    assert_eq!(timing.install_reconcile_publish, Duration::ZERO);
+    assert_eq!(timing.status_reconcile_publish, Duration::ZERO);
+}
+
+#[test]
+fn ordinary_board_note_reconciles_without_invoking_the_registry_observer() {
+    use crate::app::device_lifecycle::REGISTRY_OBSERVER_CALLS;
+
+    let mut fixture = fixture();
+    fixture.state.store =
+        Some(crate::store::Store::new(fixture._dir.path().join("store")).unwrap());
+    fixture.state.mark_device_lifecycle_dirty().unwrap();
+    assert!(fixture.state.device_lifecycle_dirty.get());
+    REGISTRY_OBSERVER_CALLS.with(|calls| calls.set(0));
+
+    fixture.state.note_board_lists_changed(BoardLists::PROJECTS);
+
+    assert!(!fixture.state.device_lifecycle_dirty.get());
+    assert_eq!(REGISTRY_OBSERVER_CALLS.with(|calls| calls.get()), 0);
 }
 
 #[test]

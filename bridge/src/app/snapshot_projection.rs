@@ -7,7 +7,7 @@ mod source_publication;
 use source_publication::publish_source_observation;
 mod repository_refresh;
 use super::read_view::{ReadView, SnapshotDelta};
-use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTimer};
+use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTiming};
 use super::workspaces::ProjectionOwnership;
 use super::{AppState, BoardWarmupTimings, ProjectListRow};
 pub(in crate::app) use repository_refresh::affected_repository_roots;
@@ -191,19 +191,21 @@ impl AppState {
     }
 
     pub(in crate::app) fn publish_snapshot_projection(&self) {
-        self.publish_snapshot_projection_observed(&mut BoardNoticeTimer::default());
+        if let Some((delta, _base)) = self.prepare_snapshot_projection() {
+            self.publish_prepared_snapshot_projection(delta);
+        }
     }
 
     pub(in crate::app) fn publish_snapshot_projection_observed(
         &self,
-        timer: &mut BoardNoticeTimer<'_>,
+        timing: &mut BoardNoticeTiming,
     ) {
-        let prepared = timer.measure(BoardNoticePhase::SnapshotPrepare, || {
+        let prepared = timing.measure(BoardNoticePhase::SnapshotPrepare, || {
             self.prepare_snapshot_projection()
         });
         if let Some((delta, base)) = prepared {
-            timer.record(|timing| timing.snapshot_runs += 1);
-            timer.measure(BoardNoticePhase::SnapshotCommit, || {
+            timing.snapshot_runs += 1;
+            timing.measure(BoardNoticePhase::SnapshotCommit, || {
                 self.publish_prepared_snapshot_projection(delta);
                 // Retain the capture's root through the commit, as before.
                 drop(base);

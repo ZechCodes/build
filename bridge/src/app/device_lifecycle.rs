@@ -41,7 +41,11 @@ impl AppState {
             && self.project_deletion_operations.is_empty()
     }
 
-    fn reconcile_device_lifecycle(&self, started: impl FnOnce()) -> Result<(), String> {
+    pub(in crate::app) fn reconcile_device_lifecycle(&self) -> Result<(), String> {
+        self.reconcile_device_lifecycle_with(|| {})
+    }
+
+    fn reconcile_device_lifecycle_with(&self, started: impl FnOnce()) -> Result<(), String> {
         if !self.can_reconcile_device_lifecycle(0) {
             return Ok(());
         }
@@ -69,11 +73,17 @@ impl AppState {
         Ok(())
     }
     pub(in crate::app) fn settle_device_lifecycle(&self) {
-        self.settle_device_lifecycle_observed(|| {});
+        if let Err(error) = self.reconcile_device_lifecycle() {
+            eprintln!("device sync reconciliation: {error}");
+        }
     }
 
     pub(in crate::app) fn settle_device_lifecycle_observed(&self, started: impl FnOnce()) {
-        if let Err(error) = self.reconcile_device_lifecycle(started) {
+        if let Err(error) = self.reconcile_device_lifecycle_with(|| {
+            #[cfg(test)]
+            REGISTRY_OBSERVER_CALLS.with(|calls| calls.set(calls.get() + 1));
+            started();
+        }) {
             eprintln!("device sync reconciliation: {error}");
         }
     }
@@ -114,6 +124,12 @@ impl AppState {
         Ok((rows, projects))
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::app) static REGISTRY_OBSERVER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 type RegistryRows = (BTreeMap<Entity, Value>, BTreeMap<String, String>);
 
 fn project_rows(

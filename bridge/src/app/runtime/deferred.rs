@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod board_timing;
-pub(in crate::app) use board_timing::{BoardNoticePhase, BoardNoticeTimer, BoardNoticeTiming};
+pub(in crate::app) use board_timing::{BoardNoticePhase, BoardNoticeTiming};
 
 /// Bounded log labels, captured before the worker consumes the job.
 #[derive(Clone, Copy)]
@@ -1226,54 +1226,64 @@ impl AppState {
     /// next board item carries that list in full. Every other board note
     /// moves rows, which ride their own items.
     pub(in crate::app) fn note_board_lists_changed(&self, lists: crate::changes::BoardLists) {
-        self.note_board_lists_changed_observed(lists, BoardNoticeTimer::default());
+        self.mark_registry_for_board_lists(lists);
+        self.settle_device_lifecycle();
+        self.note_board_lists_while_reconciling(lists);
+    }
+
+    fn mark_registry_for_board_lists(&self, lists: crate::changes::BoardLists) {
+        if lists.projects || lists.workspaces || lists.environments {
+            if let Err(error) = self.mark_device_lifecycle_dirty() {
+                eprintln!("device sync registry observation: {error}");
+            }
+        }
     }
 
     pub(in crate::app) fn note_board_lists_changed_observed(
         &self,
         lists: crate::changes::BoardLists,
-        mut timer: BoardNoticeTimer<'_>,
+        timing: &mut BoardNoticeTiming,
     ) {
-        timer.record(|timing| timing.board_calls += 1);
-        timer.measure(BoardNoticePhase::RegistryMarker, || {
-            if lists.projects || lists.workspaces || lists.environments {
-                if let Err(error) = self.mark_device_lifecycle_dirty() {
-                    eprintln!("device sync registry observation: {error}");
-                }
-            }
+        timing.board_calls += 1;
+        timing.measure(BoardNoticePhase::RegistryMarker, || {
+            self.mark_registry_for_board_lists(lists);
         });
         let mut ran_registry = false;
-        timer.measure(BoardNoticePhase::RegistryReconcile, || {
+        timing.measure(BoardNoticePhase::RegistryReconcile, || {
             self.settle_device_lifecycle_observed(|| ran_registry = true);
         });
-        timer.record(|timing| timing.registry_runs += usize::from(ran_registry));
-        self.note_board_lists_while_reconciling_observed(lists, &mut timer);
+        timing.registry_runs += usize::from(ran_registry);
+        self.note_board_lists_while_reconciling_observed(lists, timing);
     }
 
     pub(in crate::app) fn note_board_lists_while_reconciling(
         &self,
         lists: crate::changes::BoardLists,
     ) {
-        self.note_board_lists_while_reconciling_observed(lists, &mut BoardNoticeTimer::default());
+        if !self.defer_maintenance_notice(lists) {
+            self.publish_read_metadata();
+            self.changes.note_board_lists(lists);
+        }
+        // An entity may have arrived with a checkout or left with one:
+        // the watchers follow the board, off this mutex.
+        self.watchers.board_moved(self.worktree_roots());
     }
 
     fn note_board_lists_while_reconciling_observed(
         &self,
         lists: crate::changes::BoardLists,
-        timer: &mut BoardNoticeTimer<'_>,
+        timing: &mut BoardNoticeTiming,
     ) {
-        let deferred = timer.measure(BoardNoticePhase::NoticeWatchers, || {
+        let deferred = timing.measure(BoardNoticePhase::NoticeWatchers, || {
             self.defer_maintenance_notice(lists)
         });
         if !deferred {
-            self.publish_read_metadata_observed(timer);
+            self.publish_read_metadata_observed(timing);
         }
-        timer.measure(BoardNoticePhase::NoticeWatchers, || {
+        timing.measure(BoardNoticePhase::NoticeWatchers, || {
             if !deferred {
                 self.changes.note_board_lists(lists);
             }
-            // An entity may have arrived with a checkout or left with one:
-            // the watchers follow the board, off this mutex.
             self.watchers.board_moved(self.worktree_roots());
         });
     }

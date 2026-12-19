@@ -214,6 +214,98 @@ fn a_late_link_through_an_alias_root_inside_the_target_keeps_the_build_output() 
     assert_eq!(verdict["pruned_bytes"], 0);
 }
 
+/// A link that lands after the move, before the last look decides, is read
+/// by that look: the output goes back and the verdict says why.
+#[test]
+fn a_late_link_after_the_move_puts_the_build_output_back() {
+    let (tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    let (alias, alias_task) = file_distinct_root_alias_task(tmp.path(), &state, &ws, &checkout);
+    let linked = std::cell::Cell::new(false);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Moved, || {
+            assert!(!output.exists(), "moved aside before the last look");
+            let mut app = state.lock().unwrap();
+            let reply = link_task(
+                &mut app,
+                json!({ "task_id": alias_task, "workspace_id": alias }),
+            );
+            assert_eq!(reply["ok"], true, "{reply:?}");
+            linked.set(true);
+        }),
+    );
+
+    assert!(linked.get(), "prune moved the output");
+    assert_put_back(&state, &ws, &output);
+    assert_eq!(holds(&lifecycle(&state, &ws)), ["task_open"]);
+}
+
+/// A task reopened after the move holds the output the same way.
+#[test]
+fn reopening_the_task_after_the_move_puts_the_build_output_back() {
+    let (_tmp, state, _project, ws, task, _checkout, output) = ready_to_prune();
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Moved, || {
+            assert!(!output.exists(), "moved aside before the last look");
+            let moved = call(
+                &state,
+                "tasks.update",
+                json!({ "task_id": task, "status": "in_progress" }),
+            );
+            assert_eq!(moved["ok"], true, "{moved:?}");
+        }),
+    );
+
+    assert_put_back(&state, &ws, &output);
+    assert_eq!(holds(&lifecycle(&state, &ws)), ["task_open"]);
+}
+
+/// A message after the move is no file the last look walks: it is read from
+/// the conversation, and its turn waits for the put-back.
+#[test]
+fn a_message_after_the_move_puts_the_build_output_back() {
+    let (_tmp, state, _project, ws, _task, _checkout, output) = ready_to_prune();
+    let agent = agent_in(&state, &ws);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Moved, || {
+            assert!(!output.exists(), "moved aside before the last look");
+            let sent = call(
+                &state,
+                "thread.post",
+                json!({ "entity_id": agent.0, "agent_id": agent.1, "body": "one more thing" }),
+            );
+            assert_eq!(sent["ok"], true, "{sent:?}");
+            assert!(deliverable(&state).is_empty(), "the turn waits");
+        }),
+    );
+
+    assert_put_back(&state, &ws, &output);
+    assert_eq!(lifecycle(&state, &ws)["idle"], false);
+    assert_eq!(deliverable(&state), vec![agent.1]);
+}
+
+fn assert_put_back(state: &Arc<AppMutex>, workspace_id: &str, output: &Path) {
+    let verdict = lifecycle(state, workspace_id);
+    assert_eq!(
+        std::fs::read(output.join("pkg/index.js")).unwrap(),
+        vec![1u8; 32 * 1024],
+        "{verdict:?}"
+    );
+    assert_eq!(verdict["pruned_bytes"], 0, "{verdict:?}");
+    assert!(!state.lock().unwrap().workspace_reserved(workspace_id));
+}
+
 fn file_distinct_root_alias_task(
     tmp: &Path,
     state: &Arc<AppMutex>,

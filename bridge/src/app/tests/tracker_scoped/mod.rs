@@ -1,6 +1,7 @@
 //! Interleaving tests for scoped tracker operations.
 
 mod edits;
+mod linked;
 mod notices;
 mod publication;
 

@@ -3,6 +3,7 @@
 use super::lifecycle::install_alias;
 use super::{next_reclaim_work, root_and_checkout, Arc, DeferredNext, Value};
 use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::tests::workflow::lifecycle_offlock::frame_on_a_thread;
 use crate::app::tests::{project_agent, tracker, tracker_tools::coding_agent};
 use crate::app::{AppMutex, OffLockGate};
@@ -26,6 +27,7 @@ struct Fixture {
     clock: Arc<FrameClock>,
     agent: String,
     watcher: String,
+    project: String,
     root: String,
     alias: String,
     independent: String,
@@ -50,10 +52,12 @@ impl Fixture {
         let first_task = task_id(&mut app, &project, "First alias link");
         let other_task = task_id(&mut app, &project, "Independent link");
         let watcher = track_task(&mut app, &project, &first_task);
+        app.test_install_mcp_token(watcher.clone(), TOKEN.into());
         let store = app.require_store().unwrap().clone();
         let control = ControlPlane::new(&app);
         let clock = app.frame_clock.clone();
         let state = app.shared();
+        state.lock().unwrap().initialize_read_context();
         Self {
             _home: home,
             state,
@@ -62,6 +66,7 @@ impl Fixture {
             clock,
             agent,
             watcher,
+            project,
             root,
             alias,
             independent,
@@ -71,8 +76,12 @@ impl Fixture {
     }
 
     fn start_link(&self, task: &str, workspace: &str) -> Receiver<Value> {
+        self.start_link_as(&self.agent, task, workspace)
+    }
+
+    fn start_link_as(&self, agent: &str, task: &str, workspace: &str) -> Receiver<Value> {
         let frame = json!({
-            "task_id": self.agent, "session_token": TOKEN,
+            "task_id": agent, "session_token": TOKEN,
             "request": {
                 "action": "tracker_link_task",
                 "task_id": task,
@@ -129,6 +138,42 @@ impl Fixture {
             })
             .count()
     }
+}
+
+#[test]
+fn mcp_first_link_claims_the_workspace_and_allows_an_independent_link() {
+    let fixture = Fixture::new();
+    let alias = OwnerChain {
+        project: Some(fixture.project.clone()),
+        workspaces: vec![fixture.alias.clone()],
+        ..OwnerChain::default()
+    };
+    let scope = ScopeSet::builder()
+        .exclusive(&alias, ScopeLevel::Workspace)
+        .build();
+    let grant = fixture
+        .state
+        .scopes()
+        .reserve("test.alias", scope, None)
+        .unwrap();
+    let linking = fixture.start_link(&fixture.first_task, &fixture.alias);
+    fixture.state.scopes().wait_for_queue_len(1);
+    let early_membership = fixture.links(&fixture.first_task);
+    let independent =
+        fixture.start_link_as(&fixture.watcher, &fixture.other_task, &fixture.independent);
+    let reply = independent.recv_timeout(Duration::from_secs(5));
+    let independent_links = fixture.links(&fixture.other_task);
+    drop(grant);
+
+    let linked = linking.recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(linked["ok"], true, "{linked}");
+    assert!(early_membership.is_empty());
+    assert_eq!(
+        reply.expect("unrelated workspace link was blocked")["ok"],
+        true
+    );
+    assert_eq!(independent_links, [fixture.independent.as_str()]);
+    assert_eq!(fixture.link_notice_count(), 1);
 }
 
 fn track_task(app: &mut crate::app::AppState, project: &str, task: &str) -> String {

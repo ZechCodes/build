@@ -1,5 +1,5 @@
 use super::{add_pending_ask, ask_pending, scoped_tracker_handler};
-use crate::app::scopes::{Reservation, ScopeKey, ScopeMode};
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::tests::{project_agent, req, review_done, tracker, FrameHandler, SessionSender};
 use crate::test_support::off_lock::OffLockGate;
 use serde_json::{json, Value};
@@ -74,7 +74,7 @@ fn parent_rename_survives_a_committed_child_ask_dismissal() {
 }
 
 #[test]
-fn legacy_review_combined_done_waits_for_device_admission() {
+fn legacy_review_combined_done_waits_for_its_workspace_but_not_other_tasks() {
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracker::tracked(home.path());
     let workspace = project_agent::workspace(&mut app, &project, "Legacy review workspace");
@@ -83,6 +83,11 @@ fn legacy_review_combined_done_waits_for_device_admission() {
     review_done::save_review(&app, review, &workspace);
     let peer = tracker::filed(&mut app, &project, "Unrelated question");
     let store = app.tracker_store().unwrap().clone();
+    let peer = store
+        .load_tracker_task(peer["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    let ask = add_pending_ask(&store, &peer);
     assert!(store
         .load_tracker_task(review)
         .unwrap()
@@ -91,24 +96,20 @@ fn legacy_review_combined_done_waits_for_device_admission() {
         .workspace_ids
         .is_empty());
 
-    let clock = app.frame_clock.clone();
     let state = app.shared();
     let handler = scoped_tracker_handler(&state);
-    let timer = clock.frame("tasks.dismiss_ask");
-    let grant = Reservation::from(
-        crate::app::rpc::route_guard(
-            &state,
-            &timer,
-            "tasks.dismiss_ask",
-            &json!({"task_id":peer["id"], "comment_id":crate::tracker::new_comment_id()}),
-        )
-        .unwrap(),
-    );
-    assert!(grant.covers(
-        &ScopeKey::Task(peer["id"].as_str().unwrap().to_owned()),
-        ScopeMode::Exclusive
-    ));
-    assert!(!grant.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    let workspace = OwnerChain {
+        project: Some(project),
+        workspaces: vec![workspace],
+        ..OwnerChain::default()
+    };
+    let claim = ScopeSet::builder()
+        .exclusive(&workspace, ScopeLevel::Workspace)
+        .build();
+    let grant = state
+        .scopes()
+        .reserve("test.review_workspace", claim, None)
+        .unwrap();
     std::thread::scope(|scope| {
         let grant = grant;
         let change = scope.spawn(|| {
@@ -121,10 +122,21 @@ fn legacy_review_combined_done_waits_for_device_admission() {
             )
         });
         state.scopes().wait_for_queue_len(1);
+        let (send, receive) = std::sync::mpsc::channel();
+        let handler = &handler;
+        let params = json!({"task_id":peer.id,"comment_id":ask});
+        let dismiss = scope.spawn(move || {
+            let _ = send.send(call(handler, "tasks.dismiss_ask", params));
+        });
+        let independent = receive.recv_timeout(std::time::Duration::from_secs(5));
         let before = store.load_review(review).unwrap().unwrap();
+        let dismissed_before_release = !ask_pending(&store, &ask);
         drop(grant);
 
         let result = change.join().unwrap();
+        dismiss.join().unwrap();
+        assert_eq!(independent.expect("another task was blocked")["ok"], true);
+        assert!(dismissed_before_release);
         assert_eq!(result["ok"], true, "{result}");
         assert!(before.completion.is_none());
     });

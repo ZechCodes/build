@@ -103,6 +103,39 @@ fn a_task_finished_during_attachment_validation_refuses_the_comment_without_a_co
     assert!(current.trackers.is_empty());
 }
 
+#[test]
+fn an_active_task_moved_during_attachment_validation_refuses_the_comment_without_a_copy() {
+    let mut scene = scene();
+    let started = scene.state.handle(req(
+        "tasks.update",
+        json!({"task_id": scene.task_id, "status": "in_progress"}),
+    ));
+    assert_eq!(started["ok"], true, "{started}");
+    let shot = scene.made("stale.png", PNG);
+    let store = scene.state.tracker_store().unwrap().clone();
+    let mut task = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
+    assert_eq!(task.status, "in_progress");
+    let before = store.load_tracker_timeline(&scene.task_id).unwrap();
+    crate::app::tracker::between_check_and_copy::set(move || {
+        task.set_status("in_review", &crate::store::now_rfc3339());
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    });
+
+    let refusal = scene.comment(vec![json!({"path": shot})]).unwrap_err();
+    assert_eq!(
+        refusal,
+        crate::store::StoreError::TaskRowChanged {
+            task_id: scene.task_id.clone(),
+        }
+        .to_string()
+    );
+    let store = scene.state.tracker_store().unwrap();
+    assert_eq!(store.load_tracker_timeline(&scene.task_id).unwrap(), before);
+    let current = store.load_tracker_task(&scene.task_id).unwrap().unwrap();
+    assert_eq!(current.status, "in_review");
+    assert!(store_leaves(&scene.state).is_empty());
+}
+
 /// A screenshot and a recording the agent made are copied into the store and
 /// typed from what they are, named after the file the agent pointed at.
 #[test]

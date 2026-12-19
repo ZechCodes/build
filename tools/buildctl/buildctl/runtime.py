@@ -47,6 +47,9 @@ DIAGNOSTIC_BEARER_VALUE = re.compile(rf"(?i)(?=({BEARER_PATTERN}))")
 
 def sensitive_environment_values():
     for name, value in os.environ.items():
+        # Only the bridge's recognized launch channel names are public metadata.
+        if name == "BRIDGE_SECRET_CHANNEL" and value in {"dev", "prod"}:
+            continue
         if value and SENSITIVE_NAME.search(name):
             yield value
 

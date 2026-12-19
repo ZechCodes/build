@@ -240,7 +240,7 @@ def test_deploy_only_hints_for_actionable_pairing_refusals(setup, reason, pairin
 
 def test_deploy_classifies_pairing_refusal_before_redacting_it(setup, monkeypatch):
     bridge, runner, _ = setup
-    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", "dev")
+    monkeypatch.setenv("BRIDGE_SECRET_TOKEN", "dev")
     runner.install_result = (1, UNPAIRED_REFUSAL + "\n")
 
     with pytest.raises(BuildctlError) as caught:

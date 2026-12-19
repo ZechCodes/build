@@ -241,8 +241,8 @@ def test_worker_keeps_pairing_hint_with_inherited_channel(tmp_path, isolated, ex
     )
 
     assert result.returncode == 1
-    assert "run bridge pair" in result.stderr
-    assert refusal not in result.stderr
+    assert "run bridge pair, approve on dev, then bridge deploy again" in result.stderr
+    assert (refusal in result.stderr) == (extra_lines == 0)
 
 
 @pytest.mark.parametrize(

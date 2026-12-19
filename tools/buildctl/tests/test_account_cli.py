@@ -20,11 +20,16 @@ PROD_KUBE = ["kubectl", "--context", PROD_CONTEXT, "--namespace", "8ly"]
 PROD_WHOAMI = [*PROD_KUBE, "auth", "whoami", "-o", "json"]
 PROD_SET = ["--env", "prod", *ARGS, "--type", "admin", "--context", PROD_CONTEXT]
 PROD_CONFIRM = ["--confirm-user-id", str(USER)]
+LAUNCH_CHANNELS = ("prod", "dev", "fixture-unknown-channel")
 
 
-def test_account_set_uses_explicit_dev_context_and_authenticated_actor(tmp_path, capsys):
+@pytest.mark.parametrize("launch_channel", LAUNCH_CHANNELS)
+def test_account_set_uses_explicit_dev_context_and_authenticated_actor(
+    tmp_path, capsys, monkeypatch, launch_channel,
+):
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", launch_channel)
     runner = Mock()
-    payload = {"changed": True, "dry_run": True}
+    payload = {"changed": True, "dry_run": True, "environment": "dev"}
     exec_args = [
         *KUBE, "exec", "deployment/build-app", "--container", "app", "--",
         "python", "-m", "buildapp.account_policy", "set", "--env", "dev",
@@ -68,12 +73,16 @@ def test_account_set_refuses_prod_before_running_any_command(tmp_path, capsys, o
     runner.run.assert_not_called()
 
 
-def test_account_set_requires_context_and_valid_identity_before_exec(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("launch_channel", LAUNCH_CHANNELS)
+def test_account_set_requires_context_and_valid_identity_before_exec(
+    tmp_path, monkeypatch, capsys, launch_channel,
+):
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", launch_channel)
     monkeypatch.delenv("DEV_CONTEXT", raising=False)
     runner = Mock()
     args = ["--env", "dev", *ARGS, "--type", "admin"]
     assert main(args, home=tmp_path, runner=runner) == 1
-    assert "context" in capsys.readouterr().err
+    assert "account set requires an explicit dev Kubernetes context" in capsys.readouterr().err
     runner.run.assert_not_called()
 
     runner.run.return_value = Mock(stdout='{"status":{"userInfo":{}}}')
@@ -100,7 +109,11 @@ def test_account_set_rejects_invalid_arguments(tmp_path, options):
     runner.run.assert_not_called()
 
 
-def test_account_lookup_refuses_dev_before_contacting_cluster(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("launch_channel", LAUNCH_CHANNELS)
+def test_account_lookup_refuses_dev_before_contacting_cluster(
+    tmp_path, capsys, monkeypatch, launch_channel,
+):
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", launch_channel)
     monkeypatch.setattr("sys.stdin", StringIO("fixture@example.com\n"))
     runner = Mock()
     runner.run.side_effect = AssertionError("dev lookup reached the subprocess runner")
@@ -149,7 +162,11 @@ def test_prod_set_forwards_confirmation_and_authenticated_actor(tmp_path, capsys
     assert json.loads(capsys.readouterr().out) == payload
 
 
-def test_prod_lookup_passes_email_only_on_exec_stdin(tmp_path, monkeypatch, capsys, caplog):
+@pytest.mark.parametrize("launch_channel", LAUNCH_CHANNELS)
+def test_prod_lookup_passes_email_only_on_exec_stdin(
+    tmp_path, monkeypatch, capsys, caplog, launch_channel,
+):
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", launch_channel)
     email = "fixture@example.com"
     monkeypatch.setattr("sys.stdin", StringIO(email + "\n"))
     payload = {"environment": "prod", "user_id": str(USER), "active": True}

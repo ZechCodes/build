@@ -85,11 +85,11 @@ const sizeHtml = (row) =>
 /** One workspace, in the rail's own row shape: a project page and the rail are
  *  two views of the same list, so they read as the same list. */
 const rowHtml = (row, ui) => `<div class="srow inbox-entry project-row${row.muted ? " inbox-muted" : ""}" data-workspace="${esc(row.workspaceKey)}">
-    <div class="inbox-body">
+    <a class="inbox-body project-workspace-link" href="${esc(hashFromRoute(row.route))}">
       <div class="inbox-line inbox-name">${statusDotHtml({ running: row.working || row.state === "working", unread: row.unreadCount > 0 })}<span class="stitle">${esc(row.name)}</span></div>
       <div class="inbox-facts">${esc(factsLine(row))}</div>
       ${lifecycleHtml(row, ui)}
-    </div>
+    </a>
     ${sizeHtml(row)}
     <div class="inbox-actions">${reclaimHtml(row, ui)}</div>
   </div>`;
@@ -132,17 +132,16 @@ function paintFilters(pane, listing) {
   }
 }
 
-/** The rows are rebuilt; a Reclaim that had focus gets it back afterwards,
- *  found by the workspace it reclaims. */
+/** Restore focus to the same control when a cached workspace is repainted. */
 function paintListing(host, listing, ui) {
-  const focused = host.contains(document.activeElement)
-    ? document.activeElement.closest("[data-workspace-reclaim]")?.dataset.workspaceReclaim
-    : null;
+  const focused = document.activeElement;
+  const row = host.contains(focused) && focused.closest("[data-workspace]");
+  const control = focused.matches("[data-workspace-reclaim]") ? "[data-workspace-reclaim]" : ".project-workspace-link";
   host.innerHTML = listingHtml(listing, ui);
-  if (!focused) return;
-  [...host.querySelectorAll("[data-workspace-reclaim]")]
-    .find((button) => button.dataset.workspaceReclaim === focused)
-    ?.focus();
+  if (!row) return;
+  [...host.querySelectorAll("[data-workspace]")]
+    .find((candidate) => candidate.dataset.workspace === row.dataset.workspace)
+    ?.querySelector(control)?.focus({ preventScroll: true });
 }
 
 /** The Workspaces tab: the empty state, or the filters over the rows. */
@@ -438,6 +437,7 @@ function pressList(state, event) {
     reclaimWorkspace(state, reclaim.dataset.workspaceReclaim);
     return;
   }
+  if (event.target.closest(".project-workspace-link")) return;
   const row = event.target.closest("[data-workspace]");
   if (row) openWorkspace(state, row.dataset.workspace);
 }

@@ -666,6 +666,20 @@ describe("the Reclaimable filter and the size column", () => {
     expect(filter("reclaimable").textContent).toBe("Reclaimable (3)");
   });
 
+  it("keeps the workspace link focusable after the feed moves", async () => {
+    await openWorkspacesTab();
+    await flush();
+    const link = () => document.querySelector('[data-workspace="dev-1/large"] a[href]');
+    expect(link()?.hash).toContain("/workspace/large");
+    link().focus();
+
+    snapshot = { ...snapshot, workspaces: [...snapshot.workspaces, workspace("huge", { lifecycle: verdict(true, 90_000_000_000) })] };
+    deliver();
+
+    expect(document.activeElement).toBe(link());
+    expect(link().querySelector("[data-workspace-reclaim]")).toBeNull();
+  });
+
   it("keeps keyboard focus on a row's Reclaim when the feed moves", async () => {
     await openWorkspacesTab();
     await flush();

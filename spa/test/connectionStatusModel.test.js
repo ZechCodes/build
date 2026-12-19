@@ -63,7 +63,7 @@ describe("a connected machine whose path is being restored in place", () => {
     expect(seen.connectedCount).toBe(1);
     expect(seen.rows.map((row) => [row.name, row.label])).toEqual([
       ["Studio", "Reconnecting"],
-      ["Laptop", "Connected"],
+      ["Laptop", "Transport unknown"],
     ]);
   });
 
@@ -83,9 +83,9 @@ describe("the machines, one row each", () => {
   const attempting = { deviceId: "b", status: "attempting", failedAttempts: 0, nextAttemptAt: null };
   const waiting = { deviceId: "b", status: "waiting", failedAttempts: 1, nextAttemptAt: NOW + 2400 };
 
-  it("says Connected for a machine holding a session", () => {
+  it("reports an unknown transport for a live machine whose path is unmeasured", () => {
     expect(status([STUDIO]).rows).toEqual([
-      { id: "a", name: "Studio", status: "connected", seconds: null, path: null, label: "Connected" },
+      { id: "a", name: "Studio", status: "connected", seconds: null, path: null, label: "Transport unknown" },
     ]);
   });
 
@@ -93,22 +93,21 @@ describe("the machines, one row each", () => {
   // connection to be on, and which one the reader got is the one thing they
   // cannot see from the ring.
   it("says which way a connected machine is carrying, once its path is known", () => {
-    expect(status([{ ...STUDIO, path: "direct" }]).rows[0].label).toBe("Connected WebRTC");
-    expect(status([{ ...STUDIO, path: "turn" }]).rows[0].label).toBe("Connected TURN");
+    expect(status([{ ...STUDIO, path: "direct" }]).rows[0].label).toBe("WebRTC");
+    expect(status([{ ...STUDIO, path: "turn" }]).rows[0].label).toBe("TURN");
   });
 
   it.each([
-    ["wss", "Connected HTTPS"],
-    ["webrtc", "Connected HTTPS · Terminal over WebRTC"],
-    ["protocol_error", "Connected HTTPS"],
-    [undefined, "Connected HTTPS"],
-  ])("labels an HTTPS device with negotiated terminal mode %s", (terminalTransport, label) => {
-    expect(status([{ ...STUDIO, path: "https", terminalTransport }]).rows[0].label).toBe(label);
+    ["tunnel", "Tunnel"],
+    ["custom", "foobar.com"],
+    ["https", "Transport unknown"],
+  ])("labels the active HTTP path %s", (path, label) => {
+    expect(status([{ ...STUDIO, path, hostname: "foobar.com" }]).rows[0].label).toBe(label);
   });
 
   it("says the plain word while nothing has answered for the path yet", () => {
-    expect(status([STUDIO]).rows[0].label).toBe("Connected");
-    expect(status([{ ...STUDIO, path: "something new" }]).rows[0].label).toBe("Connected");
+    expect(status([STUDIO]).rows[0].label).toBe("Transport unknown");
+    expect(status([{ ...STUDIO, path: "something new" }]).rows[0].label).toBe("Transport unknown");
   });
 
   it("says nothing about the path of a machine that is not connected", () => {
@@ -127,7 +126,7 @@ describe("the machines, one row each", () => {
 
   it("says Reconnecting while an attempt is in flight", () => {
     const rows = status([STUDIO, { ...LAPTOP, live: false }], [attempting]).rows;
-    expect(rows.map((row) => row.label)).toEqual(["Connected", "Reconnecting"]);
+    expect(rows.map((row) => row.label)).toEqual(["Transport unknown", "Reconnecting"]);
     expect(rows[1]).toMatchObject({ id: "b", status: "attempting", seconds: null });
   });
 

@@ -17,7 +17,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, recordChatRoute, standChatSubview, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, standChatSubview, standShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
@@ -448,7 +448,14 @@ function followRouteLink(event) {
   const hash = routeLinkHash(link);
   if (!hash) return;
   event.preventDefault();
-  const route = routeFromHash(hash);
+  activateRouteLink(link, routeFromHash(hash));
+}
+
+function activateRouteLink(link, route) {
+  if (link.hasAttribute("data-task-author-chat")) {
+    openChatRoute(route, { preservePageRoute: true });
+    return;
+  }
   void go(isProjectSettings(route.route) ? route.route : route, { trigger: link });
 }
 

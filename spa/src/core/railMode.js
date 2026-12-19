@@ -69,7 +69,7 @@ const VIEW_SWITCH = [
   { view: "projects", label: "Projects", icon: ICON_FOLDERS },
 ];
 
-/** The switch at the head's right edge: one icon per face, the standing one
+/** The switch beside the list title: one icon per face, the standing one
  *  pressed. The icons are build-time constants, never user data. */
 export function railViewSwitchHtml(view) {
   return VIEW_SWITCH.map(

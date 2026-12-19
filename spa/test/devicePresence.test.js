@@ -53,6 +53,9 @@ const { fakeSession } = await import("./deviceSessionFixture.js");
 const { clearMemoryCacheRecords } = await import("./memoryCache.js");
 const { notePairingApproved, pairingsConnecting, resetPendingPairing } = await import("../src/core/pendingPairing.js");
 
+const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
+const connectionLabel = (id) => document.querySelector(`[data-device="${id}"] .md`)?.textContent;
+
 const online = (id) => ({ id, name: id, status: "online", fingerprint: `${id}-fp` });
 const away = (id) => ({ ...online(id), status: "offline" });
 
@@ -61,7 +64,7 @@ let listed = [];
 beforeEach(() => {
   vi.useFakeTimers();
   clearMemoryCacheRecords();
-  document.body.innerHTML = '<div id="devpick"></div>';
+  document.body.innerHTML = '<div id="connection-status"></div>';
   resetDeviceContexts();
   App.devices = [];
   App.gated = false;
@@ -73,9 +76,11 @@ beforeEach(() => {
   connection.retireDevice.mockClear();
   connection.syncHome.mockClear();
   connection.syncDeviceRecoveryPresence.mockClear();
+  mountConnectionStatus();
 });
 
 afterEach(() => {
+  unmountConnectionStatus();
   resetPendingPairing();
   stopWatchingPresence();
   resetDeviceContexts();
@@ -119,7 +124,7 @@ describe("the presence poll", () => {
     listed = [online("dev-a"), online("dev-new")];
     await vi.advanceTimersByTimeAsync(1000);
     expect(pairingsConnecting()).toEqual([]);
-    expect(document.getElementById("devpick").textContent).not.toContain("connecting…");
+    expect(connectionLabel("dev-new")).not.toBe("Connecting…");
     account.fetchDevices.mockClear();
     await vi.advanceTimersByTimeAsync(14000);
     expect(account.fetchDevices).not.toHaveBeenCalled();
@@ -127,19 +132,16 @@ describe("the presence poll", () => {
     expect(account.fetchDevices).toHaveBeenCalledTimes(1);
   });
 
-  it("gives up on a device that never comes online when its window ends: the picker drops the label, the poll slows", async () => {
+  it("gives up on a device that never comes online when its window ends: the connection menu drops the label, the poll slows", async () => {
     listed = [online("dev-a"), away("dev-new")];
     watchPresence();
     notePairingApproved({ device_id: "dev-new", name: "Studio" });
     await vi.advanceTimersByTimeAsync(1000);
-    // The rail repaints the picker on a new list; it is not loaded here.
-    const { paintDevicePicker } = await import("../src/devices.js");
-    paintDevicePicker();
-    expect(document.getElementById("devpick").textContent).toContain("dev-new (connecting…)");
+    expect(connectionLabel("dev-new")).toBe("Connecting…");
 
     await vi.advanceTimersByTimeAsync(89_000);
     expect(pairingsConnecting()).toEqual([]);
-    expect(document.getElementById("devpick").textContent).not.toContain("connecting…");
+    expect(connectionLabel("dev-new")).not.toBe("Connecting…");
     account.fetchDevices.mockClear();
     await vi.advanceTimersByTimeAsync(15000);
     expect(account.fetchDevices).toHaveBeenCalledTimes(1);
@@ -151,23 +153,21 @@ describe("the presence poll", () => {
     notePairingApproved({ device_id: "dev-one", name: "One" });
     notePairingApproved({ device_id: "dev-two", name: "Two" });
     await vi.advanceTimersByTimeAsync(1000);
-    const picker = () => document.getElementById("devpick").textContent;
-    expect(picker()).toContain("dev-one (connecting…)");
-    expect(picker()).toContain("dev-two (connecting…)");
+    expect(connectionLabel("dev-one")).toBe("Connecting…");
+    expect(connectionLabel("dev-two")).toBe("Connecting…");
 
     listed = [away("dev-one"), online("dev-two")];
     await vi.advanceTimersByTimeAsync(1000);
-    expect(picker()).toContain("dev-one (connecting…)");
-    expect(picker()).not.toContain("dev-two (connecting…)");
+    expect(connectionLabel("dev-one")).toBe("Connecting…");
+    expect(connectionLabel("dev-two")).not.toBe("Connecting…");
     expect(pairingsConnecting().map((pairing) => pairing.deviceId)).toEqual(["dev-one"]);
   });
 
   it("never names a device the account calls online as connecting", async () => {
-    const { paintDevicePicker } = await import("../src/devices.js");
     App.devices = [online("dev-new")];
     notePairingApproved({ device_id: "dev-new", name: "Studio" });
-    paintDevicePicker();
-    expect(document.getElementById("devpick").textContent).not.toContain("connecting…");
+    mountConnectionStatus();
+    expect(connectionLabel("dev-new")).not.toBe("Connecting…");
   });
 
   it("reads it at once when the tab comes back to the front", async () => {

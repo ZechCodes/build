@@ -145,28 +145,28 @@ it("renders the complete device settings view with a connected fixture bridge", 
   }, { width: 1280, height: 820 });
 }, 60_000);
 
-it("shows the update bubble on the inbox cog and device picker", async () => {
+it("shows the update bubble on the account and connection menu cogs", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountLayout(page, '<div class="inbox-foot" style="position:absolute;left:44px;bottom:32px;width:300px;background:var(--panel);border-radius:10px"><div id="devpick"></div><button id="nav-account" class="inbox-account" aria-label="Settings"></button></div>', { basePath });
+    await mountLayout(page, '<div class="inbox-foot" style="position:absolute;left:44px;bottom:32px;width:300px;background:var(--panel);border-radius:10px"><button id="nav-account" class="inbox-account" aria-label="Settings"></button></div><div id="status-tools"><div id="connection-status" hidden></div></div>', { basePath });
     await loadBrowserModules(page, { app: "src/app.js" }, basePath);
     await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
     await loadBrowserModules(page, {
-      app: "src/app.js", devices: "src/devices.js", shell: "src/core/inboxShell.js",
+      app: "src/app.js", ring: "src/connectionStatus.js", shell: "src/core/inboxShell.js",
       updates: "src/core/bridgeUpdates.js", icons: "src/core/icons.js",
     }, basePath);
     await page.evaluate(async (update) => {
-      const { app, devices, shell, updates, icons } = window.__layoutModules;
+      const { app, ring, shell, updates, icons } = window.__layoutModules;
       app.App.devices = [{ id: "laptop", name: "Laptop", status: "online" }];
       app.App.gated = false;
       document.querySelector("#nav-account").innerHTML = icons.ICON_SETTINGS;
       await updates.rememberBridgeUpdateStatus("laptop", update);
-      devices.paintDevicePicker();
-      document.querySelector(".device-picker-menu").hidden = false;
+      ring.mountConnectionStatus();
       shell.paintBridgeUpdateMark();
     }, UPDATE);
     await page.waitForSelector("#nav-account .bridge-update-dot");
+    await page.locator(".connection-status").click();
+    await page.locator(".connection-menu").waitFor();
     expect(await page.locator('[data-settings-device="laptop"] .bridge-update-dot').count()).toBe(1);
-    await page.evaluate(() => { document.querySelector(".device-picker-menu").hidden = false; });
     await captureLayout(page, "inbox-cog-badge.png");
   }, { width: 420, height: 340 });
 }, 30_000);

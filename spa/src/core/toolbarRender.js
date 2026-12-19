@@ -2,7 +2,7 @@
 import { workspaceLockHtml } from "./workspaceLock.js";
 import { esc } from "./text.js";
 import { toolbarBreadcrumbs } from "./toolbarBreadcrumbs.js";
-import { ICON_CHEVRON_DOWN, ICON_ELLIPSIS, ICON_SEARCH } from "./icons.js";
+import { ICON_CHEVRON_DOWN, ICON_ELLIPSIS } from "./icons.js";
 import { identityBadgeHtml, projectIdentityText } from "./environmentIdentity.js";
 import { deviceKey } from "./deviceKey.js";
 import { patchElement } from "./domPatch.js";
@@ -12,14 +12,6 @@ const selectorHtml = (name, label, current = false) =>
      aria-label="${esc(label)}" title="${esc(label)}"${current ? ' aria-current="page"' : ""}>
      <span class="tb-name">${esc(name)}</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
    </button>`;
-
-function jumpHtml(platform = globalThis.navigator?.userAgentData?.platform ?? globalThis.navigator?.platform) {
-  const mac = /^mac/i.test(platform);
-  const shortcut = mac ? "⌘K" : "Ctrl+K";
-  return `<button class="tb-jump" data-select="project" type="button" aria-haspopup="dialog" aria-expanded="false"
-    aria-label="Jump" aria-keyshortcuts="${mac ? "Meta+K" : "Control+K"}" title="Jump (${shortcut})">
-    <span class="tb-control-icon" aria-hidden="true">${ICON_SEARCH}</span><span class="tb-jump-label">Jump</span><kbd>${shortcut}</kbd></button>`;
-}
 
 const workspaceActionsHtml = () =>
   `<button class="tb-workspace-actions" data-select="workspace-actions" type="button" aria-haspopup="menu" aria-expanded="false"
@@ -97,7 +89,7 @@ export function toolbarHtml(shown) {
     ? selectorHtml("Workspaces", `Switch workspace in ${shown.project}`) : "";
   const actions = route.name === "workspace" ? workspaceActionsHtml()
     : '<div class="tb-right"><span class="tb-verb" id="tb-verb"></span></div>';
-  return `<div class="toolbar">${identity}${localShortcut}${workspaceLockHtml(shown.workspaceLock)}${actions}${jumpHtml(shown.platform)}</div>`;
+  return `<div class="toolbar">${identity}${localShortcut}${workspaceLockHtml(shown.workspaceLock)}${actions}</div>`;
 }
 
 /** Shared badge vocabulary, quiet when there is nothing unread. */

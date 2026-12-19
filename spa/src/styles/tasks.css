@@ -726,7 +726,8 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-comment-card > .task-entry-head {
   position:sticky; top:calc(var(--task-page-head-height, 0px) - var(--pane-top)); z-index:3;
   margin-left:-12px; margin-right:-12px; padding-left:12px; padding-right:12px;
-  background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
+  background:var(--task-comment-background);
+  background:color-mix(in srgb, var(--task-comment-background) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur));
 }
 /* Legacy history keeps only the footprint of the Reply button it removes. */

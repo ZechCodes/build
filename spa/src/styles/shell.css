@@ -41,13 +41,11 @@
 
    The page itself is the seam: the shell is --bg and each region floats on
    --panel above it, so what divides the inbox from the work is a band of page
-   rather than a hairline. --region-gap is that band, stated once; the padding
-   is the same number so the outermost regions stand off the viewport edge by
-   what they stand off each other. */
+   rather than a hairline. --region-gap sets the gutter between regions and
+   the default frame padding. layout.css flushes the docked panel to the left. */
 #shell {
   --region-gap:10px;
   --global-controls-left:calc(var(--region-gap) + env(safe-area-inset-left, 0px));
-  --inbox-popover-left:calc(12px + env(safe-area-inset-left, 0px));
   flex:1 1 auto; /* the body is a viewport-locked flex column; the shell is the row that takes all of it */
   display:grid;
   /* The side panel's track is styles/layout.css's to size; none until it does. */
@@ -81,11 +79,9 @@
   height:var(--toolbar-h); display:flex; align-items:center;
   padding:0 calc((var(--dir-rail) - var(--inbox-toggle)) / 2); pointer-events:none; }
 /* A standing directory rail owns this column's centre, including on devices
-   with a left safe-area inset. Its inbox card follows the same clearance;
-   the toolbar keeps its own safe-area clearance. */
+   with a left safe-area inset. The toolbar keeps its own safe-area clearance. */
 body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
   --global-controls-left:var(--region-gap);
-  --inbox-popover-left:12px;
 }
 #global-controls > * { pointer-events:auto; }
 
@@ -96,12 +92,11 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
      trailing edge, because the band of page beside it is the divide. The inbox
      surface in every layout, so its header and sticky groups stand on one fill. */
   background:var(--inbox, var(--panel)); --dim:var(--shell-chrome-dim);
-  border:0; border-radius:10px; padding:0;
+  border:0; border-radius:0 10px 10px 0; padding:0;
 }
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
-   seam at the column edge. `[hidden]` is restated because the display would
-   beat it: the list pane shows one of its two heads at a time. */
-.inbox-head { flex:none; display:flex; align-items:center; gap:8px;
+   seam at the column edge. */
+.inbox-head { flex:none; display:flex; align-items:center; gap:4px;
   /* 10px above the controls, and the list's own 10px below them: the same
      room on both sides, rather than a fixed head that centred them short. */
   padding:10px 10px 0 calc(10px + env(safe-area-inset-left, 0px));
@@ -111,17 +106,11 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
 #inbox-open { width:var(--inbox-toggle); }
 #inbox-open svg { display:block; width:17px; height:17px;
   fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-/* The list pane's two faces, one icon each at its foot; the standing one is
-   pressed. */
-.inbox-views { display:flex; gap:2px; padding:2px; border-radius:8px; background:transparent; }
+/* One pressed control identifies the active list. */
+.inbox-views { display:flex; flex:none; gap:2px; margin-inline:4px auto; }
+.inbox-view { flex:none; }
 .inbox-view svg { width:16px; height:16px; display:block; }
 .inbox-view.on { color:var(--accent); background:color-mix(in srgb, var(--accent-soft) 65%, transparent); }
-.inbox-new-project { display:flex; align-items:center; justify-content:center; gap:4px;
-  min-width:0; height:28px; margin-left:auto; padding:0 7px; border:1px solid var(--line);
-  border-radius:7px; background:var(--panel); color:var(--dim); font:inherit;
-  font-size:11.5px; cursor:pointer; }
-.inbox-new-project:hover { color:var(--ink2); border-color:var(--dim); }
-.inbox-new-project svg { width:14px; height:14px; flex:none; }
 /* A list is a column with a gap, not a stack of ruled lines: 4px between
    siblings, and the rows themselves carry the room. */
 #inbox-list { flex:1 1 auto; min-height:0; overflow-y:auto;
@@ -138,11 +127,10 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
 .push-prompt .btn { padding:5px 10px; font-size:12.5px; }
 .push-prompt-dismiss { display:grid; width:28px; height:28px; padding:0; place-items:center; font-size:16px; line-height:1; }
 .inbox-foot { padding:8px 10px calc(6px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
-  display:flex; align-items:center; gap:6px; }
+  display:flex; align-items:center; }
 /* A floating card already clears the viewport edge; keep its controls compact
    and reserve the device safe area outside through the card's max height. */
 body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
-.inbox-foot #devpick { flex:1 1 auto; min-width:0; max-width:100%; }
 .inbox-account { flex:none; display:grid; width:34px; height:34px; padding:0;
   place-items:center; border:0; border-radius:7px; background:none; color:var(--dim); cursor:pointer; }
 .inbox-account:hover, .inbox-account:focus-visible, .inbox-account.active { color:var(--accent); background:var(--accent-soft); }
@@ -281,7 +269,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
     var(--inbox-row-background, var(--inbox-rest-fill)); }
 .inbox-entry.active::before { content:""; position:absolute; left:0; top:6px; bottom:6px;
   width:3px; border-radius:0 3px 3px 0; background:var(--accent-fill, var(--accent)); }
-.inbox-entry[role="link"]:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.inbox-entry[data-project-conversation]:focus-visible,
+.inbox-entry:has(> [data-project-conversation]:focus-visible) { outline:2px solid var(--accent); outline-offset:-2px; }
 /* Ungrouped rows repay the list gutter; project children are already full width. */
 .srow.inbox-entry { border-radius:0;
   margin-left:calc(-1 * var(--inbox-row-inset-left)); margin-right:calc(-1 * var(--inbox-row-inset-right));
@@ -646,7 +635,6 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
     color:var(--accent); box-shadow:none; }
   body:not(.inbox-collapsed) .inbox-head button:not(.on):hover:not(:disabled, [aria-disabled="true"]) {
     background:transparent; }
-  body:not(.inbox-collapsed) .inbox-new-project:hover { border-color:var(--line); }
   body:not(.inbox-collapsed) .inbox-head button:focus-visible {
     outline:2px solid var(--accent); outline-offset:-2px; }
 }
@@ -896,14 +884,14 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    to the bottom edge: the thread runs under it rather than carrying it along,
    and a box grown by what is being typed takes its room from the thread above
    instead of pushing itself off the panel. */
-.rail-panel { position:relative; flex:1 1 auto; min-width:0; min-height:0;
+.rail-panel { --chat-inline-inset:16px; position:relative; flex:1 1 auto; min-width:0; min-height:0;
   display:flex; flex-direction:column;
   background:var(--panel); border:0; border-radius:10px; }
 .rail-panel[aria-hidden="true"], .rail-panel.rail-panel-concealed { display:none; }
 
 .rail-head { position:absolute; z-index:5; top:0; right:0; left:0;
   height:var(--surface-head); min-height:var(--surface-head);
-  display:flex; align-items:center; gap:8px; padding:8px 9px 8px 16px;
+  display:flex; align-items:center; gap:8px; padding:8px 9px; padding-inline-start:var(--chat-inline-inset);
   border:0; border-top-left-radius:inherit; border-top-right-radius:inherit;
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); }
@@ -986,9 +974,9 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    head. */
 .rail-body-tui { overflow:hidden; margin-top:var(--surface-head); padding:0; }
 .rail-body-tui .agentwrap, .rail-body-tui .termpane { height:100%; }
-/* Inside the rail the conversation is a column, not a page: the avatar gutter
-   the wide surfaces rule is too much of 400px to give away, and the panel head
-   has already said whose conversation this is. */
+/* The transcript shares the panel heading's inset. */
+.rail-body:has(> .review-thread) { --thread-rail-inset:var(--chat-inline-inset, 16px);
+  padding-inline:var(--thread-rail-inset) 0; }
 .rail-body .review-thread { padding:0; }
 .rail-body .thread-title { display:none; }
 .rail-body .thread-revision-view { margin-left:0; }
@@ -996,8 +984,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    pull back against this number to sit tight (styles/tasks.css), and a rule
    that set one without the other is how they drifted — the rail said 22 and
    the variable said 18, so the lines sat 8 px apart instead of 4. */
-.rail-body .thread-timeline { --thread-gap:22px; gap:var(--thread-gap); padding:4px 12px 16px; }
-.rail-body .thread-message.agent .thread-body { padding-right:12px; }
+.rail-body .thread-timeline { --thread-gap:22px; gap:var(--thread-gap); --thread-start-inset:0px; padding-block:4px 16px; }
 /* Where the conversation would be, on a branch that has no agent yet: which
    agent to start one on. Only the layout is said here — the cards stack,
    because the rail is a column 400px wide and three names side by side would

@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession, loadBrowserModules } from "./layoutHarness.mjs";
-import { navigationAppShim, navigationFixtureModules } from "./navigationBreadcrumbSeed.mjs";
+import { navigationAppShim, navigationFixtureModules, panelSearchSelector, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 import { mountNavigationPicker, navigationPickerModules, tickNavigationPicker } from "./navigationPickerSeed.mjs";
+async function openPicker(page, scope) {
+  const trigger = scope === "global" ? await showPanelSearch(page) : page.locator('[data-select="workspace"]');
+  await trigger.click();
+}
+
 let session;
 const realRouterModules = { realApp: "src/app.js?navigation-real-router" };
 beforeAll(async () => {
@@ -51,7 +56,7 @@ for (const scope of ["global", "local"]) for (const outcome of ["removed", "fini
           page: document.querySelector("#root").innerHTML };
       });
       const key = scope === "global" ? "away-device/release" : "nav-device/sibling";
-      await page.locator(`[data-select="${scope === "global" ? "project" : "workspace"}"]`).click();
+      await openPicker(page, scope);
       if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
       const link = page.locator(`${scope === "global" ? grouped : ".tbmenu-list a"}[data-workspace="${key}"]`);
       const targetHash = await link.getAttribute("href");
@@ -69,7 +74,7 @@ for (const scope of ["global", "local"]) for (const outcome of ["removed", "fini
           // Await the cache follower, using the same authoritative catalog
           // shown by the reopened picker, before resolving the pending leave.
         }, { key, outcome });
-        await page.locator(`[data-select="${scope === "global" ? "project" : "workspace"}"]`).click();
+        await openPicker(page, scope);
         if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
         await page.waitForFunction((key) => !document.querySelector(`.tbmenu-list [data-workspace="${key}"]`), key);
         await page.keyboard.press("Escape");
@@ -132,7 +137,7 @@ it.each(["global", "local project return"])("P1 production_router_adds_one_entry
       window.__navigationHarness.navigate = function(next, options) { this.navigations.push(next); return realApp.go(next, options); };
     });
     const before = await page.evaluate(() => ({ hash: location.hash, entries: history.length }));
-    await page.locator(`[data-select="${scope === "global" ? "project" : "workspace"}"]`).click();
+    await openPicker(page, scope);
     if (scope === "global") await page.locator(".tb-filter").fill("Café 文");
     const destination = page.locator(scope === "global" ? `${grouped}[data-workspace="away-device/release"]` : "[data-project-page]");
     if (scope !== "global") await page.waitForFunction(() => document.querySelector("[data-project-page]")?.getAttribute("href")?.includes("README.md"));
@@ -154,7 +159,7 @@ for (const width of [1280, 390]) for (const theme of ["light", "dark"]) {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationPicker(page, basePath, { theme });
       const history = await page.evaluate(() => window.history.length);
-      await page.locator('[data-select="project"]').click();
+      await (await showPanelSearch(page)).click();
       expect(await page.locator(".tbmenu-head strong").textContent()).toBe("Jump to");
       await page.locator(".tb-filter").fill("Café 文");
       await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
@@ -173,7 +178,7 @@ for (const width of [1280, 390]) for (const theme of ["light", "dark"]) {
 it("P2 colliding_devices_and_names", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     await page.locator(".tb-filter").fill("Build navigation-plan Laptop");
     expect(await page.locator(grouped).count()).toBe(1);
     expect(await page.locator(grouped).getAttribute("data-workspace")).toBe("away-device/current");
@@ -188,7 +193,7 @@ it("P2 colliding_devices_and_names", async () => {
 it("P3 cache_tick_preserves_input", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     await page.locator(".tb-filter").fill("Docs");
     const before = await page.evaluate(() => {
       const field = document.querySelector(".tb-filter"); field.setSelectionRange(1, 3);
@@ -218,11 +223,11 @@ for (const method of ["touch", "mouse", "keyboard"]) for (const width of [1280, 
   it(`P4 both_switchers_focus_search_on_touch_mouse_keyboard ${method} ${width}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationPicker(page, basePath);
-      await page.evaluate(() => document.querySelectorAll("[data-select]").forEach((control) => control.addEventListener("click", () => {
+      await page.evaluate(() => document.querySelectorAll("[data-select], [data-inbox-jump]").forEach((control) => control.addEventListener("click", () => {
         window.__pickerGestureFocus = document.activeElement.matches(".tb-filter");
       })));
-      for (const selector of ['[data-select="project"]', '[data-select="workspace"]']) {
-        const trigger = page.locator(selector);
+      for (const selector of [panelSearchSelector, '[data-select="workspace"]']) {
+        const trigger = selector === panelSearchSelector ? await showPanelSearch(page) : page.locator(selector);
         if (method === "touch") await trigger.tap();
         else if (method === "mouse") await trigger.click();
         else { await trigger.focus(); await page.keyboard.press("Enter"); }
@@ -231,6 +236,9 @@ for (const method of ["touch", "mouse", "keyboard"]) for (const width of [1280, 
         expect(await page.evaluate(() => document.querySelector(".tbmenu").contains(document.activeElement))).toBe(true);
         await page.keyboard.press("Escape");
         expect(await trigger.evaluate((button) => document.activeElement === button)).toBe(true);
+        if (selector === panelSearchSelector && await page.locator("#inbox-open").isVisible()) {
+          await page.locator("#inbox-open").click();
+        }
       }
       await page.keyboard.press("Control+k");
       expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
@@ -243,6 +251,46 @@ for (const method of ["touch", "mouse", "keyboard"]) for (const width of [1280, 
     }, { width, height: width === 1280 ? 800 : width === 320 ? 740 : 844, hasTouch: true });
   }, 40_000);
 }
+it.each([
+  { name: "docked Inbox", width: 1280, layout: "one", face: "list", open: false, searchVisible: true },
+  { name: "floating Inbox", width: 390, layout: "workspace", face: "list", open: true, searchVisible: true },
+  { name: "collapsed panel", width: 390, layout: "workspace", face: "list", open: false, searchVisible: false },
+  { name: "floating chat", width: 390, layout: "workspace", face: "detail", open: true, searchVisible: false },
+  { name: "docked chat", width: 1280, layout: "one", face: "detail", open: false, searchVisible: false },
+])("opens and focuses Jump with the $name", async ({ name, width, layout, face, open, searchVisible }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountNavigationPicker(page, basePath, { layout });
+    const panelState = () => page.evaluate(() => {
+      const { layout } = window.__layoutModules;
+      return [layout.layoutState().face, document.body.classList.contains("panel-open")];
+    });
+    await page.evaluate(({ face, open }) => {
+      const { layout } = window.__layoutModules;
+      layout.revealFace(face, { still: true });
+      layout.setPanelOpen(open);
+    }, { face, open });
+    expect(await panelState()).toEqual([face, open]);
+    const search = page.locator(panelSearchSelector);
+    expect(await search.isVisible()).toBe(searchVisible);
+    const workspace = page.locator('[data-select="workspace"]');
+    await workspace.focus();
+
+    for (const shortcut of ["Control+k", "Meta+k"]) {
+      await page.keyboard.press(shortcut);
+      const field = page.locator('.tb-picker[data-list="projects"] .tb-filter');
+      expect(await field.evaluate((element) => document.activeElement === element)).toBe(true);
+      expect(await panelState()).toEqual([face, open]);
+      await field.fill("Café 文");
+      expect(await page.locator(grouped).textContent()).toContain("Café 文 release-notes");
+      if (shortcut === "Control+k") await captureLayout(page, `panel-jump-${name.toLowerCase().replaceAll(" ", "-")}.png`);
+      await page.keyboard.press("Escape");
+      expect(await panelState()).toEqual([face, open]);
+      expect(await (searchVisible ? search : workspace).evaluate((element) => document.activeElement === element)).toBe(true);
+    }
+  }, { width, height: 800, hasTouch: width < 900 });
+}, 40_000);
+
 it("P4 shortcut leaves editable terminal composition and other modal keys alone; modified links remain native", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
@@ -261,7 +309,7 @@ it("P4 shortcut leaves editable terminal composition and other modal keys alone;
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, isComposing: true, bubbles: true }));
     });
     expect(await page.locator(".tbmenu").count()).toBe(0);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     await page.locator(".tb-filter").fill("Café 文");
     const intercepted = await page.locator(`${grouped}[data-workspace="away-device/release"]`).evaluate((link) => {
       const event = new MouseEvent("click", { ctrlKey: true, button: 0, bubbles: true, cancelable: true }); link.dispatchEvent(event); return event.defaultPrevented;
@@ -274,7 +322,7 @@ for (const width of [390, 320]) for (const theme of ["light", "dark"]) {
   it(`P4 keyboard_reduced_visual_viewport ${width} ${theme}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationPicker(page, basePath, { theme });
-      await page.locator('[data-select="project"]').tap();
+      await (await showPanelSearch(page)).tap();
       await page.evaluate(() => {
         Object.defineProperty(visualViewport, "height", { configurable: true, value: 300 });
         Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 40 });
@@ -297,7 +345,7 @@ it("P5 visit_history_not_quiet_recent survives toolbar remount and excludes face
     await page.evaluate(() => { const { app, toolbar } = window.__layoutModules; app.App.route = { ...app.App.route, tab: "tasks", taskId: "t" }; toolbar.toolbarRouteChanged(); });
     await tickNavigationPicker(page);
     expect(await read()).toEqual(before);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     await page.locator(".tb-filter").fill("navigation-plan Workshop");
     const shortcut = page.locator('[data-workspace="nav-device/current"]');
     await shortcut.click();
@@ -313,7 +361,7 @@ it("P5 visit_history_not_quiet_recent survives toolbar remount and excludes face
 it("P3 watched_task_badges_update_without_reordering_or_double_counting", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     const project = page.locator(`${grouped}[data-project="away-device/docs"]`);
     const before = await page.locator(grouped).evaluateAll((rows) => rows.map((row) => row.dataset.destination));
     await page.evaluate(async () => {
@@ -331,14 +379,14 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
     await page.evaluate(() => { window.__layoutModules.app.App.routeLeaveGuard = () => new Promise((resolve) => { window.__allowNavigation = resolve; }); });
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     await page.locator(".tb-filter").fill("Café 文");
     await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
     expect(await page.evaluate(() => document.activeElement.id === "root")).toBe(false);
     expect(await page.evaluate(() => window.__navigationHarness.navigations.length)).toBe(0);
     await page.evaluate(() => window.__allowNavigation(false));
     expect(await page.evaluate(() => document.activeElement.id === "root")).toBe(false);
-    await page.locator('[data-select="project"]').click();
+    await (await showPanelSearch(page)).click();
     await page.locator(".tb-filter").fill("Café 文");
     await page.locator(`${grouped}[data-workspace="away-device/release"]`).click();
     await page.evaluate(() => window.__allowNavigation(true));
@@ -348,14 +396,14 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
   });
 }, 30_000);
 
-it("P4 opening_switcher_dismisses_phone_floating_panel", async () => {
+it("P4 the local workspace switcher dismisses the floating phone panel", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationPicker(page, basePath, { inboxHeader: true });
+    await mountNavigationPicker(page, basePath);
     await page.locator("#inbox-open").click();
     expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", true]);
-    await page.keyboard.press("Control+k");
+    await page.locator('[data-select="workspace"]').tap();
     expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", false]);
-    expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
+    expect(await page.locator('.tb-picker[data-list="workspaces"] .tb-filter').evaluate((field) => document.activeElement === field)).toBe(true);
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 
@@ -398,7 +446,7 @@ it("keeps Current on the standing project and reviews the standing workspace aft
 
 it("reveals long task ancestry on a narrow touch screen and keeps the conversation position", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountNavigationPicker(page, basePath, { theme: "light", longNames: true, kind: "workspaceTask" });
+    await mountNavigationPicker(page, basePath, { theme: "light", longNames: true, kind: "workspaceTask", inboxHeader: false });
     // The conversation stands in the floating panel on a phone. This fixture has
     // a stand-in chat and no inbox shell, so nothing is wired to the opener: the
     // layout controller opens the panel on the conversation.

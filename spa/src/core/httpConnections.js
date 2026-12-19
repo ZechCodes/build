@@ -99,8 +99,9 @@ export function deviceTransportFor(deviceId) {
   return selectDeviceTransport(device, httpPreferenceFor(deviceId), policyAware);
 }
 
-export function cachedTerminalTransport(deviceId) {
+export function cachedTerminalTransport(deviceId, activeKey) {
   const selection = deviceTransportFor(deviceId);
+  if (activeKey !== undefined && activeKey !== selection.key) return undefined;
   if (selection.kind !== "http") return undefined;
   if (!selection.wssOnly) return runtime?.preferences.terminalModeFor(deviceId);
   const cached = runtime?.current() && runtime.terminalModes.get(deviceId);

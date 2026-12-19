@@ -68,7 +68,7 @@ import {
 } from "./agentRailModel.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
 import { railStatusLeadClass, railStatusLeadHtml } from "./agentRailRender.js";
-import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout } from "./chatHeader.js";
+import { chatHeaderForm, chatHeadPlace, chatHeaderHtml, chatHeaderLayout } from "./chatHeader.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -1951,11 +1951,10 @@ function mountRailOnContext(host, context, swap) {
   const workspaceNameFor = (workspaceId) =>
     workspaceDisplayName(feedView?.workspaces?.find((workspace) =>
       (workspace.workspace_id || workspace.id) === workspaceId), workspaceId || "Workspace");
-  /// Where the conversation in focus is, for its head: which form the layout
-  /// asks for, its scope, its breadcrumb and the page it opens on (#1664).
+  /// Where the conversation in focus is, for its head:
+  /// its scope, breadcrumb and the page it opens on (#1664).
   const headPlace = (agent) => chatHeadPlace({
-    layout: chatHeaderLayout(context),
-    hosted: Boolean(context.headerLayout),
+    hosted,
     kind: entity.kind,
     deviceId: context.deviceId ?? null,
     projectId: entity.projectId || context.projectId,
@@ -2731,7 +2730,9 @@ function mountRailOnContext(host, context, swap) {
     const chip = projectChip();
     // The place is part of the head: a layout change or a name learned late
     // re-forms it, and nothing else does.
+    const layout = chatHeaderLayout(context);
     const place = headPlace(agent);
+    const headerPlace = { ...place, layout };
     const wantedHead = JSON.stringify([agent ? agent.id : "", provider, removable, hasTerminal, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);
     // The body is rebuilt only when what it is showing changed — which face of
@@ -2745,7 +2746,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${rememberedConversationIsLoading() || entity.chatCapable === false ? "" : composerRowHtml()}`
@@ -2781,7 +2782,7 @@ function mountRailOnContext(host, context, swap) {
         pinned,
         removalWho,
         projectChip: chip,
-        place,
+        place: headerPlace,
       });
       panel.dataset.head = wantedHead;
       panel.dataset.title = wantedTitle;
@@ -2800,6 +2801,8 @@ function mountRailOnContext(host, context, swap) {
       }
       panel.dataset.conversation = wantedConversation;
     }
+    const header = panel.querySelector("[data-hosted-chat-head]");
+    if (header) setData(header, "chatHeader", chatHeaderForm(layout));
     syncPanelTitle(panel, wantedTitle, { name: who, text: heading?.text, starting: heading?.starting });
     // The remove button names the agent by its topic too, and a topic arriving
     // is not a structural change: it re-reads on the title's beat rather than

@@ -42,11 +42,31 @@ it("tells conversations from tasks by icon and says a row's status", () => {
   renderInboxGroups(list, model);
   const [chat, task] = list.querySelectorAll(".conversation-row");
   expect(chat.querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Chat, Idle");
-  expect(chat.querySelector(".conversation-icon svg").getAttribute("class")).toContain("lucide-message-circle");
+  expect(chat.querySelector(".conversation-icon svg").getAttribute("class")).toContain("lucide-circle-dot");
   expect(task.querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Idle");
   expect(task.querySelector(".conversation-icon svg").getAttribute("class")).toContain("lucide-square-check");
   expect(task.querySelector(".conversation-name").textContent).toBe("Ship it");
   expect(task.querySelector(".conversation-context").textContent).toBe("Build · #7");
+});
+
+it("updates provider artwork without replacing the focused row", () => {
+  model.groups.unread = [
+    { ...row, provider: "claude_adk" },
+    { ...row, key: "codex", provider: "codex_app_server" },
+    { ...row, key: "unknown", provider: "custom" },
+  ];
+  renderInboxGroups(list, model);
+  const button = list.querySelector('[data-conversation-key="a"]');
+  button.focus();
+  const icon = (key) => list.querySelector(`[data-conversation-key="${key}"] .conversation-icon [data-harness-icon]`);
+  expect(icon("a").dataset.harnessIcon).toBe("claude_adk");
+  expect(icon("codex").dataset.harnessIcon).toBe("codex_app_server");
+  expect(icon("unknown").querySelector(".lucide-circle-dot")).not.toBeNull();
+  model.groups.unread[0] = { ...row, provider: "opencode" };
+  renderInboxGroups(list, model);
+  expect(document.activeElement).toBe(button);
+  expect(icon("a").dataset.harnessIcon).toBe("opencode");
+  expect(icon("a").querySelectorAll(".rail-harness-icon-variant svg")).toHaveLength(2);
 });
 
 it("says where a conversation lives on its second line", () => {

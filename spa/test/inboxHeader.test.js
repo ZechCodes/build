@@ -30,9 +30,10 @@ function hosted(extra) {
 it("fills the shell's header in one row and leaves a slot for the layout menu", () => {
   const { host } = hosted();
   expect([...host.children].map((child) => child.id || child.className || Object.keys(child.dataset)[0]))
-    .toEqual(["inbox-title", "inbox-filter", "inbox-tool", "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
+    .toEqual(["inbox-title", "inbox-views", "inbox-filter", "inbox-tool", "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
   expect(host.querySelector(".inbox-title").textContent.trim()).toBe("Inbox");
   const jump = host.querySelector("[data-inbox-jump]");
+  expect(jump.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
   jump.click();
   expect(calls.jump).toHaveBeenCalledWith(jump);
   host.querySelector("#inbox-add button").click();
@@ -145,4 +146,20 @@ it("closes the popover when the Inbox is no longer shown", () => {
   host.querySelector("[data-inbox-filter-open]").click();
   header.paint({ visible: false, activeCount: 0, menu });
   expect(popover().hidden).toBe(true);
+});
+
+it("keeps the same buttons and focus when switching to Projects", () => {
+  const { header, host } = hosted();
+  const projects = host.querySelector('[data-inbox-view="projects"]');
+  const search = host.querySelector("[data-inbox-jump]");
+  expect(projects.getAttribute("aria-pressed")).toBe("false");
+  projects.focus();
+  header.paint({ face: "projects", visible: true, activeCount: 0, menu: { ...menu, matchCount: 2 } });
+  expect(document.activeElement).toBe(projects);
+  expect(projects.getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector(".inbox-title").textContent).toBe("Projects");
+  expect(host.querySelector("[data-inbox-jump]")).toBe(search);
+  expect(host.querySelector("[data-inbox-filter-open]").getAttribute("aria-label")).toBe("Filter projects");
+  expect(select("kind").closest("label").hidden).toBe(true);
+  expect(popover().querySelector("[data-inbox-filter-count]").textContent).toBe("2 projects");
 });

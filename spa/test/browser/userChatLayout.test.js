@@ -9,6 +9,7 @@ async function paintChat(page, basePath, theme) {
   await loadBrowserModules(page, {
     thread: "src/core/thread.js",
     task: "src/core/taskChatRender.js",
+    cardStyles: "src/styles/tasks.css",
     taskStyles: "src/styles/taskChat.css",
   }, basePath);
   await page.evaluate((theme) => {
@@ -24,20 +25,21 @@ async function paintChat(page, basePath, theme) {
       { role: "user", body: "Please check that this long identifier wraps.\n\n" + "PreviewBuildArtifact".repeat(7), attachments: [attachment] },
       { role: "agent", body: "The identifier wraps and the message column stays aligned." },
       { role: "user", from_agent: { id: "agent-2", topic: "Layout review" }, body: "The attachment tile is easy to reach." },
+      { role: "user", body: "Thanks." },
     ];
     const items = messages.map((data, i) => ({
-      type: "message", data: { ...data, sequence: i + 1, created_at: createdAt },
+      type: "message", data: { ...data, sequence: i + 1, created_at: createdAt, delivery_status: "seen" },
     }));
     const taskMessage = (actor, body, key) => task.taskChatItemHtml({
       type: "message", key, actor, head: true, row: { key, at: createdAt, body },
     }, { now, domId: "discussion", agentLabels: { "agent-1": "Claude" } });
     document.querySelector("#chat").innerHTML = thread.threadHtml({ id: "preview", items }, {
-      now, speakers: { agent: { name: "Claude", provider: "claude" } },
+      now, unreadFrom: 3, speakers: { agent: { name: "Claude", provider: "claude" } },
     }) + `<section class="task-chat"><div class="task-chat-scroll"><ol class="task-chat-transcript">${taskMessage(user, "The mobile layout is ready to review.", "user")}${taskMessage(agent, "I’ll verify the attachment and theme styling.", "agent")}</ol></div></section>`;
   }, theme);
 }
 
-function textContrast(card) {
+function textContrast(row) {
   const canvas = document.createElement("canvas");
   const colors = canvas.getContext("2d", { willReadFrequently: true });
   const luminance = (cssColor) => {
@@ -49,14 +51,15 @@ function textContrast(card) {
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const background = luminance(getComputedStyle(card).backgroundColor);
-  const text = luminance(getComputedStyle(card.querySelector(".thread-body")).color);
+  const background = luminance(getComputedStyle(row).backgroundColor);
+  const text = luminance(getComputedStyle(row.querySelector(".thread-body")).color);
   return (Math.max(background, text) + 0.05) / (Math.min(background, text) + 0.05);
 }
 
-it.each([["dark", 720], ["light", 360]])("keeps user chat readable and aligned in %s at %ipx", async (theme, width) => {
+it.each([["dark", 1180], ["dark", 320], ["light", 1180], ["light", 320]])("keeps user chat readable and aligned in %s at %ipx", async (theme, width) => {
   await withLayoutPage(async ({ page, basePath }) => {
     await paintChat(page, basePath, theme);
+    await captureLayout(page, `user-chat-${theme}-${width}.png`);
     const user = page.locator(".chat-msg.user").first();
     const continuation = page.locator(".chat-msg.user.thread-continues");
     const card = continuation.locator(".thread-comment-card");
@@ -65,9 +68,18 @@ it.each([["dark", 720], ["light", 360]])("keeps user chat readable and aligned i
     expect(await card.locator(".thread-attachments button").isVisible()).toBe(true);
 
     const color = (locator) => locator.evaluate((node) => getComputedStyle(node).backgroundColor);
-    const tint = await color(card);
+    const tint = await color(user);
+    const transcript = await page.locator(".thread-timeline").boundingBox();
+    for (const row of await page.locator(".thread-timeline > .chat-msg.user").all()) {
+      const box = await row.boundingBox();
+      expect([box.x, box.width]).toEqual([transcript.x, transcript.width]);
+      expect(await color(row)).toBe(tint);
+      expect(await color(row.locator(".thread-comment-card"))).toBe("rgba(0, 0, 0, 0)");
+      expect(await row.getByRole("status", { name: "Seen by the agent" }).isVisible()).toBe(true);
+    }
+    expect(await page.locator(".thread-unread-line").isVisible()).toBe(true);
     expect(tint).not.toBe("rgba(0, 0, 0, 0)");
-    expect(await card.evaluate(textContrast)).toBeGreaterThanOrEqual(4.5);
+    expect(await continuation.evaluate(textContrast)).toBeGreaterThanOrEqual(4.5);
     expect(await color(page.locator(".task-chat-user-body"))).toBe(tint);
     expect(await color(page.locator(".chat-msg.agent .thread-comment-card"))).not.toBe(tint);
     expect(await color(page.locator(".chat-msg.from-agent .thread-comment-card"))).not.toBe(tint);
@@ -84,6 +96,15 @@ it.each([["dark", 720], ["light", 360]])("keeps user chat readable and aligned i
     expect(body.x).toBe(agentBody.x);
     expect(body.x - cardBox.x).toBe(6);
     expect(await page.locator("#chat").evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(width);
-    await captureLayout(page, `user-chat-${theme}.png`);
+    await page.keyboard.press("Tab");
+    const attachment = card.locator(".thread-attachments button");
+    await attachment.focus();
+    expect(await attachment.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+    const selected = await card.locator(".thread-body p").first().evaluate((node) => {
+      const selection = window.getSelection();
+      selection.selectAllChildren(node);
+      return selection.toString();
+    });
+    expect(selected).toBe("Please check that this long identifier wraps.");
   }, { width, height: width < 400 ? 940 : 770, deviceScaleFactor: 2 });
 });

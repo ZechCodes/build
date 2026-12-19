@@ -170,6 +170,7 @@ def test_install_diagnostics_mask_to_end_without_terminal_failure_record():
 
     assert output.splitlines() == ["password=[redacted]", "[redacted]", "[redacted]"]
 
+
 def test_install_diagnostics_process_dense_oversized_line_promptly():
     # Run only the formatter in a child so a slowdown fails within the timeout.
     result = subprocess.run(
@@ -180,8 +181,9 @@ from buildctl.bridge import install_diagnostic_tail
 
 field = "token=fixture-credential "
 line = field * (512 * 1024 // len(field)) + "x" * (512 * 1024 % len(field))
+stderr = line + ' password="fixture-opening\\nfixture-continuation"\\n'
 start = process_time()
-output = install_diagnostic_tail(line + "\\ninstall failed: cannot write service unit")
+output = install_diagnostic_tail(stderr + "install failed: cannot write service unit")
 elapsed = process_time() - start
 assert elapsed < 0.9, f"formatter used {elapsed:.3f}s of CPU time"
 print(output)
@@ -191,5 +193,6 @@ print(output)
 
     assert result.stdout.splitlines() == [
         "[oversized diagnostic line omitted]",
+        "[redacted]",
         "install failed: cannot write service unit",
     ]

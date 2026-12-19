@@ -37,6 +37,16 @@ PAIRING_INSTALL_REFUSALS = (
     "not installing: the api reports this device approved but owned by no account",
 )
 INSTALL_FAILURE_PREFIXES = ("not installing: ", "install failed: ", "install-service supports ")
+# Only these fixed phrases may be recovered from an ambiguous credential span.
+RECOVERABLE_INSTALL_REASONS = (
+    "install failed: cannot write service unit",
+    "install failed: Permission denied (os error 13)",
+    "install failed: No space left on device (os error 28)",
+    "install failed: Read-only file system (os error 30)",
+    "not installing: could not load identity",
+    "not installing: could not confirm this device's pairing with the api",
+    *PAIRING_INSTALL_REFUSALS,
+)
 
 # URLs can contain credentials in the authority, path, query or fragment.
 # With an unquoted path there is no reliable way to tell where a name containing spaces ends.
@@ -50,9 +60,25 @@ INSTALL_DIAGNOSTIC_LOCATIONS = re.compile(
 )
 
 
+def recoverable_install_reason_span(stderr):
+    """Identify fixed failure text in the final nonblank line."""
+    trimmed = stderr.rstrip()
+    last_line = trimmed.splitlines()[-1] if trimmed else ""
+    start = len(trimmed) - len(last_line)
+    for reason in RECOVERABLE_INSTALL_REASONS:
+        if last_line == reason:
+            return start, len(stderr)
+        if last_line.startswith(f"{reason} "):
+            return start, start + len(reason) + 1
+    return len(stderr), len(stderr)
+
+
 def install_diagnostic_tail(stderr):
     locations = (match.span() for match in INSTALL_DIAGNOSTIC_LOCATIONS.finditer(stderr))
-    return display_redacted_tail(stderr, redact_diagnostic_spans(stderr, locations))
+    redacted = redact_diagnostic_spans(
+        stderr, locations, recoverable_reason=recoverable_install_reason_span(stderr)
+    )
+    return display_redacted_tail(stderr, redacted)
 
 
 @contextmanager

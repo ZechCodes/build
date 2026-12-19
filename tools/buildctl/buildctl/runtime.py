@@ -14,7 +14,8 @@ class BuildctlError(Exception):
 
 
 SENSITIVE_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PRIVATE_KEY|IDENTITY")
-CREDENTIAL_NAME = r"[\w-]*(?:token|secret|password|private[_-]?key|authorization|identity)[\w-]*"
+CREDENTIAL_NAME_PART = r"token|secret|password|private[_-]?key|authorization|identity"
+CREDENTIAL_NAME = rf"[\w-]*(?:{CREDENTIAL_NAME_PART})[\w-]*"
 CREDENTIAL_FIELD = rf'''["']?{CREDENTIAL_NAME}["']?\s*[:=]\s*'''
 BEARER_PATTERN = r"Bearer\s+\S+"
 BEARER_VALUE = re.compile(BEARER_PATTERN, re.IGNORECASE)
@@ -27,23 +28,18 @@ OVERSIZED_DIAGNOSTIC_LINE = "[oversized diagnostic line omitted]"
 
 # Keep splitlines() separators when masking a span that covers multiple lines.
 LINE_BREAKS = r"\r\n\v\f\x1c-\x1e\x85\u2028\u2029"
+DIAGNOSTIC_LINE_BREAK = re.compile(rf"[{LINE_BREAKS}]")
 DIAGNOSTIC_LINE_CONTENT = re.compile(rf"[^{LINE_BREAKS}]+")
 DIAGNOSTIC_PRIVATE_KEY = re.compile(
     r"-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|\Z)"
 )
 
-# Quoted values can cross lines. An unterminated quote masks through EOF;
-# ambiguous unquoted values mask through the end of their value line.
-# Lookaheads also find fields that begin inside another span.
+# Match field headers without consuming their values so fields can overlap.
+DIAGNOSTIC_FIELD = re.compile(r'''(?<![\w-])["']?([\w-]++)["']?\s*+[:=]''')
+DIAGNOSTIC_FIELD_NAME = re.compile(CREDENTIAL_NAME_PART, re.IGNORECASE)
+DIAGNOSTIC_VALUE_START = re.compile(r"\S")
+DIAGNOSTIC_QUOTES = {quote: re.compile(rf"\\[\s\S]|{quote}") for quote in ('"', "'")}
 DIAGNOSTIC_BEARER_VALUE = re.compile(rf"(?i)(?=({BEARER_PATTERN}))")
-DIAGNOSTIC_CREDENTIAL_VALUE = re.compile(
-    rf'''(?ix)(?<![\w-])(?={CREDENTIAL_FIELD}
-    (
-        "(?:[^"\\]|\\[\s\S])*+(?:"|\\?\Z)
-        | '(?:[^'\\]|\\[\s\S])*+(?:'|\\?\Z)
-        | [^{LINE_BREAKS}]+
-    ))'''
-)
 
 
 def sensitive_environment_values():
@@ -68,13 +64,55 @@ def literal_spans(text, value):
         start = text.find(value, start + 1)
 
 
-def redact_diagnostic_spans(text, location_spans):
+def unescaped_quote_positions(text, quote):
+    for match in DIAGNOSTIC_QUOTES[quote].finditer(text):
+        if match[0] == quote:
+            yield match.start()
+
+
+def diagnostic_field_spans(text, recoverable_reason):
+    """Mask unquoted values to the end of their value line.
+
+    A quoted value can span lines. If no unescaped closing quote exists, mask
+    through EOF except for known, fixed failure text on the terminal line if
+    that text follows the opener. Other detectors still cover that text.
+    """
+    quote_positions = {quote: unescaped_quote_positions(text, quote) for quote in DIAGNOSTIC_QUOTES}
+    next_quotes = dict.fromkeys(quote_positions, -1)
+    reason_start, reason_end = recoverable_reason
+    line_end = 0
+    for field in DIAGNOSTIC_FIELD.finditer(text):
+        if not DIAGNOSTIC_FIELD_NAME.search(field[1]):
+            continue
+        value = DIAGNOSTIC_VALUE_START.search(text, field.end())
+        if value is None:
+            break
+        start, quote = value.start(), value[0]
+        if quote in next_quotes:
+            while next_quotes[quote] <= start:
+                next_quotes[quote] = next(quote_positions[quote], len(text))
+            closing = next_quotes[quote]
+            if closing < len(text):
+                yield start, closing + 1
+            elif start < reason_start:
+                yield start, reason_start
+                yield reason_end, len(text)
+            else:
+                yield start, len(text)
+            continue
+        if line_end <= start:
+            line_break = DIAGNOSTIC_LINE_BREAK.search(text, start)
+            line_end = line_break.start() if line_break else len(text)
+            yield start, line_end
+
+
+def redact_diagnostic_spans(text, location_spans, *, recoverable_reason=None):
     """Replace the union of sensitive spans without changing line boundaries."""
     spans = list(location_spans)
     spans.extend(match.span(1) for match in DIAGNOSTIC_BEARER_VALUE.finditer(text))
     spans.extend(match.span() for match in JWT_VALUE.finditer(text))
     spans.extend(match.span() for match in DIAGNOSTIC_PRIVATE_KEY.finditer(text))
-    spans.extend(match.span(1) for match in DIAGNOSTIC_CREDENTIAL_VALUE.finditer(text))
+    spans.extend(diagnostic_field_spans(text, recoverable_reason or (len(text), len(text))))
     for value in sensitive_environment_values():
         spans.extend(literal_spans(text, value))
         # Runner uses text mode, which normalizes the installer's CRLF and CR to LF.

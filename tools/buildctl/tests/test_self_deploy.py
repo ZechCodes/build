@@ -295,7 +295,7 @@ def test_worker_recovers_failure_after_unterminated_credential(
     stderr = shlex.join([
         f"password={quote}fixture-opening",
         *(["fixture-continuation"] * continuation_lines),
-        f"{failure} token=fixture-terminal-value",
+        failure,
     ])
     (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 7\n")
 
@@ -306,8 +306,33 @@ def test_worker_recovers_failure_after_unterminated_credential(
     assert result.returncode == 1
     assert not result.stdout
     assert "fixture-" not in result.stderr
-    assert result.stderr.splitlines()[-1] == failure + " token=[redacted]"
+    assert result.stderr.splitlines()[-1] == failure
     assert "bridge pair" not in result.stderr
+
+
+@pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
+@pytest.mark.parametrize("known_reason", [False, True])
+def test_worker_keeps_ambiguous_failure_suffix_hidden(tmp_path, isolated, quote, known_reason):
+    _, env = isolated
+    reason = "install failed: cannot write service unit" if known_reason else "install failed:"
+    stderr = shlex.join([
+        f"password={quote}fixture-opening",
+        "fixture-continuation",
+        f"{reason} fixture-private-tail",
+    ])
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 7\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "fixture-" not in result.stderr
+    assert result.stderr.splitlines()[-1] == (
+        "install failed: cannot write service unit [redacted]" if known_reason else "[redacted]"
+    )
+
 
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):
     _, env = isolated

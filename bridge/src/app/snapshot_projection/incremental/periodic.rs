@@ -76,7 +76,7 @@ impl AppState {
             let mut facts = facts();
             let digests = captures.render();
             runs(&mut cache, &mut facts, &digests);
-            board(&mut cache);
+            board(&mut cache, &mut facts);
             workspaces(&mut cache.workspaces);
             cache.projects = projects
                 .into_iter()
@@ -144,7 +144,7 @@ fn capture_runs(
             let row = Row::new("run_id", view);
             let mut candidate = branch(digests);
             let value = SharedJson::value(crate::branch::named_project_row(candidate.row));
-            facts.set_run_state(row.id.clone(), value.clone());
+            facts.set_board_state(row.id.clone(), value.clone());
             if watched {
                 if full {
                     // The fold uses candidate metadata alone. Return just the
@@ -218,8 +218,10 @@ fn capture_workspaces(
     }
 }
 
-fn capture_board(app: &AppState) -> impl FnOnce(&mut GlobalProjection) + Send + 'static {
-    let checkouts = app.cached_external_worktrees_json();
+fn capture_board(
+    app: &AppState,
+) -> impl FnOnce(&mut GlobalProjection, &mut PushFacts) + Send + 'static {
+    let checkouts = app.capture_external_worktrees(&|id| !app.runs.contains_key(id));
     let summaries = app.capture_workspace_summaries();
     let projects = app
         .projects
@@ -239,7 +241,11 @@ fn capture_board(app: &AppState) -> impl FnOnce(&mut GlobalProjection) + Send + 
     let pending = app.pending_rows_json();
     let usage = app.usage_limits_json();
     let environments = app.capture_environment_rows();
-    move |cache| {
+    move |cache, facts| {
+        let (checkouts, states) = checkouts();
+        for (id, row) in states {
+            facts.set_board_state(id, SharedJson::value(row));
+        }
         cache.tasks = rows::tasks(tasks, &cache.tasks);
         cache.captures = crate::branch::fold_work_items(captures)
             .into_iter()

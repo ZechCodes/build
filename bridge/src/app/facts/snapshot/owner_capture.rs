@@ -21,8 +21,8 @@ impl AppState {
         previous: &Arc<PushFacts>,
         owners: Option<&BTreeSet<String>>,
     ) -> impl FnOnce() -> PushFacts + Send + 'static {
-        // The worker supplies the very same named leaf for the board winner
-        // and push state. Do not render it here, even through a checkout alias.
+        // The worker supplies both the named run leaves and the external
+        // checkout rows from the captured board. Only legacy digests remain.
         self.capture_owner_facts(previous, SharedJson::default(), owners, &|id| {
             if self
                 .runs
@@ -31,7 +31,7 @@ impl AppState {
             {
                 None
             } else {
-                self.entity_state_shared_item(id)
+                self.legacy_task_digest(id).map(SharedJson::value)
             }
         })
     }
@@ -146,7 +146,7 @@ impl AppState {
 }
 
 impl PushFacts {
-    pub(in crate::app) fn set_run_state(&mut self, owner: String, row: SharedJson) {
+    pub(in crate::app) fn set_board_state(&mut self, owner: String, row: SharedJson) {
         self.states.insert(owner, row);
     }
 }

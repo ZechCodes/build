@@ -234,6 +234,68 @@ fn assert_reclaim_completed(fixture: &Fixture, checkout: &Path) {
 
 #[test]
 fn reclaim_keeps_a_path_based_save_between_the_worker_probe_and_cleanup() {
+    let collision = path_save_collision();
+    assert_collision_trees(&collision);
+    let storage = collision.root.parent().unwrap().parent().unwrap();
+    let mut reopened = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
+    let blocked = reopened
+        .get(&collision.fixture.root)
+        .expect("the staged workspace remains discoverable after reload");
+    assert_eq!(blocked.id, collision.fixture.root);
+    assert_eq!(
+        blocked.status,
+        crate::workspace::WorkspaceStatus::RecoveryBlocked
+    );
+    assert_eq!(blocked.root, collision.staged);
+    assert_eq!(
+        blocked.directories[0].path,
+        collision.staged.join(&collision.relative)
+    );
+    let manifest = collision.staged.join(crate::workspace::MANIFEST_FILE);
+    let manifest_before = std::fs::read(&manifest).unwrap();
+    let retry = reopened.claim_retry(&collision.fixture.root);
+    assert!(
+        retry.is_err(),
+        "staged recovery row admitted retry: {retry:?}"
+    );
+    let rename = reopened.rename(&collision.fixture.root, "rewritten recovery");
+    assert!(
+        rename.is_err(),
+        "staged recovery row admitted rename: {rename:?}"
+    );
+    let lock = reopened.set_locked(&collision.fixture.root, true);
+    assert!(lock.is_err(), "staged recovery row admitted lock: {lock:?}");
+    assert_eq!(std::fs::read(&manifest).unwrap(), manifest_before);
+    let reloaded = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
+    let blocked_again = reloaded
+        .get(&collision.fixture.root)
+        .expect("the staged workspace remains discoverable after refused mutations");
+    assert_eq!(blocked_again.id, collision.fixture.root);
+    assert_eq!(
+        blocked_again.status,
+        crate::workspace::WorkspaceStatus::RecoveryBlocked
+    );
+    assert_eq!(blocked_again.root, collision.staged);
+    assert_collision_trees(&collision);
+    assert_reclaim_preserved(
+        &collision.fixture,
+        &collision.root,
+        &collision.checkout,
+        &collision.lifecycle,
+    );
+}
+
+struct PathSaveCollision {
+    fixture: Fixture,
+    root: PathBuf,
+    checkout: PathBuf,
+    lifecycle: crate::reclaim::LifecycleRecord,
+    staged: PathBuf,
+    relative: PathBuf,
+    original: Vec<u8>,
+}
+
+fn path_save_collision() -> PathSaveCollision {
     let fixture = Fixture::new();
     let (root, checkout, lifecycle) = checkout_with_reclaim_history(&fixture);
     let params = json!({"workspace_id": fixture.root});
@@ -244,61 +306,78 @@ fn reclaim_keeps_a_path_based_save_between_the_worker_probe_and_cleanup() {
     crate::app::workspaces::before_reclaim_cleanup_for_test(move |_| {
         save_at_original_path(&save_at);
     });
-
     let refusal = settle_reclaim(&fixture, &params, measured).unwrap_err();
     let (_, staged) = refusal.split_once("Staged workspace: ").unwrap();
-    let staged = PathBuf::from(staged);
+    PathSaveCollision {
+        fixture,
+        root,
+        checkout,
+        lifecycle,
+        staged: PathBuf::from(staged),
+        relative,
+        original,
+    }
+}
+
+fn assert_collision_trees(collision: &PathSaveCollision) {
     assert_eq!(
-        std::fs::read(staged.join(&relative).join("README.md")).unwrap(),
-        original
+        std::fs::read(collision.staged.join(&collision.relative).join("README.md")).unwrap(),
+        collision.original
     );
     assert_eq!(
-        std::fs::read_to_string(checkout.join("README.md")).unwrap(),
-        EDIT
-    );
-    let storage = root.parent().unwrap().parent().unwrap();
-    let mut reopened = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
-    let blocked = reopened
-        .get(&fixture.root)
-        .expect("the staged workspace remains discoverable after reload");
-    assert_eq!(blocked.id, fixture.root);
-    assert_eq!(
-        blocked.status,
-        crate::workspace::WorkspaceStatus::RecoveryBlocked
-    );
-    assert_eq!(blocked.root, staged);
-    assert_eq!(blocked.directories[0].path, staged.join(relative));
-    let manifest = staged.join(crate::workspace::MANIFEST_FILE);
-    let manifest_before = std::fs::read(&manifest).unwrap();
-    let retry = reopened.claim_retry(&fixture.root);
-    assert!(
-        retry.is_err(),
-        "staged recovery row admitted retry: {retry:?}"
-    );
-    let rename = reopened.rename(&fixture.root, "rewritten recovery");
-    assert!(
-        rename.is_err(),
-        "staged recovery row admitted rename: {rename:?}"
-    );
-    let lock = reopened.set_locked(&fixture.root, true);
-    assert!(lock.is_err(), "staged recovery row admitted lock: {lock:?}");
-    assert_eq!(std::fs::read(&manifest).unwrap(), manifest_before);
-    let reloaded = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
-    let blocked_again = reloaded
-        .get(&fixture.root)
-        .expect("the staged workspace remains discoverable after refused mutations");
-    assert_eq!(blocked_again.id, fixture.root);
-    assert_eq!(
-        blocked_again.status,
-        crate::workspace::WorkspaceStatus::RecoveryBlocked
-    );
-    assert_eq!(blocked_again.root, staged);
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("README.md")).unwrap(),
+        std::fs::read_to_string(collision.checkout.join("README.md")).unwrap(),
         EDIT,
-        "loading or mutating the staged row changed the recreated original tree"
+        "the recreated original tree changed"
     );
-    assert_reclaim_preserved(&fixture, &root, &checkout, &lifecycle);
+}
+
+fn remove_collision_directory(collision: &PathSaveCollision) -> Value {
+    let directory_id = collision
+        .fixture
+        .state
+        .lock()
+        .unwrap()
+        .workspaces
+        .get(&collision.fixture.root)
+        .unwrap()
+        .directories[0]
+        .id
+        .clone();
+    super::super::call(
+        &collision.fixture.state,
+        "workspace.remove_directory",
+        json!({
+            "workspace_id": collision.fixture.root,
+            "directory_id": directory_id,
+        }),
+    )
+}
+
+#[test]
+fn reclaim_collision_blocks_directory_removal_before_registry_reload() {
+    let collision = path_save_collision();
+
+    let refused = remove_collision_directory(&collision);
+
+    assert_eq!(refused["ok"], false, "{refused:?}");
+    assert_collision_trees(&collision);
+}
+
+#[test]
+fn reclaim_collision_blocks_directory_removal_after_registry_reload() {
+    let collision = path_save_collision();
+    let storage = collision.root.parent().unwrap().parent().unwrap();
+    collision.fixture.state.lock().unwrap().workspaces =
+        crate::workspace::WorkspaceRegistry::load(storage).unwrap();
+
+    let refused = remove_collision_directory(&collision);
+
+    assert_eq!(refused["ok"], false, "{refused:?}");
+    assert_collision_trees(&collision);
+    assert!(collision
+        .staged
+        .join(crate::workspace::MANIFEST_FILE)
+        .is_file());
 }
 
 fn save_at_original_path(checkout: &Path) {

@@ -84,14 +84,14 @@ function mountPage(deviceId) {
   });
 }
 
-function detailPainted() {
-  // The identity preview has a title but only the full record supplies rows.
-  return painted((root) => root.querySelector(".task-timeline .task-entry"), host);
+function detailPainted(commentId = "tc-1") {
+  // The identity preview has a title but only the full record supplies comments.
+  return painted((root) => root.querySelector(`.task-timeline [data-comment-id="${commentId}"]`), host);
 }
 
-async function mount(deviceId = "dev-1") {
+async function mount({ deviceId = "dev-1", commentId } = {}) {
   mountPage(deviceId);
-  await detailPainted();
+  await detailPainted(commentId);
 }
 
 const listed = (method) => call.mock.calls.filter(([name]) => name === method);
@@ -258,7 +258,7 @@ describe("the page, on top of that gate", () => {
     const timeline = [comment({ id: "tc-2", author: { kind: "agent", agent_id: "agent-1" } })];
     await writeTaskRecord("dev-1", "proj-1", "task-1", taskRecord(cached, timeline));
     call.mockImplementation(async (method) => (method === "tasks.get" ? new Promise(() => {}) : {}));
-    await mount();
+    await mount({ commentId: "tc-2" });
     expect(host.querySelector(".task-unread-line")).not.toBeNull();
     expect(listed("tasks.read_through")).toHaveLength(0);
   });
@@ -309,7 +309,7 @@ describe("the page, on top of that gate", () => {
   it("keeps read-through off on the machine that does not name watching", async () => {
     await greet(WATCHING);
     await greet(NO_WATCHING, { deviceId: "dev-old" });
-    await mount("dev-old");
+    await mount({ deviceId: "dev-old" });
     expect(host.querySelector(".rail-watch")).not.toBeNull();
     expect(listed("tasks.read_through")).toHaveLength(0);
   });

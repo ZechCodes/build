@@ -1,7 +1,9 @@
 """Build diagnostics use synthetic subprocess results, never a real compiler."""
 
+import json
 import subprocess
 from unittest.mock import Mock
+from urllib.parse import quote
 
 import pytest
 
@@ -78,6 +80,7 @@ def test_diagnostics_hide_secret_value_on_following_line():
     "template",
     [
         "token={first}",
+        "{first}",
         "password='{first}'",
         'password="{first} {second}"',
         "Authorization: Bearer {first}",
@@ -86,6 +89,20 @@ def test_diagnostics_hide_secret_value_on_following_line():
         "/fixture/state/{first}/{second}",
         "password='{first} {second} https://bridge.example.invalid/{third}'",
         'password="{first} {second} /fixture/state/{third}"',
+        "token=https://{first}:{second};{third}@bridge.example.invalid/status",
+        "identity_file=/fixture/state/{first} {second}/private-{third}",
+    ],
+)
+@pytest.mark.parametrize(
+    ("layout", "location_fragments"),
+    [
+        ("{secret}", ()),
+        ("{url}/{encoded_secret}", ("location-user", "location-value", "location-host.invalid")),
+        ("{secret} {url}", ("location-user", "location-value", "location-host.invalid")),
+        ("{url} {secret}", ("location-user", "location-value", "location-host.invalid")),
+        ("{quoted_path}", ("state-location-tag", "state-leaf-tag")),
+        ("{secret} {path}/state-leaf-tag", ("state-location-tag", "state-leaf-tag")),
+        ("{path}/state-leaf-tag {secret}", ("state-location-tag", "state-leaf-tag")),
     ],
 )
 @pytest.mark.parametrize(
@@ -95,11 +112,23 @@ def test_diagnostics_hide_secret_value_on_following_line():
         ("sample_17-quad", "sample_29-pent", "sample_36-hex"),
     ],
 )
-def test_install_diagnostics_hide_every_credential_fragment(template, first, second, third):
-    input_line = template.format(first=first, second=second, third=third)
+def test_install_diagnostics_hide_every_credential_fragment(
+    template, layout, location_fragments, first, second, third, monkeypatch,
+):
+    secret = template.format(first=first, second=second, third=third)
+    if template == "{first}":
+        monkeypatch.setenv("FIXTURE_SECRET", first)
+    path = "/fixture/state/state-location-tag"
+    input_line = layout.format(
+        secret=secret,
+        url="https://location-user:location-value@location-host.invalid/status",
+        encoded_secret=quote(secret, safe=""),
+        path=path,
+        quoted_path=json.dumps(f"{path}/{secret}/state-leaf-tag"),
+    )
     output = diagnostic_tail(
         f"{input_line}\nerror: permission denied\n", scrub_line=redact_install_locations
     )
 
     assert "error: permission denied" in output
-    assert all(fragment not in output for fragment in (first, second, third))
+    assert all(fragment not in output for fragment in (first, second, third, *location_fragments))

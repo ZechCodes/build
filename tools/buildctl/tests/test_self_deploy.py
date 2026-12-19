@@ -194,6 +194,57 @@ def test_worker_redacts_entire_quoted_password_with_location(tmp_path, isolated,
         assert fragment not in result.stderr
 
 
+@pytest.mark.parametrize(("kind", "command"), [("url", "deploy"), ("path", "rollback")])
+def test_worker_hides_location_fragments_in_unquoted_fields(tmp_path, isolated, kind, command):
+    state, env = isolated
+    field = (
+        "token=https://fixture-user:fixture-pass;fixture-suffix@bridge.example.invalid/status"
+        if kind == "url"
+        else f"identity_file={state}/fixture folder/private-fixture-file"
+    )
+    failure = shlex.quote(f"install failed: permission denied {field}")
+    attempts = tmp_path / "install-attempts"
+    records = state / "buildctl.json"
+    original_records = records.read_bytes()
+    (tmp_path / "install-service").write_text(
+        f"printf x >> {shlex.quote(str(attempts))}\nprintf '%s\\n' {failure} >&2\nexit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, command], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "install failed (exit 7)" in result.stderr
+    assert "permission denied" in result.stderr
+    for fragment in (
+        "fixture-user", "fixture-pass", "fixture-suffix", "bridge.example.invalid",
+        str(state), "fixture folder", "private-fixture-file",
+    ):
+        assert fragment not in result.stderr
+    assert attempts.read_text() == "x"
+    assert records.read_bytes() == original_records
+    assert not (state / "stopped").exists()
+
+
+@pytest.mark.parametrize("extra_lines", [0, 40])
+def test_worker_keeps_pairing_hint_with_inherited_channel(tmp_path, isolated, extra_lines):
+    _, env = isolated
+    env["BRIDGE_SECRET_CHANNEL"] = "dev"
+    refusal = "not installing: this device is not paired to an account"
+    stderr = shlex.join([refusal, *(["installer note"] * extra_lines)])
+    (tmp_path / "install-service").write_text(f"printf '%s\\n' {stderr} >&2\nexit 1\n")
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert "run bridge pair" in result.stderr
+    assert refusal not in result.stderr
+
+
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):
     _, env = isolated
     executable(tmp_path / "systemd-run", """

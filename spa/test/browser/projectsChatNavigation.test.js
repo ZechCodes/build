@@ -34,7 +34,7 @@ async function seedProjects({ devices, preferred, path, fullHeader }) {
       await write("project-agents", row, entityId);
     }
     await write("thread", { items: [{ type: "message", data: { sequence: 1, role: "agent", body: `Message from ${name}` } }],
-      deliveredSequence: 1 }, entityId, agent.id);
+      deliveredSequence: 1, ...(fullHeader ? { thread_id: agent.thread_id } : {}) }, entityId, agent.id);
     const task = { id: "same-task", project_id: projectId, number: 13, title: `Task on ${name}`,
       body: "", state: "open", status: "in_progress", watched: true, created_at: now, updated_at: now };
     if (fullHeader) Object.assign(task, { assignee: { kind: "agent", agent_id: agent.id },
@@ -206,17 +206,25 @@ it.each([
         const box = (node) => node.getBoundingClientRect().toJSON();
         const controls = [...el.querySelectorAll("button, a[href]")].filter((node) => node.getClientRects().length);
         return { header: box(el), title: box(el.querySelector(title)),
-          controls: controls.map((node) => ({ ...box(node), label: node.getAttribute("aria-label") })) };
+          controls: controls.map((node) => {
+            const bounds = box(node);
+            const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            return { ...bounds, hit: node.contains(hit), label: node.getAttribute("aria-label") || node.textContent.trim() };
+          }) };
       }, title);
       console.info(JSON.stringify({ width, kind, ...measured }));
       expect(await layout.count()).toBe(1);
       expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
       const bounds = await layout.boundingBox();
       expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
-      const last = measured.controls.at(-1);
-      expect(last.label).toBe("Inbox layout");
-      expect(measured.controls.at(-2).label).toBe("Open in project");
+      const labels = measured.controls.map(({ label }) => label);
+      expect(labels.slice(-2)).toEqual(["Open in project", "Inbox layout"]);
+      if (kind === "agent") expect(labels).toEqual([
+        "Back to Projects", "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
+        "Watching", "Conversation menu", "Open in project", "Inbox layout",
+      ]);
       for (const [index, control] of measured.controls.entries()) {
+        expect(control.hit, control.label).toBe(true);
         expect(control.right).toBeLessThanOrEqual(measured.header.right);
         expect(control.left).toBeGreaterThanOrEqual(measured.header.left);
         expect(control.bottom).toBeLessThanOrEqual(measured.title.top + 1);

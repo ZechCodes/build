@@ -1591,7 +1591,8 @@ export function mountTaskPage(host, options) {
       ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
       initialView: continuingReviewComments || state.commentId ? "comments" : null,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
-        keepReadingPlace: paintReviewKeepingPlace,
+      generationOf: () => deviceSession(state.deviceId),
+      keepReadingPlace: paintReviewKeepingPlace,
     });
   }
 

@@ -173,7 +173,7 @@ export function projectInboxGroups(rows, catalog, filters) {
   const totalUnread = unreadSum(all);
   return {
     groups: Object.fromEntries(groups),
-    matchCount: visible.length,
+    matchCount: visible.filter(row => !row.auxiliary).length,
     hiddenUnread: totalUnread - unreadSum(visible),
     totalUnread,
   };

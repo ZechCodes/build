@@ -151,9 +151,13 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
   button.title = `Mark ${count} ${count === 1 ? "conversation" : "conversations"} read`;
 }
 
-function paintGroupHeading(section, heading, label, count) {
+function paintGroupHeading(section, heading, label, rows) {
   say(heading.querySelector("b"), label);
-  heading.setAttribute("aria-label", `${label}, ${count} ${count === 1 ? "conversation" : "conversations"}`);
+  const count = rows.length;
+  const noun = rows.some(row => row.auxiliary)
+    ? (count === 1 ? "entry" : "entries")
+    : (count === 1 ? "conversation" : "conversations");
+  heading.setAttribute("aria-label", `${label}, ${count} ${noun}`);
   section.querySelector("[data-project-tools]")?.setAttribute("aria-label", `Actions for ${label}`);
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
 }
@@ -166,7 +170,7 @@ function paintSection(section, model) {
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
-  paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows.length);
+  paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));

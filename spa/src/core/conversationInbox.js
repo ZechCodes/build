@@ -153,18 +153,23 @@ function unrepresentedRows(rows, auxiliary) {
   return auxiliary.filter(row => row.kind !== "workspace" || row.pending || !represented.has(row.workspaceKey));
 }
 
+function projectGroupLabel(project, rows) {
+  if (!project) return rows[0]?.project || "Unassigned";
+  const device = project.clash && (project.deviceName || project.deviceId);
+  return [project.name, device].filter(Boolean).join(" · ");
+}
+
 function projectProjection(rows, catalog, projects, shell, options) {
   const listed = catalog.filter(project => project.archived_at == null);
-  const result = projectInboxGroups([...rows, ...unrepresentedRows(rows, shell.auxiliary || [])], listed, options);
+  const auxiliary = options.kind == null ? unrepresentedRows(rows, shell.auxiliary || []) : [];
+  const result = projectInboxGroups([...rows, ...auxiliary], listed, options);
   const names = new Map(projects.map(project => [project.key, project]));
   const metadata = new Map();
   const expanded = new Set();
   for (const [id, groupRows] of Object.entries(result.groups)) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
-    const label = project
-      ? [project.name, project.clash && (project.deviceName || project.deviceId)].filter(Boolean).join(" · ")
-      : (groupRows[0]?.project || "Unassigned");
+    const label = projectGroupLabel(project, groupRows);
     metadata.set(id, { projectKey, label, actions: Boolean(project) });
     if (!shell.folds?.get(projectKey)) expanded.add(id);
   }

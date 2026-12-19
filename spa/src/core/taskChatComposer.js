@@ -104,6 +104,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const attachControl = form.querySelector(".composer-attach");
   const mentionControl = form.querySelector(".task-chat-mention");
   const terminal = () => isFinished(state.task);
+  const canReply = () => Boolean(state.task) && !terminal();
   const reply = { draft: "", operationId: null, files: [], sending: false };
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
@@ -131,14 +132,14 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); });
     },
     onError: (message) => notifyError("Could not attach that file", message),
-    accepting: () => !terminal() && !reply.sending,
+    accepting: () => canReply() && !reply.sending,
     readAttachments: () => reply.files,
     writeAttachments: (entries) => { reply.files = entries; },
     onChange: changed,
   });
 
   const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
-  const canSend = () => !terminal() && hasContent() && !reply.sending && !submitted.held() && !attachments?.busy();
+  const canSend = () => canReply() && hasContent() && !reply.sending && !submitted.held() && !attachments?.busy();
 
   function sync() {
     if (state.disposed) return;
@@ -156,9 +157,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   function syncTerminalControls() {
     const finished = terminal();
-    field.readOnly = finished || reply.sending;
+    field.readOnly = !state.task || finished || reply.sending;
     terminalNotice.hidden = !finished;
-    attachControl.hidden = mentionControl.hidden = finished;
+    attachControl.hidden = mentionControl.hidden = !state.task || finished;
     const message = taskCommentRestriction(state.task);
     if (terminalNotice.textContent !== message) terminalNotice.textContent = message;
     if (finished) {
@@ -292,7 +293,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   const recovery = mountTaskCommentRecovery({
     host, service: state.writeOperations, taskId: state.taskId, projectId: state.projectId,
-    restoreDraft, retry, onChange: changed, canRetry: () => !terminal(), onTerminal: () => void refresh(),
+    restoreDraft, retry, onChange: changed, canRetry: canReply, onTerminal: () => void refresh(),
   });
   const mentionMenu = mountTaskChatMentions(form, { field, options: mentions, onInsert: typed });
 

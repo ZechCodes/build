@@ -14,8 +14,7 @@ import { esc } from "./text.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { railWhoHtml } from "./agentRailRender.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { projectsBackHtml } from "./hostedChatHead.js";
-import { layoutMenuButtonHtml } from "./layoutMenu.js";
+import { panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK, ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
 
 export const OPEN_IN_PROJECT = "Open in project";
@@ -120,7 +119,7 @@ const barHtml = (head) => `<div class="chat-head-bar">
     ${projectsBackHtml("chat-head-back")}
     ${crumbsHtml(head.crumbs)}
     <div class="chat-head-actions" data-chat-head-actions>
-      ${head.controlsHtml}${openHtml(head.openHref)}${layoutMenuButtonHtml()}
+      ${head.controlsHtml}${openHtml(head.openHref)}${panelEndHtml()}
     </div>
   </div>`;
 

@@ -2,11 +2,12 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { assertEdgeInput, mountWorkspaceSwitcher } from "./chevronHitTargetHarness.mjs";
+import { assertCoveredByChat, assertEdgeInput, mountWorkspaceSwitcher } from "./chevronHitTargetHarness.mjs";
 
 // The conversation floats over the page in the Workspace layout (#1667). Open,
 // its head lies just under the toolbar, as the pinned rail's did; closed, the
-// page is clear, as it was unpinned.
+// page is clear, as it was unpinned. A phone's open chat fills the screen
+// instead (#1720), so there the switcher is covered until the chat's X.
 
 let session;
 beforeAll(async () => {
@@ -25,7 +26,9 @@ for (const width of [390, 1280]) for (const panel of ["closed", "open"]) for (co
       expect(await page.evaluate(() => devicePixelRatio)).toBe(deviceScaleFactor);
       expect(await page.evaluate(() => ({ layout: document.body.dataset.layout, open: document.body.classList.contains("panel-open") })))
         .toEqual({ layout: "workspace", open: panel === "open" });
-      await assertEdgeInput(page, switcher, input, panel);
+      if (width > 520 || panel === "closed") return assertEdgeInput(page, switcher, input, panel);
+      await assertCoveredByChat(page, switcher);
+      await assertEdgeInput(page, switcher, input, "closed");
     }, { width, height: 844, hasTouch: true, deviceScaleFactor });
   }, 30_000);
 }

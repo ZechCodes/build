@@ -48,12 +48,14 @@ const INPUT = ".thread-composer textarea";
 const panelCoversPage = (page) => page.evaluate(() =>
   document.body.dataset.layout === "workspace" && document.body.classList.contains("panel-open"));
 
-/** Put the floating panel away with the toolbar's own inbox button. On a phone
- *  it covers the page, the Agents button with it, while a conversation is read;
- *  docked beside the page there is nothing to put away. */
+/** Put the floating panel away. A conversation that fills a phone covers the
+ *  toolbar too, so its head's X closes it (#1720); a floating card goes with
+ *  the toolbar's own inbox button; docked beside the page there is nothing to
+ *  put away. */
 export async function clearFlowPage(page) {
   if (!await panelCoversPage(page)) return;
-  await page.locator("#inbox-open").click();
+  const fills = await page.evaluate(() => document.body.hasAttribute("data-panel-fills"));
+  await page.locator(fills ? "#side-panel [data-panel-close]:visible" : "#inbox-open").click();
   await page.locator("body:not(.panel-open)").waitFor({ state: "attached" });
 }
 

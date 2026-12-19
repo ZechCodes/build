@@ -2,7 +2,8 @@
 //
 // core/layoutModel.js decides; this module says it. The body carries the
 // answer for the sheet (styles/shell.css) — `data-layout`, `data-layout-pref`,
-// `data-panel-face`, `.panel-open` — and each pane that is not showing is made
+// `data-panel-face`, `.panel-open`, and on a phone `data-phone-panel` and
+// `data-panel-fills` — and each pane that is not showing is made
 // inert in the same task, before any slide has started: a pane on its way out
 // takes no input, holds no focus and reports no reading, however much of it is
 // still on screen.
@@ -14,7 +15,8 @@
 import { $ } from "../dom.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import {
-  initialLayout, isLayout, paneVisibility, withFace, withOpen, withPreference, withWidth,
+  initialLayout, isLayout, pageCovered, panelFillsScreen, paneVisibility, phonePanel,
+  withFace, withOpen, withPreference, withWidth,
 } from "./layoutModel.js";
 
 /** The one thing that survives a reload: which layout the reader asked for. */
@@ -29,6 +31,9 @@ const fresh = () => initialLayout({ preferred: null, width: viewportWidth() });
 
 let state = fresh();
 let mount = null;
+/** Whether the detail face holds a conversation: only its head has the X
+ *  that puts a phone's full-screen panel away (core/conversationHost.js). */
+let conversationShown = false;
 let ownWrites = 0;
 let lastWrite = Promise.resolve();
 const subscribers = new Set();
@@ -37,6 +42,16 @@ export const layoutState = () => state;
 export const layoutFloats = () => state.effective === "workspace";
 /** Whether a pane — "panel", "list" or "detail" — is on screen and live. */
 export const paneShown = (pane) => paneVisibility(state)[pane];
+/** Whether an open conversation fills a phone, the page and its controls inert under it. */
+export const panelCoversPage = () => conversationShown && pageCovered(state);
+
+/** The conversation host's word on whether a conversation is shown. Without
+ *  one there is no head to close from, so a phone keeps the card. */
+export function setConversationShown(shown) {
+  if (shown === conversationShown) return;
+  conversationShown = shown;
+  if (mount) publish();
+}
 
 /** `listener(state, previous, { still })` after every change; returns the way out. */
 export function subscribeLayout(listener) {
@@ -56,7 +71,7 @@ function setInert(element, hidden) {
 }
 
 function publish() {
-  const { body, panel, faces, opener } = mount;
+  const { body, panel, faces, opener, page, controls } = mount;
   const shown = paneVisibility(state);
   const floating = layoutFloats();
   body.dataset.layout = state.effective;
@@ -69,6 +84,13 @@ function publish() {
   setInert(panel, !shown.panel);
   setInert(faces.list, !shown.list);
   setInert(faces.detail, !shown.detail);
+  // A chat that fills a phone covers the page and the opener over it.
+  const fills = panelFillsScreen(state) && conversationShown;
+  const covered = panelCoversPage();
+  body.toggleAttribute("data-phone-panel", phonePanel(state));
+  body.toggleAttribute("data-panel-fills", fills);
+  setInert(page, covered);
+  setInert(controls, covered);
   opener?.setAttribute("aria-expanded", String(shown.panel));
 }
 
@@ -163,6 +185,7 @@ export function initLayout() {
     faces: { list: $("#inbox-rail"), detail: $("#conversation-host") },
     opener: $("#inbox-open"),
     page: $("#view"),
+    controls: $("#global-controls"),
     record: null,
   };
   state = fresh();

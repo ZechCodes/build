@@ -120,6 +120,16 @@ it("mounts Sources on the first paint before any project record is available", a
   });
 }, 30_000);
 
+/** Focus is back on the trigger, or, where the caller's chat comes back
+ *  filling the phone over it (#1720), in that chat: never on the body. */
+async function expectFocusUncovered(page, trigger) {
+  await expect.poll(() => page.evaluate(selector => {
+    const active = document.activeElement;
+    return document.body.hasAttribute("data-panel-fills") ? Boolean(document.querySelector("#side-panel")?.contains(active))
+      : Boolean(active?.matches(selector));
+  }, trigger)).toBe(true);
+}
+
 it("opens a narrow section index, focuses detail, and returns to the exact caller and trigger", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await seedSettings(page, basePath, origin);
@@ -127,6 +137,8 @@ it("opens a narrow section index, focuses detail, and returns to the exact calle
       document.querySelector("#toolbar").insertAdjacentHTML("beforeend", `<a id="settings-trigger" href="${hash}">Open project settings</a>`);
     }, settings);
     const trigger = page.getByRole("link", { name: "Open project settings" });
+    // The caller's chat fills the phone over the toolbar (#1720): put it away first.
+    await clearFlowPage(page);
     await trigger.focus();
     await page.keyboard.press("Enter");
     expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("settings");
@@ -145,7 +157,7 @@ it("opens a narrow section index, focuses detail, and returns to the exact calle
     expect(await general.evaluate(node => node === document.activeElement)).toBe(true);
     await page.getByRole("navigation", { name: "Project breadcrumb" }).getByRole("link", { name: "Cached Build" }).click();
     await page.waitForFunction(hash => location.hash === hash, origin);
-    await page.waitForFunction(() => document.activeElement?.id === "settings-trigger");
+    await expectFocusUncovered(page, "#settings-trigger");
   }, { width: 390, height: 700 });
 }, 30_000);
 
@@ -251,7 +263,7 @@ it.each([
 
     await page.goBack();
     await page.waitForFunction(hash => location.hash === hash, caller);
-    await expect.poll(() => cog.evaluate(node => node === document.activeElement)).toBe(true);
+    await expectFocusUncovered(page, '[data-rail-settings]');
     if (width === 1280) {
       expect(await composer.evaluate(node => node === window.__settingsComposer)).toBe(true);
       expect(await composer.inputValue()).toBe("A chat draft about Docs");

@@ -1,3 +1,4 @@
+import { panelCloseHtml } from "./hostedChatHead.js";
 import { ICON_LOCK } from "./icons.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { isProvisionalKey } from "./optimistic.js";
@@ -101,6 +102,7 @@ function createPanel(panel, onClose) {
     <header class="chat-secret-grants-head">
       <button class="btn mini" type="button" data-chat-secret-grants-back>Back to chat</button>
       <h2 id="chat-secret-grants-title" tabindex="-1">${title}</h2>
+      ${panelCloseHtml()}
     </header>
     <div class="chat-secret-grants-scroll"><div data-chat-secret-grants-list></div></div>
     <div data-chat-secret-grants-overlay></div>

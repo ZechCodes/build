@@ -79,5 +79,6 @@ it('opens the same picker from the chat header and selects by touch', async () =
     expect(await page.locator('.layout-menu').count()).toBe(0);
     await trigger.tap();
     expect(await page.locator('[data-layout-choice="two"]').getAttribute('aria-checked')).toBe('true');
-  }, { width: 390, height: 844, hasTouch: true });
+  // A phone chat head has no picker (#1720); the floating card above phone width does.
+  }, { width: 760, height: 844, hasTouch: true });
 }, 30_000);

@@ -6530,7 +6530,9 @@ An agent conversation uses the topic as its title, with the agent name,
 harness and scope below it. Only the topic changes during title animation.
 In a single panel a separate bar carries Back, the breadcrumb, the layout
 menu and the link to the conversation's page. Two columns keeps the inbox
-beside the conversation and uses a compact heading.
+beside the conversation and uses a compact heading. The conversation bar
+keeps the project breadcrumb (including the number for a task) and hides
+Back and its Layout button while the list is visible beside it.
 An explicit cached
 `projectWorkers: false` shows “Update this device to use project agents.”
 on a project host; unknown support and workspace pins keep

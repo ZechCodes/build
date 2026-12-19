@@ -109,31 +109,29 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
   const title = await page.locator(kind === "agent" ? "#agent-rail .chat-head-title" : "#task-chat .task-chat-title").boundingBox();
   if (kind === "agent") expect((await heading.boundingBox()).x).toBe(title.x);
   else await expectTaskTranscript(page, title.x);
-  const back = page.getByRole("button", { name: "Back to Inbox" });
-  await back.waitFor({ timeout: 4000 });
-  expect(await back.locator("svg.lucide-chevron-left").count()).toBe(1);
-  const button = await back.boundingBox();
-  expect(button.y + button.height).toBeLessThanOrEqual(title.y);
-  if (split) {
-    expect(await row.isVisible()).toBe(true);
-    expect(await trigger.getAttribute("aria-current")).toBe("page");
-  }
   const host = page.locator("#conversation-host");
+  const back = host.getByRole("button", { name: "Back to Inbox" });
   const layout = host.getByRole("button", { name: "Inbox layout" });
   const close = host.getByRole("button", { name: "Close chat" });
+  expect(await layout.isVisible()).toBe(false);
   if (split) {
-    await expectCenteredHeaderIcon(layout);
+    expect(await back.isVisible()).toBe(false);
     expect(await close.isVisible()).toBe(false);
+    expect(await row.isVisible()).toBe(true);
+    expect(await trigger.getAttribute("aria-current")).toBe("page");
   } else {
-    expect(await layout.isVisible()).toBe(false);
+    await expectChevronBack(back);
+    const button = await back.boundingBox();
+    expect(button.y + button.height).toBeLessThanOrEqual(title.y);
     await expectCenteredHeaderIcon(close);
+    await back.hover();
+    await expectCenteredHeaderIcon(back);
   }
-  await back.hover();
   if (capture) await captureLayout(page, `projects-${name}-${kind}-${split ? "two" : "narrow"}.png`);
-  await expectCenteredHeaderIcon(back);
-  await back.focus();
-  await page.keyboard.press("Enter");
-  await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
+  if (!split) {
+    await back.press("Enter");
+    await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
+  }
   expect(await readPage(page)).toEqual(before);
   expect(await scroll()).toBe(scrollBefore);
   expect(await page.locator("#inbox-list").getAttribute("data-view")).toBe("projects");
@@ -142,7 +140,7 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
 it.each([
   { preferred: "two", width: 1440, height: 840 },
   { preferred: "workspace", width: 390, height: 760 },
-])("returns to the exact Projects row on both devices in $preferred", async ({ preferred, width, height }) => {
+])("keeps the exact Projects row and conversation on both devices in $preferred", async ({ preferred, width, height }) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -248,6 +246,74 @@ async function chooseLayoutWithKeyboard(page, mode) {
   await page.locator(`body[data-layout="${mode}"]`).waitFor();
 }
 
+it("keeps project and task identity while hiding redundant controls as the layout changes", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(seedProjects, { devices, preferred: "two", path: PAGE, fullHeader: true });
+    await groupInboxBy(page, "projects");
+    const project = projectGroup(page, "goblin/build");
+    await expandInboxGroup(project);
+    const inboxLayout = page.locator("#inbox-header [data-layout-menu]");
+    for (const [kind, row, title, header] of [
+      ["agent", project.locator("button[data-conversation-key]").filter({ hasText: "Coordinator for Goblin" }),
+        "Chat on Goblin", ".rail-head"],
+      ["task", project.locator(`${inboxTaskSelector("same-task")} button[data-conversation-key]`),
+        "Task on Goblin", ".task-chat-header"],
+    ]) {
+      await row.click();
+      const head = page.locator(`#conversation-host[data-conversation="${kind}"] ${header}`);
+      await head.getByText(title, { exact: true }).waitFor();
+      const back = head.getByRole("button", { name: "Back to Inbox" });
+      const layout = head.getByRole("button", { name: "Inbox layout" });
+      const open = head.getByRole("link", { name: "Open in project" })
+        .or(head.getByRole("button", { name: "Open in project" }));
+      await open.waitFor();
+      const split = async () => {
+        expect.soft(await back.isVisible()).toBe(false);
+        expect.soft(await layout.isVisible()).toBe(false);
+        expect.soft(await inboxLayout.isVisible()).toBe(true);
+        expect.soft(await head.getByText("Build", { exact: true }).isVisible()).toBe(true);
+        if (kind === "task") {
+          expect.soft(await head.getByText("#13", { exact: true }).isVisible()).toBe(true);
+          expect.soft(await head.locator("[data-task-chat-header-slot]").isVisible()).toBe(false);
+        } else {
+          expect(await head.locator(".chat-head-device").innerText()).toBe("Goblin");
+          expect(await head.getByRole("button", { name: "Secrets this agent can use" }).isVisible()).toBe(true);
+        }
+        await open.focus();
+        await page.keyboard.press("Tab");
+        expect.soft(await head.evaluate(node => !node.contains(document.activeElement))).toBe(true);
+      };
+      await captureLayout(page, `three-column-${kind}.png`);
+      await split();
+
+      await open.focus();
+      await page.setViewportSize({ width: 1279, height: 760 });
+      await page.locator('body[data-layout="one"][data-layout-pref="two"]').waitFor();
+      await back.waitFor();
+      await layout.waitFor();
+      await captureLayout(page, `three-column-fallback-${kind}.png`);
+      await layout.focus();
+      await page.setViewportSize({ width: 1440, height: 760 });
+      await page.locator('body[data-layout="two"]').waitFor();
+      expect.soft(await inboxLayout.evaluate(node => node === document.activeElement)).toBe(true);
+      await split();
+
+      await inboxLayout.focus();
+      await chooseLayoutWithKeyboard(page, "one");
+      await row.click();
+      await back.waitFor();
+      await layout.focus();
+      await chooseLayoutWithKeyboard(page, "two");
+      expect.soft(await inboxLayout.evaluate(node => node === document.activeElement)).toBe(true);
+      await captureLayout(page, `three-column-inbox-focus-${kind}.png`);
+      await split();
+    }
+  }, { width: 1440, height: 760 });
+}, 60_000);
+
 it.each([
   { preferred: "workspace", width: 320, view: "projects", inset: 0 },
   ...["inbox", "projects"].map((view) => ({ preferred: "workspace", width: 390, view, inset: 0 })),
@@ -308,7 +374,9 @@ it.each([
       const loadedTitle = kind === "agent" ? `Chat on ${fixture[0].name}` : `Task on ${fixture[0].name}`;
       await head.getByText(loadedTitle, { exact: true }).waitFor();
       const back = head.getByRole("button", { name: backLabel });
-      await expectChevronBack(back);
+      const split = preferred === "two";
+      if (split) expect(await back.isVisible()).toBe(false);
+      else await expectChevronBack(back);
       const phone = width <= 520;
       const endLabel = phone ? "Close chat" : "Inbox layout";
       const layout = head.getByRole("button", { name: "Inbox layout" });
@@ -325,17 +393,18 @@ it.each([
           }) };
       }, title);
       if (process.env.BUILD_LAYOUT_SCREENSHOTS) console.info(JSON.stringify({ width, view, inset, kind, ...measured }));
-      expect(await layout.isVisible()).toBe(!phone);
-      expect(await end.count()).toBe(1);
-      if (!phone) expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
-      const bounds = await end.boundingBox();
-      expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
+      expect(await layout.isVisible()).toBe(!phone && !split);
+      if (!split) {
+        if (!phone) expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
+        const bounds = await end.boundingBox();
+        expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
+      }
       const labels = measured.controls.map(({ label }) => label);
-      expect(labels.slice(-2)).toEqual(["Open in project", endLabel]);
+      expect(labels.at(-1)).toBe(split ? "Open in project" : endLabel);
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
-        backLabel, "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
-        "Watching", "Conversation menu", "Open in project", endLabel,
+        ...(split ? [] : [backLabel]), "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
+        "Watching", "Conversation menu", "Open in project", ...(split ? [] : [endLabel]),
       ]);
       for (const [index, control] of measured.controls.entries()) {
         expect(control.hit, control.label).toBe(true);
@@ -362,24 +431,15 @@ it.each([
         const next = kind === "agent" ? head.getByRole("button", { name: "Secrets this agent can use" }) : open;
         expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
       }
-      const layoutFocused = () => layout.evaluate((node) => node === document.activeElement);
+      if (split) continue;
       await open.focus();
       await page.keyboard.press("Tab");
       expect(await end.evaluate((node) => node === document.activeElement)).toBe(true);
-      if (!phone) await page.keyboard.press("Enter");
       if (!phone) {
+        await page.keyboard.press("Enter");
         await page.getByRole("menu", { name: "Inbox layout" }).waitFor();
         await page.keyboard.press("Escape");
-        expect(await layoutFocused()).toBe(true);
-      }
-      if (preferred === "two") {
-        const original = await layout.elementHandle();
-        for (const mode of ["one", "two"]) {
-          await chooseLayoutWithKeyboard(page, mode);
-          expect(await layoutFocused()).toBe(true);
-          expect(await original.evaluate((node) => node === document.activeElement)).toBe(true);
-        }
-        await original.dispose();
+        expect(await layout.evaluate((node) => node === document.activeElement)).toBe(true);
       }
       await back.focus();
       await page.keyboard.press("Enter");

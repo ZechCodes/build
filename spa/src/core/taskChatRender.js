@@ -27,8 +27,8 @@ export const REPLY_PLACEHOLDER = "Reply to task…";
 export const OPEN_IN_PROJECT = "Open in project";
 
 const taskBack = `<button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>`;
-const taskCrumbs = `<span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
-  <nav class="task-chat-crumb" data-task-chat-crumb data-task-chat-single aria-label="Task"></nav>`;
+const taskCrumbs = (hosted) => `<span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
+  <nav class="task-chat-crumb" data-task-chat-crumb${hosted ? "" : " data-task-chat-single"} aria-label="Task"></nav>`;
 const taskHeading = `<div class="task-chat-heading">
   <h2 class="task-chat-title" data-task-chat-title></h2>
   <p class="task-chat-identity" data-task-chat-identity hidden></p>
@@ -38,8 +38,8 @@ const headerSlot = '<span class="task-chat-header-slot" data-task-chat-header-sl
 const taskOpen = `<button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>`;
 
 const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
-  ? `<div class="task-chat-bar">${inboxBackHtml("task-chat-back", "data-task-chat-back data-task-chat-single")}${projectsBack}${taskCrumbs}<div class="task-chat-header-actions">${taskOpen}${headerSlot}</div></div>${taskHeading}`
-  : taskBack + taskCrumbs + taskHeading + headerSlot + taskOpen}</header>`;
+  ? `<div class="task-chat-bar">${inboxBackHtml("task-chat-back", "data-task-chat-back data-task-chat-single")}${projectsBack}${taskCrumbs(hosted)}<div class="task-chat-header-actions">${taskOpen}${headerSlot}</div></div>${taskHeading}`
+  : taskBack + taskCrumbs(hosted) + taskHeading + headerSlot + taskOpen}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>

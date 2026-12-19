@@ -11,7 +11,27 @@ use crate::thread::MessageSecret;
 use crate::tracker::TaskState;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_TASK_ACTIVITY_SAVE: std::cell::RefCell<Option<crate::test_support::off_lock::OffLockGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn pause_task_activity_save() {
+    if let Some(gate) = BEFORE_TASK_ACTIVITY_SAVE.with_borrow_mut(Option::take) {
+        gate.arrive();
+    }
+}
+
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn pause_next_task_activity_save_for_test(
+        gate: crate::test_support::off_lock::OffLockGate,
+    ) {
+        BEFORE_TASK_ACTIVITY_SAVE.with_borrow_mut(|next| *next = Some(gate));
+    }
+
     /// Reopening and a fresh published snapshot are one compare-and-swap. The
     /// service proves receiver refs and recoverable placement before entry.
     pub(crate) fn reopen_review_received_snapshot(
@@ -86,6 +106,8 @@ impl Store {
         expected_review_version: Option<u64>,
         now: &str,
     ) -> Result<(crate::store::TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        #[cfg(test)]
+        pause_task_activity_save();
         self.save_review_task_activity_with_receipt(
             None,
             |_| {

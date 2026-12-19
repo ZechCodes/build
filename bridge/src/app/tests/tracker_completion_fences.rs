@@ -941,3 +941,139 @@ fn posted_assignment_cannot_replay_after_reset_and_prerequisite_change() {
                 if message.operation_id.as_deref() == Some(fresh.operation_id.as_str())
         )));
 }
+
+#[test]
+fn complete_reminder_keeps_task_and_prerequisite_reads_in_one_snapshot() {
+    use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
+    use crate::store::Store;
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::thread::ThreadItem;
+    use std::time::{Duration, Instant};
+
+    let (mut fixture, prerequisite) = DispatchedTask::prepared(true);
+    let prerequisite = prerequisite.unwrap();
+    let token = "test-reminder-snapshot";
+    fixture
+        .app
+        .test_install_mcp_token(fixture.agent_id.clone(), token.into());
+    update_reminder_prerequisite(&mut fixture, &prerequisite);
+    let store = fixture.app.tracker_store().unwrap().clone();
+    let project = fixture
+        .app
+        .tracker_project_path(&fixture.project_id)
+        .unwrap();
+    for task in [&prerequisite, &fixture.task_id] {
+        assert_eq!(
+            store.current_delivery_intent(task).unwrap().unwrap().state,
+            "delivered"
+        );
+    }
+    assert!(
+        store
+            .waiting_on_summary(&project, &fixture.task_id)
+            .unwrap()
+            .blocked
+    );
+    assert!(fixture
+        .app
+        .task_completion_claim(&fixture.agent_id)
+        .is_none());
+
+    let state = fixture.app.shared();
+    let handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let (clock, plane) = {
+        let app = state.lock().unwrap();
+        (app.frame_clock.clone(), ControlPlane::new(&app))
+    };
+    let (gate, parked) = OffLockGate::new();
+    let writer = std::thread::spawn({
+        let prerequisite = prerequisite.clone();
+        move || {
+            Store::pause_next_task_activity_save_for_test(gate);
+            handler.call(
+                SessionSender::detached("prerequisite completion"),
+                req(
+                    "tasks.update",
+                    json!({"task_id":prerequisite,"status":"done"}),
+                ),
+            )
+        }
+    });
+    parked.wait_for_arrival();
+    AppState::after_reminder_task_list_for_test({
+        let store = store.clone();
+        move || {
+            parked.release();
+            // The writer publishes after it regains the app guard. Observe
+            // its SQLite commit while Complete still holds that guard.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while store
+                .load_tracker_task(&prerequisite)
+                .unwrap()
+                .unwrap()
+                .status
+                != "done"
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "prerequisite write did not commit"
+                );
+                std::thread::yield_now();
+            }
+        }
+    });
+
+    let frame = json!({
+        "task_id":fixture.agent_id,
+        "session_token":token,
+        "report":{"status":"completed","summary":"An unrelated turn completed"}
+    });
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let timer = clock.frame(MCP_CONTROL_METHOD);
+            let mut turn = Turn::take(&plane, &timer).await;
+            handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn).await
+        });
+    let moved = writer.join().unwrap();
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert!(result.is_none());
+    assert!(
+        !store
+            .waiting_on_summary(&project, &fixture.task_id)
+            .unwrap()
+            .blocked
+    );
+
+    let reminders = store
+        .thread_items(&fixture.agent_id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) if message.body.starts_with("You reported Complete") => {
+                Some(message.body)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reminders.len(), 1, "{reminders:?}");
+    assert!(
+        reminders[0].contains("finished prerequisite"),
+        "{reminders:?}"
+    );
+    assert!(!reminders[0].contains("started task"), "{reminders:?}");
+}
+
+fn update_reminder_prerequisite(fixture: &mut DispatchedTask, prerequisite: &str) {
+    let reopened = fixture
+        .app
+        .handle(req("tasks.reopen", json!({"task_id":prerequisite})));
+    assert_eq!(reopened["ok"], true, "{reopened}");
+    let assigned = fixture.app.handle(req(
+        "tasks.assign",
+        json!({"task_id":prerequisite,"assignee":{"kind":"agent","agent_id":fixture.agent_id}}),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+}

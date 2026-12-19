@@ -694,3 +694,165 @@ fn board_move_does_not_notify_a_tracker_who_became_the_pending_holder() {
     assert_eq!(woken[0].agent_id, peer);
     assert_eq!(woken[0].phase, "task_notice");
 }
+
+#[test]
+fn linked_task_delivers_ready_before_a_later_plain_comment() {
+    assert_linked_notice_order("commented", TrackerInterruption::None);
+}
+
+#[test]
+fn linked_task_delivers_ready_before_a_later_workspace_link() {
+    assert_linked_notice_order("linked", TrackerInterruption::None);
+}
+
+#[test]
+fn queued_comment_does_not_reach_a_retracked_recipient() {
+    assert_linked_notice_order("commented", TrackerInterruption::Retrack);
+}
+
+#[test]
+fn queued_link_does_not_reach_a_retracked_recipient() {
+    assert_linked_notice_order("linked", TrackerInterruption::Retrack);
+}
+
+#[test]
+fn queued_comment_does_not_reach_a_reset_recipient() {
+    assert_linked_notice_order("commented", TrackerInterruption::Reset);
+}
+
+#[test]
+fn queued_link_does_not_reach_a_reset_recipient() {
+    assert_linked_notice_order("linked", TrackerInterruption::Reset);
+}
+
+enum TrackerInterruption {
+    None,
+    Retrack,
+    Reset,
+}
+
+fn assert_linked_notice_order(event: &str, interruption: TrackerInterruption) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let (task, [(owner, tracker), (_, peer)]) = tracked_task(&mut app, &project);
+    let workspaces = ["Initial workspace", "Later workspace"]
+        .map(|name| crate::app::tests::project_agent::workspace(&mut app, &project, name));
+    app.link_task_as_user(&json!({"task_id":task,"workspace_id":workspaces[0]}))
+        .unwrap();
+    let (_, writer) = coding_agent(&mut app, &project, "Independent linker");
+    const TOKEN: &str = "linked-notice-test-token";
+    app.test_install_mcp_token(writer.clone(), TOKEN.into());
+    let control = crate::app::mcp::ControlPlane::new(&app);
+    let timer = app.frame_clock.frame(crate::app::mcp::MCP_CONTROL_METHOD);
+    let frame = json!({
+        "task_id":writer, "session_token":TOKEN,
+        "request":{"action":"tracker_link_task","task_id":task,"workspace_id":workspaces[1]},
+    });
+    let store = app.require_store().unwrap().clone();
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+    let (gate, parked) = OffLockGate::new();
+    let before = [&tracker, &peer].map(|agent| task_notice_history(&store, agent, &task));
+    let (ready, later) = std::thread::scope(|scope| {
+        let parked = parked;
+        let mover = scope.spawn(|| {
+            crate::app::tracker::scoped::pause_before_board_notices(gate);
+            handler.call(
+                SessionSender::detached("Move linked task to Ready"),
+                req("tasks.update", json!({"task_id":task,"status":"ready"})),
+            )
+        });
+        parked.wait_for_arrival();
+        assert_eq!(
+            store.load_tracker_task(&task).unwrap().unwrap().status,
+            "ready"
+        );
+        let later = if event == "linked" {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                use crate::app::mcp::{handle_authenticated_mcp_frame, Turn};
+                let mut turn = Turn::take(&control, &timer).await;
+                handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn)
+                    .await
+                    .expect("workspace link receives a reply")
+            })
+        } else {
+            handler.call(
+                SessionSender::detached("Comment after Ready"),
+                req(
+                    "tasks.comment",
+                    json!({"task_id":task,"body":"Later comment"}),
+                ),
+            )
+        };
+        interrupt_tracker(
+            &state,
+            &handler,
+            &project,
+            &owner,
+            &tracker,
+            &task,
+            &interruption,
+        );
+        parked.release();
+        (mover.join().unwrap(), later)
+    });
+
+    assert_eq!(ready["ok"], true, "{ready}");
+    assert_eq!(later["ok"], true, "{later}");
+    let peer_notices = task_notice_history(&store, &peer, &task);
+    assert_eq!(&peer_notices[before[1].len()..], ["ready", event]);
+    let tracker_notices = task_notice_history(&store, &tracker, &task);
+    match interruption {
+        TrackerInterruption::None => {
+            assert_eq!(&tracker_notices[before[0].len()..], ["ready", event])
+        }
+        TrackerInterruption::Retrack => assert_eq!(tracker_notices, before[0]),
+        TrackerInterruption::Reset => assert!(tracker_notices.is_empty()),
+    }
+}
+
+fn interrupt_tracker(
+    state: &crate::app::AppMutex,
+    handler: &crate::app::FrameHandler,
+    project: &str,
+    owner: &str,
+    tracker: &str,
+    task: &str,
+    interruption: &TrackerInterruption,
+) {
+    match interruption {
+        TrackerInterruption::None => {}
+        TrackerInterruption::Retrack => {
+            let mut app = state.lock().unwrap();
+            for action in [
+                BridgeAction::TrackerUntrackTask {
+                    task_id: task.into(),
+                },
+                BridgeAction::TrackerTrackTask {
+                    task_id: task.into(),
+                },
+            ] {
+                app.on_agent_mcp_action(owner, tracker, action).unwrap();
+            }
+        }
+        TrackerInterruption::Reset => {
+            let params = {
+                let app = state.lock().unwrap();
+                let agent = app.entity_agents(owner).unwrap().by_id(tracker).unwrap();
+                json!({
+                    "project_id":project, "entity_id":owner, "agent_id":tracker,
+                    "conversation_id":agent.conversation_id(), "expected_thread_id":agent.thread.id,
+                })
+            };
+            let reply = handler.call(
+                SessionSender::detached("Reset parked notice recipient"),
+                req("conversation.reset", params),
+            );
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+    }
+}

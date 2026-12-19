@@ -1,8 +1,10 @@
 //! Interleaving tests for scoped tracker operations.
 
+mod ancestor_watch;
 mod edits;
 mod linked;
 mod notices;
+mod placement;
 mod publication;
 
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};

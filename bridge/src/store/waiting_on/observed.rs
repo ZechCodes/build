@@ -91,6 +91,8 @@ impl Store {
         remove: &[String],
         actor: &Actor,
     ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        #[cfg(test)]
+        crate::store::reviews::lifecycle::pause_task_activity_save();
         self.in_waiting_on_transaction(|tx| {
             let (task, additional) =
                 save_activity_and_dependencies(tx, task, comments, events, add, remove, actor)?;

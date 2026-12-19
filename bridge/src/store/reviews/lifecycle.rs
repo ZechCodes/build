@@ -18,7 +18,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn pause_task_activity_save() {
+pub(in crate::store) fn pause_task_activity_save() {
     if let Some(gate) = BEFORE_TASK_ACTIVITY_SAVE.with_borrow_mut(Option::take) {
         gate.arrive();
     }

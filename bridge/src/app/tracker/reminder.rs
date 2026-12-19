@@ -29,7 +29,18 @@ use crate::app::{AppState, PendingAgentTurn, TurnText};
 use crate::store::TaskFilter;
 use crate::tracker::{Task, TaskState, STILL_TO_FINISH};
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_REMINDER_TASK_LIST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn after_reminder_task_list_for_test(run: impl FnOnce() + 'static) {
+        AFTER_REMINDER_TASK_LIST.with_borrow_mut(|callback| *callback = Some(Box::new(run)));
+    }
+
     /// An agent reported Complete: tell it what it still holds.
     ///
     /// Quiet about its own failure, for the reason every other automatic
@@ -83,6 +94,10 @@ impl AppState {
         }) else {
             return Vec::new();
         };
+        #[cfg(test)]
+        if let Some(run) = AFTER_REMINDER_TASK_LIST.with_borrow_mut(Option::take) {
+            run();
+        }
         open.into_iter()
             .filter(|task| {
                 STILL_TO_FINISH.contains(&task.status.as_str())

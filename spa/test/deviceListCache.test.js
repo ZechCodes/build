@@ -37,7 +37,7 @@ vi.mock("../src/connection.js", () => ({
 }));
 
 const { App } = await import("../src/app.js");
-const { initDevicePicker, readCachedDevices, refreshDevices } = await import("../src/devices.js");
+const { readCachedDevices, refreshDevices } = await import("../src/devices.js");
 // The one address, read from where both sides of it read it: the writer here
 // and the boot paint (views/gate.js) agree on it because there is one
 // constant, and a test that restated it would stay green while they drifted.
@@ -60,8 +60,10 @@ const hosted = (id, port, revision) => ({ ...online(id), transport: {
   source: "hosted", rtc_allowed: false, origin: `https://127.0.0.1:${port}`, reason: null, assignment_revision: revision,
 } });
 
+const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
+
 beforeEach(() => {
-  document.body.innerHTML = '<div id="devpick"></div>';
+  document.body.innerHTML = '<div id="connection-status"></div>';
   App.devices = [];
   App.accountEpoch = 0;
   App.gated = false;
@@ -70,6 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  unmountConnectionStatus();
   await wipeCache();
   document.head.replaceChildren();
   // Wait for the empty list to reach the real picker before jsdom is torn down.
@@ -162,27 +165,26 @@ describe("the account's device list on disk", () => {
     expect((await readCached(DEVICES_ADDRESS)).value).toEqual([row]);
   });
 
-  it("paints the picker from the cached list while the account pull is late", async () => {
+  it("paints the connection menu from the cached list while the account pull is late", async () => {
     await writeCached(DEVICES_ADDRESS, [{ ...online("dev-cache"), name: "Cached laptop" }]);
     App.devices = [];
     account.fetchDevices.mockImplementation(() => new Promise(() => {}));
 
-    initDevicePicker();
+    mountConnectionStatus();
     void refreshDevices();
 
     await vi.waitFor(() => {
-      expect(document.querySelector(".device-picker-toggle")?.textContent).toContain("All devices");
-      expect(document.querySelector(".device-picker-menu")?.textContent).toContain("Cached laptop");
+      expect(document.querySelector(".connection-menu")?.textContent).toContain("Cached laptop");
     });
   });
 
   it("redraws through a real cache write, announcement, and readback", async () => {
-    initDevicePicker();
+    mountConnectionStatus();
     await writeCached(DEVICES_ADDRESS, [{ ...online("dev-new"), name: "Announced desktop" }]);
 
     await vi.waitFor(() => {
       expect(App.devices.map((device) => device.id)).toEqual(["dev-new"]);
-      expect(document.querySelector(".device-picker-menu")?.textContent).toContain("Announced desktop");
+      expect(document.querySelector(".connection-menu")?.textContent).toContain("Announced desktop");
     });
   });
 });

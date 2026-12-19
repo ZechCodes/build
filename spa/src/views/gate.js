@@ -27,7 +27,8 @@ import {
   awaitingFirstAnswer, contextFor, existingDeviceLifecycle, knownContexts, liveContexts, onDeviceStateChanged,
 } from "../core/deviceContexts.js";
 import { deviceNameOf } from "../core/devicePolicy.js";
-import { markNothingAnswers, paintDevicePicker, readCachedDevices, readPresence, refreshDevices, stopWatchingPresence, watchPresence } from "../devices.js";
+import { markNothingAnswers } from "../connectionStatus.js";
+import { readCachedDevices, readPresence, refreshDevices, stopWatchingPresence, watchPresence } from "../devices.js";
 import { renderAppBehindBridgeGate, renderBridgeBehindAppGate } from "./versionGate.js";
 import { approveDevice, fetchDownloads, lookupDevice, mintInstallCommand } from "../api.js";
 import { currentPlatformKey } from "../core/platform.js";
@@ -63,7 +64,6 @@ function setGate(on) {
   document.body.classList.toggle("gated", on);
   if (on) {
     unmountView();
-    $("#devpick").hidden = true;
     cacheReadersUp = false;
     stopFeed(); // no session to poll — the inbox is hidden while gated
     // The account's presence is the app's cadence (spec rule 6); a gated page
@@ -95,7 +95,7 @@ function restartCacheReaders() {
 /** Whether the reader is standing in the app rather than on a gate screen.
  *  A shell the cache painted is as real as one a session painted, so the gate
  *  screens below never take it away: an account with nothing that can answer
- *  is the mark on the device picker, not a page with the app removed from it.
+ *  is a note in the connection menu, not a page with the app removed from it.
  *  (Both version gates still take the page — a bridge answering in a shape
  *  this tab cannot read is not something the cache can stand in for.) */
 const shellIsPainted = () => App.gated === false;
@@ -134,7 +134,6 @@ async function paintFromCache() {
   // The rail's rows, read off disk for every machine the list names — awaited,
   // so the shell and what is in it land in the same frame.
   await startCacheReaders();
-  paintDevicePicker();
   initInboxRail();
   initToolbar();
   render(); // the hash route survives a reload, so deep links paint from disk too
@@ -187,8 +186,7 @@ function handBackToReader() {
   holding = false;
   gatedDeviceId = null;
   setGate(false);
-  markNothingAnswers(false); // something answered; the picker stops saying nothing does
-  paintDevicePicker();
+  markNothingAnswers(false);
   restartCacheReaders();
   // Which machines the account has, and which of them are up, is read from the
   // api from here on: a late device joins on it, and a machine whose bridge has

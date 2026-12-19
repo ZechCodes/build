@@ -43,7 +43,7 @@ describe("the conversation's header beside the list", () => {
   it("leaves out the way back and the breadcrumb the list beside it already gives", () => {
     expect(head.querySelector("[data-chat-back]")).toBeNull();
     expect(head.querySelector(".chat-head-crumbs")).toBeNull();
-    expect(head.querySelector("[data-chat-layout-menu]")).toBeNull();
+    expect(head.querySelector("[data-layout-menu]")).toBeNull();
     expect(head.textContent).not.toContain("Zimmerman Web");
   });
 
@@ -65,7 +65,7 @@ describe("the conversation's header beside the list", () => {
 });
 
 describe("the conversation's header on a panel of its own", () => {
-  const head = headOf({ layout: "single", crumbs: ["Build", "mint-agent"] });
+  const head = headOf({ layout: "single", hosted: true, crumbs: ["Build", "mint-agent"] });
 
   it("leads with the way back to the list and where the conversation lives", () => {
     expect(head.dataset.chatHeader).toBe("single");
@@ -80,22 +80,21 @@ describe("the conversation's header on a panel of its own", () => {
 
   it("puts the layout menu and the way to the page at the bar's far end", () => {
     const bar = head.querySelector(".chat-head-bar");
-    const layout = bar.querySelector("button[data-chat-layout-menu]");
+    const layout = bar.querySelector("button[data-layout-menu]");
     expect(layout.getAttribute("aria-haspopup")).toBe("menu");
     expect(layout.getAttribute("aria-expanded")).toBe("false");
     expect(layout.title).toBe("Inbox layout");
-    expect(bar.lastElementChild.matches("a[data-chat-open-project]")).toBe(true);
+    expect(bar.querySelector("[data-layout-menu]").previousElementSibling.matches("a[data-chat-open-project]")).toBe(true);
     expect(head.querySelectorAll("[data-chat-open-project]")).toHaveLength(1);
   });
 
-  it("keeps the title, the identity and the controls under the bar", () => {
-    const [bar, who, firstControl] = head.children;
+  it("puts the controls in the bar above the title and identity", () => {
+    const [bar, who] = head.children;
     expect(bar.matches(".chat-head-bar")).toBe(true);
     expect(who.matches(".rail-who")).toBe(true);
     expect(who.querySelector(".chat-head-title").textContent).toBe("Care reconciliation rules");
     expect(who.querySelector(".rail-who-name").textContent).toBe("Reviewer");
-    // The rail's controls stay the head's own children, as its callers find them.
-    expect(firstControl.matches(".rail-tui")).toBe(true);
+    expect(bar.querySelector(".rail-tui")).not.toBeNull();
   });
 });
 
@@ -162,6 +161,7 @@ describe("what the rail knows, as what a head says", () => {
   it("names the project, then the workspace, and opens the workspace's page on this agent", () => {
     expect(chatHeadPlace(WORKSPACE)).toEqual({
       layout: "single",
+      hosted: true,
       scope: { kind: "workspace", label: "mint-agent" },
       crumbs: ["Build", "mint-agent"],
       openHref: "#/device/d1/project/p1/workspace/w1/changes?agent=a1",
@@ -181,7 +181,7 @@ describe("what the rail knows, as what a head says", () => {
 
   it("offers no page to a conversation already standing on it, nor to a kind with no page of its own", () => {
     expect(chatHeadPlace({ ...WORKSPACE, hosted: false }).openHref).toBe("");
-    expect(chatHeadPlace({ ...WORKSPACE, kind: "task" })).toEqual({ layout: "single", scope: null, crumbs: [], openHref: "" });
+    expect(chatHeadPlace({ ...WORKSPACE, kind: "task" })).toEqual({ layout: "single", hosted: true, scope: null, crumbs: [], openHref: "" });
   });
 });
 
@@ -194,7 +194,7 @@ describe("the header's stylesheet", () => {
 
   it("gives the panel under each form the room its head takes", () => {
     expect(ruleOf('.rail-panel:has(> .rail-head[data-chat-header="compact"])')).toContain("--surface-head:");
-    expect(ruleOf('.rail-panel:has(> .rail-head[data-chat-header="single"])')).toContain("--surface-head:");
+    expect(ruleOf('.rail-panel:has(> .rail-head[data-hosted-chat-head])')).toContain("--surface-head:");
   });
 
   it("draws the way to the page in the accent and never in the fill", () => {

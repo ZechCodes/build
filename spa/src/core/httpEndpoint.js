@@ -1,3 +1,13 @@
+/** Display the host of an active endpoint without exposing any other URL parts. */
+export function httpEndpointHostname(endpoint) {
+  if (!endpoint) return null;
+  try {
+    return new URL(endpoint.includes("://") ? endpoint : `https://${endpoint}`).hostname || null;
+  } catch {
+    return null;
+  }
+}
+
 // A stored URL is only a hint. Hosted discovery and every renewal establish
 // authority separately; this function does no DNS lookup or network request.
 export function canonicalBridgeOrigin(input) {

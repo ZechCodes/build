@@ -31,7 +31,7 @@ const toolbarGeometry = (page) => page.evaluate(() => {
   const bar = document.querySelector("#toolbar").getBoundingClientRect();
   const inset = (selector) => document.querySelector(selector).getBoundingClientRect().left - bar.left;
   const inbox = document.querySelector("#inbox-open svg").getBoundingClientRect();
-  return { glyph: inset(".tb-jump svg"), inboxGlyph: inbox.width ? inbox.left - bar.left : null, project: inset(".tb-project"),
+  return { inboxGlyph: inbox.width ? inbox.left - bar.left : null, project: inset(".tb-project"),
     workspaces: inset('[data-select="workspace"]'), height: bar.height };
 });
 
@@ -51,7 +51,7 @@ async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
     const nodes = [toolbar, ...toolbar.querySelectorAll("*")];
     const visibleNodes = nodes.filter((node) => getComputedStyle(node).display !== "none");
     for (let parent = toolbar.parentElement; parent; parent = parent.parentElement) visibleNodes.push(parent);
-    const controls = [".tb-jump", ".tb-project", '[data-select="workspace"]'].map((selector) => toolbar.querySelector(selector));
+    const controls = [".tb-workspace", ".tb-project"].map((selector) => toolbar.querySelector(selector));
     const focused = document.activeElement;
     const scroll = document.querySelector("#console-scroll");
     const scrollTop = scroll?.scrollTop;
@@ -92,7 +92,7 @@ async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
         }),
         paneEdge: !paneVisible || pane.contains(document.elementFromPoint(paneRect.right - 1, paneRect.top + 22)),
         hitNodes: hitNodes.map((node) => node?.id || node?.getAttribute("class") || node?.tagName),
-        separate: target.left >= controls[2].getBoundingClientRect().right,
+        separate: target.left >= controls[1].getBoundingClientRect().right,
         contained: target.left >= bar.left && target.right <= bar.right,
         content: document.querySelector("#dir-rail").getBoundingClientRect().left === bar.left,
         console: document.querySelector('#console-region[data-size="full"]')?.getBoundingClientRect().left ?? bar.left,
@@ -173,30 +173,30 @@ for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
       await captureLayout(page, `docked-inbox-${width}-${theme}-floating.png`);
       expect(floating.inboxGlyph).not.toBeNull();
       expect(floating.project).toBeGreaterThan(floating.inboxGlyph);
-      expect(floating.glyph).toBeGreaterThan(floating.workspaces);
+      expect(floating.workspaces).toBeGreaterThan(floating.project);
       await openLayoutMenu(page);
       const dock = await sampleLayoutChange(page, "one");
       expect(await page.evaluate(() => document.body.dataset.layout)).toBe("one");
       const docked = await toolbarGeometry(page);
       await captureLayout(page, `docked-inbox-${width}-${theme}-docked.png`);
       expect(await page.locator("#inbox-open").isVisible()).toBe(false);
-      const target = await page.locator(".tb-jump").boundingBox();
+      const target = await page.locator(".tb-workspace").boundingBox();
       expect(target.width).toBeGreaterThanOrEqual(44);
       expect(target.height).toBe(44);
       expect(target.x).toBeGreaterThanOrEqual((await page.locator("#toolbar").boundingBox()).x);
       for (const x of [target.x + 0.5, target.x + target.width / 2, target.x + target.width - 0.5]) {
         const hit = await page.evaluate(({ x, y }) => {
           const target = document.elementFromPoint(x, y);
-          return { jump: !!target?.closest(".tb-jump"), node: target?.outerHTML?.slice(0, 140) };
+          return { switcher: !!target?.closest(".tb-workspace"), node: target?.outerHTML?.slice(0, 140) };
         }, { x, y: target.y + target.height / 2 });
-        expect(hit.jump, JSON.stringify({ target, x, hit })).toBe(true);
+        expect(hit.switcher, JSON.stringify({ target, x, hit })).toBe(true);
       }
       const paneEdge = await page.evaluate(() => {
         const pane = document.querySelector("#inbox-rail");
         const rect = pane.getBoundingClientRect();
         window.__paneEdgeHit = false;
         pane.addEventListener("pointerdown", () => { window.__paneEdgeHit = true; }, { once: true });
-        return { x: rect.right - 1, y: document.querySelector(".tb-jump").getBoundingClientRect().top + 22 };
+        return { x: rect.right - 1, y: document.querySelector(".tb-workspace").getBoundingClientRect().top + 22 };
       });
       await page.mouse.click(paneEdge.x, paneEdge.y);
       expect(await page.evaluate(() => window.__paneEdgeHit)).toBe(true);
@@ -204,7 +204,7 @@ for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
       const float = await sampleLayoutChange(page, "workspace");
       expectStableTransition(dock);
       expectStableTransition(float);
-      expect(docked.glyph).toBeGreaterThan(docked.workspaces);
+      expect(docked.workspaces).toBeGreaterThan(docked.project);
       expect(floating.project).toBeGreaterThan(docked.project);
       expect(docked.height).toBe(44);
       // Back in Workspace the panel floats shut and the opener has the focus
@@ -237,7 +237,7 @@ for (const motion of ["no-preference", "reduce"]) {
         console.dataset.size = "full";
         document.querySelector("#console-scroll").scrollTop = 180;
         document.querySelector("#console-focus").focus({ preventScroll: true });
-        window.__keptSwitcher = document.querySelector(".tb-jump");
+        window.__keptSwitcher = document.querySelector(".tb-workspace");
       });
       await settle(page);
       const dock = await sampleLayoutChange(page, "one");
@@ -260,7 +260,7 @@ for (const motion of ["no-preference", "reduce"]) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await settle(page);
       expect(await page.evaluate(() => document.body.dataset.layout)).toBe("one");
-      expect(await page.evaluate(() => document.querySelector(".tb-jump") === window.__keptSwitcher)).toBe(true);
+      expect(await page.evaluate(() => document.querySelector(".tb-workspace") === window.__keptSwitcher)).toBe(true);
       expect(await page.evaluate(() => document.activeElement?.id)).toBe("console-focus");
       expect(await page.locator("#console-scroll").evaluate((scroll) => scroll.scrollTop)).toBe(180);
       expect(await page.evaluate(() => document.querySelector("#console-region").getBoundingClientRect().left))
@@ -276,7 +276,7 @@ for (const width of [390, 900]) {
       await mountNavigationBreadcrumbs(page, basePath, { kind: "project", inboxHeader: true, layout: "one" });
       await settle(page);
       const before = await toolbarGeometry(page);
-      expect(before.glyph).toBeGreaterThan(before.workspaces);
+      expect(before.workspaces).toBeGreaterThan(before.project);
       expect(await page.evaluate(() => [document.body.dataset.layout, document.body.dataset.layoutPref])).toEqual(["workspace", "one"]);
       expect(await page.locator("#inbox-open").isVisible()).toBe(true);
       await page.locator("#inbox-open").tap();

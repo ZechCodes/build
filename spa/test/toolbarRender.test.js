@@ -12,25 +12,20 @@ const parse = (html) => {
   return host;
 };
 
-it("retains separate local and global selectors, and names Jump's platform shortcut", () => {
-  const host = parse(renderer.toolbarHtml(show(project, { platform: "MacIntel" })));
+it("keeps the project breadcrumb and workspace selector with a slot for a contextual action", () => {
+  const host = parse(renderer.toolbarHtml(show(project)));
   const current = host.querySelector('[data-project-return][aria-current="page"]');
   const scoped = host.querySelector('[data-select="workspace"]');
-  const jump = host.querySelector('[data-select="project"]');
   expect(current.getAttribute("href")).toBe(hashFromRoute(project));
   expect(current.querySelector('[aria-hidden="true"][data-kind="project"]')).toBeTruthy();
   expect(scoped.querySelector(".tb-name").textContent).toBe("Workspaces");
-  expect(jump.getAttribute("aria-label")).toBe("Jump");
-  expect(jump.getAttribute("aria-keyshortcuts")).toBe("Meta+K");
-  expect(jump.querySelector("kbd").textContent).toBe("⌘K");
-  expect(jump.querySelector('[aria-hidden="true"] svg')).toBeTruthy();
-  expect(host.querySelector(".toolbar").lastElementChild).toBe(jump);
+  expect([...host.querySelectorAll("button")]).toEqual([scoped]);
   expect(host.querySelector(".tb-right > #tb-verb")).toBeTruthy();
   expect(host.querySelector('[data-select="workspace-actions"]')).toBeNull();
 });
 
 it("puts a stable actions button after the lock and keeps a direct device-qualified return link", () => {
-  const host = parse(renderer.toolbarHtml(show(workspace, { platform: "Linux x86_64", workspaceLock: { locked: true } })));
+  const host = parse(renderer.toolbarHtml(show(workspace, { workspaceLock: { locked: true } })));
   const current = host.querySelector("[data-project-return]");
   const scoped = host.querySelector('[data-select="workspace"]');
   const actions = host.querySelector('[data-select="workspace-actions"]');
@@ -40,7 +35,7 @@ it("puts a stable actions button after the lock and keeps a direct device-qualif
   expect(scoped.getAttribute("aria-label")).toContain("navigation refresh");
   expect(actions.previousElementSibling.matches("[data-workspace-lock]")).toBe(true);
   expect(actions.getAttribute("aria-label")).toBe("Workspace actions");
-  expect(host.querySelector('[data-select="project"] kbd').textContent).toBe("Ctrl+K");
+  expect([...host.querySelectorAll("button:not([data-workspace-lock])")]).toEqual([scoped, actions]);
   expect(host.querySelector("#tb-verb")).toBeNull();
   expect(parse(renderer.toolbarHtml(show(workspace))).querySelector('[data-select="workspace-actions"]')).toBeTruthy();
 });
@@ -74,17 +69,17 @@ it("patches environment identity in place while retaining full accessible names 
   document.body.append(host);
   const link = host.querySelector("[data-project-return]");
   const badge = link.querySelector(".identity-kind");
-  const jump = host.querySelector('[data-select="project"]');
-  jump.focus();
+  const switcher = host.querySelector('[data-select="workspace"]');
+  switcher.focus();
   const environmentIdentity = { key: "device/env", environmentName: "Main environment", projectName: "Build", showEnvironment: true };
   renderer.patchToolbarProjectIdentity(host, { ...shown, environmentIdentity });
   expect(link.getAttribute("aria-label")).toBe("Open project workspace Main environment › Build");
   expect(link.querySelector(".identity-kind")).toBe(badge);
   expect(link.querySelector(".tb-environment").textContent).toBe("Main environment");
-  expect(document.activeElement).toBe(jump);
+  expect(document.activeElement).toBe(switcher);
   renderer.patchToolbarProjectIdentity(host, shown);
   expect(link.querySelector(".tb-environment")).toBeNull();
   expect(link.querySelector(".identity-kind")).toBe(badge);
-  expect(document.activeElement).toBe(jump);
+  expect(document.activeElement).toBe(switcher);
   host.remove();
 });

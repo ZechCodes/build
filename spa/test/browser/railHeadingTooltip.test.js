@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterAll, beforeAll, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { hostedLayoutModule, hostedShellHtml, standHostedLayout } from "./hostedChatShell.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
@@ -12,11 +13,12 @@ const markup = (desktop) => `<div id="shell">${desktop ? '<aside id="inbox-rail"
   </div><div id="console-region"></div>
 </div></div>`;
 
-async function mountRail(page, basePath, { agent = {}, projectPin = false, theme } = {}) {
-  await mountLayout(page, markup(page.viewportSize().width > 600), { basePath });
+async function mountRail(page, basePath, { agent = {}, projectPin = false, theme, hosted = false } = {}) {
+  await mountLayout(page, hosted ? hostedShellHtml() : markup(page.viewportSize().width > 600), { basePath });
   if (theme) await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
-  await loadBrowserModules(page, { rail: "src/core/agentRail.js", cache: "src/core/localCache.js" }, basePath);
-  await page.evaluate(async ({ agent, projectPin }) => {
+  await loadBrowserModules(page, { rail: "src/core/agentRail.js", cache: "src/core/localCache.js", ...hostedLayoutModule }, basePath);
+  if (hosted) await page.evaluate(standHostedLayout);
+  await page.evaluate(async ({ agent, projectPin, hosted }) => {
     const { mountAgentRail } = window.__layoutModules.rail;
     const { writeCached } = window.__layoutModules.cache;
     window.__railRow = {
@@ -36,12 +38,13 @@ async function mountRail(page, basePath, { agent = {}, projectPin = false, theme
     }
     window.__layoutRail = mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId: "layout-device", projectId: "layout-project", entityId: "layout-run",
-      openAgentId: "layout-agent", panelOpen: true,
+      openAgentId: "layout-agent", panelOpen: true, hosted,
+      ...(hosted ? { headerLayout: () => "single" } : {}),
       call: async (method) => method === "models.list"
         ? { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] }
         : { items: [] },
     });
-  }, { agent, projectPin });
+  }, { agent, projectPin, hosted });
   await page.waitForSelector(".rail-head");
 }
 
@@ -67,7 +70,7 @@ it("retains the header controls while cached model changes update the bubble too
 
 for (const width of [1180, 390]) it(`keeps the ${width}px header and controls still through every erased and typed frame`, async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountRail(page, basePath);
+    await mountRail(page, basePath, { hosted: true });
     await page.waitForSelector(".rail-who-work");
     const samples = await page.evaluate(async () => {
       const head = document.querySelector(".rail-head");
@@ -159,7 +162,7 @@ for (const width of [1180, 390]) it(`keeps the ${width}px header and controls st
 
 for (const state of ["starting", "live"]) it(`shimmers Starting on the work line of a topicless ${state} agent`, async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountRail(page, basePath, { agent: { state, topic: "" } });
+    await mountRail(page, basePath, { agent: { state, topic: "" }, hosted: true });
     const work = page.locator(".rail-who-work");
     await work.waitFor({ timeout: 5000 });
     assert.equal(await work.textContent(), "Starting");
@@ -499,7 +502,8 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     const startedAt = Date.now() - 158_000;
     const since = new Date(startedAt).toISOString();
     const surfaces = { shells: [{ id: "shell-1", state: "running", label: "Index files", started_at: startedAt + 80_000 }] };
-    await mountRail(page, basePath, { theme, agent: {
+    // Give the panel the app's hosted layout before measuring the clock.
+    await mountRail(page, basePath, { theme, hosted: true, agent: {
       working: true, turn_open: true, working_time: { since }, surfaces,
     } });
     const lead = page.locator(".rail-status-working");

@@ -2,6 +2,7 @@ import {
   adoptDeviceConnection, blockDeviceConnection, closeQuietly, deviceContextEra, deviceContextIdentity,
 } from "./deviceContexts.js";
 import { httpEndpointFor, httpResourceRoutes, rememberHttpTerminalMode } from "./httpConnections.js";
+import { httpEndpointHostname } from "./httpEndpoint.js";
 import { openHttpSession } from "./httpSession.js";
 import { dispatchChangeEvent, endSubscriptionOpening } from "./changeEvents.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
@@ -29,6 +30,9 @@ export async function openHttpDeviceConnection(deviceId, attempt, { greet, onLos
       onLost(lifetime, error);
     },
   });
+  session.transportSource = selection.source;
+  session.transportHostname = httpEndpointHostname(endpoint.identity.origin);
+  session.transportSelectionKey = selection.key;
   session.onClose(() => endSubscriptionOpening(deviceId, session.call));
   if (!attempt.own(session, closeQuietly)) throw new Error("HTTP attempt superseded");
   await rememberHttpTerminalMode(deviceId, session.terminalTransport, current, selection);

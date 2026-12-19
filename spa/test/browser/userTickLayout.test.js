@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
-it("the grouped ticks consume only the chat's existing left padding", async () => {
+it("reserves a lane for the grouped ticks only when there are user messages", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountLayout(page, '<div class="rail-body" id="scroller"></div>', {
       basePath,
@@ -24,8 +24,7 @@ it("the grouped ticks consume only the chat's existing left padding", async () =
         const column = timeline.getBoundingClientRect();
         const bubble = message.getBoundingClientRect();
         return {
-          containerX: container.x,
-          containerWidth: container.width,
+          scrollportRight: container.x + scroller.clientWidth,
           columnX: column.x,
           columnWidth: column.width,
           messageX: bubble.x,
@@ -36,13 +35,10 @@ it("the grouped ticks consume only the chat's existing left padding", async () =
       nav.remove();
       const absent = geometry();
       timeline.before(nav);
-      const scrollerBox = scroller.getBoundingClientRect();
       const pill = nav.querySelector(".thread-user-tick span").getBoundingClientRect();
       const tick = nav.querySelector(".thread-user-tick").getBoundingClientRect();
       return {
         present, absent,
-        gutterLeft: scrollerBox.left,
-        gutterRight: present.columnX,
         pillLeft: pill.left,
         pillRight: pill.right,
         tickLeft: tick.left,
@@ -50,10 +46,13 @@ it("the grouped ticks consume only the chat's existing left padding", async () =
       };
     });
     expect(measurements.present.columnWidth).toBeGreaterThan(0);
-    expect(measurements.present).toEqual(measurements.absent);
-    expect(measurements.gutterRight - measurements.gutterLeft).toBe(20);
-    expect(measurements.pillLeft).toBeGreaterThanOrEqual(measurements.gutterLeft);
-    expect(measurements.pillRight).toBeLessThanOrEqual(measurements.gutterRight);
+    expect(measurements.present.columnX).toBe(measurements.absent.columnX);
+    expect(measurements.present.messageX).toBe(measurements.absent.messageX);
+    expect(measurements.present.messageWidth).toBeLessThan(measurements.absent.messageWidth);
+    expect(measurements.tickLeft).toBeGreaterThan(measurements.present.messageX + measurements.present.messageWidth);
+    expect(measurements.tickRight).toBeLessThan(measurements.present.scrollportRight);
+    expect(measurements.pillLeft).toBeGreaterThan(measurements.tickLeft);
+    expect(measurements.pillRight).toBeLessThan(measurements.tickRight);
   });
 }, 30_000);
 

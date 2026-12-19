@@ -34,7 +34,7 @@ async function beginScenario(page, name, clicks = []) {
       // The production menu and its handlers, never the controller directly.
       // Workspace puts the panel away, so its opener is pressed to reach the menu.
       if (layoutBefore === "workspace" && !document.body.classList.contains("panel-open")) document.querySelector("#inbox-open").click();
-      document.querySelector("#projects-header [data-layout-menu]").click();
+      document.querySelector("#inbox-header [data-layout-menu]").click();
       document.querySelector(`.layout-menu [data-layout-choice="${layoutBefore === "one" ? "workspace" : "one"}"]`).click();
     }, offset);
   }, { name, clicks });
@@ -46,18 +46,18 @@ function measure(page) {
       const { x, y, width, height, right, bottom } = document.querySelector(selector).getBoundingClientRect();
       return { x, y, width, height, right, bottom };
     };
-    const head = getComputedStyle(document.querySelector("#projects-header"));
-    const button = getComputedStyle(document.querySelector("#inbox-new-project"));
-    const span = document.querySelector("#inbox-new-project span");
+    const head = getComputedStyle(document.querySelector("#inbox-header"));
+    const button = getComputedStyle(document.querySelector("#inbox-add button"));
+    const title = document.querySelector(".inbox-title");
     const range = document.createRange();
-    range.selectNodeContents(span);
+    range.selectNodeContents(title);
     return {
       elapsed: performance.now() - window.__motionCapture.started,
       classes: document.body.className, layout: document.body.dataset.layout,
-      panel: rect("#side-panel"), rail: rect("#inbox-rail"), head: rect("#projects-header"), newProject: rect("#inbox-new-project"),
+      panel: rect("#side-panel"), rail: rect("#inbox-rail"), head: rect("#inbox-header"), creation: rect("#inbox-add button"),
       headerPadding: [head.paddingTop, head.paddingRight, head.paddingBottom, head.paddingLeft],
-      newProjectGap: button.gap, newProjectPadding: [button.paddingLeft, button.paddingRight],
-      labelLines: range.getClientRects().length, labelWhiteSpace: getComputedStyle(span).whiteSpace,
+      creationGap: button.gap, creationPadding: [button.paddingLeft, button.paddingRight],
+      labelLines: range.getClientRects().length, labelWhiteSpace: getComputedStyle(title).whiteSpace,
       toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
     };
   });
@@ -79,7 +79,6 @@ try {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await mountWindowControls(page, basePath, { layout: "one", lights: true });
-    // The labelled New project action belongs to the Projects face.
     await page.locator('[data-inbox-view="projects"]').click();
     await page.mouse.move(1279, 799);
     await page.waitForTimeout(300);
@@ -103,7 +102,7 @@ try {
   await session.close();
   await writeFile(join(output, `${label}-measurements.json`), `${JSON.stringify(evidence, null, 2)}\n`);
   const rows = evidence.captures.map(({ name, before, after }) =>
-    `${name}: ${before.elapsed.toFixed(1)}–${after.elapsed.toFixed(1)}ms, head=${before.head.height}px, top=${before.head.y.toFixed(1)}px, padding=${before.headerPadding.join(" ")}, action gap=${before.newProjectGap}, label lines=${before.labelLines}, layout=${before.layout}`);
+    `${name}: ${before.elapsed.toFixed(1)}–${after.elapsed.toFixed(1)}ms, head=${before.head.height}px, top=${before.head.y.toFixed(1)}px, padding=${before.headerPadding.join(" ")}, action gap=${before.creationGap}, label lines=${before.labelLines}, layout=${before.layout}`);
   await writeFile(join(output, `${label}-measurements.txt`), [
     `Synthetic native controls; production shell and mounted layout menu; ${evidence.motion} motion.`,
     `Node: ${evidence.nodeVersion} (${evidence.nodePath})`,

@@ -12,17 +12,17 @@ const manual = { deviceId: "dev", origin: personal, selected: "http" };
 describe("selection from the committed device record", () => {
   it("keeps legacy and free/manual choices", () => {
     expect(selectDeviceTransport(device(), null, false).kind).toBe("webrtc");
-    expect(selectDeviceTransport(device(), manual, false)).toMatchObject({ kind: "http", origin: personal, wssOnly: false });
+    expect(selectDeviceTransport(device(), manual, false)).toMatchObject({ kind: "http", origin: personal, source: "manual", wssOnly: false });
     const free = device(projection({ source: "personal", origin: personal }));
     expect(selectDeviceTransport(free, null, true).kind).toBe("webrtc");
-    expect(selectDeviceTransport(free, manual, true)).toMatchObject({ kind: "http", origin: personal, wssOnly: false });
+    expect(selectDeviceTransport(free, manual, true)).toMatchObject({ kind: "http", origin: personal, source: "manual", wssOnly: false });
   });
 
   it("chooses hosted or policy-selected personal HTTPS with no RTC terminal fallback", () => {
     const assigned = device(projection({ source: "hosted", origin: hosted, assignment_revision: 1 }));
     expect(selectDeviceTransport(assigned, manual, true)).toMatchObject({ kind: "http", origin: hosted, wssOnly: true });
     const registered = device(projection({ source: "personal", origin: personal, rtc_allowed: false }));
-    expect(selectDeviceTransport(registered, null, true)).toMatchObject({ kind: "http", origin: personal, wssOnly: true });
+    expect(selectDeviceTransport(registered, null, true)).toMatchObject({ kind: "http", origin: personal, source: "personal", wssOnly: true });
   });
 
   it("honors affirmative bootstrap permission and holds with the cached reason after it ends", () => {

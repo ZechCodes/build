@@ -9,9 +9,8 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-// The project name's left edge, as #514 measured it less #1215's 4px: every child of a block
-// stands on it (#516).
-const CONTENT_X = { desktop: 47, phone: 60 };
+// Every child of a project block shares the same content inset from the list.
+const PROJECT_CONTENT_INSET = 37;
 
 
 /** Decode real screenshot pixels at the fold and project-name columns. */
@@ -174,11 +173,13 @@ for (const { label, width, height, hasTouch } of [
       await mountProjectsFace(page, basePath);
       await openRecent(page, "projects-review/build");
       const block = await inspectActiveBlock(page);
-      expect(block.name.x).toBe(CONTENT_X[label]);
-      expect(block.caret.x).toBe(CONTENT_X[label]);
+      const list = await page.locator("#inbox-list").boundingBox();
+      const contentX = list.x + PROJECT_CONTENT_INSET;
+      expect(block.name.x).toBe(contentX);
+      expect(block.caret.x).toBe(contentX);
       expect(block.rows.map((row) => row.key)).toEqual(["workspace:projects-review/build-live",
         "project-agent:projects-review/build", "tracker_task:land-tracker", "tracker_task:release-check", "workspace:projects-review/build-quiet"]);
-      for (const row of block.rows) expect(row.title.x, row.key).toBe(CONTENT_X[label]);
+      for (const row of block.rows) expect(row.title.x, row.key).toBe(contentX);
     }, { width, height, hasTouch });
   }, 60_000);
 
@@ -419,8 +420,7 @@ it("includes the phone safe area in the block's single inset (#540)", async () =
     await openRecent(page, "projects-review/build");
     const block = await inspectActiveBlock(page);
     const list = await page.locator("#inbox-list").boundingBox();
-    // The safe area shifts the floating rail as well as its content inset.
-    expect(block.name.x - list.x).toBe(37 + 20);
+    expect(block.name.x - list.x).toBe(PROJECT_CONTENT_INSET + 20);
     expect(block.caret.x).toBe(block.name.x);
     for (const row of block.rows) expect(row.title.x).toBe(block.name.x);
     expect(block.head.x).toBe(list.x);

@@ -44,8 +44,10 @@ vi.mock("../src/connection.js", () => ({
 }));
 
 vi.mock("../src/core/deviceContexts.js", () => ({
+  openedContext: (deviceId) => ({ session: contexts.sessions.get(deviceId) }),
   liveContexts: () => contexts.live.map((deviceId) => ({
     deviceId,
+    session: contexts.sessions.get(deviceId),
     // The peer link is what measured the path this machine is carrying on.
     peerLink: contexts.paths.has(deviceId) || contexts.restoring.has(deviceId)
       ? { transportPath: () => contexts.paths.get(deviceId) || null, restoring: () => contexts.restoring.has(deviceId) }
@@ -92,6 +94,7 @@ beforeEach(() => {
   App.devices = [{ id: "a", name: "Studio" }, { id: "b", name: "Laptop" }];
   contexts.live = ["a", "b"];
   contexts.paths = new Map();
+  contexts.sessions = new Map();
   contexts.restoring = new Set();
   recovery.states = [];
 });
@@ -297,9 +300,9 @@ describe("the menu behind the ring", () => {
     mountConnectionStatus();
 
     expect(menu().hidden).toBe(true);
-    expect(icon().getAttribute("aria-haspopup")).toBe("menu");
+    expect(icon().getAttribute("aria-controls")).toBe(menu().id);
     expect(icon().getAttribute("aria-expanded")).toBe("false");
-    expect(menu().getAttribute("role")).toBe("menu");
+    expect(menu().getAttribute("role")).toBe("group");
   });
 
   it("opens on a press and shuts on the next one", async () => {
@@ -322,7 +325,7 @@ describe("the menu behind the ring", () => {
     await press();
 
     expect(rows()).toEqual([
-      { name: "Studio", status: "Connected" },
+      { name: "Studio", status: "Transport unknown" },
       { name: "Laptop", status: "Reconnecting" },
     ]);
   });
@@ -335,7 +338,7 @@ describe("the menu behind the ring", () => {
     await press();
 
     expect(rows()).toEqual([
-      { name: "Studio", status: "Connected" },
+      { name: "Studio", status: "Transport unknown" },
       { name: "Laptop", status: "Offline" },
     ]);
   });
@@ -349,9 +352,35 @@ describe("the menu behind the ring", () => {
     await press();
 
     expect(rows()).toEqual([
-      { name: "Studio", status: "Connected WebRTC" },
-      { name: "Laptop", status: "Connected TURN" },
+      { name: "Studio", status: "WebRTC" },
+      { name: "Laptop", status: "TURN" },
     ]);
+  });
+
+  it("uses the active HTTP source and keeps terminal fallback below the transport", async () => {
+    App.devices[0].transport = { source: "personal" };
+    App.devices[1].transport = { source: "hosted" };
+    contexts.sessions = new Map([
+      ["a", { transport: "http", transportSource: "hosted", terminalTransport: "wss" }],
+      ["b", { transport: "http", transportSource: "manual", transportHostname: "foobar.com", terminalTransport: "webrtc" }],
+    ]);
+    mountConnectionStatus();
+    await press();
+    expect(rows().map((row) => row.status)).toEqual(["Tunnel", "foobar.com"]);
+    expect(menu().querySelector('[data-device="b"]').textContent).toContain("Terminal over WebRTC");
+
+    contexts.sessions.set("b", { transport: "http", transportSource: "hosted" });
+    contexts.listener();
+    expect(rows()[1].status).toBe("Tunnel");
+    expect(menu().textContent).not.toContain("foobar.com");
+    contexts.sessions.delete("b");
+    contexts.paths.set("b", "turn");
+    contexts.listener();
+    expect(rows()[1].status).toBe("TURN");
+    contexts.paths.set("b", "direct");
+    contexts.listener();
+    expect(rows()[1].status).toBe("WebRTC");
+    expect(menu().hidden).toBe(false);
   });
 
   it("says the plain word for a machine whose path nothing has measured yet", async () => {
@@ -359,7 +388,7 @@ describe("the menu behind the ring", () => {
     mountConnectionStatus();
     await press();
 
-    expect(rows()[1]).toEqual({ name: "Laptop", status: "Connected" });
+    expect(rows()[1]).toEqual({ name: "Laptop", status: "Transport unknown" });
   });
 
   it("counts a waiting machine down on the same clock the ring uses", async () => {

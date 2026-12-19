@@ -321,7 +321,7 @@ async function openInputVariant(page, name) {
     "new project remote": () => page.locator("#nraddremote").click(),
     "filter menu": () => page.locator(".fmenu-press").click(),
     "workspace refs": () => page.locator("[data-refpicker-toggle]").click(),
-    "toolbar projects": () => page.locator('[data-select="project"]').click(),
+    "toolbar projects": () => page.keyboard.press("Control+k"),
     "toolbar workspaces": () => page.locator('[data-select="workspace"]').click(),
     "task composer": () => page.locator(".fmenu-press").first().click(),
   };

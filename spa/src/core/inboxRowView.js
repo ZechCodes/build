@@ -2,7 +2,8 @@
 // and says when it last spoke; the second says where it lives, with the
 // unread count or a working mark at its end.
 
-import { ICON_MESSAGE_CIRCLE, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_SQUARE_CHECK } from "./icons.js";
+import { harnessIconHtml } from "./harnessIcon.js";
 import { inboxClock } from "./inboxRelativeTime.js";
 import { esc } from "./text.js";
 
@@ -12,8 +13,8 @@ const numbered = (number) => (Number.isSafeInteger(number) ? `#${number}` : null
 const taskPlace = (row) => [numbered(row.parent?.number), numbered(row.number)].filter(Boolean).join(" › ");
 
 const KINDS = Object.freeze({
-  task: { noun: "Task", icon: ICON_SQUARE_CHECK, name: (row) => row.title || row.name, place: taskPlace },
-  chat: { noun: "Chat", icon: ICON_MESSAGE_CIRCLE, name: (row) => row.name, place: (row) => row.detail || "Project" },
+  task: { noun: "Task", icon: () => ICON_SQUARE_CHECK, name: (row) => row.title || row.name, place: taskPlace },
+  chat: { noun: "Chat", icon: (row) => harnessIconHtml(row.provider), name: (row) => row.name, place: (row) => row.detail || "Project" },
 });
 
 const kindOf = (row) => KINDS[row.kind] || KINDS.chat;
@@ -54,7 +55,7 @@ export function inboxRowHtml(row, { group, activeKey, now }) {
   const current = row.key === activeKey ? ' aria-current="page"' : "";
   return `<div class="conversation-row" data-kind="${esc(row.kind)}">
     <button type="button" data-conversation-key="${esc(row.key)}"${current} title="${esc(name)} · ${esc(context)}">
-      <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${status}">${kind.icon}</span>
+      <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${status}">${kind.icon(row)}</span>
       <span class="conversation-name">${esc(name)}</span>${clockHtml(row, now)}
       <span class="conversation-context">${esc(context)}</span>${markHtml(row)}
     </button></div>`;

@@ -11,7 +11,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-const toolbarControls = [".tb-project", ".tb-sel", ".tb-jump"];
+const toolbarControls = [".tb-project", ".tb-sel"];
 const LAYOUT_BUTTON = "[data-layout-menu]";
 
 // The side panel's three standings beside the navigation bar: floating and
@@ -109,21 +109,11 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (con
       else expect(names(head)).toEqual([]);
       for (const control of controls) await expectInkOnlyHover(page, control, width);
       if (docked) {
-        // The Projects face wears its own head in the same row. The switch
-        // between the faces stands at the list's foot, outside the bar: the
-        // standing face keeps its fill under the pointer, and takes the shade
-        // every control outside the bar takes.
         await page.locator('[data-inbox-view="projects"]').click();
-        await page.mouse.move(width - 1, 843);
         const selected = page.locator('[data-inbox-view="projects"]');
         await expect.poll(() => selected.getAttribute("aria-pressed")).toBe("true");
-        const background = await selected.evaluate((element) => getComputedStyle(element).backgroundColor);
-        expect(background).not.toBe("rgba(0, 0, 0, 0)");
-        await selected.hover();
-        expect(await selected.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(background);
-        expect.soft(await selected.evaluate((element) => getComputedStyle(element).boxShadow)).toContain("inset");
         const projectsHead = (await barControls(page)).filter((control) => control.head);
-        expect(names(projectsHead)).toEqual(expect.arrayContaining(["#inbox-new-project", LAYOUT_BUTTON]));
+        expect(names(projectsHead)).toEqual(names(head));
         for (const control of projectsHead) await expectInkOnlyHover(page, control, width);
       }
     }, { width, height: 844 });

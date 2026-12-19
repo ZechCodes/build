@@ -226,6 +226,7 @@ pub(in crate::app::tests) fn test_agent_session_request(
         compaction_policy: None,
         spec,
         root,
+        spawn_root: None,
         choice: ModelChoice {
             provider,
             ..ModelChoice::default()
@@ -237,6 +238,7 @@ pub(in crate::app::tests) fn test_agent_session_request(
             activity_locator: None,
         },
         resume_session_id: None,
+        directory_pins: Vec::new(),
         recovery_context: None,
     }
 }

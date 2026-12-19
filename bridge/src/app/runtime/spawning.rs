@@ -334,8 +334,7 @@ fn claim_available_spawn<'a>(
                 .spawn_may_retire_tabs(key, request.owner)
         {
             let mut app = AgentWrite::guarded(state, timer, app);
-            let reserved = reserve_agent_spawn_in(&mut app, key, request, scoped)
-                .map_err(StartFailure::Failed)?;
+            let reserved = reserve_agent_spawn_in(&mut app, key, request, scoped)?;
             return Ok(SpawnAdmission::Ready(SpawnDecision::Reserved(Box::new(
                 reserved,
             ))));
@@ -409,6 +408,7 @@ pub(in crate::app) fn reserve_agent_spawn(
     request: &AgentSpawnRequest<'_>,
 ) -> Result<ReservedSpawn, String> {
     reserve_agent_spawn_in(&mut AgentWrite::inline(s), key, request, false)
+        .map_err(|error| error.to_string())
 }
 
 /// Take the spawn reservation and read everything the disk work will need.
@@ -429,14 +429,16 @@ fn reserve_agent_spawn_in(
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
     scoped: bool,
-) -> Result<ReservedSpawn, String> {
+) -> Result<ReservedSpawn, StartFailure> {
     let owner = request.owner;
     let agent_id = request.agent_id;
     let conversation_id = request.conversation_id;
     let model_choice = request.model_choice;
     let force_fresh = request.force_fresh;
     if !spawn_target_exists(s, scoped, key, owner, agent_id, conversation_id) {
-        return Err(format!("agent {agent_id} is no longer attached to {owner}"));
+        return Err(StartFailure::Failed(format!(
+            "agent {agent_id} is no longer attached to {owner}"
+        )));
     }
     // A project whose folder was away is loaded again the moment it is back.
     s.revive_parked_projects();
@@ -456,7 +458,7 @@ fn reserve_agent_spawn_in(
         Err(unknown) if crate::router::is_router_agent(agent_id) => {
             s.default_project().map_err(|_| unknown)?
         }
-        Err(unknown) => return Err(unknown),
+        Err(unknown) => return Err(unknown.into()),
     };
     let mut launch = s.agent_launch_for(&project_id)?;
     let harness = crate::harness::harness_for(model_choice.provider);
@@ -483,6 +485,12 @@ fn reserve_agent_spawn_in(
     };
     let issuer = s.live_mcp_issuer(owner, agent_id)?;
     spawn::assert_agent(agent_id);
+    let root = key.root.clone();
+    let cwd = if scoped {
+        key.root.clone()
+    } else {
+        s.agent_process_cwd(owner, &key.root)
+    };
     let carried = if scoped {
         None
     } else {
@@ -514,12 +522,8 @@ fn reserve_agent_spawn_in(
     Ok(ReservedSpawn {
         plan: AgentSpawnPlan {
             launch,
-            root: key.root.clone(),
-            cwd: if scoped {
-                key.root.clone()
-            } else {
-                s.agent_process_cwd(owner, &key.root)
-            },
+            root,
+            cwd,
             agent_id: agent_id.to_string(),
             model_choice: model_choice.clone(),
             recorded_resume_id,
@@ -607,6 +611,8 @@ pub(in crate::app) fn agent_open_request(
     model_choice: &ModelChoice,
     resume_session_id: Option<String>,
     locator: Option<Box<dyn crate::harness::SessionLocator>>,
+    spawn_root: std::path::PathBuf,
+    directory_pins: Vec<crate::delivery::PinnedDirectory>,
 ) -> SessionOpenRequest {
     let known = prepared
         .spec
@@ -618,6 +624,7 @@ pub(in crate::app) fn agent_open_request(
         compaction_policy: prepared.compaction_policy,
         spec: prepared.spec,
         root,
+        spawn_root: Some(spawn_root),
         choice: model_choice.clone(),
         terminal: TerminalOpenOptions {
             size: prepared.pty_size,
@@ -626,6 +633,7 @@ pub(in crate::app) fn agent_open_request(
             activity_locator: locator.map(|locator| (locator, known)),
         },
         resume_session_id,
+        directory_pins,
         recovery_context: None,
     }
 }
@@ -644,8 +652,8 @@ pub(in crate::app) fn open_agent_session(
     let ReservedSpawn { plan, holding } = reserved;
     let owner = &holding.owner;
     let agent_id = &holding.agent_id;
-    let (context, storage) = {
-        let app = state.lock_spawn(timer, key, owner, agent_id, |_| true);
+    let (context, storage, directory_pins) = {
+        let (app, directory_pins) = state.lock_spawn_pinned(timer, key, owner, agent_id);
         if !spawn_target_exists(
             &app,
             !spawn::device(&app),
@@ -663,8 +671,10 @@ pub(in crate::app) fn open_agent_session(
         } else {
             agent_recovery_context(&app, owner, agent_id).map(Some)
         };
-        (context, app.workspaces.storage_anchor())
+        (context, app.workspaces.storage_anchor(), directory_pins)
     };
+    #[cfg(test)]
+    after_spawn_admission::run();
     let choice = plan.model_choice.clone();
     let recovery_context = match context {
         Ok(context) => context,
@@ -678,33 +688,43 @@ pub(in crate::app) fn open_agent_session(
         let deferred = StartFailure::Deferred("Agent checkout is unavailable".into());
         return Err(holding.abandon(state, deferred, timer));
     }
+    let directory_pins = match directory_pins {
+        Ok(pins) => pins,
+        Err(unpinned) => return Err(holding.abandon(state, unpinned, timer)),
+    };
     let cwd = plan.cwd.clone();
     let stands_in = cwd.clone();
-    let opened = plan.probe_and_scaffold().and_then(|ready| {
-        let ReadyToSpawn {
-            compaction_policy,
-            spec,
-            size,
-            locator,
-            resume_session_id,
-            recorded_name_is_gone,
-        } = ready;
-        let mut request = agent_open_request(
-            PreparedAgentLaunch {
+    let opened = plan
+        .probe_and_scaffold_pinned(directory_pins)
+        .and_then(|ready| {
+            let ReadyToSpawn {
                 compaction_policy,
                 spec,
-                pty_size: size,
-            },
-            cwd,
-            &choice,
-            resume_session_id,
-            locator,
-        );
-        request.recovery_context = recovery_context;
-        Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)
-            .map(|(tab, output)| (tab, output, recorded_name_is_gone))
-            .map_err(StartFailure::Failed)
-    });
+                size,
+                locator,
+                spawn_cwd,
+                directory_pins,
+                resume_session_id,
+                recorded_name_is_gone,
+            } = ready;
+            let mut request = agent_open_request(
+                PreparedAgentLaunch {
+                    compaction_policy,
+                    spec,
+                    pty_size: size,
+                },
+                cwd.clone(),
+                &choice,
+                resume_session_id,
+                locator,
+                spawn_cwd,
+                directory_pins,
+            );
+            request.recovery_context = recovery_context;
+            Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)
+                .map(|(tab, output)| (tab, output, recorded_name_is_gone))
+                .map_err(StartFailure::Failed)
+        });
     match opened {
         Ok((mut tab, output, recorded_name_is_gone)) => {
             if let Some(screen) = holding.carried {
@@ -720,6 +740,25 @@ pub(in crate::app) fn open_agent_session(
             }))
         }
         Err(error) => Err(holding.abandon(state, error, timer)),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::app) mod after_spawn_admission {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static NEXT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::app) fn on_next(hook: impl FnOnce() + 'static) {
+        NEXT.with(|next| assert!(next.replace(Some(Box::new(hook))).is_none()));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = NEXT.with(RefCell::take) {
+            hook();
+        }
     }
 }
 

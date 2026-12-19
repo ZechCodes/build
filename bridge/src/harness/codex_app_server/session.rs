@@ -329,6 +329,20 @@ struct SessionCore {
 pub(super) struct SessionLaunchSettings {
     pub recovery: Option<RecoveryContext>,
     pub thread_config: Option<Value>,
+    pub launch_directory: LaunchDirectory,
+}
+
+/// Where the app-server process starts, apart from the checkout its threads
+/// name. A pinned launch starts the process in the pinned directory's
+/// `/proc/self/fd` path, resolved by the child's `chdir` before exec, while
+/// `thread/start` and `thread/resume` carry the logical checkout path so
+/// rollouts, transcript lookup and the model all see the real path.
+#[derive(Default)]
+pub(super) struct LaunchDirectory {
+    pub process_dir: Option<PathBuf>,
+    /// Held open until the process has started, so `process_dir` still names
+    /// the pinned directory when the child changes into it. Never inherited.
+    pub pins: Vec<crate::delivery::PinnedDirectory>,
 }
 
 impl CodexAppServerSession {
@@ -381,6 +395,7 @@ impl CodexAppServerSession {
             SessionLaunchSettings {
                 recovery,
                 thread_config: None,
+                launch_directory: LaunchDirectory::default(),
             },
         )
     }
@@ -423,13 +438,15 @@ impl CodexAppServerSession {
         let events: TerminalEventSink = Arc::new(move |event| {
             let _ = terminal_sender.send(event);
         });
+        let LaunchDirectory { process_dir, pins } = settings.launch_directory;
         let (process, pipes) = AppServerProcess::spawn_with_grace_wait(
             spec,
-            root.clone(),
+            process_dir.unwrap_or_else(|| root.clone()),
             limits.process(),
             Arc::clone(&events),
             wait_for_grace,
         )?;
+        drop(pins);
         let connection = Arc::new(
             AppServerConnection::new(Box::new(pipes.stdin), limits.connection())
                 .with_thread_config(

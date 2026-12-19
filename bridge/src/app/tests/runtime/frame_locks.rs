@@ -1030,6 +1030,8 @@ async fn a_replaced_sessions_late_eof_leaves_the_replacement_tab_alone() {
                 &ModelChoice::default(),
                 None,
                 None,
+                root.clone(),
+                Vec::new(),
             ),
         )
         .expect("the agent tab spawns")

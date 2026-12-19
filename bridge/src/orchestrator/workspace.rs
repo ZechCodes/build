@@ -155,6 +155,8 @@ impl SpawnOptions {
 pub(crate) struct LaunchDirs<'a> {
     pub(crate) scaffold: &'a Path,
     pub(crate) cwd: &'a Path,
+    pub(crate) logical_scaffold: &'a Path,
+    pub(crate) logical_cwd: &'a Path,
 }
 
 impl<'a> LaunchDirs<'a> {
@@ -164,6 +166,8 @@ impl<'a> LaunchDirs<'a> {
         LaunchDirs {
             scaffold: dir,
             cwd: dir,
+            logical_scaffold: dir,
+            logical_cwd: dir,
         }
     }
 }
@@ -467,7 +471,7 @@ impl AgentLaunch {
         self.scaffold_agent_worktree(dirs.scaffold, owner_id)?;
         let writes_where_it_stands =
             crate::harness::harness_for(model_choice.provider).claude_files_where_it_stands();
-        if dirs.scaffold != dirs.cwd && !writes_where_it_stands.is_empty() {
+        if dirs.logical_scaffold != dirs.logical_cwd && !writes_where_it_stands.is_empty() {
             if let Err(error) = ignore_harness_files(dirs.cwd, writes_where_it_stands) {
                 eprintln!("keep harness files out of {}: {error}", dirs.cwd.display());
             }
@@ -478,8 +482,9 @@ impl AgentLaunch {
             resume_session_id,
             owner_id: owner_id.to_string(),
             mcp_session_token: mcp.token.to_string(),
-            cwd: dirs.cwd.to_path_buf(),
-            scaffold: (dirs.scaffold != dirs.cwd).then(|| dirs.scaffold.to_path_buf()),
+            cwd: dirs.logical_cwd.to_path_buf(),
+            scaffold: (dirs.logical_scaffold != dirs.logical_cwd)
+                .then(|| dirs.logical_scaffold.to_path_buf()),
             mcp_surface: mcp.surface,
         };
         let spec = match &self.agent {

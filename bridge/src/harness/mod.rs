@@ -335,7 +335,8 @@ pub trait Harness: Send + Sync {
     /// override it so their concrete process and session types remain private
     /// to the provider module.
     fn open_session(&self, request: SessionOpenRequest) -> Result<OpenedSession, HarnessError> {
-        open_terminal_session(&request.spec, request.root, request.terminal)
+        let root = request.spawn_root.unwrap_or(request.root);
+        open_terminal_session(&request.spec, root, request.terminal)
     }
 
     /// Whether this provider can carry a router session.
@@ -506,9 +507,11 @@ pub struct SessionOpenRequest {
     pub compaction_policy: Option<compaction::AppliedCompactionPolicy>,
     pub spec: HarnessSpec,
     pub root: PathBuf,
+    pub(crate) spawn_root: Option<PathBuf>,
     pub choice: ModelChoice,
     pub terminal: TerminalOpenOptions,
     pub resume_session_id: Option<String>,
+    pub(crate) directory_pins: Vec<crate::delivery::PinnedDirectory>,
     pub(crate) recovery_context: Option<crate::provider_recovery::RecoveryContext>,
 }
 
@@ -1043,6 +1046,7 @@ mod tests {
             compaction_policy: None,
             spec: fake_protocol_spec(),
             root: root.to_path_buf(),
+            spawn_root: None,
             choice: ModelChoice {
                 provider,
                 ..ModelChoice::default()
@@ -1054,6 +1058,7 @@ mod tests {
                 activity_locator: None,
             },
             resume_session_id: None,
+            directory_pins: Vec::new(),
             recovery_context: None,
         }
     }

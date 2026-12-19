@@ -666,6 +666,197 @@ async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
     check_cold_spawn(true);
 }
 
+#[tokio::test]
+async fn cold_spawn_refuses_a_checkout_replaced_during_transcript_lookup() {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let parked = dir.path().join("parked-checkout");
+    let agent = crate::agent::derived_agent_id(A);
+    let (address, launches) = {
+        let mut app = state.lock().unwrap();
+        let address = app.resolve_conversation_address(A, Some(&agent)).unwrap();
+        let launches = super::reset::capture_spawns(&mut app, repo.clone());
+        let parked = parked.clone();
+        let replacement = repo.clone();
+        app.session_locator_factory = Arc::new(move |cwd, _| {
+            fs::rename(cwd, &parked).unwrap();
+            symlink(&replacement, cwd).unwrap();
+            None
+        });
+        (address, launches)
+    };
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+    assert!(
+        launches.lock().unwrap().is_empty(),
+        "cold spawn followed the replacement checkout during transcript lookup"
+    );
+    assert!(
+        !repo.join(".build").exists(),
+        "cold spawn scaffolded through the replacement checkout symlink"
+    );
+    assert!(
+        matches!(&result, Err(crate::delivery::StartFailure::Refused(reason)) if reason.contains("checkout")),
+        "expected a checkout refusal, got {result:?}"
+    );
+    assert!(fs::symlink_metadata(&frozen)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert!(!parked.join(".build").exists());
+    let counts = state.lock().unwrap().session_registry.test_counts();
+    assert_eq!((counts.tabs, counts.claims, counts.tokens), (0, 0, 0));
+}
+
+#[tokio::test]
+async fn cold_spawn_keeps_the_checkout_admitted_before_directory_pinning() {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let parked = dir.path().join("parked-before-pin");
+    let agent = crate::agent::derived_agent_id(A);
+    let (address, launches) = {
+        let mut app = state.lock().unwrap();
+        let address = app.resolve_conversation_address(A, Some(&agent)).unwrap();
+        let launches = super::reset::capture_spawns(&mut app, repo.clone());
+        (address, launches)
+    };
+    let moved_root = root.clone();
+    let moved_to = parked.clone();
+    crate::app::runtime::spawning::after_spawn_admission::on_next(move || {
+        fs::rename(&moved_root, &moved_to).unwrap();
+        fs::create_dir(&moved_root).unwrap();
+    });
+
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+
+    assert!(
+        matches!(&result, Err(crate::delivery::StartFailure::Refused(reason)) if reason.contains("checkout")),
+        "expected a checkout refusal, got {result:?}"
+    );
+    assert!(
+        launches.lock().unwrap().is_empty(),
+        "spawn launched after the admitted checkout name was replaced"
+    );
+    assert!(!parked.join(".build").exists());
+    assert!(
+        !root.join(".build").exists(),
+        "spawn followed the real-directory substitute opened after admission"
+    );
+    let counts = state.lock().unwrap().session_registry.test_counts();
+    assert_eq!((counts.tabs, counts.claims, counts.tokens), (0, 0, 0));
+}
+
+#[tokio::test]
+async fn cold_spawn_uses_its_pinned_checkout_after_revalidation() {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let parked = dir.path().join("parked-after-recheck");
+    let agent = crate::agent::derived_agent_id(A);
+    let (address, launches) = {
+        let mut app = state.lock().unwrap();
+        let address = app.resolve_conversation_address(A, Some(&agent)).unwrap();
+        let launches = super::reset::capture_spawns(&mut app, repo.clone());
+        (address, launches)
+    };
+    let moved_root = root.clone();
+    let moved_to = parked.clone();
+    let replacement = repo.clone();
+    crate::delivery::after_checkout_recheck::on_next(move || {
+        fs::rename(&moved_root, &moved_to).unwrap();
+        symlink(&replacement, &moved_root).unwrap();
+    });
+
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+
+    assert!(matches!(result, Ok(None)));
+    assert_eq!(launches.lock().unwrap().len(), 1);
+    assert!(parked.join(".build").is_dir());
+    assert!(!repo.join(".build").exists());
+    assert!(fs::symlink_metadata(&frozen)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let mut app = state.lock().unwrap();
+    app.retire_tab(&TabKey::agent(&frozen, &agent), "test shutdown");
+}
+
+#[tokio::test]
+async fn cold_spawn_that_cannot_pin_its_checkout_gives_its_reservation_back() {
+    let (dir, repo) = init_repo();
+    let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);
+    let frozen = AppState::canonical_root(&root);
+    let agent = crate::agent::derived_agent_id(A);
+    let (address, launches) = {
+        let mut app = state.lock().unwrap();
+        let address = app.resolve_conversation_address(A, Some(&agent)).unwrap();
+        let launches = super::reset::capture_spawns(&mut app, repo.clone());
+        (address, launches)
+    };
+    // Gone from disk without a cleanup marker: the pin cannot open it.
+    fs::rename(&root, dir.path().join("vanished")).unwrap();
+
+    let result = crate::app::ensure_agent_tab(
+        &state,
+        &frozen,
+        AgentSpawnRequest {
+            owner: A,
+            agent_id: &agent,
+            conversation_id: &address.conversation_id,
+            model_choice: &ModelChoice::default(),
+            force_fresh: false,
+            phase: "test",
+        },
+        &a_frame(&state),
+    );
+
+    assert!(result.is_err(), "expected a pin failure, got {result:?}");
+    assert!(launches.lock().unwrap().is_empty());
+    let counts = state.lock().unwrap().session_registry.test_counts();
+    assert_eq!(
+        (counts.tabs, counts.claims, counts.tokens),
+        (0, 0, 0),
+        "a pin failure must give back the claim and revoke the pending MCP token"
+    );
+}
+
 fn check_cold_spawn(replace: bool) {
     let (dir, repo) = init_repo();
     let (state, _handler, root) = agent_tab_fixture(&repo, dir.path(), A);

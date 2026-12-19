@@ -69,12 +69,14 @@ function workspaceActionError(row, ui) {
 /** Reclaim, where nothing holds the workspace. It removes the workspace, whose
  *  work is already pushed and whose tasks are finished, so it asks nothing
  *  first: the bridge measures again and refuses if that stopped being true. */
+const RECLAIM_PENDING_LABEL = "Reclaiming…";
+
 const reclaimHtml = (row, ui) => {
   if (!row.locked && !row.lifecycle?.reclaimable) return "";
   const pending = ui.reclaiming.has(row.workspaceKey);
   const busy = pending || ui.finishingWorkspaces.has(row.key);
   const hint = row.locked ? ' title="Unlock the workspace to delete it"' : "";
-  return `<button class="btn mini" type="button" data-workspace-reclaim="${esc(row.workspaceKey)}" aria-label="Reclaim workspace ${esc(row.name)}"${hint}${busy || row.locked ? " disabled" : ""}>${pending ? "Reclaiming…" : "Reclaim"}</button>`;
+  return `<button class="btn mini" type="button" data-workspace-reclaim="${esc(row.workspaceKey)}" aria-label="Reclaim workspace ${esc(row.name)}" data-pending-label="${RECLAIM_PENDING_LABEL}"${hint}${busy || row.locked ? " disabled" : ""}><span>${pending ? RECLAIM_PENDING_LABEL : "Reclaim"}</span></button>`;
 };
 
 /** What the workspace weighs, or the quiet placeholder for a size its machine

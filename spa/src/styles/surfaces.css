@@ -260,6 +260,11 @@
 .project-size-pending { opacity:.5; }
 /* Workspace actions sit beside the destination and size. */
 .project-workspace-actions { display:flex; flex:none; align-items:center; gap:4px; }
+/* Keep the title and size columns steady when reclaim starts. */
+.project-workspace-actions [data-workspace-reclaim] { display:inline-grid; }
+.project-workspace-actions [data-workspace-reclaim] > span,
+.project-workspace-actions [data-workspace-reclaim]::after { grid-area:1 / 1; }
+.project-workspace-actions [data-workspace-reclaim]::after { content:attr(data-pending-label); visibility:hidden; }
 .project-page .inbox-entry > .project-workspace-link > .inbox-name { padding-right:0; }
 .project-page .inbox-entry { cursor:pointer; }
 .project-workspace-link { text-decoration:none; }

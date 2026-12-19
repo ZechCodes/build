@@ -228,9 +228,18 @@ for (const { label, width, height } of [
       expect(await reclaimLeft()).toBeGreaterThanOrEqual(before.name.right);
       expect(before.dot.right).toBeLessThan(before.name.left);
       expect(before.dot.top + 4).toBeCloseTo(before.name.top + before.name.height / 2, 1);
+      await captureLayout(page, `inbox-status-dot-${label}-reclaim.png`);
       await reclaim.click();
       await page.waitForFunction(() => document.querySelector("[data-workspace-reclaim]").textContent === "Reclaiming…");
       const pending = await rowLayout(row);
+      expect(await reclaim.evaluate(button => {
+        const range = document.createRange();
+        range.selectNodeContents(button.querySelector("span"));
+        const label = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return label.left >= box.left && label.right <= box.right
+          && label.top >= box.top && label.bottom <= box.bottom;
+      })).toBe(true);
       expect(pending.name).toEqual(before.name);
       expect(pending.dot.left).toBe(before.dot.left);
       expect(await reclaimLeft()).toBeGreaterThanOrEqual(pending.name.right);

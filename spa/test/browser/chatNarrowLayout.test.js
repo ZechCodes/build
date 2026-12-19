@@ -3,8 +3,7 @@
 // column's width and every bubble and paragraph beside it was cut off at the
 // left. Measured in Chromium at 390px with the rail's production styles.
 //
-// Task cards may wrap their titles on a small screen. The agent's own
-// action lines retain their one-line layout.
+// Task notices and action lines share the one-line layout.
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
@@ -102,7 +101,7 @@ it("the conversation fits a 390px phone: nothing scrolls it sideways", async () 
       const overflowing = [...scroller.querySelectorAll(
         // A task line's own parts run past its end on purpose: the line
         // clips them with an ellipsis (#323), so the line is what is measured.
-        ".thread-message, .thread-task-notice, .thread-task-notice-card, .thread-task-action, .viewing-context-chip, .thread-body > p",
+        ".thread-message, .thread-task-notice, .thread-task-action, .viewing-context-chip, .thread-body > p",
       )].filter((element) => element.getBoundingClientRect().right > right + 0.5)
         .map((element) => element.className || element.tagName);
       return { scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth, overflowing,
@@ -125,10 +124,11 @@ function measureTaskLines() {
     const lineHeight = parseFloat(style.lineHeight);
     const number = line.querySelector(".thread-task-number");
     const marks = [...line.querySelectorAll(".thread-task-actor-mark")];
+    const words = line.cloneNode(true);
+    words.querySelectorAll("[aria-hidden=true]").forEach((node) => node.remove());
     return {
-      text: line.textContent.replace(/\s+/g, " ").trim(),
+      text: words.textContent.replace(/\s+/g, " ").trim(),
       notice: line.hasAttribute("data-task-notice"),
-      card: line.matches(".thread-task-notice-card"),
       oneLine: box(line).height <= lineHeight + 1,
       // Nothing inside the line wraps onto a second one either: every part
       // sits inside the line's own band.
@@ -149,7 +149,7 @@ function measureTaskLines() {
 
 const OWN_LINES = ["Moved #320 to “Done”", "Linked #320", "Commented on #321"];
 
-it("fits full task cards and keeps agent actions on one line on a phone", async () => {
+it("keeps task notices and agent actions on one line on a phone", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     const lines = await page.evaluate(measureTaskLines);
@@ -158,14 +158,13 @@ it("fits full task cards and keeps agent actions on one line on a phone", async 
       expect(line, line.text).toMatchObject({
         partsOnOneLine: true, withinRow: true, numberStyled: true, workspaces: 0, underlined: 0,
       });
-      if (line.card) expect(line.clipped, line.text).toBe(false);
-      else expect(line).toMatchObject({ oneLine: true, ellipsis: true });
+      expect(line).toMatchObject({ oneLine: true, ellipsis: true });
     }
     const said = (number) => lines.find((line) => line.text.includes(`#${number} `) || line.text.endsWith(`#${number}`)).text;
-    expect(said(212)).toBe("Moved to In review #212 Fix email classification errors");
-    expect(said(214)).toBe("Comment #214 Fix email classification errors");
-    expect(said(218)).toBe("Comment #218 Fix email classification errors");
-    const olderComment = page.getByRole("link", { name: "Comment #218 Fix email classification errors" });
+    expect(said(212)).toBe("#212 moved to “In review” by Consumer heartbeat");
+    expect(said(214)).toBe("#214 comment from Airlock queue hardener");
+    expect(said(218)).toBe("#218 comment from you");
+    const olderComment = page.getByRole("link", { name: "#218 comment from you" });
     expect(await olderComment.getAttribute("href")).toBe("#/device/device-1/project/proj-1/tasks/task-218");
     expect(lines.map((line) => line.text).join("\n")).not.toContain("do-stream-consumer-heartbeat");
     // This conversation's own agent leads with its verb.
@@ -174,18 +173,18 @@ it("fits full task cards and keeps agent actions on one line on a phone", async 
     );
     // The harness mark rides the line beside the name it marks.
     for (const line of lines.filter((one) => one.notice)) expect(line.marksBesideNumber, line.text).toBe(true);
-    expect(said(219)).toBe("Assigned #219 Fix email classification errors");
+    expect(said(219)).toBe("#219 assigned to Airlock queue hardener by Consumer heartbeat");
   }, PHONE);
 }, 30_000);
 
-it("at desktop width task cards and lines fit without clipping", async () => {
+it("at desktop width task lines fit without clipping", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath);
     await captureLayout(page, "chat-desktop-1280.png");
     const lines = await page.evaluate(measureTaskLines);
     expect(lines).toHaveLength(10);
     for (const line of lines) {
-      if (!line.card) expect(line.oneLine, line.text).toBe(true);
+      expect(line.oneLine, line.text).toBe(true);
       expect(line.clipped, line.text).toBe(false);
     }
   }, DESKTOP);

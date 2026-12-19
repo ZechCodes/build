@@ -6,6 +6,7 @@
 // words arrive on the left, in green, under the conversation they came from;
 // and a message this agent sent out is two lines that open onto what was said.
 import { describe, expect, it } from "vitest";
+import { ICON_USER } from "../src/core/icons.js";
 import { createThreadState, threadHtml, wireThreadArrivals, wireThreadSentMessages } from "../src/core/thread.js";
 
 /// Where the rail drawing the conversation is standing: the machine, and the
@@ -212,8 +213,7 @@ describe("a long arrival", () => {
   });
 });
 
-/// The human's own message, exactly as it was drawn before any of this. The
-/// markup is the assertion: the reader's side of the thread is untouched.
+/// The human's own message wears the user avatar and the delivery receipt.
 ///
 /// The card's empty slots are what the blank lines are — one per thing a
 /// message may carry and this one does not. The task card a hand-off draws
@@ -223,7 +223,7 @@ const USER_MESSAGE_HTML = `<section class="review-thread pane-col">
     <div class="thread-title"><span class="thread-title-text">Conversation <span>1</span></span></div>
     <nav class="thread-user-nav" aria-label="Your messages"><template class="thread-user-nav-source"><button type="button" class="thread-user-tick" data-key="38" data-user-tick-index="0" aria-label="Jump to your message from an earlier time"><span aria-hidden="true"></span></button></template><div class="thread-user-nav-list" data-window-start="0"><button type="button" class="thread-user-tick" data-key="38" data-user-tick-index="0" aria-label="Jump to your message from an earlier time"><span aria-hidden="true"></span></button></div></nav>
     <div class="thread-items thread-timeline"><article class="thread-message thread-comment user chat-msg" data-sequence="38">
-    <span class="thread-avatar chat-avatar" aria-hidden="true">Y</span>
+    <span class="thread-avatar chat-avatar is-user" aria-hidden="true">${ICON_USER}</span>
     <header class="chat-msg-head"><span class="chat-author">You</span></header>
     <div class="thread-comment-card">
       
@@ -487,7 +487,7 @@ describe("a notice Build wrote", () => {
 
     expect(document.querySelector(".thread-from-build")).toBeNull();
     expect(message().classList.contains("from-build")).toBe(false);
-    expect(document.querySelector(".thread-avatar").textContent).toBe("Y");
+    expect(document.querySelector(".thread-avatar.is-user svg.lucide-user")).not.toBeNull();
   });
 
   it("is false-y safe: from_build: false is the reader's own message", () => {

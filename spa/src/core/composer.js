@@ -65,33 +65,36 @@ export function isImageAttachment(mime) {
   return String(mime || "").startsWith("image/");
 }
 
-/// What a paste is asking for.
-///
-/// Files win over text whenever the clipboard holds any: a screenshot copied
-/// out of a viewer carries its own filename as text too, and pasting that
-/// filename is never what was meant. Some sources expose the image only as a
-/// clipboard ITEM rather than a file, so both are read — and one image the
-/// clipboard offers both ways is still one image. `getAsFile()` hands back a
-/// fresh File object each call (Chromium on Linux does), so identity cannot
-/// say two are the same; what a file is called, weighs, and is can.
-// eslint-disable-next-line complexity -- ratchet: pasteIntent is at 13, cap 10 — reduce it, then drop this line
-export function pasteIntent(clipboardData) {
-  if (!clipboardData) return { files: [], asFile: null };
-  const files = [...(clipboardData.files || [])];
-  for (const item of clipboardData.items || []) {
+function mergeClipboardItemFiles(fileList, items) {
+  const files = [...(fileList ?? [])];
+  // Some sources only expose items. For an array-backed clipboard that
+  // supplies both lists, pair shared File references one occurrence at a time.
+  const unmatched = files.slice();
+  for (const item of items ?? []) {
     if (item.kind !== "file") continue;
-    const file = item.getAsFile && item.getAsFile();
-    if (file && !files.some((held) => sameFile(held, file))) files.push(file);
+    const file = item.getAsFile?.();
+    if (!file) continue;
+    const index = unmatched.indexOf(file);
+    if (index === -1) files.push(file);
+    else unmatched.splice(index, 1);
   }
-  if (files.length) return { files, asFile: null };
-  const text = clipboardData.getData ? clipboardData.getData("text/plain") || "" : "";
-  return { files: [], asFile: text.length > LARGE_PASTE_CHARS ? text : null };
+  return files;
 }
 
-/// Whether two File objects describe the same bytes, as far as a paste can
-/// tell without reading them.
-const sameFile = (a, b) =>
-  a === b || (a.name === b.name && a.size === b.size && a.type === b.type && a.lastModified === b.lastModified);
+/// Files win over accompanying text, which can just be the copied filename.
+export function pasteIntent(clipboardData) {
+  if (!clipboardData) return { files: [], asFile: null };
+  const fileList = clipboardData.files;
+  // DataTransfer.files is the file projection of the same ordered items.
+  // Chromium may assign a different lastModified to the bitmap wrapper from
+  // getAsFile(), so use the browser's FileList directly when available.
+  const files = fileList?.length && typeof FileList !== "undefined" && fileList instanceof FileList
+    ? [...fileList]
+    : mergeClipboardItemFiles(fileList, clipboardData.items);
+  if (files.length) return { files, asFile: null };
+  const text = clipboardData.getData?.("text/plain") ?? "";
+  return { files: [], asFile: text.length > LARGE_PASTE_CHARS ? text : null };
+}
 
 /// A pasted wall of text, named so the reviewer can tell two of them apart.
 export function largePasteFile(text, ordinal) {

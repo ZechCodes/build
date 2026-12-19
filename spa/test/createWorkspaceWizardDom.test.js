@@ -99,6 +99,51 @@ describe('workspace wizard pages',()=>{
     dialog().querySelector('[data-create-go]').click();await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledTimes(2));
     expect(mocks.submit.mock.calls[1][0].name).toBe('');
   });
+  it('keeps New Project and New Workspace drafts separate on reopening', async () => {
+    await open({ fixedProject:false });
+    clickTarget('project');
+    name('Workspace draft');
+    await opened.detach();
+
+    await open({ projectOnly:true });
+    expect(dialog().querySelector('#create-work-input').value).toBe('');
+    expect(dialog().querySelector('[data-kind="project"]')).toBeNull();
+    clickTarget('environment');
+    name('Project draft');
+    await opened.detach();
+
+    await open({ fixedProject:false });
+    expect(dialog().querySelector('#create-work-input').value).toBe('Workspace draft');
+    expect(dialog().querySelector('[data-kind="project"]').getAttribute('aria-pressed')).toBe('true');
+    await opened.detach();
+
+    await open({ projectOnly:true });
+    expect(dialog().querySelector('#create-work-input').value).toBe('Project draft');
+    expect(dialog().querySelector('[data-kind="environment"]').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it.each([true, false])('recovers only the matching creation intent with projectOnly=%s', async projectOnly => {
+    const current = snapshot();
+    const workspace = {
+      operationId:'workspace-attempt', createdAt:projectOnly ? 2 : 1, state:'accepted',
+      request:{ method:'workspace.create' },
+      draft:{ target:{ ...current.projects[0], kind:'project', key:'d1/p1' }, name:'Workspace attempt' },
+    };
+    const project = {
+      operationId:'project-attempt', createdAt:projectOnly ? 1 : 2, state:'accepted',
+      request:{ method:'environment.create_project' },
+      draft:{ projectOnly:true, target:{ ...current.environments[0], kind:'environment', key:'d1/e1' }, name:'Project attempt' },
+    };
+    mocks.read.mockResolvedValue({ ...current, attempts:[workspace, project] });
+    await open({ projectOnly, fixedProject:false });
+    expect(dialog().querySelector('#create-work-input').value).toBe(projectOnly ? 'Project attempt' : 'Workspace attempt');
+    dialog().querySelector('[data-create-resume]').click();
+    await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalledWith(expect.objectContaining({
+      operationId:projectOnly ? 'project-attempt' : 'workspace-attempt',
+    })));
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it('restores page-three drafts as page one with target, name, isolation and Advanced intact',async()=>{
     const target={...snapshot().environments[0],kind:'environment',key:'d1/e1'};
     await writeUiRecord(uiAddress({view:'create-workspace',kind:'draft'}),{page:3,target,name:'Retained',isolation:'rift',advancedExpanded:true});
@@ -343,7 +388,7 @@ it('a blank name on an environment target still derives the project name',async(
  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledTimes(1));expect(mocks.submit.mock.calls[0][0].projectName).toBe('Platform 2');expect(mocks.submit.mock.calls[0][0].name).toBe('');
 });
 
-it.each(['insert','remove','reorder'])('restores focused row identity on cache %s rather than reusing its index',async change=>{
+it.each(['insert','remove','reorder'])('keeps keyboard position on cache %s',async change=>{
  const held=snapshot();held.projects.push({id:'p2',deviceId:'d1',name:'Second',sources:[]});mocks.read.mockResolvedValue(held);
  await open({fixedProject:false});
  const focused=dialog().querySelector('[data-create-target]');focused.focus();
@@ -351,10 +396,13 @@ it.each(['insert','remove','reorder'])('restores focused row identity on cache %
  if(change==='remove')held.projects.shift();
  if(change==='reorder')held.projects.reverse();
  mocks.follow();
- await vi.waitFor(()=>expect(focused.isConnected).toBe(false));
  await vi.waitFor(()=>{
-  if(change==='remove')expect(document.activeElement.id).toBe('create-workspace-search');
-  else expect(document.activeElement.textContent).toContain('Payments');
+  const first=dialog().querySelector('[data-create-target]');
+  expect(first.textContent).toContain(change==='insert' ? 'Inserted':'Second');
+  if(change==='remove') {
+   expect(focused.isConnected).toBe(false);
+   expect(document.activeElement.id).toBe('create-workspace-search');
+  } else expect(document.activeElement).toBe(focused);
  });
  if(change!=='remove'){
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));

@@ -7,7 +7,7 @@ export function environmentDraftHtml(state, snapshot) {
   const draft = state.environmentDraft;
   const choices = state.newEnvironmentDevices || [];
   const devices = choices.length > 1 ? `<label for="create-environment-device">Device</label><select id="create-environment-device"><option value="">Choose a device</option>${choices.map(device => `<option value="${esc(device.id)}"${device.id === draft.deviceId ? ' selected' : ''}>${esc(device.name)}</option>`).join('')}</select>` : '';
-  return `<h3 id="create-workspace-title">New environment</h3><p class="sub">Choose folders or Git remotes. Nothing is created until Create workspace.</p>${devices}
+  return `<h3 id="create-workspace-title">New environment</h3><p class="sub">Choose folders or Git remotes. Nothing is created until ${state.projectOnly ? "Create project" : "Create workspace"}.</p>${devices}
     ${folderDraftsHtml(draft.sources, {deviceId:draft.deviceId,snapshot})}
     <label for="create-environment-label">Environment name (optional)</label><input id="create-environment-label" ${fieldTraits('line','next')} value="${esc(draft.name)}">
     <label for="create-environment-isolation">Isolation</label><select id="create-environment-isolation">${isolationOptionsHtml(draft.isolation,null,{inheritLabel:'Inherit device setting'})}</select>`;

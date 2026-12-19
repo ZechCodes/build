@@ -1,5 +1,5 @@
-import { taskNoticeCardOf } from "./taskNoticeCard.js";
-import { isTaskNotice } from "./trackerNotice.js";
+import { chatTaskNoticeOf, isTaskNotice } from "./trackerNotice.js";
+import { threadTaskEvents } from "./threadTaskEvents.js";
 
 // How much of a conversation the reader wants drawn.
 //
@@ -98,7 +98,7 @@ const isOwnTaskAction = (item) => Boolean(item?.data?.task_action);
  *  same reason the action line above is: the narrowest level is for what is
  *  happening to this agent's work, and whether it survives should not depend
  *  on which fields the bridge happens to set on a notice. */
-const isTaskNotification = (item) => isTaskNotice(item.data) || Boolean(taskNoticeCardOf(item.data));
+const isTaskNotification = (item) => isTaskNotice(item.data) || Boolean(chatTaskNoticeOf(item.data));
 
 /** What each level admits. One predicate per level rather than a ladder of
  *  conditionals: a level is a way of reading the thread, and adding one should
@@ -167,14 +167,18 @@ export function detailLevelOfOptionId(optionId) {
 /// reached, every hidden item that follows counts as read too — up to the first
 /// drawn row that has NOT been reached, which is where reading honestly stops.
 ///
+/// A duplicate task delivery follows the same rule as a hidden item. Its
+/// earlier row has been reached by the time this walk can read its sequence.
+///
 /// 0 is the daemon's word for "never read", so it absorbs nothing.
 export function readThroughHiddenItems(read, items, level) {
-  if (!read || level === DEFAULT_LEVEL) return read;
+  if (!read) return read;
+  const { duplicateOf } = threadTaskEvents(itemsAtDetailLevel(items, level));
   let reached = read;
   for (const item of items || []) {
     const sequence = Number(item?.data?.sequence);
     if (!Number.isFinite(sequence) || sequence <= reached) continue;
-    if (itemIsShownAt(item, level)) return reached;
+    if (itemIsShownAt(item, level) && !duplicateOf.has(sequence)) return reached;
     reached = sequence;
   }
   return reached;

@@ -66,13 +66,15 @@ it("shows hidden unread messages above the groups", () => {
   expect(list.querySelector(".conversation-banner").hidden).toBe(true);
 });
 
-it("offers both creation actions through a keyboard menu", () => {
+it("offers three creation actions through a keyboard menu", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   const anchor = document.querySelector("#inbox-add");
   mountInboxAdd(anchor, change);
   anchor.querySelector("button").click();
   const actions = [...anchor.querySelectorAll('[role=menuitem]')];
-  expect(actions.map(item => item.textContent.trim())).toEqual(["New Agent", "New Task"]);
+  expect(actions.map(item => item.textContent.trim())).toEqual(["New Agent", "New Task", "New Project"]);
+  expect(anchor.querySelector("button").getAttribute("aria-label")).toBe("Create an agent, task, or project");
+  expect(actions[2].querySelector(".lucide-folder-plus")).not.toBeNull();
   actions[1].click();
   expect(change).toHaveBeenCalledWith("task");
   vi.unstubAllGlobals();

@@ -111,11 +111,10 @@ describe("who is speaking", () => {
     expect(head.querySelector("time").textContent).toBe("8m");
   });
 
-  it("draws the reader as their initial", () => {
+  it("draws a person glyph for explicit user identity", () => {
     const avatar = dom(chatAvatarHtml({ kind: "user", initial: "z" })).firstElementChild;
-    expect(avatar.classList.contains("chat-avatar")).toBe(true);
-    expect(avatar.getAttribute("aria-hidden")).toBe("true");
-    expect(avatar.textContent).toBe("Z");
+    expect(avatar.matches(".chat-avatar.is-user[aria-hidden=true]")).toBe(true);
+    expect(avatar.querySelector("svg.lucide-user")).not.toBeNull();
   });
 
   it("draws an agent as the harness it runs on", () => {

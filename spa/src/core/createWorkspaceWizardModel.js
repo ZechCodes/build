@@ -96,7 +96,7 @@ function environmentTarget(environment, context, projectTargets) {
 
 function presetTarget(options, context, targets) {
   if (options.environmentId) return targets.find(row => row.kind === "environment" && row.id === options.environmentId && row.deviceId === options.deviceId) || null;
-  return projectPreset(options, context, targets);
+  return options.projectOnly ? null : projectPreset(options, context, targets);
 }
 
 function projectPreset(options, context, targets) {
@@ -120,8 +120,9 @@ function targetSections(projects, environments, query, now) {
   ].filter((row) => row.targets.length);
 }
 
-function emptyText(sections, query, canCreate) {
+function emptyText(sections, query, canCreate, projectOnly) {
   if (sections.length) return "";
+  if (projectOnly) return query?.trim() ? "No matching environments" : "No environments yet";
   if (query?.trim()) return "No matching projects or environments";
   return canCreate ? "No environments or projects yet" : "Add a project from settings first";
 }
@@ -144,16 +145,21 @@ function existingEnvironmentSupported(context, deviceId) {
 }
 export function createWorkspaceWizardModel(options = {}) {
   const context = modelContext(options);
+  const projectOnly = options.projectOnly === true;
+  const inScope = deviceId => !projectOnly || !options.deviceId || deviceId === options.deviceId;
   const projects = context.projects.map((row) => projectTarget(row, context)).sort(byRecency);
-  const environments = context.environments.filter((row) => existingEnvironmentSupported(context,deviceOf(row)))
+  const environments = context.environments.filter(row => inScope(deviceOf(row)) && existingEnvironmentSupported(context, deviceOf(row)))
     .map((row) => environmentTarget(row, context, projects)).sort((left, right) => left.name.localeCompare(right.name));
-  const sections = targetSections(projects, environments, options.query || "", options.now ?? Date.now());
-  const target = presetTarget(options, context, [...projects, ...environments]);
-  const legacy = context.devices.some((row) => !wizardEntrySupported(context,row.id));
+  const selectableProjects = projectOnly ? [] : projects;
+  const sections = targetSections(selectableProjects, environments, options.query || "", options.now ?? Date.now());
+  const target = presetTarget(options, context, [...selectableProjects, ...environments]);
+  const devices = context.devices.filter(row => inScope(row.id));
+  const legacy = devices.some(row => !wizardEntrySupported(context, row.id));
+  const newEnvironmentDevices = devices.filter(row => creationSupportForMethod(options.features?.[row.id], "environment.create"));
   return {
-    sections, target, page: options.newEnvironment && creationSupportForMethod(options.features?.[options.deviceId],"environment.create") ? 2 : 1,
-    newEnvironmentDevices: context.devices.filter(row => creationSupportForMethod(options.features?.[row.id],"environment.create")),
-    emptyText: emptyText(sections, options.query, context.devices.some(row => creationSupportForMethod(options.features?.[row.id],"environment.create"))),
+    sections, target, projectOnly, page: options.newEnvironment && creationSupportForMethod(options.features?.[options.deviceId],"environment.create") ? 2 : 1,
+    newEnvironmentDevices,
+    emptyText: emptyText(sections, options.query, newEnvironmentDevices.length > 0, projectOnly),
     legacyNote: legacy ? "This device needs an update to create environments here" : "",
   };
 }

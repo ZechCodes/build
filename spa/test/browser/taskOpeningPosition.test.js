@@ -179,7 +179,7 @@ async function observeTaskFrames(page) {
         headerCollapsed: head?.hasAttribute("data-collapsed"),
         paneHeight: pane.clientHeight, consoleHeight: document.querySelector("#console-region").offsetHeight,
         viewportTop: top, viewportBottom: viewport.bottom, newestTop: newestBox.top, newestBottom: newestBox.bottom,
-        composerVisible: bar.height > 0 && bar.bottom <= viewport.bottom + 1, barTop: bar.top,
+        composerVisible: bar.height > 0 && Math.abs(bar.bottom - viewport.bottom) <= 1, barTop: bar.top, barBottom: bar.bottom,
         lineOffset: lineBox ? lineBox.top - top : null, lineVisible: Boolean(lineBox && lineBox.top >= top && lineBox.bottom <= viewport.bottom),
         nextId: line?.nextElementSibling?.id, newestVisible: newestBox.top >= top && newestBox.bottom <= viewport.bottom };
     };
@@ -215,7 +215,7 @@ function expectLanding(current, unread) {
     expect(current.lineVisible, JSON.stringify(current)).toBe(true);
     expect(current.nextId).toBe(firstUnreadId);
   } else {
-    expect(current.composerVisible).toBe(true);
+    expect(current.composerVisible, JSON.stringify(current)).toBe(true);
     expect(current.newestVisible, JSON.stringify(current)).toBe(true);
     expect(current.newestBottom).toBeLessThanOrEqual(current.barTop + 1);
   }

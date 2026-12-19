@@ -737,6 +737,11 @@ impl AppState {
             .map(|(run_id, _)| run_id.clone())
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn workspace_of_conversation(&self, entity_id: &str) -> Option<String> {
+        self.workspace_of_conversation_in_project(entity_id, None)
+    }
+
     /// The reverse lookup for a conversation's workspace, when it has one.
     /// Thread pushes keep their existing project scope, including for direct
     /// workspace-id owners. Other reverse reads leave the scope unrestricted.

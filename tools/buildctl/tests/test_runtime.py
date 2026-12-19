@@ -196,3 +196,62 @@ print(output)
         "[redacted]",
         "install failed: cannot write service unit",
     ]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "a.", ".", "/./", "token=fixture secret:fixture password=fixture ",
+        "Bearer fixture ", 'password="fixture" identity=\'fixture\' ',
+        "eyJ-", "-----BEGIN ", "-----END ", "x",
+        "install failed; not installing; ",
+    ],
+    ids=[
+        "dotted-schemes", "dotted-paths", "slash-paths", "fields", "bearer",
+        "quotes", "jwt", "private-key-begin", "private-key-end", "inherited", "recovery",
+    ],
+)
+@pytest.mark.parametrize("width", [512 * 1024, 128], ids=["oversized-line", "short-lines"])
+def test_install_diagnostic_detectors_finish_on_large_input(pattern, width):
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import os
+import sys
+from time import process_time
+
+from buildctl.bridge import install_diagnostic_tail
+
+pattern, width = sys.argv[1], int(sys.argv[2])
+line = pattern * (width // len(pattern))
+line += "x" * (width - len(line))
+if pattern == "x":
+    os.environ["FIXTURE_SECRET"] = pattern * (width // 2)
+diagnostics = (line + "\\n") * (512 * 1024 // width)
+if pattern == "-----END ":
+    diagnostics = "-----BEGIN PRIVATE KEY-----\\n" + diagnostics + "-----END PRIVATE KEY-----\\n"
+start = process_time()
+output = install_diagnostic_tail(diagnostics + "install failed: cannot write service unit")
+elapsed = process_time() - start
+assert elapsed < 1.5, f"formatter used {elapsed:.3f}s of CPU time"
+print(output.splitlines()[-1])
+""", pattern, str(width)],
+        capture_output=True, text=True, timeout=3, check=True,
+    )
+
+    assert result.stdout.splitlines() == ["install failed: cannot write service unit"]
+
+
+@pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
+def test_install_diagnostics_hide_quoted_path_when_opener_is_outside_tail(quote):
+    lines = [
+        f"{quote}/fixture/state/opening",
+        f"fixture-secret-continuation{quote}",
+        *(["diagnostic note"] * 38),
+        "install failed: cannot write service unit",
+    ]
+
+    output = install_diagnostic_tail("\n".join(lines))
+
+    assert "fixture-secret-continuation" not in output
+    assert len(output.splitlines()) == 40
+    assert output.endswith("install failed: cannot write service unit")

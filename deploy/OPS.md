@@ -4,6 +4,13 @@ Recurring checks on the live stack (namespace `8ly`). One-time deploy and
 cutover steps live in [`k8s/CUTOVER.md`](k8s/CUTOVER.md); how to run the stack
 locally is in [`README.md`](README.md).
 
+## `SECRET_KEY` rotations
+
+Set `WEBHOOK_ROTATION_SECRET_KEY` to the current `SECRET_KEY` only while
+rotating production to a new `SECRET_KEY`; leave it absent at all other times.
+Follow [Rotating `SECRET_KEY`](k8s/dev/README.md#rotating-secret_key) for the
+rollout, verification, removal, rollback and backup-retention procedure.
+
 ## Deploying the app
 
 CI's `deploy-app` job runs this on every merge that moves the app tier. Run it

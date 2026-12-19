@@ -78,6 +78,15 @@ spec:
                 secretKeyRef:
                   name: build-app
                   key: SECRET_KEY
+            # Set only while SECRET_KEY rotates: the app secret on the other
+            # side of the change, so the stored key is rewrapped, not replaced.
+            # See ../../OPS.md, "SECRET_KEY rotations".
+            - name: WEBHOOK_ROTATION_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: build-app
+                  key: WEBHOOK_ROTATION_SECRET_KEY
+                  optional: true
             - name: INTERNAL_API_SECRET
               valueFrom:
                 secretKeyRef:

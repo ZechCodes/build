@@ -77,6 +77,9 @@ async function geometry(page) {
       return { x: avatar.left, size: avatar.width, avatarCenter: avatar.top + avatar.height / 2,
         headCenter: head.top + head.height / 2, headRight: head.right, timeRight: time.right, bodyTop: body.top, headBottom: head.bottom };
     });
+    const scrollerLeft = box(scroller).left + scroller.clientLeft;
+    const userEdges = [...scroller.querySelectorAll(".thread-timeline > .chat-msg.user")].slice(0, 2)
+      .map((row) => [box(row).left, box(row).right]);
     const tick = box(select(".thread-user-tick"));
     const railRight = box(scroller).left + scroller.clientLeft + scroller.clientWidth;
     const contentRight = Math.max(...[...scroller.querySelectorAll(".thread-comment-card, .thread-attachment, .thread-quiet-row, .thread-post-actions, .thread-options")]
@@ -85,7 +88,7 @@ async function geometry(page) {
     const activity = box(select(".thread-quiet-row"));
     return {
       heading: heading.left, textEdges, speakers, tick: { left: tick.left, right: tick.right, width: tick.width },
-      railRight, contentRight, attachment: attachment.left, activity: activity.left,
+      scrollerLeft, railRight, userEdges, contentRight, attachment: attachment.left, activity: activity.left,
       scrollbar: scroller.offsetWidth - scroller.clientWidth, horizontalOverflow: scroller.scrollWidth - scroller.clientWidth,
     };
   });
@@ -129,6 +132,11 @@ it.each([
     }
     expect(await row(page, 3).locator(".thread-body").evaluate((body) => body.offsetHeight))
       .toBeGreaterThan(await row(page, 4).locator(".thread-body").evaluate((body) => body.offsetHeight));
+    if (process.env.BUILD_LAYOUT_SCREENSHOTS) console.info(JSON.stringify({ viewport: viewport.width, ...measured }));
+    for (const [left, right] of measured.userEdges) {
+      expect(left).toBe(measured.scrollerLeft);
+      expect(right).toBeCloseTo(measured.railRight, 0);
+    }
     expect(measured.horizontalOverflow).toBe(0);
     expect(measured.scrollbar).toBeGreaterThan(0);
     expect(measured.tick.width).toBeGreaterThanOrEqual(28);

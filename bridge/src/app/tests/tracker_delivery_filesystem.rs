@@ -506,3 +506,106 @@ mod discovery {
         assert_eq!(status(store, &intent), "waiting");
     }
 }
+
+#[test]
+fn accepted_assignment_does_not_reach_a_reset_recipient() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let (owner, agent) = super::project_agent::project_agent(&mut app, &project);
+    let task = filed(&mut app, &project, "Reset before posting");
+    let store = app.tracker_store().unwrap().clone();
+    let state = app.shared();
+    let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    let params = json!({"task_id":task["id"],"assignee":{"kind":"agent","agent_id":agent},"note":"note for the retired thread"});
+    let (accepted, job) = state
+        .lock()
+        .unwrap()
+        .dispatch_deferring("tasks.assign", &params);
+    accepted.unwrap();
+    let intent = store
+        .current_delivery_intent(task["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    let old = state
+        .lock()
+        .unwrap()
+        .agent_conversation(&owner, Some(&agent))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(intent.state, "provisioning");
+    let job = job.expect("assignment deferred the post");
+    let answer = state.lock().unwrap().handle(req(
+        "conversation.reset",
+        json!({"project_id":project,"entity_id":owner,"agent_id":agent,
+            "conversation_id":agent,"expected_thread_id":old}),
+    ));
+    assert_eq!(answer["ok"], true, "{answer:?}");
+    let _done = job.run();
+    let app = state.lock().unwrap();
+    let thread = app.agent_conversation(&owner, Some(&agent)).unwrap();
+    assert_ne!(thread.id, old);
+    assert!(!thread.items.iter().any(|item| matches!(
+        item, crate::thread::ThreadItem::Message(message) if message.body.contains("note for the retired thread")
+    )));
+    assert!(store.operation(&intent.operation_id).unwrap().is_none());
+    assert_eq!(
+        store
+            .load_delivery_intent(&intent.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        "failed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn deferred_agent_add_revalidates_a_retargeted_workspace() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let [a, b] =
+        ["alpha", "beta"].map(|name| super::project_agent::workspace(&mut app, &project, name));
+    let owner = app
+        .workspace_ensure_conversation(&json!({"workspace_id":b}))
+        .unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let [ar, br] = [&a, &b].map(|w| app.workspaces.get(w).unwrap().root.clone());
+    let roster_len = app.runs[&owner].agents.iter().count();
+    let task = filed(&mut app, &project, "Retarget before assignment");
+    let state = app.shared();
+    let handler = super::tracker_scoped::scoped_tracker_handler(&state);
+    std::fs::rename(&ar, ar.with_extension("aside")).unwrap();
+    std::os::unix::fs::symlink(&br, &ar).unwrap();
+    {
+        let app = state.lock().unwrap();
+        let workspace = app.workspaces.get(&a).unwrap();
+        assert!(app
+            .workspace_snapshot_conversation_owner(workspace)
+            .is_none());
+        assert_eq!(
+            app.workspace_conversation_owner(workspace).as_ref(),
+            Some(&owner)
+        );
+    }
+    let answer = handler.call(
+        SessionSender::detached("assignment-alias"),
+        req(
+            "tasks.assign",
+            json!({"task_id":task["id"],"assignee":{"kind":"new_agent","workspace_id":a}}),
+        ),
+    );
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(
+        answer["error"]
+            .to_string()
+            .contains("workspace ownership changed"),
+        "{answer}"
+    );
+    assert_eq!(
+        state.lock().unwrap().runs[&owner].agents.iter().count(),
+        roster_len
+    );
+}

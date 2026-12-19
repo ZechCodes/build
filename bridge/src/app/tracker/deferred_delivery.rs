@@ -159,6 +159,7 @@ impl AppState {
         intent: &mut DeliveryIntent,
     ) -> Result<Option<DeferredGit>, String> {
         let (project, task, target) = self.guard_task_delivery(intent)?;
+        self.capture_existing_delivery_recipient(intent, &project, &target)?;
         if !matches!(target, AssignTarget::NewWorkspace { .. })
             || intent.reservation["materialized"] == true
         {
@@ -307,7 +308,69 @@ impl AppState {
         intent.reservation["agent_id"] = json!(agent);
         intent.reservation["entity_id"] = json!(entity);
         intent.reservation["workspace_id"] = json!(workspace);
+        self.remember_delivery_recipient(intent, &entity, &agent)?;
         self.checkpoint_task_delivery(intent)
+    }
+
+    fn capture_existing_delivery_recipient(
+        &self,
+        intent: &mut DeliveryIntent,
+        project: &str,
+        target: &AssignTarget,
+    ) -> Result<(), String> {
+        if intent.admitted.is_some() || intent.reservation.get("frozen_recipient").is_some() {
+            return Ok(());
+        }
+        if let Some(agent) = self.assignment_recipient(project, target, &intent.reservation) {
+            let entity = self.live_task_delivery_agent(project, &agent)?;
+            self.remember_delivery_recipient(intent, &entity, &agent)?;
+            self.checkpoint_task_delivery(intent)?;
+        }
+        Ok(())
+    }
+
+    fn remember_delivery_recipient(
+        &self,
+        intent: &mut DeliveryIntent,
+        entity: &str,
+        agent: &str,
+    ) -> Result<(), String> {
+        if intent.reservation.get("frozen_recipient").is_none() {
+            let address = self.delivery_recipient_address(entity, agent)?;
+            if intent.reservation.is_null() {
+                intent.reservation = json!({});
+            }
+            intent.reservation["frozen_recipient"] = address;
+        }
+        Ok(())
+    }
+
+    fn delivery_recipient_address(&self, entity: &str, agent: &str) -> Result<Value, String> {
+        let address = self.resolve_conversation_address(entity, Some(agent))?;
+        Ok(json!([
+            entity,
+            agent,
+            address.conversation_id,
+            self.conversation_at(&address)?.id
+        ]))
+    }
+
+    fn guard_delivery_recipient_generation(
+        &self,
+        intent: &DeliveryIntent,
+        project: &str,
+    ) -> Result<(), String> {
+        let Some(saved) = intent.reservation.get("frozen_recipient") else {
+            return Ok(());
+        };
+        let agent = saved[1]
+            .as_str()
+            .ok_or("invalid saved delivery recipient")?;
+        let entity = self.live_task_delivery_agent(project, agent)?;
+        if self.delivery_recipient_address(&entity, agent)? != *saved {
+            return Err("task delivery recipient conversation was reset".into());
+        }
+        Ok(())
     }
 
     fn checkpoint_task_delivery(&self, intent: &DeliveryIntent) -> Result<(), String> {
@@ -340,6 +403,7 @@ impl AppState {
         self.guard_delivery_sender(intent, &project)?;
         let target = AssignTarget::parse(Some(&intent.target))?;
         self.validate_task_delivery_target(&project, &target)?;
+        self.guard_delivery_recipient_generation(intent, &project)?;
         if let Some(agent) = intent.reservation["agent_id"].as_str() {
             let entity = self.live_task_delivery_agent(&project, agent)?;
             if intent.reservation["entity_id"].as_str() != Some(&entity) {

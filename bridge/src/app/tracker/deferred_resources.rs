@@ -1,6 +1,7 @@
 //! Owned resource identities for deferred assignments, independent of RPC slots.
 
 use super::dispatch::AssignTarget;
+use crate::app::scopes::{entered_set, OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::{AppState, DeferredGit};
 use crate::tracker::Actor;
 use crate::workspace::{Workspace, WorkspaceSource};
@@ -117,6 +118,7 @@ impl AppState {
             }
             _ => return Err("assignment does not dispatch to an agent".into()),
         };
+        guard_delivery_run(&entity_id)?;
         let mut params = creating_agent_params(target, actor, creation_id)?;
         params["entity_id"] = json!(entity_id);
         if matches!(target, AssignTarget::NewProjectAgent { .. }) {
@@ -191,6 +193,13 @@ impl AppState {
         {
             return Err("saved task delivery owner no longer matches its target".into());
         }
+        if let Some(workspace) = actual_workspace
+            .as_ref()
+            .and_then(|id| self.workspaces.get(id))
+        {
+            self.guard_delivery_workspace_aliases(workspace)?;
+        }
+        guard_delivery_run(owner)?;
         let mut params = creating_agent_params(target, actor, creation_id)?;
         params["entity_id"] = json!(owner);
         if matches!(target, AssignTarget::NewProjectAgent { .. }) {
@@ -228,6 +237,10 @@ impl AppState {
                 "workspace {workspace_id} is not in project {project_id}"
             ));
         }
+        self.guard_delivery_workspace_aliases(workspace)?;
+        if let Some(owner) = self.workspace_conversation_owner(workspace) {
+            guard_delivery_run(&owner)?;
+        }
         let mut params = creating_agent_params(target, &Actor::User, "conversation")?;
         params["workspace_id"] = json!(workspace_id);
         let conversation = self.workspace_ensure_conversation(&params)?;
@@ -236,6 +249,56 @@ impl AppState {
             .map(str::to_string)
             .ok_or_else(|| "the workspace conversation has no owner".into())
     }
+
+    fn guard_delivery_workspace_aliases(&self, workspace: &Workspace) -> Result<(), String> {
+        let Some(grant) = entered_set() else {
+            return Ok(());
+        };
+        if grant.includes(&ScopeSet::legacy_exclusive()) {
+            return Ok(());
+        }
+        let changed = || "workspace ownership changed during task delivery".to_owned();
+        let physical = std::fs::canonicalize(&workspace.root).map_err(|_| changed())?;
+        if physical != self.cached_snapshot_root(&workspace.root) {
+            return Err(changed());
+        }
+        let mut required = ScopeSet::builder();
+        for alias in self.workspaces.iter().filter(|row| {
+            row.id == workspace.id
+                || std::fs::canonicalize(&row.root).as_ref().ok() == Some(&physical)
+        }) {
+            required = required.exclusive(
+                &OwnerChain {
+                    workspaces: vec![alias.id.clone()],
+                    ..OwnerChain::project(&alias.project_id)
+                },
+                ScopeLevel::Workspace,
+            );
+        }
+        if !grant.includes(&required.build()) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+fn guard_delivery_run(owner: &str) -> Result<(), String> {
+    let Some(grant) = entered_set() else {
+        return Ok(());
+    };
+    let required = ScopeSet::builder()
+        .exclusive(
+            &OwnerChain {
+                record: Some(ScopeKey::Run(owner.into())),
+                ..Default::default()
+            },
+            ScopeLevel::Record,
+        )
+        .build();
+    if !grant.includes(&required) {
+        return Err("workspace conversation owner changed during task delivery".into());
+    }
+    Ok(())
 }
 
 fn creating_agent_params(
@@ -278,8 +341,9 @@ fn creating_agent_params(
 
 #[cfg(test)]
 mod tests {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
     use crate::app::tracker::dispatch::AssignTarget;
-    use crate::app::AppState;
+    use crate::app::{AppMutex, AppState};
     use crate::tracker::Actor;
     use crate::workspace::Workspace;
     use std::path::Path;
@@ -289,6 +353,42 @@ mod tests {
             crate::harness::HarnessContext::resolved(root.join("mcp.sock"), root.to_path_buf())
                 .unwrap();
         AppState::new_unrooted_configured(root.join("worktrees"), "main", true, context)
+    }
+
+    #[test]
+    fn a_workspace_manifest_requires_an_exclusive_workspace_or_project_claim() {
+        let home = tempfile::tempdir().unwrap();
+        let source = home.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        let mut app = state(home.path());
+        let project = app.add_project(source, "main".into());
+        let target = AssignTarget::NewWorkspace {
+            name: None,
+            isolation: None,
+            choice: Default::default(),
+            notify_user: None,
+            agent_name: None,
+        };
+        let saved = app
+            .reserve_deferred_workspace(&project, &target, "manifest", &Actor::User)
+            .unwrap();
+        let workspace: Workspace = serde_json::from_value(saved.clone()).unwrap();
+        let clock = app.frame_clock.clone();
+        let state = AppMutex::new(app);
+        let timer = clock.frame("test.delivery_workspace_manifest");
+        let owner = OwnerChain {
+            task: Some("task".into()),
+            workspaces: vec![workspace.id.clone()],
+            ..OwnerChain::project(&project)
+        };
+        for level in [ScopeLevel::Task, ScopeLevel::Project, ScopeLevel::Workspace] {
+            let set = ScopeSet::builder().exclusive(&owner, level).build();
+            let grant = state.scopes().reserve(timer.family(), set, None).unwrap();
+            let mut app = timer.lock_reserved(&state, grant);
+            let expected = level != ScopeLevel::Task;
+            assert_eq!(app.prepare_deferred_workspace(&saved).is_ok(), expected);
+            assert_eq!(app.workspaces.get(&workspace.id).is_some(), expected);
+        }
     }
 
     #[test]

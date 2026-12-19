@@ -113,6 +113,10 @@ impl AppState {
         let workspace = self.assignment_workspace(&project, target, reservation, agent.as_deref());
         if let Some(workspace) = workspace {
             claims = self.claim_assignment_workspace(claims, &project, &workspace)?;
+        } else if matches!(target, AssignTarget::NewWorkspace { .. }) {
+            // Until the intent has a workspace ID, its project owns the first
+            // manifest write. Detached provisioning later admits the saved ID.
+            claims = claims.exclusive(&OwnerChain::project(&project), ScopeLevel::Project);
         }
         for recipient in task
             .trackers
@@ -158,7 +162,7 @@ impl AppState {
         Some(claims)
     }
 
-    fn assignment_recipient(
+    pub(super) fn assignment_recipient(
         &self,
         project: &str,
         target: &AssignTarget,

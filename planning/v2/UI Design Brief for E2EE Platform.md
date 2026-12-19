@@ -93,6 +93,13 @@ Workspaces, Chat, New workspace and Hide. Workspaces lists every workspace,
 and Chat can open the project conversation without a watched Inbox row.
 Short transitions respect reduced motion.
 
+A section bar highlights edge to edge and folds from a press anywhere on it,
+except on its own Mark all read or project actions button.
+
+A row's unread count sits on its first line, left of the time. An open task
+row has a ⋯ button at the end of its second line; its menu holds a checked
+Watch switch, and turning that off takes the task out of the Inbox.
+
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 
 The paperclip opens a themed ARIA menu with Files or images and, on capable

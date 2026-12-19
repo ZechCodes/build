@@ -1,8 +1,8 @@
 // One Inbox row (#1666): two compact lines. The first names the conversation
-// and says when it last spoke; the second says where it lives, with the
-// unread count or a working mark at its end.
+// and says when it last spoke, beside its unread count or a working mark; the
+// second says where it lives, with the row's menu at its end.
 
-import { ICON_EYE_OFF, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_ELLIPSIS, ICON_SQUARE_CHECK } from "./icons.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { inboxClock } from "./inboxRelativeTime.js";
 import { esc } from "./text.js";
@@ -45,7 +45,8 @@ function markHtml(unread, working) {
   return working ? '<span class="conversation-working" aria-hidden="true"></span>' : "";
 }
 
-const mayUnwatch = (row, unwatch) => unwatch && row.kind === "task" && !row.done && !row.closed;
+/** The menu holds the watch switch, which a finished task no longer offers. */
+const hasMenu = (row, unwatch) => unwatch && row.kind === "task" && !row.done && !row.closed;
 
 /** All values used by the template. Keep destinations and read bounds on the live row. */
 export function inboxRowPresentation(row, { group, activeKey, now, showProject = true, unwatch = false }) {
@@ -62,7 +63,7 @@ export function inboxRowPresentation(row, { group, activeKey, now, showProject =
     clock: clock ? { at: row.lastMessageMs, label: clock.label } : null,
     unread: row.unreadCount > 0 ? row.unreadCount : 0,
     working: Boolean(row.working),
-    unwatch: mayUnwatch(row, unwatch),
+    menu: hasMenu(row, unwatch),
   };
 }
 
@@ -72,10 +73,11 @@ export function inboxRowHtml(row) {
   return `<div class="conversation-row" data-kind="${esc(row.kind)}">
     <button type="button" data-conversation-key="${esc(row.key)}"${current} title="${esc(row.name)} · ${esc(row.context)}">
       <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${row.status}">${kind.icon(row.provider)}</span>
-      <span class="conversation-name">${esc(row.name)}</span>${clockHtml(row.clock)}
-      <span class="conversation-context">${esc(row.context)}</span>${markHtml(row.unread, row.working)}
-    </button>${row.unwatch ? unwatchHtml(row) : ""}</div>`;
+      <span class="conversation-name">${esc(row.name)}</span>
+      <span class="conversation-meta">${markHtml(row.unread, row.working)}${clockHtml(row.clock)}</span>
+      <span class="conversation-context">${esc(row.context)}</span>
+    </button>${row.menu ? menuButtonHtml(row) : ""}</div>`;
 }
 
-const unwatchHtml = (row) => `<button type="button" class="iconbtn conversation-unwatch" data-unwatch="${esc(row.key)}"
-  aria-label="Stop watching ${esc(row.name)}" title="Stop watching">${ICON_EYE_OFF}</button>`;
+const menuButtonHtml = (row) => `<button type="button" class="iconbtn conversation-menu" data-row-menu="${esc(row.key)}"
+  aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(row.name)}" title="Actions">${ICON_ELLIPSIS}</button>`;

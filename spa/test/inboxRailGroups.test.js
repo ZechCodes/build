@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { renderInboxGroups, mountInboxAdd } from "../src/core/inboxGroupView.js";
+import { closeInboxRowMenu, renderInboxGroups, mountInboxAdd } from "../src/core/inboxGroupView.js";
 
 const row = { kind: "chat", key: "a", name: "Agent <strong>", project: "Build", unreadCount: 4 };
 let list, model, change;
@@ -246,4 +246,78 @@ it("announces what a Mark all read pass did", () => {
   expect(notice.textContent).toBe("Marked 2 conversations read");
   renderInboxGroups(list, model);
   expect(notice.hidden).toBe(true);
+});
+
+const task = { kind: "task", key: "t", title: "Ship it", name: "#7 Ship it", number: 7, project: "Build", unreadCount: 2, lastMessageMs: 1000 };
+const opener = (key = "t") => list.querySelector(`[data-row-menu="${key}"]`);
+const rowMenu = () => document.querySelector('body > [role="menu"]');
+
+it("keeps the count on the first line beside the time, and the menu button outside the row's own button", () => {
+  model.groups.unread = [task, row];
+  renderInboxGroups(list, { ...model, onUnwatch: change });
+  expect([...list.querySelector(".conversation-meta").children].map(each => each.className || each.localName))
+    .toEqual(["conversation-count", "time"]);
+  expect(opener().getAttribute("aria-label")).toBe("Actions for Ship it");
+  expect(opener().getAttribute("aria-expanded")).toBe("false");
+  expect(opener().parentElement.matches(".conversation-row")).toBe(true);
+  expect(opener("a")).toBeNull();
+  expect(list.querySelector(".lucide-eye, .lucide-eye-off")).toBeNull();
+});
+
+it("turns Watch off from the row's menu without opening the row", () => {
+  const onUnwatch = vi.fn();
+  model.groups.unread = [task];
+  renderInboxGroups(list, { ...model, onUnwatch });
+  opener().click();
+  const toggle = rowMenu().querySelector('[role="menuitemcheckbox"]');
+  expect(toggle.textContent).toContain("Watch");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(opener().getAttribute("aria-expanded")).toBe("true");
+  toggle.click();
+  expect(onUnwatch).toHaveBeenCalledExactlyOnceWith("t");
+  expect(change).not.toHaveBeenCalled();
+  expect(rowMenu()).toBeNull();
+  expect(opener().getAttribute("aria-expanded")).toBe("false");
+});
+
+it("shuts the row menu on a second press and on Escape, with focus back on its button", () => {
+  model.groups.unread = [task];
+  renderInboxGroups(list, { ...model, onUnwatch: change });
+  const pressOpener = () => {
+    opener().dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    opener().click();
+  };
+  pressOpener();
+  expect(rowMenu()).not.toBeNull();
+  pressOpener();
+  expect(rowMenu()).toBeNull();
+  opener().focus();
+  press(opener(), "ArrowDown");
+  expect(document.activeElement.getAttribute("role")).toBe("menuitemcheckbox");
+  press(document.activeElement, "Escape");
+  expect(rowMenu()).toBeNull();
+  expect(document.activeElement).toBe(opener());
+});
+
+it("keeps the row menu open across a repaint and shuts it when its row leaves or the pane hides", () => {
+  const watching = { ...model, onUnwatch: change };
+  model.groups.unread = watching.groups.unread = [task];
+  renderInboxGroups(list, watching);
+  opener().click();
+  watching.groups.unread = [{ ...task, unreadCount: 3 }];
+  renderInboxGroups(list, watching);
+  expect(rowMenu()).not.toBeNull();
+  expect(opener().getAttribute("aria-expanded")).toBe("true");
+  watching.groups.unread = [];
+  renderInboxGroups(list, watching);
+  expect(rowMenu()).toBeNull();
+  watching.groups.unread = [task];
+  renderInboxGroups(list, watching);
+  opener().click();
+  closeInboxRowMenu(list);
+  expect(rowMenu()).toBeNull();
+  opener().click();
+  list.replaceChildren();
+  renderInboxGroups(list, watching);
+  expect(rowMenu()).toBeNull();
 });

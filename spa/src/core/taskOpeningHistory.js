@@ -1,53 +1,99 @@
+import { App } from "../appState.js";
+import { deviceSession } from "./deviceReconnect.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
 
-// Advance through older unread pages as each cursor lands. Give a failed
-// cursor one delayed retry. Cache paints never reset an attempt budget.
 const RETRY_DELAY_MS = 300;
 const MAX_CONSECUTIVE_FAILURES = 2;
+const MAX_RETAINED_TASKS = 64;
+const budgets = new Map();
 
-export function createTaskOpeningHistory({ selection, read, eligible, generationOf }) {
-  const attempted = new Set();
+function pruneBudgets() {
+  for (const [key, budget] of budgets) {
+    if (budgets.size <= MAX_RETAINED_TASKS) break;
+    if (!budget.listeners.size) budgets.delete(key);
+  }
+}
+
+function taskBudget(key, session) {
+  const held = budgets.get(key);
+  const budget = held && held.session === session ? held : {
+    session, attempts: new Map(), failures: 0, pending: null, listeners: new Set(),
+  };
+  budgets.delete(key);
+  budgets.set(key, budget);
+  return budget;
+}
+
+function retryDelay(attempt) {
+  if (!attempt) return 0;
+  if (attempt.count !== 1 || !attempt.retryAt) return null;
+  return Math.max(0, attempt.retryAt - Date.now());
+}
+
+function settle(budget, attempt, written) {
+  if (budget.pending !== attempt) return;
+  budget.pending = null;
+  budget.failures = written ? 0 : budget.failures + 1;
+  if (!written) attempt.retryAt = Date.now() + RETRY_DELAY_MS;
+  for (const listener of [...budget.listeners]) listener();
+}
+
+// Share the automatic budget when the reader switches between the task's
+// two surfaces. The active mount still owns each read and its cache fence.
+export function createTaskOpeningHistory({ deviceId, projectId, taskId }, { selection, read, eligible }) {
+  let owner, key;
+  let activeAttempt;
   let timer;
   let disposed = false;
-  let pending = false;
-  let failures = 0;
-  let generation = generationOf();
 
-  const current = (key, owner) => !disposed && owner === generationOf() && eligible() && selection()?.key === key;
+  function detach() {
+    clearTimeout(timer);
+    if (!owner) return;
+    owner.listeners.delete(advance);
+    settle(owner, activeAttempt, false);
+    owner = null;
+    pruneBudgets();
+  }
 
-  async function load({ cursor, key }, owner, retry) {
-    if (!current(key, owner)) return;
-    pending = true;
-    const written = await read(cursor);
-    pending = false;
-    if (owner === generationOf()) failures = written ? 0 : failures + 1;
-    if (!retry && failures === 1 && current(key, owner) && !written) {
-      timer = setTimeout(() => { void load({ cursor, key }, owner, true); }, RETRY_DELAY_MS);
-    }
-    advance();
+  function bind() {
+    const nextKey = JSON.stringify([App.accountEpoch, deviceId, projectId, taskId]);
+    const session = deviceSession(deviceId);
+    if (owner && key === nextKey && owner.session === session) return;
+    detach();
+    key = nextKey;
+    owner = taskBudget(key, session);
+    owner.listeners.add(advance);
+    pruneBudgets();
+  }
+
+  function load(next, previous) {
+    const budget = owner;
+    const attempt = { count: (previous?.count || 0) + 1, retryAt: 0 };
+    budget.attempts.set(next.key, attempt);
+    budget.pending = activeAttempt = attempt;
+    void read(next.cursor).then(
+      (written) => settle(budget, attempt, written),
+      () => settle(budget, attempt, false),
+    );
   }
 
   function advance() {
-    if (disposed || pending || !eligible()) return;
-    const nextGeneration = generationOf();
-    if (nextGeneration !== generation) {
-      attempted.clear();
-      failures = 0;
-      generation = nextGeneration;
-    }
+    if (disposed || !eligible()) return;
     const next = selection();
-    if (!next || attempted.has(next.key) || failures >= MAX_CONSECUTIVE_FAILURES) return;
-    attempted.add(next.key);
+    if (!next) return;
+    bind();
+    if (owner.pending || owner.failures >= MAX_CONSECUTIVE_FAILURES) return;
+    const previous = owner.attempts.get(next.key);
+    const delay = retryDelay(previous);
+    if (delay === null) return;
     clearTimeout(timer);
-    void load(next, generation, false);
+    if (delay > 0) timer = setTimeout(advance, delay);
+    else load(next, previous);
   }
 
   return {
     advance,
-    dispose() {
-      disposed = true;
-      clearTimeout(timer);
-    },
+    dispose() { disposed = true; detach(); },
   };
 }
 

@@ -1093,8 +1093,43 @@ it.each([true, false])("retries failed unread history once between paints (succe
   }
 });
 
+it("shares automatic unread recovery when switching between task chat and the task page", async () => {
+  carriesTimelinePaging = true;
+  const over = { watched: true, unread_count: 2, read_through: comment(1).id };
+  const window = { ...record(over, [comment(5, { body: "Head" })]), has_more: true, next_cursor: "older" };
+  const local = await import("../src/core/localCache.js");
+  await local.writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), window);
+  const earlier = vi.fn(async () => { throw new Error("History unavailable"); });
+  call = vi.fn((method, params) => {
+    if (method !== "tasks.get") return Promise.resolve({});
+    return params.before ? earlier() : new Promise(() => {});
+  });
+  mount();
+  await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(1));
+  chat.dispose();
+
+  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+  const page = mountTaskPage(host, {
+    deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY, taskId: "task-1",
+    callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }), navigate() {},
+  });
+  try {
+    await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(2));
+  } finally {
+    page.dispose();
+  }
+  mount();
+  await vi.waitFor(() => expect(messages()).toContain("Head"));
+  await new Promise((done) => setTimeout(done, 500));
+  expect(earlier).toHaveBeenCalledTimes(2);
+  host.querySelector("[data-task-chat-earlier]").click();
+  await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(3));
+});
+
 it("fences an outstanding unread page when navigation leaves the task", async () => {
   carriesTimelinePaging = true;
+  carriesWatching = true;
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const over = { watched: true, unread_count: 2, read_through: comment(1).id };
   const window = { ...record(over, [comment(5, { body: "Head" })]), has_more: true, next_cursor: "older" };
   const local = await import("../src/core/localCache.js");
@@ -1118,4 +1153,6 @@ it("fences an outstanding unread page when navigation leaves the task", async ()
   const saved = await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1");
   expect(saved.next_cursor).toBe("older");
   expect(saved.timeline.map((row) => row.body)).toEqual(["Head"]);
+  expect(saved.task.read_through).toBe(over.read_through);
+  expect(listed("tasks.read_through")).toHaveLength(0);
 });

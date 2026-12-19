@@ -35,7 +35,6 @@ import "../styles/taskChat.css";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { onBridgeGreeted } from "./changeEvents.js";
-import { deviceSession } from "./deviceReconnect.js";
 import { subscribeCache } from "./localCache.js";
 import { readTaskRecord, taskAddress, taskRecordAt } from "./trackerCache.js";
 import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache.js";
@@ -146,10 +145,9 @@ export function mountTaskChat(host, options) {
     visit, context, shown, session, onSettled: () => readMarks.schedule(),
   });
   const reads = createTaskChatReads(state, { host: transcript.scroller });
-  const openingHistory = createTaskOpeningHistory({
+  const openingHistory = createTaskOpeningHistory(state, {
     selection: () => openingSelection,
-    generationOf: () => deviceSession(state.deviceId),
-    eligible: () => !visit.first() && visit.pending(),
+    eligible: () => shown() && !visit.first() && visit.pending(),
     read: (cursor) => reads.readOlder(cursor, { quiet: true }),
   });
   const readMarks = createTaskChatReadMarks(state, {
@@ -284,6 +282,7 @@ export function mountTaskChat(host, options) {
     /** The shell showed or hid the chat without unmounting it. */
     visibilityChanged() {
       transcript.visibilityChanged();
+      openingHistory.advance();
       readMarks.schedule();
     },
     dispose() {

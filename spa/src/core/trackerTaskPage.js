@@ -1138,9 +1138,8 @@ export function mountTaskPage(host, options) {
   }
 
   let olderHistoryRead = null;
-  const openingHistory = createTaskOpeningHistory({
+  const openingHistory = createTaskOpeningHistory(state, {
     selection: () => openingSelection,
-    generationOf: () => deviceSession(state.deviceId),
     eligible: () => Boolean(timelineOpening) && !visit.first() && visit.pending(),
     read: () => readOlderHistory({ quiet: true }),
   });
@@ -1592,8 +1591,7 @@ export function mountTaskPage(host, options) {
       ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
       initialView: continuingReviewComments || state.commentId ? "comments" : null,
       feedbackHost: host.querySelector('[data-review-feedback-host]'), task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
-      generationOf: () => deviceSession(state.deviceId),
-      keepReadingPlace: paintReviewKeepingPlace,
+        keepReadingPlace: paintReviewKeepingPlace,
     });
   }
 

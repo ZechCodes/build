@@ -64,19 +64,28 @@ impl AppState {
     /// Snapshot producers use the catalog service's completed observation;
     /// rendering canonical config cannot schedule a new CLI probe.
     pub(in crate::app) fn models_list_snapshot(&self) -> Value {
+        self.capture_models_list()()
+    }
+
+    pub(in crate::app) fn capture_models_list(&self) -> impl FnOnce() -> Value + Send + 'static {
         let catalogs = self.cli_readings.catalog_snapshot();
-        let selected = catalogs
-            .iter()
-            .find(|row| row.id == self.default_harness)
-            .expect("the installed catalog includes every provider");
-        json!({
-            "models": selected.models,
-            "efforts": selected.efforts,
-            "default_provider": self.default_harness,
-            "agent_modes": self.agent_modes,
-            "providers": *catalogs,
-            "role_models": self.role_models,
-        })
+        let default_harness = self.default_harness;
+        let agent_modes = self.agent_modes;
+        let role_models = self.role_models.clone();
+        move || {
+            let selected = catalogs
+                .iter()
+                .find(|row| row.id == default_harness)
+                .expect("the installed catalog includes every provider");
+            json!({
+                "models": selected.models,
+                "efforts": selected.efforts,
+                "default_provider": default_harness,
+                "agent_modes": agent_modes,
+                "providers": *catalogs,
+                "role_models": role_models,
+            })
+        }
     }
 
     /// What `list_harnesses` answers: every harness this bridge can run, what

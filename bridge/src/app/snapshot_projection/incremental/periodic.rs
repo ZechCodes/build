@@ -48,7 +48,7 @@ impl AppState {
         let board = capture_board(self);
         let workspaces = capture_workspaces(self, &cache, changed);
         let details = self.capture_workspace_snapshot_details(&base, changed, &mut captures);
-        let inputs = ListInputs::capture(self);
+        let models = self.capture_models_list();
         let facts = self.capture_periodic_facts(&base.facts, changed);
         let delta = self.prepare_native_project_snapshots(delta, &base);
         let delta = self.prepare_observation_inputs(delta, &base);
@@ -68,6 +68,11 @@ impl AppState {
             "full"
         };
         let assemble = Box::new(move || {
+            let inputs = ListInputs {
+                projects: projects.iter().map(|row| row.project_id.clone()).collect(),
+                settings: layout.settings.clone(),
+                models: models(),
+            };
             let mut facts = facts();
             let digests = captures.render();
             runs(&mut cache, &mut facts, &digests);

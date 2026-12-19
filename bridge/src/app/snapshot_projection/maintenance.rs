@@ -250,6 +250,7 @@ mod tests {
         for stage in ["dispatch", "source index", "terminal rows"] {
             assert!(calls.contains(&stage), "missing {stage}: {calls:?}");
         }
+        eprintln!("{line}");
         assert!(line.contains("outcome=accepted"), "{line}");
         for phase in ["capture_ms=", "install_ms=", "publish_ms="] {
             let ms: f64 = line

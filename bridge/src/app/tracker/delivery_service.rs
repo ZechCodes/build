@@ -5,7 +5,7 @@ use super::StoredAnswer;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{DeliveryClaim, DeliveryIntent, Store};
-use crate::timing::FrameTimer;
+use crate::timing::{FrameClock, FrameTimer};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -14,15 +14,15 @@ impl AppState {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let Some(wakeup) = state
-            .lock()
-            .unwrap()
-            .store
-            .as_ref()
-            .map(|store| Arc::clone(&store.waiting_on_wakeup))
-        else {
-            return;
+        let (store, clock) = {
+            let app = state.lock().unwrap();
+            let Some(store) = app.store.clone() else {
+                return;
+            };
+            (store, app.frame_clock.clone())
         };
+        let wakeup = store.waiting_on_wakeup.clone();
+        spawn_review_delivery_service(&runtime, Arc::downgrade(state), store, clock);
         let weak = Arc::downgrade(state);
         runtime.spawn(async move {
             loop {
@@ -60,7 +60,6 @@ pub(in crate::app) fn delivery_step(
         (store, app.frame_clock.clone(), app.archived_project_keys())
     };
     let timer = clock.frame("tasks.delivery_service");
-    let review = drain_review_outboxes(&state);
     let notice =
         super::delivery_notices::pump_scoped_delivery_notice(&state, &timer, &store, &excluded);
     let delivery = DeliverySweep {
@@ -70,24 +69,68 @@ pub(in crate::app) fn delivery_step(
     }
     .run(page_size, &excluded);
     DeliveryRunner::drain(&state, &timer);
-    Some(
-        review
-            .and(delivery)
-            .and_then(|delivered| notice.map(|notified| delivered || notified)),
-    )
+    Some(delivery.and_then(|delivered| notice.map(|notified| delivered || notified)))
 }
 
-/// Review outboxes still share maintenance effects with unrelated recipients.
-/// If they cannot enter Device immediately, still try individual assignments.
-fn drain_review_outboxes(state: &AppMutex) -> Result<(), String> {
-    let Ok(mut app) = state.try_scoped(
-        "tasks.delivery.review_outboxes",
-        ScopeSet::legacy_exclusive(),
-    ) else {
-        return Ok(());
-    };
-    app.drain_review_verdict_deliveries()?;
-    app.drain_review_revision_dispatches()
+/// The review outboxes have legacy Device writes. Put their wait on a
+/// separate worker so busy review work cannot stall the assignment sweep.
+fn spawn_review_delivery_service(
+    runtime: &tokio::runtime::Handle,
+    weak: Weak<AppMutex>,
+    store: Store,
+    clock: Arc<FrameClock>,
+) {
+    runtime.spawn(async move {
+        loop {
+            let current = weak.clone();
+            let store = store.clone();
+            let clock = clock.clone();
+            match off_the_workers(move || review_delivery_step(&current, &store, &clock)).await {
+                None => return,
+                Some(Ok(())) => {}
+                Some(Err(error)) => eprintln!("deliver saved review notices: {error}"),
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+}
+
+fn review_delivery_step(
+    weak: &Weak<AppMutex>,
+    store: &Store,
+    clock: &FrameClock,
+) -> Option<Result<(), String>> {
+    let state = weak.upgrade()?;
+    Some((|| {
+        let timer = clock.frame("reviews.delivery_service");
+        let excluded = crate::app::runtime::agents::scoped::drain::discover(&state, &timer)
+            .archived_project_keys();
+        if !review_outbox_is_pending(store, &excluded)? {
+            return Ok(());
+        }
+        {
+            let mut app = timer.lock(&state);
+            app.drain_review_verdict_deliveries()?;
+            app.drain_review_revision_dispatches()?;
+        }
+        DeliveryRunner::drain(&state, &timer);
+        Ok(())
+    })())
+}
+
+fn review_outbox_is_pending(store: &Store, excluded: &[String]) -> Result<bool, String> {
+    if !store
+        .review_verdict_delivery_page(1, 0, excluded)
+        .stored()?
+        .0
+        .is_empty()
+    {
+        return Ok(true);
+    }
+    let due = store
+        .pending_review_revision_dispatches_at(crate::agent::now_ms() as i64, excluded)
+        .stored()?;
+    Ok(!due.is_empty())
 }
 
 struct DeliverySweep<'a> {

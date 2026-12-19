@@ -1,0 +1,80 @@
+//! Changes that land after the prune's last Git look must still stop it.
+
+use super::lifecycle::install_alias;
+use super::*;
+
+/// A worktree edit after the build output was validated, before it moves.
+#[test]
+fn an_edit_after_validation_keeps_the_build_output() {
+    let (_tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    let edited = std::cell::Cell::new(false);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Validated, || {
+            std::fs::write(checkout.join("README.md"), "changed after validation\n").unwrap();
+            edited.set(true);
+        }),
+    );
+
+    assert!(edited.get(), "prune reached its final check");
+    assert!(output.join("pkg/index.js").exists());
+    let verdict = lifecycle(&state, &ws);
+    assert_eq!(holds(&verdict), ["dirty"], "{verdict:?}");
+    assert_eq!(verdict["pruned_bytes"], 0);
+}
+
+/// An open task linked, after validation, to a workspace whose root lies
+/// outside the target but which shares the target's checkout.
+#[test]
+fn a_late_link_through_a_distinct_root_sharing_the_checkout_keeps_the_build_output() {
+    let (tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    let (alias, alias_task) = file_distinct_root_alias_task(tmp.path(), &state, &ws, &checkout);
+    let linked = std::cell::Cell::new(false);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Validated, || {
+            let mut app = state.lock().unwrap();
+            let reply = link_task(
+                &mut app,
+                json!({ "task_id": alias_task, "workspace_id": alias }),
+            );
+            assert_eq!(reply["ok"], true, "{reply:?}");
+            linked.set(true);
+        }),
+    );
+
+    assert!(linked.get(), "prune reached its final check");
+    assert!(output.join("pkg/index.js").exists());
+    let verdict = lifecycle(&state, &ws);
+    assert_eq!(holds(&verdict), ["task_open"], "{verdict:?}");
+    assert_eq!(verdict["pruned_bytes"], 0);
+}
+
+fn file_distinct_root_alias_task(
+    tmp: &Path,
+    state: &Arc<AppMutex>,
+    workspace_id: &str,
+    checkout: &Path,
+) -> (String, String) {
+    let repo = crate::git_fixture::init_repo_named(tmp, "alias-project");
+    let mut app = state.lock().unwrap();
+    let project = super::super::project_agent::added_project(&mut app, &repo);
+    let mut alias = install_alias(&mut app, workspace_id, "workspace-alias", &project);
+    alias.root = tmp.join("distinct-workspace-root");
+    std::fs::create_dir(&alias.root).unwrap();
+    app.record_snapshot_root_observation(&alias.root, &alias.root);
+    assert_eq!(alias.directories[0].path, checkout);
+    let target_root = app.workspaces.get(workspace_id).unwrap().root.clone();
+    assert!(!alias.root.starts_with(&target_root));
+    app.workspaces
+        .install_shared_workspace(Arc::new(alias.clone()));
+    app.publish_read_metadata();
+    let task = super::super::tracker::filed(&mut app, &project, "Keep the shared checkout");
+    (alias.id, task["id"].as_str().unwrap().to_owned())
+}

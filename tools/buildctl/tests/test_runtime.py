@@ -130,3 +130,17 @@ def test_install_diagnostics_hide_every_credential_fragment(
 
     assert "error: permission denied" in output
     assert all(fragment not in output for fragment in (first, second, third, *location_fragments))
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        'token=fixture-initial password="fixture-opening\nfixture-continuation"',
+        "Bearer Bearer\nfixture-continuation",
+    ],
+)
+def test_install_diagnostics_detect_overlapping_multiline_fields(stderr):
+    output = install_diagnostic_tail(f"{stderr}\nerror: permission denied\n")
+
+    assert "fixture-" not in output
+    assert "error: permission denied" in output

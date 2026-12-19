@@ -16,16 +16,33 @@ class BuildctlError(Exception):
 SENSITIVE_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PRIVATE_KEY|IDENTITY")
 CREDENTIAL_NAME = r"[\w-]*(?:token|secret|password|private[_-]?key|authorization|identity)[\w-]*"
 CREDENTIAL_FIELD = rf'''["']?{CREDENTIAL_NAME}["']?\s*[:=]\s*'''
-BEARER_VALUE = re.compile(r"(?i)Bearer\s+(\S+)")
+BEARER_PATTERN = r"Bearer\s+\S+"
+BEARER_VALUE = re.compile(BEARER_PATTERN, re.IGNORECASE)
 JWT_VALUE = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
 STRUCTURED_CREDENTIAL = re.compile(rf'''(?ix)({CREDENTIAL_FIELD})("[^"\n]*"|'[^'\n]*'|[^\s,;}}]+)''')
 PENDING_CREDENTIAL = re.compile(rf"(?i)\s*{CREDENTIAL_NAME}\s*[:=]\s*")
-INLINE_PENDING_CREDENTIAL = re.compile(rf"(?i)(?<![\w-]){CREDENTIAL_FIELD}\Z")
+DIAGNOSTIC_LINES = 40
+DIAGNOSTIC_LINE_LIMIT = 4096
+OVERSIZED_DIAGNOSTIC_LINE = "[oversized diagnostic line omitted]"
 
-# A quoted value has a closing delimiter. For an ambiguous unquoted value,
-# suppress the rest of the line instead of guessing where the value ends.
+# Keep splitlines() separators when masking a span that covers multiple lines.
+LINE_BREAKS = r"\r\n\v\f\x1c-\x1e\x85\u2028\u2029"
+DIAGNOSTIC_LINE_CONTENT = re.compile(rf"[^{LINE_BREAKS}]+")
+DIAGNOSTIC_PRIVATE_KEY = re.compile(
+    r"-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|\Z)"
+)
+
+# Quoted values can cross lines. An unterminated quote masks through EOF;
+# ambiguous unquoted values mask through the end of their value line.
+# Lookaheads also find fields that begin inside another span.
+DIAGNOSTIC_BEARER_VALUE = re.compile(rf"(?i)(?=({BEARER_PATTERN}))")
 DIAGNOSTIC_CREDENTIAL_VALUE = re.compile(
-    rf'''(?ix)(?<![\w-]){CREDENTIAL_FIELD}("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|.+)'''
+    rf'''(?ix)(?<![\w-])(?={CREDENTIAL_FIELD}
+    (
+        "(?:[^"\\]|\\[\s\S])*+(?:"|\\?\Z)
+        | '(?:[^'\\]|\\[\s\S])*+(?:'|\\?\Z)
+        | [^{LINE_BREAKS}]+
+    ))'''
 )
 
 
@@ -52,20 +69,28 @@ def literal_spans(text, value):
 
 
 def redact_diagnostic_spans(text, location_spans):
-    """Replace the union of sensitive spans measured on the original line."""
+    """Replace the union of sensitive spans without changing line boundaries."""
     spans = list(location_spans)
-    spans.extend(match.span(1) for match in BEARER_VALUE.finditer(text))
+    spans.extend(match.span(1) for match in DIAGNOSTIC_BEARER_VALUE.finditer(text))
     spans.extend(match.span() for match in JWT_VALUE.finditer(text))
+    spans.extend(match.span() for match in DIAGNOSTIC_PRIVATE_KEY.finditer(text))
     spans.extend(match.span(1) for match in DIAGNOSTIC_CREDENTIAL_VALUE.finditer(text))
     for value in sensitive_environment_values():
         spans.extend(literal_spans(text, value))
+        # Runner uses text mode, which normalizes the installer's CRLF and CR to LF.
+        if "\r" in value:
+            spans.extend(literal_spans(text, value.replace("\r\n", "\n").replace("\r", "\n")))
 
     parts = []
+    covered_start = 0
     covered_end = 0
     for start, end in sorted(spans):
-        if not parts or start > covered_end:
-            parts.extend((text[covered_end:start], "[redacted]"))
+        if start > covered_end:
+            parts.append(DIAGNOSTIC_LINE_CONTENT.sub("[redacted]", text[covered_start:covered_end]))
+            parts.append(text[covered_end:start])
+            covered_start = start
         covered_end = max(covered_end, end)
+    parts.append(DIAGNOSTIC_LINE_CONTENT.sub("[redacted]", text[covered_start:covered_end]))
     parts.append(text[covered_end:])
     return "".join(parts)
 
@@ -153,11 +178,9 @@ def public_data(value):
 class LogRedactor:
     """Suppress multiline private keys as well as inline credential fields."""
 
-    def __init__(self, *, redact_line=redact, pending_credential=PENDING_CREDENTIAL.fullmatch):
+    def __init__(self):
         self.private_block = False
         self.pending_value = False
-        self.redact_line = redact_line
-        self.pending_credential = pending_credential
 
     def line(self, text):
         if re.search(r"-----BEGIN .*PRIVATE KEY-----", text):
@@ -170,17 +193,26 @@ class LogRedactor:
         if self.pending_value:
             self.pending_value = not bool(text.strip())
             return "[redacted]"
-        if self.pending_credential(text):
+        if PENDING_CREDENTIAL.fullmatch(text):
             self.pending_value = True
-        return self.redact_line(text.rstrip())
+        return redact(text.rstrip())
 
 
-def diagnostic_tail(stderr, lines=40, *, redactor=None):
-    if redactor is None:
-        redactor = LogRedactor()
+def diagnostic_tail(stderr, lines=DIAGNOSTIC_LINES):
+    redactor = LogRedactor()
     bounded_lines = (
-        line if len(line) <= 4096 else "[oversized diagnostic line omitted]"
+        line if len(line) <= DIAGNOSTIC_LINE_LIMIT else OVERSIZED_DIAGNOSTIC_LINE
         for line in stderr.splitlines()
     )
     redacted_lines = map(redactor.line, bounded_lines)
     return "\n".join(deque((line for line in redacted_lines if line is not None), maxlen=lines))
+
+
+def display_redacted_tail(original, redacted):
+    """Bound display only after detection on the complete installer capture."""
+    original_tail = deque(original.splitlines(), maxlen=DIAGNOSTIC_LINES)
+    redacted_tail = deque(redacted.splitlines(), maxlen=DIAGNOSTIC_LINES)
+    return "\n".join(
+        line.rstrip() if max(len(raw), len(line)) <= DIAGNOSTIC_LINE_LIMIT else OVERSIZED_DIAGNOSTIC_LINE
+        for raw, line in zip(original_tail, redacted_tail, strict=True)
+    )

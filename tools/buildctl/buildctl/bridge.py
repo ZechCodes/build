@@ -15,11 +15,10 @@ import time
 from .migrate import migration_lock
 from .registry import clean_environment, full_sha
 from .runtime import (
-    INLINE_PENDING_CREDENTIAL,
     BuildctlError,
     LogRedactor,
-    diagnostic_tail,
     digest,
+    display_redacted_tail,
     redact,
     redact_diagnostic_spans,
 )
@@ -51,16 +50,9 @@ INSTALL_DIAGNOSTIC_LOCATIONS = re.compile(
 )
 
 
-def redact_install_line(line):
-    locations = (match.span() for match in INSTALL_DIAGNOSTIC_LOCATIONS.finditer(line))
-    return redact_diagnostic_spans(line, locations)
-
-
 def install_diagnostic_tail(stderr):
-    redactor = LogRedactor(
-        redact_line=redact_install_line, pending_credential=INLINE_PENDING_CREDENTIAL.search
-    )
-    return diagnostic_tail(stderr, redactor=redactor)
+    locations = (match.span() for match in INSTALL_DIAGNOSTIC_LOCATIONS.finditer(stderr))
+    return display_redacted_tail(stderr, redact_diagnostic_spans(stderr, locations))
 
 
 @contextmanager

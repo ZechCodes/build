@@ -107,3 +107,67 @@ impl InstallTimings {
         line
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::read_view::SharedJson;
+    use crate::app::snapshot_projection::work_counts::install;
+    use crate::app::AppState;
+
+    #[test]
+    fn publication_releases_replaced_rows_after_unlock() {
+        measure_row_release(true);
+    }
+
+    #[test]
+    fn publication_releases_stale_rows_after_unlock() {
+        measure_row_release(false);
+    }
+
+    fn measure_row_release(accepted: bool) {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(root.path(), "main", true, "unused");
+        app.initialize_snapshot_projection();
+        let slot = &app.read_view;
+        let first = slot.next_version();
+        let second = slot.next_version();
+        let (old, candidate, expected) = if accepted {
+            (first, second, "accepted")
+        } else {
+            (second, first, "rejected")
+        };
+        // Exactly one row loses its last reference. Charge its destructor,
+        // regardless of which helper or thread-local timing phase owns it.
+        let row = |slow| {
+            if slow {
+                SharedJson::slow_drop_row()
+            } else {
+                SharedJson::default()
+            }
+        };
+        assert!(slot.publish_delta(SnapshotDelta::new(old).put_shared(
+            "agent.list",
+            "a",
+            row(accepted)
+        )));
+        let delta = SnapshotDelta::new(candidate).put_shared("agent.list", "a", row(!accepted));
+        let state = AppMutex::new(app);
+        let mut times = None;
+        let calls = install::measure(|| times = Some(PublishTimings::publish(&state, delta)));
+        let times = times.unwrap();
+        assert_eq!(times.outcome, expected);
+        assert_eq!(calls, ["last row release"]);
+        eprintln!(
+            "{expected} publish_ms={} drop_ms={} off_lock_drop_ms={}",
+            times.hold.wall_ms(),
+            times.cleanup.wall_ms(),
+            times.off_lock_drop.wall_ms()
+        );
+        assert!(
+            times.hold.wall_ms() < 100.,
+            "row release exceeded the publish budget"
+        );
+        assert!(times.off_lock_drop.wall_ms() >= 125.);
+    }
+}

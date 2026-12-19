@@ -14,6 +14,19 @@ pub struct SharedJson(Arc<Node>);
 struct Node {
     kind: Kind,
     digests: BTreeMap<DigestKey, u64>,
+    #[cfg(test)]
+    _drop_probe: Option<DropProbe>,
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct DropProbe;
+
+#[cfg(test)]
+impl Drop for DropProbe {
+    fn drop(&mut self) {
+        crate::app::snapshot_projection::work_counts::install::charge("last row release");
+    }
 }
 
 #[derive(Debug)]
@@ -68,7 +81,19 @@ impl SharedJson {
                 }
             }
         }
-        Self(Arc::new(Node { kind, digests }))
+        Self(Arc::new(Node {
+            kind,
+            digests,
+            #[cfg(test)]
+            _drop_probe: None,
+        }))
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn slow_drop_row() -> Self {
+        let mut row = Self::default();
+        Arc::get_mut(&mut row.0).unwrap()._drop_probe = Some(DropProbe);
+        row
     }
 
     pub fn ptr_eq(&self, other: &Self) -> bool {

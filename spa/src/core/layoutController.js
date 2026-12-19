@@ -31,6 +31,9 @@ const fresh = () => initialLayout({ preferred: null, width: viewportWidth() });
 
 let state = fresh();
 let mount = null;
+/** Whether the detail face holds a conversation: only its head has the X
+ *  that puts a phone's full-screen panel away (core/conversationHost.js). */
+let conversationShown = false;
 let ownWrites = 0;
 let lastWrite = Promise.resolve();
 const subscribers = new Set();
@@ -39,6 +42,16 @@ export const layoutState = () => state;
 export const layoutFloats = () => state.effective === "workspace";
 /** Whether a pane — "panel", "list" or "detail" — is on screen and live. */
 export const paneShown = (pane) => paneVisibility(state)[pane];
+/** Whether an open conversation fills a phone, the page and its controls inert under it. */
+export const panelCoversPage = () => conversationShown && pageCovered(state);
+
+/** The conversation host's word on whether a conversation is shown. Without
+ *  one there is no head to close from, so a phone keeps the card. */
+export function setConversationShown(shown) {
+  if (shown === conversationShown) return;
+  conversationShown = shown;
+  if (mount) publish();
+}
 
 /** `listener(state, previous, { still })` after every change; returns the way out. */
 export function subscribeLayout(listener) {
@@ -72,10 +85,12 @@ function publish() {
   setInert(faces.list, !shown.list);
   setInert(faces.detail, !shown.detail);
   // A chat that fills a phone covers the page and the opener over it.
+  const fills = panelFillsScreen(state) && conversationShown;
+  const covered = panelCoversPage();
   body.toggleAttribute("data-phone-panel", phonePanel(state));
-  body.toggleAttribute("data-panel-fills", panelFillsScreen(state));
-  setInert(page, pageCovered(state));
-  setInert(controls, pageCovered(state));
+  body.toggleAttribute("data-panel-fills", fills);
+  setInert(page, covered);
+  setInert(controls, covered);
   opener?.setAttribute("aria-expanded", String(shown.panel));
 }
 

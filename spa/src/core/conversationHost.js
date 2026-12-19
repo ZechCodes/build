@@ -14,7 +14,9 @@ import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
 import { panelEndHtml } from "./hostedChatHead.js";
-import { layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
+import {
+  layoutState, panelCoversPage, paneShown, revealFace, setConversationShown, setPanelOpen, subscribeLayout,
+} from "./layoutController.js";
 import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { mountTaskChat as builtInTaskChat } from "./taskChat.js";
@@ -35,6 +37,8 @@ let focusIntent = 0;
 // put it: a project's rail stands up only once its owner is read from the
 // cache, and a rail paints its composer after its head. Watched while it lasts.
 let parked = null;
+/** Whether the conversation filled a phone at the last sync (followCover). */
+let covering = false;
 const listeners = new Set();
 
 const headerFor = () => (layoutState().effective === "two" ? "compact" : "single");
@@ -86,6 +90,14 @@ function followTaskHeader() {
   task.chat.setHeader(header);
 }
 
+/** A conversation that comes to fill a phone takes focus from the page it
+ *  covers: whatever focus was on there, or was about to return to, is inert. */
+function followCover() {
+  const covers = panelCoversPage();
+  if (covers && !covering && !$("#side-panel")?.contains(document.activeElement)) focusDetail();
+  covering = covers;
+}
+
 /** Bring the host in line with the layout and with what is chosen. An agent
  *  conversation asked for anywhere (a link, a notification) takes the pane
  *  from a task's discussion. */
@@ -94,6 +106,8 @@ function sync() {
   if (task && chosenChat()) dropTask();
   host.element.dataset.header = headerFor();
   host.element.dataset.conversation = shownKind();
+  setConversationShown(shownKind() !== "none");
+  followCover();
   host.element.toggleAttribute("data-from-projects", Boolean(selectedProjectsOrigin()));
   followTaskHeader();
   // The task stays mounted on Back. Stop reads as soon as its pane is
@@ -349,6 +363,8 @@ export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate
     for (const stop of stops) stop();
     element.removeEventListener("click", onHeaderPress);
     host = null;
+    covering = false;
+    setConversationShown(false);
     toldKey = null;
     toldOrigin = null;
     listeners.clear();

@@ -26,10 +26,14 @@ const endHtml = (href) => `<a class="iconbtn chat-open-project" data-chat-open-p
 
 const CLOSE_LABEL = "Close chat";
 
+/** The X that puts a phone's full-screen panel away; the sheet shows it only
+ *  there, and core/conversationHost.js answers it. */
+export const panelCloseHtml = () => `<button type="button" class="iconbtn panel-close"
+    data-panel-close title="${CLOSE_LABEL}" aria-label="${CLOSE_LABEL}">${ICON_X}</button>`;
+
 /** The end of a hosted head: the layout menu, or on a phone the X. Both are
  *  always there and the sheet shows one, so a resize needs no repaint. */
-export const panelEndHtml = () => `${layoutMenuButtonHtml()}<button type="button" class="iconbtn panel-close"
-    data-panel-close title="${CLOSE_LABEL}" aria-label="${CLOSE_LABEL}">${ICON_X}</button>`;
+export const panelEndHtml = () => `${layoutMenuButtonHtml()}${panelCloseHtml()}`;
 
 const WAITING = "data-chat-waiting";
 

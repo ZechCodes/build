@@ -138,7 +138,28 @@ it("closes the phone panel with the X, gives the page and its controls back, and
     const reopened = await page.evaluate(readPanel);
     expect(reopened.face).toBe("detail");
     expect(reopened.panel).toMatchObject({ top: 0, width: PHONE.width });
+    // The opener it was pressed on is covered now: focus goes into the chat.
+    await expect.poll(() => page.evaluate(() => document.querySelector("#side-panel").contains(document.activeElement))).toBe(true);
     expect(await composer.inputValue()).toBe("a draft that outlives the X");
+  }, PHONE);
+});
+
+// Only a conversation's head carries the X, so the empty face, with no
+// conversation chosen, stays a card and leaves the page and its opener live.
+it("keeps the card on a phone while no conversation is chosen", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSidePanel(page, basePath);
+    await page.locator("#inbox-open").click();
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("detail"));
+    await page.locator('body[data-panel-face="detail"] #conversation-host[data-conversation="none"]').waitFor({ state: "attached" });
+    await settle(page);
+    const empty = await page.evaluate(readPanel);
+    expect(empty.open).toBe(true);
+    expect(empty.panel.top).toBeGreaterThan(0);
+    expect(empty.viewInert).toBe(false);
+    expect(empty.controlsInert).toBe(false);
+    await page.locator("#inbox-open").click();
+    expect((await page.evaluate(readPanel)).open).toBe(false);
   }, PHONE);
 });
 

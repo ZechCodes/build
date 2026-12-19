@@ -44,6 +44,7 @@ impl AppState {
         let weak = Arc::downgrade(&state);
         let (store, clock) = off_the_workers(move || {
             let app = state.lock().unwrap();
+            app.initialize_read_context();
             (app.store.clone(), app.frame_clock.clone())
         })
         .await;
@@ -123,14 +124,20 @@ impl AppState {
         if self.project_snapshot_conversation_run(&project).is_some() {
             return Some(legacy_custody());
         }
-        let set = self.custody_task_scopes(facts, &project, &watch)?;
-        let set = set
-            .exclusive(
-                &OwnerChain::project(project.clone()),
-                ScopeLevel::ProjectConversation,
-            )
-            .build();
+        let set = self.cold_custody_scopes(facts, &project, &watch)?.build();
         Some((CustodyAction::Provision { project, watch }, set))
+    }
+
+    fn cold_custody_scopes(
+        &self,
+        facts: &CustodyFacts,
+        project: &str,
+        watch: &policy::Watch<'_>,
+    ) -> Option<ScopeSetBuilder> {
+        Some(self.custody_task_scopes(facts, project, watch)?.exclusive(
+            &OwnerChain::project(project),
+            ScopeLevel::ProjectConversation,
+        ))
     }
 
     fn plan_custody_recipient<'a>(
@@ -393,13 +400,10 @@ impl<'state, 'facts> CustodyAttempt<'state, 'facts> {
         let notice = notice.quote(self.store)?;
         let body = notice::body(self.facts, &notice.watch, self.now);
         let owner = notice::NewOwner::prepare(run, root, body)?;
-        if !self.observation_is_live()? {
-            return Ok(false);
-        }
         let app = self.timer.lock_reserved(self.state, active.leave());
-        if self.stop.load(Ordering::Acquire) || !self.still_provisions(&app, &notice) {
+        let Some(app) = self.claim_new_owner(app, &notice, &owner)? else {
             return Ok(false);
-        }
+        };
         let mut app = AgentWrite::reserved(self.state, self.timer, app);
         owner.save_and_wake(
             &mut app,
@@ -412,13 +416,39 @@ impl<'state, 'facts> CustodyAttempt<'state, 'facts> {
         Ok(true)
     }
 
+    fn claim_new_owner(
+        &self,
+        app: LockedFor<'state, AppState>,
+        notice: &PreparedNotice<'_>,
+        owner: &notice::NewOwner,
+    ) -> Result<Option<LockedFor<'state, AppState>>, String> {
+        let Some(base) = app.cold_custody_scopes(self.facts, &notice.project, &notice.watch) else {
+            return Ok(None);
+        };
+        // The owner is still private. Reacquire the complete set with its
+        // actual conversation before any store save can publish or wake it.
+        let required = owner.claims(base, &notice.project);
+        let grant = Reservation::from(app)
+            .recompute(self.state.scopes(), required, None)
+            .expect("unbounded custody owner reservation");
+        let active = ActiveReservation::enter(grant);
+        if !self.observation_is_live()? {
+            return Ok(None);
+        }
+        let app = self.timer.lock_reserved(self.state, active.leave());
+        if self.stop.load(Ordering::Acquire) || !self.still_provisions(&app, notice) {
+            return Ok(None);
+        }
+        Ok(Some(app))
+    }
+
     fn still_provisions(&self, app: &LockedFor<'_, AppState>, notice: &PreparedNotice<'_>) -> bool {
         let Some((CustodyAction::Provision { project, watch }, required)) =
             app.plan_custody(self.facts, self.now)
         else {
             return false;
         };
-        app.reservation().set() == &required
+        app.reservation().set().includes(&required)
             && project == notice.project
             && watch.since == notice.watch.since
             && watch

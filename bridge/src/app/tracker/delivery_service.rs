@@ -54,6 +54,8 @@ pub(in crate::app) fn delivery_step(
         let Ok(app) = state.try_scoped("tasks.delivery.discover", discovery_set()) else {
             return Some(Ok(false));
         };
+        // Startup can recover assignments before the first RPC handler is built.
+        app.initialize_read_context();
         let store = app.tracker_store().ok()?.clone();
         (store, app.frame_clock.clone(), app.archived_project_keys())
     };
@@ -183,10 +185,20 @@ impl DeliverySweep<'_> {
                 app.publish_task_delivery_state(&intent);
                 Ok(Preparation::Changed)
             }
-            DeliveryClaim::Claimed(intent) => Ok(match app.prepare_claimed_delivery(intent)? {
-                Some(work) => Preparation::Work(Box::new(work)),
-                None => Preparation::Changed,
-            }),
+            DeliveryClaim::Claimed(intent) => {
+                // Claim returns the writer's current reservation. A checkpoint
+                // made after discovery can add a workspace or recipient.
+                let required = actual
+                    .claims(&app, &intent, DeliveryPhase::Resources)
+                    .unwrap_or_else(ScopeSet::legacy_exclusive);
+                if !covers(app.reservation(), &required) {
+                    return Ok(Preparation::Skipped);
+                }
+                Ok(match app.prepare_claimed_delivery(intent)? {
+                    Some(work) => Preparation::Work(Box::new(work)),
+                    None => Preparation::Changed,
+                })
+            }
             DeliveryClaim::Unavailable => Ok(Preparation::Skipped),
         }
     }

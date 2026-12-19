@@ -3,6 +3,7 @@ use crate::agent::AgentRoster;
 use crate::agent_message::MessageKind;
 use crate::app::locate_conversations;
 use crate::app::runtime::agents::endpoints::AddressedAgent;
+use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet, ScopeSetBuilder};
 use crate::app::transactions::AgentWrite;
 use crate::orchestrator::ActiveRun;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
@@ -62,6 +63,19 @@ impl NewOwner {
             has_unread: agent.thread.has_unread(),
         };
         Ok(Self { run, addressed })
+    }
+
+    pub(super) fn claims(&self, base: ScopeSetBuilder, project: &str) -> ScopeSet {
+        let owner = OwnerChain {
+            record: Some(ScopeKey::Run(self.addressed.entity_id.clone())),
+            conversation: Some(self.addressed.conversation_id.clone()),
+            agent: Some(self.addressed.agent_id.clone()),
+            ..OwnerChain::project(project)
+        };
+        base.exclusive(&owner, ScopeLevel::Record)
+            .exclusive(&owner, ScopeLevel::Conversation)
+            .exclusive(&owner, ScopeLevel::Agent)
+            .build()
     }
 
     pub(super) fn save_and_wake(

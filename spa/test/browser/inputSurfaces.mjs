@@ -28,6 +28,7 @@ export const INPUT_SOURCES = {
   "core/projectChangesDrafts.js": "saved source draft",
   "core/scopedCompactionEditor.js": "device settings / project settings / workspace settings",
   "core/secretEditDialog.js": "secret edit",
+  "core/secretExpiry.js": "secret composer",
   "core/taskBodyEditor.js": "task body and comment",
   "core/taskComposer.js": "task composer",
   "core/taskReviewFeedback.js": "review feedback",
@@ -94,6 +95,7 @@ export const INPUT_RADIO_SOURCES = {
 };
 
 export const INPUT_SURFACES = [
+  { name: "secret composer", selectSurface: "secret composer", selectors: ["#secret-key", "#secret-value", "[data-expiry-duration]"] },
   { name: "secret edit", selectSurface: "secret edit", selectors: ["#secret-edit-value", "#secret-edit-seconds"] },
   { name: "device settings", selectSurface: "device settings", selectors: ['input[name="model"]', "#workspaceidlehours", "#device-bridge-url"] },
   { name: "task controls", selectSurface: "task controls", selectors: ["#task-labels", "[data-waiting-search]", "#task-subtask-input", "#assign-workspace", "#capture-branch", "#capture-answer", "#create-work-input"] },

@@ -8376,8 +8376,10 @@ grouping. Back restores list focus and scroll. Both modes offer Stop watching
 on open watched task rows and use the same optimistic task watch update and
 rollback. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
-The capture decision page still reads by capture ID and handles routing and
-retry. Discovering a capture without its link needs a separate entry point.
+Compose exposes an Unresolved captures disclosure from the account's cached
+device feeds. It opens the existing capture decision page
+for routing and retry. Resolving the capture removes the link on the cache
+update.
 
 The inbox and agent rail share `agentIsRunning` in
 `spa/src/core/agentRunning.js`: an agent runs while its own loop or an agent

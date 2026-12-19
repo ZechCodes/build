@@ -41,6 +41,8 @@ import {
   saveCaptureQueue,
   withoutQueued,
 } from "./compose.js";
+import { goFromInbox } from "./inboxShell.js";
+import { hashFromRoute, routeFromHash } from "./router.js";
 import { replyOrNothing } from "./session.js";
 import { esc, messageOf } from "./text.js";
 import { captureRecordAddress } from "./captureRecords.js";
@@ -55,6 +57,7 @@ const CHOICE_PREFIX = "compose-choice";
 let queue = []; // captures this client is holding for an absent device
 const tracked = new Map(); // capture id → cache-backed row and its settling state
 let captureExpiry = null;
+let recoveryLinks = "";
 const listeners = new Set(); // who repaints when the held captures change
 // The home device's slice of the feed, never the merge: a capture goes to the
 // device creation goes to, so the destinations this box offers and the project
@@ -278,6 +281,34 @@ function syncTracked() {
       .catch(() => forgetCaptureRecord(id));
   }
   if (changed) announce();
+}
+
+function captureRecoveryLink(row) {
+  const href = hashFromRoute({ name: "capture", id: row.capture_id });
+  const device = App.devices.length > 1 ? deviceNameOf(App.devices, row.deviceId) : "";
+  const title = row.title || "Capture";
+  return `<li><a href="${esc(href)}">${esc(title)}${device ? ` · ${esc(device)}` : ""}</a></li>`;
+}
+
+/** A capture becomes actionable once its device lists it on the board. */
+function paintCaptureRecovery(items) {
+  const host = $("#compose-recovery");
+  if (!host) return;
+  const links = items.filter(row => row.kind === "capture" && row.capture_id && row.state !== "routed")
+    .map(captureRecoveryLink).join("");
+  if (links === recoveryLinks) return;
+  recoveryLinks = links;
+  host.querySelector("ul").innerHTML = links;
+  host.hidden = !links;
+  if (!links) host.open = false;
+}
+
+function openCaptureRecovery(event) {
+  const link = event.target.closest("a[href]");
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+  if (!link || event.defaultPrevented || event.button !== 0 || modified) return;
+  event.preventDefault();
+  void goFromInbox(routeFromHash(link.hash));
 }
 
 // ---- the box ------------------------------------------------------------------
@@ -700,9 +731,11 @@ export function initCompose() {
   }
   mounted = true;
   queue = loadCaptureQueue();
+  $("#compose-recovery")?.addEventListener("click", openCaptureRecovery);
   subscribeFeed((next) => {
     feed = deviceFeedView(next);
     syncTracked();
+    paintCaptureRecovery(next?.items || []);
     refreshProjectChoices();
   });
   if (!$("#compose")) return;

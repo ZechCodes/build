@@ -1,15 +1,17 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
-it("discovers and routes a failed capture from Compose", async () => {
+it.each([1280, 390])("discovers and routes a failed capture from Compose at %spx", async (width) => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountLayout(page, body, { basePath });
     await loadBrowserModules(page, { app: "src/app.js", cache: "src/core/localCache.js",
       feed: "src/core/taskFeed.js", compose: "src/core/composeView.js", contexts: "src/core/deviceContexts.js",
-      adapter: "src/core/bridgeApi/v1/index.js" }, basePath);
+      adapter: "src/core/bridgeApi/v1/index.js", ...savedLayoutModules }, basePath);
+    await page.evaluate(standSavedLayout, { preferred: "one", open: true });
     await page.evaluate(async () => {
       const { app, cache, feed, compose, contexts, adapter } = window.__layoutModules;
       const deviceId = "capture-editor-device";
@@ -49,16 +51,21 @@ it("discovers and routes a failed capture from Compose", async () => {
     expect(new URL(page.url()).hash).toBe("");
     expect(await page.evaluate(() => window.__captureReads)).toBe(0);
     await recovery.getByText("Unresolved captures", { exact: true }).click({ timeout: 3000 });
-    await recovery.getByRole("link", { name: "Route this failed capture" }).click();
+    const link = recovery.getByRole("link", { name: "Route this failed capture" });
+    await link.waitFor();
+    if (width === 1280 && process.env.INBOX_SCREENSHOTS) {
+      await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/capture-recovery.png" });
+    }
+    await link.click({ timeout: 4000 });
     const surface = page.locator("#capture-page");
-    await surface.getByText("Route this failed capture").waitFor();
-    await surface.locator('[data-capture-kind="branch"]').click();
+    await surface.getByText("Route this failed capture").waitFor({ timeout: 4000 });
+    await surface.locator('[data-capture-kind="branch"]').click({ timeout: 4000 });
     await surface.locator("#capture-branch").fill("build/typed-draft");
     await surface.locator("#capture-route").click();
     await expect.poll(() => page.evaluate(() => window.__reroutes)).toEqual([{
       capture_id: "editor-capture", project_id: "capture-project", kind: "branch", branch: "build/typed-draft",
     }]);
-    await recovery.waitFor({ state: "hidden" });
-    expect(await recovery.getByRole("link").count()).toBe(0);
-  });
+    await expect.poll(() => recovery.getAttribute("hidden")).toBe("");
+    expect(await recovery.locator("a").count()).toBe(0);
+  }, { width, height: 800, hasTouch: width < 900 });
 }, 20000);

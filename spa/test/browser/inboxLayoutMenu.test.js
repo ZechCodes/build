@@ -72,7 +72,7 @@ it('opens the same picker from the chat header and selects by touch', async () =
   await session.withPage(async ({ page, basePath }) => {
     await mountAgentHeader(page, basePath, { theme: 'dark' });
     await useProductionStyles(page);
-    const trigger = page.locator('.rail-head [data-chat-layout-menu]');
+    const trigger = page.locator('.rail-head [data-layout-menu]');
     await trigger.tap();
     expect(await trigger.getAttribute('aria-expanded')).toBe('true');
     await page.locator('[data-layout-choice="two"]').tap();

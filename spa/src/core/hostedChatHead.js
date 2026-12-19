@@ -1,6 +1,6 @@
 // What a conversation's head carries when it stands in the conversation host
-// (core/conversationHost.js): Back to the list before what it says, the layout
-// menu and Open in project after, and no pin: where the conversation sits is
+// (core/conversationHost.js): Back to the list before what it says,
+// Open in project and the layout menu after, and no pin: where the conversation sits is
 // the layout's to say. The host answers the presses; the sheet shows Back only
 // where list and conversation share one panel.
 
@@ -20,8 +20,8 @@ const backHtml = () =>
 export const projectsBackHtml = (className) =>
   `<button type="button" class="${className}" data-projects-back aria-label="Back to Projects" title="Back to Projects">${ICON_ARROW_UP}</button>`;
 
-const endHtml = (href) => `${layoutMenuButtonHtml()}<a class="iconbtn chat-open-project" data-chat-open-project
-    href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>`;
+const endHtml = (href) => `<a class="iconbtn chat-open-project" data-chat-open-project
+    href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>${layoutMenuButtonHtml()}`;
 
 const WAITING = "data-chat-waiting";
 

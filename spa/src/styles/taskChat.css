@@ -19,10 +19,7 @@
 /* A `display` set below would otherwise outrank the attribute. */
 .task-chat [hidden] { display: none !important; }
 
-/* ── Header ─────────────────────────────────────────────────────────────
-   Single panel: back, a rule, the breadcrumb, then the shell's slot and Open
-   in project at the far right; the title and who it is with sit beneath as
-   their own block. In two columns the title leads the header actions. */
+/* ── Header ───────────────────────────────────────────────────────────── */
 .task-chat-header {
   flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
   padding: 10px var(--task-chat-side) 12px; border-bottom: 1px solid var(--line);
@@ -50,7 +47,7 @@
 }
 .task-chat-crumb-project { overflow: hidden; text-overflow: ellipsis; }
 .task-chat-crumb-number { color: var(--text, var(--ink)); font-variant-numeric: tabular-nums; }
-/* The slot is the shell's. It only gets a place: pushed to the right edge. */
+/* The shell fills the layout slot in hosted discussions. */
 .task-chat-header-slot { display: inline-flex; align-items: center; margin-left: auto; }
 .task-chat-heading { order: 1; flex: 1 0 100%; min-width: 0; padding-top: 8px; }
 .task-chat-title {
@@ -72,6 +69,14 @@
 .task-chat[data-header="compact"] .task-chat-heading { order: 0; flex: 1 1 auto; padding-top: 0; }
 .task-chat[data-header="compact"] [data-projects-back] { margin-left: 0; }
 .task-chat[data-header="compact"] .task-chat-title { font-size: 17px; }
+
+.task-chat-header:has(> .task-chat-bar) { display: block; }
+.task-chat-bar { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.task-chat-bar .task-chat-back, .task-chat-header-actions { flex: none; }
+.task-chat-bar .task-chat-crumb-number { flex: none; }
+.task-chat-header-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.task-chat[data-header="compact"] .task-chat-bar + .task-chat-heading { padding-top: 8px; }
+.task-chat-identity-agent > span:last-child { overflow-wrap: anywhere; }
 
 /* ── Transcript ────────────────────────────────────────────────────────── */
 .task-chat-scroll {

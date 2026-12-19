@@ -36,7 +36,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
         const host = rect("#conversation-host");
         const chat = rect("#agent-rail");
         const head = rect(".rail-head");
-        const headerButtons = [".rail-head [data-chat-back]", ".rail-head [data-chat-layout-menu]"];
+        const headerButtons = [".rail-head [data-chat-back]", ".rail-head [data-layout-menu]"];
         return {
           layout: document.body.dataset.layout, face: document.body.dataset.panelFace,
           open: document.body.classList.contains("panel-open"),

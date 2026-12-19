@@ -10,7 +10,7 @@ const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map
 const PAGE = "#/inbox";
 const devices = [{ id: "goblin", name: "Goblin" }, { id: "beast", name: "the-beast" }];
 
-async function seedProjects({ devices, preferred, path }) {
+async function seedProjects({ devices, preferred, path, fullHeader }) {
   const { app, cache, contexts, feed, layout, shell, tracker, ui } = window.__layoutModules;
   const now = new Date().toISOString();
   await cache.writeCached(cache.DEVICES_ADDRESS, devices);
@@ -20,17 +20,26 @@ async function seedProjects({ devices, preferred, path }) {
     const projectKey = `${deviceId}/${projectId}`;
     const project = { id: projectId, project_id: projectId, deviceId, projectKey, name: "Build", entity_id: entityId };
     const agent = { id: "coordinator", name: "Coordinator", topic: `Chat on ${name}`, ordinal: 1, provider: "codex", watched: true };
+    if (fullHeader) Object.assign(agent, { name: `Coordinator for ${name}`, thread_id: "header-thread",
+      topic: `Chat on ${name}`, project_role: "worker", has_terminal: true });
     const row = { kind: "project", project_id: projectId, entity_id: entityId, projectKey, deviceId,
-      pinned_agent_id: agent.id, anchor: now, last_activity: now, agents: [agent] };
+      pinned_agent_id: fullHeader ? "pin" : agent.id, anchor: now, last_activity: now, agents: [agent] };
     const write = (kind, value, entity = "", sub) => cache.writeCached({ deviceId, entityId: entity, kind, sub }, value);
     await write("projects", [project]);
     await write("workspaces", []);
     await write("feed", { items: [row], runs: [row], projects: [project], workspaces: [] });
     await write("row", row, entityId);
+    if (fullHeader) {
+      await write("project-agents-support", { projectWorkers: true });
+      await write("project-agents", row, entityId);
+    }
     await write("thread", { items: [{ type: "message", data: { sequence: 1, role: "agent", body: `Message from ${name}` } }],
       deliveredSequence: 1 }, entityId, agent.id);
     const task = { id: "same-task", project_id: projectId, number: 13, title: `Task on ${name}`,
       body: "", state: "open", status: "in_progress", watched: true, created_at: now, updated_at: now };
+    if (fullHeader) Object.assign(task, { assignee: { kind: "agent", agent_id: agent.id },
+      identities: { [agent.id]: { name: agent.name, provider: agent.provider } },
+      links: { branches: [`feature/${name.toLowerCase().replaceAll(" ", "-")}`] } });
     const backlog = Array.from({ length: 16 }, (_, index) => ({
       ...task, id: `extra-${index}`, number: index + 20, title: `Follow-up ${index + 1}`,
     }));
@@ -95,8 +104,7 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
   await up.waitFor({ timeout: 4000 });
   expect(await up.locator("svg.lucide-arrow-up").count()).toBe(1);
   const arrow = await up.boundingBox();
-  if (split) expect(arrow.x).toBeGreaterThanOrEqual(title.x + title.width);
-  else expect(arrow.y + arrow.height).toBeLessThanOrEqual(title.y);
+  expect(arrow.y + arrow.height).toBeLessThanOrEqual(title.y);
   if (split) {
     expect(await row.isVisible()).toBe(true);
     expect(await row.getAttribute("aria-current")).toBe("true");
@@ -151,4 +159,89 @@ it.each([
     expect(await block("goblin").count()).toBe(0);
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
   }, { width, height });
+}, 60_000);
+
+async function chooseLayoutWithKeyboard(page, mode) {
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Inbox layout" });
+  await menu.waitFor();
+  await page.keyboard.press(mode === "one" ? "Home" : "End");
+  if (mode === "one") await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.locator(`body[data-layout="${mode}"]`).waitFor();
+}
+
+it.each([
+  { preferred: "workspace", width: 320 },
+  { preferred: "workspace", width: 390 },
+  { preferred: "two", width: 1440 },
+])("aligns the list and conversation controls at $width px", async ({ preferred, width }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    const fixture = [{ id: "goblin", name: "A deliberately long device and conversation name for narrow panels" }];
+    await page.evaluate(seedProjects, { devices: fixture, preferred, path: PAGE, fullHeader: true });
+    const listLayout = page.locator("#inbox-header [aria-label='Inbox layout']");
+    const icon = await listLayout.locator("svg").evaluate((svg) => svg.outerHTML);
+    const size = await listLayout.boundingBox();
+    expect(await listLayout.evaluate((button) => button.parentElement === button.closest(".inbox-head").lastElementChild)).toBe(true);
+    await captureLayout(page, `controls-${width}-inbox.png`);
+    await page.locator('[data-inbox-view="projects"]').click();
+    await captureLayout(page, `controls-${width}-projects.png`);
+
+    for (const [kind, row, header, title] of [
+      ["agent", ".inbox-project-agent", ".rail-head", ".rail-who"],
+      ["task", '[data-key="tracker_task:same-task"] [data-project-conversation]', ".task-chat-header", ".task-chat-heading"],
+    ]) {
+      await page.locator(row).click();
+      const host = page.locator(`#conversation-host[data-conversation="${kind}"]`);
+      const head = host.locator(`${header}:visible`);
+      const open = head.getByRole("link", { name: "Open in project" }).or(head.getByRole("button", { name: "Open in project" }));
+      await open.waitFor();
+      const back = head.getByRole("button", { name: "Back to Projects" });
+      const layout = head.getByRole("button", { name: "Inbox layout" });
+      await captureLayout(page, `controls-${width}-${kind}.png`);
+      const measured = await head.evaluate((el, title) => {
+        const box = (node) => node.getBoundingClientRect().toJSON();
+        const controls = [...el.querySelectorAll("button, a[href]")].filter((node) => node.getClientRects().length);
+        return { header: box(el), title: box(el.querySelector(title)),
+          controls: controls.map((node) => ({ ...box(node), label: node.getAttribute("aria-label") })) };
+      }, title);
+      console.info(JSON.stringify({ width, kind, ...measured }));
+      expect(await layout.count()).toBe(1);
+      expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
+      const bounds = await layout.boundingBox();
+      expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
+      const last = measured.controls.at(-1);
+      expect(last.label).toBe("Inbox layout");
+      expect(measured.controls.at(-2).label).toBe("Open in project");
+      for (const [index, control] of measured.controls.entries()) {
+        expect(control.right).toBeLessThanOrEqual(measured.header.right);
+        expect(control.left).toBeGreaterThanOrEqual(measured.header.left);
+        expect(control.bottom).toBeLessThanOrEqual(measured.title.top + 1);
+        if (index) expect(control.left).toBeGreaterThanOrEqual(measured.controls[index - 1].right);
+      }
+      const layoutFocused = () => layout.evaluate((node) => node === document.activeElement);
+      await open.focus();
+      await page.keyboard.press("Tab");
+      expect(await layoutFocused()).toBe(true);
+      await page.keyboard.press("Enter");
+      await page.getByRole("menu", { name: "Inbox layout" }).waitFor();
+      await page.keyboard.press("Escape");
+      expect(await layoutFocused()).toBe(true);
+      if (preferred === "two") {
+        const original = await layout.elementHandle();
+        for (const mode of ["one", "two"]) {
+          await chooseLayoutWithKeyboard(page, mode);
+          expect(await layoutFocused()).toBe(true);
+          expect(await original.evaluate((node) => node === document.activeElement)).toBe(true);
+        }
+        await original.dispose();
+      }
+      await back.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.activeElement?.closest(".inbox-entry"));
+    }
+  }, { width, height: 760 });
 }, 60_000);

@@ -58,7 +58,7 @@ describe("the head a conversation is given", () => {
 
   it("says where the conversation is and opens its page, from the place the rail hands it", () => {
     const head = paint({
-      place: { layout: "single", scope: { kind: "workspace", label: "mint-agent" }, crumbs: ["Build", "mint-agent"], openHref: "#/project/p1/workspace/w1/changes?agent=a1" },
+      place: { layout: "single", hosted: true, scope: { kind: "workspace", label: "mint-agent" }, crumbs: ["Build", "mint-agent"], openHref: "#/project/p1/workspace/w1/changes?agent=a1" },
     });
     expect(head.dataset.chatHeader).toBe("single");
     expect(head.querySelector("[data-chat-back]")).not.toBeNull();

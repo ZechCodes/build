@@ -308,3 +308,7 @@ mod tests {
         assert!(reason.contains("standalone Git repository"), "{reason}");
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "probe_cache_tests.rs"]
+mod cache_tests;

@@ -234,8 +234,10 @@ fn open_request(
         compaction_policy: Some(policy),
         spec,
         root: root.to_path_buf(),
+        spawn_root: None,
         choice: selected_choice(),
         resume_session_id: resume.map(str::to_owned),
+        directory_pins: Vec::new(),
         recovery_context: None,
         terminal: crate::harness::TerminalOpenOptions {
             size: portable_pty::PtySize {

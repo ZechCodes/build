@@ -14,6 +14,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::{fs::File, os::fd::AsRawFd};
+
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 use portable_pty::PtySize;
 
@@ -22,6 +25,65 @@ use crate::harness::SessionLocator;
 use crate::models::{AgentProvider, ModelChoice};
 use crate::orchestrator::{AgentLaunch, ResumeIdProbe, SessionLocatorFactory};
 use crate::pty::HarnessSpec;
+
+const CHECKOUT_CHANGED_DURING_START: &str = "checkout changed while the agent was starting";
+
+#[derive(Clone)]
+pub(crate) struct PinnedDirectory(Arc<File>);
+
+impl PinnedDirectory {
+    fn open(path: &Path) -> Result<Self, StartFailure> {
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path);
+        match opened {
+            Ok(file) => Ok(Self(Arc::new(file))),
+            Err(_) if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) => {
+                Err(StartFailure::Refused(CHECKOUT_CHANGED_DURING_START.into()))
+            }
+            Err(_) => Err(StartFailure::Failed(format!(
+                "io error: no checkout at {}",
+                path.display()
+            ))),
+        }
+    }
+
+    fn still_named_by(&self, path: &Path) -> bool {
+        Self::open(path).is_ok_and(|current| {
+            let pinned = self.0.metadata();
+            let current = current.0.metadata();
+            matches!((pinned, current), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
+        })
+    }
+
+    pub(crate) fn process_path(&self) -> PathBuf {
+        #[cfg(target_os = "linux")]
+        return PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()));
+        #[cfg(not(target_os = "linux"))]
+        PathBuf::from(format!("/dev/fd/{}", self.0.as_raw_fd()))
+    }
+
+    pub(crate) fn inherit_across_exec(&self) -> std::io::Result<InheritedDirectory> {
+        let fd = self.0.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(InheritedDirectory { fd, flags })
+    }
+}
+
+pub(crate) struct InheritedDirectory {
+    fd: libc::c_int,
+    flags: libc::c_int,
+}
+
+impl Drop for InheritedDirectory {
+    fn drop(&mut self) {
+        let _ = unsafe { libc::fcntl(self.fd, libc::F_SETFD, self.flags) };
+    }
+}
 
 /// What a spawn asks the provider's transcript tree, injectable so no test
 /// reads the developer's own.
@@ -175,19 +237,33 @@ impl AgentSpawnPlan {
     pub fn probe_and_scaffold(self) -> Result<ReadyToSpawn, StartFailure> {
         refuse_unrunnable(&self.cli_readings, &self.model_choice).map_err(StartFailure::Refused)?;
         let provider = self.model_choice.provider;
+        let root_pin = PinnedDirectory::open(&self.root)?;
+        let cwd_pin = PinnedDirectory::open(&self.cwd)?;
         let pickup = self
             .probes
             .pickup(&self.cwd, provider, self.recorded_resume_id);
         // A fresh transcript is filed under the cwd the child starts in.
         let locator = self.probes.locator(&self.cwd, provider);
+        // Transcript discovery runs outside the app lock over a tree the
+        // daemon does not own. Refuse before scaffolding if that tree moved or
+        // was replaced while either provider probe was walking it.
+        if !root_pin.still_named_by(&self.root) || !cwd_pin.still_named_by(&self.cwd) {
+            return Err(StartFailure::Refused(CHECKOUT_CHANGED_DURING_START.into()));
+        }
+        #[cfg(test)]
+        after_checkout_recheck::run();
         let resume_session_id = pickup.resume_session_id.clone();
+        let pinned_root = root_pin.process_path();
+        let pinned_cwd = cwd_pin.process_path();
         let prepared = self
             .launch
             .prepare(
                 &self.agent_id,
                 crate::orchestrator::LaunchDirs {
-                    scaffold: &self.root,
-                    cwd: &self.cwd,
+                    scaffold: &pinned_root,
+                    cwd: &pinned_cwd,
+                    logical_scaffold: &self.root,
+                    logical_cwd: &self.cwd,
                 },
                 &self.model_choice,
                 pickup.continue_session,
@@ -206,6 +282,8 @@ impl AgentSpawnPlan {
             ),
             size: prepared.pty_size,
             locator,
+            spawn_cwd: pinned_cwd,
+            directory_pins: vec![root_pin, cwd_pin],
             resume_session_id,
             recorded_name_is_gone: pickup.recorded_name_is_gone,
         })
@@ -219,8 +297,28 @@ pub struct ReadyToSpawn {
     pub spec: HarnessSpec,
     pub size: PtySize,
     pub locator: Option<Box<dyn SessionLocator>>,
+    pub(crate) spawn_cwd: PathBuf,
+    pub(crate) directory_pins: Vec<PinnedDirectory>,
     pub resume_session_id: Option<String>,
     pub recorded_name_is_gone: bool,
+}
+
+#[cfg(test)]
+pub(crate) mod after_checkout_recheck {
+    use std::cell::RefCell;
+    thread_local! {
+        static NEXT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn on_next(hook: impl FnOnce() + 'static) {
+        NEXT.with(|next| assert!(next.replace(Some(Box::new(hook))).is_none()));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = NEXT.with(RefCell::take) {
+            hook();
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1252,6 +1252,8 @@ fn pi_launch_identity_reaches_the_session_through_tab_spawn() {
             },
             None,
             None,
+            AppState::canonical_root(&worktree),
+            Vec::new(),
         ),
     )
     .expect("the Pi-shaped tab spawns");
@@ -1284,6 +1286,8 @@ fn concurrent_fresh_sessions_never_trust_the_same_first_writer_locator() {
             &ModelChoice::default(),
             None,
             Some(Box::new(RacedLocator)),
+            PathBuf::from("/tmp/shared-checkout"),
+            Vec::new(),
         )
     };
     let first = request("agent-a");
@@ -1364,10 +1368,12 @@ async fn pi_mcp_child_death_runs_the_normal_tab_exit_path() {
                 spec: pi_extension_child_death_spec(directory.path(), &agent_id),
                 pty_size: terminal_size(120, 40),
             },
-            root,
+            root.clone(),
             &choice,
             None,
             None,
+            root,
+            Vec::new(),
         ),
     )
     .expect("the Pi extension fixture starts through a PTY");

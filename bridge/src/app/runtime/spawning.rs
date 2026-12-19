@@ -607,6 +607,8 @@ pub(in crate::app) fn agent_open_request(
     model_choice: &ModelChoice,
     resume_session_id: Option<String>,
     locator: Option<Box<dyn crate::harness::SessionLocator>>,
+    spawn_root: std::path::PathBuf,
+    directory_pins: Vec<crate::delivery::PinnedDirectory>,
 ) -> SessionOpenRequest {
     let known = prepared
         .spec
@@ -618,6 +620,7 @@ pub(in crate::app) fn agent_open_request(
         compaction_policy: prepared.compaction_policy,
         spec: prepared.spec,
         root,
+        spawn_root: Some(spawn_root),
         choice: model_choice.clone(),
         terminal: TerminalOpenOptions {
             size: prepared.pty_size,
@@ -626,6 +629,7 @@ pub(in crate::app) fn agent_open_request(
             activity_locator: locator.map(|locator| (locator, known)),
         },
         resume_session_id,
+        directory_pins,
         recovery_context: None,
     }
 }
@@ -686,6 +690,8 @@ pub(in crate::app) fn open_agent_session(
             spec,
             size,
             locator,
+            spawn_cwd,
+            directory_pins,
             resume_session_id,
             recorded_name_is_gone,
         } = ready;
@@ -695,10 +701,12 @@ pub(in crate::app) fn open_agent_session(
                 spec,
                 pty_size: size,
             },
-            cwd,
+            cwd.clone(),
             &choice,
             resume_session_id,
             locator,
+            spawn_cwd,
+            directory_pins,
         );
         request.recovery_context = recovery_context;
         Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)

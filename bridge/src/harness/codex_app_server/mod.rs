@@ -228,6 +228,12 @@ impl Harness for CodexAppServerHarness {
     }
 
     fn open_session(&self, request: SessionOpenRequest) -> Result<OpenedSession, HarnessError> {
+        let _inherited: Vec<_> = request
+            .directory_pins
+            .iter()
+            .map(crate::delivery::PinnedDirectory::inherit_across_exec)
+            .collect::<Result<_, _>>()?;
+        let root = request.spawn_root.unwrap_or(request.root);
         let settings = session::SessionLaunchSettings {
             thread_config: super::codex_compaction::thread_config(
                 &request.choice,
@@ -237,7 +243,7 @@ impl Harness for CodexAppServerHarness {
         };
         let (session, activity) = session::CodexAppServerSession::spawn_with_settings(
             &request.spec,
-            request.root,
+            root,
             request.choice,
             request.resume_session_id,
             limits::AppServerLimits::default(),

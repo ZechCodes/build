@@ -29,6 +29,7 @@ const FOCUSABLE = "button:not([disabled]), a[href], textarea:not([disabled]), in
 const LIST_ROWS = "#inbox-list [data-conversation-key], #inbox-list .conversation-row[data-key]";
 
 let host = null; // { element, mountTaskChat, navigate, stop }
+let listReturn = null;
 let task = null; // { key, row, chat, snapshot, header, stopFeed }
 let toldKey = null;
 let toldOrigin = null;
@@ -193,9 +194,18 @@ function listTarget(key) {
   return (row && rowControl(row)) || $("#inbox-rail")?.querySelector(FOCUSABLE);
 }
 
+function groupReturnTarget(group, key, heading) {
+  if (heading) return group.querySelector("[data-project-tools]");
+  const row = [...group.querySelectorAll("[data-conversation-key]")].find(node => rowKeyOf(node) === key);
+  return row || group.querySelector(".conversation-heading");
+}
+
 function projectsTarget({ projectKey, key, heading }) {
   const list = $("#inbox-list");
   if (!list) return null;
+  const group = [...list.querySelectorAll("[data-inbox-group]")]
+    .find(node => node.dataset.inboxGroup === `project:${projectKey}`);
+  if (group) return groupReturnTarget(group, key, heading);
   const block = [...list.querySelectorAll(".inbox-project")].find((node) => node.dataset.project === projectKey);
   const chat = block?.querySelector("[data-project-chat]");
   if (heading) return chat;
@@ -274,11 +284,18 @@ const originWithScroll = (origin) => origin && { ...origin, scrollTop: $("#inbox
  * Returns true, or the outcome of the page navigation where a row has no
  * conversation to stand here (its machine is unknown, or no task chat is built).
  */
+function captureListReturn() {
+  const scroll = $("#inbox-list > .inbox-scroll");
+  return { scroll, top: scroll?.scrollTop };
+}
+
 export function openConversation(row, { focus = true, projectOrigin = null } = {}) {
   if (!host || !row) return false;
   const origin = originWithScroll(projectOrigin);
+  const restore = captureListReturn();
   const opened = (row.kind === CHAT_ROW ? openAgent : openTask)(row, origin);
   if (opened !== true) return opened;
+  listReturn = restore;
   sync();
   if (focus && singlePanel()) focusDetail();
   return true;
@@ -293,6 +310,9 @@ export function closeConversation() {
   revealFace("list");
   const list = $("#inbox-list");
   if (origin && list) list.scrollTop = origin.scrollTop;
+  const { scroll, top } = listReturn || {};
+  listReturn = null;
+  if (scroll?.isConnected) scroll.scrollTop = top;
   focusList(origin);
 }
 
@@ -362,6 +382,7 @@ export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate
     for (const stop of stops) stop();
     element.removeEventListener("click", onHeaderPress);
     host = null;
+    listReturn = null;
     covering = false;
     setConversationShown(false);
     toldKey = null;

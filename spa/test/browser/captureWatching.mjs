@@ -1,5 +1,6 @@
 // Capture the review images for #101 with the production inbox and rail.
 // Run from spa/: node test/browser/captureWatching.mjs [output directory]
+import { expandInboxGroup, groupInboxBy, projectGroup } from "./inboxGrouping.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,15 +68,12 @@ await withLayoutPage(async ({ page, basePath }) => {
     throw new Error("Expected only the two watched agents after the muted workspace push");
   }
   await page.locator("#inbox-rail").screenshot({ path: join(output, "inbox-muted.png"), animations: "disabled" });
-  await page.evaluate(() => window.__layoutModules.inboxView.setInboxView("projects"));
-  await page.waitForFunction(() => [...document.querySelectorAll("#inbox-list .inbox-entry")]
-    .map((entry) => entry.dataset.key).join("|") ===
-    "project-agent:review-device/review-project|workspace:review-device/visible");
-  const rows = await page.locator("#inbox-list .inbox-entry").evaluateAll((entries) =>
-    entries.map((entry) => ({ key: entry.dataset.key, text: entry.textContent })));
-  if (rows.length !== 2 || rows[1]?.key !== "workspace:review-device/visible" || !rows[1].text.includes("User work")
-    || rows[0]?.key !== "project-agent:review-device/review-project" || rows.some((row) => row.text.includes("Agent work"))) {
-    throw new Error(`Unexpected Projects rows: ${JSON.stringify(rows)}`);
+  await groupInboxBy(page, "projects");
+  await expandInboxGroup(projectGroup(page, "review-device/review-project"));
+  const rows = await chats.allTextContents();
+  if (rows.length !== 2 || !rows.some(row => row.includes("User work"))
+    || !rows.some(row => row.includes("Coordinator")) || rows.some(row => row.includes("Agent work"))) {
+    throw new Error(`Unexpected project conversations: ${JSON.stringify(rows)}`);
   }
   await page.locator("#inbox-rail").screenshot({ path: join(output, "projects-muted.png"), animations: "disabled" });
 }, { width: 1280, height: 600 });

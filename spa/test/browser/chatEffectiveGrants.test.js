@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { expectCenteredHeaderIcon } from "./headerIconGeometry.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { clearFlowPage, flowTerminalShim, mountProjectFlow, openFlowOverview, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
@@ -417,13 +418,29 @@ it("focuses the grants heading and restores the lock from project settings", asy
       hash: "#/device/flow-device/project/p/settings/general?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
     });
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
-    await trigger(page).click();
+    const lock = trigger(page);
+    await lock.hover();
+    await captureLayout(page, "header-icons-lock-hover.png");
+    await expectCenteredHeaderIcon(lock);
+    const style = await lock.evaluate(node => ({
+      border: getComputedStyle(node).borderTopWidth,
+      radius: getComputedStyle(node).borderRadius,
+    }));
+    expect.soft(style).toEqual({ border: "0px", radius: "8px" });
+    await lock.focus();
+    await page.keyboard.press("Space");
     await byId(page, pinGrant.secret_id).waitFor();
+    await captureLayout(page, "header-icons-secrets-open.png");
     expect(await panel(page).getByRole("heading", { name: grantsLabel })
       .evaluate(node => node === document.activeElement)).toBe(true);
     await panel(page).getByRole("button", { name: "Back to chat" }).click();
-    await trigger(page).waitFor();
-    expect(await trigger(page).evaluate(node => node === document.activeElement)).toBe(true);
+    await lock.waitFor();
+    expect(await lock.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    expect.soft(await lock.evaluate(node => node.matches(":focus-visible") &&
+      getComputedStyle(node).outlineWidth === "2px")).toBe(true);
+    await captureLayout(page, "header-icons-lock-focus.png");
   }, { width: 1280, height: 800 });
 }, 30_000);
 
@@ -544,13 +561,18 @@ it.each([
 
 it("keeps grants closed when returning to Settings sections on a phone", async () => {
   await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await openFixture(page, basePath, {
       hash: "#/device/flow-device/project/p/settings?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
     });
-    await trigger(page).click();
+    const lock = trigger(page);
+    await lock.waitFor();
+    await expectCenteredHeaderIcon(lock);
+    await captureLayout(page, "header-icons-lock-phone.png");
+    await lock.click();
     await byId(page, pinGrant.secret_id).waitFor();
     await panel(page).getByRole("button", { name: "Back to chat" }).click();
-    await trigger(page).waitFor();
+    await lock.waitFor();
     await clearFlowPage(page);
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "General", exact: true }).click();
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();

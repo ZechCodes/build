@@ -35,6 +35,7 @@ import { wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
+import { deviceFor, onDevicesChanged } from "../devices.js";
 import { createPatternRenderer } from "./agentCanvas.js";
 import { hashString } from "./patternMotion.js";
 import { createAdoptingCall } from "./adoption.js";
@@ -68,7 +69,7 @@ import {
 } from "./agentRailModel.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
 import { railStatusLeadClass, railStatusLeadHtml } from "./agentRailRender.js";
-import { chatHeaderForm, chatHeadPlace, chatHeaderHtml, chatHeaderLayout } from "./chatHeader.js";
+import { chatHeaderForm, chatHeadPlace, chatHeaderHtml, chatHeaderLayout, syncChatHeaderDevice } from "./chatHeader.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -2883,8 +2884,14 @@ function mountRailOnContext(host, context, swap) {
       { href: context.projectHref?.() || "#/inbox", onPage: context.routeBound?.() ?? true });
   };
 
+  const syncDeviceLabel = () => {
+    const name = App.devices.length > 1 ? deviceFor(context.deviceId)?.name?.trim() : "";
+    syncChatHeaderDevice(host.querySelector("#rail-panel"), name || "");
+  };
+
   const wireHead = (panel) => {
     syncHostedHead();
+    syncDeviceLabel();
     const tuiToggle = panel.querySelector(".rail-tui");
     if (tuiToggle) {
       tuiToggle.onclick = () => {
@@ -4934,6 +4941,7 @@ function mountRailOnContext(host, context, swap) {
   // task list read later. The index version is in the chat fingerprint, so
   // only a change that could move an answer repaints.
   const unsubscribeReferenceIndex = subscribeReferenceIndex(() => paintChat());
+  const stopFollowingDevices = onDevicesChanged(syncDeviceLabel);
 
   // The feed names this work item — agents included — and its snapshot replays
   // synchronously at subscribe, so the strip and the panel stand up on it in
@@ -5034,6 +5042,7 @@ function mountRailOnContext(host, context, swap) {
     unsubscribePending();
     unsubscribeFeed();
     unsubscribeReferenceIndex();
+    stopFollowingDevices();
     secretEnvironmentContext.dispose();
     chatSecretGrants.close();
     unsubscribeComposerController?.();

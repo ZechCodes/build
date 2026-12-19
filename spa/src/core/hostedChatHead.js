@@ -19,7 +19,7 @@ export const inboxBackHtml = (className, attributes = "data-chat-back") =>
   `<button type="button" class="${className}" ${attributes} aria-label="Back to Inbox" title="Back to Inbox">${ICON_CHEVRON_LEFT}</button>`;
 
 export const projectsBackHtml = (className) =>
-  `<button type="button" class="${className}" data-projects-back aria-label="Back to Projects" title="Back to Projects">${ICON_CHEVRON_LEFT}</button>`;
+  inboxBackHtml(className, "data-projects-back");
 
 const endHtml = (href) => `<a class="iconbtn chat-open-project" data-chat-open-project
     href="${esc(href)}" title="${OPEN_LABEL}" aria-label="${OPEN_LABEL}">${ICON_EXTERNAL_LINK}</a>${panelEndHtml()}`;

@@ -2,7 +2,7 @@
 // and says when it last spoke; the second says where it lives, with the
 // unread count or a working mark at its end.
 
-import { ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_EYE_OFF, ICON_SQUARE_CHECK } from "./icons.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { inboxClock } from "./inboxRelativeTime.js";
 import { esc } from "./text.js";
@@ -26,10 +26,10 @@ function statusOf(row) {
 }
 
 /** Where the row lives. A row held in a group its status no longer names says so first. */
-function contextOf(row, group, status) {
+function contextOf(row, group, status, showProject) {
   const kind = kindOf(row);
-  const held = row.unreadCount === 0 && status !== GROUP_LABELS[group];
-  return [held && status, row.project, row.deviceName, kind.place(row), row.facts].filter(Boolean).join(" · ");
+  const held = showProject && row.unreadCount === 0 && status !== GROUP_LABELS[group];
+  return [held && status, showProject && row.project, showProject && row.deviceName, kind.place(row), row.facts].filter(Boolean).join(" · ");
 }
 
 function clockHtml(row, now) {
@@ -47,16 +47,19 @@ function markHtml(row) {
 }
 
 /** `view` is `{ group, activeKey, now }`. */
-export function inboxRowHtml(row, { group, activeKey, now }) {
+export function inboxRowHtml(row, { group, activeKey, now, showProject = true, unwatch = false }) {
   const kind = kindOf(row);
   const status = statusOf(row);
   const name = kind.name(row);
-  const context = contextOf(row, group, status);
+  const context = contextOf(row, group, status, showProject);
   const current = row.key === activeKey ? ' aria-current="page"' : "";
   return `<div class="conversation-row" data-kind="${esc(row.kind)}">
     <button type="button" data-conversation-key="${esc(row.key)}"${current} title="${esc(name)} · ${esc(context)}">
       <span class="conversation-icon" role="img" aria-label="${kind.noun}, ${status}">${kind.icon(row)}</span>
       <span class="conversation-name">${esc(name)}</span>${clockHtml(row, now)}
       <span class="conversation-context">${esc(context)}</span>${markHtml(row)}
-    </button></div>`;
+    </button>${unwatch && row.kind === "task" && !row.done && !row.closed ? unwatchHtml(row) : ""}</div>`;
 }
+
+const unwatchHtml = (row) => `<button type="button" class="iconbtn conversation-unwatch" data-unwatch="${esc(row.key)}"
+  aria-label="Stop watching ${esc(row.title || row.name)}" title="Stop watching">${ICON_EYE_OFF}</button>`;

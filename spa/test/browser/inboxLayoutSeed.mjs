@@ -1,3 +1,4 @@
+import { expandInboxGroup, groupInboxBy } from "./inboxGrouping.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { sidePanelAtRest } from "./hostedChatShell.mjs";
@@ -5,14 +6,6 @@ import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 export const LAYOUT_DEVICE = "inbox-layout-device";
 export const LAYOUT_NOW = new Date("2026-10-16T12:00:00Z");
-export const LAYOUT_ROWS = [
-  { key: `workspace:${LAYOUT_DEVICE}/live-workspace`, project: "Build", name: "Inbox layout", recent: false },
-  { key: `project-agent:${LAYOUT_DEVICE}/live-project`, project: "Build", name: "Build", recent: false },
-  { key: "tracker_task:live-layout-task", project: "Build", name: "#629 Make the inbox easier to read", recent: false },
-  { key: `workspace:${LAYOUT_DEVICE}/quiet-workspace`, project: "Notes", name: "Saved research", recent: true },
-  { key: `project-agent:${LAYOUT_DEVICE}/quiet-project`, project: "Notes", name: "Notes", recent: true },
-  { key: "tracker_task:quiet-layout-task", project: "Notes", name: "#628 Keep the current ordering", recent: true },
-];
 const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
 
@@ -22,18 +15,14 @@ export const inboxLayoutModules = {
   contexts: "src/core/deviceContexts.js", theme: "src/core/theme.js",
 };
 
-/** A mounted production rail fed entirely by local records. Its fake device
- * session answers no transport, account or bridge and records only row opens.
- * It opens on the Projects face: the grouped Inbox lists only watched chats
- * and tasks, so the workspace, project and capture rows these seeds exercise
- * live on Projects (#1610). */
+/** A production Inbox populated entirely by the cache. */
 export async function mountInboxLayout(page, basePath, { captures = false, environments = false, theme = "light" } = {}) {
   await page.clock.setFixedTime(LAYOUT_NOW);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, inboxLayoutModules, basePath);
   await page.evaluate(async ({ deviceId, captures, environments, theme }) => {
-    const { app, cache, tracker, feed, rail, inbox, contexts } = window.__layoutModules;
+    const { app, cache, tracker, feed, rail, contexts } = window.__layoutModules;
     Object.assign(app.App, { route: { name: "inbox" }, devices: [{ id: deviceId, name: "This computer" }],
       selectedDeviceId: deviceId, deviceFilter: null });
     window.__layoutModules.theme.applyTheme(theme);
@@ -54,7 +43,8 @@ export async function mountInboxLayout(page, basePath, { captures = false, envir
     const conversation = (project, runId, age, unread = 0) => ({ kind: "branch", project_id: project.id,
       projectKey: project.projectKey, deviceId, run_id: runId,
       session_started_ms: minutesAgo(age + 20), last_activity_ms: minutesAgo(age),
-      agents: [{ id: `${runId}-agent`, watched: true, working: false, unread_count: unread }] });
+      agents: [{ id: `${runId}-agent`, watched: true, working: false, unread_count: unread,
+        last_message_at: new Date(minutesAgo(age)).toISOString() }] });
     const items = [conversation(projects[0], projects[0].entity_id, 2, 2),
       conversation(projects[1], projects[1].entity_id, 2000, 1),
       ...workspaces.map((row, index) => conversation(projects[index], row.entity_id, index ? 2000 : 3, 1))];
@@ -93,26 +83,19 @@ export async function mountInboxLayout(page, basePath, { captures = false, envir
       return {};
     }, close() {}, peer() {}, onCarrier() {}, onPush() {} });
     await rail.initInboxRail();
-    inbox.setInboxView("projects");
     await feed.startFeed();
     if (innerWidth <= 900) document.querySelector("#inbox-open").click(); // floats shut: open it as a reader does
   }, { deviceId: LAYOUT_DEVICE, captures, environments, theme });
-  await page.locator('[data-key="tracker_task:live-layout-task"]').waitFor({ state: "visible" });
+  await page.locator("#inbox-list [data-inbox-group]").first().waitFor({ state: "attached" });
   await page.evaluate(sidePanelAtRest);
 }
 
-/** Open each face's existing Recent disclosures without relying on row counts
- * that intentionally changed when project agents moved into their blocks. */
+/** Show every row eligible in the selected grouping. */
 export async function showInboxLayoutFace(page, face) {
-  await page.evaluate((face) => window.__layoutModules.inbox.setInboxView(face), face);
-  const scopes = await page.locator('#inbox-list [data-recent-toggle][aria-expanded="false"]')
-    .evaluateAll((toggles) => toggles.map((toggle) => toggle.dataset.recentToggle));
-  for (const scope of scopes) {
-    const toggle = page.locator(`#inbox-list [data-recent-toggle="${scope}"]`);
-    await toggle.click();
-    await page.waitForFunction((scope) => [...document.querySelectorAll("[data-recent-toggle]")]
-      .some((node) => node.dataset.recentToggle === scope && node.getAttribute("aria-expanded") === "true"), scope);
-  }
+  if (await page.locator("#inbox-list").getAttribute("data-view") !== face) await groupInboxBy(page, face);
+  const groupIds = await page.locator('#inbox-list [data-inbox-group]:not([hidden])')
+    .evaluateAll(groups => groups.map(group => group.dataset.inboxGroup));
+  for (const id of groupIds) await expandInboxGroup(page.locator(`[data-inbox-group="${id}"]`));
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);
   await page.evaluate(() => document.fonts.ready);

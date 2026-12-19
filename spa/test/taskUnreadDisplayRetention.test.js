@@ -2,6 +2,7 @@
 // D5 case 7: retain what each real consumer actually selected from its cached
 // list before an incomplete full action invalidates the counter families.
 // Original authority suites stay unchanged. No display state or proof is seeded.
+import { taskInboxSelector } from "./inboxTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { readFileSync } from "node:fs";
@@ -20,7 +21,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 const scope = { deviceId: "d5-rendered-device", projectId: "proj-1" };
 const taskId = "d5-rendered-task";
 const project = { id: scope.projectId, project_id: scope.projectId, deviceId: scope.deviceId,
-  projectKey: `${scope.deviceId}|${scope.projectId}`, name: "Build" };
+  projectKey: `${scope.deviceId}/${scope.projectId}`, name: "Build" };
 const filters = { states: ["open"] };
 const WAIT = { timeout: 3000, interval: 10 };
 const full = (extra = {}) => wireTask({ id: taskId, project_id: scope.projectId, number: 17,
@@ -237,7 +238,7 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
     expect(follower.entries()[0].unreadCount).toBe(3);
   });
 
-  it("does not seed Inbox display from a never-rendered closed Recent row in the actual mounted shell", async () => {
+  it("does not seed Inbox display from a never-rendered collapsed project row in the actual mounted shell", async () => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-31T12:00:00Z"));
     await seedSelectedInputs();
     document.body.innerHTML = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -249,16 +250,20 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
       await cache.writeCached({ deviceId: scope.deviceId, entityId: "", kind }, held);
     }
     shell = await import("../src/core/inboxView.js"); taskFeed = await import("../src/core/taskFeed.js");
-    // Recent is the Projects face's fold; the grouped Inbox has none.
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    const { uiAddress } = await import("../src/core/localUiState.js");
+    const fold = uiAddress({ view: "inbox", kind: "fold", sub: "projects" });
+    await writeUiRecord(fold, { entries: [[project.projectKey, true]] });
     shell.setInboxView("projects"); shell.mountInboxList(() => {}); await taskFeed.startFeed();
-    await vi.waitFor(() => expect(document.querySelector("[data-recent-toggle] .inbox-recent-count")?.textContent).toBe("1"), WAIT);
-    expect(document.querySelector(`[data-key="tracker_task:${taskId}"]`)).toBeNull();
+    const heading = () => document.querySelector(`[data-inbox-group="project:${project.projectKey}"] .conversation-heading`);
+    await vi.waitFor(() => expect(heading()?.parentElement.querySelector(".conversation-group-count")?.textContent).toBe("1"), WAIT);
+    expect(document.querySelector(taskInboxSelector(project.projectKey, taskId))).toBeNull();
     const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");
     expect((await value(taskWatchIntentAddress(scope, taskId)))?.task_unread_display?.inbox).toBeUndefined();
     await invalidateWithActualIncompleteAction();
-    document.querySelector("[data-recent-toggle]").click();
-    await vi.waitFor(() => expect(document.querySelector(`[data-key="tracker_task:${taskId}"]`)).not.toBeNull(), WAIT);
-    expect(document.querySelector(`[data-key="tracker_task:${taskId}"] .inbox-status-unread`)).toBeNull();
+    heading().click();
+    await vi.waitFor(() => expect(document.querySelector(taskInboxSelector(project.projectKey, taskId))).not.toBeNull(), WAIT);
+    expect(document.querySelector(`${taskInboxSelector(project.projectKey, taskId)} .conversation-count`)).toBeNull();
   });
 });
 

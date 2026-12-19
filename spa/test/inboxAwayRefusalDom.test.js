@@ -10,6 +10,7 @@
 // Real cache, feed, device registry, rail, create dialog and settings sheet;
 // the session's `call` is the only stand-in, and a machine that is away never
 // reaches it.
+import { taskInboxKey } from "./inboxTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -78,8 +79,8 @@ async function connect() {
 const sentVerbs = () => call.mock.calls.map(([method]) => method).filter((method) => method !== "session.hello");
 
 const $ = (selector) => document.querySelector(selector);
-const block = () => $(`[data-project="${PROJECT_KEY}"]`);
-const rowFor = (key) => [...document.querySelectorAll("#inbox-list .inbox-entry")].find((row) => row.dataset.key === key) || null;
+const block = () => $(`[data-inbox-group="project:${PROJECT_KEY}"]`);
+const rowFor = (key) => [...document.querySelectorAll("#inbox-list :is(.inbox-entry, .conversation-row)")].find((row) => row.dataset.key === key) || null;
 const rowError = (key) => rowFor(key)?.querySelector("[data-done-error]");
 const shown = (element) => Boolean(element && !element.hidden && element.textContent);
 
@@ -149,14 +150,13 @@ describe("a press on a machine that is away", () => {
     expect(sentVerbs()).toEqual([]);
   });
 
-  it("says why Stop watching did nothing, on the task's row", async () => {
-    const key = `tracker_task:${watchedTask.id}`;
+  it("reports why Stop watching did nothing", async () => {
+    const key = taskInboxKey(PROJECT_KEY, watchedTask.id);
     await vi.waitFor(() => expect(rowFor(key)).not.toBe(null), WAIT);
-    rowFor(key).querySelector("[data-menu]").click();
     await vi.waitFor(() => expect(rowFor(key).querySelector("[data-unwatch]")).not.toBe(null), WAIT);
     rowFor(key).querySelector("[data-unwatch]").click();
-    await vi.waitFor(() => expect(shown(rowError(key))).toBe(true), WAIT);
-    expect(rowError(key).textContent).toBe("Build cannot stop watching this task because this machine is away.");
+    await vi.waitFor(() => expect($("#notices .notice-detail")?.textContent)
+      .toBe("Build cannot stop watching this task because this machine is away."), WAIT);
     const held = await modules.tracker.readTasksRecord(DEVICE, PROJECT);
     expect(held.tasks[0].watched).toBe(true);
     expect(sentVerbs()).toEqual([]);
@@ -313,7 +313,7 @@ describe("a press on a machine that is away", () => {
   // Hide asks no machine anything, so it is the one press that works while the
   // machine is away — directly on the head, as on every block.
   it("hides the block from its head", async () => {
-    const hide = block().querySelector(".inbox-project-head .inbox-project-hide");
+    const hide = block().querySelector("[data-project-hide]");
     expect(hide.disabled).toBe(false);
     hide.click();
     await vi.waitFor(() => expect(block()).toBe(null), WAIT);

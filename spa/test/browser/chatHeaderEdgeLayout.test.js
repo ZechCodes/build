@@ -1,3 +1,4 @@
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { inboxChatRow, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT,
@@ -68,7 +69,7 @@ it.each([
     expect(agentCorners).toEqual(expected);
 
     if (preferred !== "two") await page.getByRole("button", { name: "Back to Inbox" }).click();
-    const taskRow = page.locator('#inbox-list .conversation-row[data-key="tracker_task:header-task"] button');
+    const taskRow = page.locator(`#inbox-list ${inboxTaskSelector("header-task")} button[data-conversation-key]`);
     const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
     while (!(await taskRow.count()) && await folded.count()) await folded.first().click();
     await taskRow.click();

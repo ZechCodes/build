@@ -1,3 +1,4 @@
+import { expandInboxGroup, groupInboxBy, projectGroup } from "./inboxGrouping.mjs";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
@@ -43,7 +44,8 @@ it("dispatches an aged capture through a real editor click in Projects", async (
     });
     const row = page.locator('[data-key="capture:editor-capture"]');
     expect(await row.count()).toBe(0);
-    await page.evaluate(() => window.__layoutModules.inbox.setInboxView("projects"));
+    await groupInboxBy(page, "projects");
+    await expandInboxGroup(projectGroup(page, "capture-editor-device/capture-project"));
     await row.locator("[data-capture-reroute]").evaluate((button) => button.click());
     await row.locator("[data-reroute-branch-open]").evaluate((button) => button.click());
     const field = row.locator("[data-reroute-branch]");
@@ -66,9 +68,7 @@ it("dispatches an aged capture through a real editor click in Projects", async (
     await page.waitForFunction(() => window.__reroutes.length === 1);
     expect(await page.evaluate(() => window.__reroutes[0])).toEqual({ capture_id: "editor-capture",
       project_id: "capture-project", kind: "branch", branch: "build/typed-draft" });
-    // Closing the submitted editor releases the age hold, even while its RPC
-    // is pending and there has been no feed update.
-    await row.waitFor({ state: "detached" });
-    expect(await page.locator("[data-recent-toggle]").getAttribute("aria-expanded")).toBe("false");
+    expect(await row.isVisible()).toBe(true);
+    expect(await page.locator("[data-recent-toggle]").count()).toBe(0);
   });
 }, 60_000);

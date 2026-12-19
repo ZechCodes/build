@@ -78,8 +78,34 @@ async function openAndCloseSearch(page, search) {
   await picker.waitFor({ state: "hidden" });
 }
 
+async function expectHeaderSpacing(head, controlGap) {
+  const gaps = await head.evaluate(node => {
+    const box = selector => node.querySelector(selector).getBoundingClientRect();
+    const title = box(".inbox-title");
+    const views = box(".inbox-views");
+    const filter = box("[data-inbox-filter-open]");
+    const jump = box("[data-inbox-jump]");
+    const add = box("#inbox-add button");
+    return {
+      titleToSwitch: views.left - title.right,
+      filterToJump: jump.left - filter.right,
+      jumpToAdd: add.left - jump.right,
+    };
+  });
+  expect(gaps).toEqual({ titleToSwitch: controlGap * 2, filterToJump: controlGap, jumpToAdd: controlGap });
+}
+
+async function expectIconSizes(icons, count) {
+  const sizes = await icons.evaluateAll(nodes => nodes.map(node => {
+    const { width, height } = node.getBoundingClientRect();
+    return [width, height];
+  }));
+  expect(sizes).toEqual(Array.from({ length: count }, () => [15, 15]));
+}
+
 it.each([1280, 390, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
   const mobile = width < 900;
+  const controlGap = width <= 350 ? 2 : 4;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile);
     const head = page.locator("#inbox-header");
@@ -99,6 +125,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
       const boxes = controls.map(el => el.getBoundingClientRect());
       return boxes.every((box, index) => box.right <= (boxes[index + 1]?.left ?? node.getBoundingClientRect().right));
     })).toBe(true);
+    await expectHeaderSpacing(head, controlGap);
     if (process.env.SHARED_HEADER_SCREENSHOTS) {
       await head.screenshot({ path: `${process.env.SHARED_HEADER_SCREENSHOTS}/${width}-inbox.png` });
     }
@@ -107,6 +134,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await expect.poll(() => projects.getAttribute("aria-pressed")).toBe("true");
     expect(await projects.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await head.locator(".inbox-title").textContent()).toBe("Projects");
+    await expectHeaderSpacing(head, controlGap);
     expect(await blocks.count()).toBe(2);
     if (process.env.SHARED_HEADER_SCREENSHOTS) {
       await page.locator("#inbox-rail").screenshot({ path: `${process.env.SHARED_HEADER_SCREENSHOTS}/${width}-projects.png` });
@@ -149,9 +177,11 @@ for (const width of [1280, 390]) {
       const background = el => getComputedStyle(el).backgroundColor;
       expect(await list.locator(".inbox-anchored").evaluate(background))
         .toBe(await page.locator("#inbox-rail").evaluate(background));
-      const icons = list.locator("#group-unread .conversation-icon svg");
-      expect(await icons.evaluateAll(nodes => nodes.map(node => node.getAttribute("class").match(/lucide-([a-z-]+)/)[1])))
-        .toEqual(["square-check", "message-circle", "message-circle"]);
+      const unreadIcons = list.locator("#group-unread .conversation-icon");
+      expect(await unreadIcons.nth(0).locator("svg.lucide-square-check").isVisible()).toBe(true);
+      expect(await unreadIcons.nth(1).locator('[data-harness-icon="codex_app_server"] svg').isVisible()).toBe(true);
+      expect(await unreadIcons.nth(2).locator('[data-harness-icon="claude_adk"] svg').isVisible()).toBe(true);
+      expect(await list.locator("#group-unread .conversation-count").allTextContents()).toEqual(["3", "1", "2"]);
       expect(await list.locator("#group-unread .conversation-context").allTextContents())
         .toEqual(["Build · #12", "Build · Project", "Notes · Project"]);
       expect(await list.locator("#group-unread time").allTextContents()).toEqual(["2m", "8m", "9m"]);
@@ -171,8 +201,7 @@ for (const width of [1280, 390]) {
       expect(await groupsIn(list, "inbox-anchored")).toEqual(["idle", "done"]);
       expect(await working.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await list.locator("#group-working .conversation-working").count()).toBe(2);
-      expect(await list.locator(".conversation-icon svg:visible").evaluateAll(nodes =>
-        nodes.map(node => node.getBoundingClientRect().width))).toEqual([15, 15, 15, 15, 15]);
+      await expectIconSizes(list.locator(".conversation-icon svg:visible"), 5);
       const duration = await list.locator(".conversation-row button").first().evaluate(el => getComputedStyle(el).transitionDuration);
       // The global reduced-motion rule caps all transitions at .01ms.
       expect(parseFloat(duration) < 0.001).toBe(mobile);
@@ -208,6 +237,9 @@ for (const width of [1280, 390]) {
         await page.evaluate(() => document.activeElement.blur());
         await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + width + ".png", animations: "disabled" });
       }
+      await list.locator('button[aria-controls="group-idle"]').press("Enter");
+      const fallbacks = list.locator('#group-idle .conversation-icon [data-harness-icon="unknown"] svg.lucide-circle-dot:visible');
+      await expectIconSizes(fallbacks, 2);
     }, { width, height: 800, hasTouch: mobile });
   });
 }

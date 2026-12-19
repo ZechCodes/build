@@ -1227,12 +1227,10 @@ describe("the collapsed toolbar's clearance", () => {
     expect(strippedSource).toMatch(
       /\.toolbar \{[^}]*transition:padding-left var\(--motion-panel, 190ms\) var\(--motion-ease, cubic-bezier\(\.2,0,0,1\)\)/,
     );
-    // The opener wears the width the clearance is derived from…
+    // The opener wears the width the clearance is derived from.
     const opener = cssRules().find((rule) => rule.selector === "#inbox-open" && declaration(rule.body, "width"));
     expect(opener).toBeTruthy();
     expect(declaration(opener.body, "width")).toBe("var(--inbox-toggle)");
-    // …and the head's gap is the 8px the calc pays.
-    expect(declaration(rulesFor(".inbox-head")[0].body, "gap")).toBe("8px");
   });
 });
 

@@ -1,13 +1,20 @@
 //! Client-independent assignment recovery. Resource work never holds the app lock.
 use super::deferred_delivery::TaskDeliveryWork;
-use super::delivery_admission::{covers, discovery_set, DeliveryPhase, DeliveryTask};
+use super::delivery_admission::{
+    covers, discovery_set, DeliveryPhase, DeliveryTask, SettlementAdmission,
+};
+use super::delivery_settlement::DeliverySettlement;
 use super::StoredAnswer;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{DeliveryClaim, DeliveryIntent, Store};
 use crate::timing::{FrameClock, FrameTimer};
+use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+
+const IDLE_POLL: Duration = Duration::from_secs(1);
+const INITIAL_SETTLEMENT_RETRY: Duration = Duration::from_millis(100);
 
 impl AppState {
     pub(in crate::app) fn spawn_task_delivery_service(state: &Arc<AppMutex>) {
@@ -25,24 +32,48 @@ impl AppState {
         spawn_review_delivery_service(&runtime, Arc::downgrade(state), store, clock);
         let weak = Arc::downgrade(state);
         runtime.spawn(async move {
+            let mut retry = INITIAL_SETTLEMENT_RETRY;
             loop {
                 let current = weak.clone();
-                match off_the_workers(move || delivery_step(&current, 100)).await {
+                let (delivery, settling) = off_the_workers(move || poll_delivery(&current)).await;
+                match delivery {
                     None => return,
                     Some(Ok(true)) => {
+                        retry = INITIAL_SETTLEMENT_RETRY;
                         tokio::task::yield_now().await;
                         continue;
                     }
                     Some(Ok(false)) => {}
                     Some(Err(error)) => eprintln!("deliver saved task assignment: {error}"),
                 }
+                // A missed try-admission after a checkpoint can be just one
+                // short app operation. Retry promptly, then back off if held.
+                let delay = if settling {
+                    let delay = retry;
+                    retry = (retry * 2).min(IDLE_POLL);
+                    delay
+                } else {
+                    retry = INITIAL_SETTLEMENT_RETRY;
+                    IDLE_POLL
+                };
                 tokio::select! {
                     _ = wakeup.notified() => {},
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                    _ = tokio::time::sleep(delay) => {},
                 }
             }
         });
     }
+}
+
+fn poll_delivery(weak: &Weak<AppMutex>) -> (Option<Result<bool, String>>, bool) {
+    let delivery = delivery_step(weak, 100);
+    let settling = weak.upgrade().is_some_and(|state| {
+        state
+            .delivery_settlements
+            .try_lock()
+            .is_ok_and(|pending| !pending.is_empty())
+    });
+    (delivery, settling)
 }
 
 pub(in crate::app) fn delivery_step(
@@ -60,8 +91,9 @@ pub(in crate::app) fn delivery_step(
         (store, app.frame_clock.clone(), app.archived_project_keys())
     };
     let timer = clock.frame("tasks.delivery_service");
-    let notice =
-        super::delivery_notices::pump_scoped_delivery_notice(&state, &timer, &store, &excluded);
+    let notice = super::delivery_notices::pump_scoped_delivery_notice(
+        &state, &timer, &store, page_size, &excluded,
+    );
     let delivery = DeliverySweep {
         state: &state,
         timer: &timer,
@@ -153,6 +185,31 @@ enum Preparation {
 
 impl DeliverySweep<'_> {
     fn run(&self, page_size: usize, excluded: &[String]) -> Result<bool, String> {
+        let Ok(mut pending) = self.state.delivery_settlements.try_lock() else {
+            return Ok(false);
+        };
+        let resumed = self.resume(&mut pending)?;
+        self.scan(page_size, excluded, &mut pending)
+            .map(|changed| changed || resumed)
+    }
+
+    fn resume(&self, pending: &mut VecDeque<DeliverySettlement>) -> Result<bool, String> {
+        let mut changed = false;
+        for _ in 0..pending.len() {
+            let work = pending
+                .pop_front()
+                .expect("one resume per parked settlement");
+            changed |= self.settle(work, pending)?;
+        }
+        Ok(changed)
+    }
+
+    fn scan(
+        &self,
+        page_size: usize,
+        excluded: &[String],
+        pending: &mut VecDeque<DeliverySettlement>,
+    ) -> Result<bool, String> {
         let end = self.store.delivery_candidate_end().stored()?;
         let mut cursor = 0;
         let mut changed = false;
@@ -170,8 +227,9 @@ impl DeliverySweep<'_> {
                     Preparation::Skipped => {}
                     Preparation::Changed => changed = true,
                     Preparation::Work(work) => {
-                        self.finish(*work)?;
-                        return Ok(true);
+                        if self.settle_selected(*work, pending)? {
+                            return Ok(true);
+                        }
                     }
                 }
             }
@@ -248,7 +306,38 @@ impl DeliverySweep<'_> {
         }
     }
 
-    fn finish(&self, work: TaskDeliveryWork) -> Result<(), String> {
-        super::delivery_settlement::run_delivery_work(self.state, self.timer, work)
+    fn settle_selected(
+        &self,
+        work: TaskDeliveryWork,
+        pending: &mut VecDeque<DeliverySettlement>,
+    ) -> Result<bool, String> {
+        #[cfg(test)]
+        if let Some(hook) = AFTER_SELECTION.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+        self.settle(DeliverySettlement::start(work), pending)
     }
+
+    fn settle(
+        &self,
+        mut work: DeliverySettlement,
+        pending: &mut VecDeque<DeliverySettlement>,
+    ) -> Result<bool, String> {
+        if work.advance(self.state, self.timer, SettlementAdmission::Try)? {
+            return Ok(true);
+        }
+        pending.push_back(work);
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_SELECTION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(in crate::app) fn after_delivery_selection_for_test(f: impl FnOnce() + 'static) {
+    AFTER_SELECTION.with(|hook| *hook.borrow_mut() = Some(Box::new(f)));
 }

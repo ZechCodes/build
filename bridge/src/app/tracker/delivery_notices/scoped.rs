@@ -14,9 +14,35 @@ pub(in crate::app::tracker) fn pump_scoped_delivery_notice(
     state: &AppMutex,
     timer: &FrameTimer,
     store: &Store,
+    page_size: usize,
     excluded: &[String],
 ) -> Result<bool, String> {
-    let Some(next) = store.observe_delivery_notice(excluded).stored()? else {
+    let through = store.delivery_notice_end().stored()?;
+    let mut cursor = 0;
+    while cursor < through {
+        let page = store
+            .delivery_notice_page(cursor, through, page_size, excluded)
+            .stored()?;
+        if page.is_empty() {
+            break;
+        }
+        for (rowid, id) in page {
+            cursor = rowid;
+            if try_delivery_notice(state, timer, store, &id)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn try_delivery_notice(
+    state: &AppMutex,
+    timer: &FrameTimer,
+    store: &Store,
+    id: &str,
+) -> Result<bool, String> {
+    let Some(next) = store.observe_delivery_notice(id).stored()? else {
         return Ok(false);
     };
     let set = {
@@ -28,14 +54,13 @@ pub(in crate::app::tracker) fn pump_scoped_delivery_notice(
     let Some(grant) = state.scopes().try_reserve(timer.family(), set) else {
         return Ok(false);
     };
-    let Some(current) = store.observe_delivery_notice(excluded).stored()? else {
+    let Some(current) = store.observe_delivery_notice(id).stored()? else {
         return Ok(false);
     };
     let app = timer.lock_reserved(state, grant);
-    if next.notice.id != current.notice.id
-        || app
-            .archived_project_keys()
-            .contains(&current.notice.project_path)
+    if app
+        .archived_project_keys()
+        .contains(&current.notice.project_path)
         || store.task_write_generation() != current.generation
         || !covers(app.reservation(), &current.claims(&app)?)
     {

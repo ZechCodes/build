@@ -5,11 +5,15 @@ use crate::app::{mcp::McpConversationGeneration, runtime::agents, tracker, works
 use crate::app::{read_context::ReadContextSlot, AppGuard, AppState};
 use crate::timing::{FrameTimer, LockedFor, ScopedMutex};
 use serde_json::Value;
-use std::sync::{Arc, TryLockResult};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, TryLockResult};
 
 pub struct AppMutex {
     state: ScopedMutex<AppState>,
     owners: ReadContextSlot,
+    // Only the delivery sweep uses this queue. RPC delivery owns its
+    // settlement separately and continues to wait for its result.
+    pub(in crate::app) delivery_settlements: Mutex<VecDeque<tracker::DeliverySettlement>>,
 }
 
 impl AppMutex {
@@ -17,6 +21,7 @@ impl AppMutex {
         Self {
             owners: Arc::clone(&app.read_context),
             state: ScopedMutex::new(app),
+            delivery_settlements: Mutex::default(),
         }
     }
 

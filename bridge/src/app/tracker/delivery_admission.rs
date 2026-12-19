@@ -292,45 +292,82 @@ pub(super) enum DeliveryPhase {
     Post,
 }
 
-/// At settlement recompute claims from the currently committed task. This
-/// guard is taken only after the detached Git worker has returned.
-pub(super) fn lock_delivery_phase<'a>(
-    state: &'a AppMutex,
-    timer: &'a FrameTimer,
-    intent: &DeliveryIntent,
-    phase: DeliveryPhase,
-) -> LockedFor<'a, AppState> {
-    let discovery = crate::app::runtime::agents::scoped::drain::discover(state, timer);
-    let store = discovery.tracker_store().ok().cloned();
-    drop(discovery);
-    let Some(store) = store else {
-        return timer.lock(state);
-    };
-    for _ in 0..=3 {
-        let Ok(Some(task)) = DeliveryTask::load(&store, intent) else {
-            break;
-        };
-        let discovery = crate::app::runtime::agents::scoped::drain::discover(state, timer);
-        let claims = task.claims(&discovery, intent, phase);
-        drop(discovery);
-        let Some(claims) = claims else {
-            break;
-        };
-        let grant = state
-            .scopes()
-            .reserve(timer.family(), claims, None)
-            .expect("unbounded settlement reservation");
-        let Ok(Some(current)) = DeliveryTask::load(&store, intent) else {
-            drop(grant);
-            break;
-        };
-        let app = timer.lock_reserved(state, grant);
-        if current
-            .claims(&app, intent, phase)
-            .is_some_and(|required| covers(app.reservation(), &required))
-        {
-            return app;
+#[derive(Clone, Copy)]
+pub(super) enum SettlementAdmission {
+    Wait,
+    Try,
+}
+
+impl SettlementAdmission {
+    fn discover<T>(
+        self,
+        state: &AppMutex,
+        timer: &FrameTimer,
+        read: impl FnOnce(&AppState) -> T,
+    ) -> Option<T> {
+        let grant = self.reserve(state, timer, discovery_set())?;
+        Some(read(&timer.lock_reserved(state, grant)))
+    }
+
+    fn reserve(
+        self,
+        state: &AppMutex,
+        timer: &FrameTimer,
+        claims: ScopeSet,
+    ) -> Option<Reservation> {
+        match self {
+            Self::Wait => Some(
+                state
+                    .scopes()
+                    .reserve(timer.family(), claims, None)
+                    .expect("unbounded settlement reservation"),
+            ),
+            Self::Try => state.scopes().try_reserve(timer.family(), claims),
         }
     }
-    timer.lock(state)
+
+    /// Recompute from the committed facts after each detached step. Busy
+    /// claims leave a sweep's continuation parked at its current step.
+    pub(super) fn lock<'a>(
+        self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        intent: &DeliveryIntent,
+        phase: DeliveryPhase,
+    ) -> Option<LockedFor<'a, AppState>> {
+        let store = self.discover(state, timer, |app| app.tracker_store().ok().cloned())?;
+        if let Some(store) = store {
+            for _ in 0..=3 {
+                let Ok(Some(task)) = DeliveryTask::load(&store, intent) else {
+                    break;
+                };
+                let claims = self.discover(state, timer, |app| task.claims(app, intent, phase))?;
+                let Some(claims) = claims else {
+                    break;
+                };
+                let grant = self.reserve(state, timer, claims)?;
+                if let Some(app) = covered_settlement(state, timer, &store, intent, phase, grant) {
+                    return Some(app);
+                }
+            }
+        }
+        let grant = self.reserve(state, timer, ScopeSet::legacy_exclusive())?;
+        Some(timer.lock_reserved(state, grant))
+    }
+}
+
+fn covered_settlement<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    store: &Store,
+    intent: &DeliveryIntent,
+    phase: DeliveryPhase,
+    grant: Reservation,
+) -> Option<LockedFor<'a, AppState>> {
+    let current = DeliveryTask::load(store, intent).ok()??;
+    let app = timer.lock_reserved(state, grant);
+    current
+        .claims(&app, intent, phase)
+        .is_some_and(|required| covers(app.reservation(), &required))
+        .then_some(app)
 }

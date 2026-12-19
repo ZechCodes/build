@@ -292,6 +292,7 @@ mod tracker_completion_fences;
 mod tracker_deferred_delivery;
 mod tracker_deferred_evidence;
 mod tracker_delivery_filesystem;
+mod tracker_delivery_queue;
 mod tracker_dispatch;
 mod tracker_finished;
 mod tracker_identity_removal;

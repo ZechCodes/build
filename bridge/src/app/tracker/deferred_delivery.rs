@@ -193,7 +193,7 @@ impl AppState {
         result: Option<Result<Value, String>>,
     ) -> Result<(), String> {
         // Settlement still holds the app mutex, including every error path.
-        self.release_delivery_resources(&work);
+        self.release_delivery_resources(&work.intent, work.git.as_ref());
         self.device_lifecycle_holds += 1;
         let finished = self.finish_task_delivery(work.intent, work.git.as_ref(), result);
         self.device_lifecycle_holds -= 1;
@@ -201,9 +201,13 @@ impl AppState {
         finished
     }
 
-    pub(super) fn release_delivery_resources(&mut self, work: &TaskDeliveryWork) {
-        self.release_delivery_filesystem(&work.intent.id);
-        if work.git.as_ref().is_some_and(|git| git.registry_change) {
+    pub(super) fn release_delivery_resources(
+        &mut self,
+        intent: &DeliveryIntent,
+        git: Option<&DeferredGit>,
+    ) {
+        self.release_delivery_filesystem(&intent.id);
+        if git.is_some_and(|git| git.registry_change) {
             self.active_device_registry_jobs -= 1;
         }
     }
@@ -718,10 +722,10 @@ impl AgentWrite<'_> {
 
     pub(super) fn finish_scoped_delivery(
         &mut self,
-        mut intent: DeliveryIntent,
+        intent: &mut DeliveryIntent,
     ) -> Result<(), String> {
-        let outcome = self.advance_if_current(&mut intent);
-        self.end_delivery_attempt(&intent, outcome)
+        let outcome = self.advance_if_current(intent);
+        self.end_delivery_attempt(intent, outcome)
     }
 
     fn advance_if_current(&mut self, intent: &mut DeliveryIntent) -> Result<(), String> {

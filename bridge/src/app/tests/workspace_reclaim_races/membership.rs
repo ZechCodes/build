@@ -1,5 +1,7 @@
 //! A first MCP task link to a contained alias uses the destructive boundary.
 
+mod revalidation;
+
 use super::lifecycle::install_alias;
 use super::{next_reclaim_work, root_and_checkout, Arc, DeferredNext, Value};
 use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};

@@ -6,13 +6,13 @@
 //! drain with the app mutex released. Their settlements recheck the holds and
 //! workspace identity. After the final check, the same guarded section ends
 //! the reservation and hands removal to the drain, where agents and terminals
-//! stop before files are removed. Once the checkouts are gone, the drain takes
-//! their branches under Done's branch rules (`branch_delete`) and records the
-//! outcome on each linked task (#167).
+//! stop and Git is checked again before files are removed. Once the checkouts
+//! are gone, the drain takes their branches under Done's branch rules
+//! (`branch_delete`) and records the outcome on each linked task (#167).
 
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::workspaces::branch_delete::BranchDeletion;
-use crate::app::workspaces::deletion::{Reclaiming, Removal};
+use crate::app::workspaces::deletion::Removal;
 use crate::app::workspaces::removal_aliases::RemovalAliases;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reclaim::containment::WorkspaceBoundary;
@@ -33,6 +33,30 @@ struct ReclaimClaim {
     params: Value,
     policy: ReclaimPolicy,
     stop: Arc<AtomicBool>,
+}
+
+pub(in crate::app::workspaces) struct Reclaiming {
+    pub(in crate::app::workspaces) actor: Actor,
+    pub(in crate::app::workspaces) branches: Vec<BranchDeletion>,
+    tasks: Vec<LinkedTask>,
+    policy: ReclaimPolicy,
+    stop: Arc<AtomicBool>,
+}
+
+impl Reclaiming {
+    pub(in crate::app::workspaces) fn validate_git(
+        &self,
+        workspace: &Workspace,
+        boundary: &WorkspaceBoundary,
+    ) -> Result<(), String> {
+        let budget = self.policy.final_check_budget(Arc::clone(&self.stop));
+        let holds = git_holds(workspace, boundary, &self.policy, &budget);
+        if holds.is_empty() {
+            Ok(())
+        } else {
+            Err(reclaim_refusal(&workspace.name, &holds))
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +117,7 @@ impl DeferredGitWork for MeasureBeforeReclaim {
         }
         let (workspace, tasks) = result?;
         if self.phase == ProbePhase::Final {
-            let removal = app.remove_reclaimed_workspace(&workspace, &tasks, &self.claim);
+            let removal = app.remove_reclaimed_workspace(&workspace, tasks, &self.claim);
             // The deferred drain claims the removal under this same app guard.
             self.claim.release(app);
             removal?;
@@ -223,34 +247,33 @@ impl AppState {
     fn remove_reclaimed_workspace(
         &mut self,
         workspace: &Workspace,
-        tasks: &[LinkedTask],
+        tasks: Vec<LinkedTask>,
         claim: &ReclaimClaim,
     ) -> Result<(), String> {
-        self.log_reclaim(workspace, tasks, &claim.actor);
-        // The branches are measured and deleted in the drain, once the
-        // checkouts are gone; nothing about them is read under the mutex.
         let reclaiming = Reclaiming {
             actor: claim.actor.clone(),
             branches: BranchDeletion::every_branch_of(
                 workspace,
                 &self.default_branches(&workspace.project_id),
             ),
+            tasks,
+            policy: claim.policy.clone(),
+            stop: Arc::clone(&claim.stop),
         };
         self.remove_workspace(
             workspace,
             &claim.params,
-            Removal::Reclaim(reclaiming),
+            Removal::Reclaim(Box::new(reclaiming)),
             claim.boundary.clone(),
-        )?;
-        self.workspace_lifecycle.remove(&workspace.id);
-        self.persist_workspace_lifecycle();
-        Ok(())
+        )
     }
 
-    /// Each linked task records the reclaim before the removal starts, the
-    /// way Done closes them first. Quietly: nobody watching the task is
-    /// woken for it.
-    fn log_reclaim(&mut self, workspace: &Workspace, tasks: &[LinkedTask], actor: &Actor) {
+    /// Each linked task records a successful reclaim without waking watchers.
+    pub(in crate::app::workspaces) fn note_workspace_reclaimed(
+        &mut self,
+        workspace: &Workspace,
+        reclaiming: &Reclaiming,
+    ) {
         let payload = json!({
             "workspace_id": workspace.id,
             "workspace_name": workspace.name,
@@ -264,16 +287,18 @@ impl AppState {
                 .filter_map(|directory| directory.branch.clone())
                 .collect::<Vec<_>>(),
         });
-        for task in tasks {
+        for task in &reclaiming.tasks {
             if let Err(error) = self.record_quiet_event(
                 &task.task_id,
-                actor,
+                &reclaiming.actor,
                 TaskEventKind::WorkspaceReclaimed,
                 payload.clone(),
             ) {
                 eprintln!("workspace reclaim: log on #{}: {error}", task.number);
             }
         }
+        self.workspace_lifecycle.remove(&workspace.id);
+        self.persist_workspace_lifecycle();
     }
 }
 

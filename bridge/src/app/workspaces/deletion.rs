@@ -15,6 +15,7 @@
 //! unregistering worktrees and walking a tree away are both unbounded.
 
 use super::branch_delete::{self, BranchDeleteFailure, BranchDeletion};
+use super::reclaim::Reclaiming;
 use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
@@ -26,6 +27,8 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+const CHECKOUT_PATHS_CHANGED: &str = "busy: workspace checkout paths changed before removal";
 
 /// What the drain removes, resolved before the mutex was released: the
 /// checkouts to unregister from their sources, and the root to walk away.
@@ -61,7 +64,7 @@ pub(super) enum Removal {
     Finish(Finishing),
     /// `workspace.reclaim`: takes the branch each directory carries once the
     /// checkouts are gone, and records on the tasks how each went.
-    Reclaim(Reclaiming),
+    Reclaim(Box<Reclaiming>),
 }
 
 /// What a Done does beyond a delete: where it writes the record of what it
@@ -70,13 +73,6 @@ pub(super) struct Finishing {
     pub(super) registry_root: PathBuf,
     pub(super) branches: Vec<BranchDeletion>,
     pub(super) merged: bool,
-}
-
-/// What a reclaim does beyond a delete: the branches it takes, and who
-/// reclaimed, whom the tasks name.
-pub(super) struct Reclaiming {
-    pub(super) actor: Actor,
-    pub(super) branches: Vec<BranchDeletion>,
 }
 
 struct CheckoutRegistration<'a> {
@@ -145,6 +141,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             )
         })?;
         let registrations = self.checkout_registrations()?;
+        self.validate_reclaim()?;
         let guard = self.boundary.validate_removal().map_err(|error| {
             format!(
                 "Workspace cleanup refused at {}: {error}. Retry the deletion",
@@ -271,6 +268,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 }
             }
             Removal::Reclaim(reclaiming) => {
+                app.note_workspace_reclaimed(&self.workspace, reclaiming);
                 let branches = result["branches"].as_array().cloned().unwrap_or_default();
                 app.note_reclaimed_branches(&self.workspace, &reclaiming.actor, &branches);
             }
@@ -281,9 +279,23 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 }
 
 impl DeleteWorkspaceFiles {
+    fn validate_reclaim(&self) -> Result<(), String> {
+        let Removal::Reclaim(reclaiming) = &self.removal else {
+            return Ok(());
+        };
+        // Waiting for settlement or for processes to exit can outlive both
+        // probe readings. The removal lease excludes writers during this
+        // check while the app mutex is free.
+        reclaiming.validate_git(&self.workspace, &self.boundary)?;
+        if !self.physical_aliases.reclaim_physically_current() {
+            return Err(CHECKOUT_PATHS_CHANGED.into());
+        }
+        Ok(())
+    }
+
     fn validate_physical_aliases(&self) -> Result<(), String> {
         if !self.physical_aliases.physically_current() {
-            return Err("busy: workspace checkout paths changed before removal".to_string());
+            return Err(CHECKOUT_PATHS_CHANGED.into());
         }
         Ok(())
     }

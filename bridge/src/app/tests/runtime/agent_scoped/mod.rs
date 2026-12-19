@@ -18,6 +18,30 @@ const A: &str = "run-save-a";
 const B: &str = "run-save-b";
 const WATCHDOG: Duration = Duration::from_secs(10);
 
+fn report_done(
+    state: &Arc<AppMutex>,
+    generation: &crate::app::mcp::McpConversationGeneration,
+    summary: &str,
+) -> Option<Value> {
+    use crate::app::mcp::{handle_coding_mcp_frame, ControlPlane, Turn as ControlTurn};
+    use crate::mcp::{DoneReport, DoneStatus};
+
+    let (clock, plane) = {
+        let app = state.lock().unwrap();
+        (app.frame_clock.clone(), ControlPlane::new(&app))
+    };
+    let timer = clock.frame("mcp.done");
+    let frame = json!({"report": DoneReport::new(DoneStatus::Completed, summary)});
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut turn = ControlTurn::take(&plane, &timer).await;
+            handle_coding_mcp_frame(state, &frame, generation, &timer, &mut turn).await
+        })
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     state: Arc<AppMutex>,

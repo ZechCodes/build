@@ -1,11 +1,12 @@
 use super::policy::Watch;
+use crate::agent::AgentRoster;
 use crate::agent_message::MessageKind;
-use crate::app::AppState;
+use crate::app::transactions::AgentWrite;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
 use crate::templates::{fill, CUSTODY_MESSAGE_FOOTER, MESSAGE_CUSTODY};
 use crate::tracker::COLUMNS;
 
-impl AppState {
+impl AgentWrite<'_> {
     pub(super) fn deliver_custody(
         &mut self,
         owner: &str,
@@ -18,23 +19,30 @@ impl AppState {
         let address = self.resolve_conversation_address(owner, Some(agent))?;
         self.guard_conversation_reservation(&address)?;
         let owner = address.conversation_entity_id;
-        let mut run = self.take_run(&owner)?;
-        let write = run
-            .agents
-            .resolve_mut(Some(&address.conversation_id))
-            .map(|agent| {
-                agent
-                    .thread
-                    .post_user_from_build(body, crate::store::now_rfc3339());
-            });
-        if let Err(error) = write {
-            self.runs.insert(owner, run);
-            return Err(error);
+        let agent = address.conversation_id;
+        if self.uses_candidate() {
+            let mut roster = self.roster_copy(&owner)?;
+            post_custody(&mut roster, &agent, body)?;
+            self.save_custody_roster(&owner, &agent, roster, delivery)?;
+        } else {
+            let mut run = self.take_run(&owner)?;
+            if let Err(error) = post_custody(&mut run.agents, &agent, body) {
+                self.runs.insert(owner, run);
+                return Err(error);
+            }
+            self.finish_task_custody_notice(owner, run, delivery)?;
         }
-        self.finish_task_custody_notice(owner, run, delivery)?;
         self.enqueue_build_notice(addressed, "task_custody", Some(MessageKind::TaskCustody));
         Ok(())
     }
+}
+
+fn post_custody(roster: &mut AgentRoster, agent: &str, body: String) -> Result<(), String> {
+    roster
+        .resolve_mut(Some(agent))?
+        .thread
+        .post_user_from_build(body, crate::store::now_rfc3339());
+    Ok(())
 }
 
 pub(super) fn body(facts: &CustodyFacts, watch: &Watch<'_>, now: i64) -> String {

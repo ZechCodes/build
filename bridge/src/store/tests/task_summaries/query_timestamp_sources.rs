@@ -102,6 +102,7 @@ fn query_source_project_gate_cannot_skip_bad_old_excluded_rows_and_clears_after_
     bad.updated_at = GOOD.into();
     store.save_tracker_task_activity(&bad, &[], &[]).unwrap();
     domain(&store, "/raw-gate", TaskQueryOrder::Updated, false, None);
+    bad = store.load_tracker_task(&bad.id).unwrap().unwrap();
     bad.updated_at = format!("{GOOD}\0junk");
     store.save_tracker_task_activity(&bad, &[], &[]).unwrap();
     domain(
@@ -140,6 +141,7 @@ fn query_source_done_event_fallback_and_valid_session_bypass_use_selected_source
         true,
         Some("done_at"),
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.done_at = Some("".into());
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     domain(
@@ -149,6 +151,7 @@ fn query_source_done_event_fallback_and_valid_session_bypass_use_selected_source
         true,
         None,
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.done_at = Some(format!("{GOOD}\0junk"));
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     domain(
@@ -158,6 +161,7 @@ fn query_source_done_event_fallback_and_valid_session_bypass_use_selected_source
         true,
         Some("done_at"),
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.status = "backlog".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     domain(
@@ -294,6 +298,7 @@ fn query_source_read_watch_dismiss_and_fact_suffixes_preserve_nul_bytes() {
         0,
         "Rust when splits after embedded NUL"
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.read_through = None;
     task.watch_started_after = Some("\0-zzzz".into());
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
@@ -301,6 +306,7 @@ fn query_source_read_watch_dismiss_and_fact_suffixes_preserve_nul_bytes() {
         store.task_counts("/raw-marks", &[]).unwrap()[0].watched_unread_total,
         0
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watch_started_after = None;
     task.dismissed_through = Some("\0-zzzz".into());
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
@@ -313,9 +319,11 @@ fn query_source_read_watch_dismiss_and_fact_suffixes_preserve_nul_bytes() {
             }
         )
         .unwrap());
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.dismissed_through = None;
     task.read_through = Some("tc-a".into());
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let note = said(&task, "tc-a\0z", GOOD);
     store
         .save_tracker_task_activity(&task, &[note], &[])
@@ -374,12 +382,14 @@ fn query_source_marker_domain_uses_utf8_bytes_and_project_scope_and_clears_after
         store.task_counts("/raw-marker-domain", &[]).is_err(),
         "129 UTF8 bytes cannot silently feed exact aggregates even in an older row"
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.read_through = None;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     store
         .repair_task_summaries(std::slice::from_ref(&task.id))
         .unwrap();
     assert!(store.task_counts("/raw-marker-domain", &[]).is_ok());
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.dismissed_through = Some("x".repeat(129));
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert!(store.task_counts("/raw-marker-domain", &[]).is_err());
@@ -420,6 +430,7 @@ fn query_source_marker_profile_matches_canonical_first_hyphen_without_truthy_nor
     ];
     for field in ["read", "watch", "dismiss"] {
         for mark in cases {
+            task = store.load_tracker_task(&task.id).unwrap().unwrap();
             task.read_through = None;
             task.watch_started_after = Some("".into());
             task.dismissed_through = None;
@@ -633,6 +644,7 @@ fn query_source_reassignment_marker_failure_rolls_back_and_empty_agent_cannot_du
         .save_tracker_task_activity(&changed, &[], &[])
         .unwrap();
     assert!(store.task_counts("/raw-rollback", &[]).is_err());
+    changed = store.load_tracker_task(&changed.id).unwrap().unwrap();
     changed.read_through = None;
     store
         .save_tracker_task_activity(&changed, &[], &[])
@@ -646,6 +658,7 @@ fn query_source_reassignment_marker_failure_rolls_back_and_empty_agent_cannot_du
             .collect::<Vec<_>>(),
         [1, 0, 1]
     );
+    changed = store.load_tracker_task(&changed.id).unwrap().unwrap();
     changed.assignee = Some(crate::tracker::Assignee::Agent {
         agent_id: "".into(),
     });

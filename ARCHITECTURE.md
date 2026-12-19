@@ -875,6 +875,31 @@ checkout branch. A physical change reaches this field after a fresh checkout
 observation and a subsequent save. The shared SQL writer can still serialize
 saves. Publication and live roster replacement run under the app mutex.
 
+The tracker publishes task-to-project ownership after a committed task write.
+Ask dismissal takes the affected Task exclusively. An ordinary board move
+takes the task, its dependency neighbors and its parent chain exclusively.
+It checks the affected set again in the SQLite writer and holds the grant through
+publication of committed task and dependency observations. The task row
+version advances on every SQLite update, including dependency and
+reconciliation writes. A whole-row writer checks that version in its
+transaction before saving.
+
+A tracked board move publishes the committed row before it reserves any
+recipient conversation. Each recipient's notice rechecks that recipient's
+binding, the committed event and tracking state before saving. Finishing a
+task still sends the last notice to the trackers it removed. A failed
+conversation save leaves the task write and the other recipients intact.
+The last required child’s move to Done also checks the parent’s current
+assignee and required-child counts before sending the parent’s notice.
+
+Custody admission first reads the existing project recipient. A warm notice
+claims its task, the recipient's roster and conversation owners, and shared
+owners for the review parent and activity holder when applicable. It
+revalidates the recipient and receipt under that grant, then saves the
+conversation and custody receipt in one transaction before queuing the wake.
+A missing coordinator is provisioned under exclusive Device. Admission then
+resolves the recipient again before sending the notice.
+
 A post captures the physical checkout in its receipt and queued turn.
 A scoped run post releases the app mutex for that lookup while retaining
 the record reservation. Replays keep the accepted path. Before a provider
@@ -2314,8 +2339,10 @@ A committed task publication wakes the service. A periodic pass also observes ag
 lifecycle changes and retries after a restart. The service reads indexed
 pages of active task facts, plus parked prerequisites, on a read-only connection, checks the current
 project roster and runtime, and revalidates the facts in the transaction
-that saves each conversation notice and its private receipt. The receipt
-check reads the maintained required-child counts and seeks eligible linked
+that saves each conversation notice and its private receipt. The holder's
+quoted comment is read with the app mutex released. The service rechecks the
+addressed recipient when it reacquires the mutex. The receipt check reads
+the maintained required-child counts and seeks eligible linked
 reviews through a partial index on task summaries.
 
 Unassigned or unavailable work can notify a project agent immediately,
@@ -3988,8 +4015,8 @@ connected client. Agent turn activity and threshold changes can request an
 earlier sweep. The service reads the open task graph and relevant activity
 from SQLite outside the app lock. It reduces activity from descendants,
 checks the exact assigned agents and their pending or background work, then
-revalidates the task facts before committing marker changes. In progress and
-In review default to two hours and one day respectively. The project can
+revalidates the task facts and their row versions before committing marker
+changes. In progress and In review default to two hours and one day respectively. The project can
 change either threshold in Lifecycle settings.
 
 Build's quiet timeline entries accompany marker transitions. Task activity
@@ -4080,11 +4107,31 @@ IMMEDIATE write transaction, including edges already resolved by Done or close.
 Forward summaries are batched; reverse reads seek by immutable task number
 with a project/blocker/store-bound cursor.
 
+The tracker owns a private SQLite row version for each task. Whole-row edits
+prepared outside the writer transaction carry the version read with the task.
+The writer refuses a stale snapshot before committing task, review, assignment
+or timeline changes. A caller can reload and reapply the edit. Review verdicts
+also retain their separate snapshot and review-version checks. Updates from
+dependency reconciliation and stall markers advance the same task row version.
+The column defaults to zero and its trigger also versions updates from the
+previous binary's SQL. Task JSON and sync revisions keep their existing
+public shapes. Workspace bookkeeping appends its timeline event by ID in a
+transaction without rewriting the task row.
+
+Assignment settlement checks the current generation and the matching accepted
+receipt in the same transaction as the task write. A later blocker preserves
+the task's column while the accepted receipt settles. Before recording a
+failure, the writer checks whether the assessed prerequisite closures changed.
+If they did and no post was accepted, the next delivery pass prepares an
+updated brief for the same operation.
+
 The common tracker writer journals status, state and title changes, so ordinary
 updates, review lifecycle writes and workspace finish all reach the same
 reconciliation rule. `app/tracker/waiting_on.rs` drains bounded pages at startup
-and after committed writes, off tokio workers, and invalidates affected task
-summaries through the existing change bus. Readiness events preserve Done/close
+and after committed writes, off tokio workers. It releases the app mutex for
+the reconciliation and invalidation batches and publishes their affected task
+summaries through the existing change bus. An intervening edge edit records
+its own invalidation in SQLite. Readiness events preserve Done/close
 provenance and have durable outbox receipts. This storage slice grants no
 assignment delivery authority; durable assignments are the following #561
 slice. #562 verifies the graph, dispatch and read contract and announces
@@ -4341,9 +4388,15 @@ summary and replying. Close commits off the mutex and captures its completed
 task and events in that same transaction. Apply installs the review summary
 before publishing the task and delivering its completion notices once;
 immediate workspace reads after RPC or MCP close see the closed review.
-Merge progress and background review sync load observations
-off the mutex at their existing publication checkpoints, then take the mutex
-to install them. A monotonic observation generation prevents a delayed load
+Each review opening phase checks live workspace placement and pending source
+edits before taking its source Git lock. After admission it compares the
+captured registry generation through a fresh SQLite reader. A generation
+change releases the Git lock and repeats the live check within the original
+acquisition budget.
+
+Merge progress saves each Git step and publishes the observation after releasing
+that source's Git lock. Background review sync also loads observations off
+the app mutex. A monotonic observation generation prevents a delayed load
 from replacing a newer lifecycle observation, even when another review task
 now owns the workspace; installation also rejects a removed workspace.
 A failed observation load preserves the accepted summary for maintenance to
@@ -4432,7 +4485,9 @@ receiver is initialized in a separate staging directory and published only
 after its files are durable. Interrupted staging is retained without blocking
 retry. The caller holds the workspace mutation lease and supplies hooks for
 live reclaim/placement
-checks, manifest installation and idempotent reviewer dispatch. Reviewer
+checks, manifest installation and idempotent reviewer dispatch. Workspace
+checks run before each source-lock acquisition. Each resumed Git stage
+validates the recorded placement after acquiring the source lock. Reviewer
 delivery runs after publication, with a durable status and explicit retry.
 
 New receivers share immutable source object files through hardlinks when the
@@ -5550,8 +5605,11 @@ waiting-on edges, and `list_task_dependents` pages same-project reverse digests
 with an opaque scoped cursor and a maximum of 100 rows. Every endpoint is
 validated before a write lands. `assign_task` accepts `retry_deferred_id` alone
 to retry the exact current failed intent, retaining its target, note and receipt
-identity. Assignment while blocked saves authority without enrolling or
-waking its holder. Comments still arrive; Complete reminders and automatic
+identity. The failure writer checks the current generation, readiness and
+any committed receipt in the transaction that records the failure. Complete
+rechecks the consumed delivery generation, review record and dependencies
+in the transaction that moves the task. Assignment while blocked saves
+authority without enrolling or waking its holder. Comments still arrive; Complete reminders and automatic
 moves exclude blocked or undelivered assignments. A blocked user assignment
 is not an assignment-only ask; explicit questions and existing watch/read/
 dismissal marks remain effective, and unblock makes the assignment actionable.

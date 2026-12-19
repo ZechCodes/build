@@ -199,6 +199,7 @@ fn done_move_uses_review_state_inside_the_write_transaction() {
     store
         .save_tracker_task_activity(&candidate, &[], &[])
         .unwrap();
+    candidate = store.load_tracker_task(&task.id).unwrap().unwrap();
     candidate.status = DONE_STATUS.into();
     candidate.body = "kept as an ordinary edit".into();
     let moved = TaskEvent::new(
@@ -226,11 +227,13 @@ fn done_move_uses_review_state_inside_the_write_transaction() {
     store
         .save_review_snapshot(&task.id, "ws-1", 2, snapshot("rs-second"))
         .unwrap();
+    candidate = store.load_tracker_task(&task.id).unwrap().unwrap();
     candidate.status = "in_review".into();
     candidate.done_at = None;
     store
         .save_tracker_task_activity(&candidate, &[], &[])
         .unwrap();
+    candidate = store.load_tracker_task(&task.id).unwrap().unwrap();
     candidate.status = DONE_STATUS.into();
     let moved = TaskEvent::new(
         &task.id,

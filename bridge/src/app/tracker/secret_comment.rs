@@ -103,12 +103,7 @@ impl AppState {
                     let mut comments = std::borrow::Cow::Borrowed(write.comments.as_slice());
                     recheck_reply(snapshot, &comments[0])?;
                     if device_files.is_some() || !checked.is_empty() {
-                        let active = snapshot
-                            .load_tracker_task_bounded(&write.task.id)?
-                            .ok_or(StoreError::TaskSecretUnavailable)?;
-                        active
-                            .require_commentable()
-                            .map_err(StoreError::TaskTerminal)?;
+                        recheck_attachment_task(snapshot, &write.task)?;
                         let files = match device_files {
                             Some(params) => self.parse_task_attachments(params),
                             None => self.store_agent_files(checked).and_then(|files| {
@@ -196,6 +191,24 @@ fn recheck_reply(snapshot: &ReadTransaction<'_>, comment: &TaskComment) -> Resul
             .load_tracker_comment(id)?
             .filter(|reply| reply.task_id == comment.task_id)
             .ok_or(StoreError::TaskSecretUnavailable)?;
+    }
+    Ok(())
+}
+
+fn recheck_attachment_task(
+    snapshot: &ReadTransaction<'_>,
+    prepared: &Task,
+) -> Result<(), StoreError> {
+    let current = snapshot
+        .load_tracker_task_bounded(&prepared.id)?
+        .ok_or(StoreError::TaskSecretUnavailable)?;
+    current
+        .require_commentable()
+        .map_err(StoreError::TaskTerminal)?;
+    if current.row_version != prepared.row_version {
+        return Err(StoreError::TaskRowChanged {
+            task_id: prepared.id.clone(),
+        });
     }
     Ok(())
 }

@@ -247,6 +247,16 @@ fn completion_fence_rejects_pre_reset_receipt_reconstruction() {
     task.app
         .record_native_operation_seen(&task.entity_id, &task.agent_id, &operation)
         .unwrap();
+    task.app.begin_task_completion_turn(&task.agent_id);
+    assert!(!task
+        .app
+        .task_completion_authority
+        .contains_key(&task.agent_id));
+    assert!(!task
+        .app
+        .pending_task_completion_authority
+        .contains_key(&task.agent_id));
+    assert!(!task.app.dispatched_task.contains_key(&task.agent_id));
     task.assert_complete_leaves_task("in_progress");
     task.call(
         "tasks.assign",
@@ -612,4 +622,143 @@ fn delivered_receipt_reconstructs_completion_authority_without_payload() {
     task.app
         .consume_task_completion_operation(&task.entity_id, &task.agent_id, &operation);
     task.assert_finish_reviews_task();
+}
+
+#[test]
+fn completion_rechecks_assignment_generation_inside_the_status_write() {
+    let mut task = DispatchedTask::new();
+    task.consume_turn();
+    let store = task.app.tracker_store().unwrap().clone();
+    let store_for_reassignment = store.clone();
+    let task_id = task.task_id.clone();
+    let agent_id = task.agent_id.clone();
+    let previous = store.current_delivery_intent(&task_id).unwrap().unwrap();
+    let generation = previous.generation;
+
+    task.app.before_task_completion_save_for_test(move || {
+        let before = store_for_reassignment
+            .load_tracker_task(&task_id)
+            .unwrap()
+            .unwrap();
+        let replacement = crate::store::DeliveryIntent {
+            id: String::new(),
+            operation_id: String::new(),
+            target: json!({"kind":"agent","agent_id":agent_id}),
+            ..previous
+        };
+        let accepted = store_for_reassignment
+            .accept_delivery_intent(&before, &[], replacement)
+            .unwrap();
+        assert!(accepted.generation > generation);
+        assert_eq!(
+            store_for_reassignment
+                .load_tracker_task(&task_id)
+                .unwrap()
+                .unwrap(),
+            before,
+            "the assignment changes authority without changing the task version",
+        );
+    });
+    task.assert_complete_leaves_task("in_progress");
+    assert!(
+        store
+            .current_delivery_intent(&task.task_id)
+            .unwrap()
+            .unwrap()
+            .generation
+            > generation
+    );
+}
+
+#[test]
+fn posted_assignment_cannot_replay_after_reset_and_prerequisite_change() {
+    use crate::store::{ConditionalEdge, DependencyCondition, WaitingOnEdge};
+    use crate::thread::ThreadItem;
+
+    let mut task = DispatchedTask::new();
+    task.app
+        .stop_task_delivery_after_for_test(crate::app::tracker::DeferredDeliveryBoundary::Posted);
+    task.call(
+        "tasks.assign",
+        json!({"assignee":{"kind":"agent","agent_id":task.agent_id}}),
+    );
+    let store = task.app.tracker_store().unwrap().clone();
+    let intent = store
+        .current_delivery_intent(&task.task_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.state, "provisioning");
+    let operation = &intent.operation_id;
+    let receipt = store.operation(operation).unwrap().expect("accepted post");
+    let frozen = intent.admitted.as_ref().expect("frozen post");
+    assert_eq!(frozen["assessed_prerequisite_ids"], json!([]));
+
+    let replacement = task.reset_target();
+    assert_ne!(frozen["params"]["thread_id"], replacement);
+    assert!(store.operation(operation).unwrap().is_none());
+
+    let row = store.load_tracker_task(&task.task_id).unwrap().unwrap();
+    let now = crate::store::now_rfc3339();
+    let mut draft = crate::tracker::Task::drafted(
+        &row.project_path,
+        "Closed without review approval",
+        Actor::User,
+        &now,
+    );
+    draft.state = crate::tracker::TaskState::Closed;
+    let prerequisite = store.create_tracker_task(draft, &[]).unwrap();
+    let edge = WaitingOnEdge::Conditional(ConditionalEdge {
+        task_id: prerequisite.id,
+        condition: DependencyCondition::ReviewApproved,
+    });
+    let observed = store
+        .edit_waiting_on_observed(&row, &[edge], &[], &Actor::User, &now)
+        .unwrap();
+    assert!(!observed.current.dependencies.blocked);
+    for _ in 0..10 {
+        if !task.app.pump_task_deliveries_for_test().unwrap() {
+            break;
+        }
+    }
+
+    let recovered = store.load_delivery_intent(&intent.id).unwrap().unwrap();
+    assert!(
+        store.operation(operation).unwrap().is_none(),
+        "retired assignment posted again with intent state {}",
+        recovered.state,
+    );
+    assert_ne!(recovered.state, "delivered");
+    assert!(!store
+        .thread_items(&receipt.conversation_id)
+        .unwrap()
+        .iter()
+        .any(|item| matches!(
+            item,
+            ThreadItem::Message(message)
+                if message.operation_id.as_deref() == Some(operation.as_str())
+        )));
+
+    task.call(
+        "tasks.assign",
+        json!({"assignee":{"kind":"agent","agent_id":task.agent_id}}),
+    );
+    let fresh = store
+        .current_delivery_intent(&task.task_id)
+        .unwrap()
+        .unwrap();
+    assert_ne!(&fresh.operation_id, operation);
+    assert_eq!(fresh.state, "delivered");
+    assert_eq!(fresh.admitted.unwrap()["params"]["thread_id"], replacement);
+    let fresh_receipt = store
+        .operation(&fresh.operation_id)
+        .unwrap()
+        .expect("fresh accepted post");
+    assert!(store
+        .thread_items(&fresh_receipt.conversation_id)
+        .unwrap()
+        .iter()
+        .any(|item| matches!(
+            item, ThreadItem::Message(message)
+                if message.operation_id.as_deref() == Some(fresh.operation_id.as_str())
+        )));
 }

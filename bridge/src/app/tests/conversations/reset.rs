@@ -285,9 +285,13 @@ fn conversation_reset_preserves_assigned_and_tracked_task_and_clears_bound_alias
     task.trackers = vec![canonical.clone()];
     task.links.conversation_ids = vec![owner.clone()];
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    let before = store.load_tracker_task(task_id).unwrap().unwrap();
+    assert_eq!(before.assignee, task.assignee);
+    assert_eq!(before.trackers, task.trackers);
+    assert_eq!(before.links.conversation_ids, task.links.conversation_ids);
     let reply = state.handle(req("conversation.reset", reset_params(&state, &owner)));
     assert_eq!(reply["ok"], true, "{reply:?}");
-    assert_eq!(store.load_tracker_task(&task.id).unwrap().unwrap(), task);
+    assert_eq!(store.load_tracker_task(task_id).unwrap().unwrap(), before);
     let alias = state.entity_agents(&owner).unwrap().by_id(&alias).unwrap();
     assert_eq!(alias.name.as_deref(), Some("Alias"));
     assert_eq!(alias.conversation_id(), canonical);

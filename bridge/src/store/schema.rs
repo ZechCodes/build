@@ -296,6 +296,55 @@ CREATE TABLE IF NOT EXISTS tracker_events (
 CREATE INDEX IF NOT EXISTS tracker_events_by_task
     ON tracker_events(task_id, at, id);
 
+-- Notice plans are created for events written by the running bridge, so old
+-- timelines need no backfill. SQLite assigns this order in the event's write
+-- transaction and preserves it through VACUUM.
+CREATE TABLE IF NOT EXISTS tracker_notice_events (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE REFERENCES tracker_events(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    agent_id TEXT,
+    finished INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tracker_notice_moves
+    ON tracker_notice_events(task_id, sequence) WHERE kind = 'moved';
+CREATE INDEX IF NOT EXISTS tracker_notice_untracks
+    ON tracker_notice_events(task_id, agent_id, finished, sequence) WHERE kind = 'untracked';
+CREATE TRIGGER IF NOT EXISTS tracker_notice_event_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') IN ('moved', 'untracked')
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, agent_id, finished)
+        VALUES (NEW.id, NEW.task_id, json_extract(NEW.record, '$.kind'),
+                json_extract(NEW.record, '$.payload.agent_id'),
+                json_extract(NEW.record, '$.payload.by') IS 'finished');
+    END;
+-- A tracker can subscribe again on Done and receive a later close without an
+-- automatic untrack. Its close event is the notice's eligibility anchor.
+CREATE TRIGGER IF NOT EXISTS tracker_notice_close_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') = 'closed'
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
+        VALUES (NEW.id, NEW.task_id, 'closed', 0);
+    END;
+-- Reopening always has its own eligibility anchor. Keep this trigger
+-- separate so stores with the earlier move and close triggers pick it up.
+CREATE TRIGGER IF NOT EXISTS tracker_notice_reopen_insert
+    AFTER INSERT ON tracker_events
+    WHEN CASE WHEN json_valid(NEW.record)
+        THEN json_extract(NEW.record, '$.kind') = 'reopened'
+        ELSE 0 END
+    BEGIN
+        INSERT INTO tracker_notice_events(event_id, task_id, kind, finished)
+        VALUES (NEW.id, NEW.task_id, 'reopened', 0);
+    END;
+
 -- W1: the relation is the sole writable dependency authority. Old tasks
 -- acquire neither edges nor dispatch authority when these empty tables land.
 CREATE TABLE IF NOT EXISTS tracker_task_dependencies (
@@ -719,3 +768,30 @@ pub(super) const HOISTED_ITEM_COLUMNS: [(i64, &str); 5] = [
     (5, "activity"),
     (7, "handoff"),
 ];
+
+/// An additive migration at the current format floor. Previous binaries can
+/// still insert explicit columns and the trigger versions their updates too.
+pub(super) fn ensure_tracker_task_row_version(
+    conn: &mut rusqlite::Connection,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let has_version: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tracker_tasks') WHERE name='row_version')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_version {
+        tx.execute_batch(
+            "ALTER TABLE tracker_tasks ADD COLUMN row_version INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS tracker_task_row_version
+         AFTER UPDATE OF id, project_key, number, state, status, created_at, updated_at, record
+         ON tracker_tasks
+         BEGIN
+             UPDATE tracker_tasks SET row_version = row_version + 1 WHERE id = NEW.id;
+         END;",
+    )?;
+    tx.commit()
+}

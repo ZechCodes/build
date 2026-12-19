@@ -88,6 +88,9 @@ impl ReadContext {
         record: Option<&ScopeKey>,
         agent: Option<&str>,
     ) -> Result<OwnerChain, OwnerResolveError> {
+        if let (Some(ScopeKey::Task(task)), None) = (record, agent) {
+            return self.tasks.task_scope_owner(task);
+        }
         self.scope_owners.resolve(record, agent)
     }
 }
@@ -262,6 +265,16 @@ impl AppState {
             let next = update(previous);
             #[cfg(debug_assertions)]
             self.assert_presence_projects(&next);
+            next
+        });
+    }
+
+    /// Task commits can add an admission key without publishing any new agent
+    /// or project observations.
+    pub(in crate::app) fn publish_task_admission_keys(&self, keys: &imbl::HashMap<String, String>) {
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks.admission_keys = keys.clone();
             next
         });
     }

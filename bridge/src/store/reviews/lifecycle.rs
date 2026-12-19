@@ -9,6 +9,7 @@ use crate::store::{
 };
 use crate::thread::MessageSecret;
 use crate::tracker::TaskState;
+use std::collections::BTreeSet;
 
 impl Store {
     /// Reopening and a fresh published snapshot are one compare-and-swap. The
@@ -102,6 +103,56 @@ impl Store {
         .map(TaskSecretMutation::into_ordinary)
     }
 
+    /// The caller owns the task and affected task rows until publication.
+    /// Check the affected set alongside the row-version check in the writer.
+    pub(crate) fn save_board_move(
+        &self,
+        task: &Task,
+        events: &[TaskEvent],
+        affected: &BTreeSet<String>,
+        now: &str,
+    ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            let read = ReadTransaction::new(tx);
+            if read.board_move_affected_tasks(task)?.as_ref() != Some(affected) {
+                return Err(StoreError::TaskRowChanged {
+                    task_id: task.id.clone(),
+                });
+            }
+            let (saved, additional) =
+                save_activity_in_tx(tx, task, &[], events, &Actor::User, None, now)?;
+            Ok((read.tracker_task_publication(saved, &[])?, additional))
+        })
+    }
+
+    /// A Complete spends authority for one delivery generation. Recheck the
+    /// exact delivery and the current dependency and review facts with the move.
+    pub(crate) fn save_assigned_task_completion(
+        &self,
+        task: &Task,
+        events: &[TaskEvent],
+        actor: &Actor,
+        now: &str,
+        intent_id: &str,
+        generation: u64,
+    ) -> Result<(TrackerTaskPublication, Vec<TaskEvent>), StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            crate::store::delivery_intents::check_completion_authority(
+                tx, &task.id, intent_id, generation,
+            )?;
+            if load_header(tx, &task.id)?.is_some()
+                || crate::store::subtask_events::has_unfinished_required_subtasks(tx, &task.id)?
+            {
+                return Err(StoreError::TaskEditRejected(
+                    "conflict: a review or required subtask now controls completion".into(),
+                ));
+            }
+            let (saved, additional) = save_activity_in_tx(tx, task, &[], events, actor, None, now)?;
+            let observation = ReadTransaction::new(tx).tracker_task_publication(saved, &[])?;
+            Ok((observation, additional))
+        })
+    }
+
     /// Body and review preconditions belong in prepare, after receipt lookup.
     pub(crate) fn save_review_task_activity_with_receipt<'a>(
         &self,
@@ -131,7 +182,6 @@ impl Store {
                 write.expected_review_version,
                 write.now,
             )?;
-            let task = require_task(tx, &task.id)?;
             let acceptance = if request.is_some() {
                 Some(TaskSecretAcceptance {
                     task_id: task.id.clone(),
@@ -221,6 +271,7 @@ pub(in crate::store) fn save_activity_in_tx(
 ) -> Result<(Task, Vec<TaskEvent>), StoreError> {
     let before = require_task(tx, &task.id)?;
     guard_terminal_comments(&before, comments)?;
+    check_task_row_version(tx, task)?;
     let mut task = preserve_unmoved_lifecycle(&before, task, events);
     if before.is_finished() && !comments.is_empty() {
         task.watched = before.watched;
@@ -268,12 +319,7 @@ pub(in crate::store) fn save_activity_in_tx(
     let readiness_changed = before.is_finished() != saved.is_finished();
     append_activity_with_dependency_causes(tx, comments, events, readiness_changed)?;
     append_activity_with_dependency_causes(tx, &[], &additional, readiness_changed)?;
-    let saved = if before.stalled.is_some() || saved.stalled.is_some() || before.is_finished() {
-        require_task(tx, &saved.id)?
-    } else {
-        saved
-    };
-    Ok((saved, additional))
+    Ok((require_task(tx, &saved.id)?, additional))
 }
 
 fn preserve_unmoved_lifecycle(current: &Task, task: &Task, events: &[TaskEvent]) -> Task {

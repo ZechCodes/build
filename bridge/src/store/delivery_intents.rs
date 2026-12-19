@@ -175,6 +175,24 @@ fn require(conn: &Connection, id: &str, generation: u64) -> Result<DeliveryInten
     Ok(intent)
 }
 
+pub(super) fn check_completion_authority(
+    conn: &Connection,
+    task_id: &str,
+    id: &str,
+    generation: u64,
+) -> Result<(), StoreError> {
+    let intent = require(conn, id, generation)?;
+    if task_id != intent.task_id
+        || !is_ready(conn, &intent)?
+        || (intent.state != "delivered" && !has_receipt(conn, &intent)?)
+    {
+        return Err(StoreError::TaskEditRejected(
+            "conflict: task delivery is no longer actionable".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn task(conn: &Connection, intent: &DeliveryIntent) -> Result<Option<Task>, StoreError> {
     let raw: Option<String> = conn
         .query_row(

@@ -3,14 +3,14 @@
 mod retarget;
 
 use super::super::super::*;
+use crate::app::mcp::McpConversationGeneration;
 use crate::app::runtime::agents::scoped::drain;
-use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
-use crate::app::tests::{
-    tracker::{filed, tracked},
-    tracker_activity::consume_assignment_turns,
-};
+use crate::app::scopes::{ScopeKey, ScopeMode};
+use crate::app::tests::tracker::{filed, tracked};
 use crate::app::AppMutex;
 use crate::operation::OperationStatus;
+use crate::store::Store;
+use crate::tracker::Task;
 
 const RESET: &str = "conversation.reset";
 
@@ -204,10 +204,97 @@ fn check_completion_reset_order(done_first: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (_home, mut app, project) = tracked(dir.path());
     let task = filed(&mut app, &project, "completion facing reset");
+    let task_id = task["id"].as_str().unwrap();
+    let (generation, operation, delivered) = assign_completion_task(&mut app, task_id);
+    let owner = generation.entity_id.as_str();
+    let agent = generation.agent_id.as_str();
+    let operation = operation.as_str();
+    let store = app.tracker_store().unwrap().clone();
+    let params = reset_params(&app, owner, agent);
+    app.initialize_snapshot_projection();
+    app.initialize_read_context();
+    let state = Arc::new(AppMutex::new(app));
+    DeliveryRunner::drain(&state, &FrameClock::new().frame("agent.deliver"));
+    assert_eq!(delivered.turns().len(), 1);
+    let receipt = store.operation(operation).unwrap().unwrap();
+    assert_eq!(receipt.status, OperationStatus::Delivered);
+    assert_eq!(receipt.execution_error, None);
+    assert_eq!(receipt.delivery_target(), (owner, agent));
+    let original = store.load_tracker_task(task_id).unwrap().unwrap();
+    assert_eq!(
+        state.lock().unwrap().task_failure_operation(agent),
+        Some(operation)
+    );
+    let done = || super::report_done(&state, &generation, "Completed the assigned task");
+    if done_first {
+        assert_done_consumed_authority(&state, &store, task_id, agent, operation, done());
+    }
+
+    let work = begin_reset(&state, &params).unwrap();
+    let refused = done().expect("Done during reset must be refused");
+    assert_eq!(
+        refused["error"],
+        "conversation.reset: conversation is being cleared; try again shortly"
+    );
+    {
+        let app = state.lock().unwrap();
+        assert_eq!(
+            app.task_failure_operation(agent),
+            (!done_first).then_some(operation)
+        );
+    }
+    let fresh = finish_reset(&state, &params, work);
+    assert_ne!(fresh, generation.thread_id);
+    let refused = done().expect("the old generation must be refused");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("stale thread_id"),
+        "{refused}"
+    );
+
+    let expected_status = if done_first {
+        "in_review"
+    } else {
+        original.status.as_str()
+    };
+    assert_reset_cleared_completion(
+        &state,
+        &store,
+        &generation,
+        &original,
+        &receipt.operation_id,
+        expected_status,
+    );
+}
+
+fn assert_done_consumed_authority(
+    state: &AppMutex,
+    store: &Store,
+    task_id: &str,
+    agent: &str,
+    operation: &str,
+    reply: Option<Value>,
+) {
+    assert!(reply.is_none(), "{reply:?}");
+    let app = state.lock().unwrap();
+    assert!(!app.task_completion_authority.contains_key(agent));
+    assert!(app.spent_task_completion_operations[agent].contains(operation));
+    assert_eq!(
+        store.load_tracker_task(task_id).unwrap().unwrap().status,
+        "in_review"
+    );
+}
+
+fn assign_completion_task(
+    app: &mut AppState,
+    task_id: &str,
+) -> (McpConversationGeneration, String, SessionLog) {
     let assigned = app.handle(req(
         "tasks.assign",
         json!({
-            "task_id": task["id"], "assignee": {"kind": "project_agent"},
+            "task_id": task_id, "assignee": {"kind": "project_agent"},
         }),
     ));
     assert_eq!(assigned["ok"], true, "{assigned}");
@@ -215,56 +302,53 @@ fn check_completion_reset_order(done_first: bool) {
     let owner = dispatch["entity_id"].as_str().unwrap();
     let agent = dispatch["agent_id"].as_str().unwrap();
     let operation = dispatch["operation_id"].as_str().unwrap();
-    consume_assignment_turns(&mut app);
-    assert_eq!(app.task_failure_operation(agent), Some(operation));
+    let root = app.entity_agent_root(owner).unwrap();
+    let delivered = SessionLog::default();
+    insert_agent_tab(
+        app,
+        &root,
+        owner,
+        agent,
+        DictatedSession::reporting(AgentStatus::Waiting).recording_into(&delivered),
+    );
+    let assignment = app
+        .tracker_store()
+        .unwrap()
+        .delivery_intent_for_operation(operation)
+        .unwrap()
+        .unwrap();
     let generation = app.mcp_conversation_generation(owner, agent).unwrap();
-    let params = reset_params(&app, owner, agent);
-    app.initialize_snapshot_projection();
-    app.initialize_read_context();
-    let chain = app.resolve_scope_owner(None, Some(agent)).unwrap();
-    let state = AppMutex::new(app);
-    // #9's stand-in takes only the Agent key for the authority maps.
-    let writer = || {
-        state
-            .try_scoped(
-                "tracker.done",
-                ScopeSet::builder()
-                    .exclusive(&chain, ScopeLevel::Agent)
-                    .build(),
-            )
-            .unwrap()
-    };
-    let done = || -> Result<Option<String>, String> {
-        let mut app = writer();
-        generation.guard(&app)?;
-        Ok(app
-            .take_task_completion_authority(owner, agent)
-            .map(|task| task.id))
-    };
-    if done_first {
-        assert_eq!(done().unwrap().unwrap(), task["id"]);
-        let mut app = writer();
-        app.consume_task_completion_operation(owner, agent, operation);
-        assert!(!app.task_completion_authority.contains_key(agent));
-        assert!(app.spent_task_completion_operations[agent].contains(operation));
-    }
-    let work = begin_reset(&state, &params).unwrap();
     assert_eq!(
-        done().unwrap_err(),
-        "conversation.reset: conversation is being cleared; try again shortly"
+        assignment.admitted.unwrap()["params"]["thread_id"],
+        generation.thread_id
     );
-    assert_eq!(
-        writer().task_completion_authority.contains_key(agent),
-        !done_first
-    );
-    finish_reset(&state, &params, work);
-    assert!(done().unwrap_err().starts_with("stale thread_id"));
-    let mut app = writer();
+    (generation, operation.to_owned(), delivered)
+}
+
+fn assert_reset_cleared_completion(
+    state: &AppMutex,
+    store: &Store,
+    generation: &McpConversationGeneration,
+    original: &Task,
+    operation: &str,
+    expected_status: &str,
+) {
+    let agent = generation.agent_id.as_str();
+    let mut app = state.lock().unwrap();
     assert!(!app.task_completion_authority.contains_key(agent));
     assert!(!app.spent_task_completion_operations.contains_key(agent));
-    app.consume_task_completion_operation(owner, agent, operation);
+    assert!(store.operation(operation).unwrap().is_none());
+    app.consume_task_completion_operation(&generation.entity_id, agent, operation);
     app.begin_task_completion_turn(agent);
     assert!(!app.task_completion_authority.contains_key(agent));
     assert!(!app.pending_task_completion_authority.contains_key(agent));
     assert!(!app.dispatched_task.contains_key(agent));
+    let current = store.load_tracker_task(&original.id).unwrap().unwrap();
+    assert_eq!(current.status, expected_status);
+    assert_eq!(current.assignee, original.assignee);
+    assert_eq!(current.trackers, original.trackers);
+    assert_eq!(
+        current.links.conversation_ids,
+        original.links.conversation_ids
+    );
 }

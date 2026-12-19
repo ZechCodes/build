@@ -118,7 +118,9 @@ mod tracker_asks;
 pub mod webhook_hooks;
 pub mod webhook_inbox;
 pub mod webhook_outcome_rejections;
-pub(crate) use task_observation::{TrackerTaskObservation, TrackerTaskPublication};
+pub(crate) use task_observation::{
+    BoardMoveInputs, TrackerTaskObservation, TrackerTaskPublication,
+};
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
     TaskQueryPosition, TaskSummaryCandidate, MAX_SUMMARY_CANDIDATES,
@@ -195,6 +197,8 @@ pub enum StoreError {
     TaskEditRejected(String),
     #[error("{0}")]
     TaskTerminal(String),
+    #[error("conflict: task {task_id} changed; reload it and retry")]
+    TaskRowChanged { task_id: String },
     #[error("invalid waiting-on dependency: {0}")]
     WaitingOnInvalid(String),
     #[error("conflict: unresolved waiting-on dependencies")]
@@ -547,6 +551,7 @@ impl Store {
         retention::upgrade_thread_retention_indexes(&conn)?;
         retention::upgrade_agent_conversation_index(&conn)?;
         conn.execute_batch(SCHEMA)?;
+        schema::ensure_tracker_task_row_version(&mut conn)?;
         conn.execute_batch(task_custody::SCHEMA)?;
         ensure_operation_receipt_columns(&conn)?;
         retention::ensure_upload_retention_columns(&conn)?;

@@ -5,6 +5,7 @@ const HOUR: i64 = 3_600_000;
 
 fn task(id: &str, parent: Option<&str>) -> TaskStallFact {
     TaskStallFact {
+        row_version: crate::tracker::TaskRowVersion(0),
         id: id.into(),
         number: 1,
         title: id.into(),

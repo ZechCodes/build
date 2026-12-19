@@ -78,6 +78,27 @@ pub fn publish_initial(binding: &ReviewBranchBinding) -> Result<String, Publicat
     Ok(binding.initial_head.clone())
 }
 
+/// Unwind configuration only while both publication refs are still absent.
+pub(crate) fn cleanup_unreceived_remote(
+    binding: &ReviewBranchBinding,
+    working: &git2::Repository,
+) -> Result<(), String> {
+    validate_binding_receiver(binding)?;
+    let receiver = git2::Repository::open_bare(&binding.receiving_repository)
+        .map_err(|error| error.to_string())?;
+    super::receivers::refs::with_expected_reference_locked(
+        &receiver,
+        &binding.receiving_ref,
+        None,
+        |_| {
+            validate_binding_receiver(binding)?;
+            tracking::with_unpublished_tracking_locked(binding, working, || {
+                remote::cleanup_remote_in(binding, working)
+            })
+        },
+    )
+}
+
 pub fn cleanup_initial(binding: &ReviewBranchBinding) -> Result<(), String> {
     validate_initial_cleanup(binding)?;
     tracking::cleanup(binding)?;

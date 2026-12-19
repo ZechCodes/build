@@ -159,6 +159,7 @@ fn publication_supersedes_legacy_review_atomically_and_retry_is_idempotent() {
     work.status = "in_progress".into();
     work.track("agent-kept").unwrap();
     store.save_tracker_task_activity(&work, &[], &[]).unwrap();
+    let work = store.load_tracker_task(&work.id).unwrap().unwrap();
     let mut legacy_snapshot = snapshot();
     legacy_snapshot.id = "legacy-snapshot".into();
     let legacy = store

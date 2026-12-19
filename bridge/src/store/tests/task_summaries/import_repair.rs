@@ -660,6 +660,7 @@ fn task_metadata_changes_reuse_retained_activity_until_context_inputs_change() {
     history_parity(&store, &task.id);
     conn.execute_batch("DROP TRIGGER reject_counter_replay")
         .unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.read_through = Some(note.id);
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_eq!(card(&conn, &task.id)["unread_count"], 0);

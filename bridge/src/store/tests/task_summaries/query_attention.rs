@@ -153,6 +153,7 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         (true, false),
         "watch floor clears unread but does not advance read floor",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.read_through = Some(format!("tc-{:026}", 20));
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_attention(
@@ -161,12 +162,14 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         (true, false),
         "read floor leaves explicit asks pending",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let mut reply = comment(&task, 35, false, false);
     reply.author = Actor::User;
     store
         .save_tracker_task_activity(&task, &[reply, comment(&task, 40, false, true)], &[])
         .unwrap();
     assert_attention(&store, &task.id, (true, true), "notification also asks");
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watched = false;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_attention(
@@ -175,6 +178,7 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         (false, false),
         "unwatch removes both history reasons",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watched = true;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_attention(
@@ -183,8 +187,10 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
         (true, true),
         "watch restores existing request above both floors",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.read_through = Some(format!("tc-{:026}", 40));
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let mut created = event(&task, 50, TaskEventKind::Created, json!({}));
     created.mentions_user = true;
     store
@@ -216,6 +222,7 @@ fn dismissal_ignores_bookkeeping_until_meaningful_workspace_activity() {
         (true, false),
         "dismissal suppresses legacy only",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     for (n, kind, payload) in [
         (20, TaskEventKind::Blocked, json!({})),
         (21, TaskEventKind::Dispatched, json!({})),
@@ -257,6 +264,7 @@ fn dismissal_ignores_bookkeeping_until_meaningful_workspace_activity() {
         (true, false),
         "new dismissal also clears workspace activity",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     store
         .save_tracker_task_activity(
             &task,
@@ -339,6 +347,7 @@ fn user_blocking_review_and_finished_reasons_match_source() {
         (false, true),
         "legacy review reason is independent of user assignment",
     );
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.status = "done".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_attention(
@@ -641,6 +650,7 @@ fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
     let saved = store.load_tracker_comment(&ask.id).unwrap().unwrap();
     assert_eq!(json!(saved)["ask_pending"], true);
 
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let mut reply = comment(&task, 20, false, false);
     reply.author = Actor::User;
     store
@@ -759,7 +769,9 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
             );
         }
     }
-    store.dismiss_task_ask(&pending.id, &ask_ids[1]).unwrap();
+    store
+        .dismiss_task_ask(&pending.project_path, &pending.id, &ask_ids[1])
+        .unwrap();
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();
     assert!(

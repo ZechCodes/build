@@ -133,7 +133,24 @@ impl<'a> AgentWrite<'a> {
     ) -> Result<(), String> {
         self.commit_candidate(
             Candidate::prepare(self, owner, agent_id, agents, false)?,
-            acceptance,
+            RunMutationKind::for_post(acceptance),
+        )
+    }
+
+    pub(in crate::app) fn save_custody_roster(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        agents: AgentRoster,
+        delivery: &crate::store::task_custody::CustodyDelivery<'_>,
+    ) -> Result<(), String> {
+        let candidate = Candidate::prepare(self, owner, agent_id, agents, false)?;
+        if !matches!(&candidate.record, Record::Run(_)) {
+            return Err(format!("unknown run_id: {owner}"));
+        }
+        self.commit_candidate(
+            candidate,
+            RunMutationKind::Notice(crate::store::RunNotice::Custody(delivery)),
         )
     }
 
@@ -148,7 +165,7 @@ impl<'a> AgentWrite<'a> {
     ) -> Result<(), String> {
         let candidate =
             Candidate::prepare(self, owner, agent_id, self.roster_copy(owner)?, resume)?;
-        self.commit_candidate(candidate, None)
+        self.commit_candidate(candidate, RunMutationKind::Existing)
     }
 
     /// Query only the supplied store. The writer cannot reach live records
@@ -194,7 +211,7 @@ impl<'a> AgentWrite<'a> {
     fn commit_candidate(
         &mut self,
         mut candidate: Candidate,
-        acceptance: Option<&PendingOperationAcceptance>,
+        kind: RunMutationKind<'_>,
     ) -> Result<(), String> {
         let Self::Reserved {
             timer,
@@ -206,8 +223,9 @@ impl<'a> AgentWrite<'a> {
         };
         candidate.validate(guard)?;
         let timer = *timer;
+        let acceptance = kind.acceptance();
         let result = self
-            .with_store(|store| candidate.persist(store, acceptance, timer))
+            .with_store(|store| candidate.persist(store, kind, timer))
             .expect("validated candidate store");
         let Self::Reserved {
             guard: Some(locked),
@@ -333,7 +351,7 @@ impl Candidate {
     fn persist(
         &mut self,
         store: &Store,
-        acceptance: Option<&PendingOperationAcceptance>,
+        kind: RunMutationKind<'_>,
         timer: &FrameTimer,
     ) -> Result<(), String> {
         let _persist = timer.clock().publication_phase(PublicationPhase::Persist);
@@ -342,14 +360,17 @@ impl Candidate {
         let roster = self.agents.agents();
         match &mut self.record {
             Record::Plan(plan) => {
-                assert!(acceptance.is_none(), "plan posts use Device");
+                assert!(
+                    matches!(kind, RunMutationKind::Existing),
+                    "plan posts and notices use Device"
+                );
                 store
                     .save_task_plan_with_roster(plan, roster)
                     .map_err(|e| format!("task store: {e}"))?;
                 plan.agents = committed::committed_roster(roster);
             }
             Record::Run(run) => {
-                save_run_record(store, run, roster, RunMutationKind::for_post(acceptance))?;
+                save_run_record(store, run, roster, kind)?;
                 run.agents = committed::committed_roster(roster);
             }
         }

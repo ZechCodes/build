@@ -559,6 +559,58 @@ fn merged_branch_finish_completes_active_tasks_that_link_its_workspace() {
     assert_eq!(why["payload"]["workspace_id"], ws.as_str());
 }
 
+#[test]
+fn merged_workspace_finish_completes_the_parent_after_the_child_clears_its_stall() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (mut state, project_id) = tracked_with_origin(&state_root);
+    let ws = workspace(&mut state, &project_id, "merged parent and child");
+    let ensured = state.handle(req(
+        "workspace.ensure_conversation",
+        json!({ "workspace_id": ws }),
+    ));
+    let run_id = ensured["result"]["run_id"].as_str().unwrap();
+    state.runs.get_mut(run_id).unwrap().run.state = crate::run::RunState::Merged;
+
+    let parent = task_id(&filed(&mut state, &project_id, "Stalled parent"));
+    let child = subtask(&mut state, &project_id, &parent, "Newer child", false);
+    for id in [&parent, &child] {
+        let linked = link_task(&mut state, json!({ "task_id": id, "workspace_id": ws }));
+        assert_eq!(linked["ok"], true, "{linked}");
+    }
+    let moved = state.handle(req(
+        "tasks.update",
+        json!({ "task_id": parent, "status": "in_progress" }),
+    ));
+    assert_eq!(moved["ok"], true, "{moved}");
+
+    let store = state.tracker_store().unwrap().clone();
+    let project_key = &state.projects.get(&project_id).unwrap().project_key;
+    let marker = crate::store::now_rfc3339();
+    assert!(store
+        .apply_task_stall_sweep(
+            project_key,
+            &store.task_stall_facts(project_key).unwrap(),
+            &[crate::store::TaskStallChange {
+                task_id: parent.clone(),
+                idle_secs: Some(3_600),
+            }],
+            &marker,
+        )
+        .unwrap());
+    let load = |id| store.load_tracker_task(id).unwrap().unwrap();
+    assert_eq!(load(&parent).stalled.as_deref(), Some(marker.as_str()));
+    assert!(load(&child).number > load(&parent).number);
+
+    let finished = state.handle(req("workspace.finish", json!({ "workspace_id": ws })));
+    assert_eq!(finished["ok"], true, "{finished}");
+
+    assert_eq!(load(&child).status, "done");
+    let parent = load(&parent);
+    assert_eq!(parent.stalled, None);
+    assert_eq!(parent.status, "done");
+}
+
 /// When no live run owns an adopted workspace, its merged history must agree
 /// with the branch row and the linked task’s successful completion.
 #[test]
@@ -1258,6 +1310,12 @@ fn old_actor_falls_back_to_stored_agent_without_live_roster() {
         .tracker_store()
         .unwrap()
         .save_tracker_task_activity(&old, &[], &[])
+        .unwrap();
+    let old = state
+        .tracker_store()
+        .unwrap()
+        .load_tracker_task(&id)
+        .unwrap()
         .unwrap();
     state.runs.remove(&entity_id);
     let answer = state.handle(req("tasks.get", json!({ "task_id": id })));

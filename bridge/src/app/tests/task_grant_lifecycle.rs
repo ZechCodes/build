@@ -166,7 +166,6 @@ fn task_grant_release_app_minted_workspace_worker_keeps_access_after_reassignmen
     assert_eq!(added["ok"], true, "{added}");
     f.agent = added["result"]["agent"]["id"].as_str().unwrap().into();
     let (authority, _, worker) = f.launch();
-    let mut task = g.store.load_tracker_task(&g.task).unwrap().unwrap();
     let writer = g.store.writer();
     let before = writer
         .task_secret_record(&g.body_grant)
@@ -179,6 +178,7 @@ fn task_grant_release_app_minted_workspace_worker_keeps_access_after_reassignmen
         },
         crate::tracker::Assignee::User,
     ] {
+        let mut task = g.store.load_tracker_task(&g.task).unwrap().unwrap();
         task.assignee = Some(assignee);
         g.store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     }

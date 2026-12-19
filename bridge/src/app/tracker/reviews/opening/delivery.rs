@@ -15,10 +15,28 @@ impl OpeningHooks for LiveOpeningHooks {
             let app = shared
                 .upgrade()
                 .ok_or("unavailable: bridge state disappeared")?;
-            return validate_live_workspace(&app.lock().unwrap(), workspace);
+            let app = app.lock().unwrap();
+            validate_live_workspace(&app, workspace)?;
+            refuse_pending_source_edits(&app, workspace)?;
+            let generation = self
+                .store
+                .device_dirty_generation()
+                .map_err(|error| error.to_string())?;
+            self.source_generation.set(Some(generation));
+            return Ok(());
         }
         validate_recorded_workspace(&self.registry_root, workspace)
     }
+    fn source_placement_current(&self) -> Result<bool, String> {
+        let Some(expected) = self.source_generation.get() else {
+            return Ok(true);
+        };
+        self.store
+            .device_dirty_generation()
+            .map(|current| current == expected)
+            .map_err(|error| error.to_string())
+    }
+
     fn workspace_changed(&self, _: &Workspace) -> Result<(), String> {
         if let Some(shared) = self.shared.as_ref().and_then(Weak::upgrade) {
             shared.lock().unwrap().workspaces.reload()?;
@@ -45,6 +63,30 @@ impl OpeningHooks for LiveOpeningHooks {
             self.sender.as_ref(),
         )
     }
+}
+
+fn refuse_pending_source_edits(app: &AppState, workspace: &Workspace) -> Result<(), String> {
+    use crate::lifecycle::{PendingRow, PendingState};
+    use crate::worktree::{canonical_planned_path, external_worktree_id};
+
+    let project = app.project_for(&workspace.project_id)?;
+    let environment_home = app
+        .projects
+        .environment(&project.environment_id)
+        .and_then(|environment| environment.sources.first())
+        .map(|source| source.path.as_path());
+    let workspace_sources = workspace
+        .directories
+        .iter()
+        .map(|directory| directory.source_path.as_path());
+    if workspace_sources.chain(environment_home).any(|path| {
+        let key = external_worktree_id(&canonical_planned_path(path));
+        let row = PendingRow::on_directory(key, String::new(), PendingState::Updating);
+        app.row_claiming(&row).is_some()
+    }) {
+        return Err("busy: review workspace source edit is in progress".into());
+    }
+    Ok(())
 }
 
 pub(super) struct SettlementHooks<'a> {

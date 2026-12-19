@@ -1233,6 +1233,7 @@ fn chronological_activity_increments_match_replay_across_marks_gaps_and_late_ent
     // A legacy watch without an explicit cursor changes the effective floor.
     task.watch_started_after = None;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let mut watch = TaskEvent::new(
         &task.id,
         Actor::User,
@@ -1257,9 +1258,11 @@ fn chronological_activity_increments_match_replay_across_marks_gaps_and_late_ent
         )
         .unwrap();
     assert_matches_history(&store, &task.id);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.status = "done".into();
     task.done_at = None;
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     let mut done = TaskEvent::new(
         &task.id,
         Actor::Agent {

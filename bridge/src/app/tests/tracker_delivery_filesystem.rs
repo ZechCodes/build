@@ -3,19 +3,16 @@ use super::tracker::{filed, tracked};
 use super::*;
 use crate::tracker::Actor;
 
-#[test]
-fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
-    let root = tempfile::tempdir().unwrap();
-    let (_repo, mut app, project) = tracked(root.path());
-    let task = filed(&mut app, &project, "provisioned task")["id"]
+fn queue_workspace_assignment(app: &mut AppState, project: &str) {
+    let task = filed(app, project, "provisioned task")["id"]
         .as_str()
         .unwrap()
         .to_string();
-    let blocker = filed(&mut app, &project, "prerequisite")["id"]
+    let blocker = filed(app, project, "prerequisite")["id"]
         .as_str()
         .unwrap()
         .to_string();
-    let path = app.tracker_project_path(&project).unwrap();
+    let path = app.tracker_project_path(project).unwrap();
     app.tracker_store()
         .unwrap()
         .edit_waiting_on(
@@ -40,6 +37,13 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
         .unwrap()
         .pending
     {}
+}
+
+#[test]
+fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    queue_workspace_assignment(&mut app, &project);
     // Pause the service after preparation has captured the workspace snapshot.
     let work = app
         .prepare_task_delivery()
@@ -167,4 +171,72 @@ fn deferred_workspace_pins_saved_git_inputs_while_source_is_held() {
             .refuse_moving_sources_under_workers(&project_id)
             .is_err());
     }
+}
+
+#[test]
+fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
+    use super::project_agent::added_project;
+    use super::tracker_scoped::{add_pending_ask, ask_pending, scoped_tracker_handler};
+    use crate::test_support::off_lock::OffLockGate;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, delivery_project) = tracked(root.path());
+    let (_other, other_repo) = init_repo();
+    let other_project = added_project(&mut app, &other_repo);
+    let filed = filed(&mut app, &other_project, "A question on another project");
+    let task = filed["id"].as_str().unwrap().to_string();
+    let store = app.tracker_store().unwrap().clone();
+    let row = store.load_tracker_task(&task).unwrap().unwrap();
+    let comment = add_pending_ask(&store, &row);
+    queue_workspace_assignment(&mut app, &delivery_project);
+
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+    let (gate, parked) = OffLockGate::new();
+    let work = {
+        let mut app = state.lock().unwrap();
+        app.off_lock_workspace_prepared_gate = Some(gate);
+        app.prepare_task_delivery().unwrap().unwrap()
+    };
+    assert!(work.git.is_some());
+    let delivery = std::thread::spawn(move || {
+        let result = work.git.as_ref().map(DeferredGit::run);
+        (work, result)
+    });
+    parked.wait_for_arrival();
+
+    let (reply, completed) = mpsc::channel();
+    let (witness, contended) = mpsc::channel();
+    let params = json!({"task_id": task, "comment_id": comment});
+    let edit = std::thread::spawn(move || {
+        crate::timing::install_test_lock_witness(witness);
+        let result = handler.call(
+            SessionSender::detached("row-only-during-git"),
+            req("tasks.dismiss_ask", params),
+        );
+        reply.send(result).unwrap();
+    });
+    let result = completed.recv_timeout(Duration::from_secs(10));
+    let wait = contended.recv_timeout(Duration::from_secs(5));
+    let committed = result.as_ref().is_ok_and(|response| response["ok"] == true)
+        && !ask_pending(&store, &comment);
+
+    parked.release();
+    let (work, git) = delivery.join().unwrap();
+    let materialized = matches!(&git, Some(Ok(_)));
+    state
+        .lock()
+        .unwrap()
+        .finish_prepared_task_delivery(work, git)
+        .unwrap();
+    edit.join().unwrap();
+
+    assert!(materialized);
+    assert!(committed, "{result:?}");
+    assert!(
+        matches!(wait, Err(mpsc::RecvTimeoutError::Disconnected)),
+        "{wait:?}"
+    );
 }

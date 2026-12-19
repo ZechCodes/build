@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::store::push_keys::MAX_PUSH_KEYS;
+use crate::tracker::TaskRowVersion;
 
 const SCHEMA_V10: &str = include_str!("schema_v10.sql");
 
@@ -184,9 +185,11 @@ fn assert_v10_data_intact(store: &Store, expected_task: &crate::tracker::Task) {
     );
     drop(conn);
 
+    let mut expected_loaded = expected_task.clone();
+    expected_loaded.row_version = Some(TaskRowVersion(0));
     assert_eq!(
         store.load_tracker_task("task-1").unwrap().as_ref(),
-        Some(expected_task),
+        Some(&expected_loaded),
         "the historical task remains readable through the canonical Store API"
     );
     let summaries = store.list_task_summary_candidates("/p", None, 10).unwrap();
@@ -219,4 +222,12 @@ fn a_v10_store_opens_at_current_schema_with_push_keys_and_its_data_intact() {
     let reopened = Store::new_with_secret_config(dir.path(), &serde_json::json!({})).unwrap();
     assert_v10_data_intact(&reopened, &expected_task);
     assert_eq!(listed(&reopened), vec![(sid(1), "key".into())]);
+
+    let mut edited = reopened.load_tracker_task("task-1").unwrap().unwrap();
+    edited.title = "edited after migration".into();
+    reopened
+        .save_tracker_task_activity(&edited, &[], &[])
+        .unwrap();
+    edited.row_version = Some(TaskRowVersion(1));
+    assert_eq!(reopened.load_tracker_task("task-1").unwrap(), Some(edited));
 }

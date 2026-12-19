@@ -1,8 +1,9 @@
 //! Client-independent dependency reconciliation. Slow SQLite work stays off
 //! tokio workers; each app-lock section processes at most one fan-out page.
 use super::StoredAnswer;
+use crate::app::scopes::{ActiveReservation, Reservation};
 use crate::app::{off_the_workers, AppMutex, AppState};
-use crate::timing::LoggedAppLock;
+use crate::timing::{FrameClock, LoggedAppLock};
 use crate::tracker::Task;
 use serde_json::{json, Value};
 use std::sync::{Arc, Weak};
@@ -13,7 +14,17 @@ impl AppState {
     pub(in crate::app) fn pump_waiting_on_changes_for_test(
         state: &Arc<AppMutex>,
     ) -> Result<bool, String> {
-        reconcile_page(&Arc::downgrade(state)).ok_or("state disappeared".to_string())?
+        Self::pump_waiting_on_changes_between_batches_for_test(state, || {})
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn pump_waiting_on_changes_between_batches_for_test(
+        state: &Arc<AppMutex>,
+        between_batches: impl FnOnce(),
+    ) -> Result<bool, String> {
+        let clock = Arc::clone(&state.lock().unwrap().frame_clock);
+        reconcile_page(&Arc::downgrade(state), &clock, between_batches)
+            .ok_or("state disappeared".to_string())?
     }
 
     /// Graph facts and saved delivery state are read from persistence, including
@@ -97,41 +108,51 @@ impl AppState {
         if intent.state == "delivered" || self.operation_receipt(&intent.operation_id)?.is_some() {
             return Ok(None);
         }
+        Ok(self.pending_delivery_recipient(task, &intent))
+    }
+
+    pub(super) fn pending_delivery_recipient(
+        &self,
+        task: &Task,
+        intent: &crate::store::DeliveryIntent,
+    ) -> Option<String> {
         if let Some(agent) = intent.reservation["agent_id"].as_str().or_else(|| {
             task.assignee
                 .as_ref()
                 .and_then(crate::tracker::Assignee::agent_id)
         }) {
-            return Ok(Some(agent.to_string()));
+            return Some(agent.to_string());
         }
         if intent.target["kind"] == "project_agent" {
             let project = self.project_by_key(&task.project_path);
-            return Ok(project
+            return project
                 .and_then(|project| self.project_conversation_run(&project.id))
                 .and_then(|entity| self.project_pin(&entity))
-                .map(str::to_string));
+                .map(str::to_string);
         }
-        Ok(None)
+        None
     }
 
     pub(in crate::app) fn spawn_waiting_on_service(state: &Arc<AppMutex>) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let Some(wakeup) = state
-            .lock()
-            .unwrap()
-            .store
-            .as_ref()
-            .map(|s| Arc::clone(&s.waiting_on_wakeup))
-        else {
-            return;
+        let (wakeup, clock) = {
+            let app = state.lock().unwrap();
+            let Some(store) = &app.store else {
+                return;
+            };
+            (
+                Arc::clone(&store.waiting_on_wakeup),
+                Arc::clone(&app.frame_clock),
+            )
         };
         let weak = Arc::downgrade(state);
         runtime.spawn(async move {
             loop {
                 let work = weak.clone();
-                match off_the_workers(move || reconcile_page(&work)).await {
+                let clock = Arc::clone(&clock);
+                match off_the_workers(move || reconcile_page(&work, &clock, || {})).await {
                     None => return,
                     Some(Ok(true)) => {
                         tokio::task::yield_now().await;
@@ -149,17 +170,30 @@ impl AppState {
     }
 }
 
-fn reconcile_page(weak: &Weak<AppMutex>) -> Option<Result<bool, String>> {
+fn reconcile_page(
+    weak: &Weak<AppMutex>,
+    clock: &Arc<FrameClock>,
+    between_batches: impl FnOnce(),
+) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
-    let app = LoggedAppLock::lock(&state, "tasks.waiting_on.reconcile");
+    let timer = clock.frame("tasks.waiting_on.reconcile");
     Some((|| {
-        let store = app.tracker_store()?;
+        let app = timer.lock(&state);
+        let store = app.tracker_store()?.clone();
+        let excluded = app.archived_project_keys();
+        // Keep archive and deletion stable through the page transaction.
+        let active = ActiveReservation::enter(Reservation::from(app));
         let page = store
-            .reconcile_waiting_on_excluding_projects(100, &app.archived_project_keys())
-            .map_err(|e| e.to_string())?;
-        let changes = store
-            .take_waiting_on_changes(100)
-            .map_err(|e| e.to_string())?;
+            .reconcile_waiting_on_excluding_projects(100, &excluded)
+            .stored()?;
+        drop(active);
+        between_batches();
+
+        let changes = store.take_waiting_on_changes(100).stored()?;
+        if changes.is_empty() {
+            return Ok(page.pending);
+        }
+        let app = LoggedAppLock::lock(&state, "tasks.waiting_on.publish");
         for (path, task_id) in &changes {
             if let Some(project) = app.project_by_key(path) {
                 app.note_tasks_changed(&project.id, task_id);

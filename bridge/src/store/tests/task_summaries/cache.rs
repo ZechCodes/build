@@ -72,6 +72,7 @@ impl Drop for ProjectionPreparations<'_> {
 }
 
 fn save_metadata_and_comment(store: &Store, task: &mut Task, sequence: usize) {
+    *task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.title = format!("metadata {sequence}");
     task.labels = vec![format!("label-{sequence}")];
     task.updated_at = format!("2026-01-01T00:00:{sequence:02}Z");

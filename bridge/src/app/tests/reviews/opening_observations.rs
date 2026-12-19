@@ -359,3 +359,129 @@ async fn authenticated_mcp_close_publishes_closed_workspace_before_reply() {
     let detail = call(&handler, "workspace.get", json!({"workspace_id":workspace}));
     assert_eq!(detail["active_review"]["status"], "closed", "{detail}");
 }
+
+#[test]
+fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
+    use crate::lifecycle::{PendingRow, PendingState};
+    use crate::worktree::{canonical_planned_path, external_worktree_id};
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace = workspace(&mut app, &project, "source move pending");
+    let source = app.workspaces.get(&workspace).unwrap().directories[0]
+        .source_path
+        .clone();
+    let (shared, handler) = shared_handler(app);
+
+    // The source job's pending row outlives native Git in its settle window.
+    let pending = PendingRow::on_directory(
+        external_worktree_id(&canonical_planned_path(&source)),
+        "Pending source move".into(),
+        PendingState::Updating,
+    );
+    let row = shared.lock().unwrap().reserve_row(pending).unwrap();
+    assert!(crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO).is_some());
+    let refused = handler.call(
+        SessionSender::detached("review-source-moving"),
+        req("tasks.review.open", open_params(&workspace)),
+    );
+    shared.lock().unwrap().release_row(&row.entity_id);
+
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("source edit is in progress")),
+        "{refused}"
+    );
+    let opened = call(&handler, "tasks.review.open", open_params(&workspace));
+    assert_workspace_review(&handler, &workspace, &opened);
+}
+
+#[test]
+fn opening_revalidates_a_source_repointed_before_native_git_admission() {
+    assert_opening_rejects_source_repoint_without_remote(1);
+}
+
+#[test]
+fn opening_cleans_up_configured_remote_when_source_is_repointed_before_publication() {
+    assert_opening_rejects_source_repoint_without_remote(2);
+}
+
+fn assert_opening_rejects_source_repoint_without_remote(skip_locks: usize) {
+    use crate::reviews::model::ReviewPreparationState;
+    use crate::reviews::opening::before_source_lock_for_test;
+    use crate::test_support::off_lock::OffLockGate;
+    use std::time::Duration;
+
+    let home = tempfile::tempdir().unwrap();
+    let original = tempfile::tempdir().unwrap();
+    let replacement = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let added = app.handle(req(
+        "project.add_source",
+        json!({"project_id": project, "path": original.path(), "name": "Live directory"}),
+    ));
+    assert_eq!(added["ok"], true, "{added}");
+    let source = app
+        .sources_for(&project)
+        .unwrap()
+        .into_iter()
+        .find(|source| source.path == original.path())
+        .unwrap()
+        .id;
+    let workspace = workspace(&mut app, &project, "repoint before Git");
+    let review_source = app
+        .workspaces
+        .get(&workspace)
+        .unwrap()
+        .directories
+        .iter()
+        .find(|directory| directory.is_git)
+        .unwrap()
+        .source_path
+        .clone();
+    let key = app.tracker_project_path(&project).unwrap();
+    let store = app.tracker_store().unwrap().clone();
+    let (shared, handler) = shared_handler(app);
+    let job = deferred_open(&shared, &workspace);
+    let (gate, pause) = OffLockGate::new();
+    let worker = std::thread::spawn(move || {
+        before_source_lock_for_test(skip_locks, move || gate.arrive());
+        job.run()
+    });
+    pause.wait_for_arrival();
+    let changed = handler.call(
+        SessionSender::detached("source-repoint"),
+        req(
+            "project.update_source",
+            json!({"project_id": project, "source_id": source, "path": replacement.path()}),
+        ),
+    );
+    let source_lock = crate::source_sync::SyncLock::acquire(&review_source, Duration::ZERO);
+    let free_after_repoint = source_lock.is_some();
+    drop(source_lock);
+    pause.release();
+    let done = worker.join().unwrap();
+
+    assert_eq!(changed["ok"], true, "{changed}");
+    assert!(free_after_repoint);
+    let refusal = shared
+        .lock()
+        .unwrap()
+        .apply_deferred("tasks.review.open", &open_params(&workspace), done)
+        .unwrap_err();
+    assert!(refusal.contains("placement changed"), "{refusal}");
+    let opening = store
+        .load_review_opening(&key, "publish-workspace-review")
+        .unwrap()
+        .unwrap();
+    assert_eq!(opening.bindings.len(), 1);
+    let binding = &opening.bindings[0];
+    let working = git2::Repository::open(&binding.working_repository).unwrap();
+    assert!(matches!(
+        working.find_remote(&binding.remote_name),
+        Err(error) if error.code() == git2::ErrorCode::NotFound
+    ));
+    assert_eq!(binding.preparation, ReviewPreparationState::BranchCreated);
+}

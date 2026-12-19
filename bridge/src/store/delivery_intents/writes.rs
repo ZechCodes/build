@@ -119,8 +119,15 @@ impl Store {
                     operation_id: intent.operation_id,
                 });
             }
-            if admitted.is_some() && intent.admitted.is_none() && !is_ready(tx, &intent)? {
-                return Err(StoreError::WaitingOnConflict);
+            if let Some(frozen) = &admitted {
+                if let Some(recipient) = intent.reservation.get("frozen_recipient") {
+                    if *recipient != frozen_recipient(frozen) {
+                        return Err(invalid("task delivery recipient conversation was reset"));
+                    }
+                }
+                if intent.admitted.is_none() && !is_ready(tx, &intent)? {
+                    return Err(StoreError::WaitingOnConflict);
+                }
             }
             intent.reservation = reservation;
             intent.admitted = admitted;
@@ -135,22 +142,15 @@ impl Store {
         &self,
         id: &str,
         generation: u64,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<DeliveryIntent>, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let Some(mut intent) = load(tx, id)? else {
-                return Ok(false);
+                return Ok(None);
             };
-            if intent.generation != generation
-                || intent.admitted.is_none()
-                || !authority(tx, &intent)?
-                || has_receipt(tx, &intent)?
-                || assesses_current_closures(tx, &intent)?
-            {
-                return Ok(false);
+            if intent.generation != generation || !authority(tx, &intent)? {
+                return Ok(None);
             }
-            intent.admitted = None;
-            write(tx, &intent)?;
-            Ok(true)
+            Ok(clear_stale_assessment(tx, &mut intent)?.then_some(intent))
         })
     }
 
@@ -159,11 +159,28 @@ impl Store {
         id: &str,
         generation: u64,
         error: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            let mut intent = require(tx, id, generation)?;
-            if matches!(intent.state.as_str(), "failed" | "delivered") {
-                return Ok(());
+            let Some(mut intent) = load(tx, id)? else {
+                return Ok(false);
+            };
+            if intent.generation != generation
+                || matches!(intent.state.as_str(), "failed" | "delivered")
+                || !authority(tx, &intent)?
+            {
+                return Ok(false);
+            }
+            // Rebuild an outdated assessment on the next delivery pass.
+            // Check it in this transaction so a newly closed prerequisite
+            // cannot turn an otherwise ready delivery into a stale failure.
+            if clear_stale_assessment(tx, &mut intent)? {
+                return Ok(false);
+            }
+            let ready = matches!(intent.state.as_str(), "queued" | "provisioning")
+                && is_ready(tx, &intent)?;
+            // An accepted delivery is recoverable even if it has reblocked.
+            if !ready && !has_receipt(tx, &intent)? {
+                return Ok(false);
             }
             intent.state = "failed".into();
             intent.error = Some(error.into());
@@ -177,7 +194,7 @@ impl Store {
             );
             tracker::append_activity(tx, &[], std::slice::from_ref(&event))?;
             notices::enqueue(tx, &intent.project_path, &event)?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -228,12 +245,18 @@ impl Store {
             if intent.state == "delivered" {
                 return Ok(None);
             }
-            if task.id != intent.task_id
-                || task.project_path != intent.project_path
-                || intent.admitted.is_none()
-            {
+            let Some(frozen) = intent
+                .admitted
+                .as_ref()
+                .filter(|_| task.id == intent.task_id && task.project_path == intent.project_path)
+            else {
                 return Err(invalid("settlement requires its admitted task delivery"));
-            }
+            };
+            let read = crate::store::ReadTransaction::new(tx);
+            let receipt = read
+                .operation(&intent.operation_id)?
+                .ok_or_else(|| invalid("settlement requires its accepted delivery receipt"))?;
+            check_frozen_request(frozen, &receipt)?;
             // Already admitted work may acquire a new blocker before receipt
             // recovery. Preserve the task column in that case; never repost.
             let mut saved = task.clone();
@@ -255,9 +278,9 @@ impl Store {
                 &task.updated_at,
             )?;
             intent.state = "delivered".into();
+            intent.error = None;
             write(tx, &intent)?;
-            let observation =
-                crate::store::ReadTransaction::new(tx).tracker_task_publication(saved, &[])?;
+            let observation = read.tracker_task_publication(saved, &[])?;
             Ok(Some((observation, additional)))
         })
     }
@@ -304,6 +327,41 @@ pub(in crate::store) fn check_operation_admission(
     check_frozen_receipt(&intent, receipt)
 }
 
+fn clear_stale_assessment(
+    tx: &Transaction,
+    intent: &mut DeliveryIntent,
+) -> Result<bool, StoreError> {
+    let Some(admitted) = &intent.admitted else {
+        return Ok(false);
+    };
+    if has_receipt(tx, intent)? || assesses_current_closures(tx, intent)? {
+        return Ok(false);
+    }
+    // Reset deletes the acceptance receipt. Clearing the brief must retain
+    // the original address even if another worker refreezes it after restart.
+    if intent.reservation.is_null() {
+        intent.reservation = json!({});
+    }
+    intent
+        .reservation
+        .as_object_mut()
+        .ok_or_else(|| invalid("invalid saved delivery reservation"))?
+        .insert("frozen_recipient".into(), frozen_recipient(admitted));
+    intent.admitted = None;
+    write(tx, intent)?;
+    Ok(true)
+}
+
+fn frozen_recipient(frozen: &Value) -> Value {
+    let params = &frozen["params"];
+    json!([
+        params["entity_id"],
+        params["agent_id"],
+        params["conversation_id"],
+        params["thread_id"]
+    ])
+}
+
 fn assesses_current_closures(
     tx: &Transaction,
     intent: &DeliveryIntent,
@@ -329,6 +387,14 @@ fn check_frozen_receipt(
     receipt: &crate::operation::OperationReceipt,
 ) -> Result<(), StoreError> {
     let frozen = intent.admitted.as_ref().expect("admission checked");
+    check_frozen_request(frozen, receipt)?;
+    check_frozen_origin(frozen, receipt)
+}
+
+fn check_frozen_request(
+    frozen: &Value,
+    receipt: &crate::operation::OperationReceipt,
+) -> Result<(), StoreError> {
     let params = &frozen["params"];
     if receipt.method != crate::operation::THREAD_POST_METHOD
         || params["entity_id"].as_str() != Some(&receipt.entity_id)
@@ -345,7 +411,7 @@ fn check_frozen_receipt(
     {
         return Err(invalid("delivery receipt differs from frozen request"));
     }
-    check_frozen_origin(frozen, receipt)
+    Ok(())
 }
 
 fn check_frozen_origin(

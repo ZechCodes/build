@@ -291,3 +291,102 @@ fn a_childs_events_leave_a_cleared_parent_row_where_it_was() {
         assert_eq!(after[field], before[field], "{field}: {after:?}");
     }
 }
+
+#[test]
+fn done_keeps_the_task_and_other_recipients_when_one_tracker_save_fails() {
+    use crate::thread::ThreadItem;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_repo, mut state, project) = tracked(tmp.path());
+    let actor = coding_agent(&mut state, &project, "actor");
+    let holder = coding_agent(&mut state, &project, "parent holder");
+    let tracker = coding_agent(&mut state, &project, "tracker");
+    let failed = coding_agent(&mut state, &project, "failed tracker");
+
+    let parent = id_of(&filed(&mut state, &project, "the ask"));
+    let assigned = state.handle(req(
+        "tasks.assign",
+        json!({ "task_id": parent, "assignee": { "kind": "agent", "agent_id": holder.1 } }),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+    let task = child(&mut state, &project, &parent, "only required piece", false);
+    for recipient in [&tracker, &failed] {
+        state
+            .on_agent_mcp_action(
+                &recipient.0,
+                &recipient.1,
+                BridgeAction::TrackerTrackTask {
+                    task_id: task.clone(),
+                },
+            )
+            .unwrap();
+    }
+
+    let injected = Rc::new(Cell::new(false));
+    let store = state.tracker_store().unwrap().clone();
+    state.before_tracker_notice_save_for_test(&failed.1, {
+        let injected = Rc::clone(&injected);
+        let store = store.clone();
+        move || {
+            injected.set(true);
+            store.fail_next_write();
+        }
+    });
+    state
+        .on_agent_mcp_action(
+            &actor.0,
+            &actor.1,
+            BridgeAction::TrackerMoveTask {
+                task_id: task.clone(),
+                status: "done".into(),
+                track: None,
+            },
+        )
+        .unwrap();
+
+    assert!(injected.get());
+    assert_eq!(
+        store.load_tracker_task(&task).unwrap().unwrap().status,
+        "done"
+    );
+    assert_eq!(all_done_count(&mut state, &holder), 1);
+    let messages = |recipient: &(String, String)| {
+        state
+            .agent_conversation(&recipient.0, Some(&recipient.1))
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ThreadItem::Message(message) => Some(message),
+                _ => None,
+            })
+    };
+    for (recipient, count) in [(&tracker, 1), (&failed, 0)] {
+        assert_eq!(
+            messages(recipient)
+                .filter(|message| {
+                    message
+                        .task_notice
+                        .as_ref()
+                        .is_some_and(|notice| notice.action == "moved")
+                        && message
+                            .from_task
+                            .as_ref()
+                            .is_some_and(|source| source.task_id == task)
+                })
+                .count(),
+            count
+        );
+    }
+    let actions = messages(&actor)
+        .filter(|message| {
+            message
+                .task_action
+                .as_ref()
+                .is_some_and(|action| action.task_id == task && action.action == "moved")
+        })
+        .count();
+    assert_eq!(actions, 1);
+}

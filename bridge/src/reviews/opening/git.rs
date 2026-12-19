@@ -136,18 +136,31 @@ pub fn validate_cleanup(
     request_id: &str,
     binding: &ReviewBranchBinding,
 ) -> Result<(), String> {
+    with_cleanup_branch(task_id, request_id, binding, |_| Ok(()))
+}
+
+/// Keep the validated repository and its owned branch locks through cleanup.
+/// An opening that never created a branch has no repository ownership proof.
+pub(super) fn with_cleanup_branch(
+    task_id: &str,
+    request_id: &str,
+    binding: &ReviewBranchBinding,
+    cleanup: impl FnOnce(Option<&git2::Repository>) -> Result<(), String>,
+) -> Result<(), String> {
     let (working, source) = validate_repositories(binding)?;
     refs::recover(&working)?;
     let Some(ownership) = read_ownership(&ownership_path(&working, binding))? else {
         if ref_exists(&working, &binding.dedicated_branch_ref)? {
             return Err("review branch has no opening ownership stamp".into());
         }
-        return validate_head(&working, binding, false);
+        validate_head(&working, binding, false)?;
+        return cleanup(None);
     };
-    validate_ownership(&ownership, task_id, request_id, binding, &working, &source)?;
     let locks = refs::ReferenceLocks::acquire(&working, binding)?;
+    validate_ownership(&ownership, task_id, request_id, binding, &working, &source)?;
     locks.prepare_removal(binding)?;
-    validate_cleanup_state(&working, binding, &ownership)
+    validate_cleanup_state(&working, binding, &ownership)?;
+    cleanup(Some(&working))
 }
 
 fn validate_cleanup_state(

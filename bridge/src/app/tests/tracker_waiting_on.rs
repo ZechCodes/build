@@ -146,3 +146,50 @@ async fn waiting_on_reconciles_at_startup_without_a_client() {
     .expect("the service reconciles durable startup work without a client");
     assert!(!store.waiting_on_summary(&project, &a.id).unwrap().blocked);
 }
+
+#[test]
+fn dependency_edits_can_land_between_reconciliation_and_invalidation_batches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, app, project_id) = tracked(tmp.path());
+    let project = app.tracker_project_path(&project_id).unwrap();
+    let dependent = setup(&app, &project, "Dependent");
+    let first = setup(&app, &project, "Initially blocked");
+    let second = setup(&app, &project, "Added between batches");
+    wait(&app, &project, &dependent, &first);
+
+    let store = app.tracker_store().unwrap().clone();
+    let mut first = store.load_tracker_task(&first.id).unwrap().unwrap();
+    first.status = "done".into();
+    store.save_tracker_task_activity(&first, &[], &[]).unwrap();
+
+    let shared = app.shared();
+    AppState::pump_waiting_on_changes_between_batches_for_test(&shared, || {
+        let app = shared
+            .try_lock()
+            .expect("a dependency edit can enter between batches");
+        let store = app.tracker_store().unwrap();
+        assert!(
+            !store
+                .waiting_on_summary(&project, &dependent.id)
+                .unwrap()
+                .blocked
+        );
+        store
+            .edit_waiting_on(
+                &project,
+                &dependent.id,
+                std::slice::from_ref(&second.id),
+                &[],
+                &Actor::User,
+                &crate::store::now_rfc3339(),
+            )
+            .unwrap();
+    })
+    .unwrap();
+    let summary = store.waiting_on_summary(&project, &dependent.id).unwrap();
+    assert!(summary.blocked);
+    assert!(summary
+        .waiting_on
+        .iter()
+        .any(|edge| edge.task_id == second.id));
+}

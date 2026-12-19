@@ -24,6 +24,7 @@
 use super::comment_addressee::CommentAddressee;
 use super::TaskWrite;
 use crate::app::runtime::agents::endpoints::AddressedAgent;
+use crate::app::transactions::AgentWrite;
 use crate::app::{AppState, PendingAgentTurn, TurnText};
 use crate::templates::{
     fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
@@ -32,7 +33,56 @@ use crate::templates::{
 use crate::thread::{TaskEnvelope, TaskNotice};
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
 
+pub(super) struct TrackerNotices {
+    pub(super) envelope: TaskEnvelope,
+    pub(super) notice: TaskNotice,
+    pub(super) recipients: Vec<(String, String)>,
+}
+
+#[cfg(test)]
+struct TrackerNoticeSaveProbe {
+    recipient: String,
+    before_save: Box<dyn FnOnce()>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TRACKER_NOTICE_SAVE: std::cell::RefCell<Option<TrackerNoticeSaveProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn probe_tracker_notice_save(recipient: &str) {
+    let probe = TRACKER_NOTICE_SAVE.with_borrow_mut(|slot| {
+        if slot
+            .as_ref()
+            .is_some_and(|probe| probe.recipient == recipient)
+        {
+            slot.take()
+        } else {
+            None
+        }
+    });
+    if let Some(probe) = probe {
+        (probe.before_save)();
+    }
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(in crate::app) fn before_tracker_notice_save_for_test(
+        &self,
+        recipient: &str,
+        before_save: impl FnOnce() + 'static,
+    ) {
+        TRACKER_NOTICE_SAVE.with(|slot| {
+            slot.replace(Some(TrackerNoticeSaveProbe {
+                recipient: recipient.to_string(),
+                before_save: Box::new(before_save),
+            }))
+        });
+    }
+
     /// A service accepting new work under the app lock addresses the current
     /// generation. Observations carried across an unlocked stage must retain
     /// their original generation instead.
@@ -51,7 +101,31 @@ impl AppState {
     }
 
     /// Tell everyone watching, except whoever did it.
-    pub(in crate::app) fn notify_trackers(&mut self, write: &TaskWrite) {
+    pub(super) fn notify_trackers(&mut self, project: &str, write: &TaskWrite) {
+        let Some(mut notices) = self.prepare_tracker_notices(write) else {
+            return;
+        };
+        super::scoped::defer_inline_notices(self, project, write, &mut notices);
+        for (agent_id, body) in notices.recipients {
+            let delivered = self
+                .entity_of_agent(&agent_id)
+                .ok_or_else(|| format!("unknown agent_id: {agent_id}"))
+                .and_then(|entity| {
+                    AgentWrite::inline(self).deliver_tracker_notice(
+                        &entity,
+                        &agent_id,
+                        notices.envelope.clone(),
+                        notices.notice.clone(),
+                        body,
+                    )
+                });
+            if let Err(why) = delivered {
+                eprintln!("notify {agent_id} about task #{}: {why}", write.task.number);
+            }
+        }
+    }
+
+    pub(super) fn prepare_tracker_notices(&self, write: &TaskWrite) -> Option<TrackerNotices> {
         let mut told = trackers_to_tell(write);
         self.suppress_author_verdict_notice(write, &mut told);
         if write.comments.is_empty() {
@@ -60,19 +134,15 @@ impl AppState {
                 Ok(None) => {}
                 Err(error) => {
                     eprintln!("read pending task holder: {error}");
-                    return;
+                    return None;
                 }
             }
         }
         if told.is_empty() {
-            return;
+            return None;
         }
         let called = self.agent_display_name(&write.actor);
-        let Some(notice) = notice_of(write, called.clone()) else {
-            // A write that changed nothing the timeline records is not news.
-            return;
-        };
-        let mut notice = notice;
+        let mut notice = notice_of(write, called)?;
         notice.actor.identity = write
             .actor
             .agent_id()
@@ -93,21 +163,27 @@ impl AppState {
             .and_then(crate::tracker::Assignee::agent_id)
             .map(str::to_string);
         let addressee = self.comment_addressee(write, &notice);
-        for agent_id in told {
-            let body = recipient_line(
-                &notice,
-                &write.task,
-                &who,
-                &agent_id,
-                Addressing {
-                    holder: holder.as_deref(),
-                    addressee: addressee.as_ref(),
-                },
-            );
-            if let Err(why) = self.deliver_notice(&agent_id, &envelope, &notice, &body) {
-                eprintln!("notify {agent_id} about task #{}: {why}", write.task.number);
-            }
-        }
+        let recipients = told
+            .into_iter()
+            .map(|agent_id| {
+                let body = recipient_line(
+                    &notice,
+                    &write.task,
+                    &who,
+                    &agent_id,
+                    Addressing {
+                        holder: holder.as_deref(),
+                        addressee: addressee.as_ref(),
+                    },
+                );
+                (agent_id, body)
+            })
+            .collect();
+        Some(TrackerNotices {
+            envelope,
+            notice,
+            recipients,
+        })
     }
 
     fn suppress_author_verdict_notice(&self, write: &TaskWrite, told: &mut Vec<String>) {
@@ -214,22 +290,21 @@ impl AppState {
             None => format!("agent {agent_id}"),
         }
     }
+}
 
+impl AgentWrite<'_> {
     /// Put one notice on one agent's conversation and start its turn.
-    fn deliver_notice(
+    pub(super) fn deliver_tracker_notice(
         &mut self,
+        entity_id: &str,
         agent_id: &str,
-        envelope: &TaskEnvelope,
-        notice: &TaskNotice,
-        body: &str,
+        envelope: TaskEnvelope,
+        notice: TaskNotice,
+        body: String,
     ) -> Result<(), String> {
-        let entity_id = self
-            .entity_of_agent(agent_id)
-            .ok_or_else(|| format!("unknown agent_id: {agent_id}"))?;
-        let body = body.to_string();
-        let envelope = envelope.clone();
-        let notice = notice.clone();
-        self.post_from_build_and_wake(&entity_id, agent_id, "task_notice", |thread, now| {
+        self.write_build_notice(entity_id, agent_id, ("task_notice", None), |thread, now| {
+            #[cfg(test)]
+            probe_tracker_notice_save(agent_id);
             thread.post_user_from_build(body, now);
             // Both: the envelope says WHICH task, the notice says what
             // happened to it, and one line that links the right thing needs
@@ -239,6 +314,26 @@ impl AppState {
         })
     }
 
+    pub(super) fn write_build_notice(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        (phase, kind): (&'static str, Option<crate::agent_message::MessageKind>),
+        write: impl FnOnce(&mut crate::thread::Thread, &str),
+    ) -> Result<(), String> {
+        self.refuse_run_recovery(entity_id)?;
+        let addressed = self.current_service_agent(entity_id, agent_id)?;
+        let now = crate::store::now_rfc3339();
+        self.edit_agent_conversation(entity_id, agent_id, |thread, _| {
+            write(thread, &now);
+            Ok(serde_json::Value::Null)
+        })?;
+        self.enqueue_build_notice(addressed, phase, kind);
+        Ok(())
+    }
+}
+
+impl AppState {
     /// Write something Build has to say on one agent's conversation, then
     /// start its turn once the settle window ends — or join the turn already
     /// waiting to.
@@ -266,15 +361,7 @@ impl AppState {
         (phase, kind): (&'static str, Option<crate::agent_message::MessageKind>),
         write: impl FnOnce(&mut crate::thread::Thread, &str),
     ) -> Result<(), String> {
-        self.refuse_run_recovery(entity_id)?;
-        let addressed = self.current_service_agent(entity_id, agent_id)?;
-        let now = crate::store::now_rfc3339();
-        self.edit_agent_conversation(entity_id, agent_id, |thread, _| {
-            write(thread, &now);
-            Ok(serde_json::Value::Null)
-        })?;
-        self.enqueue_build_notice(addressed, phase, kind);
-        Ok(())
+        AgentWrite::inline(self).write_build_notice(entity_id, agent_id, (phase, kind), write)
     }
 
     pub(super) fn enqueue_build_notice(
@@ -329,7 +416,7 @@ fn trackers_to_tell(write: &TaskWrite) -> Vec<String> {
 }
 
 /// The agent an event took off the task because it finished, if it is one.
-fn finished_untrack(event: &TaskEvent) -> Option<&str> {
+pub(super) fn finished_untrack(event: &TaskEvent) -> Option<&str> {
     let payload = &event.payload;
     (event.kind == TaskEventKind::Untracked
         && payload.get("by").and_then(serde_json::Value::as_str) == Some(FINISHED_UNTRACK))

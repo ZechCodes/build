@@ -1,7 +1,7 @@
 //! Owned working-repository upstream refs for local review publication.
 
 use super::super::model::ReviewBranchBinding;
-use super::super::receivers::{refs, write_owned_json};
+use super::super::receivers::{locks::acquire_git_lock, refs, write_owned_json};
 use super::remote::{short_branch, validate_tracking_alias};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -189,6 +189,24 @@ fn recovery_claim(
         return Err("review tracking recovery ownership changed".into());
     }
     Ok(claim)
+}
+
+/// The caller holds the working repository's packed reference lock.
+pub(super) fn with_unpublished_tracking_locked(
+    binding: &ReviewBranchBinding,
+    working: &git2::Repository,
+    cleanup: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let claim = TrackingClaim::for_binding(working, binding)?;
+    let (guard, _) = acquire_git_lock(
+        working.commondir(),
+        Path::new(&format!("{}.lock", claim.tracking_ref)),
+    )?;
+    guard.verify_owned()?;
+    if read_claim(&claim)? || reference_exists(working, &claim.tracking_ref)? {
+        return Err("review tracking ref may already be published".into());
+    }
+    cleanup()
 }
 
 pub(super) fn validate_cleanup(binding: &ReviewBranchBinding) -> Result<(), String> {

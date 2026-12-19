@@ -220,6 +220,7 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
     }
     // Somebody holds the reopened prerequisite, so the assigned task's wait
     // is a recorded wait (#1571 covers the prerequisite nobody holds).
+    let mut prerequisite = store.load_tracker_task(&prerequisite.id).unwrap().unwrap();
     prerequisite.status = "backlog".into();
     prerequisite.assignee = Some(Assignee::User);
     store
@@ -390,6 +391,7 @@ fn custody_uses_the_work_task_for_a_review_without_an_agent_author() {
     store.save_tracker_task_activity(&work, &[], &[]).unwrap();
     let now = crate::agent::now_ms() as i64 + 6 * MINUTE;
     app.scan_task_custody_at(now);
+    work = store.load_tracker_task(&work.id).unwrap().unwrap();
     work.assignee = Some(Assignee::Agent { agent_id: holder });
     store.save_tracker_task_activity(&work, &[], &[]).unwrap();
     app.scan_task_custody_at(now);
@@ -591,6 +593,7 @@ fn custody_rechecks_the_card_before_appending_a_notice() {
     assert!(error.contains("task custody changed"), "{error}");
     assert!(notices(&app, &owner, &coordinator).is_empty());
 
+    let mut work = store.load_tracker_task(&work.id).unwrap().unwrap();
     work.assignee = Some(crate::tracker::Assignee::Agent {
         agent_id: "retired-test-agent".into(),
     });
@@ -1525,7 +1528,7 @@ fn round3_lower_number_joins() {
             agent_id: "builder-test-agent".into(),
         });
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
-        task
+        store.load_tracker_task(&task.id).unwrap().unwrap()
     };
     let mut passing = held("Passing");
     let who = passing.assignee.take();
@@ -1537,6 +1540,7 @@ fn round3_lower_number_joins() {
     app.scan_task_custody_at(now);
     assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
 
+    passing = store.load_tracker_task(&passing.id).unwrap().unwrap();
     passing.assignee = who;
     store
         .save_tracker_task_activity(&passing, &[], &[])
@@ -1720,4 +1724,344 @@ fn review4_review_approval_gap() {
     );
     app.scan_task_custody_at(now + 15 * MINUTE);
     assert_eq!(count(app), 2);
+}
+
+#[test]
+fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
+    use super::protocol::status::insert_agent_tab;
+    use super::tracker_scoped::{add_pending_ask, ask_pending, scoped_tracker_handler};
+    use super::{req, DictatedSession, SessionSender};
+    use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;
+    use crate::app::transactions::save_probe;
+    use crate::harness::{AgentStatus, SessionStatusSnapshot};
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use serde_json::json;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let work = task(&app, &project, "Task without a holder");
+    let other = task(&app, &project, "Independent question");
+    let store = app.tracker_store().unwrap().clone();
+    let ask = add_pending_ask(&store, &other);
+    app.note_tasks_changed(&project, &work.id);
+    app.note_tasks_changed(&project, &other.id);
+    let custody = || {
+        store
+            .custody_page(&work.project_path, "")
+            .unwrap()
+            .into_iter()
+            .find(|facts| facts.task.id == work.id)
+            .unwrap()
+    };
+    let facts = custody();
+    let root = app.runs[&owner].worktree.path.clone();
+    let key = insert_agent_tab(
+        &mut app,
+        &root,
+        &owner,
+        &coordinator,
+        DictatedSession::reporting(AgentStatus::Waiting),
+    );
+    let tab = app.session_registry.test_tab(&key).unwrap();
+    let session = tab.session.clone();
+    let instance = tab.session_instance.clone().unwrap();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+    let mut pump = StatusPublicationProbe::new(&state, key, &session, instance);
+    let timeout = Duration::from_secs(10);
+
+    std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let status = workers.spawn(move || {
+            save_probe::on_next_save(move || gate.arrive());
+            assert!(pump.observe(&SessionStatusSnapshot::new(AgentStatus::Working)));
+        });
+        parked.wait_for_arrival();
+
+        let (signal, waited) = mpsc::channel();
+        let notice = workers.spawn({
+            let (state, store, facts) = (&state, &store, &facts);
+            move || {
+                install_test_lock_witness(signal);
+                state.settle_custody_candidate_for_test(
+                    store,
+                    &clock.frame("tasks.custody"),
+                    facts,
+                    now,
+                )
+            }
+        });
+        let custody_waited = waited.recv_timeout(timeout).is_ok();
+
+        let (done, progress) = mpsc::channel();
+        let independent = workers.spawn({
+            let (task_id, comment_id) = (other.id.clone(), ask.clone());
+            move || {
+                let reply = handler.call(
+                    SessionSender::detached("custody-independent-ask"),
+                    req(
+                        "tasks.dismiss_ask",
+                        json!({"task_id":task_id,"comment_id":comment_id}),
+                    ),
+                );
+                done.send(reply).unwrap();
+            }
+        });
+        let dismissal = progress.recv_timeout(timeout);
+        let independent_committed = !ask_pending(&store, &ask);
+        let custody_pending = custody().receipt.is_none();
+        parked.release();
+        status.join().unwrap();
+        assert!(notice.join().unwrap().unwrap());
+        independent.join().unwrap();
+
+        assert!(custody_waited && custody_pending);
+        assert!(independent_committed, "{dismissal:?}");
+        assert_eq!(dismissal.unwrap()["ok"], true);
+    });
+
+    let app = state.lock().unwrap();
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    let live = app
+        .entity_agents(&owner)
+        .unwrap()
+        .by_id(&coordinator)
+        .unwrap();
+    assert!(live.working_since.is_some());
+    let runs = store.load_all_runs().unwrap();
+    let committed = runs.iter().find(|run| run.id == owner).unwrap();
+    let saved = committed
+        .agents
+        .iter()
+        .find(|agent| agent.id == coordinator)
+        .unwrap();
+    assert_eq!(saved.working_since, live.working_since);
+    assert!(saved
+        .thread
+        .items
+        .iter()
+        .any(|item| matches!(item, ThreadItem::Message(message)
+        if message.body.ends_with(crate::templates::CUSTODY_MESSAGE_FOOTER))));
+    assert_eq!(custody().receipt.unwrap().count, 1);
+}
+
+#[test]
+fn cold_custody_reuses_a_coordinator_created_while_device_admission_waits() {
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let work = task(&app, &project, "Cold custody");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let _handler = AppState::handler(state.clone());
+
+    let (owner, agent) = std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let (signal, waited) = mpsc::channel();
+        let notice = workers.spawn({
+            let (state, store, facts) = (&state, &store, &facts);
+            move || {
+                AppMutex::before_cold_custody_for_test(move || {
+                    gate.arrive();
+                    install_test_lock_witness(signal);
+                });
+                state.settle_custody_candidate_for_test(
+                    store,
+                    &clock.frame("tasks.custody"),
+                    facts,
+                    now,
+                )
+            }
+        });
+        parked.wait_for_arrival();
+        let mut device = state.lock().unwrap();
+        assert!(device.project_snapshot_conversation_run(&project).is_none());
+        parked.release();
+        waited.recv_timeout(Duration::from_secs(10)).unwrap();
+        let coordinator = project_agent(&mut device, &project);
+        drop(device);
+        assert!(notice.join().unwrap().unwrap());
+        coordinator
+    });
+
+    let app = state.lock().unwrap();
+    assert_eq!(
+        app.project_snapshot_conversation_run(&project).as_deref(),
+        Some(owner.as_str())
+    );
+    assert_eq!(notices(&app, &owner, &agent).len(), 1);
+    let runs = store.load_all_runs().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, owner);
+    let receipt = store
+        .custody_page(&work.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap()
+        .receipt
+        .unwrap();
+    assert_eq!(receipt.count, 1);
+    let episode: serde_json::Value = serde_json::from_str(&receipt.episode).unwrap();
+    assert_eq!(episode[1], agent);
+}
+
+#[test]
+fn cold_custody_does_not_provision_when_stopped_during_device_admission() {
+    use crate::test_support::off_lock::OffLockGate;
+    use crate::timing::install_test_lock_witness;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let work = task(&app, &project, "Cold custody");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let _handler = AppState::handler(state.clone());
+    let stop = AtomicBool::new(false);
+
+    std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let (signal, waited) = mpsc::channel();
+        let sweep = workers.spawn({
+            let (state, store, stop) = (&state, &store, &stop);
+            move || {
+                AppMutex::before_cold_custody_for_test(move || {
+                    gate.arrive();
+                    install_test_lock_witness(signal);
+                });
+                state.sweep_custody_for_test(store, &clock, now, stop);
+            }
+        });
+        parked.wait_for_arrival();
+        let device = state.lock().unwrap();
+        assert!(device.project_snapshot_conversation_run(&project).is_none());
+        assert!(store.load_all_runs().unwrap().is_empty());
+        parked.release();
+        waited.recv_timeout(Duration::from_secs(10)).unwrap();
+        stop.store(true, Ordering::Release);
+        drop(device);
+        sweep.join().unwrap();
+    });
+
+    assert!(state
+        .lock()
+        .unwrap()
+        .project_snapshot_conversation_run(&project)
+        .is_none());
+    assert!(store.load_all_runs().unwrap().is_empty());
+}
+
+#[test]
+fn cold_custody_does_not_provision_after_the_observed_task_finishes() {
+    use super::{req, SessionSender};
+    use crate::test_support::off_lock::OffLockGate;
+    use serde_json::json;
+    use std::sync::{atomic::AtomicBool, mpsc};
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(temp.path());
+    let work = task(&app, &project, "Cold custody finishing");
+    app.note_tasks_changed(&project, &work.id);
+    let store = app.tracker_store().unwrap().clone();
+    let clock = app.frame_clock.clone();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+
+    let (finished, before_resume, runs_before_resume) = std::thread::scope(|workers| {
+        let (gate, parked) = OffLockGate::new();
+        let sweep = workers.spawn(|| {
+            AppMutex::before_cold_custody_for_test(move || gate.arrive());
+            state.sweep_custody_for_test(&store, &clock, now, &AtomicBool::new(false));
+        });
+        parked.wait_for_arrival();
+        let (send, reply) = mpsc::channel();
+        let mover = workers.spawn({
+            let id = &work.id;
+            move || {
+                let result = handler.call(
+                    SessionSender::detached("finish observed custody candidate"),
+                    req("tasks.update", json!({"task_id": id, "status": "done"})),
+                );
+                send.send(result).unwrap();
+            }
+        });
+        let finished = reply.recv_timeout(Duration::from_secs(5));
+        let before_resume = store.load_tracker_task(&work.id).unwrap().unwrap();
+        let runs_before_resume = store.load_all_runs().unwrap();
+        parked.release();
+        sweep.join().unwrap();
+        mover.join().unwrap();
+        (finished, before_resume, runs_before_resume)
+    });
+
+    let finished = finished.expect("the task move waited for cold custody");
+    assert_eq!(finished["ok"], true, "{finished}");
+    assert_eq!(before_resume.status, "done");
+    assert!(runs_before_resume.is_empty());
+    assert!(store.load_all_runs().unwrap().is_empty());
+    assert!(state
+        .lock()
+        .unwrap()
+        .project_snapshot_conversation_run(&project)
+        .is_none());
+}
+
+#[test]
+fn custody_save_failure_preserves_the_record_and_leaves_no_receipt() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let task = task(&app, &project, "Retry custody");
+    let store = app.tracker_store().unwrap().clone();
+    let facts = store
+        .custody_page(&task.project_path, "")
+        .unwrap()
+        .pop()
+        .unwrap();
+    let now = crate::session_summary::message_millis(AT).unwrap();
+
+    store.fail_next_write();
+    assert!(app.settle_custody_for_test(&facts, now).is_err());
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+    assert!(store.custody_page(&task.project_path, "").unwrap()[0]
+        .receipt
+        .is_none());
+
+    assert!(app.settle_custody_for_test(&facts, now).unwrap());
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    assert_eq!(
+        store.custody_page(&task.project_path, "").unwrap()[0]
+            .receipt
+            .as_ref()
+            .unwrap()
+            .count,
+        1
+    );
 }

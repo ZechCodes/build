@@ -47,6 +47,7 @@ fn canonical_create_edit_and_unchanged_save_publish_once_per_commit() {
     task.title = "two".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_eq!(events(&store).len(), 2);
+    task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.body = "a body edit with the same timestamp".into();
     store.save_tracker_task_activity(&task, &[], &[]).unwrap();
     assert_eq!(
@@ -307,6 +308,7 @@ fn task_state_status_assignment_labels_and_read_watch_dismiss_writers_publish() 
         |t| t.trackers = vec!["synthetic-tracker".into()],
     ];
     for (n, mutate) in mutations.into_iter().enumerate() {
+        task = store.load_tracker_task(&task.id).unwrap().unwrap();
         mutate(&mut task);
         store.save_tracker_task_activity(&task, &[], &[]).unwrap();
         assert_eq!(task_event_count(&store), n + 2, "producer case {n}");
@@ -523,7 +525,21 @@ fn tracker_asks_dismissal_publishes_once_without_an_activity_append() {
     let ask = tracker_asks_append(&store, &task, 1);
     let before = tracker_asks_routes(&store, &task);
 
-    assert!(store.dismiss_task_ask(&task.id, &ask.id).unwrap().is_some());
+    assert!(store
+        .dismiss_task_ask("different-project", &task.id, &ask.id)
+        .is_err());
+    assert_eq!(tracker_asks_routes(&store, &task), before);
+    assert!(
+        store
+            .load_tracker_comment(&ask.id)
+            .unwrap()
+            .unwrap()
+            .ask_pending
+    );
+    assert!(store
+        .dismiss_task_ask(&task.project_path, &task.id, &ask.id)
+        .unwrap()
+        .is_some());
     assert!(
         !store
             .load_tracker_comment(&ask.id)
@@ -532,7 +548,10 @@ fn tracker_asks_dismissal_publishes_once_without_an_activity_append() {
             .ask_pending
     );
     assert_eq!(tracker_asks_routes(&store, &task), before + 1);
-    assert!(store.dismiss_task_ask(&task.id, &ask.id).unwrap().is_none());
+    assert!(store
+        .dismiss_task_ask(&task.project_path, &task.id, &ask.id)
+        .unwrap()
+        .is_none());
     assert_eq!(tracker_asks_routes(&store, &task), before + 1);
 }
 

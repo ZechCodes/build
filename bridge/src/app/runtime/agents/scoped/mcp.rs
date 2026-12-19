@@ -55,18 +55,43 @@ pub(in crate::app) fn lock_action<'a>(
             .claim(state, timer, app)
             .unwrap_or_else(|| timer.lock(state)));
     }
-    // Starting a turn can promote a consumed assignment. That pending state
-    // is live only, so check under the grant before writing either record.
-    let promotes_task = matches!(action, BridgeAction::PostThreadMessage { .. })
-        && app
-            .pending_task_completion_authority
-            .contains_key(&caller.agent_id);
     // A pending registry reconciliation also needs the full dispatcher.
-    if (promotes_task || app.device_lifecycle_dirty.get()) && !super::spawn::device(&app) {
+    if app.device_lifecycle_dirty.get() && !super::spawn::device(&app) {
         drop(app);
         return Ok(timer.lock(state));
     }
+    if matches!(
+        action,
+        BridgeAction::PostThreadMessage {
+            still_working: true,
+            ..
+        }
+    ) {
+        return Ok(super::completion::lock_promotion(
+            state,
+            timer,
+            app,
+            &caller.entity_id,
+            &caller.agent_id,
+        ));
+    }
     Ok(app)
+}
+
+pub(in crate::app) fn lock_action_with_filing<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    action: &BridgeAction,
+    params: &Value,
+    caller: &McpConversationGeneration,
+) -> Result<(LockedFor<'a, AppState>, Option<String>), &'static str> {
+    if let Some(filing) = crate::app::tracker::scoped::filing::Filing::for_action(action) {
+        let guard = filing
+            .claim(state, timer, caller)
+            .unwrap_or_else(|| timer.lock(state));
+        return Ok((guard, Some(filing.task_id)));
+    }
+    lock_action(state, timer, action, params, caller).map(|guard| (guard, None))
 }
 
 pub(super) fn scope(

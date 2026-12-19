@@ -35,6 +35,7 @@ impl AppState {
         agent_id: &str,
         action: &BridgeAction,
         secret: Option<TaskSecretRequest>,
+        new_task_id: Option<&str>,
     ) -> Option<Result<Value, String>> {
         // Resolved once, before any arm runs: an agent whose owner is bound to
         // no project has no tasks to reach, and saying so once beats each arm
@@ -124,6 +125,7 @@ impl AppState {
                 placement,
                 waiting_on,
                 secret.as_ref(),
+                new_task_id,
             ),
             BridgeAction::TrackerCommentTask {
                 task_id,
@@ -598,6 +600,7 @@ impl AppState {
         placement: &Placement,
         waiting_on: &[crate::store::WaitingOnEdge],
         secret: Option<&TaskSecretRequest>,
+        new_task_id: Option<&str>,
     ) -> Result<Value, String> {
         self.check_scoped_waiting_ids(
             scope,
@@ -613,6 +616,9 @@ impl AppState {
             params["notify_user"] = json!(asked);
         }
         let mut draft = edits::drafted_task(&params, &project_path, scope.actor.clone(), &now)?;
+        if let Some(id) = new_task_id {
+            draft.id = id.to_owned();
+        }
         // Taken in only once the rest of the filing has been read: a refused
         // title should not leave a copied recording behind it.
         params["attachments"] = json!(self.take_in_agent_files(attachments)?);

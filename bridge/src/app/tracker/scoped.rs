@@ -12,6 +12,7 @@ use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 
 mod board;
+pub(in crate::app) mod filing;
 pub(in crate::app) mod mutation;
 mod tracker_notice;
 #[cfg(test)]
@@ -88,21 +89,33 @@ pub(in crate::app) fn scope(
     params: &Value,
     caller: Option<&McpConversationGeneration>,
 ) -> Option<ScopeSet> {
-    let task_id = if let Some(caller) = caller {
-        let action = serde_json::from_value::<crate::mcp::BridgeAction>(params.clone()).ok()?;
-        mutation::Mutation::for_mcp(&action, caller)?
-            .task_id()
-            .to_owned()
-    } else {
-        user_task_id(verb, params)?
+    let owner = match caller {
+        Some(caller) => mcp_task_owner(context, params, caller)?,
+        None => context
+            .resolve_scope_owner(Some(&ScopeKey::Task(user_task_id(verb, params)?)), None)
+            .ok()?,
     };
-    let key = ScopeKey::Task(task_id);
-    let owner = context.resolve_scope_owner(Some(&key), None).ok()?;
     Some(
         ScopeSet::builder()
             .exclusive(&owner, ScopeLevel::Task)
             .build(),
     )
+}
+
+fn mcp_task_owner(
+    context: &ReadContext,
+    params: &Value,
+    caller: &McpConversationGeneration,
+) -> Option<OwnerChain> {
+    let action = serde_json::from_value::<crate::mcp::BridgeAction>(params.clone()).ok()?;
+    let write = mutation::Mutation::for_mcp(&action, caller)?;
+    let target = context
+        .resolve_scope_owner(Some(&ScopeKey::Task(write.task_id().into())), None)
+        .ok()?;
+    let sender = context
+        .resolve_scope_owner(None, Some(&caller.agent_id))
+        .ok()?;
+    (sender.project == target.project).then_some(target)
 }
 
 fn user_task_id(verb: &str, params: &Value) -> Option<String> {

@@ -515,13 +515,24 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
     let (answered, deferred) = {
-        let guard = match scoped::lock_action(state, timer, &action, &frame["request"], generation)
-        {
+        let (guard, task_id) = match scoped::lock_action_with_filing(
+            state,
+            timer,
+            &action,
+            &frame["request"],
+            generation,
+        ) {
             Ok(app) => app,
             Err(error) => return Some(mcp_action_response(Err(error.into()))),
         };
         let mut app = AgentWrite::reserved(state, timer, guard);
-        match app.authorized_agent_action(frame, generation, action, &turn.plane) {
+        match app.authorized_agent_action(
+            frame,
+            generation,
+            action,
+            &turn.plane,
+            task_id.as_deref(),
+        ) {
             Ok(dispatched) => dispatched,
             Err(error) => return Some(mcp_action_response(Err(error))),
         }
@@ -717,7 +728,7 @@ impl AppState {
         action: BridgeAction,
         plane: &ControlPlane,
     ) -> Result<AgentActionReply, String> {
-        AgentWrite::inline(self).authorized_agent_action(frame, generation, action, plane)
+        AgentWrite::inline(self).authorized_agent_action(frame, generation, action, plane, None)
     }
 }
 
@@ -728,6 +739,7 @@ impl AgentWrite<'_> {
         generation: &McpConversationGeneration,
         action: BridgeAction,
         _plane: &ControlPlane,
+        new_task_id: Option<&str>,
     ) -> Result<AgentActionReply, String> {
         #[cfg(test)]
         if _plane.legacy_task_secret_admission && action.requires_task_secret_attachments() {
@@ -742,7 +754,7 @@ impl AgentWrite<'_> {
             // No registry reconciliation, deferred job or rollback checkpoint
             // may span a detached save. A send queues only an accepted receipt.
             let answer =
-                self.on_agent_mcp_action(&generation.entity_id, &generation.agent_id, action);
+                self.on_agent_mcp_action(&generation.entity_id, &generation.agent_id, action, None);
             return Ok((answer, None));
         }
         Ok(self.agent_action_with_secret_deferring(
@@ -750,6 +762,7 @@ impl AgentWrite<'_> {
             &generation.agent_id,
             action,
             secret,
+            new_task_id,
         ))
     }
 }
@@ -767,7 +780,7 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
     ) -> AgentActionReply {
-        self.agent_action_with_secret_deferring(entity_id, agent_id, action, None)
+        self.agent_action_with_secret_deferring(entity_id, agent_id, action, None, None)
     }
 
     fn agent_action_with_secret_deferring(
@@ -776,6 +789,7 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
         secret: Option<crate::store::TaskSecretRequest>,
+        new_task_id: Option<&str>,
     ) -> AgentActionReply {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
@@ -786,9 +800,14 @@ impl AppState {
         };
         let answered = match secret {
             Some(request) => self
-                .task_surface_action(entity_id, agent_id, &action, Some(request))
+                .task_surface_action(entity_id, agent_id, &action, Some(request), None)
                 .unwrap_or_else(|| Err("invalid MCP action request".into())),
-            None => self.on_agent_mcp_action(entity_id, agent_id, action),
+            None => AgentWrite::inline(self).on_agent_mcp_action(
+                entity_id,
+                agent_id,
+                action,
+                new_task_id,
+            ),
         };
         self.device_lifecycle_holds -= 1;
         if answered.is_err() {
@@ -994,13 +1013,14 @@ impl AppState {
         })
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn on_agent_mcp_action(
         &mut self,
         entity_id: &str,
         agent_id: &str,
         action: BridgeAction,
     ) -> Result<Value, String> {
-        AgentWrite::inline(self).on_agent_mcp_action(entity_id, agent_id, action)
+        AgentWrite::inline(self).on_agent_mcp_action(entity_id, agent_id, action, None)
     }
 }
 
@@ -1012,6 +1032,7 @@ impl AgentWrite<'_> {
         entity_id: &str,
         agent_id: &str,
         mut action: BridgeAction,
+        new_task_id: Option<&str>,
     ) -> Result<Value, String> {
         // The surface a session is on is a property of the SESSION — its
         // agent's persisted purpose says which one, never its id's prefix or
@@ -1046,7 +1067,9 @@ impl AgentWrite<'_> {
         if let Some(answered) = self.review_surface_action(entity_id, agent_id, &action) {
             return answered;
         }
-        if let Some(answered) = self.task_surface_action(entity_id, agent_id, &action, None) {
+        if let Some(answered) =
+            self.task_surface_action(entity_id, agent_id, &action, None, new_task_id)
+        {
             return answered;
         }
         if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {
@@ -1299,7 +1322,7 @@ mod scope_tests {
         let saved = check_next_save(&state);
         let mut writer = AgentWrite::reserved(&state, &timer, guard);
         let (answer, job) = writer
-            .authorized_agent_action(&frame, &caller, action, &plane)
+            .authorized_agent_action(&frame, &caller, action, &plane, None)
             .unwrap();
         let reply = answer.unwrap();
         assert!(job.is_none());

@@ -16,7 +16,7 @@ pub(in crate::app) mod mcp_tasks;
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
 use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTiming};
 use super::scopes::owners::{record_id, OwnerResolveError, ScopeOwners};
-use super::scopes::{OwnerChain, ScopeKey};
+use super::scopes::{OwnerChain, ScopeKey, ScopeSet};
 use super::tracker::{TaskReadContext, TaskReadFence};
 use super::AppState;
 use crate::api::{self, ApiError};
@@ -56,6 +56,10 @@ pub(in crate::app) struct ReadService {
 }
 
 impl ReadContext {
+    pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
+        self.scope_owners.reclaim_probe_claims(id)
+    }
+
     /// Discover from one published revision. A collision, retired sibling
     /// with the same bare ID or inconsistent binding requires Device.
     pub(in crate::app) fn delivery_owners(
@@ -97,6 +101,15 @@ impl ReadContext {
 }
 
 impl AppState {
+    pub(in crate::app) fn current_reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
+        let current = self.read_context.load();
+        let context = current.as_deref()?;
+        if !context.scope_owners.observations_current(self) {
+            return None;
+        }
+        context.reclaim_probe_claims(id)
+    }
+
     pub(crate) fn resolve_scope_owner(
         &self,
         record: Option<&ScopeKey>,

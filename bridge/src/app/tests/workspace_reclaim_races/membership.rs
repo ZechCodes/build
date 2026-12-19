@@ -249,6 +249,66 @@ fn mcp_first_alias_link_wins_before_reclaim_settlement() {
 }
 
 #[test]
+fn routed_reclaim_admission_claims_the_alias_but_allows_an_unrelated_workspace() {
+    use crate::app::tests::{req, tracker_scoped::scoped_tracker_handler, SessionSender};
+
+    let fixture = Fixture::new();
+    let (gate, probe) = OffLockGate::new();
+    fixture.state.lock().unwrap().reclaim_probe_gate = Some(gate);
+    let handler = scoped_tracker_handler(&fixture.state);
+    let independent = hold_workspace(&fixture, &fixture.independent);
+    let alias = hold_workspace(&fixture, &fixture.alias);
+
+    let frame = req("workspace.reclaim", json!({"workspace_id": fixture.root}));
+    let (answer, reclaiming) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(handler.call(SessionSender::detached("scoped-reclaim"), frame));
+    });
+    fixture.state.scopes().wait_for_queue_len(1);
+    drop(alias);
+    // Keep the unrelated grant through admission and the first settlement.
+    probe.wait_for_arrival();
+    probe.release();
+    probe.wait_for_arrival();
+    drop(independent);
+
+    let link = fixture
+        .start_link(&fixture.first_task, &fixture.alias)
+        .recv_timeout(ANSWER_TIMEOUT)
+        .unwrap();
+    assert_eq!(link["ok"], true, "{link}");
+    assert_eq!(fixture.links(&fixture.first_task), [fixture.alias.as_str()]);
+    probe.release();
+
+    let refusal = reclaiming.recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(refusal["ok"], false, "{refusal}");
+    assert!(refusal["error"]
+        .as_str()
+        .unwrap()
+        .contains("a task linked to it is not Done"));
+    assert!(root_and_checkout(&fixture.state, &fixture.root).1.is_dir());
+    assert_eq!(fixture.link_notice_count(), 1);
+}
+
+fn hold_workspace(fixture: &Fixture, id: &str) -> crate::app::scopes::Reservation {
+    let owner = OwnerChain {
+        workspaces: vec![id.to_owned()],
+        ..OwnerChain::project(&fixture.project)
+    };
+    fixture
+        .state
+        .scopes()
+        .reserve(
+            "test.workspace",
+            ScopeSet::builder()
+                .exclusive(&owner, ScopeLevel::Workspace)
+                .build(),
+            None,
+        )
+        .unwrap()
+}
+
+#[test]
 fn mcp_late_alias_link_leaves_no_membership_after_deletion_claims_the_root() {
     let fixture = Fixture::new();
     fixture.assert_no_alias_link();

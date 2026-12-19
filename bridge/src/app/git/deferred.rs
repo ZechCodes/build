@@ -234,6 +234,12 @@ pub(in crate::app) trait DeferredGitWork: Send {
         None
     }
 
+    /// Only the first read-only reclaim probe may settle under workspace
+    /// claims. The final probe can admit destructive work.
+    fn initial_reclaim_probe(&self) -> Option<&str> {
+        None
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String>;
 
     /// A refused settlement released a checkout that can receive queued turns.

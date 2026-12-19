@@ -1,6 +1,6 @@
 //! Scope admission uses published record identities, including borrowed owners.
 
-use super::{OwnerChain, ScopeKey};
+use super::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::observation_reads::{indexed_workspace_aliases, PublishedScopeRoots};
 use crate::app::AppState;
 use crate::workspace::WorkspaceRows;
@@ -367,6 +367,31 @@ impl ScopeOwners {
             .observations
             .as_ref()
             .map(|view| view.scopes.published_scope_roots());
+    }
+
+    /// Probe admission claims all observed workspace roots within the
+    /// managed root, including another project's adopted aliases.
+    pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
+        let index = &self.workspaces;
+        if !self.registry_settled || !index.warmed || !index.unobserved_projects.is_empty() {
+            return None;
+        }
+        if !index.rows.get(id)?.managed {
+            return None;
+        }
+        let root = index.canonical.get(id)?;
+        let mut claims = ScopeSet::builder();
+        for (id, path) in &index.canonical {
+            if path.starts_with(root) {
+                let workspace = index.rows.get(id)?;
+                let owner = OwnerChain {
+                    workspaces: vec![id.clone()],
+                    ..OwnerChain::project(&workspace.project_id)
+                };
+                claims = claims.exclusive(&owner, ScopeLevel::Workspace);
+            }
+        }
+        Some(claims.build())
     }
 
     pub(in crate::app) fn resolve(

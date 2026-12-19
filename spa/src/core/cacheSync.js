@@ -68,7 +68,7 @@ import { admitEnvironmentListWrite, writeCachedEnvironments } from "./environmen
 import { App } from "../appState.js";
 import { contextFor, liveContexts, onDeviceStateChanged } from "./deviceContexts.js";
 import { bridgeCapabilities, onSubscriptionHeld, subscriptionsSettledFor, watchChanges } from "./changeEvents.js";
-import { entityDataInvalidatedSince, entityChangedSince, forgetPushes, noteEntityCacheChange, notePush, pushFence, pushedSince, removedSince } from "./pushFence.js";
+import { entityDataInvalidatedSince, entityChangedSince, forgetPushes, noteEntityCacheChange, noteGitDelivery, notePush, pushFence, pushedSince, removedSince } from "./pushFence.js";
 import { cacheableEntityIds, inboxEntries, isFinishedState, routedEntityId } from "./inbox.js";
 import { cachedRouteEntityId } from "./cachedRows.js";
 import { entityIdOf } from "./entityId.js";
@@ -2025,6 +2025,15 @@ function sameEntityCheckout(entityId, current, before) {
   return scope && entityIdOf(current) === entityId && JSON.stringify(scope) === JSON.stringify(gitScopeOf(before));
 }
 
+function captureGitDelivery(context, entityId, git, coverage, owner) {
+  const scoped = whileOnBoard(context, entityId, pushFence());
+  const latest = noteGitDelivery({ deviceId: context.deviceId, entityId });
+  return {
+    active: () => scoped.active() && latest(),
+    admission: captureGitPush({ deviceId: context.deviceId, entityId, git, coverage, owner }),
+  };
+}
+
 function admitGitPushes(context, items, coverage) {
   if (!lazyViewReadsEnabled(context.deviceId)) return items;
   return items.map((item) => {
@@ -2032,7 +2041,7 @@ function admitGitPushes(context, items, coverage) {
     const entityId = String(item.entity_id);
     const owner = { address: addressOf(context, entityId, "row"),
       matches: (current, before) => sameEntityCheckout(entityId, current, before) };
-    return { ...item, gitAdmission: captureGitPush({ deviceId: context.deviceId, entityId, git: item.git, coverage, owner }) };
+    return { ...item, gitDelivery: captureGitDelivery(context, entityId, item.git, coverage, owner) };
   });
 }
 
@@ -2075,7 +2084,7 @@ async function applyEntityBodies(context, entityId, item) {
   if (item.state) await applyDeviceState(scoped, entityId, item.state, context);
   if (!scoped.active()) return;
   if (item.terminals) await applyTerminals(scoped, entityId, item.terminals);
-  if (Object.hasOwn(item, "gitAdmission")) await applyModernEntityGit(scoped, entityId, item.gitAdmission);
+  if (Object.hasOwn(item, "gitDelivery")) await applyModernEntityGit(scoped, entityId, item.gitDelivery);
   enqueuePushRemainder(scoped, item);
 }
 
@@ -2090,7 +2099,7 @@ function enqueuePushRemainder(context, item) {
   context.pushCompletions?.push(queuesFor(context).background.enqueueApplied(context, [remainder], context.connectionSnapshot?.()));
 }
 
-const queuedPushField = (item, field) => field !== "terminals" && (field !== "git" || !Object.hasOwn(item, "gitAdmission"));
+const queuedPushField = (item, field) => field !== "terminals" && (field !== "git" || !Object.hasOwn(item, "gitDelivery"));
 
 const sourceMatches = (source, expected) => source?.project_id === expected.project_id
   && source?.source_id === expected.source_id && source?.source_path === expected.source_path;
@@ -2111,9 +2120,9 @@ export async function applyMountedGitChanges(items, { deviceId, entityId, scope,
     address: { deviceId, entityId: "", kind: "projects" },
     matches: (projects) => bridgeCapabilities(deviceId).changes.projectSources && registeredSource(projects, source),
   } : null;
-  const admission = captureGitPush({ deviceId, entityId, git: item.git, coverage, owner });
-  const missing = await storeGitPush(admission, active, windowedLog);
-  await refreshMissingGit({ deviceId, active }, entityId, missing);
+  const delivery = captureGitDelivery({ deviceId, active }, entityId, item.git, coverage, owner);
+  const missing = await storeGitPush(delivery.admission, delivery.active, windowedLog);
+  await refreshMissingGit({ deviceId, active: delivery.active }, entityId, missing);
   return true;
 }
 
@@ -2503,23 +2512,28 @@ async function deferThreadCatchup(context, entityId, tip, sub, held) {
 }
 
 function refreshMissingGit(context, entityId, { reads, logCovered }) {
+  if (!context.active() || !reads.length) return Promise.resolve([]);
   const mounted = visibleSyncReads(context.deviceId)
     .filter(({ key }) => key.entityId === entityId && reads.includes(key.kind));
   return Promise.all(mounted.map(({ read }) => read(context.active, { gitPush: true, logCovered })));
 }
 
-async function applyModernEntityGit(context, entityId, admission) {
-  const missing = await storeGitPush(admission, context.active, windowedLog);
+async function applyModernEntityGit(context, entityId, delivery) {
+  const reading = { ...context, active: delivery.active };
+  const missing = await storeGitPush(delivery.admission, reading.active, windowedLog);
   // Network replies must never hold the push publication queue while a newer
   // frame for this checkout is waiting to publish.
-  deferPush(context, entityId, `git:${entityId}`, () => refreshMissingGit(context, entityId, missing));
+  deferPush(reading, entityId, `git:${entityId}`, () => refreshMissingGit(reading, entityId, missing));
 }
 
 /** `git`: the shapes ride the push, so nothing is asked for them. Two things
  *  never ride one — the patch behind a commit, and a working-tree diff too big
  *  to send — and those are pulled here. */
 async function applyGit(context, entityId, git) {
-  if (lazyViewReadsEnabled(context.deviceId)) return refreshMissingGit(context, entityId, missingGitPushData);
+  if (lazyViewReadsEnabled(context.deviceId)) {
+    const { active } = captureGitDelivery(context, entityId);
+    return refreshMissingGit({ ...context, active }, entityId, missingGitPushData);
+  }
   return applyLegacyGit(context, entityId, git);
 }
 

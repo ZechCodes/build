@@ -70,7 +70,7 @@ async function mountPushReader(scope = { run_id: "run-1" }, options = {}) {
     }
     if (method === "git.status") return options.readStatus?.() ?? gitStatus(oldHead);
     if (method === "git.log") return options.readLog?.() ?? gitLog(oldHead);
-    if (method === "git.unpushed") return { base: { kind: "empty" }, published: false,
+    if (method === "git.unpushed") return options.readUnpushed?.() ?? { base: { kind: "empty" }, published: false,
       diff_key: "fetched", stat: gitStat, files: [], file_edited_at: {} };
     if (method === "run.diff") return { diff_key: "fetched-diff", files: [], stat: gitStat, commentable: false };
     return {};
@@ -85,9 +85,9 @@ async function mountPushReader(scope = { run_id: "run-1" }, options = {}) {
   }
   const writer = await import("../src/core/directoryGitCache.js");
   const statusWrites = vi.spyOn(writer, "writeDirectoryGit");
-  pane = mountGitPane(host, { scope, cacheScope, callRpc: call, review });
+  pane = mountGitPane(options.host ?? host, { scope, cacheScope, callRpc: call, review });
   await requested.promise;
-  const watcher = fake.watchers.find((entry) => entry.kinds.includes("git"));
+  const watcher = fake.watchers.findLast((entry) => entry.kinds.includes("git"));
   const methods = () => call.mock.calls.map(([method]) => method).filter((method) =>
     ["git.status", "git.log", "git.unpushed", "run.diff"].includes(method));
   const releaseOldStatus = async () => {
@@ -222,5 +222,134 @@ it.each([
     expect(methods().filter((method) => method === `git.${complete}`)).toHaveLength(complete === "status" ? 1 : 0);
   } finally {
     held.resolve(gitStatus(oldHead));
+  }
+});
+
+const newestHead = "c".repeat(40);
+const unpushed = (diffKey) => ({
+  base: { kind: "empty" }, published: false, diff_key: diffKey, stat: gitStat, files: [], file_edited_at: {},
+});
+const answerFor = (kind, head, key) => kind === "log" ? gitLog(head) : unpushed(key);
+
+function incompleteGit(kind, head, key) {
+  const git = gitFact(head);
+  if (kind === "log") {
+    delete git.log;
+    git.unpushed = unpushed(key);
+  }
+  return git;
+}
+
+function holdReads(kind, count) {
+  const reads = Array.from({ length: count }, () => ({
+    entered: Promise.withResolvers(), answer: Promise.withResolvers(),
+  }));
+  const pending = [...reads];
+  const read = () => {
+    const held = pending.shift();
+    held.entered.resolve();
+    return held.answer.promise;
+  };
+  return { reads, options: { [kind === "log" ? "readLog" : "readUnpushed"]: read } };
+}
+
+it.each([
+  ["log", "older first"], ["log", "newer first"],
+  ["unpushed", "older first"], ["unpushed", "newer first"],
+])("keeps the latest omitted %s when two pushes overlap and reply %s", async (kind, order) => {
+  const { reads: [older, newer], options } = holdReads(kind, 2);
+  const { watcher, held, address, readCached, item, methods } = await mountPushReader(undefined, options);
+  const first = watcher.onChanges([item(incompleteGit(kind, pushedHead, "first"))], () => true);
+  let second;
+  try {
+    await older.entered.promise;
+    second = watcher.onChanges([item(incompleteGit(kind, newestHead, "second"))], () => true);
+    await newer.entered.promise;
+    const replies = [
+      [older, first, answerFor(kind, pushedHead, "first")],
+      [newer, second, answerFor(kind, newestHead, "second")],
+    ];
+    if (order === "newer first") replies.reverse();
+    for (const [request, delivery, answer] of replies) {
+      request.answer.resolve(answer);
+      await delivery;
+    }
+    expect((await readCached(address("status"))).value.head).toBe(newestHead);
+    expect((await readCached(address("log"))).value.newest).toBe(newestHead);
+    expect((await readCached(address("unpushed"))).value.diff_key).toBe("second");
+    expect(methods().filter((method) => method === `git.${kind}`)).toHaveLength(2);
+  } finally {
+    older.answer.resolve(null);
+    newer.answer.resolve(null);
+    held.resolve(gitStatus(oldHead));
+    await Promise.allSettled([first, second]);
+  }
+});
+
+it.each(["log", "unpushed"])("preserves a newer independent %s write during recovery", async (kind) => {
+  const { reads: [request], options } = holdReads(kind, 1);
+  const { watcher, held, address, readCached, writeCached, item } = await mountPushReader(undefined, options);
+  const delivery = watcher.onChanges([item(incompleteGit(kind, pushedHead, "first"))], () => true);
+  try {
+    await request.entered.promise;
+    const independent = answerFor(kind, newestHead, "independent");
+    await writeCached(address(kind), independent);
+    const written = await readCached(address(kind));
+    request.answer.resolve(answerFor(kind, pushedHead, "first"));
+    await delivery;
+    expect(await readCached(address(kind))).toEqual(written);
+  } finally {
+    request.answer.resolve(null);
+    held.resolve(gitStatus(oldHead));
+    await delivery;
+  }
+});
+
+it("supersedes a held fallback with complete Git metadata without an extra read", async () => {
+  const { reads: [request], options } = holdReads("log", 1);
+  const { watcher, held, address, readCached, item, methods } = await mountPushReader(undefined, options);
+  const first = watcher.onChanges([item(incompleteGit("log", pushedHead, "first"))], () => true);
+  try {
+    await request.entered.promise;
+    const git = { ...gitFact(newestHead), unpushed: unpushed("complete") };
+    await watcher.onChanges([item(git)], () => true);
+    expect(methods()).toEqual(["git.status", "git.log"]);
+    request.answer.resolve(gitLog(pushedHead));
+    await first;
+    expect((await readCached(address("status"))).value.head).toBe(newestHead);
+    expect((await readCached(address("log"))).value.newest).toBe(newestHead);
+    expect((await readCached(address("unpushed"))).value.diff_key).toBe("complete");
+  } finally {
+    request.answer.resolve(null);
+    held.resolve(gitStatus(oldHead));
+    await first;
+  }
+});
+
+it("keeps the pending read valid when Git changes in another checkout on the same device", async () => {
+  const { reads: [request], options } = holdReads("log", 1);
+  const first = await mountPushReader(undefined, options);
+  const firstPane = pane;
+  const secondHost = document.body.appendChild(document.createElement("div"));
+  const delivery = first.watcher.onChanges([first.item(incompleteGit("log", pushedHead, "first"))], () => true);
+  let second;
+  try {
+    await request.entered.promise;
+    second = await mountPushReader({ run_id: "run-2" }, { host: secondHost });
+    const git = { ...gitFact(newestHead), unpushed: unpushed("other") };
+    await second.watcher.onChanges([second.item(git)], () => true);
+    request.answer.resolve(gitLog(pushedHead));
+    await delivery;
+    expect((await first.readCached(first.address("log"))).value.newest).toBe(pushedHead);
+    expect((await second.readCached(second.address("log"))).value.newest).toBe(newestHead);
+  } finally {
+    request.answer.resolve(null);
+    first.held.resolve(gitStatus(oldHead));
+    second?.held.resolve(gitStatus(oldHead));
+    await delivery;
+    firstPane.dispose();
+    pane?.dispose();
+    pane = null;
+    secondHost.remove();
   }
 });

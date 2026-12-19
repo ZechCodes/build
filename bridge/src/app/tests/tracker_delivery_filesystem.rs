@@ -469,6 +469,27 @@ mod discovery {
     }
 
     #[test]
+    fn delivery_recovers_an_intent_with_a_legacy_missing_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let intent = queue(&mut app, &project, &agent, "legacy assignment");
+        let store = app.tracker_store().unwrap().clone();
+        let mut task = store.load_tracker_task(&intent.task_id).unwrap().unwrap();
+        task.links.parent_task_id = Some("task-retired-parent".into());
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+        let state = app.shared();
+
+        assert!(
+            crate::app::tracker::delivery_step(&Arc::downgrade(&state), 1)
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(status(&store, &intent), "delivered");
+        assert!(store.operation(&intent.operation_id).unwrap().is_some());
+    }
+
+    #[test]
     fn ready_delivery_read_leaves_reblocked_intent_for_the_claim() {
         let root = tempfile::tempdir().unwrap();
         let (_repo, mut app, project) = tracked(root.path());

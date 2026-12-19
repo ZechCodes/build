@@ -173,11 +173,7 @@ impl DeliverySweep<'_> {
         let active = ActiveReservation::enter(Reservation::from(app));
         let claimed = self
             .store
-            .claim_delivery_intent_scoped(
-                &candidate.id,
-                candidate.generation,
-                Some(actual.admission()),
-            )
+            .claim_delivery_intent_scoped(&candidate.id, candidate.generation, actual.admission())
             .stored()?;
         let mut app = self.timer.lock_reserved(self.state, active.leave());
         match claimed {

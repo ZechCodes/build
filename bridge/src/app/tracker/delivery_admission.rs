@@ -12,7 +12,7 @@ use serde_json::Value;
 
 pub(super) struct DeliveryTask {
     task: Task,
-    footprint: TaskEditFootprint,
+    footprint: Option<TaskEditFootprint>,
 }
 
 impl DeliveryTask {
@@ -24,10 +24,8 @@ impl DeliveryTask {
             if task.is_finished() || task.project_path != intent.project_path {
                 return Ok(None);
             }
-            Ok(read
-                .task_edit_footprint(&task, &task)
-                .stored()?
-                .map(|footprint| Self { task, footprint }))
+            let footprint = read.task_edit_footprint(&task, &task).stored()?;
+            Ok(Some(Self { task, footprint }))
         })
     }
 
@@ -47,7 +45,7 @@ impl DeliveryTask {
             &target,
             &intent.reservation,
             sender,
-            &self.footprint,
+            self.footprint.as_ref()?,
         )?;
         if phase == DeliveryPhase::Recipient {
             let project = &app.project_by_key(&intent.project_path)?.id;
@@ -56,8 +54,10 @@ impl DeliveryTask {
         Some(claims.build())
     }
 
-    pub(super) fn admission(&self) -> (&Task, &TaskEditFootprint) {
-        (&self.task, &self.footprint)
+    pub(super) fn admission(&self) -> Option<(&Task, &TaskEditFootprint)> {
+        self.footprint
+            .as_ref()
+            .map(|footprint| (&self.task, footprint))
     }
 }
 

@@ -93,11 +93,19 @@ impl RepositoryRefresh {
     /// Installation checks the current source inputs and the observation version
     /// before replacing any row; publication reads only these owned values.
     pub(in crate::app) fn install(&self, app: &mut AppState) {
+        self.install_with_board_note(app, AppState::note_board_lists_changed);
+    }
+
+    pub(in crate::app) fn install_with_board_note(
+        &self,
+        app: &mut AppState,
+        note_board: impl FnOnce(&AppState, crate::changes::BoardLists),
+    ) {
         if let RefreshState::Observed(refresh, roots) =
             std::mem::replace(&mut *self.state.lock().unwrap(), RefreshState::Taken)
         {
             app.install_project_snapshot_refresh(refresh);
-            app.invalidate_observed_repository_roots(&roots);
+            app.invalidate_observed_repository_roots_with(&roots, note_board);
         }
     }
 }

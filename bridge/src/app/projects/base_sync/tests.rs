@@ -98,6 +98,52 @@ impl Fixture {
 }
 
 #[test]
+fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
+    let fixture = fixture();
+    let upstream = init_repo_named(fixture._dir.path(), "upstream");
+    git_in(
+        &fixture.source().path,
+        &["remote", "add", "origin", upstream.to_str().unwrap()],
+    );
+    let state = fixture.state.shared();
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        AppState::sync_sources(&state, SyncPass::Due, START_MS);
+    });
+    let holds: Vec<_> = lines
+        .iter()
+        .filter(|line| line.starts_with("app_lock_hold=project.source_sync.settle/"))
+        .collect();
+    assert_eq!(holds.len(), 1, "{lines:?}");
+    let line = holds[0];
+    assert!(line.starts_with("app_lock_hold=project.source_sync.settle/125.0 cpu_ms="));
+    assert!(line
+        .split_whitespace()
+        .any(|word| word == "source_sync_pass=due"));
+    for field in [
+        "install_ms=",
+        "install_reconcile_publish_ms=",
+        "checkout_handoff_ms=",
+        "status_update_ms=",
+        "status_persist_ms=",
+        "status_reconcile_publish_ms=",
+    ] {
+        let value = line
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix(field))
+            .unwrap_or_else(|| panic!("missing {field} in {line}"))
+            .parse::<f64>()
+            .unwrap();
+        assert!(value.is_finite() && value >= 0., "{field}{value}");
+    }
+    let app = state.lock().unwrap();
+    let status = app.projects.get(&fixture.project_id).unwrap().sources[0]
+        .sync_status
+        .as_ref()
+        .unwrap();
+    assert_eq!(status.last_fetched_ms, Some(START_MS));
+}
+
+#[test]
 fn git_lock_released_before_app_admission_for_source_sync() {
     let fixture = fixture();
     let subject = fixture.subject(SyncOrigin::Service);

@@ -44,11 +44,21 @@ impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
     ) -> LoggedAppLock<'a, T, impl Fn(&str) + 'a> {
         // Only a settlement carries these labels. Capture them before
         // reservation and format them in the post-unlock sink.
+        Self::lock_with_suffix(state, callsite, move |line| {
+            use std::fmt::Write as _;
+            write!(line, " job_kind={kind} settlement={settlement}{}", suffix()).unwrap();
+        })
+    }
+
+    pub(crate) fn lock_with_suffix(
+        state: &'a ScopedMutex<T>,
+        callsite: &'static str,
+        append: impl Fn(&mut String) + 'a,
+    ) -> LoggedAppLock<'a, T, impl Fn(&str) + 'a> {
         LoggedAppLock::with_sink(state, callsite, move |line| {
-            say_raw_hold(&format!(
-                "{line} job_kind={kind} settlement={settlement}{}",
-                suffix()
-            ));
+            let mut line = line.to_owned();
+            append(&mut line);
+            say_raw_hold(&line);
         })
     }
 }

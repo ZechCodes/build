@@ -12,7 +12,8 @@ const STEPS = Object.freeze({
   End: (stops) => stops.at(-1),
 });
 
-const headingOf = (scroll, group) => scroll.querySelector(`[data-inbox-group="${group}"] .conversation-heading`);
+const headingOf = (scroll, group) => [...scroll.querySelectorAll("[data-inbox-group]")]
+  .find(section => section.dataset.inboxGroup === group)?.querySelector(".conversation-heading");
 const rowButton = (scroll, key) => [...scroll.querySelectorAll(".conversation-row")]
   .find((row) => row.dataset.key === key)?.querySelector("button");
 const visibleControl = (control) => control.isConnected && !control.closest("[hidden]") && control;

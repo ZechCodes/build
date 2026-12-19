@@ -1,9 +1,8 @@
+import { expandInboxGroup, projectGroup } from "./inboxGrouping.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 import { deviceId, entityId, pinId, projectId, projectLineageFixture } from "../inboxProjectLineageFixture.js";
 
-/** Production rail on its Projects face, where the project agent row and its
- *  running count live (#1610), and the chat rail, backed entirely by
- *  IndexedDB fixtures. */
+/** Production Inbox grouped by project and a chat rail, both backed by IndexedDB. */
 export async function mountProjectLineageInbox(page, basePath, { fixture = projectLineageFixture() } = {}) {
   await mountLayout(page, `<div id="shell"><aside id="inbox-rail" aria-label="Inbox">
     <div class="inbox-head">Inbox</div><div id="inbox-list"></div></aside><div id="view">
@@ -29,7 +28,8 @@ export async function mountProjectLineageInbox(page, basePath, { fixture = proje
         : { items: [] },
     });
   }, { fixture, deviceId, entityId, pinId, projectId });
-  await page.locator(".inbox-project-agent").waitFor();
+  await expandInboxGroup(projectGroup(page, `${deviceId}/${projectId}`));
+  await page.locator(".conversation-row[data-kind=chat]").waitFor();
   await page.locator(".rail-head").waitFor();
   await page.waitForFunction(() => document.querySelector("#agent-rail .surface-pill-count")?.textContent);
   await page.evaluate(() => document.fonts.ready);

@@ -15,8 +15,7 @@ let liveFeedSnapshot, stampRow;
 let removeFeedRow, patchFeedRow, feedRowTarget, hideProject;
 const deviceId = "watching-device";
 const address = (kind, entityId = "") => ({ deviceId, entityId, kind });
-// Inbox has individual chats while Projects retains workspace rows.
-const rows = () => [...document.querySelectorAll("#inbox-list .inbox-entry:not(.inbox-project-agent), #inbox-list .conversation-row[data-kind=chat]")];
+const rows = () => [...document.querySelectorAll("#inbox-list .conversation-row[data-kind=chat]")];
 
 async function seed({ watched, agents = [{ id: "agent-1", watched }], createdByAgent = false, entityId = "run-1" } = {}) {
   const project = { id: "project-1", project_id: "project-1", name: "Payments", deviceId, projectKey: `${deviceId}/project-1` };
@@ -35,6 +34,7 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
+  localStorage.clear();
   ({ App } = await import("../src/app.js"));
   ({ writeCached } = await import("../src/core/localCache.js"));
   ({ startFeed, stopFeed, dropFeedDevice, subscribeFeed } = await import("../src/core/taskFeed.js"));
@@ -64,7 +64,7 @@ afterEach(() => {
   resetDeviceContexts();
 });
 
-describe("cached watching on both inbox faces", () => {
+describe("cached watching on both Inbox groupings", () => {
   for (const scenario of mcpCases) {
     it(`renders the ${scenario.label} agent from the bridge MCP through cache and state push`, async () => {
       const view = liveFeedSnapshot(scenario.board, { projects: scenario.projects },
@@ -150,35 +150,35 @@ describe("cached watching on both inbox faces", () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(0));
   });
 
-  it("uses the newer roster across board reads and state pushes on both faces", async () => {
+  it("uses the newer roster across board reads and state pushes on both groupings", async () => {
     const { project, workspace, run } = await seed({ watched: true, createdByAgent: true });
     mountInboxList();
     await startFeed();
-    const expectBothFaces = async (count) => {
+    const expectBothGroupings = async (count) => {
       await vi.waitFor(() => expect(rows()).toHaveLength(count));
       setInboxView("projects");
       await vi.waitFor(() => expect(rows()).toHaveLength(count));
       setInboxView("inbox");
     };
-    await expectBothFaces(1);
+    await expectBothGroupings(1);
 
     // A standalone row is older than this board read. The board omits the run
     // from items, but its roster explicitly says the agent is unwatched.
     await writeCached(address("row", "run-1"), { ...run, kind: "branch" });
     await writeCached(address("feed"), { items: [], runs: [{ ...run, agents: [{ id: "agent-1", watched: false }] }],
       projects: [project], workspaces: [workspace] }, { observedFeedRows: true });
-    await expectBothFaces(0);
+    await expectBothGroupings(0);
 
     // A later state push must win in either direction, even while the board's
     // last roster remains unchanged.
     await writeCached(address("row", "run-1"), { ...run, kind: "branch", agents: [{ id: "agent-1", watched: true }] });
-    await expectBothFaces(1);
+    await expectBothGroupings(1);
     await writeCached(address("row", "run-1"), { ...run, kind: "branch", agents: [{ id: "agent-1", watched: false }] });
-    await expectBothFaces(0);
+    await expectBothGroupings(0);
 
     await writeCached(address("feed"), { items: [], runs: [run], projects: [project], workspaces: [workspace] },
       { observedFeedRows: true });
-    await expectBothFaces(1);
+    await expectBothGroupings(1);
   });
 
   const localWriters = [
@@ -203,12 +203,12 @@ describe("cached watching on both inbox faces", () => {
       await startFeed();
       await vi.waitFor(() => expect(snapshot?.items?.some((item) => item.entity_id === "run-other")).toBe(true));
       const countA = boardWatched ? 0 : 1;
-      const assertBothFaces = async (stage) => {
+      const assertBothGroupings = async (stage) => {
         await vi.waitFor(() => expect(rows().filter((row) => row.textContent.includes("Agent work")),
-          `workspace face ${stage}`).toHaveLength(countA));
+          `Status grouping ${stage}`).toHaveLength(countA));
         setInboxView("projects");
         await vi.waitFor(() => expect(rows().filter((row) => row.textContent.includes("Agent work")),
-          `projects face ${stage}`).toHaveLength(countA));
+          `Project grouping ${stage}`).toHaveLength(countA));
         setInboxView("inbox");
       };
 
@@ -218,10 +218,10 @@ describe("cached watching on both inbox faces", () => {
         agents: [{ id: "agent-1", watched: !boardWatched }] });
       await vi.waitFor(() => expect(snapshot?.items?.find((item) => item.run_id === "run-1")?.agents?.[0]?.watched)
         .toBe(!boardWatched));
-      await assertBothFaces("before mutation");
+      await assertBothGroupings("before mutation");
       await writer.act({ other, run });
       await vi.waitFor(() => expect(snapshot?.items?.some((item) => item.entity_id === "run-other")).toBe(false));
-      await assertBothFaces("after mutation");
+      await assertBothGroupings("after mutation");
       unsubscribe();
     });
   }
@@ -251,26 +251,26 @@ describe("cached watching on both inbox faces", () => {
         expect(snapshot?.runs?.[0]?.agents?.[0]?.watched).toBe(newlyWatched);
       });
       const countA = newlyWatched ? 1 : 0;
-      const assertBothFaces = async (stage) => {
+      const assertBothGroupings = async (stage) => {
         await vi.waitFor(() => expect(rows().filter((row) => row.textContent.includes("Agent work")),
-          `workspace face ${stage}`).toHaveLength(countA));
+          `Status grouping ${stage}`).toHaveLength(countA));
         setInboxView("projects");
         await vi.waitFor(() => expect(rows().filter((row) => row.textContent.includes("Agent work")),
-          `projects face ${stage}`).toHaveLength(countA));
+          `Project grouping ${stage}`).toHaveLength(countA));
         setInboxView("inbox");
       };
-      await assertBothFaces("before refusal");
+      await assertBothGroupings("before refusal");
 
       await undo();
       await vi.waitFor(() => expect(snapshot?.items?.some((item) => item.entity_id === "run-other")).toBe(true));
       expect(snapshot.items.some((item) => item.entity_id === "run-1")).toBe(false);
       expect(snapshot.runs[0].agents[0].watched).toBe(newlyWatched);
-      await assertBothFaces("after refusal");
+      await assertBothGroupings("after refusal");
       unsubscribe();
     });
   }
 
-  it("shows a UI-created, agentless workspace before the next board read", async () => {
+  it("caches a UI-created workspace before the next board read", async () => {
     setInboxView("projects");
     await seed({ agents: [] });
     mountInboxList();
@@ -282,7 +282,14 @@ describe("cached watching on both inbox faces", () => {
 
     await openCreateWorkspaceWizard({ projectId: "project-1", deviceId, projectName: "Payments", navigate: vi.fn() }).ready;
     document.querySelector("#create-scrim [data-create-go]").click();
-    await vi.waitFor(() => expect(rows().some((row) => row.textContent.includes("My workspace"))).toBe(true));
+    let snapshot;
+    const unsubscribe = subscribeFeed((next) => { snapshot = next; });
+    try {
+      await vi.waitFor(() => expect(snapshot?.workspaces?.some((workspace) => workspace.id === "workspace-new")).toBe(true));
+    } finally {
+      unsubscribe();
+    }
+    expect(rows()).toHaveLength(0);
     expect(bridge).toHaveBeenCalledWith("workspace.create", { project_id: "project-1" });
     expect(bridge.mock.calls.some(([method]) => method === "board.list")).toBe(false);
   });

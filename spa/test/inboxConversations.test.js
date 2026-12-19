@@ -8,6 +8,7 @@ const T1 = "2026-12-14T10:00:00Z";
 const T2 = "2026-12-14T11:00:00Z";
 const T3 = "2026-12-14T12:00:00Z";
 const ms = (iso) => Date.parse(iso);
+const taskKey = (id, key = projectKey) => `task:${JSON.stringify([key, id])}`;
 
 const agent = (id, fields = {}) => ({ id, watched: true, unread_count: 0, ...fields });
 
@@ -118,13 +119,18 @@ describe("inboxConversations task rows", () => {
     done: false, doneAtMs: null, lastMessageMs: ms(T3),
     route: { name: "trackerTask", deviceId: "device", projectId: "project-1", taskId: "task-1" }, ...overrides });
 
-  it("keeps supplied task keys and fields, marking their kind, after the chats", () => {
+  it("scopes task keys by project and keeps their fields after the chats", () => {
     const rows = inboxConversations({ ...snapshot(), tasks: [taskRow(), taskRow({ key: "tracker_task:task-2",
       taskId: "task-2", done: true, doneAtMs: ms(T3), lastMessageMs: null })] });
-    expect(rows.map((row) => row.key)).toEqual([chatKey("worker"), chatKey("coordinator"), "tracker_task:task-1",
-      "tracker_task:task-2"]);
+    expect(rows.map((row) => row.key)).toEqual([chatKey("worker"), chatKey("coordinator"), taskKey("task-1"), taskKey("task-2")]);
     expect(rows[2]).toMatchObject({ kind: "task", taskId: "task-1", unreadCount: 2, name: "#7 Fix it" });
     expect(rows[3]).toMatchObject({ kind: "task", done: true, doneAtMs: ms(T3) });
+  });
+
+  it("keeps copies of a task ID on separate devices independently addressable", () => {
+    const otherProject = "other/project-1";
+    const tasks = [taskRow(), taskRow({ deviceId: "other", projectKey: otherProject })];
+    expect(inboxConversations({ tasks }).map(row => row.key)).toEqual([taskKey("task-1"), taskKey("task-1", otherProject)]);
   });
 });
 
@@ -157,9 +163,9 @@ describe("activeConversationKey", () => {
 
   it("prefers an open task's own row", () => {
     expect(activeConversationKey(rows, { name: "trackerTask", deviceId: "device", projectId: "project-1", taskId: "task-1" }))
-      .toBe("tracker_task:task-1");
+      .toBe(taskKey("task-1"));
     expect(activeConversationKey(rows, { ...workspaceRoute, tab: "tasks", taskId: "task-1", agent: "worker" }))
-      .toBe("tracker_task:task-1");
+      .toBe(taskKey("task-1"));
   });
 
   it("stands on nothing for routes that name no conversation", () => {

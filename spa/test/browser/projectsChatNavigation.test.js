@@ -1,3 +1,4 @@
+import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
 import { expect, it } from "vitest";
 import { captureLayout, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { hostedShellHtml } from "./hostedChatShell.mjs";
@@ -11,7 +12,7 @@ const session = await useLayoutSession([], [...chatOverviewModuleGroups(modules)
 const PAGE = "#/inbox";
 const devices = [{ id: "goblin", name: "Goblin" }, { id: "beast", name: "the-beast" }];
 
-async function seedProjects({ devices, preferred, path, fullHeader }) {
+async function seedProjects({ devices, preferred, path, fullHeader, ordering, unwatched = false }) {
   const { app, cache, contexts, feed, layout, shell, tracker, ui } = window.__layoutModules;
   const now = new Date().toISOString();
   await cache.writeCached(cache.DEVICES_ADDRESS, devices);
@@ -20,11 +21,16 @@ async function seedProjects({ devices, preferred, path, fullHeader }) {
     const entityId = "project-run";
     const projectKey = `${deviceId}/${projectId}`;
     const project = { id: projectId, project_id: projectId, deviceId, projectKey, name: "Build", entity_id: entityId };
-    const agent = { id: "coordinator", name: "Coordinator", topic: `Chat on ${name}`, ordinal: 1, provider: "codex", watched: true };
+    const agent = { id: "coordinator", name: "Coordinator", topic: `Chat on ${name}`, ordinal: 1, provider: "codex", watched: !unwatched };
     if (fullHeader) Object.assign(agent, { name: `Coordinator for ${name}`, thread_id: "header-thread",
       topic: `Chat on ${name}`, project_role: "worker", has_terminal: true });
+    const agents = ordering ? [
+      { ...agent, unread_count: 1, last_message_at: new Date(Date.now() - 90_000).toISOString() },
+      { ...agent, id: "draft", name: "Draft review", last_message_at: new Date(Date.now() - 3600_000).toISOString() },
+      { ...agent, id: "quiet", name: "Quiet agent" },
+    ] : [agent];
     const row = { kind: "project", project_id: projectId, entity_id: entityId, projectKey, deviceId,
-      pinned_agent_id: fullHeader ? "pin" : agent.id, anchor: now, last_activity: now, agents: [agent] };
+      pinned_agent_id: fullHeader ? "pin" : agent.id, anchor: now, last_activity: now, agents };
     const write = (kind, value, entity = "", sub) => cache.writeCached({ deviceId, entityId: entity, kind, sub }, value);
     await write("projects", [project]);
     await write("workspaces", []);
@@ -41,14 +47,15 @@ async function seedProjects({ devices, preferred, path, fullHeader }) {
     if (fullHeader) Object.assign(task, { assignee: { kind: "agent", agent_id: agent.id },
       identities: { [agent.id]: { name: agent.name, provider: agent.provider } },
       links: { branches: [`feature/${name.toLowerCase().replaceAll(" ", "-")}`] } });
-    const backlog = Array.from({ length: 16 }, (_, index) => ({
+    if (ordering) task.last_comment_at = new Date(Date.now() - 7_200_000).toISOString();
+    const backlog = Array.from({ length: ordering ? 0 : 16 }, (_, index) => ({
       ...task, id: `extra-${index}`, number: index + 20, title: `Follow-up ${index + 1}`,
     }));
     await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord([task, ...backlog], []));
     const timeline = ["Please check the alignment.", "This is a continuation with enough text to wrap in a narrow panel.", "The transcript is aligned."].map((body, index) => ({
       type: "comment", id: `tc-${index}`, task_id: task.id, body,
       author: index === 2 ? { kind: "agent", agent_id: agent.id, identity: { provider: agent.provider } } : { kind: "user" },
-      created_at: new Date(Date.parse(now) - (3 - index) * 10_000).toISOString(),
+      created_at: new Date(Date.parse(now) - (3 - index) * 10_000 - (ordering ? 7_200_000 : 0)).toISOString(),
     }));
     await tracker.writeTaskRecord(deviceId, projectId, task.id, tracker.taskRecord(task, timeline));
     contexts.knownDeviceContext(deviceId);
@@ -89,10 +96,10 @@ async function expectTaskTranscript(page, titleX) {
 
 async function roundTrip(page, row, heading, name, kind, before, split, { capture = true } = {}) {
   await row.waitFor();
-  const scroll = () => page.locator("#inbox-list").evaluate((list) => list.scrollTop);
+  const scroll = () => page.locator("#inbox-list .inbox-scroll").evaluate((list) => list.scrollTop);
   await row.scrollIntoViewIfNeeded();
   const scrollBefore = await scroll();
-  const trigger = kind === "agent" ? row : row.locator("[data-project-conversation]");
+  const trigger = row.locator("button[data-conversation-key]");
   await trigger.focus();
   await page.keyboard.press(kind === "agent" ? "Space" : "Enter");
   await page.locator(`#conversation-host[data-conversation="${kind}"]`).waitFor({ timeout: 4000 });
@@ -101,24 +108,19 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
   const title = await page.locator(kind === "agent" ? "#agent-rail .chat-head-title" : "#task-chat .task-chat-title").boundingBox();
   if (kind === "agent") expect((await heading.boundingBox()).x).toBe(title.x);
   else await expectTaskTranscript(page, title.x);
-  const back = page.getByRole("button", { name: "Back to Projects" });
+  const back = page.getByRole("button", { name: "Back to Inbox" });
   await back.waitFor({ timeout: 4000 });
   expect(await back.locator("svg.lucide-chevron-left").count()).toBe(1);
   const button = await back.boundingBox();
   expect(button.y + button.height).toBeLessThanOrEqual(title.y);
   if (split) {
     expect(await row.isVisible()).toBe(true);
-    expect(await row.getAttribute("aria-current")).toBe("true");
+    expect(await trigger.getAttribute("aria-current")).toBe("page");
   }
   if (capture) await captureLayout(page, `projects-${name}-${kind}-${split ? "two" : "narrow"}.png`);
-  if (split && kind === "agent" && !capture) {
-    await page.locator('[data-inbox-view="inbox"]').click();
-    await page.locator("#inbox-list[data-view=inbox]").waitFor();
-  }
   await back.focus();
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.activeElement?.closest('.inbox-entry[aria-current="true"]'));
-  expect(await row.evaluate((element) => element === document.activeElement.closest(".inbox-entry"))).toBe(true);
+  await expect.poll(() => trigger.evaluate((element) => document.activeElement === element)).toBe(true);
   expect(await readPage(page)).toEqual(before);
   expect(await scroll()).toBe(scrollBefore);
   expect(await page.locator("#inbox-list").getAttribute("data-view")).toBe("projects");
@@ -129,38 +131,99 @@ it.each([
   { preferred: "workspace", width: 390, height: 760 },
 ])("returns to the exact Projects row on both devices in $preferred", async ({ preferred, width, height }) => {
   await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
     await loadChatOverviewModules(page, basePath, modules);
     await page.evaluate(seedProjects, { devices, preferred, path: PAGE });
-    await page.locator('[data-inbox-view="projects"]').click();
+    await groupInboxBy(page, "projects");
     await page.locator("#inbox-list[data-view=projects]").waitFor();
     const before = await readPage(page);
     expect(before.url.endsWith(PAGE)).toBe(true);
-    const block = (id) => page.locator(`.inbox-project[data-project="${id}/build"]`);
-    const beastFold = block("beast").locator(".inbox-project-name");
-    await beastFold.click();
-    await page.waitForFunction(() => document.querySelector('[data-project="beast/build"]').classList.contains("inbox-folded"));
+    const block = id => projectGroup(page, `${id}/build`);
+    const beastFold = block("beast").locator(".conversation-heading");
+    await expandInboxGroup(block("goblin"));
+    if (await beastFold.getAttribute("aria-expanded") === "true") await beastFold.click();
     for (const { id, name } of devices) {
       const project = block(id);
-      if (id === "beast") await beastFold.click();
-      await project.getByText(name, { exact: true }).waitFor();
-      await roundTrip(page, project.locator(".inbox-project-agent"), page.getByText(`Message from ${name}`, { exact: true }),
+      await expandInboxGroup(project);
+      await roundTrip(page, project.locator(".conversation-row[data-kind=chat]"), page.getByText(`Message from ${name}`, { exact: true }),
         id, "agent", before, preferred === "two");
-      await roundTrip(page, project.locator('[data-key="tracker_task:same-task"]'),
+      await roundTrip(page, project.locator(inboxTaskSelector("same-task")),
         page.locator("#task-chat h2").getByText(`Task on ${name}`, { exact: true }), id, "task", before, preferred === "two");
       expect(await beastFold.getAttribute("aria-expanded")).toBe(String(id === "beast"));
     }
 
     await page.evaluate(() => window.__layoutModules.filter.rememberDeviceFilter("beast"));
     await block("goblin").waitFor({ state: "detached" });
-    await roundTrip(page, block("beast").locator(".inbox-project-agent"),
+    await roundTrip(page, block("beast").locator(".conversation-row[data-kind=chat]"),
       page.getByText("Message from the-beast", { exact: true }), "beast", "agent", before, preferred === "two", { capture: false });
     expect(await page.evaluate(() => window.__layoutModules.app.App.deviceFilter)).toBe("beast");
     expect(await block("goblin").count()).toBe(0);
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
+    const tools = block("beast").locator("[data-project-tools]");
+    await tools.press("Enter");
+    const workspaces = block("beast").getByRole("button", { name: "Open Workspaces" });
+    await workspaces.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
+      name: "project", deviceId: "beast", projectId: "build", tab: "workspaces",
+    });
   }, { width, height });
 }, 60_000);
+
+it.each([1440, 390])("keeps projects in registration order as messages arrive at %spx", async width => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(8000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(seedProjects, { devices, preferred: mobile ? "workspace" : "two", path: PAGE, ordering: true });
+    const list = page.locator("#inbox-list");
+    await list.locator(".conversation-row").nth(1).waitFor();
+    await captureLayout(page, `inbox-${width}-by-status.png`);
+
+    const filter = page.locator("[data-inbox-filter-open]");
+    await filter.press("Enter");
+    const groupBy = page.getByLabel("Group by");
+    expect(await groupBy.locator("option").allTextContents()).toEqual(["Status", "Project"]);
+    await captureLayout(page, `inbox-${width}-grouping-menu.png`);
+    await groupBy.selectOption("projects");
+    await page.keyboard.press("Escape");
+    expect(await filter.evaluate(button => document.activeElement === button)).toBe(true);
+    expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(false);
+    expect(await page.locator("#inbox-header .inbox-title").textContent()).toBe("Inbox");
+
+    const keys = () => list.locator("[data-inbox-group]").evaluateAll(nodes => nodes.map(node => node.dataset.inboxGroup));
+    const order = devices.map(device => `project:${device.id}/build`);
+    await expect.poll(keys).toEqual(order);
+    for (const device of devices) await expandInboxGroup(projectGroup(page, `${device.id}/build`));
+    expect(await list.locator("[data-recent-toggle]").count()).toBe(0);
+    expect(await keys()).toEqual(order);
+
+    const beast = projectGroup(page, "beast/build");
+    const names = () => beast.locator(".conversation-name").allTextContents();
+    await expect.poll(names).toEqual(["Coordinator", "Draft review", "Task on the-beast", "Quiet agent"]);
+    await captureLayout(page, `inbox-${width}-by-project.png`);
+
+    const coordinator = beast.getByRole("button", { name: /Coordinator/ });
+    await coordinator.focus();
+    const focused = await coordinator.elementHandle();
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const deviceId = "beast";
+      const address = { deviceId, entityId: "project-run", kind: "row" };
+      const { value } = await cache.readCached(address);
+      const stamp = new Date().toISOString();
+      const agents = value.agents.map(agent => agent.id === "draft" ? { ...agent, last_message_at: stamp } : agent);
+      await cache.writeCached(address, { ...value, last_activity: stamp, agents });
+    });
+    await expect.poll(names).toEqual(["Draft review", "Coordinator", "Task on the-beast", "Quiet agent"]);
+    expect(await keys()).toEqual(order);
+    expect(await focused.evaluate(button => document.activeElement === button)).toBe(true);
+    await focused.dispose();
+  }, { width, height: 800, hasTouch: mobile });
+}, 30_000);
 
 async function chooseLayoutWithKeyboard(page, mode) {
   await page.keyboard.press("Enter");
@@ -182,6 +245,7 @@ it.each([
   ...[1245, 1332, 1333].map((width) => ({ preferred: "one", width, view: "inbox", inset: 84 })),
 ])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset }) => {
   await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
     await loadChatOverviewModules(page, basePath, modules);
@@ -196,7 +260,7 @@ it.each([
       }, inset);
       await installWindowControls(page, basePath);
     }
-    await page.locator(`[data-inbox-view="${view}"]`).click();
+    if (view === "projects") await groupInboxBy(page, view);
     const list = page.locator(`#inbox-list[data-view="${view}"]`);
     await list.waitFor();
     if (view === "inbox") {
@@ -209,12 +273,13 @@ it.each([
     expect(await listLayout.evaluate((button) => button.parentElement === button.closest(".inbox-head").lastElementChild)).toBe(true);
     const capturePrefix = `controls-${width}-${view}-inset-${inset}`;
     await captureLayout(page, `${capturePrefix}-list.png`);
-    const taskKey = '[data-key="tracker_task:same-task"]';
-    const rows = view === "projects"
-      ? [list.locator(".inbox-project-agent"), list.locator(`${taskKey} [data-project-conversation]`)]
-      : [list.locator(".conversation-row").filter({ hasText: "Coordinator for " }).locator("button[data-conversation-key]"),
-        list.locator(`${taskKey} button[data-conversation-key]`)];
-    const backLabel = view === "projects" ? "Back to Projects" : "Back to Inbox";
+    if (view === "projects") await expandInboxGroup(projectGroup(page, "goblin/build"));
+    const taskKey = inboxTaskSelector("same-task");
+    const rows = [
+      list.locator(".conversation-row").filter({ hasText: "Coordinator for " }).locator("button[data-conversation-key]"),
+      list.locator(`${taskKey} button[data-conversation-key]`),
+    ];
+    const backLabel = "Back to Inbox";
     for (const [kind, row, header, title] of [
       ["agent", rows[0], ".rail-head", ".rail-who"],
       ["task", rows[1], ".task-chat-header", ".task-chat-heading"],
@@ -268,18 +333,6 @@ it.each([
         if (previous && control.top < previous.bottom) expect(control.left).toBeGreaterThanOrEqual(previous.right);
         if (previous) expect(control.top).toBeGreaterThanOrEqual(previous.top - 4);
       }
-      if (preferred !== "two") {
-        const otherView = view === "inbox" ? "projects" : "inbox";
-        const otherLabel = otherView === "projects" ? "Back to Projects" : "Back to Inbox";
-        const geometry = await backGeometry(back);
-        await host.evaluate((element, fromProjects) => element.toggleAttribute("data-from-projects", fromProjects),
-          otherView === "projects");
-        const otherBack = head.getByRole("button", { name: otherLabel });
-        await expectChevronBack(otherBack);
-        expect(await backGeometry(otherBack)).toEqual(geometry);
-        await host.evaluate((element, fromProjects) => element.toggleAttribute("data-from-projects", fromProjects),
-          view === "projects");
-      }
       if (kind === "task" && width === 320) {
         const dot = await head.locator(".task-chat-identity-dot").boundingBox();
         const branch = await head.locator(".task-chat-identity-branch").boundingBox();
@@ -329,23 +382,12 @@ async function expectChevronBack(back) {
   expect(await back.locator("svg.lucide-chevron-left").count()).toBe(1);
 }
 
-function backGeometry(back) {
-  return back.evaluate((button) => {
-    const head = button.closest(".rail-head, .task-chat-header");
-    const box = (element) => element.getBoundingClientRect().toJSON();
-    const divider = head.querySelector(".chat-head-rule, .task-chat-rule");
-    const crumb = head.querySelector(".chat-head-crumbs, .task-chat-crumb");
-    const buttonStyle = getComputedStyle(button);
-    return { button: box(button), glyph: box(button.querySelector("svg")), color: buttonStyle.color,
-      crumb: crumb && box(crumb), divider: divider && { box: box(divider), color: getComputedStyle(divider).backgroundColor } };
-  });
-}
-
 it.each([
   { width: 390, preferred: "workspace" },
   { width: 901, preferred: "one" },
-])("matches the Inbox and Projects loading headers at $width px", async ({ width, preferred }) => {
+])("keeps the Inbox return control on loading chats at $width px", async ({ width, preferred }) => {
   await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(8000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
     await loadChatOverviewModules(page, basePath, modules);
@@ -371,13 +413,26 @@ it.each([
       if (kind === "task") expect(await head.locator("h2").textContent()).toBe("");
       const inboxBack = head.getByRole("button", { name: "Back to Inbox" });
       await expectChevronBack(inboxBack);
-      const geometry = await backGeometry(inboxBack);
       await captureLayout(page, `back-loading-${width}-${kind}-inbox.png`);
-      await host.evaluate((element) => element.setAttribute("data-from-projects", ""));
-      const projectsBack = head.getByRole("button", { name: "Back to Projects" });
-      await expectChevronBack(projectsBack);
-      expect(await backGeometry(projectsBack)).toEqual(geometry);
-      await captureLayout(page, `back-loading-${width}-${kind}-projects.png`);
     }
   }, { width, height: 760 });
+});
+
+it("opens a project's chat from its actions when its coordinator is unwatched", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(seedProjects, { devices, preferred: "workspace", path: PAGE, unwatched: true });
+    await groupInboxBy(page, "projects");
+    const project = projectGroup(page, "beast/build");
+    const tools = project.getByRole("button", { name: "Actions for Build · the-beast" });
+    await tools.waitFor();
+    expect(await project.locator('.conversation-row[data-kind="chat"]').count()).toBe(0);
+    await tools.press("Enter");
+    await project.getByRole("button", { name: "Chat", exact: true }).press("Enter");
+    await page.getByText("Message from the-beast", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Back to Inbox" }).press("Enter");
+    await expect.poll(() => tools.evaluate(button => button === document.activeElement)).toBe(true);
+  }, { width: 390, height: 760 });
 });

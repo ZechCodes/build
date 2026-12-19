@@ -37,6 +37,7 @@ import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/w
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
 import { carryChatPlace, hashFromRoute, routeHashAlreadyStands } from "../core/router.js";
+import { workspaceDoneHtml } from "../core/inbox.js";
 import { statusDotHtml } from "../core/inboxStatusDot.js";
 import "../styles/tasks.css";
 import "../styles/surfaces.css";
@@ -55,15 +56,15 @@ const tabOf = (route) => ([FILES_TAB, WORKSPACES_TAB, CHANGES_TAB].includes(rout
 const factsLine = (row) =>
   [row.branch, row.status === "ready" ? "" : row.statusText, row.facts].filter(Boolean).join(" · ");
 
-/** Line three, when the reclaim service has something to say (#135): what holds
- *  a quiet workspace, or that nothing does. The bridge refusing a Reclaim says
- *  why in its own words, under it. */
-const lifecycleHtml = (row, ui) => {
-  if (!row.lifecycle) return "";
-  const error = ui.reclaimErrors.get(row.workspaceKey) || "";
-  return `<div class="inbox-facts project-lifecycle">${esc(row.lifecycle.text)}</div>
-      <span class="warn" data-reclaim-error${error ? "" : " hidden"}>${esc(error)}</span>`;
-};
+const lifecycleHtml = (row) => row.lifecycle
+  ? `<div class="inbox-facts project-lifecycle">${esc(row.lifecycle.text)}</div>` : "";
+
+function workspaceActionError(row, ui) {
+  const error = ui.workspaceErrors.get(row.workspaceKey);
+  if (!error) return "";
+  const attribute = error.action === "finish" ? "data-done-error" : "data-reclaim-error";
+  return `<span class="warn" ${attribute} role="alert">${esc(error.message)}</span>`;
+}
 
 /** Reclaim, where nothing holds the workspace. It removes the workspace, whose
  *  work is already pushed and whose tasks are finished, so it asks nothing
@@ -71,8 +72,9 @@ const lifecycleHtml = (row, ui) => {
 const reclaimHtml = (row, ui) => {
   if (!row.locked && !row.lifecycle?.reclaimable) return "";
   const pending = ui.reclaiming.has(row.workspaceKey);
+  const busy = pending || ui.finishingWorkspaces.has(row.key);
   const hint = row.locked ? ' title="Unlock the workspace to delete it"' : "";
-  return `<button class="btn mini" type="button" data-workspace-reclaim="${esc(row.workspaceKey)}" aria-label="Reclaim workspace ${esc(row.name)}"${hint}${pending || row.locked ? " disabled" : ""}>${pending ? "Reclaiming…" : "Reclaim"}</button>`;
+  return `<button class="btn mini" type="button" data-workspace-reclaim="${esc(row.workspaceKey)}" aria-label="Reclaim workspace ${esc(row.name)}"${hint}${busy || row.locked ? " disabled" : ""}>${pending ? "Reclaiming…" : "Reclaim"}</button>`;
 };
 
 /** What the workspace weighs, or the quiet placeholder for a size its machine
@@ -85,13 +87,14 @@ const sizeHtml = (row) =>
 /** One workspace, in the rail's own row shape: a project page and the rail are
  *  two views of the same list, so they read as the same list. */
 const rowHtml = (row, ui) => `<div class="srow inbox-entry project-row${row.muted ? " inbox-muted" : ""}" data-workspace="${esc(row.workspaceKey)}">
-    <div class="inbox-body">
+    <a class="inbox-body project-workspace-link" href="${esc(hashFromRoute(row.route))}">
       <div class="inbox-line inbox-name">${statusDotHtml({ running: row.working || row.state === "working", unread: row.unreadCount > 0 })}<span class="stitle">${esc(row.name)}</span></div>
       <div class="inbox-facts">${esc(factsLine(row))}</div>
-      ${lifecycleHtml(row, ui)}
-    </div>
+      ${lifecycleHtml(row)}
+      ${workspaceActionError(row, ui)}
+    </a>
     ${sizeHtml(row)}
-    <div class="inbox-actions">${reclaimHtml(row, ui)}</div>
+    <div class="project-workspace-actions">${workspaceDoneHtml(row, ui)}${reclaimHtml(row, ui)}</div>
   </div>`;
 
 /** A project nobody has cut a workspace in yet. That is the first state of
@@ -132,17 +135,17 @@ function paintFilters(pane, listing) {
   }
 }
 
-/** The rows are rebuilt; a Reclaim that had focus gets it back afterwards,
- *  found by the workspace it reclaims. */
+/** Restore focus to the same control when a cached workspace is repainted. */
 function paintListing(host, listing, ui) {
-  const focused = host.contains(document.activeElement)
-    ? document.activeElement.closest("[data-workspace-reclaim]")?.dataset.workspaceReclaim
-    : null;
+  const focused = document.activeElement;
+  const row = host.contains(focused) && focused.closest("[data-workspace]");
+  const controls = ["[data-workspace-reclaim]", "[data-workspace-done]", ".project-workspace-link"];
+  const control = controls.find(selector => focused.matches(selector));
   host.innerHTML = listingHtml(listing, ui);
-  if (!focused) return;
-  [...host.querySelectorAll("[data-workspace-reclaim]")]
-    .find((button) => button.dataset.workspaceReclaim === focused)
-    ?.focus();
+  if (!row || !control) return;
+  [...host.querySelectorAll("[data-workspace]")]
+    .find((candidate) => candidate.dataset.workspace === row.dataset.workspace)
+    ?.querySelector(control)?.focus({ preventScroll: true });
 }
 
 /** The Workspaces tab: the empty state, or the filters over the rows. */
@@ -174,7 +177,8 @@ function paint(state) {
     paintFiles(state, pane);
     return;
   }
-  const shown = JSON.stringify([state.page.rows, state.filter, [...state.reclaiming], [...state.reclaimErrors]]);
+  const shown = JSON.stringify([state.page.rows, state.filter, [...state.reclaiming],
+    [...state.finishingWorkspaces], [...state.workspaceErrors]]);
   if (pane.dataset.rows !== shown) {
     pane.dataset.rows = shown;
     paintWorkspaces(pane, state);
@@ -386,7 +390,9 @@ function askForSizesWhileOpen(state) {
 
 /** The page as the feed and the cached size support have it. */
 function rebuildPage(state) {
-  state.page = projectPageModel(state.feed, state.route, { measuresSizes: state.measuresSizes });
+  const page = projectPageModel(state.feed, state.route, { measuresSizes: state.measuresSizes });
+  const rows = page.rows.filter(row => !state.finishedWorkspaces.has(row.workspaceKey));
+  state.page = { ...page, rows, empty: !rows.length };
 }
 
 /** Whether a row with no size yet shows the placeholder is a fact a greeting
@@ -405,27 +411,50 @@ function watchSizeSupport(state) {
   });
 }
 
-/** Reclaim one workspace (#135). The row repaints from the feed once the
- *  bridge has removed it; a refusal stays on the row until the next press. */
-async function reclaimWorkspace(state, workspaceKey) {
-  const row = state.page.rows.find((candidate) => candidate.workspaceKey === workspaceKey);
-  if (!row || row.locked || state.reclaiming.has(workspaceKey)) return;
-  state.reclaiming.add(workspaceKey);
-  state.reclaimErrors.delete(workspaceKey);
+function finishApplied(state, row, result) {
+  if (result?.pending) return;
+  state.finishedWorkspaces.add(row.workspaceKey);
+  rebuildPage(state);
+}
+
+const DISPOSITIONS = Object.freeze({
+  finish: {
+    pending: state => state.finishingWorkspaces,
+    key: row => row.key,
+    allowed: row => row.canFinish && row.ready && !row.adopted && !row.locked,
+    applied: finishApplied,
+  },
+  reclaim: {
+    pending: state => state.reclaiming,
+    key: row => row.workspaceKey,
+    allowed: row => row.lifecycle?.reclaimable && !row.locked,
+  },
+});
+
+const workspaceBusy = (state, row) => state.reclaiming.has(row.workspaceKey) || state.finishingWorkspaces.has(row.key);
+
+/** Use the action's cached verdict and let the bridge recheck it on execution. */
+async function settleWorkspace(state, row, action) {
+  const disposition = DISPOSITIONS[action];
+  if (!row || !disposition.allowed(row) || workspaceBusy(state, row)) return;
+  const pending = disposition.pending(state);
+  const key = disposition.key(row);
+  pending.add(key);
+  state.workspaceErrors.delete(row.workspaceKey);
   paint(state);
   try {
-    await state.archiveView.callRpc("workspace.reclaim", { workspace_id: row.workspaceId });
+    const result = await state.archiveView.callRpc(`workspace.${action}`, { workspace_id: row.workspaceId });
+    disposition.applied?.(state, row, result);
   } catch (error) {
-    state.reclaimErrors.set(workspaceKey, error?.message || String(error));
+    state.workspaceErrors.set(row.workspaceKey, { action, message: error?.message || String(error) });
   } finally {
-    state.reclaiming.delete(workspaceKey);
+    pending.delete(key);
     if (!state.disposed) paint(state);
   }
   await refreshFeed(state.context.deviceId);
 }
 
-/** A press in the list: a filter narrows it, Reclaim reclaims, anywhere else
- *  on a row opens that workspace. */
+/** Filters and workspace actions use their own controls. The rest of a row opens its workspace. */
 function pressList(state, event) {
   const filter = event.target.closest("[data-workspace-filter]");
   if (filter) {
@@ -433,20 +462,12 @@ function pressList(state, event) {
     paint(state);
     return;
   }
-  const reclaim = event.target.closest("[data-workspace-reclaim]");
-  if (reclaim) {
-    reclaimWorkspace(state, reclaim.dataset.workspaceReclaim);
-    return;
-  }
-  const row = event.target.closest("[data-workspace]");
-  if (row) openWorkspace(state, row.dataset.workspace);
-}
-
-/** A row opens its workspace. The row carries the route the rail would have
- *  opened it with, so the same workspace opens the same way from either list. */
-function openWorkspace(state, workspaceKey) {
-  const row = state.page.rows.find((candidate) => candidate.workspaceKey === workspaceKey);
-  if (row?.route) go(row.route);
+  const workspaceKey = event.target.closest("[data-workspace]")?.dataset.workspace;
+  if (!workspaceKey) return;
+  const row = state.page.rows.find(candidate => candidate.workspaceKey === workspaceKey);
+  if (event.target.closest("[data-workspace-done]")) return void settleWorkspace(state, row, "finish");
+  if (event.target.closest("[data-workspace-reclaim]")) return void settleWorkspace(state, row, "reclaim");
+  if (!event.target.closest(".project-workspace-link") && row?.route) go(row.route);
 }
 
 export async function renderProject({ isCurrent } = {}) {
@@ -471,7 +492,8 @@ export async function renderProject({ isCurrent } = {}) {
     route, context, disposed: false, selection: shellSelection(),
     page: projectPageModel(null, route),
     tab: tabOf(route), view: route.view || "dashboard", feed: null, tasks: null, rail: null,
-    reclaiming: new Set(), reclaimErrors: new Map(), filter: ALL_WORKSPACES,
+    reclaiming: new Set(), finishingWorkspaces: new Set(), finishedWorkspaces: new Set(), workspaceErrors: new Map(),
+    filter: ALL_WORKSPACES,
     measuresSizes: false, sizeAsk: null, files: null, filesSignature: null, filesRoots: [], switching: false, projectSources,
     changes: null, changesHost: null, changesRoute: { sourceId: route.sourceId, commit: route.commit },
   };

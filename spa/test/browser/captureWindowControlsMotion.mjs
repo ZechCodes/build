@@ -1,6 +1,7 @@
 // Review evidence only; circles and the 84px reservation are synthetic.
 // Run with the project's pinned Node, from spa/:
 // node test/browser/captureWindowControlsMotion.mjs /tmp/635-motion-before before
+import { groupInboxBy } from "./inboxGrouping.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -79,7 +80,7 @@ try {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await mountWindowControls(page, basePath, { layout: "one", lights: true });
-    await page.locator('[data-inbox-view="projects"]').click();
+    await groupInboxBy(page, "projects");
     await page.mouse.move(1279, 799);
     await page.waitForTimeout(300);
     await beginScenario(page, "to-workspace");

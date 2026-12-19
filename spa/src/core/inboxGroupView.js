@@ -1,7 +1,7 @@
 // The grouped Inbox owns no connection state. Its frame and its controls stay
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
-import { ICON_CHEVRON_RIGHT, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
@@ -9,12 +9,12 @@ import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { GROUP_LABELS, inboxRowHtml } from "./inboxRowView.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
+import { esc } from "./text.js";
 import "../styles/inboxGroups.css";
 
 const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
   done: "Nothing completed in the last 72 hours", closed: "Nothing closed in the last 72 hours" });
 const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", closed: "Closed in the last 72 hours" });
-// The label is bare text: a group's direct `button span` is always a count.
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
     ${ICON_CHECK_CHECK}Mark all read</button>`;
 const frames = new WeakMap(); // #inbox-list -> its mounted frame
@@ -65,11 +65,21 @@ export function mountInboxAdd(host, onChoose) {
   });
 }
 
-const sectionHtml = (id) => `<section data-inbox-group="${id}">
-  <button type="button" class="conversation-heading" aria-controls="group-${id}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
-    ${ICON_CHEVRON_RIGHT}<b>${GROUP_LABELS[id]}</b><span></span>
-  </button>${id === "unread" ? MARK_READ : ""}
-  <div class="conversation-fold" id="group-${id}">
+const projectActions = (project, panelId) => `<button type="button" class="iconbtn conversation-project-tools"
+    data-project-tools aria-expanded="false" aria-controls="${panelId}">${ICON_ELLIPSIS}</button>
+  <div class="conversation-project-actions" data-project-tool-list id="${panelId}" hidden>
+    <button class="btn mini" type="button" data-project-workspaces="${esc(project.projectKey)}">Open Workspaces</button>
+    <button class="btn mini" type="button" data-project-chat="${esc(project.projectKey)}">Chat</button>
+    <button class="btn mini" type="button" data-project-create="${esc(project.projectKey)}">New workspace</button>
+    <button class="btn mini" type="button" data-project-hide="${esc(project.projectKey)}">Hide</button>
+  </div>`;
+
+const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}">
+  <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
+    <b></b>${ICON_CHEVRON_RIGHT}
+  </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project, `${foldId}-actions`) : ""}
+  <span class="conversation-group-count" aria-hidden="true"></span>
+  <div class="conversation-fold" id="${foldId}">
     <div class="conversation-rows"></div>
     <p class="conversation-empty"></p>
   </div>
@@ -87,8 +97,10 @@ const FRAME = `<div class="inbox-scroll">
 
 /** One listener serves every paint: it reads the model of the moment. */
 const ACTIONS = Object.freeze([
-  [".conversation-heading", (model, hit) => model.onToggle(hit.closest("[data-inbox-group]").dataset.inboxGroup)],
-  [".conversation-row", (model, hit) => model.onOpen(hit.dataset.key)],
+  [".conversation-heading, .conversation-group-count", (model, hit) => model.onToggle(hit.closest("[data-inbox-group]").dataset.inboxGroup)],
+  ["[data-project-tools]", (_model, hit) => toggleProjectTools(hit)],
+  ["[data-unwatch]", (model, hit) => model.onUnwatch?.(hit.dataset.unwatch)],
+  ["[data-conversation-key]", (model, hit) => model.onOpen(hit.dataset.conversationKey)],
   ["[data-inbox-mark-read]", (model, hit) => hit.getAttribute("aria-disabled") !== "true" && model.onMarkRead?.()],
   ["[data-inbox-clear]", (model) => model.onClear()],
 ]);
@@ -100,18 +112,50 @@ function onPress(frame, event) {
   }
 }
 
+function toggleProjectTools(button) {
+  const panel = button.nextElementSibling;
+  panel.hidden = !panel.hidden;
+  button.setAttribute("aria-expanded", String(!panel.hidden));
+}
+
+function closeProjectToolsOnEscape(event) {
+  if (event.key !== "Escape" || !event.target.closest("[data-project-tools], [data-project-tool-list]")) return;
+  const button = event.target.closest("[data-inbox-group]").querySelector("[data-project-tools]");
+  if (button.getAttribute("aria-expanded") !== "true") return;
+  event.stopPropagation();
+  toggleProjectTools(button);
+  button.focus({ preventScroll: true });
+}
+
 function mount(list) {
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
-  const holder = list.ownerDocument.createElement("template");
-  holder.innerHTML = GROUP_NAMES.map(sectionHtml).join("");
-  const sections = Object.fromEntries([...holder.content.children].map((section) => [section.dataset.inboxGroup, section]));
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
-    sections, model: null };
+    sections: Object.create(null), model: null, nextFoldId: 0 };
   scroll.addEventListener("click", (event) => onPress(frame, event));
+  scroll.addEventListener("keydown", closeProjectToolsOnEscape);
   walkInboxWithArrows(scroll);
   frames.set(list, frame);
   return frame;
+}
+
+function mountSection(frame, id, project) {
+  const holder = frame.scroll.ownerDocument.createElement("template");
+  const foldId = project ? `group-project-${frame.nextFoldId++}` : `group-${id}`;
+  holder.innerHTML = sectionHtml(id, foldId, project);
+  return holder.content.firstElementChild;
+}
+
+function syncSections(frame, ids, metadata) {
+  const wanted = new Set(ids);
+  for (const [id, section] of Object.entries(frame.sections)) {
+    const needsActions = Boolean(metadata?.get(id)?.actions);
+    if (wanted.has(id) && needsActions === Boolean(section.querySelector("[data-project-tools]"))) continue;
+    section.remove();
+    delete frame.sections[id];
+  }
+  for (const id of ids) frame.sections[id] ||= mountSection(frame, id, metadata?.get(id));
+  frame.ids = ids;
 }
 
 function say(element, text) {
@@ -136,6 +180,17 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
   button.title = `Mark ${count} ${count === 1 ? "conversation" : "conversations"} read`;
 }
 
+function paintGroupHeading(section, heading, label, rows) {
+  say(heading.querySelector("b"), label);
+  const count = rows.length;
+  const noun = rows.some(row => row.auxiliary)
+    ? (count === 1 ? "entry" : "entries")
+    : (count === 1 ? "conversation" : "conversations");
+  heading.setAttribute("aria-label", `${label}, ${count} ${noun}`);
+  section.querySelector("[data-project-tools]")?.setAttribute("aria-label", `Actions for ${label}`);
+  say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
+}
+
 function paintSection(section, model) {
   const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
@@ -143,26 +198,30 @@ function paintSection(section, model) {
   const expanded = model.expanded.has(id);
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
-  say(heading.querySelector("span"), String(rows.length));
+  const project = model.metadata?.get(id);
+  paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));
   const hint = section.querySelector(".conversation-empty");
-  say(hint, id === "unread" && model.hiddenUnread ? "No matches" : EMPTY[id]);
+  say(hint, id === "unread" && model.hiddenUnread ? "No matches" : (EMPTY[id] || "No conversations"));
   hint.hidden = Boolean(rows.length);
-  const view = { group: id, activeKey: model.activeKey, now: model.now ?? Date.now() };
+  const view = { group: id, showProject: !project, unwatch: Boolean(model.onUnwatch), activeKey: model.activeKey, now: model.now ?? Date.now() };
   patchList(section.querySelector(".conversation-rows"), expanded ? rows : [], {
     keyOf: (row) => row.key,
-    render: (row) => {
-      const render = () => inboxRowHtml(row, view);
-      return row.kind === "task" ? model.renderTask(row, render) : render();
-    },
+    render: (row) => renderRow(row, view, model),
   });
 }
 
+function renderRow(row, view, model) {
+  if (row.auxiliary) return model.renderAuxiliary(row);
+  const render = () => inboxRowHtml(row, view);
+  return row.kind === "task" ? model.renderTask(row, render) : render();
+}
+
 /** What to do around a paint so that nothing the reader holds is lost. */
-function holdView(frame, model, fresh) {
-  const moved = fresh ? [] : misplacedGroups(frame, model.expanded);
+function holdView(frame, model, fresh, inline) {
+  const moved = fresh || inline ? [] : misplacedGroups(frame, model.expanded);
   if (moved.length) return groupTravel(frame, moved, model.expanded);
   const restorePlace = fresh ? null : holdReaderPlace(frame);
   return () => {
@@ -176,11 +235,12 @@ export function renderInboxGroups(list, model) {
   const frame = fresh ? mount(list) : frames.get(list);
   frame.model = model;
   const restoreFocus = holdInboxFocus(frame.scroll, model.groups);
-  const restoreView = holdView(frame, model, fresh);
+  const restoreView = holdView(frame, model, fresh, Boolean(model.metadata));
+  syncSections(frame, model.metadata ? Object.keys(model.groups) : GROUP_NAMES, model.metadata);
   paintStatus(frame, model);
-  placeGroups(frame, model.expanded);
-  for (const id of GROUP_NAMES) paintSection(frame.sections[id], model);
-  paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
+  placeGroups(frame, model.expanded, Boolean(model.metadata));
+  for (const id of frame.ids) paintSection(frame.sections[id], model);
+  if (frame.sections.unread) paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
   restoreFocus();
   restoreView();
 }

@@ -20,7 +20,7 @@ function finishExpiry(row) {
   return Number.isFinite(at) ? at + DONE_VISIBLE_MS : null;
 }
 
-const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
+const countsAsUnread = (row) => !row.auxiliary && !finished(row) && row.unreadCount > 0;
 
 /** The row's own group at `now`, or null once a finished row has aged out. */
 function naturalGroup(row, now) {
@@ -33,7 +33,7 @@ function naturalGroup(row, now) {
 }
 
 const isNewer = (candidate, kept) =>
-  Number.isFinite(candidate.lastMessageMs) && !(kept.lastMessageMs >= candidate.lastMessageMs);
+  Number.isFinite(candidate.lastMessageMs) && (!Number.isFinite(kept.lastMessageMs) || candidate.lastMessageMs > kept.lastMessageMs);
 
 /** One row per key, the one with the latest message, at its first position. */
 function latestByKey(rows) {
@@ -143,4 +143,38 @@ export function createInboxGroups() {
   }
 
   return { project };
+}
+
+const projectGroupOf = (row) => `project:${row.projectKey || "unassigned"}`;
+
+/** Keep the order of the account feed's registration lists. Unknown projects
+ * follow the registry in key order, independent of their rows' activity. */
+const includesEmptyProject = (project, filters) => filters.kind == null && matchesFilters(project, filters);
+
+export function projectInboxGroups(rows, catalog, filters) {
+  const all = latestByKey(rows);
+  const visible = all.filter(row => matchesFilters(row, filters));
+  const groups = new Map();
+  const byProject = new Map();
+  for (const row of visible) {
+    const id = projectGroupOf(row);
+    if (!byProject.has(id)) byProject.set(id, []);
+    byProject.get(id).push(row);
+  }
+  // An active type filter still uses the catalog's order for matching groups.
+  for (const project of catalog) {
+    const id = projectGroupOf(project);
+    if (byProject.has(id) || includesEmptyProject(project, filters)) groups.set(id, byProject.get(id) || []);
+  }
+  for (const id of [...byProject.keys()].sort()) {
+    if (!groups.has(id)) groups.set(id, byProject.get(id));
+  }
+  for (const entries of groups.values()) entries.sort(byLastMessageDescending);
+  const totalUnread = unreadSum(all);
+  return {
+    groups: Object.fromEntries(groups),
+    matchCount: visible.filter(row => !row.auxiliary).length,
+    hiddenUnread: totalUnread - unreadSum(visible),
+    totalUnread,
+  };
 }

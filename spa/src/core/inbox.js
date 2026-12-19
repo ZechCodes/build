@@ -1011,6 +1011,9 @@ const FINISH_BLOCKER_HINTS = {
 export const finishBlockerHint = (blockers = []) =>
   blockers.map((blocker) => FINISH_BLOCKER_HINTS[blocker] || FINISH_BLOCKER_HINTS.unknown).join(" · ");
 
+const workspaceDoneDisabled = (entry, ui, pending) =>
+  pending || ui.reclaiming?.has(entry.workspaceKey) || entry.locked || !entry.canFinish;
+
 /** A workspace is put away from its own row. Done removes it — the files, the
  * record and the conversation — so it is offered only once the bridge says the
  * work is somewhere else, and until then the button is there and shut, wearing
@@ -1018,11 +1021,11 @@ export const finishBlockerHint = (blockers = []) =>
  * shows nothing. Neither is an adopted checkout: that folder is not Build's
  * to remove, and the bridge refuses Done on one. Asks the wiring whether this
  * one is already being finished, so the row painter does not have to. */
-function workspaceDoneHtml(entry, ui) {
+export function workspaceDoneHtml(entry, ui) {
   if (entry.kind !== "workspace" || !entry.ready || entry.adopted) return "";
   const pending = ui.finishingWorkspaces?.has(entry.key);
   const hint = entry.locked ? "Unlock the workspace to delete it" : finishBlockerHint(entry.finishBlockers);
-  const shut = pending || entry.locked || !entry.canFinish;
+  const shut = workspaceDoneDisabled(entry, ui, pending);
   return `<button class="btn mini inbox-workspace-done" type="button" data-workspace-done="${esc(entry.key)}" aria-label="Finish workspace ${esc(entry.name)}" title="${esc(hint)}"${shut ? " disabled" : ""}>${pending ? "Done…" : "Done"}</button>`;
 }
 

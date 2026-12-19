@@ -10,6 +10,6 @@ await withLayoutPage(async ({ page, basePath }) => {
   await mountProjectLineageInbox(page, basePath);
   await page.locator("#inbox-rail").screenshot({ path: join(output, "inbox-row.png"), animations: "disabled" });
   await page.screenshot({ path: join(output, "inbox-and-chat.png"), animations: "disabled" });
-  console.log(JSON.stringify({ row: await page.locator(".inbox-project-agent").textContent(),
+  console.log(JSON.stringify({ row: await page.locator(".conversation-row[data-kind=chat]").textContent(),
     chat: await page.locator("#agent-rail .rail-head").textContent(), output }));
 }, { width: 1320, height: 720 });

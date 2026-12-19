@@ -22,8 +22,9 @@ use One column below 1280 px and Workspace below 901 px. Restore the chosen
 layout as space returns. Carry the draft, focus and reading position with
 the conversation.
 
-The compact header groups device, project and type filters in one popover.
-Show the active filter count and offer Reset. **Mark all read** applies to
+The compact Inbox header puts Group by, device, project and type in one
+popover. Opening it focuses Group by. Show the active filter count and offer
+Reset in the footer. Reset clears filters and keeps Group by. **Mark all read** applies to
 matching rows at the time of the click, including those below the fold.
 Filtered-out items and subsequent messages stay unread. If a task needs
 details from the device, the first click requests them and leaves the task
@@ -64,12 +65,22 @@ Done or closed tasks leave Unread and its counts immediately. Done shows
 recent completions and Closed shows recent discards, both for 72 hours. When reading would hide an open row in a
 folded group, it stays visible until five seconds after leaving. Project
 and type filters show the number of hidden unread messages with Clear Filters.
+Project grouping uses the same disclosure bar and conversation rows. Each
+project stays in registration order within its device, and devices follow
+account order. Projects stay in one scrollable list when folded. Quiet
+conversations remain in their project beside active ones and sort by their
+last message, newest first. Each group shows its label then chevron, and a
+fixed count at the far right, visually capped at 99+. The actual count is
+available to screen readers. Mark all read appears immediately before the
+count on Unread.
 
 The + menu opens New Agent or New Task. Both flows use the filtered project
 when available and let the reader create a project. Agents default to the
 project with optional placement in an existing or new named workspace. Tasks
-use the full tracker composer. Projects keeps workspace navigation, captures,
-and project controls. Short transitions respect reduced motion.
+use the full tracker composer. Project grouping keeps captures and pending work. Project actions include
+Workspaces, Chat, New workspace and Hide. Workspaces lists every workspace,
+and Chat can open the project conversation without a watched Inbox row.
+Short transitions respect reduced motion.
 
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 

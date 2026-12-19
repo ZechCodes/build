@@ -1,3 +1,4 @@
+import { groupInboxBy } from "./inboxGrouping.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { settled } from "./chatMenuSeed.mjs";
@@ -109,9 +110,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (con
       else expect(names(head)).toEqual([]);
       for (const control of controls) await expectInkOnlyHover(page, control, width);
       if (docked) {
-        await page.locator('[data-inbox-view="projects"]').click();
-        const selected = page.locator('[data-inbox-view="projects"]');
-        await expect.poll(() => selected.getAttribute("aria-pressed")).toBe("true");
+        await groupInboxBy(page, "projects");
+        await page.locator('#inbox-list[data-view="projects"]').waitFor();
         const projectsHead = (await barControls(page)).filter((control) => control.head);
         expect(names(projectsHead)).toEqual(names(head));
         for (const control of projectsHead) await expectInkOnlyHover(page, control, width);

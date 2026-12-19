@@ -69,6 +69,31 @@ it("marks inactive file heads stale and fences a read started before a second hi
   expect((await cache.readCached(touched)).value.stale).toBeUndefined();
 });
 
+it("fences a cold directory read when a hint arrives while its pane is hidden", async () => {
+  await cache.deleteCached([address("")]);
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const fresh = listing("", [entry("fresh.txt")]);
+  const rpc = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(fresh);
+  tree = mountFileTree(host, { listingAddress: address, readsForItself: () => true,
+    listDirectory: rpc, finePointer: () => true, onOpen: () => {} });
+  await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+  host.hidden = true;
+  await pages.applyDirectoryHint({ deviceId, entityId, files: { paths: ["fresh.txt"] } });
+  expect((await cache.readCached(address(""))).value).toEqual({ stale: true });
+  expect(rpc).toHaveBeenCalledTimes(1);
+  const publish = vi.spyOn(cache, "mergeCachedRecordsTogether");
+  release(listing("", [entry("older.txt")]));
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+  await publish.mock.results[0].value;
+  expect((await cache.readCached(address(""))).value).toEqual({ stale: true });
+  expect(host.querySelector('[data-path="older.txt"]')).toBeNull();
+  host.hidden = false;
+  await registry.visibleSyncReads(deviceId).find(({ key }) => key.kind === "tree").read();
+  expect((await cache.readCached(address(""))).value).toEqual(fresh);
+  await vi.waitFor(() => expect(host.querySelector('[data-path="fresh.txt"]')).not.toBeNull());
+});
+
 it("refreshes only first pages of visible touched directories and leaves a folded directory cold", async () => {
   const rpc = vi.fn(async (path) => listing(path, path ? [entry("current.txt")] : [entry("src", "dir"), entry("docs", "dir")]));
   tree = mountFileTree(host, { listingAddress: address, readsForItself: () => true, listDirectory: rpc, finePointer: () => true, onOpen: () => {} });

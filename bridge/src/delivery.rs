@@ -33,9 +33,17 @@ pub(crate) struct PinnedDirectory(Arc<File>);
 
 impl PinnedDirectory {
     pub(crate) fn open(path: &Path) -> Result<Self, StartFailure> {
+        Self::open_with_flags(path, libc::O_NOFOLLOW)
+    }
+
+    fn open_following(path: &Path) -> Result<Self, StartFailure> {
+        Self::open_with_flags(path, 0)
+    }
+
+    fn open_with_flags(path: &Path, extra_flags: libc::c_int) -> Result<Self, StartFailure> {
         let opened = std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | extra_flags)
             .open(path);
         match opened {
             Ok(file) => Ok(Self(Arc::new(file))),
@@ -95,6 +103,28 @@ impl LaunchDirectoryPins {
         Ok(Self {
             root: PinnedDirectory::open(root)?,
             cwd: PinnedDirectory::open(cwd)?,
+        })
+    }
+
+    pub(crate) fn admit(
+        root: &Path,
+        cwd: &Path,
+        expected_root: &Path,
+    ) -> Result<Self, StartFailure> {
+        let root_pin = PinnedDirectory::open_following(root)?;
+        let admitted_root = std::fs::canonicalize(root_pin.process_path())
+            .map_err(|error| StartFailure::Failed(error.to_string()))?;
+        if admitted_root != expected_root {
+            return Err(StartFailure::Refused(CHECKOUT_CHANGED_DURING_START.into()));
+        }
+        let cwd_pin = if cwd == root {
+            root_pin.clone()
+        } else {
+            PinnedDirectory::open_following(cwd)?
+        };
+        Ok(Self {
+            root: root_pin,
+            cwd: cwd_pin,
         })
     }
 }
@@ -216,7 +246,6 @@ pub struct AgentSpawnPlan {
     /// Where the child process stands. The root, for every agent but a
     /// project agent, which stands in its project's base.
     pub cwd: PathBuf,
-    pub(crate) directory_pins: LaunchDirectoryPins,
     pub agent_id: String,
     pub model_choice: ModelChoice,
     pub recorded_resume_id: Option<String>,
@@ -270,12 +299,20 @@ impl AgentSpawnPlan {
     /// config is written per AGENT, so two agents sharing a checkout report as
     /// themselves.
     pub fn probe_and_scaffold(self) -> Result<ReadyToSpawn, StartFailure> {
+        let directory_pins = LaunchDirectoryPins::open(&self.root, &self.cwd)?;
+        self.probe_and_scaffold_pinned(directory_pins)
+    }
+
+    pub(crate) fn probe_and_scaffold_pinned(
+        self,
+        directory_pins: LaunchDirectoryPins,
+    ) -> Result<ReadyToSpawn, StartFailure> {
         refuse_unrunnable(&self.cli_readings, &self.model_choice).map_err(StartFailure::Refused)?;
         let provider = self.model_choice.provider;
         let LaunchDirectoryPins {
             root: root_pin,
             cwd: cwd_pin,
-        } = self.directory_pins;
+        } = directory_pins;
         let pickup = self
             .probes
             .pickup(&self.cwd, provider, self.recorded_resume_id);
@@ -502,7 +539,6 @@ for line in sys.stdin:
             launch: orchestrator.agent_launch(),
             root: repo.clone(),
             cwd: repo.clone(),
-            directory_pins: LaunchDirectoryPins::open(&repo, &repo).unwrap(),
             agent_id: "agent-fixture".into(),
             model_choice: ModelChoice {
                 provider,

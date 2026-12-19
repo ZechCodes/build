@@ -491,10 +491,6 @@ fn reserve_agent_spawn_in(
     } else {
         s.agent_process_cwd(owner, &key.root)
     };
-    // Acquire the physical checkout while the scope admission that selected
-    // it is still held. Every later disk walk and child start uses these same
-    // handles; reopening the name after admission would reintroduce the race.
-    let directory_pins = crate::delivery::LaunchDirectoryPins::open(&root, &cwd)?;
     let carried = if scoped {
         None
     } else {
@@ -528,7 +524,6 @@ fn reserve_agent_spawn_in(
             launch,
             root,
             cwd,
-            directory_pins,
             agent_id: agent_id.to_string(),
             model_choice: model_choice.clone(),
             recorded_resume_id,
@@ -657,8 +652,8 @@ pub(in crate::app) fn open_agent_session(
     let ReservedSpawn { plan, holding } = reserved;
     let owner = &holding.owner;
     let agent_id = &holding.agent_id;
-    let (context, storage) = {
-        let app = state.lock_spawn(timer, key, owner, agent_id, |_| true);
+    let (context, storage, directory_pins) = {
+        let (app, directory_pins) = state.lock_spawn_pinned(timer, key, owner, agent_id)?;
         if !spawn_target_exists(
             &app,
             !spawn::device(&app),
@@ -676,7 +671,7 @@ pub(in crate::app) fn open_agent_session(
         } else {
             agent_recovery_context(&app, owner, agent_id).map(Some)
         };
-        (context, app.workspaces.storage_anchor())
+        (context, app.workspaces.storage_anchor(), directory_pins)
     };
     #[cfg(test)]
     after_spawn_admission::run();
@@ -695,35 +690,37 @@ pub(in crate::app) fn open_agent_session(
     }
     let cwd = plan.cwd.clone();
     let stands_in = cwd.clone();
-    let opened = plan.probe_and_scaffold().and_then(|ready| {
-        let ReadyToSpawn {
-            compaction_policy,
-            spec,
-            size,
-            locator,
-            spawn_cwd,
-            directory_pins,
-            resume_session_id,
-            recorded_name_is_gone,
-        } = ready;
-        let mut request = agent_open_request(
-            PreparedAgentLaunch {
+    let opened = plan
+        .probe_and_scaffold_pinned(directory_pins)
+        .and_then(|ready| {
+            let ReadyToSpawn {
                 compaction_policy,
                 spec,
-                pty_size: size,
-            },
-            cwd.clone(),
-            &choice,
-            resume_session_id,
-            locator,
-            spawn_cwd,
-            directory_pins,
-        );
-        request.recovery_context = recovery_context;
-        Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)
-            .map(|(tab, output)| (tab, output, recorded_name_is_gone))
-            .map_err(StartFailure::Failed)
-    });
+                size,
+                locator,
+                spawn_cwd,
+                directory_pins,
+                resume_session_id,
+                recorded_name_is_gone,
+            } = ready;
+            let mut request = agent_open_request(
+                PreparedAgentLaunch {
+                    compaction_policy,
+                    spec,
+                    pty_size: size,
+                },
+                cwd.clone(),
+                &choice,
+                resume_session_id,
+                locator,
+                spawn_cwd,
+                directory_pins,
+            );
+            request.recovery_context = recovery_context;
+            Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)
+                .map(|(tab, output)| (tab, output, recorded_name_is_gone))
+                .map_err(StartFailure::Failed)
+        });
     match opened {
         Ok((mut tab, output, recorded_name_is_gone)) => {
             if let Some(screen) = holding.carried {

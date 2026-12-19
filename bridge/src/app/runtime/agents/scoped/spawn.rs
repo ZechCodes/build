@@ -5,6 +5,7 @@ use crate::app::scopes::{
     self, ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet,
 };
 use crate::app::{AppMutex, AppState, TabKey};
+use crate::delivery::{LaunchDirectoryPins, StartFailure};
 use crate::timing::{FrameTimer, LockedFor};
 use std::path::{Path, PathBuf};
 
@@ -140,6 +141,77 @@ impl AppMutex {
         // Revival and cleanup can reach other owners. No state has changed.
         drop(app);
         timer.lock(self)
+    }
+
+    /// Admit and pin the exact checkout a cold spawn will use.
+    ///
+    /// The directory opens replace the ordinary canonical-path probe while
+    /// the scope reservation is active and the app mutex is released. The
+    /// returned handles therefore identify the physical admission itself;
+    /// there is no later path reopen for a same-user rename to retarget.
+    pub(in crate::app) fn lock_spawn_pinned<'a>(
+        &'a self,
+        timer: &'a FrameTimer,
+        key: &TabKey,
+        owner: &str,
+        agent: &str,
+    ) -> Result<(LockedFor<'a, AppState>, LaunchDirectoryPins), StartFailure> {
+        if crate::router::is_router_agent(agent) {
+            return self.lock_spawn_pinned_device(timer, key, owner, timer.lock(self));
+        }
+        #[cfg(test)]
+        after_capture::before_grant();
+        let app = self.lock_agent(timer, owner, agent);
+        if device(&app) {
+            return self.lock_spawn_pinned_device(timer, key, owner, app);
+        }
+        let captured = checkout(&app, owner);
+        let Some((root, scratch)) = &captured else {
+            drop(app);
+            return self.lock_spawn_pinned_device(timer, key, owner, timer.lock(self));
+        };
+        let cwd = app.agent_process_cwd(owner, &key.root);
+        // Queue before opening either directory. The handles are the physical
+        // probe; canonicalizing their descriptor paths cannot be separated
+        // from the inodes that the caller carries into the spawn.
+        let active = ActiveReservation::enter(Reservation::from(app));
+        let pins = LaunchDirectoryPins::admit(root, &cwd, &key.root)?;
+        let scratch_aliases_root = scratch
+            .as_ref()
+            .is_some_and(|path| crate::app::workspaces::same_path(root, path));
+        let app = timer.lock_reserved(self, active.leave());
+        if !scratch_aliases_root
+            && app.projects.parked().is_empty()
+            && checkout(&app, owner) == captured
+            && app.agent_process_cwd(owner, &key.root) == cwd
+            && roster_covered(&app, owner, agent)
+            && checkout_covered(&app, owner, key)
+        {
+            return Ok((app, pins));
+        }
+        drop(app);
+        self.lock_spawn_pinned_device(timer, key, owner, timer.lock(self))
+    }
+
+    fn lock_spawn_pinned_device<'a>(
+        &'a self,
+        timer: &'a FrameTimer,
+        key: &TabKey,
+        owner: &str,
+        mut app: LockedFor<'a, AppState>,
+    ) -> Result<(LockedFor<'a, AppState>, LaunchDirectoryPins), StartFailure> {
+        for _ in 0..=3 {
+            let cwd = app.agent_process_cwd(owner, &key.root);
+            let active = ActiveReservation::enter(Reservation::from(app));
+            let pins = LaunchDirectoryPins::admit(&key.root, &cwd, &key.root)?;
+            app = timer.lock_reserved(self, active.leave());
+            if app.agent_process_cwd(owner, &key.root) == cwd {
+                return Ok((app, pins));
+            }
+        }
+        Err(StartFailure::Deferred(
+            "checkout changed during terminal admission".into(),
+        ))
     }
 }
 

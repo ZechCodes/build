@@ -162,7 +162,7 @@ fn removal_preserves_an_alias_rebound_after_the_destructive_claim() {
     assert!(outside.join(".git").is_dir());
 }
 
-fn install_alias(
+pub(super) fn install_alias(
     app: &mut AppState,
     id: &str,
     alias_id: &str,

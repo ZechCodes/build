@@ -31,6 +31,8 @@
 
 mod digest;
 mod explicit;
+#[cfg(test)]
+mod legacy_deletion_tests;
 mod notice;
 
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
@@ -43,7 +45,7 @@ use crate::timing::LoggedAppLock;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -73,6 +75,10 @@ type LinkedTasks = Result<HashMap<String, Vec<LinkedTask>>, String>;
 pub(in crate::app) struct ReclaimReservation {
     /// Canonical, like every turn's and terminal's root.
     root: PathBuf,
+    /// The workspace root and checkout paths used by overlapping aliases.
+    paths: Vec<PathBuf>,
+    /// Source refs shared with the workspace's Git checkouts.
+    sources: Vec<PathBuf>,
     since: Instant,
 }
 
@@ -88,9 +94,48 @@ pub(in crate::app) fn reserved_holds(
     reserved: &HashMap<String, ReclaimReservation>,
     root: &Path,
 ) -> bool {
-    reserved
-        .values()
-        .any(|reservation| reservation.live() && root.starts_with(&reservation.root))
+    reserved.values().any(|reservation| {
+        reservation.live() && reservation.paths.iter().any(|path| root.starts_with(path))
+    })
+}
+
+fn workspace_paths(workspace: &Workspace) -> impl Iterator<Item = &Path> {
+    std::iter::once(workspace.root.as_path()).chain(
+        workspace
+            .directories
+            .iter()
+            .map(|directory| directory.path.as_path()),
+    )
+}
+
+fn git_source_paths(workspace: &Workspace) -> impl Iterator<Item = &Path> {
+    workspace
+        .directories
+        .iter()
+        .filter(|directory| directory.is_git)
+        .map(|directory| directory.source_path.as_path())
+}
+
+fn paths_overlap(paths: &[PathBuf], other: &[PathBuf]) -> bool {
+    paths.iter().any(|path| {
+        other
+            .iter()
+            .any(|candidate| path.starts_with(candidate) || candidate.starts_with(path))
+    })
+}
+
+fn revalidate_prune_snapshot(
+    snapshot: Option<Vec<IndexSnapshot>>,
+    record: &mut LifecycleRecord,
+    current: impl FnOnce() -> bool,
+) -> Option<Vec<IndexSnapshot>> {
+    snapshot.filter(|_| {
+        let verified = current();
+        if !verified {
+            record.unmeasured();
+        }
+        verified
+    })
 }
 
 /// Where a prune stands, for a test racing it.
@@ -325,17 +370,22 @@ impl AppState {
         policy: &ReclaimPolicy,
         racer: &dyn Fn(PrunePhase),
     ) -> LifecycleRecord {
-        if subject.canonical_root().is_none() {
+        let Some(root) = subject.canonical_root() else {
             let mut record = record;
             record.unmeasured();
             return record;
         };
-        let (stop, tasks) = {
+        let (stop, tasks, aliases) = {
             let mut app = LoggedAppLock::lock(state, "workspace.reclaim.reserve");
             match app.prune_holds(&subject.workspace_id, false) {
                 Some((holds, tasks)) if holds.is_empty() => {
                     app.reserve_workspace(&subject.workspace_id);
-                    (Arc::clone(&app.reclaim_stop), tasks)
+                    let aliases = super::removal_aliases::RemovalAliases::capture(
+                        &app,
+                        &subject.workspace_id,
+                        &root,
+                    );
+                    (Arc::clone(&app.reclaim_stop), tasks, aliases)
                 }
                 _ => return record,
             }
@@ -377,8 +427,12 @@ impl AppState {
         if snapshots.is_some() {
             racer(PrunePhase::Validated);
         }
+        let snapshots =
+            revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.physically_current());
         let moved = {
             let mut app = LoggedAppLock::lock(state, "workspace.reclaim.move");
+            let snapshots =
+                revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.registry_current(&app));
             let moved = if app.spoken_to_since(&subject, &mut fresh) {
                 Vec::new()
             } else if let Some(snapshots) = &snapshots {
@@ -514,6 +568,7 @@ impl AppState {
     /// there waits, and a terminal does not open there.
     pub(in crate::app) fn reclaim_reserved_at(&self, root: &Path) -> bool {
         reserved_holds(&self.reclaim_reserved, root)
+            || self.checkout_removal_blocks_writers(root)
             || self
                 .creation_roots
                 .values()
@@ -529,6 +584,61 @@ impl AppState {
         self.reclaim_reserved
             .get(workspace_id)
             .is_some_and(ReclaimReservation::live)
+            || self
+                .workspaces
+                .get(workspace_id)
+                .is_some_and(|workspace| self.reclaim_overlaps_workspace(workspace))
+    }
+
+    fn reclaim_overlaps_workspace(&self, workspace: &Workspace) -> bool {
+        if self.reclaim_reserved.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths(workspace_paths(workspace));
+        self.workspace_reclaim_overlaps(&paths)
+    }
+
+    /// Keep the refs checked by an in-flight reclaim or prune stable while a
+    /// source service pass is deciding whether to fetch.
+    pub(in crate::app) fn reclaim_blocks_source_sync(
+        &self,
+        sync: &super::filesystem_claims::GitSourceFootprint,
+    ) -> bool {
+        if self.reclaim_reserved.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths([sync.path()]);
+        self.reclaim_reserved.values().any(|reservation| {
+            reservation.live()
+                && (sync.overlaps_registrations(reservation.sources.iter().map(PathBuf::as_path))
+                    || paths_overlap(&paths, &reservation.paths))
+        })
+    }
+
+    pub(super) fn workspace_removal_busy(&self, workspace_id: &str) -> bool {
+        if self.workspace_filesystem_busy(workspace_id) {
+            return true;
+        }
+        self.workspaces.get(workspace_id).is_some_and(|workspace| {
+            git_source_paths(workspace).any(|source| self.git_registration_filesystem_busy(source))
+                || self.project_deletion_overlaps_workspace(workspace)
+        })
+    }
+
+    fn project_deletion_overlaps_workspace(&self, workspace: &Workspace) -> bool {
+        if self.project_deletion_fences.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths(workspace_paths(workspace));
+        self.project_deletion_fences
+            .iter()
+            .any(|deletion| paths_overlap(&paths, &deletion.roots))
+    }
+
+    pub(in crate::app) fn workspace_reclaim_overlaps(&self, paths: &[PathBuf]) -> bool {
+        self.reclaim_reserved
+            .values()
+            .any(|reservation| reservation.live() && paths_overlap(paths, &reservation.paths))
     }
 
     /// Refuse to start something that writes inside a reserved workspace: a
@@ -549,10 +659,17 @@ impl AppState {
             return;
         };
         let root = Self::canonical_root(&workspace.root);
+        let mut paths = self.filesystem_paths(workspace_paths(workspace));
+        if !paths.contains(&root) {
+            paths.push(root.clone());
+        }
+        let sources = self.filesystem_paths(git_source_paths(workspace));
         self.reclaim_reserved.insert(
             workspace_id.to_string(),
             ReclaimReservation {
                 root,
+                paths,
+                sources,
                 since: Instant::now(),
             },
         );
@@ -589,18 +706,17 @@ impl AppState {
     ) -> Option<(Vec<&'static str>, Vec<LinkedTask>)> {
         let workspace = self.workspaces.get(workspace_id)?;
         let busy = self.refuse_archived_project(&workspace.project_id).is_err()
-            || self.project_deletion_in_progress
             || self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspace_removal_busy(workspace_id)
+            || self.workspace_has_moving_source(workspace)
             || self.workspace_contains_pending_shell(workspace_id)
             || self.upload_open_within(&Self::canonical_root(&workspace.root))
             || (!reserved && self.workspace_reserved(workspace_id));
-        if busy || self.refuse_removing_what_is_not_builds(workspace).is_err() {
+        if busy {
             return None;
         }
-        let tasks = self
-            .tasks_linking_workspaces()
-            .map(|mut linked| linked.remove(workspace_id).unwrap_or_default());
+        let boundary = self.refuse_removing_what_is_not_builds(workspace).ok()?;
+        let tasks = self.tasks_of_reclaim_root(workspace_id, boundary.expected_root());
         let holds = self.live_holds(workspace, &tasks);
         Some((holds, tasks.unwrap_or_default()))
     }
@@ -744,8 +860,9 @@ impl AppState {
 
     /// An agent working anywhere in the workspace: at its root, or in one of
     /// its checkouts.
-    fn agent_working_within(&self, root: &Path) -> bool {
-        self.delivery_queue.has_in_flight_within(root)
+    pub(super) fn agent_working_within(&self, root: &Path) -> bool {
+        self.delivery_queue.has_execution_within(root)
+            || self.session_registry.pending_agent_within(root)
             || self.session_registry.agent_working_roots().into_iter().any(
                 |(candidate, working)| {
                     working && Self::canonical_root(&candidate).starts_with(root)
@@ -780,6 +897,27 @@ impl AppState {
             }
         }
         Ok(linked)
+    }
+
+    /// A destructive reclaim or prune checks links to the same fully
+    /// contained workspace aliases that deletion can retire.
+    fn tasks_of_reclaim_root(
+        &self,
+        workspace_id: &str,
+        root: &Path,
+    ) -> Result<Vec<LinkedTask>, String> {
+        let linked = self.tasks_linking_workspaces()?;
+        let aliases = self
+            .workspace_aliases_within(workspace_id, root)
+            .map(|alias| alias.id.as_str());
+        let mut seen = HashSet::new();
+        Ok(std::iter::once(workspace_id)
+            .chain(aliases)
+            .filter_map(|id| linked.get(id))
+            .flatten()
+            .filter(|&task| seen.insert(task.task_id.as_str()))
+            .cloned()
+            .collect())
     }
 
     fn every_task_of(&self, project_id: &str) -> Result<Vec<Task>, String> {

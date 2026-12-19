@@ -1435,7 +1435,7 @@ async fn an_admitted_source_terminal_create_cannot_cross_a_serialized_source_mov
     let (held, _) = SyncLock::acquire(&sourced.second, Duration::ZERO).unwrap();
     let pending = {
         let mut app = state.lock().unwrap();
-        app.project_update_source(&params).unwrap();
+        app.project_update_source_claimed(&params).unwrap();
         app.take_deferred().unwrap()
     };
     let (answered, answers) = std::sync::mpsc::channel();
@@ -1452,8 +1452,8 @@ async fn an_admitted_source_terminal_create_cannot_cross_a_serialized_source_mov
     }
     drop(held);
     let done = answers.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert!(SyncLock::acquire(&sourced.second, Duration::ZERO).is_none());
-    assert!(SyncLock::acquire(&moved, Duration::ZERO).is_none());
+    assert!(SyncLock::acquire(&sourced.second, Duration::ZERO).is_some());
+    assert!(SyncLock::acquire(&moved, Duration::ZERO).is_some());
     let before_settlement = call(&handler, "term.create", selector.clone());
     if let Some(id) = before_settlement["result"]["term_id"].as_str() {
         call(&handler, "term.close", json!({"term_id": id}));

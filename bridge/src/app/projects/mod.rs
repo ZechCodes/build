@@ -116,13 +116,14 @@ mod project_registry;
 #[cfg(test)]
 mod project_registry_tests;
 pub(in crate::app) mod requests;
+pub(in crate::app) mod scoped_source_edit;
 mod source_directory_claims;
 pub(in crate::app) use source_directory_claims::SourceDirectoryClaims;
 pub(in crate::app) use source_directory_claims::SourceDirectoryLease;
 mod source_holds;
 #[cfg(test)]
 pub(in crate::app) mod test_support;
-pub(in crate::app) use source_holds::SourceMoves;
+pub(in crate::app) use source_holds::{assert_source_project_scope, SourceMoves};
 mod source_scope;
 pub(in crate::app) use source_scope::ResolvedProjectSource;
 pub(crate) use source_scope::{MOVED_GIT_SOURCE, NOT_GIT_SOURCE};

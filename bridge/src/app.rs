@@ -328,8 +328,7 @@ pub struct AppState {
     /// Projects one of whose sources is moving; their workers wait (#533).
     source_moves: projects::SourceMoves,
     source_directory_claims: projects::SourceDirectoryClaims,
-    /// Device-wide filesystem exclusions; project deletion uses scoped fences.
-    active_deferred_filesystem_jobs: usize,
+    active_deferred_filesystem_jobs: workspaces::filesystem_claims::FilesystemClaims,
     /// Only jobs that can publish project/workspace registry changes fence sync.
     active_device_registry_jobs: usize,
     worktrees_root: std::path::PathBuf,
@@ -438,6 +437,8 @@ pub struct AppState {
     /// Test seam: see [`OffLockGate`]. `None` in production.
     #[cfg(test)]
     off_lock_gate: Option<OffLockGate>,
+    #[cfg(test)]
+    reclaim_probe_gate: Option<OffLockGate>,
     #[cfg(test)]
     deletion_cleanup_gate: Option<OffLockGate>,
     #[cfg(test)]
@@ -899,7 +900,7 @@ impl AppState {
             secret_membership_revision: Default::default(),
             source_moves: projects::SourceMoves::default(),
             source_directory_claims: projects::SourceDirectoryClaims::default(),
-            active_deferred_filesystem_jobs: 0,
+            active_deferred_filesystem_jobs: Default::default(),
             active_device_registry_jobs: 0,
             worktrees_root,
             workspaces,
@@ -953,6 +954,8 @@ impl AppState {
             diff_compute_observer: None,
             #[cfg(test)]
             off_lock_gate: None,
+            #[cfg(test)]
+            reclaim_probe_gate: None,
             #[cfg(test)]
             deletion_cleanup_gate: None,
             #[cfg(test)]

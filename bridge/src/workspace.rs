@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 #[cfg(test)]
 pub(crate) mod read_work_counts;
 #[cfg(test)]
@@ -26,12 +26,18 @@ pub(crate) fn take_workspace_listing_visits() -> usize {
 }
 mod changes;
 mod file_reopen;
+mod manifest_publication;
 mod observations;
 pub(crate) use file_reopen::FileReopen;
+pub(crate) use manifest_publication::ManifestPublication;
 #[cfg(test)]
 mod changes_tests;
 mod naming;
+mod placement;
+pub(crate) use placement::{WorkspacePlacement, WorkspacePlacementRows, WorkspacePlacements};
 mod reservation;
+mod topology;
+pub(crate) use topology::{TopologyRegistration, TopologyRevision};
 
 pub const LOCKED_REFUSAL: &str = "Workspace is locked. Unlock it to delete it.";
 
@@ -165,6 +171,9 @@ pub struct WorkspaceRegistry {
     root: PathBuf,
     storage_anchor: crate::reclaim::containment::StorageAnchor,
     workspaces: WorkspaceRows,
+    placements: WorkspacePlacements,
+    topology: HashMap<String, TopologyRegistration>,
+    manifest_publications: HashMap<String, Weak<()>>,
     latest_probe: u64,
     git_mutations: HashMap<PathBuf, u64>,
     /// Once per process across the workspace's agents; restart asks again if
@@ -175,16 +184,7 @@ pub struct WorkspaceRegistry {
 
 impl WorkspaceRegistry {
     pub fn load(root: impl Into<PathBuf>) -> Result<Self, String> {
-        let root = root.into();
-        let mut registry = Self {
-            storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
-            root,
-            workspaces: WorkspaceRows::new(),
-            latest_probe: 0,
-            git_mutations: HashMap::new(),
-            name_requests: HashSet::new(),
-            observation_changes: Default::default(),
-        };
+        let mut registry = Self::empty(root);
         registry.reload()?;
         Ok(registry)
     }
@@ -203,6 +203,9 @@ impl WorkspaceRegistry {
             storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
             root,
             workspaces: WorkspaceRows::new(),
+            placements: WorkspacePlacements::default(),
+            topology: HashMap::new(),
+            manifest_publications: HashMap::new(),
             latest_probe: 0,
             git_mutations: HashMap::new(),
             name_requests: HashSet::new(),
@@ -213,6 +216,7 @@ impl WorkspaceRegistry {
     pub fn reload(&mut self) -> Result<(), String> {
         // Stage the fallible disk walk before moving any installed rows. This
         // preserves rollback without cloning the complete in-memory registry.
+        self.clear_released_manifest_publications();
         let loaded = self.load_workspace_records()?;
         self.install_reloaded_workspaces(loaded);
         Ok(())
@@ -223,12 +227,7 @@ impl WorkspaceRegistry {
             return Ok(None);
         }
         let mut loaded = HashMap::new();
-        let registry_root = fs::canonicalize(&self.root).map_err(|error| {
-            format!(
-                "resolve workspace registry {}: {error}",
-                self.root.display()
-            )
-        })?;
+        let registry_root = self.resolve_registry_root()?;
         for project_entry in read_dirs(&self.root)? {
             if project_entry
                 .file_type()
@@ -239,38 +238,23 @@ impl WorkspaceRegistry {
                 continue;
             }
             for workspace_entry in read_dirs(&project_entry.path())? {
+                if crate::reclaim::containment::is_cleanup_marker(&workspace_entry.file_name()) {
+                    continue;
+                }
                 if workspace_entry
                     .file_type()
-                    .map(|kind| kind.is_symlink())
+                    .map(|kind| !kind.is_dir())
                     .unwrap_or(true)
                 {
                     continue;
                 }
-                let manifest = workspace_entry.path().join(MANIFEST_FILE);
-                if !manifest.is_file() {
-                    continue;
-                }
-                let bytes = fs::read(&manifest).map_err(|error| {
-                    format!("read workspace manifest {}: {error}", manifest.display())
-                })?;
-                let workspace: Workspace = serde_json::from_slice(&bytes).map_err(|error| {
-                    format!("parse workspace manifest {}: {error}", manifest.display())
-                })?;
-                validate_loaded_workspace(
-                    &workspace,
+                if let Some(workspace) = self.read_workspace_manifest(
                     &workspace_entry.path(),
                     &project_entry.path(),
                     &registry_root,
-                )?;
-                self.storage_anchor
-                    .capture_workspace(&workspace.root)
-                    .map_err(|error| {
-                        format!(
-                            "remember workspace root {}: {error}",
-                            workspace.root.display()
-                        )
-                    })?;
-                loaded.insert(workspace.id.clone(), workspace);
+                )? {
+                    loaded.insert(workspace.id.clone(), workspace);
+                }
             }
         }
         Ok(Some(loaded))
@@ -285,6 +269,8 @@ impl WorkspaceRegistry {
             let workspace = Arc::make_mut(workspace);
             workspace.status = WorkspaceStatus::Failed;
             self.observation_changes.mark(workspace.id.clone());
+            self.topology
+                .insert(workspace.id.clone(), TopologyRegistration::default());
             for directory in workspace
                 .directories
                 .iter_mut()
@@ -414,6 +400,8 @@ impl WorkspaceRegistry {
     pub(crate) fn forget_memory(&mut self, id: &str) {
         self.name_requests.remove(id);
         if self.workspaces.remove(id).is_some() {
+            self.placements.remove(id);
+            self.topology.remove(id);
             self.observation_changes.mark(id.to_string());
         }
     }
@@ -435,6 +423,8 @@ impl WorkspaceRegistry {
     /// The checkout's lock marker belongs to the existing checkout and survives.
     pub(crate) fn remove_staged_adoption(&mut self, id: &str) {
         if self.workspaces.remove(id).is_some() {
+            self.placements.remove(id);
+            self.topology.remove(id);
             self.observation_changes.mark(id.to_string());
         }
     }
@@ -449,6 +439,10 @@ impl WorkspaceRegistry {
 
     pub fn get(&self, id: &str) -> Option<&Workspace> {
         self.workspaces.get(id).map(Arc::as_ref)
+    }
+
+    pub(crate) fn topology_revision(&self, id: &str) -> Option<TopologyRevision> {
+        self.topology.get(id).map(TopologyRegistration::revision)
     }
 
     pub fn record_git_repository(
@@ -562,6 +556,10 @@ impl WorkspaceRegistry {
         self.workspaces.clone()
     }
 
+    pub(crate) fn workspace_placements(&self) -> WorkspacePlacements {
+        self.placements.clone()
+    }
+
     /// A checkout can change HEAD without replacing its Ready workspace row.
     /// Include every alias resolved by the off-lock repository worker.
     pub(crate) fn record_git_mutations(&mut self, roots: &[PathBuf], version: u64) {
@@ -642,7 +640,12 @@ impl WorkspaceRegistry {
         self.storage_anchor.capture();
         // The name is user-facing text.  It must survive byte-for-byte in the
         // record, while only a bounded, portable derivative reaches a path.
-        let root = create_unique_dir(&project_root, &crate::worktree::slugify(name))?;
+        let root = create_unique_dir(
+            &self.storage_anchor,
+            &project_root,
+            &crate::worktree::slugify(name),
+            |path| fs::create_dir(path),
+        )?;
         if let Err(error) = fs::write(root.join(PENDING_MARKER_FILE), b"") {
             let _ = fs::remove_dir_all(&root);
             return Err(format!(
@@ -1429,15 +1432,27 @@ fn validate_segment(kind: &str, segment: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn create_unique_dir(parent: &Path, requested: &str) -> Result<PathBuf, String> {
+fn create_unique_dir(
+    storage: &crate::reclaim::containment::StorageAnchor,
+    parent: &Path,
+    requested: &str,
+    mkdir: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<PathBuf, String> {
     for suffix in 1_u64.. {
         let candidate = if suffix == 1 {
             parent.join(requested)
         } else {
             parent.join(format!("{requested}-{suffix}"))
         };
-        match fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
+        if check_workspace_cleanup(storage, &candidate)? {
+            continue;
+        }
+        match mkdir(&candidate) {
+            Ok(()) => {
+                if !check_workspace_cleanup_after_mkdir(storage, &candidate, true)? {
+                    return Ok(candidate);
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(format!("create workspace {}: {error}", candidate.display())),
         }
@@ -1445,9 +1460,82 @@ fn create_unique_dir(parent: &Path, requested: &str) -> Result<PathBuf, String> 
     unreachable!("an unbounded suffix sequence has an unused path")
 }
 
+fn check_workspace_cleanup(
+    storage: &crate::reclaim::containment::StorageAnchor,
+    root: &Path,
+) -> Result<bool, String> {
+    storage.checkout_cleanup_started(root).map_err(|error| {
+        format!(
+            "check workspace cleanup marker at {}: {error}",
+            root.display()
+        )
+    })
+}
+
+fn check_workspace_cleanup_after_mkdir(
+    storage: &crate::reclaim::containment::StorageAnchor,
+    root: &Path,
+    created: bool,
+) -> Result<bool, String> {
+    // Cleanup can mark and remove the old root between the first check and
+    // mkdir. Release our empty candidate when the second check cannot clear it.
+    let held = check_workspace_cleanup(storage, root);
+    if created && !matches!(held, Ok(false)) {
+        fs::remove_dir(root)
+            .map_err(|error| format!("release workspace candidate {}: {error}", root.display()))?;
+    }
+    held
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_allocator_rechecks_cleanup_after_mkdir() {
+        use crate::reclaim::containment::{StorageAnchor, WorkspaceBoundary};
+
+        let temp = tempfile::tempdir().unwrap();
+        let storage = temp.path().join("workspaces");
+        let project = storage.join("project");
+        let previous = project.join("quiet");
+        fs::create_dir_all(&previous).unwrap();
+        let anchor = StorageAnchor::new(&storage);
+        anchor.capture_workspace(&previous).unwrap();
+        let boundary = WorkspaceBoundary::new(anchor.clone(), &previous, Vec::new()).unwrap();
+        let created = create_unique_dir(&anchor, &project, "quiet", |candidate| {
+            if candidate == previous {
+                let guard = boundary.validate_removal().unwrap();
+                guard.mark_cleanup_started().unwrap();
+                guard
+                    .remove_workspace(&crate::reclaim::Budget::new(
+                        100,
+                        std::time::Duration::from_secs(30),
+                        Default::default(),
+                    ))
+                    .unwrap();
+            }
+            fs::create_dir(candidate)
+        })
+        .unwrap();
+        assert_eq!(created, project.join("quiet-2"));
+        assert!(created.is_dir());
+        assert!(!previous.exists());
+        assert!(anchor.checkout_cleanup_started(&previous).unwrap());
+    }
+
+    #[test]
+    fn workspace_allocator_stops_when_cleanup_lookup_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::write(&project, b"not a directory").unwrap();
+        let anchor = crate::reclaim::containment::StorageAnchor::new(temp.path());
+        let error = create_unique_dir(&anchor, &project, "quiet", |_| {
+            panic!("must confirm the cleanup marker is absent before mkdir")
+        })
+        .unwrap_err();
+        assert!(error.contains("check workspace cleanup marker"), "{error}");
+    }
 
     fn source(root: &Path, id: &str, mount: &str) -> WorkspaceSource {
         WorkspaceSource {

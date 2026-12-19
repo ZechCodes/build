@@ -1,4 +1,6 @@
 //! Display names and forward-looking source membership on an environment.
+use super::source_edits::EnvironmentSourceMove;
+use crate::app::projects::scoped_source_edit::SourceEditOperation;
 use crate::app::projects::{canonical_source_path, ProjectSource};
 use crate::app::{require_str, AppState};
 use serde_json::Value;
@@ -121,12 +123,26 @@ impl AppState {
     ) -> Result<(), String> {
         crate::app::fs::refuse_active_source(&source.path)?;
         self.refuse_source_shells_at(&source.path)?;
-        for project in self.environment_project_ids(id) {
-            self.refuse_moving_sources_under_workers(&project)?;
+        let projects = self.environment_project_ids(id);
+        self.refuse_source_move_during_reclaim(&projects, &source.path)?;
+        for project in &projects {
+            self.refuse_moving_sources_under_workers(project)?;
         }
         Ok(())
     }
     pub(crate) fn environment_remove_source(&mut self, params: &Value) -> Result<Value, String> {
+        if let Some(reply) =
+            self.defer_scoped_source_edit(SourceEditOperation::EnvironmentRemove, params)
+        {
+            return Ok(reply);
+        }
+        self.environment_remove_source_claimed(params)
+    }
+
+    pub(in crate::app) fn environment_remove_source_claimed(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, String> {
         let id = require_str(params, "environment_id")?;
         let source_id = require_str(params, "source_id")?;
         let source = self.environment_source(&id, &source_id)?;
@@ -134,10 +150,14 @@ impl AppState {
             return Err("an environment must have at least one source".into());
         }
         self.refuse_environment_source_move(&id, source)?;
-        let held = self.environment_project_ids(&id);
-        for project in &held {
-            self.source_moves.begin(project);
-        }
+        let held = EnvironmentSourceMove {
+            environment: id.clone(),
+            projects: self.environment_project_ids(&id),
+        };
+        held.begin(self);
+        let revision = self
+            .projects
+            .environment_source_topology_revision(&id, &source_id);
         let check_id = id.clone();
         let check_source = source_id.clone();
         self.commit_environment_configuration_checked(
@@ -153,12 +173,17 @@ impl AppState {
             None,
             vec![],
             move |app, result| {
-                for project in held {
-                    app.source_moves.end(&project);
-                }
+                held.end(app);
                 result
             },
             move |app| {
+                if app
+                    .projects
+                    .environment_source_topology_revision(&check_id, &check_source)
+                    != revision
+                {
+                    return Err("source changed while it was being edited".into());
+                }
                 app.refuse_environment_source_move(
                     &check_id,
                     app.environment_source(&check_id, &check_source)?,

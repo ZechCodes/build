@@ -29,7 +29,7 @@ pub(in crate::app) struct SnapshotObservations {
     plan_docs: BTreeMap<String, plan_docs::PlanDocObservation>,
     pub(in crate::app) observation_owners: crate::observation_changes::ChangeKeys,
     pub(in crate::app) observation_reservations: crate::observation_changes::ChangeKeys,
-    pending_owners: crate::observation_changes::ChangeKeys,
+    pub(in crate::app) pending_owners: crate::observation_changes::ChangeKeys,
     deferred_attention_notices: crate::observation_changes::ChangeKeys,
     ownership: ownership::RenderScopes,
     paths: imbl::OrdMap<PathBuf, PathBuf>,
@@ -50,8 +50,8 @@ pub(in crate::app) struct ProjectObservation {
 
 pub(in crate::app) struct ProjectSnapshotRefresh {
     version: u64,
-    rows: Vec<ProjectListRow>,
-    environments: Vec<environments::EnvironmentSnapshotRow>,
+    pub(in crate::app) rows: Vec<ProjectListRow>,
+    pub(in crate::app) environments: Vec<environments::EnvironmentSnapshotRow>,
     claims: Vec<crate::app::projects::ProjectSource>,
 }
 

@@ -413,6 +413,16 @@ pub struct SyncLock {
     path: PathBuf,
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_WAIT_WITNESS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_sync_lock_wait_witness(witness: impl FnOnce() + 'static) {
+    TEST_WAIT_WITNESS.with_borrow_mut(|slot| *slot = Some(Box::new(witness)));
+}
+
 fn held_checkouts() -> &'static (
     std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     std::sync::Condvar,
@@ -425,6 +435,10 @@ fn held_checkouts() -> &'static (
 }
 
 impl SyncLock {
+    pub(crate) fn identity(&self) -> &Path {
+        &self.path
+    }
+
     /// Acquire a set in common-Git-dir order, with aliases deduplicated.
     /// The whole acquisition has one bounded deadline; partial holds drop on failure.
     pub(crate) fn acquire_many(paths: &[PathBuf], within: Duration) -> Result<Vec<Self>, String> {
@@ -457,6 +471,10 @@ impl SyncLock {
         let mut guard = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut waited = false;
         while guard.contains(&path) {
+            #[cfg(test)]
+            if let Some(witness) = TEST_WAIT_WITNESS.with_borrow_mut(Option::take) {
+                witness();
+            }
             waited = true;
             let left = expiry.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
@@ -473,10 +491,14 @@ impl SyncLock {
 }
 
 pub(crate) fn sync_lock_identity(path: &Path) -> PathBuf {
+    observed_git_common_dir(path)
+        .unwrap_or_else(|| path.canonicalize().unwrap_or_else(|_| path.into()))
+}
+
+pub(crate) fn observed_git_common_dir(path: &Path) -> Option<PathBuf> {
     git2::Repository::open(path)
         .ok()
         .and_then(|repository| repository.commondir().canonicalize().ok())
-        .unwrap_or_else(|| path.canonicalize().unwrap_or_else(|_| path.into()))
 }
 
 impl Drop for SyncLock {

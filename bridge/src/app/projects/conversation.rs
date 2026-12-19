@@ -20,6 +20,9 @@ use crate::orchestrator::ActiveRun;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+mod binding_publication_tests;
+
 /// The directory project scratch space lives under, inside Build's own state
 /// directory. Unlike the router's scratch next to it, this one outlives every
 /// session that works in it: the conversation is durable, so its working root
@@ -116,8 +119,13 @@ impl AppState {
         if let Some(run_id) = self.project_conversation_owner(&project_id, &scratch) {
             // An owner a boot restored while the project's folder was away
             // is bound to no project; the project it stands for is this one.
-            self.projects
-                .bind_entity(run_id.clone(), project_id.clone());
+            if self.projects.project_id_of(&run_id) != Some(project_id.as_str()) {
+                self.projects
+                    .bind_entity(run_id.clone(), project_id.clone());
+                // An existing pin may need no roster save. Publish the binding
+                // here so the next dispatch cannot reserve the previous owner.
+                self.publish_read_metadata_only();
+            }
             self.ensure_project_pin(&run_id, None)?;
             return Ok(conversation(&project_id, &run_id));
         }

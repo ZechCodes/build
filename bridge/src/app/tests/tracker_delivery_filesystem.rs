@@ -71,7 +71,7 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
         sent.send((work, result)).unwrap();
     });
     let early = done.recv_timeout(std::time::Duration::from_millis(150));
-    assert_eq!(app.active_deferred_filesystem_jobs, 1);
+    assert_eq!(app.filesystem_job_count(), 1);
     let refusal = app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User);
     drop(held);
     running.join().unwrap();
@@ -82,7 +82,7 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
     assert_eq!(refusal, Err(crate::reclaim::BUSY.into()));
     let (work, result) = done.recv().unwrap();
     app.finish_prepared_task_delivery(work, result).unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     app.workspace_set_locked(&json!({"workspace_id":workspace,"locked":true}))
         .unwrap();
     app.workspace_rename(&json!({"workspace_id":workspace,"name":"renamed"}))

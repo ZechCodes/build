@@ -235,6 +235,7 @@ impl AppState {
             .remove(&params.upload_id)
             .expect("owned upload");
         Ok(self.defer_file(
+            vec![upload.root.clone()],
             move || {
                 #[cfg(test)]
                 super::service_test::service();
@@ -258,9 +259,11 @@ impl AppState {
                 .map_err(ApiError::classify)?,
         )?;
         let removed = self.take_idle_uploads(Instant::now());
+        let removed_paths: Vec<_> = removed.iter().map(|upload| upload.root.clone()).collect();
         if !caller.events_are_live() {
             // No staging can be dropped under app on an admission refusal.
             return Ok(self.defer_file(
+                removed_paths,
                 move || {
                     for upload in removed {
                         upload.dispose();
@@ -276,6 +279,7 @@ impl AppState {
             .count();
         if self.uploads.len() >= UPLOAD_TOTAL_LIMIT || owned >= UPLOAD_SESSION_LIMIT {
             return Ok(self.defer_file(
+                removed_paths,
                 move || {
                     for upload in removed {
                         upload.dispose();
@@ -290,6 +294,7 @@ impl AppState {
         }
         if params.size > UPLOAD_MAX_BYTES {
             return Ok(self.defer_file(
+                removed_paths,
                 move || {
                     for upload in removed {
                         upload.dispose();
@@ -323,7 +328,10 @@ impl AppState {
         self.uploads.insert(id.clone(), upload.clone());
         // Clean expired staging on the same off-lock preparation trip.
         let captured = target.clone();
+        let mut paths = removed_paths;
+        paths.push(target.recorded_root.clone());
         Ok(self.defer_file(
+            paths,
             move || {
                 for upload in removed {
                     upload.dispose();
@@ -349,7 +357,11 @@ impl AppState {
             self.uploads.remove(&id);
         }
         upload.cancel();
-        self.defer_file(move || upload.dispose(), |_app, ()| Err(error))
+        self.defer_file(
+            vec![upload.root.clone()],
+            move || upload.dispose(),
+            |_app, ()| Err(error),
+        )
     }
 
     fn start_upload_begin(
@@ -367,6 +379,7 @@ impl AppState {
         let work = upload.clone();
         let ledger = StagingLedger::for_process(&self.state_root);
         Ok(self.defer_file(
+            vec![prepared.root.clone()],
             move || {
                 #[cfg(test)]
                 super::service_test::service();
@@ -414,6 +427,7 @@ impl AppState {
             upload.validate_scope(app, &prepared.root)?;
             let work = upload.clone();
             Ok(app.defer_file(
+                vec![prepared.root.clone()],
                 move || {
                     let result = write_upload_chunk(&work, &params, &prepared.root);
                     if result.as_ref().is_err_and(|(_, fatal)| *fatal) {
@@ -467,6 +481,7 @@ impl AppState {
             let work = upload.clone();
             let root = prepared.root.clone();
             Ok(app.defer_file(
+                vec![root.clone()],
                 move || {
                     let result = finish_upload(&work, &root, reopened);
                     if result.as_ref().is_err_and(|(_, fatal)| *fatal) {

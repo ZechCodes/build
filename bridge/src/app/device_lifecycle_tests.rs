@@ -217,7 +217,7 @@ fn lifecycle_observation_read_job_does_not_fence_or_write_an_unchanged_registry(
     let before = dirty_generation(root.path());
     app.defer_project_list();
     let read = app.take_deferred().unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 1);
+    assert_eq!(app.filesystem_job_count(), 1);
     app.refresh_workspace_snapshot_observations();
     assert_registry_ready(&store);
     assert_eq!(
@@ -227,7 +227,7 @@ fn lifecycle_observation_read_job_does_not_fence_or_write_an_unchanged_registry(
     );
     app.apply_deferred("project.list", &json!({}), read.run())
         .unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
 }
 
 #[test]
@@ -297,14 +297,15 @@ fn lifecycle_observation_branch_change_marks_before_manifest_and_publishes_then_
 fn lifecycle_observation_unrelated_git_job_does_not_hold_an_existing_marker() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
-    app.defer_git_work(UnrelatedGitFixture, |_, _| Ok(json!({})), &json!({}), true);
+    app.defer_git_work(UnrelatedGitFixture, |_, _| Ok(json!({})), &json!({}), true)
+        .unwrap();
     let job = app.take_deferred().unwrap();
     app.mark_device_lifecycle_dirty().unwrap();
     app.settle_device_lifecycle();
     assert_registry_ready(&store);
     app.apply_deferred("fs.fixture", &json!({}), job.run())
         .unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     app.defer_watch(crate::app::runtime::deferred::WatchAnswer::Unsubscribed);
     let watch = app.take_deferred().unwrap();
     app.mark_device_lifecycle_dirty().unwrap();
@@ -333,7 +334,8 @@ impl crate::app::git::deferred::DeferredGitWork for RefusedRegistryHandoff {
     }
     fn invalidate(&self, _: &mut AppState) {}
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
-        app.defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true);
+        app.defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
+            .unwrap();
         Err("synthetic refused registry handoff".into())
     }
 }
@@ -357,7 +359,7 @@ fn device_fix_round_refused_registry_handoff_does_not_strand_its_fence() {
     ));
     assert!(app.deferred_work.is_none());
     assert_eq!(app.active_device_registry_jobs, 0);
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     assert_registry_ready(&store);
 }
 
@@ -384,11 +386,11 @@ fn lifecycle_observation_registry_job_settles_while_unrelated_read_remains_taken
         app.apply_deferred_stage("workspace.create", &params, job.run()),
         DeferredNext::Answered(Ok(_))
     ));
-    assert_eq!(app.active_deferred_filesystem_jobs, 1);
+    assert_eq!(app.filesystem_job_count(), 1);
     assert_registry_ready(&store);
     app.apply_deferred("project.list", &json!({}), read.run())
         .unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
 }
 
 fn row(root: &std::path::Path, kind: &str, key: &str) -> Option<serde_json::Value> {
@@ -402,6 +404,33 @@ fn row(root: &std::path::Path, kind: &str, key: &str) -> Option<serde_json::Valu
         .optional()
         .unwrap();
     raw.map(|raw| serde_json::from_str(&raw).unwrap())
+}
+
+#[test]
+fn two_overlapping_workspace_settles_publish_both_registry_rows() {
+    let (root, mut app, store) = fixture();
+    let work = ["First workspace", "Second workspace"].map(|name| {
+        let params = json!({"project_id":"proj-1","name":name});
+        let (answer, job) = app.dispatch_deferring("workspace.create", &params);
+        answer.unwrap();
+        (params, job.unwrap())
+    });
+    let settled = std::thread::scope(|scope| {
+        work.map(|(params, job)| scope.spawn(move || (params, job.run())))
+            .map(|thread| thread.join().unwrap())
+    });
+    let [first, second] = settled.map(|(params, done)| {
+        let reply = app
+            .apply_deferred("workspace.create", &params, done)
+            .unwrap();
+        reply["workspace_id"].as_str().unwrap().to_owned()
+    });
+    assert_ne!(first, second);
+    for (id, name) in [(&first, "First workspace"), (&second, "Second workspace")] {
+        let workspace = row(root.path(), "workspace", id).expect("workspace reached sync registry");
+        assert_eq!(workspace["name"], name);
+    }
+    assert_registry_ready(&store);
 }
 
 fn snapshot_frame(page: Option<&str>, limit: usize) -> crate::transport::Frame {

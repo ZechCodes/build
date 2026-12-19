@@ -2,6 +2,7 @@
 use super::AppState;
 use crate::api::writes::{ProgressState, WriteMetadata, WriteProgress};
 use crate::api::ApiError;
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::AppMutex;
 use crate::store::{
     MutationAdmission, MutationOwner, MutationRecord, MutationResource, StoreWriter,
@@ -446,24 +447,22 @@ impl AppState {
 }
 
 /// Keep archive out of the admission gap before the durable reservation exists.
-struct ArchiveAdmissionHold(Option<Arc<AppMutex>>);
+struct ArchiveAdmissionHold {
+    _filesystem: Option<FilesystemLease>,
+}
 impl ArchiveAdmissionHold {
     fn enter(state: &Arc<AppMutex>, method: &str, params: &Value) -> Result<Self, ApiError> {
         if method != "workspace.create" {
-            return Ok(Self(None));
+            return Ok(Self { _filesystem: None });
         }
         let mut app = state.lock().unwrap();
         app.guard_archived_rpc(method, params)?;
-        app.active_deferred_filesystem_jobs += 1;
-        Ok(Self(Some(Arc::clone(state))))
-    }
-}
-impl Drop for ArchiveAdmissionHold {
-    fn drop(&mut self) {
-        if let Some(state) = &self.0 {
-            let mut app = state.lock().unwrap_or_else(|poison| poison.into_inner());
-            app.active_deferred_filesystem_jobs =
-                app.active_deferred_filesystem_jobs.saturating_sub(1);
-        }
+        let lease = match params["project_id"].as_str() {
+            Some(project) => app.claim_project_filesystem(project),
+            None => app.claim_device_filesystem(),
+        };
+        Ok(Self {
+            _filesystem: Some(lease),
+        })
     }
 }

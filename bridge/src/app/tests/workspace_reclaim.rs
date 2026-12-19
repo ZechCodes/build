@@ -4,7 +4,7 @@
 use super::project_agent::{rooted, workspace};
 use super::tracker::{filed, tracked_with_origin};
 use super::*;
-use crate::app::AppMutex;
+use crate::app::{AppMutex, DeferredJob, DeferredNext};
 use crate::reclaim::{DigestSchedule, DigestTime, ReclaimPolicy};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -96,6 +96,24 @@ pub(super) fn linked_workspace() -> (tempfile::TempDir, Arc<AppMutex>, String, S
 
 pub(super) fn call(state: &Arc<AppMutex>, method: &str, params: Value) -> Value {
     state.lock().unwrap().handle(req(method, params))
+}
+
+pub(super) fn next_reclaim_work(
+    state: &AppMutex,
+    params: &Value,
+    work: DeferredJob,
+) -> DeferredJob {
+    let measured = work.run();
+    let next = state
+        .lock()
+        .unwrap()
+        .apply_deferred_stage("workspace.reclaim", params, measured);
+    match next {
+        DeferredNext::Again(work) => work,
+        DeferredNext::Answered(answer) => {
+            panic!("reclaim did not defer the next stage: {answer:?}")
+        }
+    }
 }
 
 pub(super) fn lifecycle(state: &Arc<AppMutex>, ws: &str) -> Value {

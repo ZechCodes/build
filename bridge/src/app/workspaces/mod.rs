@@ -4,7 +4,9 @@ use crate::app::projects::base_sync::{
 };
 use crate::app::{model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::{remove_directory_with_rift_root, Isolation};
-use crate::workspace::{Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource};
+use crate::workspace::{
+    ManifestPublication, Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource,
+};
 use crate::worktree::{copy_directory_with_rift_root, Worktree, WorktreeManager};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -16,6 +18,7 @@ mod deferred_creation;
 mod deletion;
 mod directories;
 mod discovery;
+pub(in crate::app) mod filesystem_claims;
 pub(in crate::app) mod git_initialization;
 pub(in crate::app) mod journal_creation;
 mod lock;
@@ -24,6 +27,7 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+mod removal_aliases;
 pub(in crate::app) mod scoped;
 mod secret_sources;
 mod sizes;
@@ -62,11 +66,20 @@ struct WorkspaceCreateWork {
     /// This includes replay from not_started; every Git error still needs unwind proof.
     no_prior_workspace_effects: bool,
     checkout_unwind: std::sync::Mutex<crate::worktree::CheckoutUnwind>,
+    _manifest_publication: ManifestPublication,
     #[cfg(test)]
     prepared_gate: Option<crate::app::OffLockGate>,
 }
 
 impl DeferredGitWork for WorkspaceCreateWork {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(
+            std::iter::once(self.workspace.root.as_path())
+                .chain(self.sources.iter().map(|source| source.path.as_path()))
+                .collect(),
+        )
+    }
+
     fn invalidates_on_error(&self) -> bool {
         true
     }
@@ -155,8 +168,11 @@ impl DeferredGitWork for WorkspaceCreateWork {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        if let Err(error) = app.workspaces.reload() {
-            eprintln!("reload workspaces after creation: {error}");
+        if let Err(error) = app
+            .workspaces
+            .reload_workspace(&self.workspace_id, &self.workspace.root)
+        {
+            eprintln!("reload workspace after creation: {error}");
         }
         if !self.unpublished {
             app.workspaces
@@ -473,6 +489,7 @@ impl AppState {
             }));
         }
 
+        self.refuse_conversation_in_removing_checkout(&workspace.root)?;
         let model_choice = model_choice_from(params, self.default_harness)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let active = crate::orchestrator::ActiveRun::workspace_conversation(
@@ -493,6 +510,26 @@ impl AppState {
             "entity_id": run_id,
             "run_id": run_id,
         }))
+    }
+
+    fn refuse_conversation_in_removing_checkout(&self, root: &Path) -> Result<(), String> {
+        if self.checkout_removal_blocks_writers(root) {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        // Cached workspace observations can predate an adopted alias retarget.
+        let physical = std::fs::canonicalize(root)
+            .map_err(|error| format!("workspace is unavailable: {error}"))?;
+        if self.checkout_removal_blocks_writers(&physical)
+            || !matches!(
+                self.workspaces
+                    .storage_anchor()
+                    .checkout_cleanup_started(&physical),
+                Ok(false)
+            )
+        {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        Ok(())
     }
 
     pub(crate) fn workspace_list(&mut self, params: &Value) -> Result<Value, String> {
@@ -969,6 +1006,7 @@ impl AppState {
                 observer: None,
                 no_prior_workspace_effects: false,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
                 #[cfg(test)]
                 prepared_gate: self.off_lock_workspace_prepared_gate.take(),
             }),
@@ -1176,7 +1214,7 @@ impl AppState {
             return Err("another filesystem operation is still running".to_string());
         }
         let workspace_id = require_str(params, "workspace_id")?;
-        if self.workspace_reserved(&workspace_id)
+        if self.workspace_manifest_busy(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
         {
             return Err(crate::reclaim::BUSY.to_string());
@@ -1216,6 +1254,7 @@ impl AppState {
                 observer: None,
                 no_prior_workspace_effects: false,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
                 #[cfg(test)]
                 prepared_gate: self.off_lock_workspace_prepared_gate.take(),
             }),

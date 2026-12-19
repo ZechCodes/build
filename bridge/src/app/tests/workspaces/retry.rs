@@ -145,6 +145,37 @@ fn retry(fixture: &mut RetryFixture) -> Value {
 }
 
 #[test]
+fn retry_cannot_claim_a_failed_workspace_while_its_deletion_is_pending() {
+    let mut f = fixture(false);
+    let params = json!({"workspace_id": f.workspace_id});
+    let (answer, removing) = f.state.dispatch_deferring("workspace.delete", &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let removing = removing.expect("deletion must defer its filesystem work");
+    let (refused, retry) = f.state.dispatch_deferring("workspace.retry", &params);
+
+    let disk = WorkspaceRegistry::load(f.state.workspaces.root()).unwrap();
+    assert_eq!(
+        disk.get(&f.workspace_id).unwrap().status,
+        WorkspaceStatus::Failed,
+        "retry replaced the manifest before deletion settled: {refused:?}"
+    );
+    assert!(retry.is_none());
+    assert_eq!(refused.unwrap_err().code(), "busy");
+    assert_eq!(
+        f.state.workspaces.get(&f.workspace_id).unwrap().status,
+        WorkspaceStatus::Failed
+    );
+    kept(&f);
+
+    let result = f
+        .state
+        .apply_deferred("workspace.delete", &params, removing.run())
+        .unwrap();
+    assert_eq!(result["deleted"], true);
+    assert!(!f.workspace_root.exists());
+}
+
+#[test]
 fn retry_ignores_an_unrelated_unborn_source_with_sync_off() {
     let mut fixture = fixture(false);
     let unborn = fixture.root.join("unborn");

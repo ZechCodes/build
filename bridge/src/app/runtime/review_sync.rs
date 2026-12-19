@@ -1,4 +1,5 @@
 //! Daemon registration and post-persistence invalidation only.
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::{BoardLists, Kind};
 use crate::reviews::sync::{self, ReviewSyncHandle};
@@ -58,7 +59,9 @@ impl AppState {
 
 /// Held through Git reconciliation, persistence and publication. It closes
 /// the archive race without holding the app mutex over Git or SQL work.
-struct ReviewSyncLease(Weak<AppMutex>);
+struct ReviewSyncLease {
+    _filesystem: FilesystemLease,
+}
 impl ReviewSyncLease {
     fn enter(state: &Weak<AppMutex>, key: &str) -> Option<Self> {
         let shared = state.upgrade()?;
@@ -70,17 +73,11 @@ impl ReviewSyncLease {
         {
             return None;
         }
-        app.active_deferred_filesystem_jobs += 1;
-        Some(Self(state.clone()))
-    }
-}
-impl Drop for ReviewSyncLease {
-    fn drop(&mut self) {
-        if let Some(state) = self.0.upgrade() {
-            let mut app = state.lock().unwrap_or_else(|poison| poison.into_inner());
-            app.active_deferred_filesystem_jobs =
-                app.active_deferred_filesystem_jobs.saturating_sub(1);
-        }
+        let lease = match app.project_id_for_archive_key(key) {
+            Some(project) => app.claim_project_filesystem(&project),
+            None => app.claim_device_filesystem(),
+        };
+        Some(Self { _filesystem: lease })
     }
 }
 
@@ -106,7 +103,7 @@ mod tests {
         assert_eq!(refusal.code(), "conflict");
         drop(lease);
         let mut app = shared.lock().unwrap();
-        assert_eq!(app.active_deferred_filesystem_jobs, 0);
+        assert_eq!(app.filesystem_job_count(), 0);
         app.projects.at_mut(0).archived_at = Some(1);
         drop(app);
         assert!(ReviewSyncLease::enter(&weak, &key).is_none());

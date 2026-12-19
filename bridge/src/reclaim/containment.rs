@@ -4,6 +4,7 @@
 
 use super::artifacts::Artifact;
 use super::Budget;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::Metadata;
@@ -28,6 +29,26 @@ impl FileId {
             inode: metadata.ino(),
         }
     }
+}
+
+const CLEANUP_MARKER_PREFIX: &str = ".build-workspace-removing-";
+
+pub(crate) fn is_cleanup_marker(name: &OsStr) -> bool {
+    name.as_bytes()
+        .strip_prefix(CLEANUP_MARKER_PREFIX.as_bytes())
+        .is_some_and(|digest| {
+            digest.len() == 64
+                && digest
+                    .iter()
+                    .all(|&byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+fn cleanup_marker(root_name: &OsStr) -> OsString {
+    OsString::from(format!(
+        "{CLEANUP_MARKER_PREFIX}{:x}",
+        Sha256::digest(root_name.as_bytes())
+    ))
 }
 
 /// The storage directory the registry was configured to own. Its inode is
@@ -57,6 +78,41 @@ impl StorageAnchor {
             if metadata.is_dir() {
                 let _ = self.identity.set(FileId::of(&metadata));
             }
+        }
+    }
+
+    /// Whether removal started on the managed workspace containing this
+    /// path. The marker lives beside the root and reserves its name until
+    /// durable settlement, even once the root is gone. A failed observation
+    /// must be propagated to callers that need to allocate or open a checkout.
+    pub(crate) fn checkout_cleanup_started(&self, path: &Path) -> io::Result<bool> {
+        let Ok(relative) = path
+            .strip_prefix(&self.canonical)
+            .or_else(|_| path.strip_prefix(&self.raw))
+        else {
+            return Ok(false);
+        };
+        if !normal_components(relative) {
+            return Err(refused());
+        }
+        let mut parts = relative.iter();
+        let Some((project, workspace)) = parts.next().zip(parts.next()) else {
+            return Ok(false);
+        };
+        let lookup = || {
+            let storage = open_absolute(&self.canonical)?;
+            if let Some(expected) = self.identity.get() {
+                if *expected != file_id(storage.as_raw_fd())? {
+                    return Err(refused());
+                }
+            }
+            let project = open_child(storage.as_raw_fd(), project)?;
+            child_stat(project.as_raw_fd(), &cleanup_marker(workspace))
+        };
+        match lookup() {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
@@ -229,6 +285,17 @@ pub struct ValidatedBoundary {
     expected_root: PathBuf,
 }
 
+pub(crate) struct CheckoutCleanupMarker {
+    project: std::fs::File,
+    name: OsString,
+}
+
+impl CheckoutCleanupMarker {
+    pub(crate) fn clear(self) -> io::Result<()> {
+        unlink_child(self.project.as_raw_fd(), &self.name, true)
+    }
+}
+
 impl ValidatedBoundary {
     pub fn expected_root(&self) -> &Path {
         &self.expected_root
@@ -388,6 +455,17 @@ impl ValidatedBoundary {
             freed += bytes;
         }
         freed
+    }
+
+    /// Persist the delivery hold before the first destructive step. A
+    /// retry can reopen the same marker through the pinned project directory.
+    pub(crate) fn mark_cleanup_started(&self) -> io::Result<CheckoutCleanupMarker> {
+        self.ensure_current()?;
+        let name = cleanup_marker(&self.root_name);
+        let project = std::fs::File::from(self.project.try_clone()?);
+        child_directory(project.as_raw_fd(), &name, true)?;
+        project.sync_all()?;
+        Ok(CheckoutCleanupMarker { project, name })
     }
 
     /// Remove the tree while leaving its manifest discoverable if cleanup

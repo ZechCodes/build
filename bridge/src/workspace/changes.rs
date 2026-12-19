@@ -8,6 +8,8 @@ pub(super) struct WorkspaceMutation<'a> {
     before: Workspace,
     current: &'a mut Workspace,
     changes: &'a ChangeKeys,
+    placements: &'a WorkspacePlacements,
+    topology: &'a mut HashMap<String, TopologyRegistration>,
 }
 
 impl Deref for WorkspaceMutation<'_> {
@@ -29,7 +31,10 @@ impl Drop for WorkspaceMutation<'_> {
         // A failed save that rolls its candidate back emits nothing. Mutators
         // that retain real checkpoint/physical changes keep their old semantics.
         if self.before != *self.current {
+            self.placements.upsert(self.current);
             self.changes.mark(self.id.clone());
+            self.topology
+                .insert(self.id.clone(), TopologyRegistration::default());
         }
     }
 }
@@ -53,6 +58,8 @@ impl WorkspaceRegistry {
             before: current.clone(),
             current,
             changes: &self.observation_changes,
+            placements: &self.placements,
+            topology: &mut self.topology,
         })
     }
 
@@ -65,7 +72,10 @@ impl WorkspaceRegistry {
             self.name_requests.remove(&workspace.id);
         }
         if self.workspaces.get(&workspace.id) != Some(&workspace) {
+            self.placements.upsert(&workspace);
             self.observation_changes.mark(workspace.id.clone());
+            self.topology
+                .insert(workspace.id.clone(), TopologyRegistration::default());
             self.workspaces.insert(workspace.id.clone(), workspace);
         }
     }
@@ -77,8 +87,18 @@ impl WorkspaceRegistry {
         let refresh_legacy = loaded.is_some();
         let legacy = self.root.join(".legacy");
         let mut previous = std::mem::take(&mut self.workspaces);
-        let mut rows = WorkspaceRows::new();
-        for (id, mut workspace) in loaded.unwrap_or_default() {
+        // reload() captured the active IDs before reading disk. Preserve
+        // their prior rows even when a worker dropped its lease meanwhile.
+        let mut rows: WorkspaceRows = self
+            .manifest_publications
+            .keys()
+            .filter_map(|id| previous.remove(id).map(|row| (id.clone(), row)))
+            .collect();
+        let loaded = loaded
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(id, _)| !self.manifest_publications.contains_key(id));
+        for (id, mut workspace) in loaded {
             if !workspace.managed {
                 refresh_adopted_record(&mut workspace, &legacy);
             }
@@ -86,6 +106,8 @@ impl WorkspaceRegistry {
                 Some(old) if *old == workspace => old,
                 _ => {
                     self.observation_changes.mark(id.clone());
+                    self.topology
+                        .insert(id.clone(), TopologyRegistration::default());
                     Arc::new(workspace)
                 }
             };
@@ -93,11 +115,14 @@ impl WorkspaceRegistry {
         }
         for (id, mut workspace) in previous {
             if workspace.managed {
+                self.topology.remove(&id);
                 self.observation_changes.mark(id);
             } else {
                 if refresh_legacy && refresh_adopted_record(Arc::make_mut(&mut workspace), &legacy)
                 {
                     self.observation_changes.mark(id.clone());
+                    self.topology
+                        .insert(id.clone(), TopologyRegistration::default());
                 }
                 rows.insert(id, workspace);
             }
@@ -106,6 +131,7 @@ impl WorkspaceRegistry {
             rows.get(id)
                 .is_some_and(|workspace| workspace.waiting_for_name)
         });
+        self.placements.reconcile(&rows);
         self.workspaces = rows;
     }
 }

@@ -80,6 +80,14 @@ fn safe_project(fixture: &mut Fixture) -> (String, PathBuf) {
     (id, source)
 }
 
+fn create_safe_workspace(app: &mut AppState, project: &str) -> Value {
+    let params = json!({"project_id":project,"name":"safe","isolation":"worktree"});
+    let (reply, job) = app.dispatch_deferring("workspace.create", &params);
+    reply.unwrap();
+    app.apply_deferred("workspace.create", &params, job.unwrap().run())
+        .unwrap()
+}
+
 #[test]
 fn secrets_workspace_create_refuses_existing_ancestor_source_before_reservation() {
     let mut fixture = fixture();
@@ -104,11 +112,7 @@ fn secrets_workspace_create_refuses_existing_ancestor_source_before_reservation(
 fn secrets_workspace_safe_sibling_still_materializes() {
     let mut fixture = fixture();
     let (project, _) = safe_project(&mut fixture);
-    fixture
-        .app
-        .workspace_create(&json!({"project_id":project,"name":"safe","isolation":"worktree"}))
-        .unwrap();
-    let result = run_pending(&mut fixture.app).unwrap();
+    let result = create_safe_workspace(&mut fixture.app, &project);
     let copied = Path::new(result["directories"][0]["path"].as_str().unwrap());
     assert_eq!(
         fs::read(copied.join("kept.txt")).unwrap(),
@@ -121,11 +125,7 @@ fn secrets_workspace_safe_sibling_still_materializes() {
 fn secrets_workspace_local_directory_admission_refuses_source_id_and_raw_vault_path() {
     let mut fixture = fixture();
     let (project, _) = safe_project(&mut fixture);
-    fixture
-        .app
-        .workspace_create(&json!({"project_id":project,"name":"safe","isolation":"worktree"}))
-        .unwrap();
-    let result = run_pending(&mut fixture.app).unwrap();
+    let result = create_safe_workspace(&mut fixture.app, &project);
     let workspace_id = result["workspace_id"].as_str().unwrap();
     let manifest = Path::new(result["root"].as_str().unwrap()).join(MANIFEST_FILE);
     let mut sources = fixture.app.projects.get(&project).unwrap().sources.clone();
@@ -218,17 +218,19 @@ fn secrets_offlock_workspace_copy_rechecks_redirected_source() {
 fn secrets_offlock_added_directory_rechecks_redirected_local_path() {
     let mut fixture = fixture();
     let (project, _) = safe_project(&mut fixture);
-    fixture
+    let workspace = create_safe_workspace(&mut fixture.app, &project);
+    let workspace_id = workspace["workspace_id"].as_str().unwrap();
+    let visible = fixture
         .app
-        .workspace_create(&json!({"project_id":project,"name":"safe","isolation":"worktree"}))
+        .workspace_get(&json!({"workspace_id": workspace_id}))
         .unwrap();
-    let workspace = run_pending(&mut fixture.app).unwrap();
+    assert_eq!(visible["workspace_id"], workspace_id);
     let extra = fixture._dir.path().join("synthetic-extra-source");
     fs::create_dir(&extra).unwrap();
     fs::write(extra.join("kept.txt"), b"synthetic extra content").unwrap();
     fixture
         .app
-        .workspace_add_directory(&json!({"workspace_id":workspace["workspace_id"],"path":extra}))
+        .workspace_add_directory(&json!({"workspace_id":workspace_id,"path":extra}))
         .unwrap();
     fs::rename(&extra, extra.with_extension("original")).unwrap();
     std::os::unix::fs::symlink(&fixture.source, &extra).unwrap();

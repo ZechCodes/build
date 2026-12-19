@@ -98,6 +98,19 @@ impl Fixture {
 }
 
 #[test]
+fn project_repoint_releases_git_before_settlement() {
+    let mut f = Fixture::new();
+    let outcome = f.prepared_repoint();
+    let lease = crate::source_sync::SyncLock::acquire(&f.original, std::time::Duration::ZERO);
+    assert!(
+        lease.is_some(),
+        "Git was still reserved during source settlement"
+    );
+    drop(lease);
+    assert!(f.app.apply_lifecycle(outcome).is_ok());
+}
+
+#[test]
 fn repoint_settlement_refuses_concurrent_effective_duplicate() {
     let mut f = Fixture::new();
     let repoint = f.prepared_repoint();

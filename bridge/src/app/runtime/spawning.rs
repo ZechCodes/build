@@ -270,6 +270,9 @@ fn claim_available_spawn<'a>(
 ) -> Result<SpawnAdmission<'a>, StartFailure> {
     let mut checked = None;
     loop {
+        if app.checkout_removal_blocks_writers(&key.root) {
+            return Err(StartFailure::Deferred(crate::reclaim::BUSY.into()));
+        }
         app.refuse_archived_entity(request.owner)
             .map_err(StartFailure::Deferred)?;
         app.refuse_run_recovery(request.owner)
@@ -641,7 +644,7 @@ pub(in crate::app) fn open_agent_session(
     let ReservedSpawn { plan, holding } = reserved;
     let owner = &holding.owner;
     let agent_id = &holding.agent_id;
-    let context = {
+    let (context, storage) = {
         let app = state.lock_spawn(timer, key, owner, agent_id, |_| true);
         if !spawn_target_exists(
             &app,
@@ -655,17 +658,26 @@ pub(in crate::app) fn open_agent_session(
             holding.abandon(state, (), timer);
             return Ok(None);
         }
-        if crate::router::is_router_agent(agent_id) {
+        let context = if crate::router::is_router_agent(agent_id) {
             Ok(None)
         } else {
             agent_recovery_context(&app, owner, agent_id).map(Some)
-        }
+        };
+        (context, app.workspaces.storage_anchor())
     };
     let choice = plan.model_choice.clone();
     let recovery_context = match context {
         Ok(context) => context,
         Err(error) => return Err(holding.abandon(state, StartFailure::Failed(error), timer)),
     };
+    if !crate::router::is_router_agent(agent_id)
+        && !matches!(storage.checkout_cleanup_started(&key.root), Ok(false))
+    {
+        // Filesystem removal can finish even when the owner's durable delete
+        // fails. Keep its turn available for recovery without recreating files.
+        let deferred = StartFailure::Deferred("Agent checkout is unavailable".into());
+        return Err(holding.abandon(state, deferred, timer));
+    }
     let cwd = plan.cwd.clone();
     let stands_in = cwd.clone();
     let opened = plan.probe_and_scaffold().and_then(|ready| {

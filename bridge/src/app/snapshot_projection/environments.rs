@@ -6,7 +6,7 @@ use crate::isolation::{Isolation, IsolationAvailability};
 
 /// Immutable inputs captured by the maintenance producer before filesystem work.
 #[derive(Clone, Eq)]
-pub(super) struct EnvironmentSnapshotRow {
+pub(in crate::app) struct EnvironmentSnapshotRow {
     pub(super) id: String,
     pub(super) sources: Vec<ProjectSource>,
     worktrees_root: PathBuf,

@@ -22,6 +22,60 @@ fn completed_run_stat_refresh_is_published_before_snapshot_reads() {
     assert_changed_run_stat_is_published(true);
 }
 
+#[test]
+fn workspace_summary_refresh_publishes_without_rebuilding_watch_roots() {
+    let (home, repository) = init_repo();
+    let mut app = qa_state(&repository, home.path());
+    let project = app.project_at(0).id.clone();
+    let created = app.handle(req(
+        "workspace.create",
+        json!({"project_id": project, "name": "summary publication", "isolation": "worktree"}),
+    ));
+    assert_eq!(created["ok"], true, "{created}");
+    let workspace = created["result"]["workspace_id"].as_str().unwrap();
+    let repositories = app
+        .workspaces
+        .get(workspace)
+        .unwrap()
+        .directories
+        .iter()
+        .filter(|directory| directory.is_git)
+        .map(|directory| directory.path.clone())
+        .collect::<Vec<_>>();
+    app.sync_workspace_summaries(&[(workspace.to_string(), repositories.clone())]);
+    let claim = app.claim_diff_refresh_for_test(DiffCacheKey::WorkspaceSummary(
+        workspace.to_string(),
+        repositories.clone(),
+    ));
+    let summary = json!({"pushes": 2, "dirty": true});
+    let revision = app.changes.board_revision();
+
+    let (_, work) = crate::workspace::warm_work_counts::measure(|| {
+        app.publish_diff_refresh(
+            claim,
+            Some(DiffCacheEntry::WorkspaceSummary {
+                workspace_id: workspace.to_string(),
+                repositories,
+                summary: summary.clone(),
+            }),
+        );
+    });
+
+    let board = app.read_view.load().get_owned("board.list", "").unwrap();
+    let row = board["workspace_summaries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["workspace_id"] == workspace)
+        .expect("the finished refresh is published with its workspace ID");
+    assert_eq!(row["work_summary"], summary);
+    assert!(app.changes.board_revision() > revision);
+    assert!(
+        work.invocations.is_empty(),
+        "cache settlement recomputed watcher roots: {work:?}"
+    );
+}
+
 fn assert_changed_run_stat_is_published(claimed_refresh: bool) {
     let (home, repository) = init_repo();
     let mut state = qa_state(&repository, home.path());

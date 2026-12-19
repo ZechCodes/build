@@ -2,6 +2,7 @@ use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::AppState;
 use crate::lifecycle::{PendingRow, Performed, WorktreeMutation};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub trait LifecycleSettlement<O>: Send + 'static {
@@ -52,7 +53,10 @@ trait ApplyLifecycle: Send {
     fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String>;
 }
 
-pub struct WorktreeLifecycleJob(Box<dyn DeferredLifecycle>);
+pub struct WorktreeLifecycleJob {
+    work: Box<dyn DeferredLifecycle>,
+    filesystem_paths: Option<Vec<PathBuf>>,
+}
 pub struct LifecycleOutcome(Box<dyn ApplyLifecycle>);
 
 impl<T, S> DeferredLifecycle for PendingLifecycle<T, S>
@@ -112,7 +116,15 @@ where
 
 impl WorktreeLifecycleJob {
     pub fn run(self) -> LifecycleOutcome {
-        self.0.run()
+        self.work.run()
+    }
+
+    pub(in crate::app) fn set_filesystem_paths(&mut self, paths: Vec<PathBuf>) {
+        self.filesystem_paths = Some(paths);
+    }
+
+    pub(in crate::app) fn filesystem_paths(&self) -> Option<&[PathBuf]> {
+        self.filesystem_paths.as_deref()
     }
 }
 impl LifecycleOutcome {
@@ -131,13 +143,14 @@ where
     T: WorktreeMutation,
     S: LifecycleSettlement<T::Output>,
 {
-    WorktreeLifecycleJob(Box::new(PendingLifecycle {
-        reservation,
-        task,
-        settlement,
-        #[cfg(test)]
-        gate: None,
-    }))
+    WorktreeLifecycleJob {
+        work: Box::new(PendingLifecycle {
+            reservation,
+            task,
+            settlement,
+        }),
+        filesystem_paths: None,
+    }
 }
 
 #[cfg(test)]
@@ -151,10 +164,13 @@ where
     T: WorktreeMutation,
     S: LifecycleSettlement<T::Output>,
 {
-    WorktreeLifecycleJob(Box::new(PendingLifecycle {
-        reservation,
-        task,
-        settlement,
-        gate,
-    }))
+    WorktreeLifecycleJob {
+        work: Box::new(PendingLifecycle {
+            reservation,
+            task,
+            settlement,
+            gate,
+        }),
+        filesystem_paths: None,
+    }
 }

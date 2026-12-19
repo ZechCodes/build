@@ -64,7 +64,7 @@ impl WorkspaceRegistry {
         self.validate_delivery_reservation(reserved)?;
         let journal = self.root.join(".delivery-reservations").join(&reserved.id);
         remember_reservation(&journal, reserved)?;
-        create_owned_container(reserved)?;
+        create_owned_container(&self.storage_anchor, reserved)?;
         let manifest = reserved.root.join(MANIFEST_FILE);
         let mut workspace = if manifest.exists() {
             let bytes = fs::read(&manifest).map_err(|error| error.to_string())?;
@@ -169,14 +169,24 @@ fn remember_reservation(journal: &Path, reserved: &Workspace) -> Result<(), Stri
     atomic_write(journal, &bytes).map_err(|error| error.to_string())
 }
 
-fn create_owned_container(reserved: &Workspace) -> Result<(), String> {
+fn create_owned_container(
+    storage: &crate::reclaim::containment::StorageAnchor,
+    reserved: &Workspace,
+) -> Result<(), String> {
+    if check_workspace_cleanup(storage, &reserved.root)? {
+        return Err(crate::reclaim::BUSY.into());
+    }
     fs::create_dir_all(reserved.root.parent().ok_or("workspace has no parent")?)
         .map_err(|error| error.to_string())?;
-    match fs::create_dir(&reserved.root) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.to_string()),
+    let created = match fs::create_dir(&reserved.root) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(error.to_string()),
+    };
+    if check_workspace_cleanup_after_mkdir(storage, &reserved.root, created)? {
+        return Err(crate::reclaim::BUSY.into());
     }
+    Ok(())
 }
 
 fn verify_reserved_identity(reserved: &Workspace, existing: &Workspace) -> Result<(), String> {
@@ -231,7 +241,7 @@ impl WorkspaceRegistry {
             )
             .map_err(|e| e.to_string())?;
         }
-        create_owned_container(reserved)?;
+        create_owned_container(&self.storage_anchor, reserved)?;
         // Private creation has no manifest until publication. The same marker
         // legacy creation uses makes Git qualify each source registration by
         // its workspace rather than reusing the source mount's name.

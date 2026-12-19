@@ -7,6 +7,8 @@ use crate::isolation::Isolation;
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 type Finish = Box<dyn FnOnce(&mut AppState, Result<Value, String>) -> Result<Value, String> + Send>;
 type Validate =
@@ -23,13 +25,14 @@ struct ConfigurationProbe {
     roots: Vec<PathBuf>,
     cloned_paths: Vec<PathBuf>,
     clock: crate::app::read_view::ReadViewSlot,
+    origin_clock: Option<Arc<AtomicU64>>,
     #[cfg(test)]
     gate: Option<crate::app::OffLockGate>,
 }
 struct ConfigurationObserved {
     refresh: RenderedProjectSnapshotRefresh,
     changed_roots: Vec<PathBuf>,
-    _held: Vec<crate::source_sync::SyncLock>,
+    origin_revision: Option<u64>,
 }
 impl WorktreeMutation for ConfigurationProbe {
     type Output = ConfigurationObserved;
@@ -38,7 +41,7 @@ impl WorktreeMutation for ConfigurationProbe {
         if let Some(gate) = &self.gate {
             gate.arrive();
         }
-        let held = if self.cloned_paths.is_empty() {
+        let _held = if self.cloned_paths.is_empty() {
             vec![]
         } else {
             crate::source_sync::SyncLock::acquire_many(
@@ -62,7 +65,7 @@ impl WorktreeMutation for ConfigurationProbe {
             output: ConfigurationObserved {
                 refresh,
                 changed_roots,
-                _held: held,
+                origin_revision: self.origin_clock.map(|clock| clock.load(Ordering::Acquire)),
             },
         })
     }
@@ -101,6 +104,15 @@ impl ConfigurationSettlement {
         {
             return Err("stale unversioned mutation: environment configuration changed while checking it; retry the edit".into());
         }
+        if observed
+            .origin_revision
+            .is_some_and(|revision| revision != app.projects.source_origin_revision())
+        {
+            return Err("stale unversioned mutation: repository remotes changed while checking clone claims; retry the edit".into());
+        }
+        for project in &self.live_projects {
+            crate::app::projects::assert_source_project_scope(project);
+        }
         self.validate
             .take()
             .expect("configuration validation runs once")(app, &observed.refresh)?;
@@ -119,6 +131,8 @@ impl ConfigurationSettlement {
             app.persist_config(&config)?;
         }
         self.prospective.swap(&mut app.projects, &self.environment);
+        self.prospective
+            .publish_source_topology_changes(&mut app.projects);
         app.swap_configuration_observations(&mut observations);
         if let Some(projection) = projection {
             app.publish_prepared_snapshot_projection(projection);
@@ -226,6 +240,9 @@ impl AppState {
         if !checks.cloned_paths.is_empty() {
             refresh = refresh.include_source_claims(self.projects.registered_sources());
         }
+        let filesystem_paths = checks.cloned_paths.is_empty().then(Vec::new);
+        let origin_clock =
+            (!checks.cloned_paths.is_empty()).then(|| self.projects.source_origin_clock());
         let roots = self.capture_repository_roots();
         let probe = ConfigurationProbe {
             refresh,
@@ -235,6 +252,7 @@ impl AppState {
             roots,
             cloned_paths: checks.cloned_paths,
             clock: self.read_view.clone(),
+            origin_clock,
             #[cfg(test)]
             gate: self.off_lock_environment_probe_gate.clone(),
         };
@@ -246,9 +264,12 @@ impl AppState {
             finish: Box::new(finish),
             validate: Some(checks.validate),
         };
-        let job = self.lifecycle_job(reservation, probe, move |app: &mut AppState, result| {
+        let mut job = self.lifecycle_job(reservation, probe, move |app: &mut AppState, result| {
             settlement.settle(app, result)
         });
+        if let Some(paths) = filesystem_paths {
+            job.set_filesystem_paths(paths);
+        }
         self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
         Ok(Value::Null)
     }
@@ -283,11 +304,17 @@ impl AppState {
         );
         let previous = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         let mut prospective = ProjectConfiguration::capture_environment(&self.projects, id);
-        if let Err(error) = change(&mut self.projects) {
+        let staged = self
+            .projects
+            .without_source_topology_publication(|projects| {
+                change(projects)?;
+                projects.refresh_environment_projects(id);
+                Ok(())
+            });
+        if let Err(error) = staged {
             prospective.swap(&mut self.projects, id);
             return Err(error);
         }
-        self.projects.refresh_environment_projects(id);
         let refresh = self.capture_project_snapshot_refresh();
         prospective.swap(&mut self.projects, id);
         Ok((previous, prospective, refresh, row))

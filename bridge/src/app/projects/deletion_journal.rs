@@ -1,10 +1,12 @@
 //! Deletion is admitted under the app lock; evidence and durable work run on
 //! the existing deferred lane. Every continuation checks its per-project claim.
 use crate::app::scopes::ScopeKey;
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::store::{ProjectDeletion, ProjectDeletionPlan, Store};
+use crate::workspace::ManifestPublication;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod admission;
 mod execution;
@@ -21,6 +23,8 @@ use inventory::{capture_plan_inventory, inventory_unchanged};
 struct DeletionOperation {
     id: String,
     token: String,
+    _filesystem: Option<FilesystemLease>,
+    _manifest_publications: Vec<ManifestPublication>,
 }
 impl DeletionOperation {
     fn check(&self, app: &AppState) -> Result<(), String> {
@@ -88,13 +92,37 @@ impl AppState {
         let operation = DeletionOperation {
             id: id.into(),
             token: uuid::Uuid::new_v4().to_string(),
+            _filesystem: None,
+            _manifest_publications: Vec::new(),
         };
         self.project_deletion_operations
             .insert(operation.id.clone(), operation.token.clone());
         Ok(operation)
     }
-    fn claim_deletion(&mut self, plan: &ProjectDeletionPlan) -> Result<DeletionOperation, String> {
-        let operation = self.claim_deletion_operation(&plan.project_id)?;
+    fn claim_deletion<'a>(
+        &mut self,
+        plan: &ProjectDeletionPlan,
+        checkouts: impl IntoIterator<Item = (&'a Path, &'a Path)>,
+    ) -> Result<DeletionOperation, String> {
+        if self.workspace_reclaim_overlaps(&plan.roots) {
+            return Err(crate::reclaim::RESERVED.into());
+        }
+        let (sources, paths): (Vec<_>, Vec<_>) = checkouts
+            .into_iter()
+            .map(|(source, checkout)| (source.to_owned(), checkout.to_owned()))
+            .unzip();
+        let mut roots = plan.roots.clone();
+        roots.extend(paths);
+        let filesystem = self
+            .claim_project_removal_filesystem(&plan.project_id, &roots, &sources)
+            .ok_or(crate::reclaim::BUSY)?;
+        let mut operation = self.claim_deletion_operation(&plan.project_id)?;
+        operation._filesystem = Some(filesystem);
+        operation._manifest_publications = plan
+            .workspace_ids
+            .iter()
+            .map(|id| self.workspaces.hold_manifest_publication(id))
+            .collect();
         self.project_deletion_provisional
             .insert(plan.project_id.clone(), plan.clone());
         self.refresh_deletion_fences();
@@ -150,7 +178,14 @@ impl AppState {
             }
             return Ok(Some(reply));
         }
-        let operation = self.claim_deletion(&deletion.plan)?;
+        let operation = self.claim_deletion(
+            &deletion.plan,
+            deletion
+                .plan
+                .checkouts
+                .iter()
+                .map(|checkout| (checkout.source.as_path(), checkout.path.as_path())),
+        )?;
         self.defer_project_deletion(preparation::PrepareDeletion::resume(
             self, deletion, operation,
         )?);
@@ -283,8 +318,8 @@ impl DeletionFailure {
     }
 }
 
-/// Project fences, rather than the generic device-wide filesystem exclusion,
-/// protect every deletion stage. Other jobs keep their existing exclusion.
+/// Each operation owns its planned filesystem footprint and retains its
+/// project fence. Individual stages need no additional generic lease.
 struct ScopedDeletion<T>(T);
 impl<T: crate::app::git::deferred::DeferredGitWork> crate::app::git::deferred::DeferredGitWork
     for ScopedDeletion<T>

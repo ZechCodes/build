@@ -600,7 +600,7 @@ fn routed(
     };
     #[cfg(test)]
     timer.mark_request("dispatch_end");
-    let dispatched = match deferred {
+    let (dispatched, released_removal_hold) = match deferred {
         // THE POINT OF ALL THIS: seconds to minutes of git — a status walk, a
         // fetch, a merge, a `git worktree remove` of a six-gigabyte checkout —
         // with every other frame, every terminal pump and the relay's own read
@@ -613,21 +613,25 @@ fn routed(
             timer.mark_request("external_end");
             #[cfg(test)]
             timer.mark_request("apply_start");
-            let applied = timer.lock(state).apply_deferred_stage(method, params, done);
+            let (applied, wake_delivery) = timer
+                .lock(state)
+                .apply_deferred_stage_with_delivery(method, params, done);
             #[cfg(test)]
             timer.mark_request("apply_end");
             match applied {
-                DeferredNext::Answered(answer) => break answer.map_err(ApiError::classify),
+                DeferredNext::Answered(answer) => {
+                    break (answer.map_err(ApiError::classify), wake_delivery);
+                }
                 DeferredNext::Again(next) => deferred = next,
             }
         },
-        None => dispatched,
+        None => (dispatched, false),
     };
     // A verb speaks to a worktree's agent by queuing a turn, and the frame's
     // own answer never waits for it to arrive: the mutation is durable, and a
     // cold spawn blocks for seconds on the harness's readiness wait while the
     // browser gives up at twelve.
-    if dispatched.is_ok() {
+    if dispatched.is_ok() || released_removal_hold {
         #[cfg(test)]
         timer.mark_request("drain_start");
         match admission {

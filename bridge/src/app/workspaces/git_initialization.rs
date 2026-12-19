@@ -73,6 +73,19 @@ struct WorkspaceGitInitWork {
 }
 
 impl DeferredGitWork for WorkspaceGitInitWork {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(
+            std::iter::once(self.workspace.root.as_path())
+                .chain(self.locations.iter().filter_map(|(_, location)| {
+                    location
+                        .as_ref()
+                        .ok()
+                        .map(|location| location.path.as_path())
+                }))
+                .collect(),
+        )
+    }
+
     fn run(&self, _params: &Value) -> Result<Value, String> {
         let mut initialized_paths = HashMap::<PathBuf, (String, bool)>::new();
         let results = self
@@ -132,7 +145,9 @@ impl AppState {
         let workspace_id = require_str(params, "workspace_id")?;
         let source_id = require_str(params, "source_id")?;
         let targets = parse_git_init_targets(require_str(params, "target")?.as_str())?;
-        if self.workspace_reserved(&workspace_id) {
+        if self.workspace_manifest_busy(&workspace_id)
+            || self.workspace_contains_pending_shell(&workspace_id)
+        {
             return Err(crate::reclaim::BUSY.to_string());
         }
         let directory = self.resolve_workspace_directory(&workspace_id, &source_id)?;

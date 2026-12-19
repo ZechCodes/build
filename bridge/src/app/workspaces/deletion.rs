@@ -286,12 +286,18 @@ impl DeleteWorkspaceFiles {
         if let Some(hook) = BEFORE_RECLAIM_UNLINK.take() {
             hook();
         }
+        if let Err(error) = staged.remove_pinned_contents_tracked(budget, &checkouts) {
+            let unlinked = error.unlinked();
+            let refusal = self.cleanup_failure(error.into_inner());
+            if !unlinked {
+                return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
+            }
+            *self.cleanup_marker.borrow_mut() = Some(marker);
+            return Err(self.rollback_reclaim_failure(&original, &staged, &refusal));
+        }
         *self.cleanup_marker.borrow_mut() = Some(marker);
-        self.remove_files(&staged, registrations, budget, &checkouts)
-            .map_err(|failure| match original.restore_reclaim(&staged) {
-                Ok(()) => failure,
-                Err(error) => self.rollback_failure(&staged, &failure, error),
-            })
+        self.finish_removed_files(&staged, registrations, budget)
+            .map_err(|failure| self.rollback_reclaim_failure(&original, &staged, &failure))
     }
 
     fn rollback_reclaim_refusal(
@@ -321,6 +327,18 @@ impl DeleteWorkspaceFiles {
             "{refusal}. Could not restore the workspace without replacing its path: {error}. Staged workspace: {}",
             staged.expected_root().display()
         )
+    }
+
+    fn rollback_reclaim_failure(
+        &self,
+        original: &ValidatedBoundary,
+        staged: &ValidatedBoundary,
+        failure: &str,
+    ) -> String {
+        match original.restore_reclaim(staged) {
+            Ok(()) => failure.to_owned(),
+            Err(error) => self.rollback_failure(staged, failure, error),
+        }
     }
 
     fn check_staged_reclaim(
@@ -359,6 +377,15 @@ impl DeleteWorkspaceFiles {
         guard
             .remove_pinned_contents(budget, checkouts)
             .map_err(|error| self.cleanup_failure(error))?;
+        self.finish_removed_files(guard, registrations, budget)
+    }
+
+    fn finish_removed_files(
+        &self,
+        guard: &ValidatedBoundary,
+        registrations: &[CheckoutRegistration<'_>],
+        budget: &crate::reclaim::Budget,
+    ) -> Result<(), String> {
         // The working trees are already gone through pinned descriptors. Let
         // libgit2 remove only its own administrative files, then ask Rift to
         // collect records whose directories have disappeared.

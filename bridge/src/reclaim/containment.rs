@@ -321,6 +321,21 @@ pub struct ValidatedBoundary {
     expected_root: PathBuf,
 }
 
+pub(crate) struct RemoveContentsError {
+    error: io::Error,
+    unlinked: bool,
+}
+
+impl RemoveContentsError {
+    pub(crate) fn unlinked(&self) -> bool {
+        self.unlinked
+    }
+
+    pub(crate) fn into_inner(self) -> io::Error {
+        self.error
+    }
+}
+
 pub(crate) struct CheckoutCleanupMarker {
     project: std::fs::File,
     name: OsString,
@@ -481,13 +496,20 @@ impl ValidatedBoundary {
             return 0;
         };
         let mut freed = 0;
+        let mut unlinked = false;
         for name in names {
             if budget.check().is_err() || self.ensure_current().is_err() {
                 break;
             }
-            let Ok(bytes) =
-                remove_child(trash.as_raw_fd(), &name, budget, 0, Path::new(&name), &[])
-            else {
+            let Ok(bytes) = remove_child(
+                trash.as_raw_fd(),
+                &name,
+                budget,
+                0,
+                Path::new(&name),
+                &[],
+                &mut unlinked,
+            ) else {
                 break;
             };
             freed += bytes;
@@ -608,16 +630,32 @@ impl ValidatedBoundary {
         budget: &Budget,
         checkouts: &[(PathBuf, OwnedFd)],
     ) -> io::Result<()> {
-        self.check_pinned_checkouts(checkouts)?;
+        self.remove_pinned_contents_tracked(budget, checkouts)
+            .map_err(RemoveContentsError::into_inner)
+    }
+
+    pub(crate) fn remove_pinned_contents_tracked(
+        &self,
+        budget: &Budget,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> Result<(), RemoveContentsError> {
+        let mut unlinked = false;
+        self.check_pinned_checkouts(checkouts)
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
         #[cfg(test)]
         if let Some(hook) = AFTER_RECLAIM_PREFLIGHT.take() {
             hook();
         }
-        for name in directory_names(self.root.as_raw_fd(), budget)? {
+        let names = directory_names(self.root.as_raw_fd(), budget)
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        self.check_reclaim_entries(&names, checkouts)
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        for name in names {
             if name.as_os_str() == OsStr::new(crate::workspace::MANIFEST_FILE) {
                 continue;
             }
-            self.ensure_current()?;
+            self.ensure_current()
+                .map_err(|error| RemoveContentsError { error, unlinked })?;
             remove_child(
                 self.root.as_raw_fd(),
                 &name,
@@ -625,7 +663,28 @@ impl ValidatedBoundary {
                 0,
                 Path::new(&name),
                 checkouts,
-            )?;
+                &mut unlinked,
+            )
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        }
+        Ok(())
+    }
+
+    fn check_reclaim_entries(
+        &self,
+        names: &[OsString],
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> io::Result<()> {
+        self.check_pinned_checkouts(checkouts)?;
+        for (relative, _) in checkouts {
+            let first = relative
+                .components()
+                .next()
+                .ok_or_else(refused)?
+                .as_os_str();
+            if !names.iter().any(|name| name == first) {
+                return Err(refused());
+            }
         }
         Ok(())
     }
@@ -890,6 +949,7 @@ fn remove_child(
     depth: usize,
     relative: &Path,
     checkouts: &[(PathBuf, OwnedFd)],
+    unlinked: &mut bool,
 ) -> io::Result<u64> {
     if depth >= 256 {
         return Err(refused());
@@ -903,6 +963,7 @@ fn remove_child(
             return Err(refused());
         }
         unlink_child(parent, name, false)?;
+        *unlinked = true;
         return Ok(bytes);
     }
     let directory = open_child(parent, name)?;
@@ -926,6 +987,7 @@ fn remove_child(
             depth + 1,
             &relative,
             checkouts,
+            unlinked,
         )?;
     }
     if let Some((_, pinned)) = pinned {
@@ -935,6 +997,7 @@ fn remove_child(
         }
     }
     unlink_child(parent, name, true)?;
+    *unlinked = true;
     Ok(freed)
 }
 

@@ -21,7 +21,7 @@ use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
 use crate::workspace::{
     ManifestPublication, MaterializedDirectory, TopologyRevision, Workspace, WorkspaceDirectory,
-    WorkspaceRegistry, WorkspaceSource,
+    WorkspaceRegistry, WorkspaceSource, WorkspaceStatus,
 };
 use crate::worktree::WorktreeManager;
 use serde_json::{json, Value};
@@ -437,8 +437,9 @@ impl AppState {
     /// so it is working in every directory of the workspace at once and the
     /// files being removed are the ones it is writing.
     pub(crate) fn workspace_remove_directory(&mut self, params: &Value) -> Result<Value, String> {
-        self.mark_device_lifecycle_dirty()?;
         let workspace = self.workspace_to_change(params)?;
+        self.refuse_recovery_directory_removal(&workspace)?;
+        self.mark_device_lifecycle_dirty()?;
         let directory_id = require_str(params, "directory_id")?;
         let directory = workspace
             .directories
@@ -478,6 +479,27 @@ impl AppState {
             gate: None,
         })));
         Ok(json!({ "workspace_id": workspace.id, "pending": true }))
+    }
+
+    fn refuse_recovery_directory_removal(&self, workspace: &Workspace) -> Result<(), String> {
+        if workspace.status == WorkspaceStatus::RecoveryBlocked
+            || self
+                .workspaces
+                .storage_anchor()
+                .checkout_cleanup_started(&workspace.root)
+                .map_err(|error| {
+                    format!(
+                        "check workspace cleanup marker at {}: {error}",
+                        workspace.root.display()
+                    )
+                })?
+        {
+            return Err(format!(
+                "workspace {} is staged for manual recovery; directory removal is blocked",
+                workspace.id
+            ));
+        }
+        Ok(())
     }
 
     /// Everything that makes one directory not Build's to remove: the guards

@@ -293,6 +293,7 @@ struct PathSaveCollision {
     staged: PathBuf,
     relative: PathBuf,
     original: Vec<u8>,
+    manifest: Vec<u8>,
 }
 
 fn path_save_collision() -> PathSaveCollision {
@@ -308,14 +309,17 @@ fn path_save_collision() -> PathSaveCollision {
     });
     let refusal = settle_reclaim(&fixture, &params, measured).unwrap_err();
     let (_, staged) = refusal.split_once("Staged workspace: ").unwrap();
+    let staged = PathBuf::from(staged);
+    let manifest = std::fs::read(staged.join(crate::workspace::MANIFEST_FILE)).unwrap();
     PathSaveCollision {
         fixture,
         root,
         checkout,
         lifecycle,
-        staged: PathBuf::from(staged),
+        staged,
         relative,
         original,
+        manifest,
     }
 }
 
@@ -328,6 +332,11 @@ fn assert_collision_trees(collision: &PathSaveCollision) {
         std::fs::read_to_string(collision.checkout.join("README.md")).unwrap(),
         EDIT,
         "the recreated original tree changed"
+    );
+    assert_eq!(
+        std::fs::read(collision.staged.join(crate::workspace::MANIFEST_FILE)).unwrap(),
+        collision.manifest,
+        "the staged manifest changed"
     );
 }
 
@@ -374,10 +383,6 @@ fn reclaim_collision_blocks_directory_removal_after_registry_reload() {
 
     assert_eq!(refused["ok"], false, "{refused:?}");
     assert_collision_trees(&collision);
-    assert!(collision
-        .staged
-        .join(crate::workspace::MANIFEST_FILE)
-        .is_file());
 }
 
 fn save_at_original_path(checkout: &Path) {

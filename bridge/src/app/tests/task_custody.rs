@@ -1729,7 +1729,7 @@ fn review4_review_approval_gap() {
 #[test]
 fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
     use super::protocol::status::insert_agent_tab;
-    use super::tracker_scoped::{add_pending_ask, ask_pending};
+    use super::tracker_scoped::{add_pending_ask, ask_pending, scoped_tracker_handler};
     use super::{req, DictatedSession, SessionSender};
     use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;
     use crate::app::transactions::save_probe;
@@ -1772,11 +1772,7 @@ fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
     let clock = app.frame_clock.clone();
     let now = crate::session_summary::message_millis(AT).unwrap();
     let state = app.shared();
-    let handler = AppState::handler(state.clone());
-    assert!(
-        state.lock().unwrap().creation_wakeup.is_none(),
-        "the interleaving requires the startup creation worker to stay dormant"
-    );
+    let handler = scoped_tracker_handler(&state);
     let mut pump = StatusPublicationProbe::new(&state, key, &session, instance);
     let timeout = Duration::from_secs(10);
 

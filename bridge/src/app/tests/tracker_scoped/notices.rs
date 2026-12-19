@@ -1,4 +1,4 @@
-use super::{add_pending_ask, ask_pending};
+use super::{add_pending_ask, ask_pending, scoped_tracker_handler};
 use crate::app::tests::{
     req,
     tracker::{filed, tracked},
@@ -62,11 +62,7 @@ fn board_move_keeps_committed_status_and_peer_notice_when_a_tracker_save_fails()
         &store.load_tracker_task(&independent).unwrap().unwrap(),
     );
     let state = app.shared();
-    let handler = AppState::handler(state.clone());
-    assert!(
-        state.lock().unwrap().creation_wakeup.is_none(),
-        "the interleaving requires the startup creation worker to stay dormant"
-    );
+    let handler = scoped_tracker_handler(&state);
     let (gate, parked) = OffLockGate::new();
     let mover = std::thread::spawn({
         let (task, failed, handler, store) =

@@ -127,7 +127,7 @@ fn dismiss_ask_grants_the_published_task_scope_and_falls_back_on_cold_start() {
 
 #[test]
 fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
-    use super::{req, tracker, AppState, FrameHandler, SessionSender};
+    use super::{req, tracker, FrameHandler, SessionSender};
     use crate::test_support::off_lock::OffLockGate;
     use crate::timing::install_test_lock_witness;
     use std::sync::mpsc;
@@ -162,12 +162,7 @@ fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
     let asked_again = add_pending_ask(&store, &same_row);
     let asked_elsewhere = add_pending_ask(&store, &second);
 
-    let state = app.shared();
-    let handler = AppState::handler(state.clone());
-    assert!(
-        state.lock().unwrap().creation_wakeup.is_none(),
-        "the interleaving requires the startup creation worker to stay dormant"
-    );
+    let handler = scoped_tracker_handler(&app.shared());
     let (gate, parked) = OffLockGate::new();
     let initial = std::thread::spawn({
         let (handler, task, ask) = (handler.clone(), first.id.clone(), asked_first.clone());
@@ -264,10 +259,6 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
     let ask = add_pending_ask(&store, &row);
     let state = app.shared();
     let handler = scoped_tracker_handler(&state);
-    assert!(
-        state.lock().unwrap().creation_wakeup.is_none(),
-        "the interleaving requires the startup creation worker to stay dormant"
-    );
 
     let (gate, parked) = OffLockGate::new();
     let first = std::thread::spawn({
@@ -350,9 +341,15 @@ fn assert_board_move_before_ask_save(
     }
 }
 
-fn scoped_tracker_handler(state: &std::sync::Arc<crate::app::AppMutex>) -> super::FrameHandler {
+pub(super) fn scoped_tracker_handler(
+    state: &std::sync::Arc<crate::app::AppMutex>,
+) -> super::FrameHandler {
     let (clock, peers) = {
         let app = state.lock().unwrap();
+        assert!(
+            app.creation_wakeup.is_none(),
+            "the interleaving requires the startup creation worker to stay dormant"
+        );
         app.initialize_read_context();
         (app.frame_clock.clone(), app.peers_slot())
     };

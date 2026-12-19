@@ -176,7 +176,7 @@ fn deferred_workspace_pins_saved_git_inputs_while_source_is_held() {
 #[test]
 fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
     use super::project_agent::added_project;
-    use super::tracker_scoped::{add_pending_ask, ask_pending};
+    use super::tracker_scoped::{add_pending_ask, ask_pending, scoped_tracker_handler};
     use crate::test_support::off_lock::OffLockGate;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -193,11 +193,7 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
     queue_workspace_assignment(&mut app, &delivery_project);
 
     let state = app.shared();
-    let handler = AppState::handler(Arc::clone(&state));
-    assert!(
-        state.lock().unwrap().creation_wakeup.is_none(),
-        "the interleaving requires the startup creation worker to stay dormant"
-    );
+    let handler = scoped_tracker_handler(&state);
     let (gate, parked) = OffLockGate::new();
     let work = {
         let mut app = state.lock().unwrap();

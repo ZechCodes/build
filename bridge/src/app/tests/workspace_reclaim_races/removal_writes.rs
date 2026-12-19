@@ -281,21 +281,32 @@ fn partial_checkout_removal_keeps_turns_out_of_the_surviving_root() {
     assert_eq!(retained_turns(&state.lock().unwrap(), &agent.0), 1);
     drop(state);
 
-    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let reopened = assert_partial_removal_hold_after_restart(tmp.path(), &agent.0, &root);
+    assert_cleanup_retry_removes_workspace(
+        &reopened, &workspace, &agent.0, &root, &checkout, &source,
+    );
+}
+
+fn assert_partial_removal_hold_after_restart(
+    state_path: &Path,
+    owner: &str,
+    root: &Path,
+) -> Arc<AppMutex> {
+    let state_root = std::fs::canonicalize(state_path).unwrap();
     let mut reopened = super::super::project_agent::rooted(&state_root)
         .with_config(state_root.join("config.json"))
         .unwrap()
         .with_task_store(state_root.join("store"))
         .unwrap();
-    assert_eq!(reopened.entity_agent_root(&agent.0).unwrap(), root);
-    assert_eq!(retained_turns(&reopened, &agent.0), 1);
+    assert_eq!(reopened.entity_agent_root(owner).unwrap().as_path(), root);
+    assert_eq!(retained_turns(&reopened, owner), 1);
     let opened = observe_agent_open(&mut reopened);
     let reopened = reopened.shared();
     crate::app::DeliveryRunner::drain(
         &reopened,
         &crate::timing::FrameClock::new().frame("test.restart_drain"),
     );
-    assert_eq!(retained_turns(&reopened.lock().unwrap(), &agent.0), 1);
+    assert_eq!(retained_turns(&reopened.lock().unwrap(), owner), 1);
     assert!(
         opened.try_recv().is_err(),
         "restart woke a damaged checkout"
@@ -304,7 +315,17 @@ fn partial_checkout_removal_keeps_turns_out_of_the_surviving_root() {
         !root.join(".build").exists(),
         "restart scaffolded a damaged checkout"
     );
+    reopened
+}
 
+fn assert_cleanup_retry_removes_workspace(
+    state: &Arc<AppMutex>,
+    workspace: &str,
+    owner: &str,
+    root: &Path,
+    checkout: &Path,
+    source: &Path,
+) {
     let marker = std::fs::read_dir(root.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -315,18 +336,18 @@ fn partial_checkout_removal_keeps_turns_out_of_the_surviving_root() {
                 .starts_with(".build-workspace-removing-")
         })
         .expect("the cleanup marker survives in the workspace parent");
-    git_in(&source, &["worktree", "unlock", checkout.to_str().unwrap()]);
+    git_in(source, &["worktree", "unlock", checkout.to_str().unwrap()]);
     let removed = routed(
-        &reopened,
+        state,
         "workspace.delete",
         json!({"workspace_id": workspace}),
     );
     assert_eq!(removed["ok"], true, "{removed:?}");
     assert!(!root.exists());
     assert!(!marker.exists(), "cleanup retry left the marker behind");
-    let app = reopened.lock().unwrap();
-    assert!(!app.runs.contains_key(&agent.0));
-    assert_eq!(retained_turns(&app, &agent.0), 0);
+    let app = state.lock().unwrap();
+    assert!(!app.runs.contains_key(owner));
+    assert_eq!(retained_turns(&app, owner), 0);
 }
 
 #[test]
@@ -485,51 +506,8 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
     let (root, _) = root_and_checkout(&state, &workspace);
     let (store, deleted_run) = {
         let mut app = state.lock().unwrap();
-        let mut copy = app.committed_run_snapshot(&first_run).unwrap();
-        copy.id = "other-run-in-workspace".into();
-        copy.agents.clear();
-        let other = crate::orchestrator::ActiveRun::reattach(&copy, ".build/plan.md".into());
-        app.projects.bind_entity(copy.id.clone(), project.clone());
-        app.finish_run_mutation(copy.id.clone(), other).unwrap();
-        app.dispatch("agent.add", &json!({"entity_id": copy.id}))
-            .unwrap();
-        app.delivery_queue.clear_queued();
-        let ids: Vec<_> = app.runs.keys().cloned().collect();
-        assert_eq!(ids.len(), 2);
-        let deleted_run = ids[0].clone();
-        for owner in ids {
-            let agent = app.entity_agents(&owner).unwrap().primary().unwrap();
-            let location = app.entity_agent_root(&owner).unwrap();
-            let conversation = agent.conversation_id().to_owned();
-            let address = (owner, agent.id.clone());
-            let mut pending = turn_at(&location, &address);
-            pending.conversation_id = conversation.clone();
-            let mut settling = turn_at(&location, &address);
-            settling.conversation_id = conversation;
-            app.delivery_queue.enqueue(pending);
-            app.delivery_queue.enqueue_after_settle_window(settling);
-        }
-        let mut plan = app.orch_for(&project).unwrap().create_plan(
-            crate::plan::PlanId::new(deleted_run.clone()),
-            "Keep this same-ID plan",
-            "main",
-            Default::default(),
-        );
-        let plan_checkout = tmp.path().join("plan-checkout");
-        std::fs::create_dir(&plan_checkout).unwrap();
-        let plan_agent = plan.agents.primary().unwrap();
-        let mut plan_turn = turn_at(
-            &plan_checkout,
-            &(deleted_run.clone(), plan_agent.id.clone()),
-        );
-        plan_turn.conversation_id = plan_agent.conversation_id().to_owned();
-        plan_turn.operation_id = Some("same-id-plan-turn".into());
-        plan.workspace = Some(crate::orchestrator::PlanWorkspace {
-            checkout: plan_checkout,
-            docs_dir: tmp.path().join("plan-docs"),
-        });
-        app.finish_plan_mutation(deleted_run.clone(), plan).unwrap();
-        app.delivery_queue.enqueue_after_settle_window(plan_turn);
+        let deleted_run =
+            seed_removal_runs_and_same_id_plan(&mut app, &first_run, &project, tmp.path());
         (app.require_store().unwrap().clone(), deleted_run)
     };
     store.writer_for_test().execute_batch(
@@ -570,29 +548,11 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
         .iter()
         .any(|plan| plan.id == deleted_run));
 
-    let (signal, opened) = std::sync::mpsc::channel();
-    {
-        let mut app = state.lock().unwrap();
-        assert!(app.plans.contains_key(&deleted_run));
-        assert!(!app.runs.contains_key(&deleted_run));
-        assert!(app.runs.contains_key(survivor));
-        assert_eq!(
-            app.delivery_queue
-                .queued()
-                .filter(|turn| turn.owner == *survivor)
-                .count(),
-            1,
-        );
-        app.delivery_queue.lapse_settle_windows();
-        assert_eq!(retained_turns(&app, survivor), 2);
-        assert!(app.delivery_queue.drain_candidates().any(|turn| {
-            turn.owner == deleted_run && turn.operation_id.as_deref() == Some("same-id-plan-turn")
-        }));
-        app.session_locator_factory = Arc::new(move |cwd, _| {
-            signal.send(cwd.to_path_buf()).ok();
-            None
-        });
-    }
+    let opened = assert_surviving_queues_and_observe_open(
+        &mut state.lock().unwrap(),
+        &deleted_run,
+        survivor,
+    );
     crate::app::DeliveryRunner::drain(
         &state,
         &crate::timing::FrameClock::new().frame("test.drain"),
@@ -609,7 +569,94 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
     drop(state);
     drop(store);
 
-    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    assert_reused_name_keeps_old_turn_held(tmp.path(), &project, &root, survivor);
+}
+
+fn seed_removal_runs_and_same_id_plan(
+    app: &mut AppState,
+    first_run: &str,
+    project: &str,
+    state_path: &Path,
+) -> String {
+    let mut copy = app.committed_run_snapshot(first_run).unwrap();
+    copy.id = "other-run-in-workspace".into();
+    copy.agents.clear();
+    let other = crate::orchestrator::ActiveRun::reattach(&copy, ".build/plan.md".into());
+    app.projects
+        .bind_entity(copy.id.clone(), project.to_owned());
+    app.finish_run_mutation(copy.id.clone(), other).unwrap();
+    app.dispatch("agent.add", &json!({"entity_id": copy.id}))
+        .unwrap();
+    app.delivery_queue.clear_queued();
+    let ids: Vec<_> = app.runs.keys().cloned().collect();
+    assert_eq!(ids.len(), 2);
+    let deleted_run = ids[0].clone();
+    for owner in ids {
+        let agent = app.entity_agents(&owner).unwrap().primary().unwrap();
+        let location = app.entity_agent_root(&owner).unwrap();
+        let conversation = agent.conversation_id().to_owned();
+        let address = (owner, agent.id.clone());
+        let mut pending = turn_at(&location, &address);
+        pending.conversation_id = conversation.clone();
+        let mut settling = turn_at(&location, &address);
+        settling.conversation_id = conversation;
+        app.delivery_queue.enqueue(pending);
+        app.delivery_queue.enqueue_after_settle_window(settling);
+    }
+    let mut plan = app.orch_for(project).unwrap().create_plan(
+        crate::plan::PlanId::new(deleted_run.clone()),
+        "Keep this same-ID plan",
+        "main",
+        Default::default(),
+    );
+    let plan_checkout = state_path.join("plan-checkout");
+    std::fs::create_dir(&plan_checkout).unwrap();
+    let plan_agent = plan.agents.primary().unwrap();
+    let mut plan_turn = turn_at(
+        &plan_checkout,
+        &(deleted_run.clone(), plan_agent.id.clone()),
+    );
+    plan_turn.conversation_id = plan_agent.conversation_id().to_owned();
+    plan_turn.operation_id = Some("same-id-plan-turn".into());
+    plan.workspace = Some(crate::orchestrator::PlanWorkspace {
+        checkout: plan_checkout,
+        docs_dir: state_path.join("plan-docs"),
+    });
+    app.finish_plan_mutation(deleted_run.clone(), plan).unwrap();
+    app.delivery_queue.enqueue_after_settle_window(plan_turn);
+    deleted_run
+}
+
+fn assert_surviving_queues_and_observe_open(
+    app: &mut AppState,
+    deleted_run: &str,
+    survivor: &str,
+) -> std::sync::mpsc::Receiver<std::path::PathBuf> {
+    assert!(app.plans.contains_key(deleted_run));
+    assert!(!app.runs.contains_key(deleted_run));
+    assert!(app.runs.contains_key(survivor));
+    assert_eq!(
+        app.delivery_queue
+            .queued()
+            .filter(|turn| turn.owner == *survivor)
+            .count(),
+        1,
+    );
+    app.delivery_queue.lapse_settle_windows();
+    assert_eq!(retained_turns(app, survivor), 2);
+    assert!(app.delivery_queue.drain_candidates().any(|turn| {
+        turn.owner == deleted_run && turn.operation_id.as_deref() == Some("same-id-plan-turn")
+    }));
+    observe_agent_open(app)
+}
+
+fn assert_reused_name_keeps_old_turn_held(
+    state_path: &Path,
+    project: &str,
+    root: &Path,
+    survivor: &str,
+) {
+    let state_root = std::fs::canonicalize(state_path).unwrap();
     let mut reopened = super::super::project_agent::rooted(&state_root)
         .with_config(state_root.join("config.json"))
         .unwrap()

@@ -75,15 +75,14 @@ fn assert_git_init_waits_for_directory_settlement(removing: bool) {
     assert_eq!(published_directories(&state, id), pending);
 
     let init = init_request(&workspace, "workspace");
-    let refused = state.handle(req("workspace.init_git", init.clone()));
-    assert_eq!(
-        disk_workspace(&state, id),
-        completed,
-        "Git init must preserve the directory worker's completed manifest: {refused:?}"
+    assert_git_init_preserves_unsettled_directory(
+        &mut state,
+        id,
+        first_directory,
+        &init,
+        &completed,
+        &pending,
     );
-    assert_eq!(refused["error_code"], "busy", "{refused:?}");
-    assert!(!first_directory.join(".git").exists());
-    assert_eq!(published_directories(&state, id), pending);
 
     let settled = state.apply_deferred(method, &params, done).unwrap();
     let directories = published_directories(&state, id);
@@ -98,17 +97,54 @@ fn assert_git_init_waits_for_directory_settlement(removing: bool) {
         }
     );
 
+    assert_git_init_preserves_settled_directory(
+        &mut state,
+        id,
+        first_directory,
+        init,
+        &completed,
+        &directories,
+    );
+}
+
+fn assert_git_init_preserves_unsettled_directory(
+    state: &mut AppState,
+    id: &str,
+    first_directory: &Path,
+    init: &Value,
+    completed: &Workspace,
+    pending: &Value,
+) {
+    let refused = state.handle(req("workspace.init_git", init.clone()));
+    assert_eq!(
+        disk_workspace(state, id),
+        *completed,
+        "Git init must preserve the directory worker's completed manifest: {refused:?}"
+    );
+    assert_eq!(refused["error_code"], "busy", "{refused:?}");
+    assert!(!first_directory.join(".git").exists());
+    assert_eq!(published_directories(state, id), *pending);
+}
+
+fn assert_git_init_preserves_settled_directory(
+    state: &mut AppState,
+    id: &str,
+    first_directory: &Path,
+    init: Value,
+    completed: &Workspace,
+    directories: &Value,
+) {
     let initialized = state.handle(req("workspace.init_git", init));
     assert_eq!(initialized["ok"], true, "{initialized:?}");
     assert_eq!(initialized["result"]["results"][0]["status"], "initialized");
     assert!(first_directory.join(".git").is_dir());
-    let initialized_disk = disk_workspace(&state, id);
+    let initialized_disk = disk_workspace(state, id);
     assert!(initialized_disk.directories[0].is_git);
     assert_eq!(
         initialized_disk.directories[1..],
         completed.directories[1..]
     );
-    let initialized_view = published_directories(&state, id);
+    let initialized_view = published_directories(state, id);
     assert_eq!(initialized_view[0]["is_git"], true);
     assert_eq!(initialized_view[1], directories[1]);
 }

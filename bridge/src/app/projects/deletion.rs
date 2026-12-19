@@ -1,6 +1,8 @@
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::scopes::ScopeKey;
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
+use crate::workspace::ManifestPublication;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -10,9 +12,17 @@ struct DeleteProjectFiles {
     rift_root: PathBuf,
     retirements: Vec<crate::reaper::Retirement>,
     checkouts: Vec<(PathBuf, PathBuf)>,
+    _project_lease: FilesystemLease,
+    workspace_manifests: Vec<(String, PathBuf)>,
+    _manifest_publications: Vec<ManifestPublication>,
 }
 
 impl DeferredGitWork for DeleteProjectFiles {
+    fn blocks_unrelated_filesystem(&self) -> bool {
+        // Admission already holds the deletion footprint through settlement.
+        false
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         for retirement in &self.retirements {
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
@@ -53,8 +63,12 @@ impl DeferredGitWork for DeleteProjectFiles {
 
     fn invalidate(&self, app: &mut AppState) {
         app.project_deletion_in_progress = false;
-        if let Err(error) = app.workspaces.reload() {
-            eprintln!("reload deleted workspaces: {error}");
+        for (id, root) in &self.workspace_manifests {
+            if app.workspaces.get(id).is_some() {
+                if let Err(error) = app.workspaces.reload_workspace(id, root) {
+                    eprintln!("reload deleted workspace {id}: {error}");
+                }
+            }
         }
         app.publish_read_metadata();
     }
@@ -90,8 +104,9 @@ impl AppState {
         if params.get("confirm").and_then(Value::as_bool) != Some(true) {
             return Err("project.delete requires confirm: true".into());
         }
-        if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+        if self.project_deletion_in_progress
+            || self.deferred_work.is_some()
+            || self.project_filesystem_busy(&project_id)
             || self.session_registry.pending_shell_for_project(&project_id)
         {
             return Err("another filesystem operation is still running".into());
@@ -176,6 +191,15 @@ impl AppState {
         if params["tasks"] == "delete" {
             return Err("project deletion needs a durable store".into());
         }
+        let workspace_manifests: Vec<_> = workspaces
+            .into_iter()
+            .filter(|workspace| workspace.managed)
+            .map(|workspace| (workspace.id.clone(), workspace.root.clone()))
+            .collect();
+        let checkout_sources: Vec<_> = checkouts.iter().map(|(source, _)| source.clone()).collect();
+        let project_lease = self
+            .claim_project_removal_filesystem(&project_id, &roots, &checkout_sources)
+            .ok_or(crate::reclaim::BUSY)?;
         // Store-free legacy projects retain their file-backed config lifecycle.
         // Fail before touching files if the configuration is not writable.
         self.preserve_project_task_identities(&project_id)?;
@@ -185,6 +209,10 @@ impl AppState {
         let retirements = self.retire_project_roots(&session_roots);
         self.revoke_project_agents(&run_ids);
         self.project_deletion_in_progress = true;
+        let manifest_publications = workspace_manifests
+            .iter()
+            .map(|(id, _)| self.workspaces.hold_manifest_publication(id))
+            .collect();
         self.publish_read_metadata();
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(DeleteProjectFiles {
@@ -193,6 +221,9 @@ impl AppState {
                 rift_root: self.project_worktrees_root(&project_id),
                 retirements,
                 checkouts,
+                _project_lease: project_lease,
+                workspace_manifests,
+                _manifest_publications: manifest_publications,
             }),
             params: params.clone(),
             invalidates: true,
@@ -405,6 +436,9 @@ fn validate_deletion_paths(
         .collect();
     for root in roots {
         let root = AppState::canonical_root(root);
+        if app.workspace_reclaim_overlaps(std::slice::from_ref(&root)) {
+            return Err(crate::reclaim::RESERVED.into());
+        }
         if protected_sources
             .iter()
             .any(|source| source.starts_with(&root))

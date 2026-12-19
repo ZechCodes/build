@@ -545,7 +545,7 @@ async fn restore_run_recovery_keeps_git_off_lock_and_refuses_a_racing_start() {
     .unwrap();
     let app = shared.lock().unwrap();
     assert_eq!(app.runs[&record.id].run.state, RunState::Interrupted);
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     assert!(Path::new(&record.worktree_path).is_dir());
 }
 

@@ -814,9 +814,71 @@ fn sync_source_captured_path_survives_queue_and_lock_wait() {
         "stale sync must not even fetch the old source"
     );
     let state = shared.lock().unwrap();
+    assert!(state.source_sync_requested.is_empty());
     assert!(state.projects.get(&fixture.project_id).unwrap().sources[1]
         .sync_status
         .is_none());
+}
+
+#[test]
+fn manual_sync_survives_sibling_source_move_during_git_wait() {
+    let mut fixture = fixture();
+    let disabled = fixture.update("source-1", json!({"sync_base": false}));
+    assert_eq!(disabled["ok"], true, "{disabled}");
+    let replacement = init_repo_named(&fixture.root, "replacement");
+    advance(&fixture.code_upstream, "remote.txt");
+    let before = head(&fixture.code, "origin/main");
+    let shared = fixture.state.shared();
+    let asked = frame_on_a_thread(
+        &shared,
+        "sync",
+        "project.sync_source",
+        source_scope(&fixture.project_id, "source-1", &fixture.code),
+    )
+    .recv_timeout(ANSWERED_WITHIN)
+    .unwrap();
+    assert_eq!(asked["ok"], true, "{asked}");
+
+    let (held, _) = SyncLock::acquire(&fixture.code, Duration::ZERO).unwrap();
+    let state = Arc::clone(&shared);
+    let syncing =
+        std::thread::spawn(move || AppState::sync_sources(&state, SyncPass::Requested, 1_000));
+    let deadline = std::time::Instant::now() + ANSWERED_WITHIN;
+    while !shared.lock().unwrap().path_filesystem_busy(&fixture.code) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the sync must claim its source"
+        );
+        std::thread::yield_now();
+    }
+    let moved = frame_on_a_thread(
+        &shared,
+        "move",
+        "project.update_source",
+        json!({"project_id":fixture.project_id,"source_id":"source-2","path":replacement}),
+    )
+    .recv_timeout(ANSWERED_WITHIN)
+    .unwrap();
+    assert_eq!(moved["ok"], true, "{moved}");
+    drop(held);
+    syncing.join().unwrap();
+    assert_eq!(head(&fixture.code, "origin/main"), before);
+    assert!(shared
+        .lock()
+        .unwrap()
+        .source_sync_requested
+        .contains_key(&(fixture.project_id.clone(), "source-1".into())));
+
+    AppState::sync_sources(&shared, SyncPass::Requested, 2_000);
+    assert_eq!(
+        head(&fixture.code, "main"),
+        head(&fixture.code_upstream, "main")
+    );
+    let app = shared.lock().unwrap();
+    assert!(app.source_sync_requested.is_empty());
+    let source = &app.projects.get(&fixture.project_id).unwrap().sources[0];
+    assert!(!source.syncs_base());
+    assert_eq!(source.sync_status.as_ref().unwrap().last_attempt_ms, 2_000);
 }
 
 #[test]

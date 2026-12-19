@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::{DirectoryStatus, Workspace, WorkspaceRegistry};
 
 fn init_request(workspace: &Value, target: &str) -> Value {
     json!({
@@ -12,6 +13,157 @@ fn dispatch_init(state: &mut AppState, params: &Value) -> DeferredJob {
     let (dispatched, deferred) = state.dispatch_deferring("workspace.init_git", params);
     assert_eq!(dispatched.unwrap(), Value::Null);
     deferred.expect("git initialization defers its filesystem work")
+}
+
+#[test]
+fn workspace_git_init_waits_for_completed_directory_add() {
+    assert_git_init_waits_for_directory_settlement(false);
+}
+
+#[test]
+fn workspace_git_init_waits_for_completed_directory_removal() {
+    assert_git_init_waits_for_directory_settlement(true);
+}
+
+fn assert_git_init_waits_for_directory_settlement(removing: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let extra = tmp.path().join("extra");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::create_dir(&extra).unwrap();
+    let mut state = app(tmp.path());
+    let added = state.handle(req("project.create", open_folder(json!({"path": source}))));
+    assert_eq!(added["ok"], true, "{added:?}");
+    let workspace = create_workspace(
+        &mut state,
+        added["result"]["project_id"].as_str().unwrap(),
+        "work",
+    );
+    state.initialize_snapshot_projection();
+    let id = workspace["workspace_id"].as_str().unwrap();
+    let first_directory = Path::new(workspace["directories"][0]["path"].as_str().unwrap());
+    let add = json!({"workspace_id": id, "path": extra});
+    let (method, params, previous_status) = if removing {
+        let added = state.handle(req("workspace.add_directory", add));
+        assert_eq!(added["ok"], true, "{added:?}");
+        (
+            "workspace.remove_directory",
+            json!({"workspace_id": id, "directory_id": added["result"]["directories"][1]["id"]}),
+            "ready",
+        )
+    } else {
+        ("workspace.add_directory", add, "pending")
+    };
+
+    let (answer, work) = state.dispatch_deferring(method, &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    state.publish_read_metadata();
+    let pending = published_directories(&state, id);
+    assert_eq!(pending[1]["status"], previous_status);
+    assert_eq!(pending[0]["is_git"], false);
+
+    let done = work.unwrap().run();
+    let completed = disk_workspace(&state, id);
+    assert_eq!(
+        completed
+            .directories
+            .get(1)
+            .map(|directory| directory.status.clone()),
+        (!removing).then_some(DirectoryStatus::Ready),
+        "the disk work must have completed before its reply was applied"
+    );
+    assert_eq!(published_directories(&state, id), pending);
+
+    let init = init_request(&workspace, "workspace");
+    assert_git_init_preserves_unsettled_directory(
+        &mut state,
+        id,
+        first_directory,
+        &init,
+        &completed,
+        &pending,
+    );
+
+    let settled = state.apply_deferred(method, &params, done).unwrap();
+    let directories = published_directories(&state, id);
+    assert_eq!(directories, settled["directories"]);
+    assert_eq!(directories[0]["is_git"], false);
+    assert_eq!(
+        directories[1]["status"],
+        if removing {
+            Value::Null
+        } else {
+            json!("ready")
+        }
+    );
+
+    assert_git_init_preserves_settled_directory(
+        &mut state,
+        id,
+        first_directory,
+        init,
+        &completed,
+        &directories,
+    );
+}
+
+fn assert_git_init_preserves_unsettled_directory(
+    state: &mut AppState,
+    id: &str,
+    first_directory: &Path,
+    init: &Value,
+    completed: &Workspace,
+    pending: &Value,
+) {
+    let refused = state.handle(req("workspace.init_git", init.clone()));
+    assert_eq!(
+        disk_workspace(state, id),
+        *completed,
+        "Git init must preserve the directory worker's completed manifest: {refused:?}"
+    );
+    assert_eq!(refused["error_code"], "busy", "{refused:?}");
+    assert!(!first_directory.join(".git").exists());
+    assert_eq!(published_directories(state, id), *pending);
+}
+
+fn assert_git_init_preserves_settled_directory(
+    state: &mut AppState,
+    id: &str,
+    first_directory: &Path,
+    init: Value,
+    completed: &Workspace,
+    directories: &Value,
+) {
+    let initialized = state.handle(req("workspace.init_git", init));
+    assert_eq!(initialized["ok"], true, "{initialized:?}");
+    assert_eq!(initialized["result"]["results"][0]["status"], "initialized");
+    assert!(first_directory.join(".git").is_dir());
+    let initialized_disk = disk_workspace(state, id);
+    assert!(initialized_disk.directories[0].is_git);
+    assert_eq!(
+        initialized_disk.directories[1..],
+        completed.directories[1..]
+    );
+    let initialized_view = published_directories(state, id);
+    assert_eq!(initialized_view[0]["is_git"], true);
+    assert_eq!(initialized_view[1], directories[1]);
+}
+
+fn disk_workspace(state: &AppState, id: &str) -> Workspace {
+    WorkspaceRegistry::load(state.workspaces.root())
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .clone()
+}
+
+fn published_directories(state: &AppState, id: &str) -> Value {
+    state
+        .read_view
+        .load()
+        .get_owned("workspace.get", id)
+        .unwrap()["directories"]
+        .clone()
 }
 
 #[test]

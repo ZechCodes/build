@@ -115,13 +115,23 @@ fn shared_repository_mutation_invalidates_every_referencing_project() {
         let app = state.lock().unwrap();
         let source = &app.projects.get(&projects[0]).unwrap().sources[1];
         subject(
+            &app,
             &projects[0],
             source,
             Fetch::Within(SERVICE_FETCH_DEADLINE),
             SyncOrigin::Service,
         )
     };
-    let synced = sync_for_the_service(subject, &state).unwrap();
+    let inputs = state.lock().unwrap().capture_git_registrations();
+    let registrations = inputs.observe();
+    let synced = sync_for_the_service(
+        subject,
+        &state,
+        false,
+        SERVICE_FETCH_DEADLINE,
+        &registrations,
+    )
+    .unwrap();
     assert!(synced.report.fetched);
     assert!(matches!(
         synced.report.outcome,
@@ -212,22 +222,13 @@ fn shared_directory_different_bases_keep_separate_sync_status() {
         .projects
         .set_sources(&fixture.projects[1], sources));
     let state = fixture.app.shared();
-    for (index, project) in fixture.projects.iter().enumerate() {
-        let captured = {
-            let app = state.lock().unwrap();
-            subject(
-                project,
-                &app.projects.get(project).unwrap().sources[1],
-                Fetch::Within(SERVICE_FETCH_DEADLINE),
-                SyncOrigin::Service,
-            )
-        };
-        let synced = sync_for_the_service(captured, &state).unwrap();
-        state
-            .lock()
-            .unwrap()
-            .settle_source_syncs(vec![synced], 1_000 + index as i64);
+    {
+        let mut app = state.lock().unwrap();
+        for project in &fixture.projects {
+            app.request_source_sync(project.clone(), "source-2".into());
+        }
     }
+    AppState::sync_sources(&state, SyncPass::Requested, 1_000);
     let mut app = state.lock().unwrap();
     let statuses: Vec<_> = fixture
         .projects
@@ -246,7 +247,7 @@ fn shared_directory_different_bases_keep_separate_sync_status() {
         "topic has no upstream branch"
     );
     assert_eq!(statuses[0].last_attempt_ms, 1_000);
-    assert_eq!(statuses[1].last_attempt_ms, 1_001);
+    assert_eq!(statuses[1].last_attempt_ms, 1_000);
     app.commit_project_configuration(&fixture.projects[0], |projects| {
         projects
             .source_mut(&fixture.projects[0], "source-2")

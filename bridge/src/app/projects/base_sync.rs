@@ -9,21 +9,27 @@
 //! every other change does: each source row carries it as `sync`, and the
 //! project list is noted changed.
 
+use crate::app::git::deferred::{acquire_validated, validate_topology};
+use crate::app::workspaces::filesystem_claims::{
+    FilesystemLease, GitRegistrations, GitSourceFootprint,
+};
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::source_sync::{
-    sync_base, sync_base_for_a_cut, Failure, Fetch, SyncLock, SyncOutcome, SyncReport,
-    CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
+    sync_base, sync_base_for_a_cut, Failure, Fetch, SyncOutcome, SyncReport, CUT_FETCH_DEADLINE,
+    SERVICE_FETCH_DEADLINE,
 };
 use crate::timing::LoggedAppLock;
-use crate::workspace::WorkspaceSource;
+use crate::workspace::{TopologyRevision, WorkspaceSource};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use super::scoped_source_edit::SourceEditOperation;
 
 #[cfg(test)]
 mod shared_tests;
@@ -188,6 +194,8 @@ pub(in crate::app) struct SyncSubject {
     fetch: Fetch,
     origin: SyncOrigin,
     enabled: bool,
+    revision: Option<TopologyRevision>,
+    requested: bool,
 }
 
 /// Who ran a sync, and whether its inputs belong to today's project or a
@@ -205,11 +213,17 @@ pub(in crate::app) struct Synced {
     report: SyncReport,
     start: Option<String>,
     environments: Option<crate::app::snapshot_projection::RepositoryRefresh>,
+    moves: Vec<TopologyRevision>,
+    _filesystem: Option<FilesystemLease>,
 }
 
 impl Synced {
+    fn is_current(&self, app: &AppState) -> bool {
+        validate_topology(&self.moves).is_ok() && self.subject.is_current(app)
+    }
+
     fn changed_repository(&self) -> bool {
-        self.report.fetched || matches!(self.report.outcome, SyncOutcome::FastForwarded { .. })
+        changed_repository(&self.report)
     }
 
     /// Whether this sync says anything the source's status should keep. A
@@ -233,6 +247,10 @@ impl Synced {
     fn left_the_checkout(&self) -> bool {
         matches!(self.report.outcome, SyncOutcome::CheckoutLeft { .. })
     }
+}
+
+fn changed_repository(report: &SyncReport) -> bool {
+    report.fetched || matches!(report.outcome, SyncOutcome::FastForwarded { .. })
 }
 
 /// The commit a cut branches `source` from in place of its base branch: the
@@ -280,19 +298,74 @@ pub(in crate::app) fn now_ms() -> i64 {
 }
 
 /// Sync one source for the service, once no other sync holds it.
-fn sync_for_the_service(subject: SyncSubject, state: &Arc<AppMutex>) -> Option<Synced> {
-    let (_held, _) = SyncLock::acquire(&subject.path, SERVICE_FETCH_DEADLINE)?;
-    if !subject.is_current(&state.lock().unwrap()) {
+fn sync_for_the_service(
+    subject: SyncSubject,
+    state: &Arc<AppMutex>,
+    already_claimed: bool,
+    git_wait: Duration,
+    registrations: &Arc<GitRegistrations>,
+) -> Option<Synced> {
+    let (filesystem, moves, common_dir) = {
+        let mut app = state.lock().unwrap();
+        subject.validate(&app).ok()?;
+        let git = GitSourceFootprint::new(subject.path.clone(), Arc::clone(registrations));
+        if (!already_claimed && app.path_filesystem_busy(&subject.path))
+            || app.reclaim_blocks_source_sync(&git)
+            || app.source_sync_blocked_by_git_removal(&git)
+        {
+            app.requeue_blocked_source_sync(subject);
+            return None;
+        }
+        let Ok(moves) = app.capture_sync_move_revisions(&subject.project_id) else {
+            app.requeue_blocked_source_sync(subject);
+            return None;
+        };
+        let common_dir = git.common_dir().map(std::path::Path::to_owned);
+        let lease = (!already_claimed).then(|| app.claim_source_sync_filesystem(git));
+        (lease, moves, common_dir)
+    };
+    let report = (|| -> Result<SyncReport, String> {
+        let held = acquire_validated(
+            &subject.path,
+            Instant::now() + git_wait,
+            "Another source operation is still running; try again.",
+            || subject.validate(&state.lock().unwrap()),
+        )?;
+        validate_topology(&moves)?;
+        subject.validate_revision()?;
+        if common_dir
+            .as_deref()
+            .is_some_and(|path| path != held.identity())
+        {
+            return Err(super::MOVED_GIT_SOURCE.to_string());
+        }
+        Ok(sync_base(
+            &subject.path,
+            &subject.base_branch,
+            subject.fetch,
+        ))
+    })();
+    let Ok(report) = report else {
+        // The Git guard has dropped. Recheck the captured source before
+        // returning a blocked manual request to the next service pass.
+        drop(filesystem);
+        if subject.requested {
+            state.lock().unwrap().requeue_blocked_source_sync(subject);
+        }
         return None;
-    }
-    let report = sync_base(&subject.path, &subject.base_branch, subject.fetch);
-    let environments = state.lock().unwrap().capture_repository_refresh();
-    environments.observe(std::slice::from_ref(&subject.path));
+    };
+    let environments = changed_repository(&report).then(|| {
+        let refresh = state.lock().unwrap().capture_repository_refresh();
+        refresh.observe(std::slice::from_ref(&subject.path));
+        refresh
+    });
     Some(Synced {
         subject,
         report,
         start: None,
-        environments: Some(environments),
+        environments,
+        moves,
+        _filesystem: filesystem,
     })
 }
 
@@ -303,12 +376,8 @@ fn sync_for_the_service(subject: SyncSubject, state: &Arc<AppMutex>) -> Option<S
 /// cut never fast-forwards the source's own checkout, which can take
 /// minutes: that is left to the service, and the cut branches from the
 /// commit the checkout is moving to ([`SyncOutcome::CheckoutLeft`]).
-fn sync_for_a_cut(
-    subject: SyncSubject,
-    deadline: Instant,
-    state: Option<&std::sync::Weak<AppMutex>>,
-) -> Result<Synced, String> {
-    subject.validate_cut(state)?;
+fn sync_for_a_cut(subject: SyncSubject, deadline: Instant) -> Result<Synced, String> {
+    subject.validate_revision()?;
     let mut report = if subject.enabled {
         let fetch = match subject.fetch {
             Fetch::Within(limit) => {
@@ -338,41 +407,40 @@ fn sync_for_a_cut(
             })
             .map_err(|error| format!("cannot pin workspace base: {error}"))?,
     };
-    let environments = state.and_then(std::sync::Weak::upgrade).map(|state| {
-        let refresh = state.lock().unwrap().capture_repository_refresh();
-        refresh.observe(std::slice::from_ref(&subject.path));
-        refresh
-    });
     Ok(Synced {
         subject,
         report,
         start: Some(start),
-        environments,
+        environments: None,
+        moves: Vec::new(),
+        _filesystem: None,
     })
 }
 
 impl SyncSubject {
-    fn validate_cut(&self, state: Option<&std::sync::Weak<AppMutex>>) -> Result<(), String> {
-        // Saved inputs remain valid after project source edits/removal. Their
-        // repository and base are checked while holding the shared Git lock.
-        if self.origin == SyncOrigin::Retry {
-            return Ok(());
-        }
-        let Some(state) = state.and_then(std::sync::Weak::upgrade) else {
-            return Ok(());
-        };
-        if self.is_current(&state.lock().unwrap()) {
+    fn validate(&self, app: &AppState) -> Result<(), String> {
+        // Saved inputs remain valid after project source edits or removal.
+        // Their repository and base are checked while holding Git.
+        if self.origin == SyncOrigin::Retry || self.is_current(app) {
             Ok(())
         } else {
             Err(super::MOVED_GIT_SOURCE.to_string())
         }
     }
 
+    fn validate_revision(&self) -> Result<(), String> {
+        validate_topology(self.revision.as_slice())
+    }
+
     fn is_current(&self, app: &AppState) -> bool {
-        app.sync_reference(&self.project_id, &self.source_id)
-            .is_some_and(|source| {
-                source.path == self.path && source.base_branch == self.base_branch && source.is_git
-            })
+        self.validate_revision().is_ok()
+            && app
+                .sync_reference(&self.project_id, &self.source_id)
+                .is_some_and(|source| {
+                    source.path == self.path
+                        && source.base_branch == self.base_branch
+                        && source.is_git
+                })
     }
 }
 
@@ -404,6 +472,19 @@ pub(in crate::app) fn sync_before_cut(
     subjects: &[SyncSubject],
     state: Option<&std::sync::Weak<AppMutex>>,
 ) -> Result<Vec<Synced>, String> {
+    if subjects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let state = state.and_then(std::sync::Weak::upgrade);
+    let state = state.as_deref();
+    let registrations = state.map(|state| {
+        let mut inputs = state.lock().unwrap().capture_git_registrations();
+        for subject in subjects {
+            inputs.include_saved_source(&subject.path);
+        }
+        inputs.observe()
+    });
+    let shared = state.zip(registrations.as_ref());
     let mut groups: std::collections::BTreeMap<PathBuf, Vec<SyncSubject>> = Default::default();
     for subject in subjects {
         groups
@@ -412,12 +493,12 @@ pub(in crate::app) fn sync_before_cut(
             .push(subject.clone());
     }
     std::thread::scope(|scope| {
-        let running: Vec<_> = groups.into_values().map(|group| scope.spawn(move || {
-            let deadline = Instant::now() + CUT_FETCH_DEADLINE;
-            let (_held, _) = SyncLock::acquire(&group[0].path, deadline.saturating_duration_since(Instant::now()))
-                .ok_or_else(|| "Another source operation is still running; try creating the workspace again.".to_string())?;
-            group.into_iter().map(|subject| sync_for_a_cut(subject, deadline, state)).collect::<Result<Vec<_>, String>>()
-        })).collect();
+        let running: Vec<_> = groups
+            .into_iter()
+            .map(|(common_dir, group)| {
+                scope.spawn(move || sync_cut_group(common_dir, group, shared))
+            })
+            .collect();
         let batches: Result<Vec<_>, String> = running
             .into_iter()
             .map(|sync| {
@@ -427,6 +508,88 @@ pub(in crate::app) fn sync_before_cut(
             .collect();
         Ok(batches?.into_iter().flatten().collect())
     })
+}
+
+fn sync_cut_group(
+    common_dir: PathBuf,
+    group: Vec<SyncSubject>,
+    shared: Option<(&AppMutex, &Arc<GitRegistrations>)>,
+) -> Result<Vec<Synced>, String> {
+    let (moves, filesystem) = shared
+        .map(|(state, registrations)| {
+            state
+                .lock()
+                .unwrap()
+                .claim_cut_sources(&group, &common_dir, registrations)
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let state = shared.map(|(state, _)| state);
+    let deadline = Instant::now() + CUT_FETCH_DEADLINE;
+    let held = acquire_validated(
+        &group[0].path,
+        deadline,
+        "Another source operation is still running; try creating the workspace again.",
+        || {
+            if let Some(state) = state {
+                let app = state.lock().unwrap();
+                for subject in &group {
+                    subject.validate(&app)?;
+                }
+            }
+            validate_topology(&moves)
+        },
+    )?;
+    validate_topology(&moves)?;
+    if held.identity() != common_dir.as_path()
+        || group
+            .iter()
+            .skip(1)
+            .any(|source| crate::source_sync::sync_lock_identity(&source.path) != common_dir)
+    {
+        return Err(super::MOVED_GIT_SOURCE.to_string());
+    }
+    let synced = group
+        .into_iter()
+        .map(|subject| sync_for_a_cut(subject, deadline));
+    let mut synced = synced.collect::<Result<Vec<_>, _>>()?;
+    drop(held);
+    for (sync, lease) in synced.iter_mut().zip(filesystem) {
+        sync._filesystem = Some(lease);
+    }
+    if let Some(state) = state {
+        let refresh = {
+            let app = state.lock().unwrap();
+            validate_topology(&moves)?;
+            for sync in &mut synced {
+                sync.subject.validate(&app)?;
+                sync.moves = moves.clone();
+            }
+            synced
+                .iter()
+                .any(Synced::changed_repository)
+                .then(|| app.capture_repository_refresh())
+        };
+        if let Some(refresh) = refresh {
+            observe_cut_repositories(&mut synced, refresh);
+        }
+    }
+    Ok(synced)
+}
+
+fn observe_cut_repositories(
+    synced: &mut [Synced],
+    refresh: crate::app::snapshot_projection::RepositoryRefresh,
+) {
+    let changed: Vec<_> = synced
+        .iter()
+        .filter(|sync| sync.changed_repository())
+        .map(|sync| sync.subject.path.clone())
+        .collect();
+    if let Some(first) = synced.iter_mut().find(|sync| sync.changed_repository()) {
+        refresh.observe(&changed);
+        first.environments = Some(refresh);
+    }
 }
 
 /// What the agent or person who asked for a workspace is told about each
@@ -488,6 +651,87 @@ fn cut_warning(synced: &Synced) -> Option<String> {
 }
 
 impl AppState {
+    fn claim_cut_sources(
+        &mut self,
+        group: &[SyncSubject],
+        common_dir: &std::path::Path,
+        registrations: &Arc<GitRegistrations>,
+    ) -> Result<(Vec<TopologyRevision>, Vec<FilesystemLease>), String> {
+        let mut sources = Vec::with_capacity(group.len());
+        for subject in group {
+            subject.validate(self)?;
+            let git = GitSourceFootprint::new(subject.path.clone(), Arc::clone(registrations));
+            if git
+                .common_dir()
+                .is_some_and(|observed| observed != common_dir)
+            {
+                return Err(super::MOVED_GIT_SOURCE.to_string());
+            }
+            // The creation job has its own physical filesystem claim. Only
+            // destructive admissions can preempt the common Git claim here.
+            if self.reclaim_blocks_source_sync(&git)
+                || self.source_sync_blocked_by_git_removal(&git)
+                || self.project_deletion_blocks_filesystem_paths(&[git.path()])
+            {
+                return Err(crate::reclaim::BUSY.into());
+            }
+            sources.push(git);
+        }
+        let moves = self.capture_cut_move_revisions(group)?;
+        let filesystem = sources
+            .into_iter()
+            .map(|git| self.claim_source_sync_filesystem(git))
+            .collect();
+        Ok((moves, filesystem))
+    }
+
+    fn requeue_blocked_source_sync(&mut self, subject: SyncSubject) {
+        if subject.requested && subject.is_current(self) {
+            let key = (subject.project_id.clone(), subject.source_id.clone());
+            // The next scheduled pass retries without spinning on a lease.
+            self.source_sync_requested.entry(key).or_insert(subject);
+        }
+    }
+
+    fn capture_sync_move_revisions(
+        &mut self,
+        owner: &str,
+    ) -> Result<Vec<TopologyRevision>, String> {
+        let moved = || super::MOVED_GIT_SOURCE.to_string();
+        if self.projects.environment(owner).is_some() {
+            let environment = self
+                .source_moves
+                .environment_idle_revision(owner)
+                .ok_or_else(moved)?;
+            let mut revisions = vec![environment];
+            for member in self.environment_project_ids(owner) {
+                revisions.push(self.source_moves.idle_revision(&member).ok_or_else(moved)?);
+            }
+            Ok(revisions)
+        } else {
+            Ok(vec![self
+                .source_moves
+                .idle_revision(owner)
+                .ok_or_else(moved)?])
+        }
+    }
+
+    fn capture_cut_move_revisions(
+        &mut self,
+        group: &[SyncSubject],
+    ) -> Result<Vec<TopologyRevision>, String> {
+        let projects: std::collections::BTreeSet<_> = group
+            .iter()
+            .filter(|subject| subject.origin != SyncOrigin::Retry || subject.enabled)
+            .map(|subject| subject.project_id.as_str())
+            .collect();
+        let mut revisions = Vec::new();
+        for project in projects {
+            revisions.extend(self.capture_sync_move_revisions(project)?);
+        }
+        Ok(revisions)
+    }
+
     /// Run the service for the life of the daemon: a pass a little after
     /// startup, then one every `policy.every`, and one for the sources
     /// somebody asked for as soon as they ask.
@@ -541,11 +785,31 @@ impl AppState {
     /// One pass: read the sources under the mutex, sync each with it
     /// released, one after another, and write what was found.
     pub fn sync_sources(state: &Arc<AppMutex>, pass: SyncPass, now_ms: i64) {
-        let subjects = LoggedAppLock::lock(state, "project.source_sync.capture")
-            .source_sync_subjects(pass, now_ms);
+        let (subjects, registrations) = {
+            let mut app = LoggedAppLock::lock(state, "project.source_sync.capture");
+            let subjects = app.source_sync_subjects(pass, now_ms);
+            let registrations = (!subjects.is_empty()).then(|| app.capture_git_registrations());
+            (subjects, registrations)
+        };
+        let Some(registrations) = registrations else {
+            return;
+        };
+        let registrations = registrations.observe();
+        let mut claimed = HashSet::new();
         let synced: Vec<Synced> = subjects
             .into_iter()
-            .filter_map(|subject| sync_for_the_service(subject, state))
+            .filter_map(|subject| {
+                let already_claimed = claimed.contains(&subject.path);
+                let sync = sync_for_the_service(
+                    subject,
+                    state,
+                    already_claimed,
+                    SERVICE_FETCH_DEADLINE,
+                    &registrations,
+                )?;
+                claimed.insert(sync.subject.path.clone());
+                Some(sync)
+            })
             .collect();
         LoggedAppLock::lock(state, "project.source_sync.settle")
             .settle_source_syncs(synced, now_ms);
@@ -565,7 +829,13 @@ impl AppState {
                             subject.project_id == project.id && subject.source_id == source.id
                         })
                     {
-                        subjects.push(subject(&project.id, source, fetch, SyncOrigin::Service));
+                        subjects.push(subject(
+                            self,
+                            &project.id,
+                            source,
+                            fetch,
+                            SyncOrigin::Service,
+                        ));
                     }
                 }
             }
@@ -576,7 +846,13 @@ impl AppState {
                             subject.project_id == environment.id && subject.source_id == source.id
                         })
                     {
-                        subjects.push(subject(&environment.id, source, fetch, SyncOrigin::Service));
+                        subjects.push(subject(
+                            self,
+                            &environment.id,
+                            source,
+                            fetch,
+                            SyncOrigin::Service,
+                        ));
                     }
                 }
             }
@@ -591,7 +867,15 @@ impl AppState {
             .unwrap_or_default()
             .iter()
             .filter(|source| source.is_git)
-            .map(|source| subject(project_id, source, fetch_for_cut(source), SyncOrigin::Cut))
+            .map(|source| {
+                subject(
+                    self,
+                    project_id,
+                    source,
+                    fetch_for_cut(source),
+                    SyncOrigin::Cut,
+                )
+            })
             .collect()
     }
 
@@ -623,6 +907,9 @@ impl AppState {
                     fetch: policy.map_or(Fetch::Skip, fetch_for_cut),
                     origin: SyncOrigin::Retry,
                     enabled: policy.is_some_and(super::ProjectSource::syncs_base),
+                    revision: policy
+                        .and_then(|source| self.sync_reference_revision(project_id, &source.id)),
+                    requested: false,
                 }
             })
             .collect()
@@ -639,7 +926,7 @@ impl AppState {
             }
         }
         for left in synced.iter().filter(|synced| synced.left_the_checkout()) {
-            if left.subject.is_current(self) {
+            if left.is_current(self) {
                 self.request_source_sync(
                     left.subject.project_id.clone(),
                     left.subject.source_id.clone(),
@@ -647,20 +934,19 @@ impl AppState {
             }
         }
         let mut wrote = false;
-        for Synced {
-            subject, report, ..
-        } in synced.into_iter().filter(Synced::tells_the_timer)
-        {
+        for sync in synced.into_iter().filter(Synced::tells_the_timer) {
+            if !sync.is_current(self) {
+                self.requeue_blocked_source_sync(sync.subject);
+                continue;
+            }
+            let subject = &sync.subject;
             let Some(source) = self.sync_reference_mut(&subject.project_id, &subject.source_id)
             else {
                 continue;
             };
-            if source.path != subject.path || source.base_branch != subject.base_branch {
-                continue;
-            }
             source.sync_status = Some(SyncStatus::after(
                 source.sync_status.as_ref(),
-                &report,
+                &sync.report,
                 now_ms,
             ));
             wrote = true;
@@ -675,6 +961,17 @@ impl AppState {
     /// says: somebody asked. The service does it; the answer says it is on
     /// its way, and the source's row says how it went.
     pub(crate) fn project_sync_source(&mut self, params: &Value) -> Result<Value, String> {
+        if let Some(reply) = self.defer_scoped_source_edit(SourceEditOperation::ProjectSync, params)
+        {
+            return Ok(reply);
+        }
+        self.project_sync_source_claimed(params)
+    }
+
+    pub(in crate::app) fn project_sync_source_claimed(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, String> {
         let project_id = crate::app::require_str(params, "project_id")?;
         let source_id = crate::app::require_str(params, "source_id")?;
         self.check_project_source_edit(&project_id, &source_id, true)?;
@@ -690,12 +987,18 @@ impl AppState {
                     .to_string(),
             );
         }
-        self.resolve_project_source(
-            &project_id,
-            &source_id,
-            params.get("source_path").and_then(Value::as_str),
-            super::MOVED_GIT_SOURCE,
-        )?;
+        if params
+            .get("source_path")
+            .and_then(Value::as_str)
+            .is_some_and(|path| path != source.path.to_string_lossy())
+        {
+            return Err(super::MOVED_GIT_SOURCE.to_string());
+        }
+        if self.self_handle.is_some() || crate::app::scopes::is_entered() {
+            crate::app::scopes::assert_exclusive(&crate::app::scopes::ScopeKey::Project(
+                project_id.clone(),
+            ));
+        }
         self.request_source_sync(project_id, source_id);
         Ok(json!({ "pending": true }))
     }
@@ -708,12 +1011,14 @@ impl AppState {
             .and_then(|project| project.sources.iter().find(|source| source.id == source_id))
         {
             let mut captured = subject(
+                self,
                 &project_id,
                 source,
                 Fetch::Within(SERVICE_FETCH_DEADLINE),
                 SyncOrigin::Service,
             );
             captured.enabled = true; // Manual sync works even when automatic sync is off.
+            captured.requested = true;
             self.source_sync_requested
                 .insert((project_id, source_id), captured);
             self.source_sync_nudge.notify_one();
@@ -776,6 +1081,7 @@ fn due_for_the_timer(source: &super::ProjectSource, now_ms: i64) -> bool {
 }
 
 fn subject(
+    app: &AppState,
     project_id: &str,
     source: &super::ProjectSource,
     fetch: Fetch,
@@ -790,6 +1096,8 @@ fn subject(
         fetch,
         origin,
         enabled: origin == SyncOrigin::Service || source.syncs_base(),
+        revision: app.sync_reference_revision(project_id, &source.id),
+        requested: false,
     }
 }
 
@@ -820,6 +1128,14 @@ impl AppState {
             .iter()
             .find(|s| s.id == id)
     }
+    fn sync_reference_revision(&self, owner: &str, id: &str) -> Option<TopologyRevision> {
+        if self.projects.environment(owner).is_some() {
+            self.projects
+                .environment_source_topology_revision(owner, id)
+        } else {
+            self.projects.source_topology_revision(owner, id)
+        }
+    }
     fn sync_reference_mut(&mut self, owner: &str, id: &str) -> Option<&mut super::ProjectSource> {
         if self.projects.environment(owner).is_some() {
             return self
@@ -833,12 +1149,14 @@ impl AppState {
     }
     pub(in crate::app) fn request_environment_source_sync(&mut self, id: &str, source_id: &str) {
         if let Some(source) = self.sync_reference(id, source_id) {
-            let captured = subject(
+            let mut captured = subject(
+                self,
                 id,
                 source,
                 Fetch::Within(SERVICE_FETCH_DEADLINE),
                 SyncOrigin::Service,
             );
+            captured.requested = true;
             self.source_sync_requested
                 .insert((id.to_string(), source_id.to_string()), captured);
             self.source_sync_nudge.notify_one();

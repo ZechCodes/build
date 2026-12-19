@@ -3,10 +3,14 @@ use super::*;
 
 impl AppState {
     pub(in crate::app) fn workspace_metadata_busy(&self, id: &str) -> bool {
+        self.workspace_manifest_busy(id) || self.workspace_has_pending_shell(id)
+    }
+
+    pub(super) fn workspace_manifest_busy(&self, id: &str) -> bool {
         self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspaces.manifest_publication_held(id)
+            || self.workspace_filesystem_busy(id)
             || self.workspace_reserved(id)
-            || self.workspace_has_pending_shell(id)
     }
 
     pub(in crate::app) fn claim_workspace_name_request(

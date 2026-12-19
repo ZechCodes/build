@@ -1073,7 +1073,7 @@ async fn pending_shell_spawn_releases_the_app_lock_and_holds_lifecycle_admission
     held.wait_for_arrival();
     let held_facts = state.try_lock().ok().map(|app| {
         (
-            app.active_deferred_filesystem_jobs,
+            app.filesystem_job_count(),
             app.session_registry.pending_shell_count(),
             app.refuse_source_shells_at(&repo).is_err(),
         )
@@ -1111,7 +1111,7 @@ async fn pending_shell_spawn_releases_the_app_lock_and_holds_lifecycle_admission
         "a pending spawn is not a tab: {listed}"
     );
     let app = state.lock().unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     assert_eq!(app.session_registry.pending_shell_count(), 0);
 }
 
@@ -1128,7 +1128,7 @@ async fn failed_shell_spawn_releases_its_capacity_and_filesystem_hold() {
     let refused = call(&handler, "term.create", json!({"project_id": project}));
     assert_eq!(refused["ok"], false, "{refused}");
     let app = state.lock().unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     assert_eq!(app.session_registry.pending_shell_count(), 0);
     assert_eq!(app.shell_tab_count(), 0);
     assert!(app.refuse_source_shells_at(&repo).is_ok());
@@ -1191,7 +1191,7 @@ async fn a_shell_rejected_at_commit_is_reaped_and_releases_its_hold() {
     assert_eq!(rejected["ok"], false, "{rejected}");
     assert!(reaped, "the unregistered child must be reaped");
     let app = state.lock().unwrap();
-    assert_eq!(app.active_deferred_filesystem_jobs, 0);
+    assert_eq!(app.filesystem_job_count(), 0);
     assert_eq!(app.session_registry.pending_shell_count(), 0);
     assert_eq!(app.shell_tab_count(), 0);
 }
@@ -1246,7 +1246,7 @@ async fn failed_shell_spawn_settles_a_handler_built_from_a_bare_arc() {
     assert_eq!(failed["ok"], false, "{failed}");
     {
         let mut app = state.lock().unwrap();
-        assert_eq!(app.active_deferred_filesystem_jobs, 0);
+        assert_eq!(app.filesystem_job_count(), 0);
         assert_eq!(app.session_registry.pending_shell_count(), 0);
         app.term_shell = "/bin/bash".into();
     }

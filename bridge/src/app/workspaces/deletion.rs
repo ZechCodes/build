@@ -15,13 +15,15 @@
 //! unregistering worktrees and walking a tree away are both unbounded.
 
 use super::branch_delete::{self, BranchDeleteFailure, BranchDeletion};
+use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{CheckoutCleanupMarker, WorkspaceBoundary};
 use crate::tracker::{Actor, TaskEventKind};
-use crate::workspace::{Workspace, WorkspaceStatus};
+use crate::workspace::{ManifestPublication, TopologyRevision, Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -39,9 +41,14 @@ pub(super) struct DeleteWorkspaceFiles {
     /// The runs whose checkout lived under this root — the conversation the
     /// workspace owned, and anything adopted below it.
     run_ids: Vec<String>,
+    /// Aliases whose root and every checkout belong to the removed tree.
+    aliases: Vec<(String, TopologyRevision)>,
+    physical_aliases: RemovalAliases,
     /// The workspace as it stood when the removal was decided.
     workspace: Workspace,
     removal: Removal,
+    cleanup_marker: RefCell<Option<CheckoutCleanupMarker>>,
+    _manifest_publications: Vec<ManifestPublication>,
 }
 
 /// What a removal does beyond taking the files.
@@ -80,7 +87,31 @@ struct CheckoutRegistration<'a> {
 }
 
 impl DeferredGitWork for DeleteWorkspaceFiles {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(
+            std::iter::once(self.root.as_path())
+                .chain(self.workspace.directories.iter().flat_map(|directory| {
+                    [directory.path.as_path(), directory.source_path.as_path()]
+                }))
+                .collect(),
+        )
+    }
+
+    fn git_removal_sources(&self) -> Vec<&Path> {
+        self.workspace
+            .directories
+            .iter()
+            .filter(|directory| directory.is_git)
+            .map(|directory| directory.source_path.as_path())
+            .collect()
+    }
+
+    fn checkout_removal_root(&self) -> Option<&Path> {
+        Some(self.boundary.expected_root())
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
+        self.validate_physical_aliases()?;
         self.boundary.validate_removal().map_err(|error| {
             format!(
                 "Workspace cleanup refused at {}: {error}. Retry the deletion",
@@ -104,6 +135,9 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 return Err("Workspace cleanup stopped because a process did not exit; workspace files were preserved. Retry the deletion".into());
             }
         }
+        if !self.retirements.is_empty() {
+            self.validate_physical_aliases()?;
+        }
         self.boundary.validate_removal().map_err(|error| {
             format!(
                 "Workspace cleanup refused at {}: {error}. Retry the deletion",
@@ -122,6 +156,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             std::time::Duration::from_secs(24 * 60 * 60),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
+        let marker = guard.mark_cleanup_started().map_err(|error| {
+            format!(
+                "Workspace cleanup could not mark {}: {error}. Retry the deletion",
+                self.root.display()
+            )
+        })?;
+        *self.cleanup_marker.borrow_mut() = Some(marker);
         guard
             .remove_contents_preserving_manifest(&budget)
             .map_err(|error| {
@@ -173,6 +214,16 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         Ok(self.take_branches(finished))
     }
 
+    fn wake_delivery_after_refusal(&self, app: &AppState) -> bool {
+        self.cleanup_marker.borrow().is_none()
+            && matches!(
+                app.workspaces
+                    .storage_anchor()
+                    .checkout_cleanup_started(self.boundary.expected_root()),
+                Ok(false)
+            )
+    }
+
     /// A partial removal is still a move: the in-memory index has to agree
     /// with whatever is left on disk before the next read is answered.
     fn invalidates_on_error(&self) -> bool {
@@ -180,8 +231,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        if let Err(error) = app.workspaces.reload() {
-            eprintln!("reload workspaces after delete: {error}");
+        if app.workspaces.get(&self.workspace_id).is_some() {
+            if let Err(error) = app
+                .workspaces
+                .reload_workspace(&self.workspace_id, &self.root)
+            {
+                eprintln!("reload workspace after delete: {error}");
+            }
         }
         app.refresh_workspace_snapshot_observation(&self.workspace_id);
         app.publish_read_metadata();
@@ -191,7 +247,18 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         for candidate in &self.terminal_cleanup {
             app.reap_terminal_candidate(candidate);
         }
-        let _cleanup = app.complete_workspace_delete(&self.workspace_id, &self.run_ids)?;
+        let _cleanup =
+            app.complete_workspace_delete(&self.workspace, &self.run_ids, &self.aliases)?;
+        // A failed durable delete leaves its owner's checkout held even
+        // after the filesystem worker has removed the root.
+        if let Some(marker) = self.cleanup_marker.take() {
+            if let Err(error) = marker.clear() {
+                eprintln!(
+                    "clear workspace cleanup marker at {}: {error}",
+                    self.root.display()
+                );
+            }
+        }
         match &self.removal {
             Removal::Finish(finishing) if result["branch_deleted"] == true => {
                 for branch in finishing.branches.iter().map(BranchDeletion::branch) {
@@ -214,6 +281,13 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 }
 
 impl DeleteWorkspaceFiles {
+    fn validate_physical_aliases(&self) -> Result<(), String> {
+        if !self.physical_aliases.physically_current() {
+            return Err("busy: workspace checkout paths changed before removal".to_string());
+        }
+        Ok(())
+    }
+
     /// Open sources before removing any files. Managed mounts include the
     /// workspace name in their registered key, so read it with the manifest
     /// still present.
@@ -321,9 +395,6 @@ impl AppState {
                     .to_string(),
             );
         }
-        if self.agent_working_at_root(&Self::canonical_root(&workspace.root)) {
-            return Err("Stop running agents before deleting the workspace".to_string());
-        }
         self.remove_workspace(&workspace, params, Removal::Delete, boundary)?;
         Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
     }
@@ -335,7 +406,7 @@ impl AppState {
         // A workspace `workspace.reclaim` or the reclaim service is measuring
         // is theirs until they are done with it.
         if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
+            || self.workspace_removal_busy(&workspace_id)
             || self.workspace_reserved(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
         {
@@ -343,6 +414,10 @@ impl AppState {
         }
         if self.workspaces.get(&workspace_id).is_none() {
             self.adopt_legacy_workspaces()?;
+            if self.workspace_removal_busy(&workspace_id) || self.workspace_reserved(&workspace_id)
+            {
+                return Err(crate::reclaim::BUSY.into());
+            }
         }
         let workspace = self
             .workspaces
@@ -366,6 +441,14 @@ impl AppState {
         removal: Removal,
         boundary: WorkspaceBoundary,
     ) -> Result<(), String> {
+        let root = boundary
+            .validate_removal()
+            .map_err(|error| format!("Workspace root is outside managed storage: {error}"))?
+            .expected_root()
+            .to_path_buf();
+        if self.agent_working_within(&root) {
+            return Err("Stop running agents before deleting the workspace".to_string());
+        }
         // Refuse a known config failure before stopping processes or deleting
         // files. Keep the current policy until the removal actually succeeds.
         self.persist_config(&self.config_value(
@@ -375,26 +458,32 @@ impl AppState {
         ))?;
         self.preserve_project_task_identities(&workspace.project_id)?;
         // A merged Done closes linked open tasks only after identity
-        // preservation succeeds. Do this before retiring agents, so
-        // retirement also drops any notices the automatic close queues for
-        // this workspace. Eligibility has been accepted; a later disk failure
+        // preservation succeeds. Keep the close notices queued until the
+        // corresponding owner is durably deleted. A later disk failure
         // does not undo the completed work or reopen its tasks.
         if matches!(&removal, Removal::Finish(finishing) if finishing.merged) {
             self.complete_tasks_of_finished_workspace(&workspace.project_id, &workspace.id);
         }
-        let root = boundary
-            .validate_removal()
-            .map_err(|error| format!("Workspace root is outside managed storage: {error}"))?
-            .expected_root()
-            .to_path_buf();
         let run_ids = self.runs_under(&root);
+        let aliases: Vec<_> = self
+            .workspace_aliases_within(&workspace.id, &root)
+            .filter_map(|alias| {
+                self.workspaces
+                    .topology_revision(&alias.id)
+                    .map(|revision| (alias.id.clone(), revision))
+            })
+            .collect();
+        let manifest_publications = std::iter::once(workspace.id.as_str())
+            .chain(aliases.iter().map(|(id, _)| id.as_str()))
+            .map(|id| self.workspaces.hold_manifest_publication(id))
+            .collect();
         let terminal_cleanup = self
             .session_registry
             .terminal_cleanup_candidates()
             .into_iter()
             .filter(|candidate| candidate.key().root.starts_with(&root))
             .collect();
-        let retirements = self.retire_everything_at(&root);
+        let retirements = self.retire_workspace_subtree_sessions(&root);
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(DeleteWorkspaceFiles {
                 workspace_id: workspace.id.clone(),
@@ -405,14 +494,18 @@ impl AppState {
                 terminal_cleanup,
                 checkouts: checkouts_of(workspace),
                 run_ids,
+                aliases,
+                physical_aliases: RemovalAliases::capture(self, &workspace.id, &root),
                 workspace: workspace.clone(),
                 removal,
+                cleanup_marker: RefCell::new(None),
+                _manifest_publications: manifest_publications,
             }),
             params: params.clone(),
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
-            gate: None,
+            gate: self.off_lock_gate.clone(),
         })));
         Ok(())
     }
@@ -458,6 +551,12 @@ impl AppState {
             .expected_root()
             .to_path_buf();
         if self
+            .workspace_aliases_within(&workspace.id, &root)
+            .any(|alias| alias.locked)
+        {
+            return Err(crate::workspace::LOCKED_REFUSAL.into());
+        }
+        if self
             .projects
             .iter()
             .flat_map(|project| {
@@ -481,6 +580,21 @@ impl AppState {
         Ok(boundary)
     }
 
+    pub(super) fn workspace_aliases_within<'a>(
+        &'a self,
+        workspace_id: &'a str,
+        root: &'a Path,
+    ) -> impl Iterator<Item = &'a Workspace> + 'a {
+        self.workspaces.iter().filter(move |alias| {
+            alias.id != workspace_id
+                && self.cached_snapshot_root(&alias.root).starts_with(root)
+                && alias
+                    .directories
+                    .iter()
+                    .all(|directory| self.cached_snapshot_root(&directory.path).starts_with(root))
+        })
+    }
+
     /// The runs whose checkout stands inside `root`: the conversation the
     /// workspace owns, and anything adopted below it. Resolved now, because
     /// once the tree is gone there is no path left to match on.
@@ -492,12 +606,16 @@ impl AppState {
             .collect()
     }
 
-    /// Close every writer at this root or anywhere below it — agents first
-    /// (which also discards their queued turns), then the terminal tabs — and
-    /// hand back the reaps to wait on off the mutex. Below it too: an agent or
-    /// a shell rooted in one of the workspace's checkouts is writing into the
-    /// files about to go.
+    /// Directory removal retires the whole subtree's sessions and queued work.
     pub(super) fn retire_everything_at(&mut self, root: &Path) -> Vec<crate::reaper::Retirement> {
+        self.delivery_queue
+            .retain_queued(|turn| !turn.root.starts_with(root));
+        self.retire_workspace_subtree_sessions(root)
+    }
+
+    /// Stop agent and shell processes without changing their queued turns.
+    /// The workspace deletion settles each owner's queue after its store delete.
+    fn retire_workspace_subtree_sessions(&mut self, root: &Path) -> Vec<crate::reaper::Retirement> {
         let mut roots: Vec<PathBuf> = self
             .session_registry
             .tab_keys()
@@ -508,11 +626,9 @@ impl AppState {
         roots.sort();
         roots.dedup();
         roots.insert(0, root.to_path_buf());
-        self.delivery_queue
-            .retain_queued(|turn| !turn.tab_key().root.starts_with(root));
         let mut retirements = Vec::new();
         for agents_root in &roots {
-            retirements.extend(self.retire_workspace_agents(agents_root));
+            retirements.extend(self.retire_workspace_agent_sessions(agents_root));
         }
         let keys: Vec<_> = self
             .session_registry
@@ -562,30 +678,35 @@ impl AppState {
     /// that listed them, so `workspace.list` stops naming it.
     fn complete_workspace_delete(
         &mut self,
-        workspace_id: &str,
+        workspace: &Workspace,
         run_ids: &[String],
+        aliases: &[(String, TopologyRevision)],
     ) -> Result<crate::compaction::CompactionCleanup, String> {
-        let project_id = self
-            .workspaces
-            .get(workspace_id)
-            .map(|workspace| workspace.project_id.clone());
         for run_id in run_ids {
             if let Some(store) = &self.store {
-                let result = if let Some(project_id) = project_id.as_deref() {
-                    store.delete_run_retaining_inbox_messages(run_id, project_id)
-                } else {
-                    store.delete_run(run_id)
-                };
-                result.map_err(|error| {
-                    format!("delete workspace conversation: {error}; retry the deletion")
-                })?;
+                store
+                    .delete_run_retaining_inbox_messages(run_id, &workspace.project_id)
+                    .map_err(|error| {
+                        format!("delete workspace conversation: {error}; retry the deletion")
+                    })?;
             }
             self.runs.remove(run_id);
             self.forget_session_owner(run_id);
             self.forget_run(run_id);
         }
-        let cleanup = self.cleanup_deleted_workspace_compaction(&[workspace_id.to_string()]);
-        self.workspaces.forget(workspace_id);
+        let mut removed_workspaces = vec![workspace.id.clone()];
+        removed_workspaces.extend(
+            aliases
+                .iter()
+                .filter(|(id, revision)| {
+                    self.workspaces.topology_revision(id).as_ref() == Some(revision)
+                })
+                .map(|(id, _)| id.clone()),
+        );
+        let cleanup = self.cleanup_deleted_workspace_compaction(&removed_workspaces);
+        for id in removed_workspaces {
+            self.workspaces.forget(&id);
+        }
         self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
         Ok(cleanup)
     }

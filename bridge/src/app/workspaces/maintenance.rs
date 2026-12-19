@@ -131,6 +131,7 @@ impl AppState {
                         .map(|p| p.registration_generation)
                         == observation.registration
                     && !self.workspace_reserved(&source.id)
+                    && !self.workspaces.manifest_publication_held(&source.id)
                     && self.refuse_archived_project(&source.project_id).is_ok()
             })
             .collect::<Vec<_>>();

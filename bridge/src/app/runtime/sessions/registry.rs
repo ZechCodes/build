@@ -636,6 +636,13 @@ impl SessionRegistry {
                 .any(|hold| hold.raw_root.starts_with(root))
     }
 
+    pub(in crate::app) fn pending_agent_within(&self, root: &Path) -> bool {
+        self.spawns
+            .keys
+            .iter()
+            .any(|key| key.is_agent() && key.root.starts_with(root))
+    }
+
     pub(in crate::app) fn pending_shell_at(&self, root: &Path) -> bool {
         self.spawns
             .keys

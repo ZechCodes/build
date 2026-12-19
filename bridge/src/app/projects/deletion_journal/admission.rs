@@ -14,7 +14,13 @@ impl AppState {
         delete_tasks: bool,
     ) -> Result<Value, String> {
         let captured = self.capture_deletion(id, delete_tasks)?;
-        let operation = self.claim_deletion(&captured.plan)?;
+        let operation = self.claim_deletion(
+            &captured.plan,
+            captured
+                .candidates
+                .iter()
+                .map(|(source, checkout, _)| (source.as_path(), checkout.as_path())),
+        )?;
         let job = super::preparation::PrepareDeletion::new(self, captured, operation)?;
         self.defer_project_deletion(job);
         Ok(json!({"project_id":id,"deleted":true}))

@@ -1254,7 +1254,7 @@ fn environment_deletion_conflict(message: &str) -> bool {
 /// Name the refusal this family raised, where the sentence says what
 /// [`ApiError::classify`](crate::api::ApiError::classify) cannot read from
 /// its general rules. Anything unmatched keeps the code classify gave it.
-pub(super) fn refine(error: ApiError) -> ApiError {
+pub(crate) fn refine(error: ApiError) -> ApiError {
     let message = error.message();
     if says(message, &UNAVAILABLE) {
         return ApiError::unavailable(message);

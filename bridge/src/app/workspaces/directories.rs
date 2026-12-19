@@ -15,16 +15,18 @@
 //! that is not there.
 
 use super::{materialize_source, workspace_json};
-use crate::app::git::deferred::DeferredGitWork;
+use crate::app::git::deferred::{acquire_validated, validate_topology, DeferredGitWork};
 use crate::app::{expand_tilde, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
 use crate::workspace::{
-    MaterializedDirectory, Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource,
+    ManifestPublication, MaterializedDirectory, TopologyRevision, Workspace, WorkspaceDirectory,
+    WorkspaceRegistry, WorkspaceSource,
 };
 use crate::worktree::WorktreeManager;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// What one added directory is made from.
 ///
@@ -48,6 +50,9 @@ struct AddWorkspaceDirectory {
     registry_root: PathBuf,
     rift_root: PathBuf,
     workspace_id: String,
+    workspace_root: PathBuf,
+    workspace_revision: TopologyRevision,
+    _manifest_publication: ManifestPublication,
     /// The name the checkout's branch is cut under — the workspace's own
     /// directory name, exactly as creation names it.
     workspace_name: String,
@@ -56,12 +61,23 @@ struct AddWorkspaceDirectory {
     isolation: Isolation,
     captured_source: Option<crate::app::projects::ResolvedProjectSource>,
     source_state: Option<std::sync::Weak<AppMutex>>,
+    source_topology: Vec<TopologyRevision>,
     secret_sources: super::secret_sources::SecretSourcePolicy,
 }
 
 impl DeferredGitWork for AddWorkspaceDirectory {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        let mut paths = vec![self.workspace_root.as_path()];
+        if let DirectorySeed::Local(source) = &self.seed {
+            paths.push(&source.path);
+        }
+        Some(paths)
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
-        let mut registry = WorkspaceRegistry::load(&self.registry_root)?;
+        validate_topology(std::slice::from_ref(&self.workspace_revision))?;
+        let mut registry = WorkspaceRegistry::empty(self.registry_root.clone());
+        registry.reload_workspace(&self.workspace_id, &self.workspace_root)?;
         let workspace = registry.materialize_directory(
             &self.workspace_id,
             &self.directory_id,
@@ -77,29 +93,31 @@ impl DeferredGitWork for AddWorkspaceDirectory {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        reload(app, &self.workspace_id);
+        reload_unsettled(
+            app,
+            &self.workspace_id,
+            &self.workspace_root,
+            &self.workspace_revision,
+        );
     }
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
-        reload(app, &self.workspace_id);
+        self.validate_topology()?;
+        if let Some(source) = &self.captured_source {
+            app.validate_source_location(source)?;
+        }
+        reload(app, &self.workspace_id, &self.workspace_root)?;
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
     }
 }
 
 impl AddWorkspaceDirectory {
-    /// An added local directory is another cut. Resolve its base OID once,
-    /// while source Git and settings updates cannot change the captured root.
-    fn pin_local_base(&self, source: &WorkspaceSource) -> Result<Option<String>, String> {
-        if !source.is_git {
-            return Ok(None);
-        }
-        let (_held, _) = crate::source_sync::SyncLock::acquire(
-            &source.path,
-            crate::source_sync::CUT_FETCH_DEADLINE,
-        )
-        .ok_or_else(|| {
-            "Another source operation is still running; try adding the directory again.".to_string()
-        })?;
+    fn validate_topology(&self) -> Result<(), String> {
+        validate_topology(std::slice::from_ref(&self.workspace_revision))?;
+        validate_topology(&self.source_topology)
+    }
+
+    fn validate_source(&self) -> Result<(), String> {
         if let (Some(captured), Some(state)) = (
             &self.captured_source,
             self.source_state
@@ -108,6 +126,23 @@ impl AddWorkspaceDirectory {
         ) {
             state.lock().unwrap().validate_source_location(captured)?;
         }
+        self.validate_topology()
+    }
+
+    /// An added local directory is another cut. Resolve its base OID once,
+    /// while source Git and settings updates cannot change the captured root.
+    fn pin_local_base(&self, source: &WorkspaceSource) -> Result<Option<String>, String> {
+        if !source.is_git {
+            self.validate_source()?;
+            return Ok(None);
+        }
+        let _held = acquire_validated(
+            &source.path,
+            Instant::now() + crate::source_sync::CUT_FETCH_DEADLINE,
+            "Another source operation is still running; try adding the directory again.",
+            || self.validate_source(),
+        )?;
+        self.validate_topology()?;
         git2::Repository::open(&source.path)
             .and_then(|repo| {
                 repo.revparse_single(&source.base_branch)?
@@ -118,12 +153,14 @@ impl AddWorkspaceDirectory {
     }
 
     fn make(&self, directory: &WorkspaceDirectory) -> Result<MaterializedDirectory, String> {
+        self.validate_topology()?;
         self.secret_sources.path(&directory.path)?;
         match &self.seed {
             DirectorySeed::Local(source) => {
                 self.secret_sources.copying(source, &directory.path)?;
                 let start = self.pin_local_base(source)?;
                 self.secret_sources.copying(source, &directory.path)?;
+                self.validate_topology()?;
                 let (branch, isolation) = materialize_source(
                     source,
                     &directory.path,
@@ -182,19 +219,36 @@ struct RemoveWorkspaceDirectory {
     registry_root: PathBuf,
     rift_root: PathBuf,
     workspace_id: String,
+    workspace_root: PathBuf,
+    workspace_revision: TopologyRevision,
+    _manifest_publication: ManifestPublication,
     directory: WorkspaceDirectory,
     retirements: Vec<crate::reaper::Retirement>,
 }
 
 impl DeferredGitWork for RemoveWorkspaceDirectory {
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(vec![&self.workspace_root, &self.directory.source_path])
+    }
+
+    fn git_removal_sources(&self) -> Vec<&Path> {
+        self.directory
+            .is_git
+            .then_some(self.directory.source_path.as_path())
+            .into_iter()
+            .collect()
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         for retirement in &self.retirements {
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
                 return Err("Removing the directory stopped because a process did not exit; its files were preserved. Retry the removal".into());
             }
         }
+        validate_topology(std::slice::from_ref(&self.workspace_revision))?;
         unmaterialize_directory(&self.directory, &self.rift_root)?;
-        let mut registry = WorkspaceRegistry::load(&self.registry_root)?;
+        let mut registry = WorkspaceRegistry::empty(self.registry_root.clone());
+        registry.reload_workspace(&self.workspace_id, &self.workspace_root)?;
         let workspace = registry.forget_directory(&self.workspace_id, &self.directory.id)?;
         Ok(workspace_json(&workspace))
     }
@@ -206,11 +260,17 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        reload(app, &self.workspace_id);
+        reload_unsettled(
+            app,
+            &self.workspace_id,
+            &self.workspace_root,
+            &self.workspace_revision,
+        );
     }
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
-        reload(app, &self.workspace_id);
+        validate_topology(std::slice::from_ref(&self.workspace_revision))?;
+        reload(app, &self.workspace_id, &self.workspace_root)?;
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
     }
 }
@@ -246,17 +306,50 @@ fn unmaterialize_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> 
     }
 }
 
-/// The manifest was rewritten off the mutex, so the index is read again before
-/// anything answers from it.
-fn reload(app: &mut AppState, workspace_id: &str) {
-    if let Err(error) = app.workspaces.reload() {
-        eprintln!("reload workspaces after a directory change: {error}");
-    }
+/// Install only the manifest this job finished writing. Another worker may
+/// have written a sibling's manifest but still owe its own settlement.
+fn reload(app: &mut AppState, workspace_id: &str, root: &Path) -> Result<(), String> {
+    app.workspaces.reload_workspace(workspace_id, root)?;
     app.refresh_workspace_snapshot_observation(workspace_id);
     app.publish_read_metadata();
+    Ok(())
+}
+
+fn reload_unsettled(
+    app: &mut AppState,
+    workspace_id: &str,
+    root: &Path,
+    revision: &TopologyRevision,
+) {
+    // The successful settle has already replaced this revision. A failed job
+    // can still have persisted its rollback or part of the requested change.
+    if revision.is_current() {
+        if let Err(error) = reload(app, workspace_id, root) {
+            eprintln!("reload workspace after a directory change: {error}");
+        }
+    }
 }
 
 impl AppState {
+    fn capture_directory_source_topology(
+        &mut self,
+        source: Option<&crate::app::projects::ResolvedProjectSource>,
+    ) -> Result<Vec<TopologyRevision>, String> {
+        let Some(source) = source else {
+            return Ok(Vec::new());
+        };
+        let idle = self
+            .source_moves
+            .idle_revision(&source.project_id)
+            .ok_or_else(|| crate::app::projects::MOVED_GIT_SOURCE.to_string())?;
+        Ok(self
+            .projects
+            .source_topology_revision(&source.project_id, &source.source_id)
+            .into_iter()
+            .chain(std::iter::once(idle))
+            .collect())
+    }
+
     /// `workspace.add_directory` — one more directory in a workspace that is
     /// already standing.
     ///
@@ -294,14 +387,23 @@ impl AppState {
             }
             _ => None,
         };
+        let source_topology = self.capture_directory_source_topology(captured_source.as_ref())?;
         let directory = self
             .workspaces
             .begin_directory(&workspace.id, seed.source())?;
+        let workspace_revision = self
+            .workspaces
+            .topology_revision(&workspace.id)
+            .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
+        let manifest_publication = self.workspaces.hold_manifest_publication(&workspace.id);
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(AddWorkspaceDirectory {
                 registry_root: self.workspaces.root().to_path_buf(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 workspace_id: workspace.id.clone(),
+                workspace_root: workspace.root.clone(),
+                workspace_revision,
+                _manifest_publication: manifest_publication,
                 workspace_name: workspace
                     .root
                     .file_name()
@@ -313,6 +415,7 @@ impl AppState {
                 seed,
                 captured_source,
                 source_state: self.source_validation_handle(),
+                source_topology,
                 secret_sources,
             }),
             params: params.clone(),
@@ -343,17 +446,28 @@ impl AppState {
             .find(|directory| directory.id == directory_id || directory.source_id == directory_id)
             .cloned()
             .ok_or_else(|| format!("unknown directory_id: {directory_id}"))?;
+        if directory.is_git && self.git_registration_filesystem_busy(&directory.source_path) {
+            return Err(crate::reclaim::BUSY.into());
+        }
         let path = Self::canonical_root(&directory.path);
         self.refuse_removing_a_directory_that_is_not_builds(&workspace, &path)?;
         if self.agent_working_at_root(&Self::canonical_root(&workspace.root)) {
             return Err("Stop running agents before removing the directory".to_string());
         }
+        let workspace_revision = self
+            .workspaces
+            .topology_revision(&workspace.id)
+            .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
+        let manifest_publication = self.workspaces.hold_manifest_publication(&workspace.id);
         let retirements = self.retire_everything_at(&path);
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(RemoveWorkspaceDirectory {
                 registry_root: self.workspaces.root().to_path_buf(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 workspace_id: workspace.id.clone(),
+                workspace_root: workspace.root.clone(),
+                workspace_revision,
+                _manifest_publication: manifest_publication,
                 directory,
                 retirements,
             }),
@@ -419,9 +533,7 @@ impl AppState {
     /// to change it.
     fn workspace_to_change(&mut self, params: &Value) -> Result<Workspace, String> {
         let workspace_id = require_str(params, "workspace_id")?;
-        if self.deferred_work.is_some()
-            || self.active_deferred_filesystem_jobs > 0
-            || self.workspace_reserved(&workspace_id)
+        if self.workspace_manifest_busy(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
         {
             return Err(crate::reclaim::BUSY.to_string());

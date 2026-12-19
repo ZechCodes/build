@@ -618,7 +618,7 @@ impl AppState {
         if invalidates {
             self.refuse_writers_while_reserved(&scope.repo_path)?;
         }
-        Ok(self.defer_git_work(scope, work, params, invalidates))
+        self.defer_git_work(scope, work, params, invalidates)
     }
 
     pub(in crate::app) fn defer_git_work<S: GitCallScope + 'static>(
@@ -627,15 +627,21 @@ impl AppState {
         work: fn(&S, &Value) -> Result<Value, String>,
         params: &Value,
         invalidates: bool,
-    ) -> Value {
+    ) -> Result<Value, String> {
         let registry_change = invalidates && scope.changes_device_registry();
         let scope_has_repository = scope.mutation_path().is_some();
+        let topology = if invalidates {
+            scope.capture_topology(self, params)?
+        } else {
+            Vec::new()
+        };
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(ScopedGitCall {
                 scope,
                 work,
                 serialized: invalidates,
                 state: self.source_validation_handle(),
+                topology,
                 environments: (invalidates && scope_has_repository)
                     .then(|| self.capture_repository_refresh()),
             }),
@@ -645,16 +651,14 @@ impl AppState {
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
         })));
-        Value::Null
+        Ok(Value::Null)
     }
 
     /// Write back a git verb that ran with the mutex released: drop the cached
     /// summaries its mutation made stale.
     ///
-    /// STALENESS: the checkout may have left the board while the git ran (its
-    /// run released, finished, or deleted). The answer still stands — it
-    /// describes what the tree did — but the cache write is dropped rather
-    /// than stamping an entity that is gone back into the daemon's maps.
+    /// A job can reject a stale owner at settlement. Its physical repository
+    /// invalidation still reaches other references when Git changed the checkout.
     pub(in crate::app) fn apply_git(
         &mut self,
         git: &DeferredGit,

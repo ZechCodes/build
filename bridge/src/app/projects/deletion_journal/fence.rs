@@ -2,6 +2,40 @@ use super::*;
 use crate::api::ApiError;
 
 impl AppState {
+    pub(in crate::app) fn project_deletion_git_sources(&self) -> impl Iterator<Item = &Path> {
+        self.project_deletion_fences.iter().flat_map(|plan| {
+            plan.checkouts
+                .iter()
+                .map(|checkout| checkout.source.as_path())
+        })
+    }
+
+    /// A read can find a checkout through an address outside the deleting
+    /// project. Check captured paths even when the project's row is gone.
+    pub(in crate::app) fn project_deletion_blocks_filesystem_paths(&self, paths: &[&Path]) -> bool {
+        if self.project_removal_blocks_paths(paths.iter().copied()) {
+            return true;
+        }
+        if self.project_deletion_fences.is_empty() {
+            return false;
+        }
+        let paths = self.filesystem_paths(paths.iter().copied());
+        self.project_deletion_fences.iter().any(|plan| {
+            let roots = self.filesystem_paths(
+                plan.roots.iter().map(PathBuf::as_path).chain(
+                    plan.checkouts
+                        .iter()
+                        .map(|checkout| checkout.path.as_path()),
+                ),
+            );
+            roots.iter().any(|root| {
+                paths
+                    .iter()
+                    .any(|path| super::super::source_directory_claims::paths_overlap(path, root))
+            })
+        })
+    }
+
     pub(in crate::app) fn refuse_deleting_identity(
         &self,
         id: &str,

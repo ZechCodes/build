@@ -33,6 +33,47 @@ fn mount_names_are_safe_segments() {
 }
 
 #[test]
+fn source_topology_revision_detects_repoint_aba_without_invalidating_sibling() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let away = root.path().join("away");
+    let source = root.path().join("shared");
+    for path in [&home, &away, &source] {
+        std::fs::create_dir(path).unwrap();
+    }
+    let mut registry = ProjectRegistry::new();
+    let sources = super::configured_sources(&[
+        serde_json::json!({"id":"source-1","path":home}),
+        serde_json::json!({"id":"source-2","path":source}),
+    ]);
+    let project = candidate(&registry, home, |id, path, base| {
+        let mut project = project_fixture(id, path, base);
+        project.sources = sources;
+        project
+    });
+    let id = registry.publish(project).into_string();
+    let original = registry.get(&id).unwrap().sources.clone();
+    let captured = registry.source_topology_revision(&id, "source-2").unwrap();
+    let inherited = registry
+        .environment_source_topology_revision("env-1", "source-2")
+        .unwrap();
+    let sibling = registry.source_topology_revision(&id, "source-1").unwrap();
+
+    let mut changed = original.clone();
+    changed[1].path = away.clone();
+    assert!(registry.set_sources(&id, changed));
+    assert_eq!(registry.get(&id).unwrap().sources[1].path, away);
+    let repointed = registry.source_topology_revision(&id, "source-2").unwrap();
+    assert!(registry.set_sources(&id, original.clone()));
+
+    assert_eq!(registry.get(&id).unwrap().sources, original);
+    assert!(!captured.is_current());
+    assert!(!inherited.is_current());
+    assert!(!repointed.is_current());
+    assert!(sibling.is_current());
+}
+
+#[test]
 fn bind_retained_entities_ignores_sibling_path() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().to_path_buf();

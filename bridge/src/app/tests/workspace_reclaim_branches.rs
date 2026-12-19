@@ -6,7 +6,9 @@
 //! of each branch in each repository, and so does each linked task, with why
 //! a branch stayed when it did.
 
-use super::workspace_reclaim::{call, finish, linked_workspace, root_and_checkout};
+use super::workspace_reclaim::{
+    call, finish, linked_workspace, next_reclaim_work, root_and_checkout,
+};
 use super::*;
 use crate::app::AppMutex;
 use crate::app::{DeferredJob, DeferredNext};
@@ -218,8 +220,7 @@ fn reclaim_keeps_the_branch_when_the_remote_default_cannot_be_confirmed() {
     );
 }
 
-/// The measurement and the decision under the lock, and the removal
-/// handed on: `(params, the removal still to run)`.
+/// Both Git probes and the revalidated removal decision.
 fn decided(state: &Arc<AppMutex>, ws: &str) -> (Value, DeferredJob) {
     let params = json!({ "workspace_id": ws });
     let (answered, deferred) = state
@@ -227,15 +228,9 @@ fn decided(state: &Arc<AppMutex>, ws: &str) -> (Value, DeferredJob) {
         .unwrap()
         .dispatch_deferring("workspace.reclaim", &params);
     assert!(answered.is_ok(), "{answered:?}");
-    let measured = deferred.expect("the Git measurement leaves the lock").run();
-    let next = state
-        .lock()
-        .unwrap()
-        .apply_deferred_stage("workspace.reclaim", &params, measured);
-    match next {
-        DeferredNext::Again(removing) => (params, removing),
-        DeferredNext::Answered(answer) => panic!("the removal was not handed on: {answer:?}"),
-    }
+    let final_probe = next_reclaim_work(state, &params, deferred.unwrap());
+    let removing = next_reclaim_work(state, &params, final_probe);
+    (params, removing)
 }
 
 fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
@@ -245,7 +240,7 @@ fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
         .unwrap()
         .apply_deferred_stage("workspace.reclaim", params, removed);
     let DeferredNext::Answered(answer) = next else {
-        panic!("a third stage");
+        panic!("reclaim deferred more work after removing the workspace");
     };
     assert!(answer.is_ok(), "{answer:?}");
 }
@@ -392,7 +387,7 @@ fn a_branch_deleted_in_one_source_and_kept_in_another_is_told_apart() {
 
 /// A project over two repositories with origins, and a task:
 /// `(tempdir, state, project, task)`.
-fn two_source_project() -> (tempfile::TempDir, Arc<AppMutex>, String, String) {
+pub(super) fn two_source_project() -> (tempfile::TempDir, Arc<AppMutex>, String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (mut state, project_id) = super::tracker::tracked_with_origin(&state_root);

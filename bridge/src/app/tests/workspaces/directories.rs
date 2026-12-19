@@ -6,6 +6,7 @@
 //! going back to the project.
 
 use super::*;
+use crate::workspace::{DirectoryStatus, WorkspaceRegistry};
 
 /// The directories of one workspace, as `workspace.get` answers them.
 fn directories(state: &mut AppState, workspace_id: &str) -> Vec<Value> {
@@ -76,6 +77,101 @@ fn add_directory_cuts_a_git_source_onto_a_workspace_branch() {
     assert_eq!(directories(&mut state, &workspace_id).len(), 2);
 }
 
+#[test]
+fn git_lock_released_before_app_admission_for_directory_add() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = init_repo_named(temp.path(), "code");
+    let extra = init_repo_named(temp.path(), "docs");
+    let mut state = app(temp.path());
+    let project = state.add_project(repo, "main".into());
+    let workspace = create_workspace(&mut state, &project, "work");
+    let source = state.handle(req(
+        "project.add_source",
+        json!({"project_id": project, "path": extra, "name": "docs"}),
+    ));
+    assert_eq!(source["ok"], true, "{source}");
+    let params = json!({
+        "workspace_id": workspace["workspace_id"],
+        "source_id": source["result"]["sources"][1]["id"]
+    });
+    let state = state.shared();
+    let (accepted, deferred) = state
+        .lock()
+        .unwrap()
+        .dispatch_deferring("workspace.add_directory", &params);
+    assert!(accepted.is_ok(), "{accepted:?}");
+    let destination = Path::new(workspace["root"].as_str().unwrap()).join("docs");
+    let done = crate::app::git::deferred::assert_git_free_at_app_wait(
+        &state,
+        &extra,
+        || assert!(!destination.exists()),
+        || deferred.expect("directory add must defer").run(),
+    );
+    let result = state
+        .lock()
+        .unwrap()
+        .apply_deferred("workspace.add_directory", &params, done)
+        .unwrap();
+    assert_eq!(result["directories"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn directory_add_settle_rejects_a_source_repointed_away_and_back() {
+    use crate::app::projects::{SourceRecord, MOVED_GIT_SOURCE};
+    use crate::source_sync::SyncLock;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = init_repo_named(temp.path(), "code");
+    let initial = init_repo_named(temp.path(), "docs").canonicalize().unwrap();
+    let replacement = init_repo_named(temp.path(), "other-docs")
+        .canonicalize()
+        .unwrap();
+    let mut state = app(temp.path());
+    let project = state.add_project(home, "main".into());
+    let workspace = create_workspace(&mut state, &project, "work");
+    let added = state.handle(req(
+        "project.add_source",
+        json!({"project_id": project, "path": initial, "name": "docs"}),
+    ));
+    assert_eq!(added["ok"], true, "{added:?}");
+    let source_id = added["result"]["sources"][1]["id"].as_str().unwrap();
+    let workspace_id = workspace["workspace_id"].as_str().unwrap();
+    let params = json!({"workspace_id": workspace_id, "source_id": source_id});
+    let (answer, job) = state.dispatch_deferring("workspace.add_directory", &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let done = job.unwrap().run();
+    let disk = WorkspaceRegistry::load(state.workspaces.root()).unwrap();
+    assert_eq!(
+        disk.get(workspace_id).unwrap().directories[1].status,
+        DirectoryStatus::Ready
+    );
+
+    assert!(SyncLock::acquire(&initial, Duration::ZERO).is_some());
+    for (from, path) in [
+        (&initial, replacement.clone()),
+        (&replacement, initial.clone()),
+    ] {
+        state
+            .projects
+            .update_source(
+                &project,
+                source_id,
+                from,
+                SourceRecord {
+                    name: None,
+                    path,
+                    is_git: true,
+                    base_branch: "main".into(),
+                    sync_base: None,
+                },
+            )
+            .unwrap();
+    }
+    let result = state.apply_deferred("workspace.add_directory", &params, done);
+    assert_eq!(result.unwrap_err(), MOVED_GIT_SOURCE);
+}
+
 /// A folder that is nobody's project source is copied in under the name it was
 /// given. Nothing about the project changes.
 #[test]
@@ -115,6 +211,84 @@ fn add_directory_copies_a_folder_that_is_no_project_source() {
             .len(),
         1,
         "a workspace directory is not a project source: {projects:?}"
+    );
+}
+
+#[test]
+fn directory_add_publishes_only_the_workspace_whose_job_settles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init_repo_named(tmp.path(), "code");
+    let mut state = app(tmp.path());
+    let project = state.add_project(repo, "main".into());
+    let workspaces = ["first", "second"].map(|name| {
+        create_workspace(&mut state, &project, name)["workspace_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    });
+    state.initialize_snapshot_projection();
+    let jobs = workspaces.each_ref().map(|id| {
+        let source = tmp.path().join(format!("{id}-assets"));
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("example.txt"), id.as_bytes()).unwrap();
+        let params = json!({"workspace_id": id, "path": source});
+        let (answer, job) = state.dispatch_deferring("workspace.add_directory", &params);
+        assert!(answer.is_ok(), "{answer:?}");
+        (params, job.unwrap())
+    });
+    state.publish_read_metadata();
+    let previous = state.read_view.load();
+    let published_second = previous.get_owned("workspace.get", &workspaces[1]).unwrap();
+    assert_eq!(published_second["directories"][1]["status"], "pending");
+
+    let [(first_params, first_done), (second_params, second_done)] =
+        jobs.map(|(params, job)| (params, job.run()));
+    let on_disk = WorkspaceRegistry::load(state.workspaces.root()).unwrap();
+    for id in &workspaces {
+        assert_eq!(
+            on_disk.get(id).unwrap().directories[1].status,
+            DirectoryStatus::Ready,
+            "both disk writes must finish before either settlement"
+        );
+    }
+
+    let first_reply = state.apply_deferred("workspace.add_directory", &first_params, first_done);
+    let registered = workspaces.each_ref().map(|id| {
+        state.workspaces.get(id).unwrap().directories[1]
+            .status
+            .clone()
+    });
+    let intermediate = state.read_view.load();
+    let second_reply = state.apply_deferred("workspace.add_directory", &second_params, second_done);
+
+    assert_eq!(
+        registered,
+        [DirectoryStatus::Ready, DirectoryStatus::Pending],
+        "temporary registry status after only the first settle: {second_reply:?}"
+    );
+    let sibling = intermediate
+        .get_owned("workspace.get", &workspaces[1])
+        .unwrap();
+    assert_eq!(
+        sibling["directories"], published_second["directories"],
+        "the first settle published the sibling's unfinished result: {second_reply:?}"
+    );
+    assert_eq!(
+        intermediate
+            .get_owned("workspace.get", &workspaces[0])
+            .unwrap()["directories"][1]["status"],
+        "ready"
+    );
+    for reply in [first_reply, second_reply] {
+        assert_eq!(reply.unwrap()["directories"][1]["status"], "ready");
+    }
+    assert_eq!(
+        state
+            .read_view
+            .load()
+            .get_owned("workspace.get", &workspaces[1])
+            .unwrap()["directories"][1]["status"],
+        "ready"
     );
 }
 

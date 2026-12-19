@@ -502,6 +502,7 @@ impl AppState {
             .iter()
             .any(|row| row.entity_id == turn.owner)
             || reserved_holds(&self.reclaim_reserved, &turn.root)
+            || self.checkout_removal_blocks_writers(&turn.root)
             || self.resetting_conversations.contains(&turn.conversation_id)
             || ((self.plans.contains_key(&turn.owner) || self.runs.contains_key(&turn.owner))
                 && self.delivery_owner_held(&turn.owner))

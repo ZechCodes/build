@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::AppMutex;
 use crate::git_fixture::{git_command, git_in, init_repo_named};
+use crate::source_sync::SyncLock;
 
 const MINUTE_MS: i64 = 60_000;
 const START_MS: i64 = 1_000_000_000;
@@ -65,6 +66,7 @@ impl Fixture {
 
     fn subject(&self, origin: SyncOrigin) -> SyncSubject {
         subject(
+            &self.state,
             &self.project_id,
             self.source(),
             Fetch::Within(SERVICE_FETCH_DEADLINE),
@@ -80,6 +82,8 @@ impl Fixture {
                 report,
                 start: None,
                 environments: None,
+                moves: Vec::new(),
+                _filesystem: None,
             }],
             now_ms,
         );
@@ -91,6 +95,111 @@ impl Fixture {
             .iter()
             .any(|subject| subject.project_id == self.project_id)
     }
+}
+
+#[test]
+fn git_lock_released_before_app_admission_for_source_sync() {
+    let fixture = fixture();
+    let subject = fixture.subject(SyncOrigin::Service);
+    let path = subject.path.clone();
+    let origin = init_repo_named(fixture._dir.path(), "upstream");
+    git_in(
+        &path,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let state = fixture.state.shared();
+    let inputs = state.lock().unwrap().capture_git_registrations();
+    let registrations = inputs.observe();
+
+    let synced = crate::app::git::deferred::assert_git_free_at_app_wait(
+        &state,
+        &path,
+        || {
+            let repo = git2::Repository::open(&path).unwrap();
+            assert!(repo.find_reference("refs/remotes/origin/main").is_err());
+        },
+        || {
+            sync_for_the_service(
+                subject,
+                &state,
+                false,
+                SERVICE_FETCH_DEADLINE,
+                &registrations,
+            )
+        },
+    );
+    assert!(synced.unwrap().report.fetched);
+}
+
+#[test]
+fn manual_sync_survives_git_lock_timeout() {
+    manual_sync_after_git_lock_timeout(false);
+}
+
+#[test]
+fn manual_sync_git_lock_timeout_preserves_newer_request() {
+    manual_sync_after_git_lock_timeout(true);
+}
+
+fn manual_sync_after_git_lock_timeout(newer_request: bool) {
+    let mut fixture = fixture();
+    let source = fixture.source().id.clone();
+    let project = fixture.project_id.clone();
+    let key = (project.clone(), source.clone());
+    fixture
+        .state
+        .projects
+        .source_mut(&project, &source)
+        .unwrap()
+        .sync_base = Some(false);
+    fixture
+        .state
+        .request_source_sync(project.clone(), source.clone());
+    let subject = fixture
+        .state
+        .source_sync_subjects(SyncPass::Requested, START_MS)
+        .pop()
+        .unwrap();
+    if newer_request {
+        fixture.state.request_source_sync(project.clone(), source);
+        fixture
+            .state
+            .source_sync_requested
+            .get_mut(&key)
+            .unwrap()
+            .fetch = Fetch::Skip;
+    }
+    let state = fixture.state.shared();
+    let inputs = state.lock().unwrap().capture_git_registrations();
+    let registrations = inputs.observe();
+    let (held, _) = SyncLock::acquire(&subject.path, Duration::ZERO).unwrap();
+    let synced = std::thread::scope(|scope| {
+        scope
+            .spawn(|| sync_for_the_service(subject, &state, false, Duration::ZERO, &registrations))
+            .join()
+            .unwrap()
+    });
+    assert!(synced.is_none());
+    drop(held);
+
+    {
+        let app = state.lock().unwrap();
+        let queued = app
+            .source_sync_requested
+            .get(&key)
+            .expect("a manual request must remain queued after timeout");
+        assert_eq!(matches!(queued.fetch, Fetch::Skip), newer_request);
+    }
+
+    AppState::sync_sources(&state, SyncPass::Requested, START_MS);
+    let app = state.lock().unwrap();
+    assert!(app.source_sync_requested.is_empty());
+    let source = &app.projects.get(&project).unwrap().sources[0];
+    assert!(!source.syncs_base());
+    assert_eq!(
+        source.sync_status.as_ref().unwrap().last_attempt_ms,
+        START_MS
+    );
 }
 
 #[test]
@@ -118,7 +227,7 @@ fn a_cut_fetch_uses_only_the_budget_left_after_waiting() {
         let (_held, waited) = SyncLock::acquire(&path, Duration::from_millis(300)).unwrap();
         assert!(waited);
         let started = Instant::now();
-        let synced = sync_for_a_cut(subject, deadline, None).unwrap();
+        let synced = sync_for_a_cut(subject, deadline).unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(matches!(
             synced.report.outcome,
@@ -390,6 +499,8 @@ fn cut_settlement_does_not_request_sync_for_a_moved_source() {
             },
             start: None,
             environments: None,
+            moves: Vec::new(),
+            _filesystem: None,
         }],
         START_MS,
     );

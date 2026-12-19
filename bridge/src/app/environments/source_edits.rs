@@ -1,37 +1,86 @@
 //! Environment source updates share the project's serialized filesystem mutation.
+use crate::app::projects::scoped_source_edit::SourceEditOperation;
 use crate::app::projects::source_update::{
-    checked_source_edit, remote_mutation_paths, LockedSourceUpdate, SerializedSourceUpdate,
-    SourceEdit, SourceUpdateScope,
+    checked_source_edit, remote_mutation_paths, source_update_paths, ObservedSourceUpdate,
+    SerializedSourceUpdate, SourceEdit, SourceUpdateScope,
 };
 use crate::app::projects::{canonical_source_path, ProjectSource};
 use crate::app::{expand_tilde, require_str, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
+use crate::workspace::TopologyRevision;
 use serde_json::{json, Value};
 
 struct SourceAddress {
     environment: String,
     source: ProjectSource,
+    revision: Option<TopologyRevision>,
+    projects: Vec<String>,
     edit: SourceEdit,
     repositories: Vec<std::path::PathBuf>,
 }
 
+#[derive(Clone)]
+pub(super) struct EnvironmentSourceMove {
+    pub(super) environment: String,
+    pub(super) projects: Vec<String>,
+}
+
+impl EnvironmentSourceMove {
+    pub(super) fn begin(&self, app: &mut AppState) {
+        app.source_moves.begin_environment(&self.environment);
+        for project in &self.projects {
+            app.source_moves.begin(project);
+        }
+    }
+
+    pub(super) fn end(self, app: &mut AppState) {
+        for project in &self.projects {
+            app.source_moves.end(project);
+        }
+        app.source_moves.end_environment(&self.environment);
+    }
+}
+
 impl AppState {
     pub(crate) fn environment_update_source(&mut self, params: &Value) -> Result<Value, String> {
+        if let Some(reply) =
+            self.defer_scoped_source_edit(SourceEditOperation::EnvironmentUpdate, params)
+        {
+            return Ok(reply);
+        }
+        self.environment_update_source_claimed(params)
+    }
+
+    pub(in crate::app) fn environment_update_source_claimed(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, String> {
         self.mark_device_lifecycle_dirty()?;
         let id = require_str(params, "environment_id")?;
         let source_id = require_str(params, "source_id")?;
         let source = self.environment_source(&id, &source_id)?.clone();
+        let revision = self
+            .projects
+            .environment_source_topology_revision(&id, &source_id);
+        let projects = self.environment_project_ids(&id);
         let path = params
             .get("path")
             .and_then(Value::as_str)
             .map(|path| self.environment_source_move(&id, &source, path))
             .transpose()?;
         let edit = checked_source_edit(params, &source, path)?;
+        let claim = EnvironmentSourceMove {
+            environment: id.clone(),
+            projects: projects.clone(),
+        };
         if !edit.needs_git() {
+            claim.begin(self);
             return self.settle_environment_source_edit(
                 SourceAddress {
                     environment: id,
                     source: source.clone(),
+                    revision,
+                    projects,
                     edit,
                     repositories: vec![],
                 },
@@ -42,15 +91,13 @@ impl AppState {
                     checkouts_updated: 0,
                     checkouts_failed: vec![],
                 },
-                vec![],
-                vec![],
+                claim,
             );
         }
-        let moves = edit.path.as_ref().is_some_and(|path| *path != source.path);
-        let projects = if moves {
-            self.environment_project_ids(&id)
+        let workspace_checkouts = if edit.remote.is_some() {
+            self.environment_checkouts_cut_from(&id, &source)
         } else {
-            vec![]
+            Vec::new()
         };
         let mutation = UpdateSource {
             path: source.path.clone(),
@@ -59,43 +106,48 @@ impl AppState {
             new_path: edit.path.clone(),
             new_base_branch: edit.base_branch.clone(),
             new_remote: edit.remote.clone(),
-            workspace_checkouts: self.environment_checkouts_cut_from(&id, &source),
+            workspace_checkouts,
         };
         let repositories = remote_mutation_paths(&mutation);
+        let filesystem_paths = source_update_paths(&mutation);
+        let origin_clock = mutation
+            .new_remote
+            .is_some()
+            .then(|| self.projects.source_origin_clock());
         let mutation = SerializedSourceUpdate {
             mutation,
             captured: SourceUpdateScope::Environment {
                 id: id.clone(),
                 source: source.clone(),
             },
+            revision: revision.clone(),
             state: self.source_validation_handle(),
             environments: None,
             configuration_probe: None,
+            origin_clock,
         };
         let title = self.projects.environment(&id).unwrap().name.clone();
         let address = SourceAddress {
             environment: id,
             source: source.clone(),
+            revision,
+            projects,
             edit,
             repositories,
         };
-        let held = projects.clone();
+        let held = claim.clone();
         let deferred = self.defer_project(
             source.path,
             title,
             PendingState::Updating,
             mutation,
-            move |app: &mut AppState, result: Result<LockedSourceUpdate, String>| match result {
-                Ok(updated) => {
-                    let (updated, locks) = updated.into_parts();
-                    app.settle_environment_source_edit(address, updated, locks, held)
-                }
+            move |app: &mut AppState, result: Result<ObservedSourceUpdate, String>| match result {
+                Ok(updated) => app.settle_environment_source_edit(address, updated.updated, held),
                 Err(error) => app.observe_failed_environment_edit(address, error, held),
             },
         )?;
-        for project in projects {
-            self.source_moves.begin(&project);
-        }
+        self.set_source_edit_filesystem_paths(filesystem_paths);
+        claim.begin(self);
         Ok(deferred)
     }
     fn environment_source_move(
@@ -146,8 +198,7 @@ impl AppState {
         &mut self,
         address: SourceAddress,
         updated: SourceUpdated,
-        locks: Vec<crate::source_sync::SyncLock>,
-        held: Vec<String>,
+        held: EnvironmentSourceMove,
     ) -> Result<Value, String> {
         let validation = (|| {
             self.validate_environment_source_path(
@@ -156,7 +207,13 @@ impl AppState {
                 &updated.path,
             )?;
             let current = self.environment_source(&address.environment, &address.source.id)?;
-            if current.path != address.source.path {
+            if current.path != address.source.path
+                || self
+                    .projects
+                    .environment_source_topology_revision(&address.environment, &address.source.id)
+                    != address.revision
+                || self.environment_project_ids(&address.environment) != address.projects
+            {
                 return Err("source changed while it was being edited".into());
             }
             Ok::<_, String>(())
@@ -171,6 +228,7 @@ impl AppState {
             .is_some_and(|path| *path != address.source.path);
         let check_id = address.environment.clone();
         let check_source = address.source.id.clone();
+        let revision = address.revision;
         let id = address.environment.clone();
         let source_id = address.source.id.clone();
         let sync_base = address.edit.sync_base;
@@ -200,19 +258,23 @@ impl AppState {
             None,
             address.repositories,
             move |app, result| {
-                for project in held {
-                    app.source_moves.end(&project);
-                }
+                held.end(app);
                 let mut row = result?;
                 if sync_base == Some(true) {
                     app.request_environment_source_sync(&id, &source_id);
                 }
                 row["checkouts_updated"] = checkouts_updated.into();
                 row["checkouts_failed"] = json!(failed);
-                drop(locks);
                 Ok(row)
             },
             move |app| {
+                if app
+                    .projects
+                    .environment_source_topology_revision(&check_id, &check_source)
+                    != revision
+                {
+                    return Err("source changed while it was being edited".into());
+                }
                 if moves {
                     app.refuse_environment_source_move(
                         &check_id,
@@ -227,7 +289,7 @@ impl AppState {
         &mut self,
         address: SourceAddress,
         error: String,
-        held: Vec<String>,
+        held: EnvironmentSourceMove,
     ) -> Result<Value, String> {
         self.commit_environment_configuration_with(
             &address.environment,
@@ -235,14 +297,24 @@ impl AppState {
             None,
             address.repositories,
             move |app, _| {
-                for project in held {
-                    app.source_moves.end(&project);
-                }
+                held.end(app);
                 Err(error)
             },
         )
     }
     pub(crate) fn environment_sync_source(&mut self, params: &Value) -> Result<Value, String> {
+        if let Some(reply) =
+            self.defer_scoped_source_edit(SourceEditOperation::EnvironmentSync, params)
+        {
+            return Ok(reply);
+        }
+        self.environment_sync_source_claimed(params)
+    }
+
+    pub(in crate::app) fn environment_sync_source_claimed(
+        &mut self,
+        params: &Value,
+    ) -> Result<Value, String> {
         let id = require_str(params, "environment_id")?;
         let source_id = require_str(params, "source_id")?;
         let source = self.environment_source(&id, &source_id)?;

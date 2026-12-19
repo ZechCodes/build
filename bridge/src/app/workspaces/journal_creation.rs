@@ -130,6 +130,7 @@ impl AppState {
                 observer,
                 no_prior_workspace_effects,
                 checkout_unwind: Default::default(),
+                _manifest_publication: self.workspaces.hold_manifest_publication(&reserved.id),
                 #[cfg(test)]
                 prepared_gate: None,
             }),
@@ -162,6 +163,10 @@ struct CleanupCreation {
     rift_root: PathBuf,
 }
 impl DeferredGitWork for CleanupCreation {
+    fn filesystem_paths(&self) -> Option<Vec<&std::path::Path>> {
+        self.work.filesystem_paths()
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         let registry = WorkspaceRegistry::load(&self.registry_root)?;
         registry.validate_creation_cleanup(&self.reserved)?;

@@ -292,13 +292,13 @@ fn set_workspace_name_refuses_blank_and_oversized_names() {
 #[test]
 fn set_workspace_name_while_busy_leaves_the_wait() {
     let f = NamingWorkspace::new("");
-    f.state.lock().unwrap().active_deferred_filesystem_jobs += 1;
+    let filesystem = f.state.lock().unwrap().claim_device_filesystem();
     assert!(f
         .name("Retry later")
         .unwrap_err()
         .contains(crate::reclaim::BUSY));
     assert_eq!(f.record()["waiting_for_name"], true);
-    f.state.lock().unwrap().active_deferred_filesystem_jobs -= 1;
+    drop(filesystem);
     f.name("Retry later").unwrap();
 }
 

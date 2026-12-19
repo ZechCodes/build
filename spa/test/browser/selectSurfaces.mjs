@@ -23,7 +23,7 @@ export const SELECT_SOURCES = {
   "core/isolation.js": "device settings / project settings",
   "core/projectAgentSetting.js": "device settings",
   "core/projectConsole.js": "project Terminal",
-  "core/secretComposer.js": "secret composer",
+  "core/secretExpiry.js": "secret composer",
   "core/secretEditDialog.js": "secret edit",
   "core/secretInventoryRender.js": "project secret inventory",
   "core/taskReviewMerge.js": "PR merge",
@@ -55,7 +55,7 @@ export const SELECT_SURFACES = [
   { name: "PR merge", selectors: ["[data-pr-merge-remote]"] },
   { name: "new conversation", selectors: ["[data-new-agent-role]"] },
   { name: "clear conversation", selectors: ["[data-clear-detail]", "[data-clear-compact]"] },
-  { name: "secret composer", selectors: ["#secret-ttl"] },
+  { name: "secret composer", selectors: ["[data-expiry-unit]"] },
   { name: "secret edit", selectors: ["#secret-edit-value-mode", "#secret-edit-expiry", "#secret-edit-audience"] },
   { name: "project secret inventory", selectors: ["#secret-inventory-scope", "#secret-inventory-recipient"] },
 ];
@@ -186,6 +186,8 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   }
   if (name === "secret composer") {
     const modal = m.secretUi.openSecretModal({ stage: async () => ({ secret_id: "select-secret" }) });
+    modal.body.querySelector("[data-expiry-clock]").click();
+    modal.body.querySelector('[data-expiry-choice="custom"]').click();
     disposers.push(() => modal.close());
   }
   if (name === "secret edit") {

@@ -115,6 +115,7 @@ export function mountTaskSecretForm({ deviceId, projectId, taskId, target, call,
       const held = await read();
       if (!eligible() || held.attempt) throw stale();
       await ensureDraft(held);
+      if (!input.value) return null;
       return service.stage(input);
     }).finally(() => { input.value = ""; });
   }
@@ -274,7 +275,7 @@ export function mountTaskSecretForm({ deviceId, projectId, taskId, target, call,
 
   const attachable = () => active() && supported && eligible() && !running && !record.attempt;
   function open() {
-    if (attachable()) modal = openSecretModal({ mode: "task", scope: "project", stage });
+    if (attachable() && !modal?.active) modal = openSecretModal({ mode: "task", scope: "project", stage, entries: () => draft.entries });
   }
 
   function wireChips(root, removeSaved) {

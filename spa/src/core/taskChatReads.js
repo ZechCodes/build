@@ -131,9 +131,9 @@ export function createTaskChatReads(state, { host }) {
     });
   }
 
-  async function olderFailure(error, quiet) {
+  function olderFailure(error, quiet) {
     if (state.disposed) return false;
-    if (isTaskTimelineCursorFence(error)) await refresh().catch(() => {});
+    if (isTaskTimelineCursorFence(error)) void refresh().catch(() => {});
     else if (!quiet) notifyError("Could not load earlier messages", messageOf(error));
     return false;
   }
@@ -165,7 +165,6 @@ export function createTaskChatReads(state, { host }) {
     /** The mount's first read, unless one this visit owns is already out. */
     refreshForMount: () => (state.disposed || lastOwner?.accept() ? undefined : refresh()),
     readOlder,
-    readingOlder: () => Boolean(olderRead),
     /** A cached copy was painted: it is as old as its stamp, not as now. */
     seen: (at) => retry.seen(at),
     succeeded: () => retry.succeeded(),

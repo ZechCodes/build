@@ -16,8 +16,34 @@ beforeEach(async () => {
 });
 afterEach(() => { tree?.dispose(); tree = null; host.remove(); vi.restoreAllMocks(); });
 
-const mount = (listDirectory, readsForItself = () => true) => tree = mountFileTree(host, {
-  listingAddress: address, readsForItself, listDirectory, finePointer: () => true, onOpen: vi.fn(), keepHeldOnError: true,
+const mount = (listDirectory, readsForItself = () => true, readOpening) => tree = mountFileTree(host, {
+  listingAddress: address, readsForItself, listDirectory, readOpening, finePointer: () => true, onOpen: vi.fn(), keepHeldOnError: true,
+});
+
+it("starts a separate read for a new opening even with the same cached listing", async () => {
+  const { visibleSyncReads } = await import("../src/core/syncVisibleScopes.js");
+  const readTree = () => visibleSyncReads(address("").deviceId)[0].read();
+  await cache.writeCached(address(""), page(["held.txt"]));
+  const requests = [];
+  const listing = vi.fn(() => new Promise((resolve) => requests.push(resolve)));
+  let opening = {};
+  mount(listing, () => false, () => opening);
+  await vi.waitFor(() => expect(paths()).toEqual(["held.txt"]));
+  const older = readTree();
+  try {
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    opening = {};
+    const newer = readTree();
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    requests[1](page(["new-opening.txt"]));
+    await newer;
+    requests[0](page(["old-opening.txt"]));
+    await older;
+    expect((await cache.readCached(address(""))).value).toEqual(page(["new-opening.txt"]));
+  } finally {
+    requests.forEach((release) => release(page(["held.txt"])));
+    await older;
+  }
 });
 
 it("paints cached entries while the first paged read is pending, then loads older pages only on demand", async () => {

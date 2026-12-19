@@ -20,7 +20,12 @@ The layout icon and the inbox header's context menu offer the same three
 choices. Remember the preference across sessions. When space runs out,
 use One column below 1280 px and Workspace below 901 px. Restore the chosen
 layout as space returns. Carry the draft, focus and reading position with
-the conversation.
+the conversation. When the Inbox, chat and workspace are all visible, use
+the Inbox Layout button and select conversations directly from the list.
+The chat header shows its project and, for a task, its number alongside
+the existing title and conversation details. When the list and chat share
+one panel again, restore Back and the chat Layout button, with Close in
+place of Layout on a phone.
 
 The compact Inbox header puts Group by, device, project and type in one
 popover. Opening it focuses Group by. Show the active filter count and offer
@@ -76,7 +81,9 @@ conversations remain in their project beside active ones and sort by their
 last message, newest first. Each group shows its label then chevron, and a
 fixed count at the far right, visually capped at 99+. The actual count is
 available to screen readers. Mark all read appears immediately before the
-count on Unread.
+count on Unread. A collapsed project with unread activity after filtering has
+a small dot beside its name. The dot sits in the margin so the name and
+controls stay in place.
 
 The + menu opens New Agent or New Task. Both flows use the filtered project
 when available and let the reader create a project. Agents default to the

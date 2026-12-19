@@ -118,7 +118,7 @@ function crumbsHtml(crumbs) {
   if (!crumbs.length) return "";
   const parts = crumbs.map((crumb) => `<span class="chat-head-crumb">${esc(crumb)}</span>`)
     .join('<span class="chat-head-crumb-sep" aria-hidden="true">/</span>');
-  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" data-chat-single aria-label="Conversation">${parts}</nav>`;
+  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation">${parts}</nav>`;
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">

@@ -6532,7 +6532,9 @@ An agent conversation uses the topic as its title, with the agent name,
 harness and scope below it. Only the topic changes during title animation.
 In a single panel a separate bar carries Back, the breadcrumb, the layout
 menu and the link to the conversation's page. Two columns keeps the inbox
-beside the conversation and uses a compact heading.
+beside the conversation and uses a compact heading. The conversation bar
+keeps the project breadcrumb (including the number for a task) and hides
+Back and its Layout button while the list is visible beside it.
 An explicit cached
 `projectWorkers: false` shows “Update this device to use project agents.”
 on a project host; unknown support and workspace pins keep
@@ -6813,11 +6815,15 @@ with a truncated dismissal delta discards the stale window and reloads
 the latest page while preserving the local outbox.
 
 Secret attachments follow the same cache rule without sharing the file path.
-`secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live
-value exists only in the password field and the immediate sealed request: it is
-masked by default, a user-controlled toggle can reveal only the value still
-being typed, and close or submit wipes and re-masks the field. No later UI can
-retrieve a value.
+`secretComposer.js` owns the shared attachment dialog, including one scope
+selection and up to ten rows. A value can be revealed while its field has focus.
+Submit validates all rows, wipes the fields, and stages rows in order. After a
+partial upload, confirmed rows stay staged and the remaining values must be
+re-entered. A retry of the same row keeps the request ID so the staging service
+can recover a lost response. `secretExpiry.js` links the local date and time
+preview to the exact duration in seconds. The duration starts when the secret
+is attached or the message is sent. Dismissal wipes the live fields and any
+values still waiting to stage.
 `secretDrafts.js` stages and revokes descriptors, while `secretMetadataCache.js`
 stores metadata-only environment, project and conversation-generation records.
 Environment metadata has its own cache key even when names overlap; inherited
@@ -8295,6 +8301,8 @@ current page. `layoutController.js` stores the preferred layout locally.
 Workspace floats the panel. One column (the default) docks it from 901 px.
 Two columns shows list and detail together from 1280 px. Narrowing falls
 back to the nearest layout that fits without overwriting the preference.
+Choosing One column or Workspace from Two columns keeps an open conversation
+visible. If the Inbox list had focus, the conversation panel takes focus.
 The outgoing face becomes inert immediately and stops reporting reads.
 Reversing a transition starts at its current position. Reduced motion
 settles both faces immediately.
@@ -8353,6 +8361,9 @@ scrolling stack, including folded headings, in the registration order stored
 by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
+A collapsed project with unread activity on a matching unfinished conversation
+shows a dot in the existing margin and includes unread activity in the
+heading's accessible name.
 
 Both groupings show the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.

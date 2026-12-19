@@ -18,7 +18,7 @@
 
 import { LATEST_THREAD_ITEMS, LEAN_COLD_THREAD_MESSAGES, REPAIRED_THREAD_ITEMS } from "./cacheThresholds.js";
 import { mergeCachedAtomically, readCached } from "./localCache.js";
-import { requestPriorityFields } from "./readRequests.js";
+import { coordinatedRead, requestPriorityFields, rpcReadKey } from "./readRequests.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import {
   THREAD_RECORD_KIND,
@@ -28,6 +28,7 @@ import {
   mergeThreadItems,
   provisionalItemKey,
   threadItemKey,
+  threadPageFloor,
   windowFromThreadPayload,
 } from "./thread.js";
 import { digestCovering, mergeActivityDigests } from "./activityDigest.js";
@@ -46,13 +47,32 @@ const threadTarget = (request) => request.address || {
 const requestPriority = (request) => request.priority === undefined ? "foreground" : request.priority;
 const requestIsActive = (request) => (request.active === undefined ? ALWAYS_ACTIVE : request.active)();
 
+// Only reads dispatched under the same acknowledged coverage can share a
+// reply. An opening page already on the wire cannot cover the admission gap.
+const coverageBySession = new WeakMap();
+
+export function acknowledgeThreadCoverage(session) {
+  if (session) coverageBySession.set(session, (coverageBySession.get(session) || 0) + 1);
+}
+
+function readThreadPage(request, params) {
+  const priority = requestPriority(request);
+  const load = (envelope) => request.call("thread.page", params, envelope);
+  if (!request.session) return load(requestPriorityFields(priority));
+  const key = rpcReadKey({
+    deviceId: request.deviceId, requestScope: request.session, repository: request.opening,
+    method: "thread.page", params: [threadTarget(request).sub, coverageBySession.get(request.session), params],
+  });
+  return coordinatedRead({ key, priority, load, active: () => requestIsActive(request) });
+}
+
 async function requestThreadPage(request, params, cold = false) {
   try {
     const activity = threadActivityParam(request.deviceId);
     const limit = cold && activity.activity === "newest" ? LEAN_COLD_THREAD_MESSAGES : params.limit;
-    const page = await request.call("thread.page", {
+    const page = await readThreadPage(request, {
       ...params, ...activity, ...threadDismissalsParam(request.deviceId), limit,
-    }, requestPriorityFields(requestPriority(request)));
+    });
     return page ? { page: threadPageWithDismissals(page, params.after_sequence), lean: activity.activity === "newest" } : null;
   } catch {
     return null;
@@ -88,11 +108,14 @@ export async function syncThreadWindow(request) {
   if (!validThreadRequest(request)) return false;
   const target = threadTarget(request);
   const held = (await readCached(target))?.value;
+  if (!requestIsActive(request) || !threadIdsAgree(request.threadId, held?.thread_id)) return false;
   const after = Number(held?.deliveredSequence || 0);
   const response = await requestForwardPage(request, held, after);
-  if (!response) return false;
-  const { page, lean } = response;
-  if (!requestIsActive(request)) return false;
+  return response ? commitForwardPage(request, target, held, after, response) : false;
+}
+
+async function commitForwardPage(request, target, held, after, { page, lean }) {
+  if (!requestIsActive(request) || !repairGenerationMatches(request, held, page)) return false;
   if (after > 0 && page.dismissals_truncated === true) return refreshTruncatedDismissals(request, target, page);
   const owed = changedUnderCursor(page, after, lean) ? Number(page.thread_last_sequence) : 0;
   await mergeCachedAtomically(target, (current) =>
@@ -270,9 +293,10 @@ async function repairCopyResult(request, held, page, sequence) {
   return (item || sequence < floor) ? { item, historyStartSequence: floor } : null;
 }
 
+const threadIdsAgree = (expected, actual) => !expected || !actual || expected === actual;
+
 function repairGenerationMatches(request, held, page) {
-  const expected = threadIdFor(request, held);
-  return !expected || !page.thread_id || page.thread_id === expected;
+  return threadIdsAgree(threadIdFor(request, held), page.thread_id);
 }
 
 async function publishRepairFloor(request, held, page) {
@@ -402,9 +426,10 @@ const heldGenerationMetadata = (held, arrived) => ({
 const newestThreadWindow = (held, arrived, page) => {
   const pageLastSequence = Number(page.thread_last_sequence || highestCreationSequence(arrived.items));
   const provisional = (held.items || []).filter(isProvisionalItem);
-  const newer = (held.items || []).filter((item) =>
-    !isProvisionalItem(item) && latestItemSequence(item) > pageLastSequence);
-  const items = mergeThreadItems(mergeThreadItems(provisional, arrived.items), newer);
+  const arrivedKeys = new Set(arrived.items.map(threadItemKey));
+  const retained = (held.items || []).filter((item) => !isProvisionalItem(item)
+    && (Number(item.data?.sequence || 0) > pageLastSequence || arrivedKeys.has(threadItemKey(item))));
+  const items = mergeThreadItems(mergeThreadItems(provisional, retained), arrived.items);
   return {
     ...arrived,
     ...heldGenerationMetadata(held, arrived),
@@ -423,9 +448,40 @@ export const differentThreadGeneration = (held, page) => Boolean(held?.thread_id
 const threadIdFor = (request, held) => request.threadId || held?.thread_id;
 function mergedThreadPage(request, current, page, after, owed, lean) {
   if (!requestIsActive(request) || differentThreadGeneration(current, page)) return null;
-  const next = threadWindow(current, page, { newest: after > 0, lean });
-  const dismissed = withDismissedItems(next || current, page.dismissed_items);
+  const next = mergeForwardPage(current, page, after, lean);
+  const dismissed = trimThreadHistory(withDismissedItems(next || current, page.dismissed_items), page);
   return owingRepair(current, forwardCoveredWindow(current, dismissed || next, page), owed);
+}
+
+function firstWireSequence(window) {
+  const first = window?.items?.find((item) => !isProvisionalItem(item));
+  return first ? threadPageFloor([first], window.activityDigests) : 0;
+}
+
+// Newest paging may omit a whole middle span. Check the returned coverage
+// against the window at commit time: a reply from before that window belongs
+// behind its Earlier cursor. Overlapping pages can still extend the window.
+function mergeForwardPage(current, page, after, lean) {
+  const through = Number(current?.deliveredSequence || 0);
+  const pageEnd = Number(page.thread_last_sequence || highestCreationSequence(page.items));
+  if (pageEnd && pageEnd + 1 < firstWireSequence(current)) {
+    return threadHistoryStart(page) > Number(current.historyStartSequence || 0)
+      ? trimThreadHistory(current, page) : null;
+  }
+  const cut = pageSkipsWindow(page, lean);
+  const start = cut ? threadPageFloor(page.items, page.activity_digests) : after + 1;
+  if (start > through + 1) return threadWindow(current, { ...page, has_more: true }, { newest: true });
+  const joined = threadWindow(current, page);
+  return retainNewerPageMetadata(current, joined, pageEnd);
+}
+
+function retainNewerPageMetadata(current, joined, pageEnd) {
+  if (!joined || pageEnd >= Number(current?.deliveredSequence || 0)) return joined;
+  return trimThreadHistory({
+    ...joined,
+    knownTotalItems: current.knownTotalItems,
+    activityDigests: mergeActivityDigests(joined.activityDigests, { activity_digests: current.activityDigests }),
+  });
 }
 
 function withDismissedItems(window, dismissedItems) {

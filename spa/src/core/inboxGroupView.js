@@ -3,10 +3,10 @@
 // folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
-import { GROUP_NAMES } from "./inboxGroups.js";
+import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
-import { GROUP_LABELS, inboxRowHtml } from "./inboxRowView.js";
+import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import { esc } from "./text.js";
@@ -76,6 +76,7 @@ const projectActions = (project, panelId) => `<button type="button" class="iconb
 
 const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}">
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
+    ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span>' : ""}
     <b></b>${ICON_CHEVRON_RIGHT}
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project, `${foldId}-actions`) : ""}
   <span class="conversation-group-count" aria-hidden="true"></span>
@@ -182,11 +183,14 @@ function paintMarkRead(section, expanded, { count = 0, busy = false } = {}) {
 
 function paintGroupHeading(section, heading, label, rows) {
   say(heading.querySelector("b"), label);
+  const dot = heading.querySelector(".conversation-project-unread");
+  const unread = dot && heading.getAttribute("aria-expanded") === "false" && rows.some(countsAsUnread);
+  if (dot) dot.hidden = !unread;
   const count = rows.length;
   const noun = rows.some(row => row.auxiliary)
     ? (count === 1 ? "entry" : "entries")
     : (count === 1 ? "conversation" : "conversations");
-  heading.setAttribute("aria-label", `${label}, ${count} ${noun}`);
+  heading.setAttribute("aria-label", `${label}, ${count} ${noun}${unread ? ", unread activity" : ""}`);
   section.querySelector("[data-project-tools]")?.setAttribute("aria-label", `Actions for ${label}`);
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
 }
@@ -207,16 +211,20 @@ function paintSection(section, model) {
   say(hint, id === "unread" && model.hiddenUnread ? "No matches" : (EMPTY[id] || "No conversations"));
   hint.hidden = Boolean(rows.length);
   const view = { group: id, showProject: !project, unwatch: Boolean(model.onUnwatch), activeKey: model.activeKey, now: model.now ?? Date.now() };
-  patchList(section.querySelector(".conversation-rows"), expanded ? rows : [], {
-    keyOf: (row) => row.key,
-    render: (row) => renderRow(row, view, model),
-  });
+  paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, model);
 }
 
-function renderRow(row, view, model) {
-  if (row.auxiliary) return model.renderAuxiliary(row);
-  const render = () => inboxRowHtml(row, view);
-  return row.kind === "task" ? model.renderTask(row, render) : render();
+function paintRows(container, rows, view, model) {
+  const entries = rows.map((row) => ({ row, presentation: row.auxiliary ? null : inboxRowPresentation(row, view) }));
+  const painted = patchList(container, entries, {
+    keyOf: ({ row }) => row.key,
+    signatureOf: ({ presentation }) => presentation ? JSON.stringify(presentation) : Symbol(),
+    render: ({ row, presentation }) => presentation ? inboxRowHtml(presentation) : model.renderAuxiliary(row),
+  });
+  // Report the task's current unread display even when its markup is reused.
+  entries.forEach(({ row, presentation }, index) => {
+    if (presentation?.kind === "task") model.renderTask(row, () => painted[index]);
+  });
 }
 
 /** What to do around a paint so that nothing the reader holds is lost. */

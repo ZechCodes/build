@@ -129,6 +129,37 @@ it("reads the clock against the render time and names the unread badge", () => {
   expect(list.querySelector('.conversation-count[role=img][aria-label="4 unread"]')).not.toBeNull();
 });
 
+it("updates clock buckets and the exact timestamp on the same row", () => {
+  const now = Date.parse("2026-12-14T12:00:00Z");
+  model.groups.unread = [{ ...row, lastMessageMs: now }];
+  renderInboxGroups(list, { ...model, now });
+  const clock = list.querySelector("time");
+  expect(clock.textContent).toBe("Now");
+  renderInboxGroups(list, { ...model, now: now + 65_000 });
+  expect(clock.textContent).toBe("1m");
+  model.groups.unread = [{ ...row, lastMessageMs: now + 1000 }];
+  renderInboxGroups(list, { ...model, now: now + 65_000 });
+  expect(clock.textContent).toBe("1m");
+  expect(clock.dateTime).toBe("2026-12-14T12:00:01.000Z");
+  expect(list.querySelector("time")).toBe(clock);
+});
+
+it("reports the current task display even when its visual fields match", () => {
+  const task = { ...row, kind: "task", taskId: "task", title: "Task", number: 1, readThrough: "first" };
+  const renderTask = vi.fn((_, present) => present());
+  const next = { ...task, readThrough: "latest" };
+  model.groups.unread = [task];
+  renderInboxGroups(list, { ...model, renderTask });
+  const standing = list.querySelector(".conversation-row");
+  model.groups.unread = [next];
+  renderInboxGroups(list, { ...model, renderTask });
+  expect(list.querySelector(".conversation-row")).toBe(standing);
+  expect(renderTask).toHaveBeenLastCalledWith(next, expect.any(Function));
+  model.expanded.clear();
+  renderInboxGroups(list, { ...model, renderTask });
+  expect(renderTask).toHaveBeenCalledTimes(2);
+});
+
 it("marks a working row that has nothing unread", () => {
   model.groups.working = [{ ...row, key: "w", unreadCount: 0, working: true }];
   model.expanded.add("working");

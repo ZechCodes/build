@@ -13,8 +13,8 @@ import { $ } from "../dom.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
-import { layoutState, paneShown, revealFace, subscribeLayout } from "./layoutController.js";
-import { layoutMenuButtonHtml } from "./layoutMenu.js";
+import { panelEndHtml } from "./hostedChatHead.js";
+import { layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { mountTaskChat as builtInTaskChat } from "./taskChat.js";
@@ -76,7 +76,7 @@ function tellListeners() {
 
 function fillTaskHeaderSlot() {
   const slot = $("#task-chat")?.querySelector("[data-task-chat-header-slot]");
-  if (slot && !slot.firstElementChild) slot.innerHTML = layoutMenuButtonHtml();
+  if (slot && !slot.firstElementChild) slot.innerHTML = panelEndHtml();
 }
 
 function followTaskHeader() {
@@ -309,8 +309,13 @@ export function openConversationInProject() {
   return route ? openInProject(route) : false;
 }
 
+/** The phone's X: the panel goes away and the chat stays as it was, for the
+ *  opener to bring back. */
+const closePanel = () => setPanelOpen(false, { restoreFocus: true });
+
 const HEADER_ACTIONS = [
   ["[data-chat-back], [data-projects-back]", closeConversation],
+  ["[data-panel-close]", closePanel],
   ["[data-chat-open-project]", openConversationInProject],
 ];
 // A modified press on a link is the browser's: a new tab, a new window.

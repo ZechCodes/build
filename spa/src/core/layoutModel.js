@@ -13,6 +13,9 @@ export const DEFAULT_LAYOUT = "one";
  *  panels so the page keeps a usable width beside them from these numbers up). */
 export const ONE_COLUMN_FROM = 901;
 export const TWO_COLUMNS_FROM = 1280;
+/** The widest viewport that is a phone (styles/layout.css's phone width): the
+ *  floating panel is the screen's width, and a chat in it takes the screen. */
+export const PHONE_UP_TO = 520;
 
 const NARROWEST = Object.freeze({ two: TWO_COLUMNS_FROM, one: ONE_COLUMN_FROM, workspace: 0 });
 const FALLBACK = Object.freeze({ two: "one", one: "workspace" });
@@ -76,3 +79,14 @@ export function paneVisibility(state) {
     detail: panel && (both || state.face === "detail"),
   };
 }
+
+/** A floating panel on a phone: its chat head closes it rather than offering
+ *  layouts, none of which a phone has room for. */
+export const phonePanel = (state) => state.effective === "workspace" && state.width <= PHONE_UP_TO;
+
+/** On a phone a chat takes the whole screen, its head the only one in view.
+ *  The list keeps the card under the toolbar. */
+export const panelFillsScreen = (state) => phonePanel(state) && state.face === "detail";
+
+/** The page is wholly under the panel: nothing of it can be seen or reached. */
+export const pageCovered = (state) => panelFillsScreen(state) && state.open;

@@ -2,7 +2,8 @@
 //
 // core/layoutModel.js decides; this module says it. The body carries the
 // answer for the sheet (styles/shell.css) — `data-layout`, `data-layout-pref`,
-// `data-panel-face`, `.panel-open` — and each pane that is not showing is made
+// `data-panel-face`, `.panel-open`, and on a phone `data-phone-panel` and
+// `data-panel-fills` — and each pane that is not showing is made
 // inert in the same task, before any slide has started: a pane on its way out
 // takes no input, holds no focus and reports no reading, however much of it is
 // still on screen.
@@ -14,7 +15,8 @@
 import { $ } from "../dom.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import {
-  initialLayout, isLayout, paneVisibility, withFace, withOpen, withPreference, withWidth,
+  initialLayout, isLayout, pageCovered, panelFillsScreen, paneVisibility, phonePanel,
+  withFace, withOpen, withPreference, withWidth,
 } from "./layoutModel.js";
 
 /** The one thing that survives a reload: which layout the reader asked for. */
@@ -56,7 +58,7 @@ function setInert(element, hidden) {
 }
 
 function publish() {
-  const { body, panel, faces, opener } = mount;
+  const { body, panel, faces, opener, page, controls } = mount;
   const shown = paneVisibility(state);
   const floating = layoutFloats();
   body.dataset.layout = state.effective;
@@ -69,6 +71,11 @@ function publish() {
   setInert(panel, !shown.panel);
   setInert(faces.list, !shown.list);
   setInert(faces.detail, !shown.detail);
+  // A chat that fills a phone covers the page and the opener over it.
+  body.toggleAttribute("data-phone-panel", phonePanel(state));
+  body.toggleAttribute("data-panel-fills", panelFillsScreen(state));
+  setInert(page, pageCovered(state));
+  setInert(controls, pageCovered(state));
   opener?.setAttribute("aria-expanded", String(shown.panel));
 }
 
@@ -163,6 +170,7 @@ export function initLayout() {
     faces: { list: $("#inbox-rail"), detail: $("#conversation-host") },
     opener: $("#inbox-open"),
     page: $("#view"),
+    controls: $("#global-controls"),
     record: null,
   };
   state = fresh();

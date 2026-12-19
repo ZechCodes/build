@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_LAYOUT, ONE_COLUMN_FROM, TWO_COLUMNS_FROM, effectiveLayout, initialLayout, paneVisibility,
-  withFace, withOpen, withPreference, withWidth,
+  DEFAULT_LAYOUT, ONE_COLUMN_FROM, PHONE_UP_TO, TWO_COLUMNS_FROM, effectiveLayout, initialLayout, pageCovered,
+  panelFillsScreen, paneVisibility, phonePanel, withFace, withOpen, withPreference, withWidth,
 } from "../src/core/layoutModel.js";
 
 const WIDE = TWO_COLUMNS_FROM + 200;
@@ -91,5 +91,23 @@ describe("#1667 pane visibility", () => {
     ["workspace", WIDE, "detail", true, { panel: true, list: false, detail: true }],
   ])("%s at %ipx on %s (open=%s)", (preferred, width, face, open, shown) => {
     expect(paneVisibility(state(preferred, width, face, open))).toEqual(shown);
+  });
+});
+
+describe("#1720 the chat fills a phone", () => {
+  const state = (preferred, width, face, open) =>
+    withOpen(withFace(initialLayout({ preferred, width }), face), open);
+
+  it.each([
+    ["one", PHONE_UP_TO, "detail", true, { phone: true, fills: true, covered: true }],
+    ["two", 390, "detail", true, { phone: true, fills: true, covered: true }],
+    ["one", PHONE_UP_TO, "detail", false, { phone: true, fills: true, covered: false }],
+    ["one", PHONE_UP_TO, "list", true, { phone: true, fills: false, covered: false }],
+    ["one", PHONE_UP_TO + 1, "detail", true, { phone: false, fills: false, covered: false }],
+    ["workspace", WIDE, "detail", true, { phone: false, fills: false, covered: false }],
+    ["one", WIDE, "detail", false, { phone: false, fills: false, covered: false }],
+  ])("%s at %ipx on %s (open=%s)", (preferred, width, face, open, expected) => {
+    const given = state(preferred, width, face, open);
+    expect({ phone: phonePanel(given), fills: panelFillsScreen(given), covered: pageCovered(given) }).toEqual(expected);
   });
 });

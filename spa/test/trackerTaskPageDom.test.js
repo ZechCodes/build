@@ -230,7 +230,7 @@ it("paints cached history before a bounded open read and prepends older pages on
   expect((await local.readCached(detail)).value.timeline.map((row) => row.id)).toEqual(TIMELINE.map((row) => row.id));
 });
 
-it("loads an older page when the cached task window is missing unread entries", async () => {
+it.each([false, true])("loads missing unread entries from older history (first page fails: %s)", async (fails) => {
   carriesTimelinePaging = true;
   carriesWatching = true;
   const timeline = [
@@ -243,9 +243,13 @@ it("loads an older page when the cached task window is missing unread entries", 
   await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", cached);
   let release;
   const older = new Promise((resolve) => { release = resolve; });
+  let attempt = 0;
   call = vi.fn((method, params) => {
     if (method === "tasks.read_through") return Promise.resolve({});
-    if (method === "tasks.get" && params.before) return older;
+    if (method === "tasks.get" && params.before) {
+      if (++attempt === 1 && fails) return Promise.reject(new Error("Temporary history failure"));
+      return older;
+    }
     return new Promise(() => {});
   });
   await mount({}, { waitForPaint: false });
@@ -256,9 +260,10 @@ it("loads an older page when the cached task window is missing unread entries", 
   expect(host.querySelector(".task-unread-line")).toBeNull();
   expect(listed("tasks.read_through")).toHaveLength(0);
 
+  if (fails) await vi.waitFor(() => expect(pending()).toHaveLength(2));
   release({ ...answerFor(taskFields, timeline.slice(0, -1)), has_more: false, next_cursor: null });
   await painted(holds(() => expect(host.querySelector(".task-unread-line")?.nextElementSibling?.id).toBe("comment-tc-01")), host);
-  expect(pending()).toHaveLength(1);
+  expect(pending()).toHaveLength(fails ? 2 : 1);
 });
 
 it("upgrades a cached legacy-shaped head and loads its second page from Older history", async () => {
@@ -2299,4 +2304,27 @@ it("archived task page keeps navigation and disables its real editors", async ()
   expect(info.querySelector("#task-status").disabled).toBe(true);
   expect(host.querySelector("textarea").disabled).toBe(true);
   expect(listed("tasks.close")).toHaveLength(0);
+});
+
+it("shows cached identity while detail is held and keeps a newer cache write", async () => {
+  const cached = answerFor({ title: "Cached title", body: "Private detail" });
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord([cached.task], columns()));
+  let release;
+  call = vi.fn((method) => method === "tasks.get"
+    ? new Promise((done) => { release = done; }) : Promise.resolve({}));
+  await mount({}, { waitForPaint: false });
+  await vi.waitFor(() => expect(listed("tasks.get")).toHaveLength(1));
+  await vi.waitFor(() => expect(host.querySelector(".task-page-title")?.textContent).toBe("Cached title"));
+  expect(host.textContent).toContain("#12");
+  expect(host.textContent).toContain("In progress");
+  expect(host.textContent).not.toContain("Private detail");
+  expect(host.querySelector(".task-composer")).toBeNull();
+  expect(listed("tasks.read_through")).toHaveLength(0);
+
+  const current = answerFor({ title: "A newer push", updated_at: "2026-08-22T00:00:00Z" });
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", "task-1", current);
+  await vi.waitFor(() => expect(host.querySelector(".task-page-title")?.textContent).toBe("A newer push"));
+  release(cached);
+  await flush();
+  expect(host.querySelector(".task-page-title").textContent).toBe("A newer push");
 });

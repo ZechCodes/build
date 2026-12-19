@@ -59,6 +59,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
  *  reply box as the last child so the host's own column anchors it. */
 export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
 <div class="task-chat-scroll" data-task-chat-scroll>
+  <p class="task-chat-empty" data-task-chat-loading role="status" hidden>Loading task discussion…</p>
   <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
   <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
   <ol class="task-chat-transcript" data-task-chat-transcript></ol>

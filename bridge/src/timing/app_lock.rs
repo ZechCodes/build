@@ -31,11 +31,24 @@ impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
         callsite: &'static str,
         kind: &'static str,
         settlement: &'static str,
-    ) -> LoggedAppLock<'a, T, impl Fn(&str)> {
+    ) -> LoggedAppLock<'a, T, impl Fn(&str) + 'a> {
+        Self::lock_job_with_suffix(state, callsite, kind, settlement, || "")
+    }
+
+    pub(crate) fn lock_job_with_suffix<F: std::fmt::Display>(
+        state: &'a ScopedMutex<T>,
+        callsite: &'static str,
+        kind: &'static str,
+        settlement: &'static str,
+        suffix: impl Fn() -> F + 'a,
+    ) -> LoggedAppLock<'a, T, impl Fn(&str) + 'a> {
         // Only a settlement carries these labels. Capture them before
         // reservation and format them in the post-unlock sink.
         LoggedAppLock::with_sink(state, callsite, move |line| {
-            say_raw_hold(&format!("{line} job_kind={kind} settlement={settlement}"));
+            say_raw_hold(&format!(
+                "{line} job_kind={kind} settlement={settlement}{}",
+                suffix()
+            ));
         })
     }
 }

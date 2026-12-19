@@ -56,8 +56,10 @@ pub struct ExternalWorktree {
 /// in the order the scan that filled it used.
 pub fn sort_checkouts(checkouts: &mut [ExternalWorktree]) {
     checkouts.sort_by(|a, b| {
-        a.head_age_seconds
-            .cmp(&b.head_age_seconds)
+        // Git stamps are whole-second RFC 3339 UTC, so lexical order is
+        // chronological. Reverse just the stamp to keep undated rows last.
+        b.head_committed_at
+            .cmp(&a.head_committed_at)
             .then_with(|| a.path.cmp(&b.path))
     });
 }
@@ -202,11 +204,7 @@ impl WorktreeManager {
                 found.push(summary);
             }
         }
-        found.sort_by(|a, b| {
-            a.head_age_seconds
-                .cmp(&b.head_age_seconds)
-                .then_with(|| a.path.cmp(&b.path))
-        });
+        sort_checkouts(&mut found);
         Ok(found)
     }
 }

@@ -1022,10 +1022,19 @@ next acquisition starts fresh. Counter subtraction runs after unlock when
 the line is formatted. Deferred jobs retain the
 `app.off_lock_job.apply.<family>` label and append a fixed `job_kind` and
 `settlement=apply` or `settlement=abandon`. The `diff_refresh` family distinguishes
-`run_stat`, `workspace_summary` and `external_scan` by kind. This covers named
-frames and labelled raw guards. A hold ending at a condition
-variable wait carries its recorded `released_at` timestamp when logged after
-the waiter next drops the guard. Each holder sample describes one hold even
+`run_stat`, `workspace_summary` and `external_scan` by kind. Accepted external
+scans append `scan_result=unchanged`, `scan_result=age-only` or
+`scan_result=material` to the same line. Each logged external-scan apply
+also carries `scan_unchanged_total`, `scan_age_only_total` and
+`scan_material_total`. The bridge counts accepted scans across all projects
+since startup, including direct installs and holds of 100 ms or less.
+Subtract two samples from the same bridge process to count scans between
+them. Superseded, missing and abandoned results contribute nothing. The
+app guard protects the counters and their snapshot. Formatting and logging
+follow unlock. Hold logging covers
+named frames and labelled raw guards. A hold ending at a condition variable
+wait carries its recorded `released_at` timestamp when logged after the waiter
+next drops the guard. Each holder sample describes one hold even
 when a waiter encounters several. The priority queues' `p95_ms` fields describe
 total frame duration, and their depth counts dispatch waiting.
 Total duration, per-queue p95, slow-frame `total=`/`queued=` and the 200 ms
@@ -1342,6 +1351,24 @@ probe cannot replace a newer observation. The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
+
+External scans and exact-path updates order checkouts by newest HEAD commit
+time, then canonical path, with undated commits last. The wire carries both
+`head_committed_at` and the sampled `head_age_seconds`. Only the age is ignored
+when deciding whether to notify the board. An age-only scan refreshes the
+sample and scan TTL without advancing `changed_at` or publishing the board.
+Clients can retain an older age until the next publication.
+
+An exact-path update that changes only the sampled age quietly supersedes a
+pending full scan, which may have seen an edit already undone. An identical
+row leaves the scan in flight. Neither update extends the full scan TTL.
+
+The first readable scan and the first failure in a sequence count as material
+changes. Repeated failures retain readable rows and refresh the retry clock
+without another board notice.
+Recovery clears the failure timestamp and compares against the retained rows.
+An identical or age-only recovery stays quiet.
+
 Git settlement stamps each affected repository path and its observed aliases.
 Capability, reopen and alias probes check these revisions because changing
 HEAD can leave a Ready workspace row unchanged. A successful project scratch

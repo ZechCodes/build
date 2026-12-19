@@ -792,10 +792,10 @@ const openCreated = route => goFromInbox(route);
 /** A row of the Inbox opens its conversation beside the page, which stays put. */
 function openRow(row) {
   if (!row) return;
-  const projectOrigin = view === "projects" ? { key: row.key, projectKey: row.projectKey } : null;
+  if (view !== "projects") return openConversation(row);
+  const projectOrigin = { key: row.key, projectKey: row.projectKey };
   const opened = openConversation(row, { projectOrigin });
-  if (opened === false && projectOrigin) return openConversation(row);
-  return opened;
+  return opened === false ? openConversation(row) : opened;
 }
 
 function wireList(list) {

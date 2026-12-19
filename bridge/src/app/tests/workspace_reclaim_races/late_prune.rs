@@ -55,6 +55,45 @@ fn an_edit_seen_after_the_move_puts_the_build_output_back() {
     assert!(!state.lock().unwrap().workspace_reserved(&ws));
 }
 
+/// A build that recreates the output path while it is moved aside wins: the
+/// moved copy is never put over it, and stays held in the trash for manual
+/// recovery through later sweeps.
+#[test]
+fn output_recreated_while_moved_aside_keeps_the_moved_copy_for_recovery() {
+    let (_tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    let (root, _) = root_and_checkout(&state, &ws);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Moved, || {
+            std::fs::write(checkout.join("README.md"), "changed as it moved\n").unwrap();
+            std::fs::create_dir_all(output.join("pkg")).unwrap();
+            std::fs::write(output.join("pkg/rebuilt.js"), "rebuilt\n").unwrap();
+        }),
+    );
+    AppState::sweep_workspaces(&state, &pruning(), now_ms());
+
+    assert!(
+        output.join("pkg/rebuilt.js").exists(),
+        "the new build stays"
+    );
+    assert!(!output.join("pkg/index.js").exists(), "nothing put over it");
+    let held: Vec<PathBuf> = std::fs::read_dir(root.join(".build/reclaim"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(held.len(), 1, "{held:?}");
+    let name = held[0].file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("held-"), "{name}");
+    assert_eq!(
+        std::fs::read(held[0].join("pkg/index.js")).unwrap(),
+        vec![1u8; 32 * 1024]
+    );
+    assert_eq!(lifecycle(&state, &ws)["pruned_bytes"], 0);
+}
+
 /// A new ignored file outside build output is activity, as it is to the
 /// first measurement, even though Git does not report it.
 #[test]
@@ -138,22 +177,73 @@ fn a_late_link_through_a_distinct_root_sharing_the_checkout_keeps_the_build_outp
     assert_eq!(verdict["pruned_bytes"], 0);
 }
 
+/// Widening the match to roots outside the target leaves the contained case
+/// as it was: an alias whose root is inside the target still holds it.
+#[test]
+fn a_late_link_through_an_alias_root_inside_the_target_keeps_the_build_output() {
+    let (tmp, state, _project, ws, _task, checkout, output) = ready_to_prune();
+    let (target_root, _) = root_and_checkout(&state, &ws);
+    let (alias, alias_task) = file_alias_task(
+        tmp.path(),
+        &state,
+        &ws,
+        &checkout,
+        target_root.join("nested-alias-root"),
+    );
+    let linked = std::cell::Cell::new(false);
+
+    AppState::sweep_workspaces_racing(
+        &state,
+        &pruning(),
+        now_ms(),
+        &at(PrunePhase::Validated, || {
+            let mut app = state.lock().unwrap();
+            let reply = link_task(
+                &mut app,
+                json!({ "task_id": alias_task, "workspace_id": alias }),
+            );
+            assert_eq!(reply["ok"], true, "{reply:?}");
+            linked.set(true);
+        }),
+    );
+
+    assert!(linked.get(), "prune reached its final check");
+    assert!(output.join("pkg/index.js").exists());
+    let verdict = lifecycle(&state, &ws);
+    assert_eq!(holds(&verdict), ["task_open"], "{verdict:?}");
+    assert_eq!(verdict["pruned_bytes"], 0);
+}
+
 fn file_distinct_root_alias_task(
     tmp: &Path,
     state: &Arc<AppMutex>,
     workspace_id: &str,
     checkout: &Path,
 ) -> (String, String) {
+    let alias_root = tmp.join("distinct-workspace-root");
+    let filed = file_alias_task(tmp, state, workspace_id, checkout, alias_root.clone());
+    let target_root = root_and_checkout(state, workspace_id).0;
+    assert!(!alias_root.starts_with(&target_root));
+    filed
+}
+
+/// A workspace in another project sharing the target's checkout, rooted at
+/// `alias_root`, with an open task of its own.
+fn file_alias_task(
+    tmp: &Path,
+    state: &Arc<AppMutex>,
+    workspace_id: &str,
+    checkout: &Path,
+    alias_root: PathBuf,
+) -> (String, String) {
     let repo = crate::git_fixture::init_repo_named(tmp, "alias-project");
     let mut app = state.lock().unwrap();
     let project = super::super::project_agent::added_project(&mut app, &repo);
     let mut alias = install_alias(&mut app, workspace_id, "workspace-alias", &project);
-    alias.root = tmp.join("distinct-workspace-root");
+    alias.root = alias_root;
     std::fs::create_dir(&alias.root).unwrap();
     app.record_snapshot_root_observation(&alias.root, &alias.root);
     assert_eq!(alias.directories[0].path, checkout);
-    let target_root = app.workspaces.get(workspace_id).unwrap().root.clone();
-    assert!(!alias.root.starts_with(&target_root));
     app.workspaces
         .install_shared_workspace(Arc::new(alias.clone()));
     app.publish_read_metadata();

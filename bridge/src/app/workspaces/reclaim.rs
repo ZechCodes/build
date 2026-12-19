@@ -346,8 +346,8 @@ impl AppState {
             if budget.stopped() {
                 break;
             }
-            // Whatever an interrupted sweep left in the trash. Only ever what
-            // Build moved there.
+            // Whatever an interrupted sweep released but did not delete. Only
+            // ever what Build moved there and a last look let go.
             if let Some(guard) = subject
                 .boundary
                 .as_ref()
@@ -460,14 +460,7 @@ impl AppState {
         if moved.is_empty() {
             return fresh;
         }
-        if let Some(guard) = subject
-            .boundary
-            .as_ref()
-            .and_then(|boundary| boundary.validate().ok())
-        {
-            guard.empty_trash(&policy.budget(Arc::clone(&stop)));
-        }
-        fresh.pruned_bytes += moved.iter().map(|moved| moved.artifact.bytes).sum::<u64>();
+        fresh.pruned_bytes += Self::delete_build_output(&subject, &moved, policy, &stop);
         fresh.pruned_at_ms = Some(now_ms);
         if !subject.resize(&mut fresh, &policy.budget(stop), now_ms) {
             fresh.unmeasured();
@@ -499,6 +492,24 @@ impl AppState {
         } else {
             Vec::new()
         }
+    }
+
+    /// Only output whose last look passed is released to be deleted.
+    fn delete_build_output(
+        subject: &Subject,
+        moved: &[Trashed],
+        policy: &ReclaimPolicy,
+        stop: &Arc<AtomicBool>,
+    ) -> u64 {
+        subject
+            .boundary
+            .as_ref()
+            .and_then(|boundary| boundary.validate().ok())
+            .map_or(0, |guard| {
+                let released = guard.release_for_deletion(moved);
+                guard.empty_trash(&policy.budget(Arc::clone(stop)));
+                released
+            })
     }
 
     fn restore_build_output(subject: &Subject, moved: &[Trashed]) -> bool {

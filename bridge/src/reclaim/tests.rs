@@ -45,8 +45,9 @@ fn prune(subject: &Subject) -> u64 {
     };
     let artifacts = subject.build_output(&budget()).unwrap();
     let moved = guard.move_to_trash(&artifacts, &budget());
+    let released = guard.release_for_deletion(&moved);
     guard.empty_trash(&budget());
-    moved.iter().map(|moved| moved.artifact.bytes).sum()
+    released
 }
 
 /// A workspace root holding one checkout cloned from an origin, so everything

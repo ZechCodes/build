@@ -4002,8 +4002,11 @@ moves, with the lock released, reads Git again and walks activity as the
 measurement does. If a tree is dirty or unpushed, or a file outside build
 output and Build's own files changed after the measured activity, each moved
 directory is renamed back without replacing anything made at its path since.
-Writes into build output are not activity, before or during the prune. The
-reservation lasts until the last look has decided.
+Moved directories carry a `held-` name in the trash, which emptying skips,
+until the last look passes. One that cannot be put back keeps it and is
+logged as staged for manual recovery; Build never deletes it. Writes into
+build output are not activity, before or during the prune. The reservation
+lasts until the last look has decided.
 Configuration includes whose input files cannot be identified by libgit2's
 configuration API keep their build output. Build output is an ignored,
 untracked `node_modules`, `target`, `.venv` or `dist` inside one of the

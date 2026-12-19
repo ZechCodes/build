@@ -14,8 +14,6 @@ import { esc } from "../core/text.js";
 import { collapseChatOverPage, shellSelection } from "../core/shell.js";
 import { surfaceContext } from "../core/surfaceContext.js";
 import { mountDeviceNotice, mountDeviceStrip } from "../core/deviceNotice.js";
-import { clearToolbarVerb, setToolbarVerb } from "../core/toolbar.js";
-import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
 import { mountProjectChanges } from "./projectChanges.js";
 import { renderProjectSettings } from "./projectSettingsPage.js";
 import { isProjectSettings } from "../core/projectSettingsRoute.js";
@@ -36,7 +34,6 @@ import { refreshFeed, subscribeFeed } from "../core/taskFeed.js";
 import { subscribeCache } from "../core/localCache.js";
 import { askForWorkspaceSizes } from "../core/workspaceSizes.js";
 import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
-import { ICON_PLUS } from "../core/icons.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
 import { carryChatPlace, hashFromRoute, routeHashAlreadyStands } from "../core/router.js";
@@ -99,10 +96,10 @@ const rowHtml = (row, ui) => `<div class="srow inbox-entry project-row${row.mute
 
 /** A project nobody has cut a workspace in yet. That is the first state of
  *  every project, not a broken one, so the page says what to do about it and
- *  points at the control that does it. */
+ *  points at the control that does it: the Workspaces picker in the bar. */
 const emptyHtml = () => `<div class="empty project-empty">
     <h2>No workspaces yet</h2>
-    <p>The + above creates a separate checkout of the project sources.</p>
+    <p>Create one from the Workspaces menu above: each is a separate checkout of the project sources.</p>
   </div>`;
 
 /** One of the two filters (#167), as first stood up; `paintFilters` says
@@ -162,31 +159,7 @@ function paintWorkspaces(pane, ui) {
   paintListing(pane.querySelector("[data-project-listing]"), listing, ui);
 }
 
-/** The verb this page owns, in the toolbar's slot. Called on every toolbar
- *  repaint, so it rebuilds only when the project it names has changed. */
-function paintProjectVerbs(host, state) {
-  const name = state.page.name;
-  const archived = projectIsArchived(projectRecord(state));
-  if (host.dataset.archived === String(archived) && host.dataset.project === name && host.querySelector("[data-project-create]")) return;
-  host.dataset.project = name;
-  host.dataset.archived = String(archived);
-  host.innerHTML = `<button class="iconbtn" type="button" ${archived ? "disabled" : ""} data-project-create aria-label="New workspace in ${esc(name)}" title="New workspace in ${esc(name)}">${ICON_PLUS}</button>`;
-  host.querySelector("[data-project-create]").onclick = () => createWorkspace(state);
-}
-
-/** The + : one workspace in this project, on the machine the project is on. */
-function createWorkspace(state) {
-  if (projectIsArchived(projectRecord(state))) return;
-  openCreateWorkspaceWizard({
-    projectId: state.route.projectId,
-    deviceId: state.context.deviceId,
-    projectName: state.page.name,
-    navigate: go,
-  });
-}
-
 function paint(state) {
-  setToolbarVerb(state.verb);
   const pane = $("#project-pane");
   if (!pane) return;
   if (state.tab === TASKS_TAB) {
@@ -496,13 +469,12 @@ export async function renderProject({ isCurrent } = {}) {
   root.className = "surface";
   const state = {
     route, context, disposed: false, selection: shellSelection(),
-    page: projectPageModel(null, route), verb: null,
+    page: projectPageModel(null, route),
     tab: tabOf(route), view: route.view || "dashboard", feed: null, tasks: null, rail: null,
     reclaiming: new Set(), reclaimErrors: new Map(), filter: ALL_WORKSPACES,
     measuresSizes: false, sizeAsk: null, files: null, filesSignature: null, filesRoots: [], switching: false, projectSources,
     changes: null, changesHost: null, changesRoute: { sourceId: route.sourceId, commit: route.commit },
   };
-  state.verb = (host) => paintProjectVerbs(host, state);
   root.innerHTML = `<div id="tabbody" class="flush"><div id="project-pane" class="project-page"></div></div>`;
   const archiveView = mountArchivedProjectView(root, { deviceId: context.deviceId, projectId: route.projectId, callRpc: context.rpc });
   state.archiveView = archiveView;
@@ -545,7 +517,6 @@ export async function renderProject({ isCurrent } = {}) {
     state.sizeAsk?.stop();
     deviceStrip();
     state.tasks?.dispose();
-    clearToolbarVerb(state.verb);
     state.rail.dispose();
   };
 }

@@ -14,6 +14,7 @@ from buildctl.service import Systemd
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 REGISTRY = Path(__file__).parents[1] / "environments.toml"
+UNPAIRED_REFUSAL = "not installing: this device is not paired to an account"
 
 
 class FakeRunner:
@@ -237,6 +238,51 @@ def test_deploy_only_hints_for_actionable_pairing_refusals(setup, reason, pairin
     assert ("run bridge pair, approve on dev, then bridge deploy again" in output) == pairing_hint
 
 
+def test_deploy_classifies_pairing_refusal_before_redacting_it(setup, monkeypatch):
+    bridge, runner, _ = setup
+    monkeypatch.setenv("BRIDGE_SECRET_CHANNEL", "dev")
+    runner.install_result = (1, UNPAIRED_REFUSAL + "\n")
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.deploy()
+
+    output = str(caught.value)
+    assert UNPAIRED_REFUSAL not in output
+    assert "not installing: this [redacted]ice is not paired" in output
+    assert "run bridge pair" in output
+
+
+def test_deploy_keeps_pairing_hint_when_refusal_is_outside_tail(setup):
+    bridge, runner, _ = setup
+    runner.install_result = (1, UNPAIRED_REFUSAL + "\n" + "installer note\n" * 40)
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.deploy()
+
+    output = str(caught.value)
+    assert UNPAIRED_REFUSAL not in output
+    assert "run bridge pair" in output
+
+
+@pytest.mark.parametrize(
+    "final_failure",
+    [
+        "install failed: cannot write service unit",
+        "not installing: could not confirm this device's pairing with the api (404 Not Found)",
+    ],
+)
+def test_deploy_uses_final_install_failure_for_pairing_hint(setup, final_failure):
+    bridge, runner, _ = setup
+    runner.install_result = (1, f"{UNPAIRED_REFUSAL}\n{final_failure}\ninstaller note\n")
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.deploy()
+
+    output = str(caught.value)
+    assert final_failure in output
+    assert "run bridge pair" not in output
+
+
 def test_deploy_reports_exit_code_when_install_stderr_is_empty(setup):
     bridge, runner, _ = setup
     runner.install_result = (2, "")
@@ -392,7 +438,7 @@ def test_rollback_reverts_with_legacy_records_and_no_candidate(setup):
 
 def test_first_run_pairs_staged_candidate(setup):
     bridge, runner, _ = setup
-    runner.install_result = (1, "not installing: this device is not paired to an account\n")
+    runner.install_result = (1, UNPAIRED_REFUSAL + "\n")
     with pytest.raises(BuildctlError, match="run bridge pair, approve on dev, then bridge deploy again"):
         bridge.deploy()
     assert bridge.records() == {"current": None, "previous": None}

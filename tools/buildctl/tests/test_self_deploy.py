@@ -1,6 +1,7 @@
 """Exercise the real CLI and worker with no access to host service commands."""
 
 import json
+import shlex
 import shutil
 import signal
 import subprocess
@@ -138,6 +139,35 @@ def test_surviving_caller_gets_worker_failure(tmp_path, isolated):
     assert "systemd-run" not in result.stderr
     assert "hidden-value" not in result.stderr
     assert not (state / "stopped").exists()
+
+
+def test_worker_redacts_install_urls_and_paths_before_reporting_failure(tmp_path, isolated):
+    state, env = isolated
+    url = "https://fixture-user:fixture-url-value@bridge.example.invalid/status"
+    pair_link = "https://bridge.example.invalid/app/#/pair/FAKE-CODE"
+    identity = state / "private directory" / "identity.json"
+    lines = [
+        f"status request to {url} failed",
+        f"approval link {pair_link}",
+        f"using state root {state}",
+        f"not installing: could not load identity from {json.dumps(str(identity))}: permission denied",
+    ]
+    arguments = shlex.join(lines)
+    (tmp_path / "install-service").write_text(
+        f"echo 'private stdout'\nprintf '%s\\n' {arguments} >&2\nexit 7\n"
+    )
+
+    result = subprocess.run(
+        [*CLI, "deploy"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "buildctl: install failed (exit 7)" in result.stderr
+    assert "could not load identity from [redacted]: permission denied" in result.stderr
+    for private in ("fixture-user", "fixture-url-value", "FAKE-CODE", str(state), "private directory", "private stdout"):
+        assert private not in result.stderr
+    assert "bridge pair" not in result.stderr
 
 
 def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, isolated):

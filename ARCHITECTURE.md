@@ -3460,6 +3460,15 @@ captured threshold across a supported in-place model change.
   `git worktree` CLI.
 - `rift.rs`: a copy-on-write checkout through the Rift CLI.
 
+Rift availability (`probe.rs`) checks the paths on every call, then asks the
+CLI for four help pages. `probe/help_cache.rs` remembers a pass process-wide,
+keyed by the resolved absolute executable and its file identity (device,
+inode, size, mtime, ctime), so periodic projections stop forking four children
+per project. A missing CLI and a failed probe are not remembered, and a search
+path a child could resolve per working directory (PATH unset, or with an
+empty or relative entry) probes every time. A pass is stored only when the
+identity is unchanged across the probe. No lock is held while probing.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy

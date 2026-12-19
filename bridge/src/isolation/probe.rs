@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use crate::git_process::run_command_with_deadline;
 
+mod help_cache;
+
 const PROBE_DEADLINE: Duration = Duration::from_secs(2);
 
 pub fn rift_availability(project: &Path, worktrees_root: &Path) -> Result<(), String> {
@@ -20,20 +22,7 @@ pub(crate) fn rift_availability_with(
     worktrees_root: &Path,
 ) -> Result<(), String> {
     validate_paths(project, worktrees_root)?;
-    require_help(
-        executable,
-        project,
-        &["--help"],
-        &["init", "create", "remove", "list", "gc"],
-    )?;
-    require_help(executable, project, &["init", "--help"], &["--here"])?;
-    require_help(
-        executable,
-        project,
-        &["create", "--help"],
-        &["--name", "--into", "--copy-all", "--no-hooks"],
-    )?;
-    require_help(executable, project, &["remove", "--help"], &["--no-hooks"])
+    help_cache::verified(executable, project, require_capabilities)
 }
 
 /// Whether Rift can copy an ordinary directory into `workspaces_root`.
@@ -45,20 +34,25 @@ pub(crate) fn rift_directory_availability_with(
     workspaces_root: &Path,
 ) -> Result<(), String> {
     validate_storage_paths(source, workspaces_root)?;
+    help_cache::verified(executable, source, require_capabilities)
+}
+
+/// Ask the CLI for every help page the backends rely on.
+fn require_capabilities(executable: &OsStr, dir: &Path) -> Result<(), String> {
     require_help(
         executable,
-        source,
+        dir,
         &["--help"],
         &["init", "create", "remove", "list", "gc"],
     )?;
-    require_help(executable, source, &["init", "--help"], &["--here"])?;
+    require_help(executable, dir, &["init", "--help"], &["--here"])?;
     require_help(
         executable,
-        source,
+        dir,
         &["create", "--help"],
         &["--name", "--into", "--copy-all", "--no-hooks"],
     )?;
-    require_help(executable, source, &["remove", "--help"], &["--no-hooks"])
+    require_help(executable, dir, &["remove", "--help"], &["--no-hooks"])
 }
 
 pub(crate) fn validate_paths(project: &Path, worktrees_root: &Path) -> Result<(), String> {

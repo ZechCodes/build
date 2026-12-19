@@ -98,11 +98,11 @@ pub(in crate::app) use agent_writes::{
 };
 mod conversation;
 mod coordinator;
+pub(in crate::app) use conversation::{
+    new_project_conversation, recut_project_scratch, scratch_dir, scratch_dir_for_project,
+};
 #[cfg(test)]
 pub(in crate::app) use conversation::{pause_project_scratch_creation, PROJECT_SCRATCH_DIR_NAME};
-pub(in crate::app) use conversation::{
-    recut_project_scratch, scratch_dir, scratch_dir_for_project,
-};
 pub(crate) use coordinator::PINNED_AGENT_STAYS;
 mod creation;
 mod deletion;

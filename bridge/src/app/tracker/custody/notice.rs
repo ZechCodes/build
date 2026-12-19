@@ -1,10 +1,14 @@
 use super::policy::Watch;
 use crate::agent::AgentRoster;
 use crate::agent_message::MessageKind;
+use crate::app::locate_conversations;
+use crate::app::runtime::agents::endpoints::AddressedAgent;
 use crate::app::transactions::AgentWrite;
+use crate::orchestrator::ActiveRun;
 use crate::store::task_custody::{CustodyDelivery, CustodyFacts};
 use crate::templates::{fill, CUSTODY_MESSAGE_FOOTER, MESSAGE_CUSTODY};
 use crate::tracker::COLUMNS;
+use std::path::PathBuf;
 
 impl AgentWrite<'_> {
     pub(super) fn deliver_custody(
@@ -33,6 +37,45 @@ impl AgentWrite<'_> {
             self.finish_task_custody_notice(owner, run, delivery)?;
         }
         self.enqueue_build_notice(addressed, "task_custody", Some(MessageKind::TaskCustody));
+        Ok(())
+    }
+}
+
+pub(super) struct NewOwner {
+    run: ActiveRun,
+    addressed: AddressedAgent,
+}
+
+impl NewOwner {
+    pub(super) fn prepare(mut run: ActiveRun, root: PathBuf, body: String) -> Result<Self, String> {
+        let pin = run.pinned_agent_id.as_deref().expect("new coordinator");
+        locate_conversations(&mut run.agents, &run.worktree.path);
+        post_custody(&mut run.agents, pin, body)?;
+        let agent = run.agents.by_id(pin).expect("new coordinator");
+        let addressed = AddressedAgent {
+            entity_id: run.run.id.0.clone(),
+            agent_id: agent.id.clone(),
+            conversation_id: agent.conversation_id().to_owned(),
+            root,
+            model_choice: agent.choice.clone(),
+            choice_revision: agent.choice_revision,
+            has_unread: agent.thread.has_unread(),
+        };
+        Ok(Self { run, addressed })
+    }
+
+    pub(super) fn save_and_wake(
+        self,
+        app: &mut AgentWrite<'_>,
+        project: &str,
+        delivery: &CustodyDelivery<'_>,
+    ) -> Result<(), String> {
+        app.save_new_project_run(project, self.run, &self.addressed.root, Some(delivery))?;
+        app.enqueue_build_notice(
+            self.addressed,
+            "task_custody",
+            Some(MessageKind::TaskCustody),
+        );
         Ok(())
     }
 }

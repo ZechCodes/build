@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #125, end to end: an agent's real MCP tools/call changes a watched task,
 // the bridge pushes it on the inbox subscription, and the rail shows the row
-// throughout its watched unfinished lifetime, quiet when no reason needs the user.
+// throughout its watched lifetime, with unread totals and Needs you reasons.
 //
 // The wire is a Rust AppState run (bridge/src/app/tests/tracker_inbox_wire.rs,
 // `watched_task_inbox_wire_probe`): the MCP stdio server takes the tool call,
@@ -23,9 +23,7 @@ globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
 async function runProbe() {
-  const output = await runBridgeProbe("watched_task_inbox_wire_probe", {
-    binary: process.env.BRIDGE_INBOX_PROBE_BIN,
-  });
+  const output = await runBridgeProbe("watched_task_inbox_wire_probe");
   const encoded = output.match(/WATCHED_TASK_INBOX_WIRE=(\{[^\r\n]+\})/)?.[1];
   if (!encoded) throw new Error(`the probe printed no wire:\n${output.slice(-2000)}`);
   return JSON.parse(encoded);
@@ -129,16 +127,26 @@ afterAll(() => {
   modules?.deviceContexts.resetDeviceContexts();
 });
 
-const detailReads = (taskId) =>
-  asked.filter((one) => one.method === "tasks.secretDetail" && one.params.task_id === taskId).length;
+const listedTask = (step, taskId) => step.list.tasks.find(task => task.id === taskId);
+const latestComment = (step) => step.detail.timeline.findLast(entry => entry.type === "comment");
 
-/** Reach a step with no attention reason after the task timeline is re-read. */
-async function reachQuietly(step, taskId) {
-  const before = detailReads(taskId);
-  await reach(step);
-  await vi.waitFor(() => expect(detailReads(taskId)).toBeGreaterThan(before), WAIT);
-  expect(rowsNamed(taskId)).toHaveLength(1);
-  expect(rowFor(taskId).querySelector(".conversation-count") === null).toBe(true);
+/** Both faces show one row, with the numeric badge and attention text checked
+ * independently. A collapsed Status group is opened before reading its rows. */
+async function expectTaskInBothGroupings(task, { group, unread, facts = [] }) {
+  function verify(expectedGroup, projectName) {
+    return expect.poll(() => rowsNamed(task.id).map(row => ({
+      group: row.closest("[data-inbox-group]").dataset.inboxGroup,
+      counts: [...row.querySelectorAll(".conversation-count")].map(badge => Number(badge.textContent)),
+      context: row.querySelector(".conversation-context").textContent,
+    })), WAIT).toEqual([{
+      group: expectedGroup,
+      counts: unread > 0 ? [unread] : [],
+      context: [projectName, `#${task.number}`, ...facts].filter(Boolean).join(" · "),
+    }]);
+  }
+
+  await verify(`project:${DEVICE}/${wire.project_id}`);
+  await inGroupedInbox(() => verify(group, "repo"));
 }
 
 describe("a watched task in the inbox, over the real wire", () => {
@@ -146,66 +154,79 @@ describe("a watched task in the inbox, over the real wire", () => {
     expect(wire.greeting.capabilities).toContain("tasks.commentUserNotifies");
   });
 
-  it("stays quiet while agents move it to In review, names user assignment, leaves at Done", async () => {
+  it("distinguishes agent review, user assignment and completion", async () => {
     const { task_id: taskId, steps: [filed, inReview, assigned, done] } = wire.review;
-    // Filed and watched, in Backlog: nothing for the user yet.
-    expect(filed.list.tasks.find((one) => one.id === taskId)).toMatchObject({ watched: true, status: "backlog" });
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
+    const initial = listedTask(filed, taskId);
+    expect(initial).toMatchObject({ watched: true, status: "backlog", unread_count: 0 });
+    await expectTaskInBothGroupings(initial, { group: "idle", unread: 0 });
 
-    // In review between agents is not the user's (#144).
     await reach(inReview);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
+    const internalReview = listedTask(inReview, taskId);
+    expect(internalReview.status).toBe("in_review");
+    await expectTaskInBothGroupings(internalReview, {
+      group: internalReview.unread_count > 0 ? "unread" : "idle", unread: internalReview.unread_count,
+    });
 
     await reach(assigned);
-    // The readiness-aware wire names the activity group before the ask.
+    const assignedTask = listedTask(assigned, taskId);
     expect(assigned.detail.task.dependencies).toMatchObject({ blocked: false });
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-context")?.textContent, WAIT).toContain("Assigned · Assigned to you");
+    expect(assignedTask.assignee.kind).toBe("user");
+    const unread = assignedTask.unread_count;
+    await expectTaskInBothGroupings(assignedTask, {
+      group: unread > 0 ? "unread" : "idle", unread, facts: ["Assigned", "Assigned to you"],
+    });
     expect(rowFor(taskId).querySelector(".conversation-name").textContent).toBe(assigned.detail.task.title);
 
     await reach(done);
-
-    // The bridge retains unread timeline entries after completion. The
-    // finished task belongs in Done even while those entries are unread.
-    expect(done.list.tasks.find(task => task.id === taskId).unread_count).toBeGreaterThan(0);
+    // Completion changes the group even while the task has unread history.
+    const completed = listedTask(done, taskId);
+    expect(completed.unread_count).toBeGreaterThan(0);
+    await expect.poll(() => groupOf(taskId), WAIT).toBe(`project:${DEVICE}/${wire.project_id}`);
     await inGroupedInbox(async () => {
       await expect.poll(() => groupOf(taskId), WAIT).toBe("done");
       expect(conversationFor(taskId).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Done");
     });
   });
 
-  it("keeps agents' own comments quiet, names an ask, and stays quiet once read", async () => {
-    const { task_id: taskId, steps: [, chatter, commented, read] } = wire.comment;
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
+  it("counts ordinary unread comments, labels a user notification and clears both on read", async () => {
+    const { task_id: taskId, steps: [filed, chatter, commented, read] } = wire.comment;
+    await expectTaskInBothGroupings(listedTask(filed, taskId), { group: "idle", unread: 0 });
 
-    await reachQuietly(chatter, taskId);
+    await reach(chatter);
+    const ordinary = listedTask(chatter, taskId);
+    expect(ordinary).toMatchObject({
+      unread_count: 1, has_pending_asks: false, has_unread_transient_mentions: false,
+    });
+    expect(latestComment(chatter).notifies_user).not.toBe(true);
+    expect(latestComment(chatter).mentions_user).not.toBe(true);
+    await expectTaskInBothGroupings(ordinary, { group: "unread", unread: 1 });
 
     await reach(commented);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-context")?.textContent, WAIT).toContain("Mentioned you");
-    // Both comments remain counted, with one unread indicator on the row.
-    expect(rowFor(taskId).querySelectorAll(".conversation-count")).toHaveLength(1);
-    await inGroupedInbox(async () => {
-      await expect.poll(() => groupOf(taskId), WAIT).toBe("unread");
-      expect(Number(conversationFor(taskId).querySelector(".conversation-count")?.textContent)).toBeGreaterThan(0);
+    const notified = listedTask(commented, taskId);
+    expect(notified).toMatchObject({
+      unread_count: 2, has_pending_asks: false, has_unread_transient_mentions: true,
     });
+    expect(latestComment(commented).notifies_user).toBe(true);
+    expect(latestComment(commented).mentions_user).not.toBe(true);
+    await expectTaskInBothGroupings(notified, { group: "unread", unread: 2, facts: ["Mentioned you"] });
 
     await reach(read);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count"), WAIT).toBe(null);
-    await inGroupedInbox(async () => {
-      await expect.poll(() => groupOf(taskId), WAIT).not.toBe("unread");
-      expect(conversationFor(taskId).querySelector(".conversation-count")).toBe(null);
-    });
+    const readTask = listedTask(read, taskId);
+    expect(readTask).toMatchObject({ unread_count: 0, has_unread_transient_mentions: false });
+    await expectTaskInBothGroupings(readTask, { group: "idle", unread: 0 });
   });
 
-  it("shows a mentioned task on creation, then keeps it quiet after reading", async () => {
+  it("shows an explicit mention on creation and clears its unread indicator on read", async () => {
     const { task_id: taskId, steps: [created, read] } = wire.created_ask;
     expect(rowFor(taskId)).toBe(null);
     await reach(created);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-context")?.textContent, WAIT).toContain("Mentioned you");
-    // The created event asked the user and is unread until the read mark passes it.
-    expect(rowFor(taskId).querySelectorAll(".conversation-count")).toHaveLength(1);
+    const mentioned = listedTask(created, taskId);
+    expect(mentioned).toMatchObject({ unread_count: 1, has_unread_transient_mentions: true });
+    await expectTaskInBothGroupings(mentioned, { group: "unread", unread: 1, facts: ["Mentioned you"] });
+
     await reach(read);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count") === null, WAIT).toBe(true);
-    await expect.poll(() => rowFor(taskId)?.querySelector(".conversation-count"), WAIT).toBe(null);
+    const readTask = listedTask(read, taskId);
+    expect(readTask).toMatchObject({ unread_count: 0, has_unread_transient_mentions: false });
+    await expectTaskInBothGroupings(readTask, { group: "idle", unread: 0 });
   });
 });

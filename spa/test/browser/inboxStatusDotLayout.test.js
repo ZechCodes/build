@@ -29,6 +29,39 @@ async function rowLayout(row) {
   });
 }
 
+async function expectWorkspaceActionsFit(row) {
+  const layout = await row.evaluate(element => {
+    const bounds = node => node.getBoundingClientRect().toJSON();
+    const [done, reclaim] = [...element.querySelectorAll(".project-workspace-actions > button")].map(bounds);
+    const { left, right, top, bottom } = bounds(element);
+    return {
+      done, reclaim, row: { left, right, top, bottom },
+      scrolls: element.scrollWidth > element.clientWidth,
+    };
+  });
+  expect(layout.scrolls).toBe(false);
+  expect(layout.done.right).toBeLessThanOrEqual(layout.reclaim.left);
+  for (const button of [layout.done, layout.reclaim]) {
+    expect(button.left).toBeGreaterThanOrEqual(layout.row.left);
+    expect(button.right).toBeLessThanOrEqual(layout.row.right);
+    expect(button.top).toBeGreaterThanOrEqual(layout.row.top);
+    expect(button.bottom).toBeLessThanOrEqual(layout.row.bottom);
+  }
+}
+
+async function expectWorkspaceTitleFits(row) {
+  const title = await row.locator(".stitle").evaluate(element => {
+    const style = getComputedStyle(element);
+    const text = document.createElement("canvas").getContext("2d");
+    text.font = style.font;
+    return { availableWidth: element.clientWidth, neededWidth: text.measureText("Workspace…").width,
+      ellipsis: style.textOverflow, overflow: element.scrollWidth > element.clientWidth };
+  });
+  expect(title.overflow).toBe(true);
+  expect(title.ellipsis).toBe("ellipsis");
+  expect(title.availableWidth).toBeGreaterThanOrEqual(title.neededWidth);
+}
+
 for (const { label, width, height } of [
   { label: "desktop", width: 1280, height: 800 },
   { label: "mobile", width: 390, height: 760 },
@@ -220,24 +253,44 @@ for (const { label, width, height } of [
     await withLayoutPage(async ({ page, basePath }) => {
       await mountReclaimStatusDot(page, basePath);
       const row = page.locator(".project-row");
-      await row.hover();
-      await page.waitForFunction(() => getComputedStyle(document.querySelector("[data-workspace-reclaim]")).opacity === "1");
-      const before = await rowLayout(row);
       const reclaim = row.locator("[data-workspace-reclaim]");
-      const control = before.controls[0];
-      expect(control.left).toBeGreaterThanOrEqual(before.name.right);
+      if (label === "desktop") await row.hover();
+      await expect.poll(() => reclaim.evaluate(button => getComputedStyle(button).opacity)).toBe("1");
+      const phone = label === "mobile";
+      const expectReclaimClearOf = async (name) => {
+        const button = await reclaim.evaluate(element => element.getBoundingClientRect().toJSON());
+        if (phone) expect(button.top).toBeGreaterThanOrEqual(name.bottom);
+        else expect(button.left).toBeGreaterThanOrEqual(name.right);
+      };
+      const before = await rowLayout(row);
+      if (phone) await expectWorkspaceTitleFits(row);
+      const size = await row.locator(".project-size").evaluate(element => element.getBoundingClientRect().left);
+      expect(size).toBeGreaterThanOrEqual(before.name.right);
+      await expectReclaimClearOf(before.name);
+      await expectWorkspaceActionsFit(row);
       expect(before.dot.right).toBeLessThan(before.name.left);
       expect(before.dot.top + 4).toBeCloseTo(before.name.top + before.name.height / 2, 1);
+      await captureLayout(page, `inbox-status-dot-${label}-reclaim.png`);
       await reclaim.click();
       await page.waitForFunction(() => document.querySelector("[data-workspace-reclaim]").textContent === "Reclaiming…");
       const pending = await rowLayout(row);
+      expect(await reclaim.evaluate(button => {
+        const range = document.createRange();
+        range.selectNodeContents(button.querySelector("span"));
+        const label = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return label.left >= box.left && label.right <= box.right
+          && label.top >= box.top && label.bottom <= box.bottom;
+      })).toBe(true);
       expect(pending.name).toEqual(before.name);
       expect(pending.dot.left).toBe(before.dot.left);
-      expect(pending.controls[0].left).toBeGreaterThanOrEqual(pending.name.right);
+      await expectReclaimClearOf(pending.name);
       expect(pending.dot.right).toBeLessThan(pending.name.left);
+      await expectWorkspaceActionsFit(row);
+      if (phone) await expectWorkspaceTitleFits(row);
       await captureLayout(page, `inbox-status-dot-${label}-reclaiming.png`);
       await page.evaluate(() => { window.__layoutModules.app.App.viewDispose(); window.__layoutModules.feed.stopFeed(); });
-    }, { width, height });
+    }, { width, height, hasTouch: label === "mobile" });
   }, 60_000);
 }
 

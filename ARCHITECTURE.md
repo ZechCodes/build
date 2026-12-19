@@ -4016,6 +4016,11 @@ the branch records the same entry as `branch_deleted` or `branch_kept`, under
 whoever reclaimed and without waking its trackers. The verdicts persist in the store's `meta`
 table (`bridge/src/store/workspace_lifecycle.rs`).
 
+Before explicit reclaim deletes the workspace, it moves the checkout tree
+aside, rechecks Git and the checkout identity, and then deletes immediately.
+A save at the original path is outside that tree. Reclaim cannot preserve
+writes made through files opened before reclaim.
+
 **Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces tab
 asks for the rest: opening it calls `workspace.measure_sizes`, which queues a
 walk per workspace and answers at once (`bridge/src/reclaim/sizes.rs`). A

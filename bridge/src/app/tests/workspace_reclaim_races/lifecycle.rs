@@ -88,14 +88,7 @@ fn reclaim_retires_finished_and_live_runs_and_the_workspace_alias() {
     let store = {
         let mut app = state.lock().unwrap();
         let alias_project = super::super::project_agent::added_project(&mut app, &alias_repo);
-        let alias = install_alias(&mut app, &id, alias_id, &alias_project);
-        let mut shared = alias;
-        shared.id = "partial-alias".into();
-        let mut external = shared.directories[0].clone();
-        external.id = "external-checkout".into();
-        external.path = alias_repo.clone();
-        shared.directories.push(external);
-        app.workspaces.install_shared_workspace(Arc::new(shared));
+        install_alias(&mut app, &id, alias_id, &alias_project);
         add_run(&mut app, run_ids[0], &project, &root, RunState::Merged);
         add_run(&mut app, run_ids[1], &project, &root, RunState::Review);
         add_run(&mut app, run_ids[2], &project, &checkout, RunState::Review);
@@ -129,7 +122,6 @@ fn reclaim_retires_finished_and_live_runs_and_the_workspace_alias() {
         app.workspaces.get(alias_id).is_none(),
         "alias of the removed root is still published"
     );
-    assert!(app.workspaces.get("partial-alias").is_some());
 }
 
 #[test]

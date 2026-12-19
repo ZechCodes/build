@@ -35,6 +35,8 @@ mod explicit;
 mod legacy_deletion_tests;
 mod notice;
 
+pub(super) use explicit::Reclaiming;
+
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::reclaim::artifacts::{self, Artifact};
 use crate::reclaim::containment::WorkspaceBoundary;

@@ -2,9 +2,9 @@
 //! under the rules Done's branch deletion keeps (#87): measured once the
 //! checkout is gone, at the commit the checks passed, never a default branch,
 //! never a branch checked out somewhere, never one whose default a remote
-//! cannot confirm. The workspace goes either way. The answer says what became
-//! of each branch in each repository, and so does each linked task, with why
-//! a branch stayed when it did.
+//! cannot confirm. Once Git revalidation authorizes removal, a branch that
+//! cannot be deleted can still outlive its checkout. The answer and each
+//! linked task record what became of each branch and why.
 
 use super::workspace_reclaim::{
     call, finish, linked_workspace, next_reclaim_work, root_and_checkout,
@@ -233,7 +233,7 @@ fn decided(state: &Arc<AppMutex>, ws: &str) -> (Value, DeferredJob) {
     (params, removing)
 }
 
-fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
+fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) -> Result<Value, String> {
     let removed = removing.run();
     let next = state
         .lock()
@@ -242,7 +242,7 @@ fn settle(state: &Arc<AppMutex>, params: &Value, removing: DeferredJob) {
     let DeferredNext::Answered(answer) = next else {
         panic!("reclaim deferred more work after removing the workspace");
     };
-    assert!(answer.is_ok(), "{answer:?}");
+    answer
 }
 
 /// Nothing is measured or deleted under the lock: the decision leaves the
@@ -256,18 +256,18 @@ fn the_branch_goes_in_the_removal_off_the_lock() {
 
     let (params, removing) = decided(&state, &ws);
     assert!(has_branch(&source, &branch), "decided under the lock only");
-    settle(&state, &params, removing);
+    settle(&state, &params, removing).unwrap();
 
     assert!(!has_branch(&source, &branch));
 }
 
-/// A commit no remote has lands on the branch after reclaim measured and
-/// decided: the removal still goes ahead, and the branch keeps the commit.
+/// A commit no remote has can land after the removal worker is admitted.
 #[test]
-fn a_commit_landing_after_the_decision_keeps_the_branch() {
+fn a_commit_landing_after_the_decision_keeps_the_checkout_and_branch() {
     let (_tmp, state, _project, ws, task) = linked_workspace();
     finish(&state, &task);
     let (source, branch) = source_and_branch(&state, &ws);
+    let (root, checkout) = root_and_checkout(&state, &ws);
 
     let (params, removing) = decided(&state, &ws);
     let tip = crate::git_process::run_git(&source, &["rev-parse", &branch])
@@ -297,34 +297,57 @@ fn a_commit_landing_after_the_decision_keeps_the_branch() {
             &tip,
         ],
     );
-    settle(&state, &params, removing);
-
-    assert!(has_branch(&source, &branch));
-    let entries = branch_entries(&state, &task);
-    assert_eq!(entries[0]["kind"], "branch_kept", "{entries:?}");
+    let error = settle(&state, &params, removing).unwrap_err();
     assert_eq!(
-        entries[0]["payload"]["reason"],
-        format!("Build cannot delete the branch {branch}: it has commits no remote has.")
+        error,
+        "Build cannot reclaim quiet yet: it has commits no remote has."
     );
+    assert!(root.is_dir() && checkout.join("README.md").is_file());
+    let kept = crate::git_process::run_git(&source, &["rev-parse", &branch]).unwrap();
+    assert_eq!(kept.trim(), local_only);
+    assert!(branch_entries(&state, &task).is_empty());
 }
 
-/// A branch somebody deleted after the decision: nothing to take, and nothing
-/// said about it on the task.
+/// A branch somebody deleted after the decision on a checkout with a known
+/// published HEAD leaves no branch event.
 #[test]
 fn a_branch_already_gone_is_not_reported() {
     let (_tmp, state, _project, ws, task) = linked_workspace();
     finish(&state, &task);
     let (source, branch) = source_and_branch(&state, &ws);
+    let (root, checkout) = root_and_checkout(&state, &ws);
+    git_in(&checkout, &["checkout", "--detach", "HEAD"]);
 
     let (params, removing) = decided(&state, &ws);
     git_in(
         &source,
         &["update-ref", "-d", &format!("refs/heads/{branch}")],
     );
-    settle(&state, &params, removing);
+    settle(&state, &params, removing).unwrap();
 
+    assert!(!root.exists());
     assert!(!has_branch(&source, &branch));
     assert_eq!(branch_entries(&state, &task), Vec::<Value>::new());
+}
+
+#[test]
+fn a_branch_deleted_under_the_checkout_head_refuses_removal() {
+    let (_tmp, state, _project, ws, task) = linked_workspace();
+    finish(&state, &task);
+    let (source, branch) = source_and_branch(&state, &ws);
+    let (root, checkout) = root_and_checkout(&state, &ws);
+
+    let (params, removing) = decided(&state, &ws);
+    git_in(
+        &source,
+        &["update-ref", "-d", &format!("refs/heads/{branch}")],
+    );
+    let error = settle(&state, &params, removing).unwrap_err();
+    assert!(error.starts_with(crate::reclaim::REFUSAL), "{error}");
+
+    assert!(root.is_dir() && checkout.join("README.md").is_file());
+    assert!(!has_branch(&source, &branch));
+    assert!(branch_entries(&state, &task).is_empty());
 }
 
 /// Two sources carrying the same branch name, deleted in one repository and
@@ -383,6 +406,152 @@ fn a_branch_deleted_in_one_source_and_kept_in_another_is_told_apart() {
     );
     assert_eq!(by_repository(&kept.source_path)["kind"], "branch_kept");
     drop(tmp);
+}
+
+#[test]
+fn reclaim_restores_both_checkouts_when_the_second_is_dirty() {
+    let (_tmp, state, project, task) = two_source_project();
+    let ws = super::project_agent::workspace(&mut state.lock().unwrap(), &project, "pair");
+    let linked = link_task(
+        &mut state.lock().unwrap(),
+        json!({ "task_id": task, "workspace_id": ws }),
+    );
+    assert_eq!(linked["ok"], true, "{linked:?}");
+    finish(&state, &task);
+    let (root, paths) = {
+        let app = state.lock().unwrap();
+        let workspace = app.workspaces.get(&ws).unwrap();
+        let paths: Vec<_> = workspace
+            .directories
+            .iter()
+            .map(|dir| dir.path.clone())
+            .collect();
+        (workspace.root.clone(), paths)
+    };
+    let (params, removing) = decided(&state, &ws);
+    let [first, second] = paths.as_slice() else {
+        panic!("expected two checkouts: {paths:?}");
+    };
+    let edited = second.join("README.md");
+    std::fs::write(&edited, b"late edit to the second checkout").unwrap();
+
+    let error = settle(&state, &params, removing).unwrap_err();
+    assert!(error.contains("uncommitted changes"), "{error}");
+    assert!(first.join("README.md").is_file());
+    assert_eq!(
+        std::fs::read(&edited).unwrap(),
+        b"late edit to the second checkout"
+    );
+    assert!(branch_entries(&state, &task).is_empty());
+    let app = state.lock().unwrap();
+    assert_eq!(app.workspaces.get(&ws).unwrap().root, root);
+    assert!(!app
+        .workspaces
+        .storage_anchor()
+        .checkout_cleanup_started(&root)
+        .unwrap());
+}
+
+fn staged_reclaim_root(root: &Path) -> PathBuf {
+    std::fs::read_dir(root.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".build-workspace-removing-")
+        })
+        .expect("reclaim created its cleanup marker")
+        .join("checkout")
+}
+
+fn prepared_two_source_reclaim() -> (
+    tempfile::TempDir,
+    Arc<AppMutex>,
+    String,
+    PathBuf,
+    Vec<PathBuf>,
+    Value,
+    DeferredJob,
+) {
+    let (tmp, state, project, task) = two_source_project();
+    let ws = super::project_agent::workspace(&mut state.lock().unwrap(), &project, "pair");
+    let linked = link_task(
+        &mut state.lock().unwrap(),
+        json!({ "task_id": task, "workspace_id": ws }),
+    );
+    assert_eq!(linked["ok"], true, "{linked:?}");
+    finish(&state, &task);
+    let (root, paths) = {
+        let app = state.lock().unwrap();
+        let workspace = app.workspaces.get(&ws).unwrap();
+        (
+            workspace.root.clone(),
+            workspace
+                .directories
+                .iter()
+                .map(|directory| directory.path.clone())
+                .collect(),
+        )
+    };
+    let (params, removing) = decided(&state, &ws);
+    (tmp, state, ws, root, paths, params, removing)
+}
+
+#[test]
+fn reclaim_revalidates_both_checkouts_before_unlink_and_retry() {
+    let (tmp, state, ws, root, paths, params, removing) = prepared_two_source_reclaim();
+    let [first, second] = paths.as_slice() else {
+        panic!("expected two checkouts: {paths:?}");
+    };
+    let second_name = second.file_name().unwrap().to_owned();
+    let parked = tmp.path().join("parked-second-checkout");
+    let root_for_hook = root.clone();
+    let parked_for_hook = parked.clone();
+    crate::app::workspaces::before_reclaim_unlink_for_test(move || {
+        let staged_second = staged_reclaim_root(&root_for_hook).join(second_name);
+        std::fs::rename(&staged_second, &parked_for_hook).unwrap();
+        std::fs::create_dir(&staged_second).unwrap();
+        std::fs::write(staged_second.join("replacement.txt"), b"replacement\n").unwrap();
+    });
+
+    let refusal = settle(&state, &params, removing).unwrap_err();
+    assert!(refusal.contains("cleanup failed"), "{refusal}");
+    assert!(first.join("README.md").is_file());
+    assert!(parked.join("README.md").is_file());
+    assert_eq!(
+        std::fs::read(second.join("replacement.txt")).unwrap(),
+        b"replacement\n"
+    );
+
+    std::fs::remove_dir_all(second).unwrap();
+    std::fs::rename(&parked, second).unwrap();
+    let branches = reclaim(&state, &ws);
+    assert_eq!(branches.len(), 2, "{branches:?}");
+    assert!(!root.exists());
+}
+
+#[test]
+fn reclaim_refuses_a_moved_away_checkout_before_unlinking_its_sibling() {
+    let (tmp, state, _ws, root, paths, params, removing) = prepared_two_source_reclaim();
+    let [first, second] = paths.as_slice() else {
+        panic!("expected two checkouts: {paths:?}");
+    };
+    let second_name = second.file_name().unwrap().to_owned();
+    let parked = tmp.path().join("moved-away-second-checkout");
+    let root_for_hook = root.clone();
+    let parked_for_hook = parked.clone();
+    crate::reclaim::containment::after_reclaim_preflight_for_test(move || {
+        let staged_second = staged_reclaim_root(&root_for_hook).join(second_name);
+        std::fs::rename(staged_second, parked_for_hook).unwrap();
+    });
+
+    let refusal = settle(&state, &params, removing).unwrap_err();
+    assert!(refusal.contains("cleanup failed"), "{refusal}");
+    assert!(first.join("README.md").is_file());
+    assert!(parked.join("README.md").is_file());
+    assert!(!second.exists());
 }
 
 /// A project over two repositories with origins, and a task:

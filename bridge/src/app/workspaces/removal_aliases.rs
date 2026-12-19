@@ -34,13 +34,21 @@ impl RemovalAliases {
     }
 
     pub(super) fn physically_current(&self) -> bool {
+        self.validate_paths(path_is_inside)
+    }
+
+    pub(super) fn reclaim_physically_current(&self) -> bool {
+        self.validate_paths(reclaim_alias_is_inside)
+    }
+
+    fn validate_paths(&self, inside: fn(&WorkspacePlacement, &Path) -> Option<bool>) -> bool {
         self.validated.store(None);
         if self.claims.overlaps(&self.root, resolve_path) {
             return false;
         }
         for _ in 0..3 {
             let candidate = self.placements.load();
-            let matches = self.matches_physical(&candidate);
+            let matches = self.matches_physical(&candidate, inside);
             let current = self.placements.load();
             if Arc::ptr_eq(&candidate, &current)
                 || (matches && self.covers_current(&candidate, &current))
@@ -61,14 +69,18 @@ impl RemovalAliases {
             && Self::observed_aliases(app, &self.workspace_id, &self.root) == self.aliases
     }
 
-    fn matches_physical(&self, rows: &WorkspacePlacementRows) -> bool {
+    fn matches_physical(
+        &self,
+        rows: &WorkspacePlacementRows,
+        inside: fn(&WorkspacePlacement, &Path) -> Option<bool>,
+    ) -> bool {
         self.covers_captured_owners(rows)
             && rows.iter().all(|(id, row)| {
                 if *id == self.workspace_id {
                     return !row.locked;
                 }
                 let was_alias = self.aliases.contains(id);
-                (!was_alias || !row.locked) && path_is_inside(row, &self.root) == Some(was_alias)
+                (!was_alias || !row.locked) && inside(row, &self.root) == Some(was_alias)
             })
     }
 
@@ -113,6 +125,25 @@ fn path_is_inside(workspace: &WorkspacePlacement, root: &Path) -> Option<bool> {
         }
     }
     Some(true)
+}
+
+/// An owner that extends outside the removal tree cannot be retired with
+/// it. An overlapping root or checkout therefore holds the target even if
+/// the registry has no fully contained alias for it.
+fn reclaim_alias_is_inside(workspace: &WorkspacePlacement, root: &Path) -> Option<bool> {
+    let mut all_inside = true;
+    let mut any_overlap = false;
+    for path in std::iter::once(workspace.root.as_path()).chain(workspace.checkout_paths()) {
+        let physical = resolve_path(path)?;
+        let inside = physical.starts_with(root);
+        all_inside &= inside;
+        any_overlap |= inside || root.starts_with(&physical);
+    }
+    if all_inside || !any_overlap {
+        Some(all_inside)
+    } else {
+        None
+    }
 }
 
 /// A missing directory can still be located through its closest existing

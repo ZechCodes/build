@@ -324,7 +324,7 @@ pub struct WorkspaceRow {
     pub project_id: String,
     pub name: String,
     pub root: String,
-    /// `provisioning`, `ready`, `finished` or `failed`.
+    /// `provisioning`, `ready`, `finished`, `failed` or `recovery_blocked`.
     pub status: String,
     /// Whether an agent created this workspace. Older peers omit the field.
     #[serde(default)]

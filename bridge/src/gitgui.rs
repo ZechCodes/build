@@ -25,6 +25,7 @@ pub use mutations::{
 pub use network::{fetch, pull, push, GIT_NETWORK_TIMEOUT_SECS};
 pub use patches::{file_patch_page, file_patches, GIT_DIFF_MAX_ANSWER_BYTES, GIT_DIFF_MAX_PATHS};
 pub use status::{status_payload, status_payload_unless};
+pub(crate) use unpushed::summarize_worktree;
 pub use unpushed::{
     aggregate_work_summary, unpushed_file_diff, unpushed_key, unpushed_payload, unpushed_summary,
     work_summary, WorkSummary,

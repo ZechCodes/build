@@ -203,14 +203,18 @@ pub fn work_summary(repo_path: &Path) -> Result<WorkSummary, String> {
     if opened != requested {
         return Err("path is not the repository working directory".to_string());
     }
-    let base = published_base(&repo)?;
+    summarize_worktree(&repo)
+}
+
+pub(crate) fn summarize_worktree(repo: &git2::Repository) -> Result<WorkSummary, String> {
+    let base = published_base(repo)?;
     let head = repo.head().ok().and_then(|head| head.target());
-    let pushes = commit_ids_since(&repo, base.oid())?
+    let pushes = commit_ids_since(repo, base.oid())?
         .len()
         .try_into()
         .map_err(|_| "unpushed commit count exceeds u64".to_string())?;
     let behind = match head {
-        Some(head) => base.behind(&repo, head)?,
+        Some(head) => base.behind(repo, head)?,
         None => 0,
     };
     let mut status_options = git2::StatusOptions::new();
@@ -222,7 +226,7 @@ pub fn work_summary(repo_path: &Path) -> Result<WorkSummary, String> {
             .statuses(Some(&mut status_options))
             .map_err(|error| error.to_string())?
             .is_empty();
-    let stat = crate::diff::diff_against_commit(repo_path, base.oid())
+    let stat = crate::diff::diff_against_commit_in(repo, base.oid(), crate::diff::DiffPaths::All)
         .map_err(|error| error.to_string())?
         .stat();
     Ok(WorkSummary {

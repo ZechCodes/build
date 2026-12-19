@@ -15,17 +15,40 @@
 //! unregistering worktrees and walking a tree away are both unbounded.
 
 use super::branch_delete::{self, BranchDeleteFailure, BranchDeletion};
+use super::reclaim::Reclaiming;
 use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
-use crate::reclaim::containment::{CheckoutCleanupMarker, WorkspaceBoundary};
+use crate::reclaim::containment::{CheckoutCleanupMarker, ValidatedBoundary, WorkspaceBoundary};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{ManifestPublication, TopologyRevision, Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
-use std::cell::RefCell;
-use std::io::ErrorKind;
+use std::cell::{Cell, RefCell};
+use std::io::{self, ErrorKind};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+
+const CHECKOUT_PATHS_CHANGED: &str = "busy: workspace checkout paths changed before removal";
+
+#[cfg(test)]
+type ReclaimCleanupHook = Box<dyn FnOnce(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_RECLAIM_CLEANUP: RefCell<Option<ReclaimCleanupHook>> = const { RefCell::new(None) };
+    static BEFORE_RECLAIM_UNLINK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn before_reclaim_cleanup_for_test(hook: impl FnOnce(&Path) + 'static) {
+    BEFORE_RECLAIM_CLEANUP.set(Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+pub(in crate::app) fn before_reclaim_unlink_for_test(hook: impl FnOnce() + 'static) {
+    BEFORE_RECLAIM_UNLINK.set(Some(Box::new(hook)));
+}
 
 /// What the drain removes, resolved before the mutex was released: the
 /// checkouts to unregister from their sources, and the root to walk away.
@@ -48,6 +71,7 @@ pub(super) struct DeleteWorkspaceFiles {
     workspace: Workspace,
     removal: Removal,
     cleanup_marker: RefCell<Option<CheckoutCleanupMarker>>,
+    rollback_blocked: Cell<bool>,
     _manifest_publications: Vec<ManifestPublication>,
 }
 
@@ -61,7 +85,7 @@ pub(super) enum Removal {
     Finish(Finishing),
     /// `workspace.reclaim`: takes the branch each directory carries once the
     /// checkouts are gone, and records on the tasks how each went.
-    Reclaim(Reclaiming),
+    Reclaim(Box<Reclaiming>),
 }
 
 /// What a Done does beyond a delete: where it writes the record of what it
@@ -70,13 +94,6 @@ pub(super) struct Finishing {
     pub(super) registry_root: PathBuf,
     pub(super) branches: Vec<BranchDeletion>,
     pub(super) merged: bool,
-}
-
-/// What a reclaim does beyond a delete: the branches it takes, and who
-/// reclaimed, whom the tasks name.
-pub(super) struct Reclaiming {
-    pub(super) actor: Actor,
-    pub(super) branches: Vec<BranchDeletion>,
 }
 
 struct CheckoutRegistration<'a> {
@@ -112,12 +129,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 
     fn run(&self, _: &Value) -> Result<Value, String> {
         self.validate_physical_aliases()?;
-        self.boundary.validate_removal().map_err(|error| {
-            format!(
-                "Workspace cleanup refused at {}: {error}. Retry the deletion",
-                self.root.display()
-            )
-        })?;
+        self.cleanup_boundary()?;
         // Done writes down what it finished before it removes anything: a
         // removal that fails halfway must not lose the record of where the
         // work was left. It measures the Git work once more here, off the
@@ -138,79 +150,25 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         if !self.retirements.is_empty() {
             self.validate_physical_aliases()?;
         }
-        self.boundary.validate_removal().map_err(|error| {
-            format!(
-                "Workspace cleanup refused at {}: {error}. Retry the deletion",
-                self.root.display()
-            )
-        })?;
         let registrations = self.checkout_registrations()?;
-        let guard = self.boundary.validate_removal().map_err(|error| {
-            format!(
-                "Workspace cleanup refused at {}: {error}. Retry the deletion",
-                self.root.display()
-            )
-        })?;
         let budget = crate::reclaim::Budget::new(
             u64::MAX,
             std::time::Duration::from_secs(24 * 60 * 60),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
-        let marker = guard.mark_cleanup_started().map_err(|error| {
-            format!(
-                "Workspace cleanup could not mark {}: {error}. Retry the deletion",
-                self.root.display()
-            )
-        })?;
-        *self.cleanup_marker.borrow_mut() = Some(marker);
-        guard
-            .remove_contents_preserving_manifest(&budget)
-            .map_err(|error| {
+        if let Removal::Reclaim(reclaiming) = &self.removal {
+            self.remove_reclaimed_files(reclaiming, &registrations, &budget)?;
+        } else {
+            let guard = self.cleanup_boundary()?;
+            let marker = guard.mark_cleanup_started().map_err(|error| {
                 format!(
-                    "Workspace cleanup failed at {}: {error}. Retry the deletion",
+                    "Workspace cleanup could not mark {}: {error}. Retry the deletion",
                     self.root.display()
                 )
             })?;
-        // The working trees are already gone through pinned descriptors. Let
-        // libgit2 remove only its own administrative files, then ask Rift to
-        // collect records whose directories have disappeared.
-        for registration in &registrations {
-            let path = registration.path;
-            match registration.repository.find_worktree(&registration.name) {
-                Ok(worktree) => {
-                    let mut options = git2::WorktreePruneOptions::new();
-                    options.valid(true).working_tree(false);
-                    worktree.prune(Some(&mut options)).map_err(|error| {
-                        format!(
-                            "Workspace cleanup failed at {}: {error}. Retry the deletion",
-                            path.display()
-                        )
-                    })?;
-                }
-                Err(error) if error.code() == git2::ErrorCode::NotFound => {}
-                Err(error) => {
-                    return Err(format!(
-                        "Workspace cleanup failed at {}: {error}. Retry the deletion",
-                        path.display()
-                    ))
-                }
-            }
+            *self.cleanup_marker.borrow_mut() = Some(marker);
+            self.remove_files(&guard, &registrations, &budget, &[])?;
         }
-        for registration in &registrations {
-            let path = registration.path;
-            crate::worktree::WorktreeManager::new(
-                registration.source,
-                path.parent().unwrap_or(path),
-            )
-            .with_rift_registry_root(&self.rift_root)
-            .prune();
-        }
-        guard.finish_remove_workspace(&budget).map_err(|error| {
-            format!(
-                "Workspace cleanup failed at {}: {error}. Retry the deletion",
-                self.root.display()
-            )
-        })?;
         Ok(self.take_branches(finished))
     }
 
@@ -224,10 +182,10 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             )
     }
 
-    /// A partial removal is still a move: the in-memory index has to agree
-    /// with whatever is left on disk before the next read is answered.
+    /// A partial removal still invalidates reads. Keep the workspace row
+    /// if rollback was blocked and its manifest is in the staging directory.
     fn invalidates_on_error(&self) -> bool {
-        true
+        !self.rollback_blocked.get()
     }
 
     fn invalidate(&self, app: &mut AppState) {
@@ -271,6 +229,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 }
             }
             Removal::Reclaim(reclaiming) => {
+                app.note_workspace_reclaimed(&self.workspace, reclaiming);
                 let branches = result["branches"].as_array().cloned().unwrap_or_default();
                 app.note_reclaimed_branches(&self.workspace, &reclaiming.actor, &branches);
             }
@@ -281,9 +240,205 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
 }
 
 impl DeleteWorkspaceFiles {
+    fn cleanup_boundary(&self) -> Result<ValidatedBoundary, String> {
+        self.boundary
+            .validate_removal()
+            .map_err(|error| self.cleanup_refusal(error))
+    }
+
+    fn cleanup_refusal(&self, error: io::Error) -> String {
+        format!(
+            "Workspace cleanup refused at {}: {error}. Retry the deletion",
+            self.root.display()
+        )
+    }
+
+    fn remove_reclaimed_files(
+        &self,
+        reclaiming: &Reclaiming,
+        registrations: &[CheckoutRegistration<'_>],
+        budget: &crate::reclaim::Budget,
+    ) -> Result<(), String> {
+        let original = self
+            .boundary
+            .validate()
+            .map_err(|error| self.cleanup_refusal(error))?;
+        let checkouts = self
+            .boundary
+            .pin_reclaim_checkouts(&original)
+            .map_err(|error| self.cleanup_refusal(error))?;
+        if !self.physical_aliases.reclaim_physically_current() {
+            return Err(CHECKOUT_PATHS_CHANGED.into());
+        }
+        let (staged, marker) = original
+            .stage_reclaim(&checkouts)
+            .map_err(|error| self.cleanup_refusal(error))?;
+        if let Err(refusal) = self.check_staged_reclaim(reclaiming, &original, &staged, &checkouts)
+        {
+            return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
+        }
+
+        if let Err(error) = staged.check_pinned_checkouts(&checkouts) {
+            let refusal = self.cleanup_failure(error);
+            return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
+        }
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_RECLAIM_UNLINK.take() {
+            hook();
+        }
+        if let Err(error) = staged.remove_pinned_contents_tracked(budget, &checkouts) {
+            let unlinked = error.unlinked();
+            let refusal = self.cleanup_failure(error.into_inner());
+            if !unlinked {
+                return Err(self.rollback_reclaim_refusal(&original, &staged, marker, &refusal));
+            }
+            *self.cleanup_marker.borrow_mut() = Some(marker);
+            return Err(self.rollback_reclaim_failure(&original, &staged, &refusal));
+        }
+        *self.cleanup_marker.borrow_mut() = Some(marker);
+        self.finish_removed_files(&staged, registrations, budget)
+            .map_err(|failure| self.rollback_reclaim_failure(&original, &staged, &failure))
+    }
+
+    fn rollback_reclaim_refusal(
+        &self,
+        original: &ValidatedBoundary,
+        staged: &ValidatedBoundary,
+        marker: CheckoutCleanupMarker,
+        refusal: &str,
+    ) -> String {
+        if let Err(error) = original.restore_reclaim(staged) {
+            return self.rollback_failure(staged, refusal, error);
+        }
+        match marker.clear() {
+            Ok(()) => refusal.to_owned(),
+            Err(error) => format!("{refusal}. Could not clear the cleanup marker: {error}"),
+        }
+    }
+
+    fn rollback_failure(
+        &self,
+        staged: &ValidatedBoundary,
+        refusal: &str,
+        error: io::Error,
+    ) -> String {
+        self.rollback_blocked.set(true);
+        format!(
+            "{refusal}. Could not restore the workspace without replacing its path: {error}. Staged workspace: {}",
+            staged.expected_root().display()
+        )
+    }
+
+    fn rollback_reclaim_failure(
+        &self,
+        original: &ValidatedBoundary,
+        staged: &ValidatedBoundary,
+        failure: &str,
+    ) -> String {
+        match original.restore_reclaim(staged) {
+            Ok(()) => failure.to_owned(),
+            Err(error) => self.rollback_failure(staged, failure, error),
+        }
+    }
+
+    fn check_staged_reclaim(
+        &self,
+        reclaiming: &Reclaiming,
+        original: &ValidatedBoundary,
+        staged: &ValidatedBoundary,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> Result<(), String> {
+        staged
+            .check_pinned_checkouts(checkouts)
+            .map_err(|error| self.cleanup_refusal(error))?;
+        reclaiming.validate_git(&self.workspace, checkouts)?;
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_RECLAIM_CLEANUP.take() {
+            hook(staged.expected_root());
+        }
+        if !self.physical_aliases.reclaim_physically_current() {
+            return Err(CHECKOUT_PATHS_CHANGED.into());
+        }
+        original
+            .check_reclaim_destination()
+            .map_err(|error| self.cleanup_refusal(error))?;
+        staged
+            .check_pinned_checkouts(checkouts)
+            .map_err(|error| self.cleanup_refusal(error))
+    }
+
+    fn remove_files(
+        &self,
+        guard: &ValidatedBoundary,
+        registrations: &[CheckoutRegistration<'_>],
+        budget: &crate::reclaim::Budget,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> Result<(), String> {
+        guard
+            .remove_pinned_contents(budget, checkouts)
+            .map_err(|error| self.cleanup_failure(error))?;
+        self.finish_removed_files(guard, registrations, budget)
+    }
+
+    fn finish_removed_files(
+        &self,
+        guard: &ValidatedBoundary,
+        registrations: &[CheckoutRegistration<'_>],
+        budget: &crate::reclaim::Budget,
+    ) -> Result<(), String> {
+        // The working trees are already gone through pinned descriptors. Let
+        // libgit2 remove only its own administrative files, then ask Rift to
+        // collect records whose directories have disappeared.
+        for registration in registrations {
+            let path = registration.path;
+            match registration.repository.find_worktree(&registration.name) {
+                Ok(worktree) => {
+                    let mut options = git2::WorktreePruneOptions::new();
+                    options.valid(true).working_tree(false);
+                    worktree.prune(Some(&mut options)).map_err(|error| {
+                        format!(
+                            "Workspace cleanup failed at {}: {error}. Retry the deletion",
+                            path.display()
+                        )
+                    })?;
+                }
+                Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Workspace cleanup failed at {}: {error}. Retry the deletion",
+                        path.display()
+                    ))
+                }
+            }
+        }
+        for registration in registrations {
+            let path = registration.path;
+            crate::worktree::WorktreeManager::new(
+                registration.source,
+                path.parent().unwrap_or(path),
+            )
+            .with_rift_registry_root(&self.rift_root)
+            .prune();
+        }
+        guard.finish_remove_workspace(budget).map_err(|error| {
+            format!(
+                "Workspace cleanup failed at {}: {error}. Retry the deletion",
+                self.root.display()
+            )
+        })?;
+        Ok(())
+    }
+
+    fn cleanup_failure(&self, error: io::Error) -> String {
+        format!(
+            "Workspace cleanup failed at {}: {error}. Retry the deletion",
+            self.root.display()
+        )
+    }
+
     fn validate_physical_aliases(&self) -> Result<(), String> {
         if !self.physical_aliases.physically_current() {
-            return Err("busy: workspace checkout paths changed before removal".to_string());
+            return Err(CHECKOUT_PATHS_CHANGED.into());
         }
         Ok(())
     }
@@ -499,6 +654,7 @@ impl AppState {
                 workspace: workspace.clone(),
                 removal,
                 cleanup_marker: RefCell::new(None),
+                rollback_blocked: Cell::new(false),
                 _manifest_publications: manifest_publications,
             }),
             params: params.clone(),

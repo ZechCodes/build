@@ -6,20 +6,22 @@
 //! drain with the app mutex released. Their settlements recheck the holds and
 //! workspace identity. After the final check, the same guarded section ends
 //! the reservation and hands removal to the drain, where agents and terminals
-//! stop before files are removed. Once the checkouts are gone, the drain takes
-//! their branches under Done's branch rules (`branch_delete`) and records the
-//! outcome on each linked task (#167).
+//! stop and Git is checked again before files are removed. Once the checkouts
+//! are gone, the drain takes their branches under Done's branch rules
+//! (`branch_delete`) and records the outcome on each linked task (#167).
 
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::workspaces::branch_delete::BranchDeletion;
-use crate::app::workspaces::deletion::{Reclaiming, Removal};
+use crate::app::workspaces::deletion::Removal;
 use crate::app::workspaces::removal_aliases::RemovalAliases;
 use crate::app::{AppState, DeferredGit, DeferredWork};
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
 use crate::reclaim::{Budget, LinkedTask, ReclaimPolicy};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{TopologyRevision, Workspace};
 use serde_json::{json, Value};
+use std::os::fd::OwnedFd;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -33,6 +35,42 @@ struct ReclaimClaim {
     params: Value,
     policy: ReclaimPolicy,
     stop: Arc<AtomicBool>,
+}
+
+pub(in crate::app::workspaces) struct Reclaiming {
+    pub(in crate::app::workspaces) actor: Actor,
+    pub(in crate::app::workspaces) branches: Vec<BranchDeletion>,
+    tasks: Vec<LinkedTask>,
+    policy: ReclaimPolicy,
+    stop: Arc<AtomicBool>,
+}
+
+impl Reclaiming {
+    pub(in crate::app::workspaces) fn validate_git(
+        &self,
+        workspace: &Workspace,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> Result<(), String> {
+        let repositories = workspace
+            .directories
+            .iter()
+            .zip(checkouts)
+            .filter(|(directory, _)| directory.is_git)
+            .map(|(_, (path, fd))| fd.try_clone().map(|fd| (path.clone(), fd)))
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|_| reclaim_refusal(&workspace.name, &[crate::reclaim::HOLD_UNMEASURED]))?;
+        let budget = self.policy.final_check_budget(Arc::clone(&self.stop));
+        let holds = pinned_git_holds(
+            &repositories,
+            &self.policy.git.for_staged_workdir(),
+            &budget,
+        );
+        if holds.is_empty() {
+            Ok(())
+        } else {
+            Err(reclaim_refusal(&workspace.name, &holds))
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +131,7 @@ impl DeferredGitWork for MeasureBeforeReclaim {
         }
         let (workspace, tasks) = result?;
         if self.phase == ProbePhase::Final {
-            let removal = app.remove_reclaimed_workspace(&workspace, &tasks, &self.claim);
+            let removal = app.remove_reclaimed_workspace(&workspace, tasks, &self.claim);
             // The deferred drain claims the removal under this same app guard.
             self.claim.release(app);
             removal?;
@@ -223,34 +261,33 @@ impl AppState {
     fn remove_reclaimed_workspace(
         &mut self,
         workspace: &Workspace,
-        tasks: &[LinkedTask],
+        tasks: Vec<LinkedTask>,
         claim: &ReclaimClaim,
     ) -> Result<(), String> {
-        self.log_reclaim(workspace, tasks, &claim.actor);
-        // The branches are measured and deleted in the drain, once the
-        // checkouts are gone; nothing about them is read under the mutex.
         let reclaiming = Reclaiming {
             actor: claim.actor.clone(),
             branches: BranchDeletion::every_branch_of(
                 workspace,
                 &self.default_branches(&workspace.project_id),
             ),
+            tasks,
+            policy: claim.policy.clone(),
+            stop: Arc::clone(&claim.stop),
         };
         self.remove_workspace(
             workspace,
             &claim.params,
-            Removal::Reclaim(reclaiming),
+            Removal::Reclaim(Box::new(reclaiming)),
             claim.boundary.clone(),
-        )?;
-        self.workspace_lifecycle.remove(&workspace.id);
-        self.persist_workspace_lifecycle();
-        Ok(())
+        )
     }
 
-    /// Each linked task records the reclaim before the removal starts, the
-    /// way Done closes them first. Quietly: nobody watching the task is
-    /// woken for it.
-    fn log_reclaim(&mut self, workspace: &Workspace, tasks: &[LinkedTask], actor: &Actor) {
+    /// Each linked task records a successful reclaim without waking watchers.
+    pub(in crate::app::workspaces) fn note_workspace_reclaimed(
+        &mut self,
+        workspace: &Workspace,
+        reclaiming: &Reclaiming,
+    ) {
         let payload = json!({
             "workspace_id": workspace.id,
             "workspace_name": workspace.name,
@@ -264,16 +301,18 @@ impl AppState {
                 .filter_map(|directory| directory.branch.clone())
                 .collect::<Vec<_>>(),
         });
-        for task in tasks {
+        for task in &reclaiming.tasks {
             if let Err(error) = self.record_quiet_event(
                 &task.task_id,
-                actor,
+                &reclaiming.actor,
                 TaskEventKind::WorkspaceReclaimed,
                 payload.clone(),
             ) {
                 eprintln!("workspace reclaim: log on #{}: {error}", task.number);
             }
         }
+        self.workspace_lifecycle.remove(&workspace.id);
+        self.persist_workspace_lifecycle();
     }
 }
 
@@ -290,20 +329,34 @@ fn git_holds(
     let Ok(guard) = boundary.validate() else {
         return vec![crate::reclaim::HOLD_UNMEASURED];
     };
-    let Some(repositories): Option<Vec<_>> = workspace
+    let Some(repositories) = pin_git_checkouts(workspace, &guard) else {
+        return vec![crate::reclaim::HOLD_UNMEASURED];
+    };
+    pinned_git_holds(&repositories, &policy.git, budget)
+}
+
+fn pin_git_checkouts(
+    workspace: &Workspace,
+    guard: &ValidatedBoundary,
+) -> Option<Vec<(PathBuf, OwnedFd)>> {
+    workspace
         .directories
         .iter()
         .filter(|directory| directory.is_git)
         .map(|directory| {
             let relative = directory.path.strip_prefix(&workspace.root).ok()?;
             let path = guard.expected_root().join(relative);
-            Some((path.clone(), guard.open_checkout(&path).ok()?))
+            Some((relative.to_path_buf(), guard.open_checkout(&path).ok()?))
         })
         .collect()
-    else {
-        return vec![crate::reclaim::HOLD_UNMEASURED];
-    };
-    let git = crate::reclaim::measure_repositories_pinned(&repositories, budget, &policy.git);
+}
+
+fn pinned_git_holds(
+    repositories: &[(PathBuf, OwnedFd)],
+    probe: &crate::reclaim::GitProbe,
+    budget: &Budget,
+) -> Vec<&'static str> {
+    let git = crate::reclaim::measure_repositories_pinned(repositories, budget, probe);
     let mut found = git.holds;
     if git.unfinished {
         found.push(crate::reclaim::HOLD_UNMEASURED);

@@ -95,7 +95,7 @@ fn spawn_review_delivery_service(
     });
 }
 
-fn review_delivery_step(
+pub(in crate::app) fn review_delivery_step(
     weak: &Weak<AppMutex>,
     store: &Store,
     clock: &Arc<FrameClock>,
@@ -130,7 +130,13 @@ fn review_outbox_is_pending(store: &Store, excluded: &[String]) -> Result<bool, 
     let due = store
         .pending_review_revision_dispatches_at(crate::agent::now_ms() as i64, excluded)
         .stored()?;
-    Ok(!due.is_empty())
+    if !due.is_empty() {
+        return Ok(true);
+    }
+    let failure_notices = store
+        .failed_review_revision_notices_excluding_projects(excluded)
+        .stored()?;
+    Ok(!failure_notices.is_empty())
 }
 
 struct DeliverySweep<'a> {

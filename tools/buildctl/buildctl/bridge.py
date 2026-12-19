@@ -14,7 +14,15 @@ import time
 
 from .migrate import migration_lock
 from .registry import clean_environment, full_sha
-from .runtime import BuildctlError, LogRedactor, diagnostic_tail, digest, redact
+from .runtime import (
+    INLINE_PENDING_CREDENTIAL,
+    BuildctlError,
+    LogRedactor,
+    diagnostic_tail,
+    digest,
+    redact,
+    redact_diagnostic_spans,
+)
 from .service import service_manager
 
 
@@ -43,8 +51,16 @@ INSTALL_DIAGNOSTIC_LOCATIONS = re.compile(
 )
 
 
-def redact_install_locations(line):
-    return INSTALL_DIAGNOSTIC_LOCATIONS.sub("[redacted]", line)
+def redact_install_line(line):
+    locations = (match.span() for match in INSTALL_DIAGNOSTIC_LOCATIONS.finditer(line))
+    return redact_diagnostic_spans(line, locations)
+
+
+def install_diagnostic_tail(stderr):
+    redactor = LogRedactor(
+        redact_line=redact_install_line, pending_credential=INLINE_PENDING_CREDENTIAL.search
+    )
+    return diagnostic_tail(stderr, redactor=redactor)
 
 
 @contextmanager
@@ -329,7 +345,7 @@ class Bridge:
             "",
         )
         needs_pairing = reason.startswith(PAIRING_INSTALL_REFUSALS)
-        detail = diagnostic_tail(result.stderr, scrub_line=redact_install_locations)
+        detail = install_diagnostic_tail(result.stderr)
         message = [f"install failed (exit {result.returncode})"]
         if detail.strip():
             message.append(detail)

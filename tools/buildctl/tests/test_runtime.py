@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import pytest
 
-from buildctl.bridge import redact_install_locations
+from buildctl.bridge import install_diagnostic_tail
 from buildctl.runtime import BuildctlError, LogRedactor, Runner, diagnostic_tail
 
 CARGO = [
@@ -97,9 +97,9 @@ def test_diagnostics_hide_secret_value_on_following_line():
     ("layout", "location_fragments"),
     [
         ("{secret}", ()),
-        ("{url}/{encoded_secret}", ("location-user", "location-value", "location-host.invalid")),
-        ("{secret} {url}", ("location-user", "location-value", "location-host.invalid")),
-        ("{url} {secret}", ("location-user", "location-value", "location-host.invalid")),
+        ("{url}/{encoded_secret}", ("location-user", "location-value", "location-host.invalid", "url-path-tag")),
+        ("{secret} {url}", ("location-user", "location-value", "location-host.invalid", "url-path-tag")),
+        ("{url} {secret}", ("location-user", "location-value", "location-host.invalid", "url-path-tag")),
         ("{quoted_path}", ("state-location-tag", "state-leaf-tag")),
         ("{secret} {path}/state-leaf-tag", ("state-location-tag", "state-leaf-tag")),
         ("{path}/state-leaf-tag {secret}", ("state-location-tag", "state-leaf-tag")),
@@ -121,14 +121,12 @@ def test_install_diagnostics_hide_every_credential_fragment(
     path = "/fixture/state/state-location-tag"
     input_line = layout.format(
         secret=secret,
-        url="https://location-user:location-value@location-host.invalid/status",
+        url="https://location-user:location-value@location-host.invalid/url-path-tag",
         encoded_secret=quote(secret, safe=""),
         path=path,
         quoted_path=json.dumps(f"{path}/{secret}/state-leaf-tag"),
     )
-    output = diagnostic_tail(
-        f"{input_line}\nerror: permission denied\n", scrub_line=redact_install_locations
-    )
+    output = install_diagnostic_tail(f"{input_line}\nerror: permission denied\n")
 
     assert "error: permission denied" in output
     assert all(fragment not in output for fragment in (first, second, third, *location_fragments))

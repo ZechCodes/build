@@ -149,6 +149,29 @@ async fn a_program_without_the_needed_commands_is_not_placed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_program_still_open_for_writing_elsewhere_is_checked_again() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = managed_bin_dir(home.path());
+    let archive = tarball(&[("rift", PROGRAM)]);
+    let server = serving(ResponseTemplate::new(200).set_body_bytes(archive.clone())).await;
+    let busy = std::io::Error::from_raw_os_error(libc::ETXTBSY);
+    let answers = Mutex::new(vec![
+        Ok(()),
+        Err(format!("the Rift CLI is unavailable ({busy})")),
+    ]);
+    let installer = Installer::from_fixture(
+        bin.clone(),
+        pin(&archive),
+        server.uri(),
+        Box::new(move |_| answers.lock().unwrap().pop().unwrap()),
+    );
+
+    installer.run(|_| {}).await.unwrap();
+
+    assert_eq!(visible_files(&bin), ["rift"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_existing_file_or_dangling_link_is_never_replaced() {
     let home = tempfile::tempdir().unwrap();
     let bin = managed_bin_dir(home.path());

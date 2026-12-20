@@ -11,6 +11,8 @@ use super::{archive, PinnedArchive, RIFT_VERSION};
 const MAX_ARCHIVE: usize = 32 * 1024 * 1024;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(120);
+const BUSY_RETRIES: u32 = 10;
+const BUSY_PAUSE: Duration = Duration::from_millis(20);
 const STAGING_PREFIX: &str = ".staging-";
 
 /// What an attempt is doing, for the progress line.
@@ -147,8 +149,24 @@ impl Installer {
         let staging = Staging::create(&self.bin_dir).map_err(storage)?;
         let staged = staging.0.join("rift");
         write_executable(&staged, binary).map_err(storage)?;
-        (self.check)(&staged).map_err(InstallError::Unusable)?;
+        self.check_once_closed(&staged)?;
         publish(&staged, destination)
+    }
+
+    /// Another thread's fork can briefly keep the file just written open, and
+    /// Linux will not run a file that is open for writing. Only that is retried.
+    fn check_once_closed(&self, staged: &Path) -> Result<(), InstallError> {
+        let busy = std::io::Error::from_raw_os_error(libc::ETXTBSY).to_string();
+        let mut retries = 0;
+        loop {
+            match (self.check)(staged) {
+                Err(reason) if reason.contains(&busy) && retries < BUSY_RETRIES => {
+                    retries += 1;
+                    std::thread::sleep(BUSY_PAUSE);
+                }
+                checked => return checked.map_err(InstallError::Unusable),
+            }
+        }
     }
 }
 

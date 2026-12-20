@@ -91,6 +91,10 @@ impl DeferredGitWork for MeasureBeforeReclaim {
         false
     }
 
+    fn initial_reclaim_probe(&self) -> Option<&str> {
+        (self.phase == ProbePhase::Initial).then_some(self.claim.workspace.id.as_str())
+    }
+
     fn run(&self, _: &Value) -> Result<Value, String> {
         let claim = &self.claim;
         let stop = Arc::clone(&claim.stop);
@@ -157,7 +161,7 @@ impl ReclaimClaim {
             }),
             params: self.params.clone(),
             invalidates: false,
-            registry_change: true,
+            registry_change: false,
             #[cfg(test)]
             gate: app.reclaim_probe_gate.clone(),
         })));
@@ -227,7 +231,6 @@ impl AppState {
         params: &Value,
         actor: &Actor,
     ) -> Result<Value, String> {
-        self.mark_device_lifecycle_dirty()?;
         let workspace = self.workspace_to_remove(params)?;
         if self.workspace_has_moving_source(&workspace) {
             return Err(crate::reclaim::BUSY.into());
@@ -264,6 +267,7 @@ impl AppState {
         tasks: Vec<LinkedTask>,
         claim: &ReclaimClaim,
     ) -> Result<(), String> {
+        self.mark_device_lifecycle_dirty()?;
         let reclaiming = Reclaiming {
             actor: claim.actor.clone(),
             branches: BranchDeletion::every_branch_of(

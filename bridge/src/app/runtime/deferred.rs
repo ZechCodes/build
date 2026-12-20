@@ -170,6 +170,13 @@ impl DeferredDone {
             }
         }
         if let DeferredOutcome::Git { git, .. } = &self.outcome {
+            if let Some(workspace_id) = git.call.initial_reclaim_probe() {
+                return crate::app::workspaces::scoped::lock_initial_reclaim_settlement(
+                    state,
+                    timer,
+                    workspace_id,
+                );
+            }
             if let Some((task_id, caller)) = git.call.tracker_comment() {
                 if let Ok(app) =
                     state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)

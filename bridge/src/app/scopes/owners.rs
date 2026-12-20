@@ -1,8 +1,10 @@
 //! Scope admission uses published record identities, including borrowed owners.
 
-use super::{OwnerChain, ScopeKey};
+use super::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::observation_reads::{indexed_workspace_aliases, PublishedScopeRoots};
 use crate::app::AppState;
+use crate::reclaim::containment::StorageAnchor;
+use crate::workspace::Workspace;
 use crate::workspace::WorkspaceRows;
 use imbl::{OrdMap, OrdSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +54,7 @@ struct WorkspaceIndex {
     canonical: OrdMap<String, PathBuf>,
     paths: OrdMap<PathBuf, PathBuf>,
     unobserved_projects: BTreeSet<String>,
+    storage: StorageAnchor,
 }
 
 pub(in crate::app) fn record_id(record: &ScopeKey) -> Result<&str, OwnerResolveError> {
@@ -162,6 +165,7 @@ impl WorkspaceIndex {
             by_root,
             canonical,
             unobserved_projects,
+            storage: app.workspaces.storage_anchor(),
         }
     }
 
@@ -185,6 +189,29 @@ impl WorkspaceIndex {
                 .get(id)
                 .is_some_and(|workspace| workspace.project_id == project)
         })
+    }
+
+    fn reclaim_root(&self, id: &str) -> Option<PathBuf> {
+        let workspace = self.rows.get(id)?;
+        if !workspace.managed {
+            return None;
+        }
+        let expected = self.storage.expected_workspace_root(&workspace.root)?;
+        (self.canonical.get(id)? == &expected).then_some(expected)
+    }
+
+    fn overlaps_reclaim(&self, workspace: &Workspace, root: &Path) -> Option<bool> {
+        let mut overlaps = false;
+        for path in std::iter::once(workspace.root.as_path()).chain(
+            workspace
+                .directories
+                .iter()
+                .map(|entry| entry.path.as_path()),
+        ) {
+            let observed = self.root(path).ok()?;
+            overlaps |= observed.starts_with(root) || root.starts_with(observed);
+        }
+        Some(overlaps)
     }
 }
 
@@ -367,6 +394,27 @@ impl ScopeOwners {
             .observations
             .as_ref()
             .map(|view| view.scopes.published_scope_roots());
+    }
+
+    /// Probe admission claims roots and checkouts observed to overlap the
+    /// managed boundary, including aliases owned by other projects.
+    pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
+        let index = &self.workspaces;
+        if !self.registry_settled || !index.warmed || !index.unobserved_projects.is_empty() {
+            return None;
+        }
+        let root = index.reclaim_root(id)?;
+        let mut claims = ScopeSet::builder();
+        for (id, workspace) in &index.rows {
+            if index.overlaps_reclaim(workspace, &root)? {
+                let owner = OwnerChain {
+                    workspaces: vec![id.clone()],
+                    ..OwnerChain::project(&workspace.project_id)
+                };
+                claims = claims.exclusive(&owner, ScopeLevel::Workspace);
+            }
+        }
+        Some(claims.build())
     }
 
     pub(in crate::app) fn resolve(

@@ -80,6 +80,9 @@ export const workspaceFailedText = (reason) => {
  *  for the reader. */
 export const workspaceRecoveryText = "Needs manual recovery";
 
+/** What the chat panel says where its new-agent form would be. */
+export const workspaceTakesNoAgentText = `${workspaceRecoveryText}. New agents can't start in this workspace.`;
+
 /** And why, on the surfaces with room for it. Removing the workspace was
  *  interrupted after its files had been set aside, and something now standing
  *  at the original path kept the bridge from putting them back. */

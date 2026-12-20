@@ -16,7 +16,7 @@
 
 import { agentDisplayName } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
-import { workspaceDisplayName } from "./workspaceModel.js";
+import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { assigneeKey } from "./trackerModel.js";
 
 /** The conversation owner a workspace's agents stand on — the same derivation
@@ -58,6 +58,7 @@ export function workspaceAgents(feed, projectKey) {
       return {
         workspaceId: workspace.workspace_id || workspace.id,
         name,
+        takesNewAgent: !workspaceRecoveryBlocked(workspace),
         agents: (row?.agents || []).map((agent, index) => ({
           id: agent.id,
           label: agentLabel(name, agent, index),
@@ -139,6 +140,18 @@ const standingOptions = () => [
   },
 ];
 
+const newAgentOption = (group) => ({
+  id: `new_agent:${group.workspaceId}`,
+  kind: "new_agent",
+  workspaceId: group.workspaceId,
+  label: `New agent in ${group.name}`,
+  hint: "Starts another agent on this workspace and hands it the task.",
+  group: group.name,
+  form: AGENT_FORM,
+});
+
+/** A workspace the bridge would refuse a new agent in still offers the agents
+ *  it has. */
 const workspaceOptions = (group) => [
   ...group.agents.map((agent) => ({
     id: `agent:${agent.id}`,
@@ -149,15 +162,7 @@ const workspaceOptions = (group) => [
     hint: "Delivers the task into this agent's conversation.",
     group: group.name,
   })),
-  {
-    id: `new_agent:${group.workspaceId}`,
-    kind: "new_agent",
-    workspaceId: group.workspaceId,
-    label: `New agent in ${group.name}`,
-    hint: "Starts another agent on this workspace and hands it the task.",
-    group: group.name,
-    form: AGENT_FORM,
-  },
+  ...(group.takesNewAgent === false ? [] : [newAgentOption(group)]),
 ];
 
 const projectOptions = (group) => [

@@ -164,6 +164,11 @@ impl DeferredDone {
         if matches!(self.outcome, DeferredOutcome::TaskDelivery(_)) {
             return crate::app::runtime::agents::scoped::drain::discover(state, timer);
         }
+        if let DeferredOutcome::Lifecycle(outcome) = &self.outcome {
+            if let Some(scope) = outcome.settlement_scope() {
+                return scope.lock_settlement(state, timer);
+            }
+        }
         if let DeferredOutcome::Git { git, .. } = &self.outcome {
             if let Some((task_id, caller)) = git.call.tracker_comment() {
                 if let Ok(app) =

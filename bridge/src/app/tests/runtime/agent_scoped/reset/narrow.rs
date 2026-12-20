@@ -3,7 +3,8 @@
 use super::*;
 use crate::app::runtime::agents::scoped::agent_set;
 use crate::app::scopes::Reservation;
-use crate::app::tests::workflow::lifecycle_offlock::frame_on_a_thread;
+use crate::app::PeersSlot;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 const ANSWER: Duration = Duration::from_secs(30);
@@ -11,6 +12,8 @@ const ANSWER: Duration = Duration::from_secs(30);
 struct Shared {
     _dir: tempfile::TempDir,
     state: Arc<AppMutex>,
+    // Fetching the slot takes the device; a held grant would block it.
+    peers: Arc<PeersSlot>,
     owner: String,
     canonical: String,
     alias_owner: String,
@@ -38,8 +41,10 @@ impl Shared {
         let params = reset_params(&app, &owner, &canonical);
         app.off_lock_gate = gate;
         app.initialize_read_context();
+        let peers = app.peers_slot();
         Self {
             _dir: dir,
+            peers,
             state: app.shared(),
             owner,
             canonical,
@@ -54,29 +59,56 @@ impl Shared {
         let set = {
             let app = self.state.lock().unwrap();
             let context = app.read_context.load();
-            agent_set(&context.as_ref().unwrap().delivery_owners(owner, Some(agent)).unwrap())
-                .unwrap()
+            agent_set(
+                &context
+                    .as_ref()
+                    .unwrap()
+                    .delivery_owners(owner, Some(agent))
+                    .unwrap(),
+            )
+            .unwrap()
         };
         self.state.scopes().reserve("test.hold", set, None).unwrap()
     }
 
-    fn reset(&self) -> std::sync::mpsc::Receiver<Value> {
-        frame_on_a_thread(&self.state, "reset-client", RESET, self.params.clone())
+    fn frame(&self, method: &'static str, params: Value) -> Receiver<Value> {
+        let (answered, answers) = std::sync::mpsc::channel();
+        let (state, peers) = (Arc::clone(&self.state), Arc::clone(&self.peers));
+        std::thread::spawn(move || {
+            let sender = SessionSender::detached(method);
+            let timer = FrameClock::new().frame(method);
+            let _ = answered.send(dispatch_frame(
+                &state,
+                &peers,
+                sender,
+                req(method, params),
+                timer,
+            ));
+        });
+        answers
+    }
+
+    fn reset(&self) -> Receiver<Value> {
+        self.frame(RESET, self.params.clone())
     }
 
     fn thread_id(&self) -> String {
         let app = self.state.lock().unwrap();
-        app.agent_conversation(&self.owner, None).unwrap().id.clone()
+        app.agent_conversation(&self.owner, None)
+            .unwrap()
+            .id
+            .clone()
     }
 
     fn post(&self, owner: &str, agent: &str, operation: &'static str) -> Value {
         let thread = {
             let app = self.state.lock().unwrap();
-            app.agent_conversation(owner, Some(agent)).unwrap().id.clone()
+            app.agent_conversation(owner, Some(agent))
+                .unwrap()
+                .id
+                .clone()
         };
-        frame_on_a_thread(
-            &self.state,
-            "post-client",
+        self.frame(
             "thread.post",
             json!({
                 "entity_id": owner, "agent_id": agent, "operation_id": operation,
@@ -97,7 +129,10 @@ fn reset_claim_and_settlement_never_wait_for_an_unrelated_conversation() {
     drop(held);
     let reply = reply.expect("reset waited for an unrelated conversation's grant");
     assert_eq!(reply["ok"], true, "{reply}");
-    assert_ne!(reply["result"]["thread_id"], fixture.params["expected_thread_id"]);
+    assert_ne!(
+        reply["result"]["thread_id"],
+        fixture.params["expected_thread_id"]
+    );
 }
 
 #[test]

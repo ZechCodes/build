@@ -14,6 +14,8 @@ mod post;
 mod read;
 mod reset;
 mod reset_files;
+mod reset_scope;
+pub(in crate::app) use reset_scope::ResetScope;
 mod retention;
 mod secrets;
 mod senders;

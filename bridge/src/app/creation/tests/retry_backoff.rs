@@ -143,9 +143,7 @@ fn sweeps_while_app_is_held(f: &Fixture, retries: RetryBackoff, at: Instant) -> 
             let _ = done.send(());
         }
     });
-    let finished = swept
-        .recv_timeout(Duration::from_millis(500))
-        .is_ok();
+    let finished = swept.recv_timeout(Duration::from_millis(500)).is_ok();
     release.send(()).unwrap();
     holder.join().unwrap();
     sweep.join().unwrap();

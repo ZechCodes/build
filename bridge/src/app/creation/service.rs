@@ -72,24 +72,28 @@ pub(in crate::app) fn start(state: &Arc<AppMutex>) {
     let weak = Arc::downgrade(state);
     if let Err(error) = std::thread::Builder::new()
         .name("bridge-creation".into())
-        .spawn(move || worker(weak, receiver, witness))
+        .spawn(move || worker(weak, writer, receiver, witness))
     {
         eprintln!("start creation executor: {error}");
         state.lock().unwrap().creation_wakeup = None;
     }
 }
-fn worker(state: Weak<AppMutex>, receiver: mpsc::Receiver<()>, witness: SweepWitness) {
+/// Sweeps through the writer handle taken at startup, so an empty sweep or one
+/// whose retries are all backing off never queues for the device.
+fn worker(
+    state: Weak<AppMutex>,
+    writer: StoreWriter,
+    receiver: mpsc::Receiver<()>,
+    witness: SweepWitness,
+) {
     let mut retries = RetryBackoff::default();
     loop {
         let Some(app) = state.upgrade() else {
             return;
         };
         witness.before_sweep();
-        let writer = app.lock().unwrap().store.as_ref().map(|s| s.writer());
-        if let Some(writer) = writer {
-            if let Err(error) = reconcile_pending(&app, &writer, &mut retries, Instant::now()) {
-                eprintln!("read pending creations: {error}");
-            }
+        if let Err(error) = reconcile_pending(&app, &writer, &mut retries, Instant::now()) {
+            eprintln!("read pending creations: {error}");
         }
         drop(app);
         witness.after_sweep();
@@ -153,8 +157,9 @@ pub(super) fn reconcile_pending(
     let pending: HashSet<_> = records.iter().map(|record| record.command_id).collect();
     retries.records.retain(|id, _| pending.contains(id));
     for record in records {
-        if guard_archived_creation_record(&app.lock().unwrap(), &record).is_err()
-            || !retries.ready(&record, now)
+        // Backoff first: only eligible work pays for the archive check's lock.
+        if !retries.ready(&record, now)
+            || guard_archived_creation_record(&app.lock().unwrap(), &record).is_err()
         {
             continue;
         }

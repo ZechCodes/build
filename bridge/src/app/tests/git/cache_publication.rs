@@ -154,7 +154,12 @@ fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
     let names = fields.iter().map(|(name, _)| *name).collect::<Vec<_>>();
     let expected = SUMMARY_PHASES
         .iter()
-        .flat_map(|phase| [format!("summary_{phase}_ms"), format!("summary_{phase}_cpu_ms")])
+        .flat_map(|phase| {
+            [
+                format!("summary_{phase}_ms"),
+                format!("summary_{phase}_cpu_ms"),
+            ]
+        })
         .collect::<Vec<_>>();
     assert_eq!(names, expected, "{line}");
     for (name, value) in fields {

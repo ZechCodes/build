@@ -8,7 +8,9 @@ use std::task::{Context, Poll, Waker};
 /// A frame already past the slow threshold, so its line is written on drop.
 fn slow_frame(clock: &Arc<FrameClock>, method: &str) -> FrameTimer {
     let arrived = WaitTimer(Instant::now() - SLOW_FRAME - Duration::from_millis(50));
-    clock.queued_since(Priority::Foreground, arrived).start(method)
+    clock
+        .queued_since(Priority::Foreground, arrived)
+        .start(method)
 }
 
 fn field<'a>(line: &'a str, name: &str) -> &'a str {
@@ -72,9 +74,15 @@ fn a_frame_that_awaits_and_resumes_on_the_same_thread_logs_cpu_unavailable() {
         let clock = Arc::clone(&clock);
         async move {
             let timer = slow_frame(&clock, "board.list");
-            let started = (std::thread::current().id(), sync_span::current_span_for_test());
+            let started = (
+                std::thread::current().id(),
+                sync_span::current_span_for_test(),
+            );
             receive.await.unwrap();
-            let resumed = (std::thread::current().id(), sync_span::current_span_for_test());
+            let resumed = (
+                std::thread::current().id(),
+                sync_span::current_span_for_test(),
+            );
             drop(timer);
             (started, resumed)
         }
@@ -83,7 +91,10 @@ fn a_frame_that_awaits_and_resumes_on_the_same_thread_logs_cpu_unavailable() {
     let mut context = Context::from_waker(Waker::noop());
     let _entered = runtime.enter();
     let first = synchronous(|| measured.as_mut().poll(&mut context));
-    assert!(first.is_pending(), "the frame must really suspend on the oneshot");
+    assert!(
+        first.is_pending(),
+        "the frame must really suspend on the oneshot"
+    );
     assert!(lines.lock().unwrap().is_empty(), "still in flight");
     send.send(()).unwrap();
     let Poll::Ready((started, resumed)) = synchronous(|| measured.as_mut().poll(&mut context))
@@ -95,7 +106,10 @@ fn a_frame_that_awaits_and_resumes_on_the_same_thread_logs_cpu_unavailable() {
     assert_ne!(resumed.1, 0);
     assert_ne!(started.1, resumed.1, "each poll ran in its own span");
     let line = only_line(&lines);
-    assert!(field(&line, "handler").ends_with("ms"), "wall is still logged: {line}");
+    assert!(
+        field(&line, "handler").ends_with("ms"),
+        "wall is still logged: {line}"
+    );
     assert_eq!(field(&line, "handler_cpu_ms"), "unavailable", "{line}");
 
     // The synchronous control on that same worker keeps a real sample.
@@ -119,7 +133,11 @@ fn a_frame_that_spans_a_runtime_driver_logs_cpu_unavailable() {
     synchronous(|| {
         let spanning = slow_frame(&clock, "board.list");
         let inside = driving_runtime(|| {
-            assert_eq!(sync_span::current_span_for_test(), 0, "no span covers a driver");
+            assert_eq!(
+                sync_span::current_span_for_test(),
+                0,
+                "no span covers a driver"
+            );
             runtime.block_on(async {})
         });
         drop(spanning);

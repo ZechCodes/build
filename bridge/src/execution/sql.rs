@@ -709,24 +709,26 @@ pub(super) fn call_observation(
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .expect("direct read checkout runtime");
-            let prepared = crate::timing::driving_runtime(|| runtime.block_on(async {
-                let executors = ReadExecutors::ready_for_handler(&handler);
-                let permit = executors.acquire().await;
-                let connection = match handler
-                    .observations
-                    .as_ref()
-                    .and_then(|observations| observations.pool.as_ref())
-                {
-                    Some(pool) => Some(pool.acquire().await),
-                    None => None,
-                };
-                let prepare = handler.clone();
-                executors
-                    .submit(permit, move || {
-                        prepare.prepare_observation(sender, frame, connection)
-                    })
-                    .await
-            }));
+            let prepared = crate::timing::driving_runtime(|| {
+                runtime.block_on(async {
+                    let executors = ReadExecutors::ready_for_handler(&handler);
+                    let permit = executors.acquire().await;
+                    let connection = match handler
+                        .observations
+                        .as_ref()
+                        .and_then(|observations| observations.pool.as_ref())
+                    {
+                        Some(pool) => Some(pool.acquire().await),
+                        None => None,
+                    };
+                    let prepare = handler.clone();
+                    executors
+                        .submit(permit, move || {
+                            prepare.prepare_observation(sender, frame, connection)
+                        })
+                        .await
+                })
+            });
             prepared
                 .map(|job| job())
                 .map(FrameReply::into_payload)

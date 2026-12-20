@@ -28,7 +28,10 @@ fn exempt(path: &Path) -> bool {
 
 fn test_gated(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
-        attr.path().is_ident("cfg") && attr.parse_args::<syn::Meta>().is_ok_and(|meta| test_only(&meta))
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|meta| test_only(&meta))
     })
 }
 
@@ -149,12 +152,18 @@ fn the_guard_finds_unmarked_drivers_and_skips_test_code() {
         unmarked_drivers("fn f() { driving_runtime(|| { let x = 1; handle.block_on(work(x)) }); }"),
         0
     );
-    assert_eq!(unmarked_drivers("fn f() { select!(handle.block_on(work)); }"), 1);
+    assert_eq!(
+        unmarked_drivers("fn f() { select!(handle.block_on(work)); }"),
+        1
+    );
     assert_eq!(
         unmarked_drivers("#[cfg(test)] mod tests { fn f() { runtime.block_on(work); } }"),
         0
     );
-    assert_eq!(unmarked_drivers("#[cfg(test)] fn f() { runtime.block_on(work); }"), 0);
+    assert_eq!(
+        unmarked_drivers("#[cfg(test)] fn f() { runtime.block_on(work); }"),
+        0
+    );
     assert_eq!(
         unmarked_drivers("fn f() { #[cfg(test)] let x = runtime.block_on(work); }"),
         0

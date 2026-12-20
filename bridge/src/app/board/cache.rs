@@ -722,7 +722,8 @@ impl AppState {
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
     ) {
-        if let (InstalledRefresh::RunStatChanged(run_id), _) = self.install_diff_refresh(claim, entry)
+        if let (InstalledRefresh::RunStatChanged(run_id), _) =
+            self.install_diff_refresh(claim, entry)
         {
             self.publish_owner_snapshot_projection(&run_id);
             self.note_entity_settled(&run_id);

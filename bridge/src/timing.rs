@@ -33,8 +33,8 @@ pub(crate) mod phase_samples;
 mod elapsed;
 pub(crate) use elapsed::{ClockSample, Elapsed};
 mod sync_span;
-pub(crate) use sync_span::{driving_runtime, synchronous};
 use sync_span::SpanStart;
+pub(crate) use sync_span::{driving_runtime, synchronous};
 #[cfg(test)]
 mod frame_cpu_tests;
 #[cfg(test)]

@@ -5,6 +5,7 @@ mod assignment;
 mod edits;
 mod linked;
 mod notices;
+mod off_lock_moves;
 mod placement;
 mod publication;
 mod unlink;

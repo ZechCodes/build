@@ -20,7 +20,8 @@ pub struct AppMutex {
     // Installed before the state is shared, so admission never needs a guard.
     update_admission: arc_swap::ArcSwapOption<crate::update::AdmissionGate>,
     // Attached at startup before sharing. Without it, writers that admit
-    // off-lock take their locked route instead.
+    // off-lock take their locked route instead. A copy taken at
+    // construction: later changes to `AppState::store` do not reach it.
     store: Option<crate::store::Store>,
 }
 

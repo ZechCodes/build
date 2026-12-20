@@ -194,3 +194,68 @@ fn board_move_captures_a_workspace_agent_added_just_before_it() {
     assert_eq!(identity.workspace_name.as_deref(), Some("Fresh helper"));
     assert!(identity.available, "{identity:?}");
 }
+
+#[test]
+fn board_move_naming_an_archived_project_is_still_refused() {
+    use super::super::project_agent::added_project;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let task = tracker::filed(&mut app, &project, "Active move");
+    let task = task["id"].as_str().unwrap().to_owned();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other_repo = std::fs::canonicalize(crate::git_fixture::init_repo_named(
+        elsewhere.path(),
+        "other",
+    ))
+    .unwrap();
+    let archived = added_project(&mut app, &other_repo);
+    let reply = app.handle(req("project.archive", json!({"project_id": archived})));
+    assert_eq!(reply["ok"], true, "{reply}");
+    let status = saved_status(&app, &task);
+    let before = status();
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+
+    let reply = handler.call(
+        SessionSender::detached("off-lock-board-move"),
+        req(
+            "tasks.update",
+            json!({"task_id": task, "status": "done", "project_id": archived}),
+        ),
+    );
+
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error_code"], "project_archived", "{reply}");
+    assert_eq!(status(), before);
+}
+
+#[test]
+fn board_move_under_a_deletion_fence_without_the_global_flag_is_still_refused() {
+    use super::super::deletion_recovery::pending;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, _project, task, _workspace) = pending(root.path(), "config");
+    app.project_deletion_failure = None;
+    // A journalled deletion whose config write failed: the fence stands and
+    // the project still resolves, but the in-progress flag is down.
+    assert!(!app.project_deletion_in_progress);
+    assert!(!app.project_deletion_fences.is_empty());
+    app.publish_read_metadata_only();
+    let task = task["id"].as_str().unwrap().to_owned();
+    let status = saved_status(&app, &task);
+    let before = status();
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+
+    let reply = move_to_done(&handler, &task);
+
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("deletion-pending")),
+        "{reply}"
+    );
+    assert_eq!(status(), before);
+}

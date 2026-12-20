@@ -97,13 +97,15 @@ pub(super) fn dispatch_unlocked(
     params: &Value,
     context: &CallContext,
 ) -> Option<(Result<Value, ApiError>, Option<DeferredJob>)> {
-    let request = normalize_as::<TasksUpdateParams>(params).ok()?;
+    // Raw params: normalization drops what `TasksUpdateParams` does not
+    // declare, so only the request as sent still names these addresses.
     if GUARDED_ADDRESSES
         .iter()
-        .any(|field| request.get(*field).is_some())
+        .any(|field| params.get(*field).is_some())
     {
         return None;
     }
+    let request = normalize_as::<TasksUpdateParams>(params).ok()?;
     let task = request["task_id"].as_str()?;
     let published = state.read_context()?;
     let initial = super::scope(&published, method, params, None)?;

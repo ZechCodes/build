@@ -1,5 +1,6 @@
 //! A first MCP task link to a contained alias uses the destructive boundary.
 
+mod probe_grants;
 mod revalidation;
 
 use super::lifecycle::install_alias;

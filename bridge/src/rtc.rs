@@ -225,8 +225,10 @@ impl SessionPeers {
     /// peer's driver, its channels' pumps) lands there.
     fn awaited<T>(&self, work: impl std::future::Future<Output = T>) -> T {
         match &self.driver {
-            Some(driver) => driver.block_on(work),
-            None => tokio::runtime::Handle::current().block_on(work),
+            Some(driver) => crate::timing::driving_runtime(|| driver.block_on(work)),
+            None => crate::timing::driving_runtime(|| {
+                tokio::runtime::Handle::current().block_on(work)
+            }),
         }
     }
 

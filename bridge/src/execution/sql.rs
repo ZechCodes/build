@@ -709,7 +709,7 @@ pub(super) fn call_observation(
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .expect("direct read checkout runtime");
-            let prepared = runtime.block_on(async {
+            let prepared = crate::timing::driving_runtime(|| runtime.block_on(async {
                 let executors = ReadExecutors::ready_for_handler(&handler);
                 let permit = executors.acquire().await;
                 let connection = match handler
@@ -726,7 +726,7 @@ pub(super) fn call_observation(
                         prepare.prepare_observation(sender, frame, connection)
                     })
                     .await
-            });
+            }));
             prepared
                 .map(|job| job())
                 .map(FrameReply::into_payload)

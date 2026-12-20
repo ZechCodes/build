@@ -165,13 +165,13 @@ impl<A: WebhookDeviceApi + Send + Sync> HookControls<A> {
 /// where there is none (a synchronous test).
 fn block_on<F: Future>(work: F) -> Result<F::Output, ControlError> {
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        return Ok(runtime.block_on(work));
+        return Ok(crate::timing::driving_runtime(|| runtime.block_on(work)));
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| ControlError::Unavailable)?;
-    Ok(runtime.block_on(work))
+    Ok(crate::timing::driving_runtime(|| runtime.block_on(work)))
 }
 
 #[cfg(test)]

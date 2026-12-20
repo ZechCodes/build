@@ -83,6 +83,9 @@ export const workspaceRecoveryText = "Needs manual recovery";
 /** What the chat panel says where its new-agent form would be. */
 export const workspaceTakesNoAgentText = `${workspaceRecoveryText}. New agents can't start in this workspace.`;
 
+/** What the box under a diff says while the notes in it cannot be sent. */
+export const workspaceTakesNoNotesText = `${workspaceRecoveryText}. Notes can't be sent from this workspace. Your drafts are kept.`;
+
 /** And why, on the surfaces with room for it. Removing the workspace was
  *  interrupted after its files had been set aside, and something now standing
  *  at the original path kept the bridge from putting them back. */

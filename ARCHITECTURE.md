@@ -837,6 +837,14 @@ Direct guards, `LoggedAppLock` and `FrameTimer` all use `timing/scoped_mutex.rs`
 The guard unlocks state before returning its reservation, including on unwind.
 Direct callers retain poison recovery and immediate try-lock behavior.
 
+Small device-wide values live outside the mutex in `app/device_signals.rs`.
+Its `DeviceSignals` holds the notification throttle, the stall-sweep wakeup and
+the review-verdict poll deadline. `AppMutex::signals()` reaches it without a
+reservation. The creation worker holds the startup store writer and takes the
+app mutex only for the archive check of a retry whose backoff has elapsed.
+Applying committed thread items edits only the plan or run that hosts the
+conversation, under that record's scope.
+
 `app/scopes.rs` orders claims by device, project, workspace, record or
 tracker task, conversation, then agent. A plan and a run each own a complete
 roster and history. Their typed IDs are independent of tracker tasks.

@@ -3468,6 +3468,11 @@ per project. A missing CLI and a failed probe are not remembered, and a search
 path a child could resolve per working directory (PATH unset, or with an
 empty or relative entry) probes every time. A pass is stored only when the
 identity is unchanged across the probe. No lock is held while probing.
+The cache trusts the identity of the file it runs, so `rift` on the bridge's
+PATH must not be a wrapper whose target depends on the working directory (a
+mise or asdf shim, or a script that runs a per-project binary): a remembered
+pass for the wrapper would stand for whichever binary it runs. Dynamic
+libraries the CLI loads are not part of the key.
 
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in

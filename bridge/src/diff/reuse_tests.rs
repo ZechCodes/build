@@ -15,24 +15,28 @@ fn working_checkout() -> (tempfile::TempDir, PathBuf) {
     (dir, repo)
 }
 
-/// Count, prove the count is reused, make `change`, and prove the next read
-/// counts again and agrees with the rendered patch.
 fn assert_recounted_after(change: impl FnOnce(&Path)) {
     let (_dir, repo) = working_checkout();
+    assert_recounted_in(&repo, change);
+}
+
+/// Count, prove the count is reused, make `change`, and prove the next read
+/// counts again and agrees with the rendered patch.
+fn assert_recounted_in(repo: &Path, change: impl FnOnce(&Path)) {
     once_settled(|| {
-        let first = stat_against_base(&repo, "main").unwrap();
-        let (again, counts) = line_counts_in(|| stat_against_base(&repo, "main").unwrap());
+        let first = stat_against_base(repo, "main").unwrap();
+        let (again, counts) = line_counts_in(|| stat_against_base(repo, "main").unwrap());
         assert_eq!(counts, 0, "an unchanged checkout was counted again");
         assert_eq!(again, first);
 
         let_the_clock_tick();
-        change(&repo);
+        change(repo);
 
-        let (stat, counts) = line_counts_in(|| stat_against_base(&repo, "main").unwrap());
+        let (stat, counts) = line_counts_in(|| stat_against_base(repo, "main").unwrap());
         assert_eq!(counts, 1, "the change was missed");
         assert_eq!(
             stat,
-            diff_against_base(&repo, "main").unwrap().stat(),
+            diff_against_base(repo, "main").unwrap().stat(),
             "the count disagrees with the patch"
         );
     });
@@ -83,6 +87,27 @@ fn an_edit_to_an_already_modified_file_is_counted() {
 fn an_edit_to_a_clean_file_is_counted() {
     assert_recounted_after(|repo| {
         std::fs::write(repo.join("README.md"), "rewritten\n").unwrap();
+    });
+}
+
+/// Git allows any bytes in a name, so the file has to be found by the name git
+/// gives and not by a readable rendering of it. Both edits change the length
+/// git has on record, so git reports them alike and only the file's metadata
+/// tells them apart. Linux only: macOS refuses to create such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_edit_to_a_file_whose_name_is_not_utf8_is_counted() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    let file = repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+    std::fs::write(&file, "one\n").unwrap();
+    git_in(&repo, &["add", "."]);
+    git_in(&repo, &["commit", "-q", "-m", "oddly named"]);
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+
+    assert_recounted_in(&repo, |_| {
+        std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
     });
 }
 

@@ -390,6 +390,28 @@ mod tests {
         });
     }
 
+    /// Without its metadata a file's next edit could pass unseen. A deleted file
+    /// has none to read and stays gone until the delta says otherwise.
+    #[test]
+    fn only_a_deleted_file_may_lack_metadata() {
+        let (_dir, path) = mixed_fixture();
+        let repo = git2::Repository::open(&path).unwrap();
+        let head = repo.head().unwrap().peel_to_tree().unwrap();
+        let mut options = LineSource::Stats.options();
+        let diff = repo
+            .diff_tree_to_workdir_with_index(Some(&head), Some(&mut options))
+            .unwrap();
+        assert!(diff
+            .deltas()
+            .any(|delta| delta.status() == git2::Delta::Deleted));
+        assert!(Observation::of(&repo, Some(head.id()), &diff).is_some());
+
+        std::fs::remove_file(path.join("tracked-modify.txt")).unwrap();
+        assert!(Observation::of(&repo, Some(head.id()), &diff).is_none());
+        let key = delta_key(Some(head.id()), &diff, &file_marks(&repo, &diff));
+        assert!(!key.is_empty(), "a delta has a key whatever can be read");
+    }
+
     #[test]
     fn a_failed_count_is_not_kept() {
         let (_dir, path) = mixed_fixture();

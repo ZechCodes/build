@@ -110,6 +110,7 @@ fn a_level_worktree_is_neither_stale_nor_unpushed() {
     assert_eq!(entry.behind, Some(0));
     assert_eq!(entry.uncommitted.insertions, 0);
 }
+
 /// A scan reuses a checkout's line counts while it stands still, and still
 /// reads where its branch is.
 #[test]
@@ -151,6 +152,7 @@ fn a_rescan_of_an_unchanged_worktree_counts_no_lines_but_follows_its_branch() {
         assert_eq!(third.uncommitted.insertions, 2);
     });
 }
+
 /// Counts kept for a checkout go at the next scan after it leaves the disk,
 /// whoever removed it.
 #[test]

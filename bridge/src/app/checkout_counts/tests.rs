@@ -36,6 +36,15 @@ impl Fixture {
         (fixture, coverage)
     }
 
+    /// A checkout asked about once, then left alone for a month.
+    fn inactive() -> Self {
+        let fixture = Self::new();
+        fixture.ask();
+        fixture.leave_for_a_month();
+        assert!(fixture.counts.active_roots().is_empty());
+        fixture
+    }
+
     fn root(&self) -> PathBuf {
         self.dir.path().canonicalize().unwrap()
     }
@@ -339,4 +348,53 @@ fn a_run_stat_missing_its_uncommitted_half_is_not_kept() {
     std::fs::remove_file(&index).unwrap();
     // No event says so, and it is counted again all the same.
     assert!(!answers.run_stat(fixture.dir.path(), "main")["uncommitted"].is_null());
+}
+
+/// A subscription or a live agent can watch a checkout nobody works in. What
+/// that watcher saw still counts once it is gone.
+#[test]
+fn an_inactive_checkout_recounts_after_its_watcher_saw_a_change_and_left() {
+    type Invalidate = fn(&Coverage);
+    let invalidations: [(&str, Invalidate); 2] = [
+        ("a move", Coverage::note_move),
+        ("lost coverage", |coverage| {
+            coverage.lose();
+        }),
+    ];
+    for (what, invalidate) in invalidations {
+        let fixture = Fixture::inactive();
+        let coverage = fixture.watch();
+        fixture.counts_once("watched");
+        invalidate(&coverage);
+        fixture.counts.detach(&fixture.root());
+        fixture.counts_once(what);
+    }
+}
+
+#[test]
+fn a_count_taken_while_unwatched_is_not_served_after_a_watcher_came_and_went() {
+    let fixture = Fixture::inactive();
+    assert_eq!(fixture.ask(), 1, "counted unwatched, and it stands");
+    let coverage = fixture.watch();
+    coverage.note_move();
+    fixture.counts.detach(&fixture.root());
+    fixture.counts_once("the watcher saw a move");
+}
+
+/// The moves a watcher saw are not read once it has gone, so a count it
+/// stopped vouching for halfway is thrown away.
+#[test]
+fn a_count_the_watcher_left_during_is_not_kept() {
+    let fixture = Fixture::inactive();
+    let coverage = fixture.watch();
+    let answered = fixture
+        .counts
+        .answer(fixture.dir.path(), "main", None, Reuse::Unmoved, || {
+            coverage.note_move();
+            fixture.counts.detach(&fixture.root());
+            Ok::<_, ()>(usize::MAX)
+        })
+        .unwrap();
+    assert_eq!(answered, usize::MAX);
+    fixture.counts_once("after the watcher left");
 }

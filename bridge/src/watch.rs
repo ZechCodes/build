@@ -216,10 +216,10 @@ struct Coverage {
 
 /// Watch `dir` and, beneath it, every directory the repository does not
 /// ignore. Git metadata is covered by the shared metadata subscriptions,
-/// which exclude private history before registering any directories. A watch
-/// that cannot be added ends the walk so the checkout can fall back to polling,
-/// unless the directory it was for has gone: a build tool's scratch directory
-/// must not cost the checkout its watcher.
+/// which exclude private history before registering any directories. A
+/// directory that cannot be watched, listed or typed ends the walk so the
+/// checkout can fall back to counting on every ask, unless it has gone: a
+/// build tool's scratch directory must not cost the checkout its watcher.
 fn watch_tree(
     watcher: &SharedWatcher,
     classifier: &Classifier,
@@ -229,43 +229,79 @@ fn watch_tree(
     if classifier.metadata.contains(dir) {
         return Ok(());
     }
-    let registered = watcher
-        .lock()
-        .unwrap()
-        .watch(dir, notify::RecursiveMode::NonRecursive);
-    if let Err(error) = registered {
-        let vanished = dir != classifier.root && std::fs::symlink_metadata(dir).is_err();
-        return if vanished {
+    watch_listing(watcher, classifier, dir, coverage).or_else(|error| {
+        if dir != classifier.root && is_gone(dir) {
             Ok(())
         } else {
-            Err(error.to_string())
-        };
-    }
-    coverage.watched += 1;
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Ok(()); // vanished or unreadable since it was seen: nothing to watch
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        let Ok(relative) = path.strip_prefix(&classifier.root) else {
-            continue;
-        };
-        if kind.is_dir() {
-            if relative == Path::new(".git") {
-                continue;
-            } else if classifier.skips_dir(relative) {
-                coverage.skipped += 1;
-            } else {
-                watch_tree(watcher, classifier, &path, coverage)?;
-            }
-        } else if kind.is_file() && !classifier.is_ignored(relative) {
-            coverage.files.push(slash_path(relative));
+            Err(error)
         }
+    })
+}
+
+/// Watch `dir` itself, then each entry in it.
+fn watch_listing(
+    watcher: &SharedWatcher,
+    classifier: &Classifier,
+    dir: &Path,
+    coverage: &mut Coverage,
+) -> Result<(), String> {
+    watcher
+        .lock()
+        .unwrap()
+        .watch(dir, notify::RecursiveMode::NonRecursive)
+        .map_err(|error| error.to_string())?;
+    coverage.watched += 1;
+    for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        watch_entry(watcher, classifier, &entry, coverage)?;
     }
     Ok(())
+}
+
+/// Recurse into a directory entry, or name a file the counts cover.
+fn watch_entry(
+    watcher: &SharedWatcher,
+    classifier: &Classifier,
+    entry: &std::fs::DirEntry,
+    coverage: &mut Coverage,
+) -> Result<(), String> {
+    let path = entry.path();
+    let Ok(relative) = path.strip_prefix(&classifier.root) else {
+        return Ok(());
+    };
+    let kind = match entry.file_type() {
+        Ok(kind) => kind,
+        Err(_) if is_gone(&path) => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    if kind.is_dir() {
+        if relative == Path::new(".git") {
+            return Ok(());
+        }
+        if classifier.skips_dir(relative) {
+            coverage.skipped += 1;
+            return Ok(());
+        }
+        watch_tree(watcher, classifier, &path, coverage)
+    } else {
+        if kind.is_file() && !classifier.is_ignored(relative) {
+            coverage.files.push(slash_path(relative));
+        }
+        Ok(())
+    }
+}
+
+/// Whether a walk may pass over `path`: it no longer exists, or is no longer
+/// a directory, so nothing beneath it can move. Any other failure to read it
+/// leaves edits beneath it unseen.
+fn is_gone(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => !metadata.is_dir(),
+        Err(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
+    }
 }
 
 /// What the classifying thread needs to watch a directory it first hears of

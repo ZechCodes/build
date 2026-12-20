@@ -60,6 +60,9 @@ struct Checkout {
     asked: Option<Instant>,
     activity: Activity,
     coverage: Option<Arc<Coverage>>,
+    /// Bumped whenever a watcher comes or goes. What a watcher saw is not
+    /// read once it has gone, so a count it began is not kept after.
+    watching: u64,
     answers: HashMap<Question, Answer>,
 }
 
@@ -80,8 +83,16 @@ impl Checkout {
             asked: None,
             activity: Activity::Unknown,
             coverage: None,
+            watching: 0,
             answers: HashMap::new(),
         }
+    }
+
+    /// A watcher came or went: no answer kept so far can be vouched for.
+    fn rewatch(&mut self, coverage: Option<Arc<Coverage>>) {
+        self.coverage = coverage;
+        self.watching += 1;
+        self.answers.clear();
     }
 
     fn is_asked_about(&self) -> bool {
@@ -99,7 +110,8 @@ impl Checkout {
             return false;
         }
         match (&self.coverage, &answer.vouched) {
-            (None, _) => self.activity.is_inactive(),
+            (None, None) => self.activity.is_inactive(),
+            (None, Some(_)) => false,
             (Some(now), Some((then, moves))) => {
                 Arc::ptr_eq(now, then) && now.moves() == *moves && now.holds(root)
             }
@@ -158,9 +170,14 @@ impl CheckoutCounts {
         if let Some(value) = kept.as_ref().and_then(|value| value.downcast_ref::<T>()) {
             return Ok(value.clone());
         }
-        let vouched = self.checkouts().get(&root).and_then(Checkout::vouched);
+        let (watching, vouched) = self
+            .checkouts()
+            .get(&root)
+            .map(|checkout| (checkout.watching, checkout.vouched()))
+            .unwrap_or_default();
         let value = count()?;
-        if let Some(checkout) = self.checkouts().get_mut(&root) {
+        let still = |checkout: &&mut Checkout| checkout.watching == watching;
+        if let Some(checkout) = self.checkouts().get_mut(&root).filter(still) {
             checkout.answers.insert(
                 question,
                 Answer {
@@ -261,12 +278,16 @@ impl CheckoutCounts {
         self.checkouts()
             .entry(root.to_path_buf())
             .or_insert_with(Checkout::new)
-            .coverage = Some(coverage);
+            .rewatch(Some(coverage));
     }
 
+    /// The watcher on `root` is gone, and with it what it saw: no count it
+    /// vouched for, or was vouching for, is served again.
     pub(in crate::app) fn detach(&self, root: &Path) {
         if let Some(checkout) = self.checkouts().get_mut(root) {
-            checkout.coverage = None;
+            if checkout.coverage.is_some() {
+                checkout.rewatch(None);
+            }
         }
     }
 

@@ -116,11 +116,11 @@ impl MetadataTree {
     }
 
     /// Watch `path` and everything under it. Git prunes empty ref directories
-    /// as it goes, so one that vanishes during the walk is not a failure.
+    /// as it goes, so one that vanishes during the walk is not a failure; one
+    /// still there that cannot be read is.
     fn watch_directory(&self, path: &Path) -> Result<(), String> {
         self.register_tree(path).or_else(|error| {
-            let vanished = path != self.root && std::fs::symlink_metadata(path).is_err();
-            if vanished {
+            if path != self.root && super::is_gone(path) {
                 Ok(())
             } else {
                 Err(error)
@@ -137,11 +137,10 @@ impl MetadataTree {
             return Ok(());
         }
         self.register(path)?;
-        for entry in std::fs::read_dir(path)
-            .map_err(|error| error.to_string())?
-            .flatten()
-        {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        for entry in std::fs::read_dir(path).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            // An entry of unknown type is looked at again, which settles it.
+            if entry.file_type().map_or(true, |kind| kind.is_dir()) {
                 self.watch_directory(&entry.path())?;
             }
         }

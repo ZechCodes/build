@@ -2,6 +2,7 @@
 //! move them, and when it can no longer vouch for them.
 use super::*;
 use notify::event::Flag;
+use std::path::PathBuf;
 
 fn committed(dir: &Path) -> git2::Repository {
     let repo = git2::Repository::open(dir).unwrap();
@@ -190,4 +191,105 @@ fn lost_metadata_coverage_reaches_every_subscriber_and_is_replaced() {
     assert!(event.need_rescan());
     let second = worktree_metadata::subscribe(&common, sender).unwrap();
     assert!(!first.shares_tree_with(&second));
+}
+
+/// A directory that can be listed but not searched: every child's metadata
+/// and watch fail with a permission error, though the child is there.
+struct Unsearchable(PathBuf);
+
+impl Unsearchable {
+    /// `None` where this process searches it anyway, as root or with
+    /// `CAP_DAC_READ_SEARCH` does: there is no failure to walk into.
+    fn holding_a_directory(dir: PathBuf) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let locked = Self(dir);
+        if std::fs::symlink_metadata(locked.0.join("inner")).is_ok() {
+            eprintln!("skipped: this process ignores directory permissions");
+            return None;
+        }
+        Some(locked)
+    }
+}
+
+impl Drop for Unsearchable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Coverage that skipped a directory still there would claim edits beneath
+/// it never happened, so the start fails and counts are taken on every ask.
+#[test]
+fn a_directory_that_cannot_be_walked_fails_the_start() {
+    let dir = repo();
+    let Some(_locked) = Unsearchable::holding_a_directory(dir.path().join("src/locked")) else {
+        return;
+    };
+    let started = start_with_sink(dir.path(), Arc::new(Recorder::default()), Duration::ZERO);
+    assert!(started.is_err(), "the start claimed coverage it lacks");
+}
+
+#[test]
+fn a_directory_moved_in_that_cannot_be_walked_loses_coverage() {
+    let dir = repo();
+    let outside = tempfile::tempdir_in(dir.path().parent().unwrap()).unwrap();
+    let Some(locked) = Unsearchable::holding_a_directory(outside.path().join("late/locked")) else {
+        return;
+    };
+    let (_watcher, sink) = start_recording(dir.path());
+    // Moving the locked directory itself needs write access to it.
+    std::fs::rename(outside.path().join("late"), dir.path().join("src/late")).unwrap();
+    drop(locked);
+    let _locked = Unsearchable(dir.path().join("src/late/locked"));
+    assert!(
+        settle(&sink, Recorder::lost),
+        "the adoption claimed coverage"
+    );
+    assert!(sink.counts_moved());
+}
+
+fn walk(root: &Path, dir: &Path) -> Result<(), String> {
+    let watcher: SharedWatcher = Arc::new(Mutex::new(
+        notify::recommended_watcher(|_: notify::Result<Event>| {}).unwrap(),
+    ));
+    let classifier = Classifier::for_root(root);
+    watch_tree(&watcher, &classifier, dir, &mut Coverage::default())
+}
+
+/// Gone is the one failure a walk may pass over: nothing beneath it can move.
+#[test]
+fn a_directory_gone_before_its_watch_is_not_a_failure() {
+    let dir = repo();
+    let root = dir.path().canonicalize().unwrap();
+    let gone = root.join("src/removed");
+    assert_eq!(walk(&root, &gone), Ok(()));
+    std::fs::write(&gone, "now a file").unwrap();
+    assert!(is_gone(&gone), "a directory replaced by a file is gone too");
+    assert_eq!(walk(&root, &root), Ok(()));
+}
+
+#[test]
+fn a_directory_still_there_but_unreadable_is_not_gone() {
+    let dir = repo();
+    let root = dir.path().canonicalize().unwrap();
+    let Some(locked) = Unsearchable::holding_a_directory(root.join("src/locked")) else {
+        return;
+    };
+    assert!(!is_gone(&locked.0.join("inner")));
+    assert!(walk(&root, &root).is_err());
+}
+
+#[test]
+fn metadata_that_cannot_be_walked_fails_the_subscription() {
+    let dir = repo();
+    let repository = committed(dir.path());
+    let common = repository.path().canonicalize().unwrap();
+    let Some(_locked) = Unsearchable::holding_a_directory(common.join("refs/heads/locked")) else {
+        return;
+    };
+    let (sender, _receiver) = std::sync::mpsc::channel();
+    assert!(worktree_metadata::subscribe(&common, sender).is_err());
 }

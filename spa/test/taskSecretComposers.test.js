@@ -69,6 +69,7 @@ beforeEach(async () => {
   call = vi.fn((method, params) => {
     if (method === "secrets.create") return Promise.resolve({
       ...descriptor, name: params.name, request_id: params.request_id, scope: params.scope, ttl_seconds: params.ttl_seconds,
+      secret_id: params.name === descriptor.name ? descriptor.secret_id : "sec_second_fixture",
     });
     if (method === "secrets.revoke") return Promise.resolve({
       ...descriptor, scope: writes("secrets.create").at(-1).scope, status: "revoked", revision: 2,
@@ -109,7 +110,7 @@ const shown = async selector => {
   return find(selector);
 };
 
-async function stage(target) {
+async function stage(target, secondName) {
   if (target === "new_body") {
     (await shown("[data-task-new]")).click();
     type(await shown("#task-new-summary"), "Secret filing");
@@ -128,6 +129,14 @@ async function stage(target) {
   const value = document.querySelector("#secret-value");
   document.querySelector("#secret-key").value = descriptor.name;
   value.value = raw;
+  if (secondName) {
+    document.querySelector("[data-secret-add]").click();
+    const [, second] = document.querySelectorAll("[data-secret-row]");
+    second.querySelector('[name="secret-key"]').value = secondName;
+    second.querySelector('[name="secret-value"]').value = "second synthetic task value";
+    second.querySelector("[data-expiry-clock]").click();
+    second.querySelector('[data-expiry-choice="3600"]').click();
+  }
   document.querySelector("[data-secret-submit]").click();
   expect(value.value).toBe("");
   expect(value.type).toBe("password");
@@ -354,4 +363,21 @@ it("requires a fresh base when the ordered secret set changes without a text cha
   expect(writes("tasks.update")[0]).toMatchObject({ expected_secret_ids: [], secret_ids: [attached.secret_id] });
   result.resolve({ task: { ...saved, body: "Keep this draft", secrets: [attached] } });
   await vi.waitFor(async () => expect((await detail()).task.secrets).toEqual([attached]));
+});
+
+
+it("submits two staged project secrets in one task comment using the same draft", async () => {
+  mount("comment");
+  await stage("comment", "SECOND_TOKEN");
+  await shown('[data-secret-id="sec_second_fixture"]');
+  const [first, second] = writes("secrets.create");
+  expect(first.scope).toEqual(second.scope);
+  expect(first.grant).toEqual(second.grant);
+  expect(second).toMatchObject({ name: "SECOND_TOKEN", grant: { scope: "project" }, ttl_seconds: 3600 });
+  expect(first.request_id).not.toBe(second.request_id);
+  find('[data-task-composer] button[type="submit"]').click();
+  await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(1));
+  expect(writes("tasks.comment")[0]).toMatchObject({
+    body: "", draft_id: first.scope.draft_id, secret_ids: [descriptor.secret_id, "sec_second_fixture"],
+  });
 });

@@ -1,3 +1,5 @@
+import { watchTaskOpeningPreview } from "./taskOpeningPreview.js";
+import { createTaskOpeningHistory, taskHistorySelection } from "./taskOpeningHistory.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
 import { pendingTaskComment } from "./taskSecretSubmission.js";
 import { confirmAction } from "./confirm.js";
@@ -25,7 +27,6 @@ import { notifyError } from "./notify.js";
 import {
   captureTaskDetailRead,
   taskAddress,
-  tasksAddress,
   taskRecordAt,
   readTaskRecord,
   writeTaskRecord,
@@ -53,7 +54,7 @@ import {
   TASK_COMMENT_BAR,
   REVIEW_COMMENTS_FRAME,
   isReviewTask,
-  taskMissingHtml,
+  taskMissingHtml, taskOpeningPreviewHtml,
   taskPageParts,
 } from "./trackerTaskRender.js";
 import { patchParts } from "./partPatch.js";
@@ -194,6 +195,7 @@ export function mountTaskPage(host, options) {
   const visit = createTaskTimelineVisit();
   const readViewport = createTaskViewportRead(host);
   let canKeepOpeningPosition = null;
+  let preview = null, openingSelection = null;
   let waitingForLayout = Boolean(options.layoutReady);
   let selectedAnchor = options.commentId || null;
   let selectedAnchorPage = null;
@@ -579,7 +581,7 @@ export function mountTaskPage(host, options) {
 
   const paint = ({ olderItemsPrepended = false } = {}) => {
     if (state.disposed || waitingForLayout) return;
-    if (!state.task) return paintUnframed(state.loaded ? taskMissingHtml() : "");
+    if (!state.task) return paintUnframed(state.loaded ? taskMissingHtml() : taskOpeningPreviewHtml(preview, state.columns));
     const pending = bodySecrets.pending();
     const shown = pending ? { ...state.task, body: pending.params.body } : state.task;
     const context = pageContext();
@@ -602,7 +604,7 @@ export function mountTaskPage(host, options) {
       if (!landing) landRevealedTimeline();
     }
     if (reviewCommentsVisible()) timelineOpening?.painted(host.querySelector(".task-page"));
-    continueOpeningHistory();
+    openingHistory.advance();
   }
 
   function reviewCommentsVisible() {
@@ -827,6 +829,7 @@ export function mountTaskPage(host, options) {
       state.rows = [];
       state.anchorRows = [];
       state.timelineCursor = null;
+      openingSelection = null;
       return;
     }
     const firstTask = !state.task;
@@ -845,6 +848,7 @@ export function mountTaskPage(host, options) {
       || (record.task.ask_resolution ?? null) !== (timelineAskResolution(record) ?? null);
     const rowModels = (timeline) => timelineRows(timeline).map((row) => resolved && row.askPending ? { ...row, askPending: false } : row);
     state.rows = rowModels(record.timeline);
+    openingSelection = taskHistorySelection(record);
     state.timelineCursor = record.next_cursor || null;
     state.timelineHead = record.timeline_read_through || null;
     state.partialTimeline = record.has_more === true;
@@ -923,18 +927,11 @@ export function mountTaskPage(host, options) {
 
   let columnsReadSerial = 0;
   async function paintFromCache() {
-    const columnsSerial = ++columnsReadSerial;
-    const [cached, columns, at, checklistSupported] = await Promise.all([
+    const [cached, at] = await Promise.all([
       readTaskRecord(state.deviceId, state.projectId, state.taskId),
-      readProjectColumns(state.deviceId, state.projectId),
       taskRecordAt(state.deviceId, state.projectId, state.taskId),
-      readTaskChecklistSupport(state.deviceId),
-      subtasks.ready,
     ]);
-    if (state.disposed) return;
-    state.checklistSupported = checklistSupported;
-    if (columnsSerial === columnsReadSerial) state.columns = columns || [];
-    if (!cached?.task || state.task) return;
+    if (state.disposed || !cached?.task || state.task) return;
     take(cached, { live: false });
     reads.seen(at); // this copy is as old as the cache's stamp, not as old as now
     paint();
@@ -949,7 +946,6 @@ export function mountTaskPage(host, options) {
   }
   const onColumnsChanged = () => { void paintColumnsFromCache(); };
   const columnsWatcher = subscribeCache(projectColumnsAddress(state.deviceId, state.projectId), onColumnsChanged);
-  const listColumnsWatcher = subscribeCache(tasksAddress(state.deviceId, state.projectId), onColumnsChanged);
 
   /** What a reference written on this page names is the shared index's
    *  answer (core/referenceIndex.js, #229): the project's task list, the
@@ -989,14 +985,15 @@ export function mountTaskPage(host, options) {
     } else void readRoutedComment();
   }
 
-  const checklistSupportWatcher = subscribeCache(taskChecklistSupportAddress(state.deviceId), async () => {
+  async function paintChecklistSupport() {
     const supported = await readTaskChecklistSupport(state.deviceId);
     if (state.disposed) return;
     state.checklistSupported = supported;
     syncChecklist();
     bodyEditor.sync();
     paint();
-  });
+  }
+  const checklistSupportWatcher = subscribeCache(taskChecklistSupportAddress(state.deviceId), () => void paintChecklistSupport());
 
   // Review metadata has its own cache record. Repaint only the timeline rows
   // whose visible snapshot label changes; the keyed review pane stays mounted.
@@ -1141,7 +1138,11 @@ export function mountTaskPage(host, options) {
   }
 
   let olderHistoryRead = null;
-  let openingHistoryCursor = null;
+  const openingHistory = createTaskOpeningHistory(state, {
+    selection: () => openingSelection,
+    eligible: () => Boolean(timelineOpening) && !visit.first() && visit.pending(),
+    read: () => readOlderHistory({ quiet: true }),
+  });
   const anchorReads = new Map();
   let routedAnchorAttempted = false;
 
@@ -1174,14 +1175,6 @@ export function mountTaskPage(host, options) {
     return written && paintCachedHistory(owner);
   }
 
-  function continueOpeningHistory() {
-    const cursor = state.timelineCursor;
-    if (!timelineOpening || visit.first() || !visit.pending()) return;
-    if (!cursor || olderHistoryRead || cursor === openingHistoryCursor) return;
-    openingHistoryCursor = cursor;
-    void readOlderHistory({ quiet: true }).then(continueOpeningHistory);
-  }
-
   function readOlderHistory({ quiet = false } = {}) {
     if (olderHistoryRead) return olderHistoryRead;
     if (state.disposed || !state.timelineCursor) return Promise.resolve(false);
@@ -1190,10 +1183,10 @@ export function mountTaskPage(host, options) {
     return olderHistoryRead;
   }
 
-  async function olderHistoryFailure(error, quiet) {
+  function olderHistoryFailure(error, quiet) {
     if (state.disposed) return false;
     if (isTaskTimelineCursorFence(error)) {
-      await Promise.resolve(refresh()).catch(() => {});
+      void Promise.resolve(refresh()).catch(() => {});
       return false;
     }
     if (!quiet) notifyError("Could not load older history", messageOf(error));
@@ -1686,8 +1679,7 @@ export function mountTaskPage(host, options) {
     if (state.disposed || deviceId !== state.deviceId) return;
     canMarkRead = carriesWatching(state.deviceId);
     commentSecrets.reconnect();
-    openingHistoryCursor = null;
-    continueOpeningHistory();
+    openingHistory.advance();
     scheduleRead();
   });
 
@@ -1703,8 +1695,17 @@ export function mountTaskPage(host, options) {
     void options.layoutReady.then(show, show);
   }
   paint();
-  void paintFromCache().then(async () => { await refreshForMount(); await readRoutedComment(); });
-  // The view has no timer. Durable scopes use the engine's 30-second head
+  const stopPreview = watchTaskOpeningPreview(state, {
+    needed: () => !state.task,
+    paint(task) { preview = task; paint(); },
+    listChanged: onColumnsChanged,
+  });
+  void paintColumnsFromCache();
+  void paintChecklistSupport();
+  const cachePaint = paintFromCache();
+  void cachePaint.then(readRoutedComment);
+  void Promise.all([cachePaint, subtasks.ready]).then(refreshForMount).then(readRoutedComment);
+  // Durable scopes use the engine's 30-second head
   // checks; legacy reads follow pushes. An item that names this task
   // is what re-reads it, and the pass behind that (core/cacheSync.js) is the
   // whole of the safety net.
@@ -1734,6 +1735,8 @@ export function mountTaskPage(host, options) {
       bodySecrets.dispose();
       commentSecretsForm.dispose();
       releaseSyncTask();
+      stopPreview();
+      openingHistory.dispose();
       replyNavigation.dispose();
       bodyWrites.dispose();
       bodyEditor.dispose();
@@ -1752,7 +1755,6 @@ export function mountTaskPage(host, options) {
       taskWatcher();
       editsWatcher();
       columnsWatcher();
-      listColumnsWatcher();
       contentHeaderWatcher();
       stopWatchControl();
       stopWatchControlLifetime();

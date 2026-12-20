@@ -14,6 +14,7 @@ import { patchElement } from "./domPatch.js";
 import { patchList } from "./patchList.js";
 import { notifyError } from "./notify.js";
 import { ICON_FOLDER } from "./icons.js";
+import { keepPressOnMovedButton } from "./movedButtonPress.js";
 
 const scopeOf = (projectId, source) => ({ project_id: projectId, source_id: source.id, source_path: source.path });
 const tabKey = (scope, termId) => JSON.stringify([directoryCacheId(scope), termId]);
@@ -251,6 +252,7 @@ export function mountProjectConsole(host, context) {
     if (affectsConsole(changed)) void read();
   });
   document.addEventListener("keydown", onKey);
+  const releasePresses = keepPressOnMovedButton(host);
   ui = watchUiState(uiAddress({ deviceId: context.deviceId, entityId: key, view: "console", kind: "fold" }), (saved) => {
     state.size = consoleSize(saved?.size); state.reopen = saved?.reopenSize === "full" ? "full" : "half";
     if (uiReady) paint();
@@ -263,6 +265,6 @@ export function mountProjectConsole(host, context) {
   return {
     ready, toggle, size: () => state.size,
     subscribeSize(listener) { state.listeners.add(listener); listener(state.size); return () => state.listeners.delete(listener); },
-    dispose() { state.disposed = true; unwatch(); ui.dispose(); selections.dispose(); document.removeEventListener("keydown", onKey); disposePane(); state.listeners.clear(); host.innerHTML = ""; delete host.dataset.size; },
+    dispose() { state.disposed = true; unwatch(); ui.dispose(); selections.dispose(); document.removeEventListener("keydown", onKey); releasePresses(); disposePane(); state.listeners.clear(); host.innerHTML = ""; delete host.dataset.size; },
   };
 }

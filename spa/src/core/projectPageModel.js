@@ -17,7 +17,7 @@ import { navigationCatalog, projectWorkspaceInventory } from "./navigationModel.
 import { stampWorkspace } from "./feedMerge.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { workspaceStatusText } from "./workspaceModel.js";
-import { humanBytes, lifecycleView } from "./workspaceLifecycle.js";
+import { humanBytes, lifecycleView, workspaceCanBeMeasured } from "./workspaceLifecycle.js";
 
 /** The branch a workspace is standing on: the first of its sources that is on
  *  one. A workspace holds several checkouts and the row is one line, so the
@@ -46,7 +46,7 @@ const sizeText = (bytes, coming) => {
 /** Whether the machine will send this workspace's size when asked: it
  *  measures only the workspaces Build made that are not finished. */
 const sizeComing = (workspace, measuresSizes) =>
-  measuresSizes && sizeOf(workspace) === null && workspace?.managed !== false && workspace?.status !== "finished";
+  measuresSizes && sizeOf(workspace) === null && workspaceCanBeMeasured(workspace);
 
 /** One workspace as the page lists it: the rail's row, plus what that workspace
  *  is standing on, how its checkout is doing, whether it can be reclaimed, and

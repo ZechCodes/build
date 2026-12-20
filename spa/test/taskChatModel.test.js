@@ -1,7 +1,7 @@
 // The task conversation's model (#1665): which timeline entries a chat may
 // draw, and how they fall into messages, action runs and dividers.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { comment, event } from "./trackerWireFixture.js";
 import { chatDateLabel } from "../src/core/chatPresentation.js";
 import { actionRunLabel, taskChatItems, taskChatTimeline } from "../src/core/taskChatModel.js";
@@ -82,6 +82,46 @@ describe("how a task chat groups its rows", () => {
     expect(shape(items)).toEqual(["day:2026-08-21", "actions:te-1+te-2+te-3"]);
     expect(items[1]).toMatchObject({ key: "run:te-1", count: 3, durationMs: 102000 });
     expect(actionRunLabel(items[1])).toBe("3 actions · 1m 42s");
+  });
+
+  it.each([false, true])("parses each timestamp once in a 1,000-action timeline (alternating: %s)", (alternating) => {
+    const at = Date.UTC(2026, 7, 21, 12);
+    const rows = Array.from({ length: 1000 }, (_, index) => ({
+      key: `te-${index}`, type: "event", actor: agent(alternating ? `agent-${index % 2}` : "agent-1"),
+      at: new Date(at + index * 1000).toISOString(),
+    }));
+    const parse = vi.spyOn(Date, "parse");
+    let items, parses;
+    try {
+      items = taskChatItems(rows, { now: at });
+      parses = parse.mock.calls.length;
+    } finally {
+      parse.mockRestore();
+    }
+
+    expect(parses).toBe(rows.length);
+    expect(items).toHaveLength(alternating ? rows.length + 1 : 2);
+    expect(items[1]).toMatchObject({ count: alternating ? 1 : rows.length, durationMs: alternating ? null : 999_000 });
+  });
+
+  it("uses the extrema for duration and the last readable wire stamp for speaker grouping", () => {
+    const actions = [
+      moved("te-1", "2026-08-21T10:03:00"),
+      moved("te-2", "2026-08-21T10:00:00"),
+      moved("te-3", "2026-08-21T10:02:00"),
+    ];
+    const valid = itemsOf(actions);
+    expect(valid[1]).toMatchObject({ count: 3, durationMs: 180_000 });
+
+    const invalid = itemsOf([
+      ...actions,
+      moved("te-4", "not a time"),
+      moved("te-5", "2026-08-21T10:01:00"),
+      moved("te-6", ""),
+      said("tc-7", "2026-08-21T10:11:00"),
+    ]);
+    expect(invalid[1]).toMatchObject({ count: 6, durationMs: null });
+    expect(invalid[2]).toMatchObject({ type: "message", head: true });
   });
 
   it("splits a run at a comment and at another agent", () => {

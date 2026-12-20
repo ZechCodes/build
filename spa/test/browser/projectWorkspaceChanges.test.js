@@ -21,7 +21,7 @@ async function mountProject(page, basePath, options = {}) {
   await page.evaluate(seedProject, { theme: "dark", sourceId: "code", supported: true, greeting: true, patch: PATCH, ...options });
 }
 
-async function seedProject({ theme, sourceId, supported, greeting, commit, patch, lateProject, removedSource, renderWithContext }) {
+async function seedProject({ cacheMode, theme, sourceId, supported, greeting, commit, patch, lateProject, removedSource, renderWithContext }) {
   document.documentElement.dataset.theme = theme;
   document.head.insertAdjacentHTML("afterbegin", '<meta name="viewport" content="width=device-width, initial-scale=1">');
   const { app, project, contexts, cache, feed, adapter, support, filesSupport, directory, changes } = window.__layoutModules;
@@ -46,7 +46,16 @@ async function seedProject({ theme, sourceId, supported, greeting, commit, patch
   };
   const hello = { api_version: "3.24.0", capabilities: supported ? ["git.projectSources", "fs.projectSources", "sources.syncBase", "sources.syncBasePath"] : [] };
   replies["session.hello"] = () => hello;
-  const call = async (method, params) => { window.__calls.push({ method, params }); return replies[method]?.(params) || {}; };
+  const statusHold = new Promise((resolve) => { window.releaseStatus = resolve; });
+  const call = async (method, params) => {
+    window.__calls.push({ method, params });
+    if (cacheMode && method === "git.status" && params.source_path === `/${sourceId}`) {
+      const outcome = await statusHold;
+      window.statusReplyReleased = true;
+      if (outcome === "unavailable") throw new Error("Device unavailable");
+    }
+    return replies[method]?.(params) || {};
+  };
   const context = contexts.adoptDeviceSession({ deviceId, call, close() {}, peer() {}, onCarrier() {}, onPush() {} });
   if (greeting) {
     contexts.adoptBridgeSelection(context, { version: "3.21.0" }, adapter.create(call, hello));
@@ -65,8 +74,21 @@ async function seedProject({ theme, sourceId, supported, greeting, commit, patch
   for (const source of window.__project.sources.filter((source) => source.is_git)) {
     const scope = supported ? { project_id: "p", source_id: source.id, source_path: source.path } : { project_id: "p" };
     const entityId = directory.directoryCacheId(scope);
-    await cache.writeCached({ deviceId, entityId, kind: "status" }, status);
-    await cache.writeCached({ deviceId, entityId, kind: "log" }, { commits: [history] });
+    const held = { deviceId, entityId };
+    const requestedSource = source.id === sourceId;
+    if (!cacheMode || !requestedSource) await cache.writeCached({ ...held, kind: "status" }, status);
+    if (cacheMode !== "cold" || !requestedSource) await cache.writeCached({ ...held, kind: "log" }, { commits: [history] });
+    if (cacheMode && (cacheMode === "warm" || !requestedSource)) {
+      const detail = replies["git.show"]();
+      if (!requestedSource) detail.patch = detail.patch.replace("shared source wording", "other source wording");
+      await cache.writeCached({ ...held, kind: "patch", sub: history.hash }, detail);
+    }
+    if (cacheMode && requestedSource) {
+      window.writePushedStatus = () => cache.writeCached({ ...held, kind: "status" }, {
+        ...status, status_key: "pushed-status", branch: "pushed-branch",
+      });
+      window.readStatus = async () => (await cache.readCached({ ...held, kind: "status" }))?.value;
+    }
   }
   await feed.startFeed();
   if (renderWithContext) {
@@ -94,6 +116,77 @@ it("opens a source-qualified commit deep link and carries its diff location to F
     expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({ tab: "files", sourceId: "docs", file: "README.md", line: 7 });
     expect(await page.evaluate(() => location.hash)).toContain("/files?source=docs&path=README.md&line=7");
     expect(await page.evaluate(() => document.querySelector("#agent-rail") === window.__chat && document.querySelector("#console-region") === window.__console)).toBe(true);
+  });
+}, 60_000);
+
+it.each(["available", "unavailable", "push", "navigate", "move"])("paints a source-scoped cached commit during status refresh (%s)", async (outcome) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProject(page, basePath, { sourceId: "docs", commit: COMMIT, cacheMode: "warm" });
+    const docs = page.locator('[data-surface="docs"]');
+    await page.waitForFunction(() => window.__calls.some(({ method, params }) => method === "git.status" && params.source_id === "docs"));
+    await docs.locator(`.commitheader[data-hash="${COMMIT}"]`).waitFor({ timeout: 3000 });
+    expect(await docs.locator(".crow").textContent()).toContain("Document the project workspace");
+    expect(await docs.textContent()).toContain("shared source wording");
+    expect(await docs.textContent()).not.toContain("other source wording");
+    expect(await docs.locator(".gtfetch, .gtsync, .gtstash, .csinput, [data-sel=uncommitted]").count()).toBe(0);
+
+    if (outcome === "push") {
+      await page.evaluate(() => window.writePushedStatus());
+      await docs.locator(".gtfetch").waitFor();
+    }
+    if (outcome === "navigate") {
+      await page.locator('[data-directory="code"]').click();
+      expect(await page.locator('[data-directory="code"]').getAttribute("aria-selected")).toBe("true");
+    }
+    if (outcome === "move") {
+      await page.evaluate(() => window.__writeProject(window.__project.sources.map((source) =>
+        source.id === "docs" ? { ...source, path: "/moved-docs" } : source)));
+      await docs.locator(".csinput").waitFor();
+    }
+    await page.evaluate((result) => window.releaseStatus(result), outcome);
+    await page.waitForFunction(() => window.statusReplyReleased);
+    // Let the late response reach the pane and the cache transaction settle.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    if (outcome === "available") await docs.locator(".gtfetch").waitFor();
+    if (outcome === "unavailable") {
+      expect(await docs.locator(".commitheader").isVisible()).toBe(true);
+      expect(await docs.locator(".gtfetch, .csinput").count()).toBe(0);
+    }
+    if (outcome === "push") {
+      expect(await page.evaluate(() => window.readStatus())).toMatchObject({ status_key: "pushed-status" });
+    }
+    if (outcome === "navigate") {
+      expect(await docs.locator(".commitheader").isVisible()).toBe(false);
+      expect(await page.locator('[data-directory="code"]').getAttribute("aria-selected")).toBe("true");
+      expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({ sourceId: "code" });
+      const code = page.locator('[data-surface="code"]');
+      await code.locator(`.crow[data-hash="${COMMIT}"]`).click();
+      expect(await code.textContent()).toContain("other source wording");
+      expect(await code.locator(".commitheader").isVisible()).toBe(true);
+    }
+    if (outcome === "move") {
+      expect(await docs.locator(".commitheader").count()).toBe(0);
+      expect(await page.evaluate(() => window.readStatus())).toBeUndefined();
+    }
+    const reads = await page.evaluate(() => window.__calls.filter(({ method, params }) =>
+      ["git.status", "git.show", "git.log"].includes(method) && params.source_path === "/docs").map(({ method }) => method));
+    expect(reads).toEqual(["git.status"]);
+  });
+}, 60_000);
+
+it("loads a cold commit through the source RPCs without using another source's cached patch", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProject(page, basePath, { sourceId: "docs", commit: COMMIT, cacheMode: "cold" });
+    const docs = page.locator('[data-surface="docs"]');
+    await page.waitForFunction(() => window.__calls.some(({ method, params }) => method === "git.status" && params.source_id === "docs"));
+    expect(await docs.locator(".commitheader").count()).toBe(0);
+    await page.evaluate(() => window.releaseStatus());
+    await docs.locator(`.commitheader[data-hash="${COMMIT}"]`).waitFor();
+    expect(await docs.textContent()).toContain("shared source wording");
+    expect(await page.evaluate(() => window.__calls.filter(({ method }) => ["git.log", "git.show"].includes(method)))).toEqual([
+      { method: "git.log", params: { project_id: "p", source_id: "docs", source_path: "/docs" } },
+      { method: "git.show", params: { project_id: "p", source_id: "docs", source_path: "/docs", hash: COMMIT } },
+    ]);
   });
 }, 60_000);
 

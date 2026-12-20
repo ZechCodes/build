@@ -26,7 +26,7 @@ const full = (extra = {}) => wireTask({ id: taskId, project_id: scope.projectId,
   title: "Actually selected consumer3", status: "ready", assignee: { kind: "user" }, watched: true,
   read_through: "tc-10", watch_started_after: "te-15", dismissed_through: "te-05",
   unread_count: 3, unread_mentions: 1, unread_agent_comments: 2,
-  updated_at: "2026-10-30T12:00:00Z", attachments: [], ...extra });
+  updated_at: "2026-10-30T12:00:00Z", last_comment_at: "2026-10-30T12:00:00Z", attachments: [], ...extra });
 const inboxRow = () => document.querySelector(taskInboxSelector(project.projectKey, taskId));
 
 let cache, tracker, content, pane, shell, taskFeed, follower, delayed, sourceReads;
@@ -187,6 +187,8 @@ describe("D5 first actual consumer lifecycle boundaries", () => {
     await mountActualInbox();
     await vi.waitFor(() => expect(writes.captured).toBeGreaterThan(0), WAIT);
     await sourceReadbacks(); const before = writes.captured;
+    // Cross a clock boundary so this draw needs a fresh template.
+    vi.setSystemTime(new Date("2026-10-30T12:01:30Z"));
     const failed = failActualTemplateAfterHtml((html) => html.includes('data-kind="task"') && html.includes(taskId),
       () => shell.inboxListRouteChanged());
     try { expect(() => shell.inboxListRouteChanged()).toThrow(failed.failure); } finally { failed.restore(); }

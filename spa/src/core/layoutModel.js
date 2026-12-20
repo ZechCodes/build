@@ -57,11 +57,20 @@ export function withWidth(state, width, { focus = null } = {}) {
   return settled(state, { width, effective }, { focus, keepsOpen: true });
 }
 
-/** The reader chose a layout. Choosing Workspace puts the panel away. */
-export function withPreference(state, preferred, { focus = null } = {}) {
+/** An explicit choice from two columns keeps the open chat on the remaining face. */
+export function withPreference(state, preferred, { hasConversation = false } = {}) {
   if (!isLayout(preferred) || preferred === state.preferred) return state;
   const effective = effectiveLayout(preferred, state.width);
-  return settled(state, { preferred, effective }, { focus, keepsOpen: false });
+  const next = { preferred, effective };
+  if (state.effective !== "two") return settled(state, next, { keepsOpen: false });
+  // Back keeps the conversation mounted but returns the reader to the list.
+  const keepConversation = hasConversation && state.face === "detail";
+  return {
+    ...state,
+    ...next,
+    face: keepConversation ? "detail" : "list",
+    open: keepConversation && effective === "workspace",
+  };
 }
 
 export const withFace = (state, face) => (state.face === face ? state : { ...state, face });

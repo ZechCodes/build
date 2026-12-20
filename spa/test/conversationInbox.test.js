@@ -88,6 +88,37 @@ it("drops a project filter that the chosen device does not offer", () => {
   expect(names("#group-unread")).toEqual(["Wave"]);
 });
 
+it("shows collapsed unread activity for matching conversations on each device", () => {
+  mount();
+  const feed = twoDevices();
+  feed.projects[1] = { ...feed.projects[1], name: feed.projects[0].name };
+  feed.tasks = [{ taskId: "quiet-task", title: "Quiet task", deviceId: "laptop",
+    projectId: "project-1", projectKey: "laptop/project-1", unreadCount: 0 }];
+  extra = { feed, face: "projects", folds: new Map([["laptop/project-1", true], ["server/project-1", true]]) };
+  update();
+  const heading = (device) => list.querySelector(`[data-inbox-group="project:${device}/project-1"] .conversation-heading`);
+  const unread = (device) => heading(device)?.getAttribute("aria-label").includes("unread activity");
+  expect(unread("laptop")).toBe(true);
+  expect(unread("server")).toBe(true);
+  const server = feed.items.find(row => row.deviceId === "server");
+  server.agents[0].ended_at = new Date(NOW).toISOString();
+  update();
+  expect(unread("laptop")).toBe(true);
+  expect(unread("server")).toBe(false);
+  choose("device", "laptop");
+  expect(heading("server")).toBeNull();
+  choose("project", "laptop/project-1");
+  expect(unread("laptop")).toBe(true);
+  choose("kind", "task");
+  expect(unread("laptop")).toBe(false);
+  expect(heading("laptop").getAttribute("aria-label")).toContain("1 conversation");
+  choose("kind", "");
+  expect(unread("laptop")).toBe(true);
+  update({ face: "inbox" });
+  expect(list.querySelector('[data-inbox-group="unread"] .conversation-heading').getAttribute("aria-label"))
+    .toBe("Unread, 1 conversation");
+});
+
 it("lets a shell own the device filter", () => {
   const onDeviceFilter = vi.fn((id) => { extra = { deviceFilter: id }; });
   mount({ onDeviceFilter });
@@ -110,6 +141,27 @@ it("marks the shell's selection, and nothing when the shell says nothing is sele
   expect(current()).toBe(key);
   update({ activeKey: null, route: { name: "workspace", deviceId: "laptop", projectId: "project-1", workspaceId: "workspace-1", agent: "worker" } });
   expect(current()).toBeUndefined();
+});
+
+it("uses the latest navigation and read identity when a row keeps its appearance", () => {
+  readPass.run.mockResolvedValue(null);
+  mount();
+  const currentFeed = (name, generation, workspaceId) => {
+    const feed = feedOf("laptop", [agent("worker", { name, unread_count: 2, thread_generation_revision: generation })]);
+    return { ...feed, workspaces: [{ ...feed.workspaces[0], id: workspaceId }] };
+  };
+  update({ feed: currentFeed("Rail fix", 1, "first") });
+  const button = document.querySelector("#group-unread .conversation-row button");
+  update({ feed: currentFeed("Updated rail fix", 2, "second") });
+  expect(button.querySelector(".conversation-name").textContent).toBe("Updated rail fix");
+  update({ feed: currentFeed("Updated rail fix", 3, "latest") });
+  expect(document.querySelector("#group-unread .conversation-row button")).toBe(button);
+  const latest = expect.objectContaining({ deviceId: "laptop", threadGeneration: 3,
+    route: expect.objectContaining({ workspaceId: "latest" }) });
+  button.click();
+  expect(calls.open).toHaveBeenCalledWith(latest);
+  document.querySelector("[data-inbox-mark-read]").click();
+  expect(readPass.run).toHaveBeenCalledWith([latest]);
 });
 
 it("marks only the unread conversations the filters show, frozen at the click", async () => {

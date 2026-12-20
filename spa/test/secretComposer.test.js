@@ -57,6 +57,20 @@ describe("secret composer metadata", () => {
 
 const dialog = () => document.querySelector("[role=dialog]");
 const field = (name) => dialog().querySelector(`[name="${name}"]`);
+const chooseExpiry = (choice, row = dialog()) => {
+  row.querySelector("[data-expiry-clock]").click();
+  row.querySelector(`[data-expiry-choice="${choice}"]`).click();
+};
+const edit = (input, value, event = "input") => {
+  input.value = value;
+  input.dispatchEvent(new Event(event, { bubbles: true }));
+};
+const fillRow = (row, name) => {
+  row.querySelector('[name="secret-key"]').value = name;
+  const value = row.querySelector('[name="secret-value"]');
+  value.value = "synthetic row value";
+  return value;
+};
 
 describe("secret modal", () => {
   it("is labelled, focuses Name, masks the non-autofilled value, and defaults to Agent with scope explanations", async () => {
@@ -92,17 +106,17 @@ describe("secret modal", () => {
     value.value = "synthetic stage value";
     dialog().querySelector("[data-secret-reveal]").click();
     expect(value.type).toBe("text");
-    field("secret-ttl").value = "3600";
+    chooseExpiry("3600");
     dialog().querySelector("[data-secret-submit]").click();
 
     await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
     const submitted = stage.mock.calls[0][0];
     expect(submitted).toMatchObject({ name: "DEPLOY_TOKEN", scope: "agent", ttlSeconds: 3600 });
-    expect(submitted.value).toBe("synthetic stage value");
+    expect(submitted.value).toBe("");
     expect(value.value).toBe("");
     expect(value.type).toBe("password");
-    expect(changed).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(changed).toHaveBeenCalledOnce();
   });
 
   it("submits Project scope with a bounded custom TTL", async () => {
@@ -111,10 +125,9 @@ describe("secret modal", () => {
     field("secret-key").value = "PROJECT_TOKEN";
     field("secret-value").value = "synthetic project value";
     dialog().querySelector('[name="secret-scope"][value="project"]').click();
-    field("secret-ttl").value = "custom";
-    field("secret-ttl").dispatchEvent(new Event("change"));
-    expect(field("secret-custom-ttl").hidden).toBe(false);
-    field("secret-custom-ttl").value = "90";
+    chooseExpiry("custom");
+    edit(dialog().querySelector("[data-expiry-unit]"), "60", "change");
+    edit(dialog().querySelector("[data-expiry-duration]"), "1.5");
     dialog().querySelector("[data-secret-submit]").click();
     await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
     expect(stage.mock.calls[0][0]).toMatchObject({ name: "PROJECT_TOKEN", scope: "project", ttlSeconds: 90 });
@@ -143,7 +156,7 @@ describe("secret modal", () => {
     const value = field("secret-value");
     value.value = "synthetic rejected value";
     dialog().querySelector("[data-secret-submit]").click();
-    await vi.waitFor(() => expect(dialog().querySelector("[data-secret-error]").textContent).toContain("Upload could not be confirmed"));
+    await vi.waitFor(() => expect(dialog().querySelector("[data-secret-error]").textContent).toContain("could not be attached"));
     expect(value.value).toBe("");
     expect(dialog().textContent).not.toContain("synthetic rejected value");
   });
@@ -257,4 +270,87 @@ it("offers only Project for a task and wipes and re-masks its revealed field bef
   await dismissed.close();
   expect(pendingValue.value).toBe("");
   expect(pendingValue.type).toBe("password");
+});
+
+
+it("validates the entire batch before staging and keeps one scope for both rows", async () => {
+  const stage = vi.fn(async () => ({}));
+  const modal = openSecretModal({ stage, environmentAvailable: true, scope: "environment" });
+  dialog().querySelector("[data-secret-add]").click();
+  const [first, second] = dialog().querySelectorAll("[data-secret-row]");
+  const firstValue = fillRow(first, "FIRST");
+  const secondValue = fillRow(second, "bad name");
+  chooseExpiry("604800", second);
+  await modal.submit();
+  expect(stage).not.toHaveBeenCalled();
+  expect(firstValue.value).toBe("");
+  expect(secondValue.value).toBe("");
+  expect(first.querySelector('[name="secret-key"]').value).toBe("FIRST");
+  expect(second.querySelector('[name="secret-key"]').value).toBe("bad name");
+  expect(second.querySelector("[data-expiry-summary]").textContent).toBe("7 days");
+  expect(dialog().querySelector("[data-secret-error]").textContent).toMatch(/Secret 2.*Values were cleared.*Re-enter all values/);
+  fillRow(first, "FIRST");
+  fillRow(second, "SECOND");
+  await modal.submit();
+  expect(stage.mock.calls.map(([input]) => input.retry)).toEqual([false, false]);
+  expect(stage.mock.calls.map(([input]) => [input.name, input.scope, input.ttlSeconds]))
+    .toEqual([["FIRST", "environment", null], ["SECOND", "environment", 604800]]);
+});
+
+it("leaves only unfinished rows after partial success and reuses the uncertain request", async () => {
+  const uncertain = Object.assign(new Error("synthetic internal detail"), { code: "stage_unresolved" });
+  const stage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(uncertain).mockResolvedValueOnce({});
+  const changed = vi.fn();
+  const modal = openSecretModal({ stage, onChange: changed });
+  dialog().querySelector("[data-secret-add]").click();
+  const [first, second] = dialog().querySelectorAll("[data-secret-row]");
+  fillRow(first, "FIRST");
+  const secondValue = fillRow(second, "SECOND");
+  await modal.submit();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(first.isConnected).toBe(false);
+  expect(secondValue.value).toBe("");
+  expect(dialog().querySelector("[data-secret-error]").textContent).toMatch(/1 secret attached/);
+  secondValue.value = "synthetic retry value";
+  await modal.submit();
+  expect(stage.mock.calls.map(([input]) => input.name)).toEqual(["FIRST", "SECOND", "SECOND"]);
+  expect(stage.mock.calls.map(([input]) => input.retry)).toEqual([false, false, true]);
+  expect(stage.mock.calls[2][0].requestId).toBe(stage.mock.calls[1][0].requestId);
+  expect(stage.mock.calls[2][0].requestId).toBeTruthy();
+});
+
+it("re-masks on blur and disposes without staging the next row", async () => {
+  let finish;
+  const stage = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const modal = openSecretModal({ stage });
+  dialog().querySelector("[data-secret-add]").click();
+  const [first, second] = dialog().querySelectorAll("[data-secret-row]");
+  const firstValue = fillRow(first, "FIRST");
+  const secondValue = fillRow(second, "SECOND");
+  first.querySelector("[data-secret-reveal]").click();
+  expect(document.activeElement).toBe(firstValue);
+  expect(firstValue.type).toBe("text");
+  expect(secondValue.type).toBe("password");
+  secondValue.focus();
+  expect(firstValue.type).toBe("password");
+  expect(firstValue.value).toBe("synthetic row value");
+  const submission = modal.submit();
+  expect(secondValue.value).toBe("");
+  await modal.dispose();
+  finish({});
+  await submission;
+  expect(stage).toHaveBeenCalledOnce();
+  expect(stage.mock.calls[0][0].value).toBe("");
+});
+
+
+it("allows a Project secret to share a name with an Environment chip", async () => {
+  const stage = vi.fn(async () => ({}));
+  const modal = openSecretModal({
+    stage, scope: "project", environmentAvailable: true,
+    entries: () => [{ name: "SHARED_NAME", grant: { scope: "environment" } }],
+  });
+  fillRow(dialog().querySelector("[data-secret-row]"), "SHARED_NAME");
+  await modal.submit();
+  expect(stage).toHaveBeenCalledWith(expect.objectContaining({ name: "SHARED_NAME", scope: "project", retry: false }));
 });

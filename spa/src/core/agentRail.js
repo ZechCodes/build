@@ -2993,17 +2993,14 @@ function mountRailOnContext(host, context, swap) {
     return !sameConversationOpening(conversationReadAdmissions.get(key), identity?.deviceId);
   };
 
-  const readConversationWindow = (identity, address, active, call = chatRepository.currentCall()) => syncThreadWindow({
-    deviceId: identity.deviceId,
-    call,
-    active,
-    entityId: identity.entityId,
-    agentId: identity.agentId,
-    conversationId: identity.conversationId,
-    threadId: identity.threadId,
-    address,
-    priority: "foreground",
-  });
+  const readConversationWindow = (identity, address, active, call = chatRepository.currentCall()) => {
+    const session = contextFor(identity.deviceId)?.session;
+    const opening = session?.bridgeEpoch?.current()?.opening;
+    return syncThreadWindow({
+      ...identity, session, opening, call, address, priority: "foreground",
+      active: () => active() && session?.bridgeEpoch?.current()?.opening === opening,
+    });
+  };
 
   const rememberConversationRead = (key, owner) => {
     conversationReadAdmissions.delete(key);
@@ -3508,6 +3505,7 @@ function mountRailOnContext(host, context, swap) {
     () => ({ ...controllerInFocus().identity, deviceId: context.deviceId }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
       && !grantsAreShown() && chatIsVisible() && syncPaneShown(host),
+    () => conversationOpening,
   );
 
   const paintChat = ({ olderItemsPrepended = false } = {}) => {

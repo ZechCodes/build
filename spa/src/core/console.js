@@ -31,6 +31,7 @@ import { el } from "../dom.js";
 import { esc } from "./text.js";
 import { hide, motionHooks, motionSettled, reveal } from "./motion.js";
 import { notifyError } from "./notify.js";
+import { keepPressOnMovedButton } from "./movedButtonPress.js";
 import { patchElement } from "./domPatch.js";
 import { patchList } from "./patchList.js";
 import { terminalManager, terminalDeviceId } from "../terminal/manager.js";
@@ -694,6 +695,7 @@ export function mountConsole(host, context) {
     toggleConsole();
   };
   document.addEventListener("keydown", onKeydown);
+  const releasePresses = keepPressOnMovedButton(host);
 
   sizeRecord = watchUiState(uiAddress({
     deviceId: context.deviceId || "",
@@ -725,6 +727,7 @@ export function mountConsole(host, context) {
       disposed = true;
       sizeRecord.dispose();
       document.removeEventListener("keydown", onKeydown);
+      releasePresses();
       unwatchCache?.();
       unwatchCache = null;
       if (reconnectWatch) reconnectWatch.dispose();

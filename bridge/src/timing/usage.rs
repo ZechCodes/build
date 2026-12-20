@@ -25,14 +25,8 @@ impl Baseline {
     // implicitly, so keep both endpoints until the post-unlock log flush.
     pub(super) fn finish<R>(self, start: ClockSample, release: impl FnOnce() -> R) -> (Hold, R) {
         let after = sample();
-        let end = ClockSample::at_release();
+        let (end, run_delay_ns) = self.release_endpoint(start);
         let elapsed = end.since(start);
-        // Only a hold long enough to log pays for the second schedstat read.
-        let run_delay_ns = (elapsed.wall > LONG_APP_HOLD)
-            .then(run_delay_sample)
-            .flatten()
-            .zip(self.run_delay_ns)
-            .and_then(|(after, before)| after.checked_sub(before));
         let result = release();
         let held = Hold {
             elapsed,
@@ -41,6 +35,21 @@ impl Baseline {
             run_delay_ns,
         };
         (held, result)
+    }
+
+    // Only a hold long enough to log pays for the second schedstat read. That
+    // read happens under the guard, so the final endpoint is taken after it:
+    // a slow read counts as held, and the run-queue interval stays inside the
+    // wall interval it is read against.
+    fn release_endpoint(&self, start: ClockSample) -> (ClockSample, Option<u64>) {
+        let end = ClockSample::at_release();
+        if end.since(start).wall <= LONG_APP_HOLD {
+            return (end, None);
+        }
+        let run_delay_ns = run_delay_sample()
+            .zip(self.run_delay_ns)
+            .and_then(|(after, before)| after.checked_sub(before));
+        (ClockSample::at_release(), run_delay_ns)
     }
 }
 

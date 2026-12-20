@@ -25,7 +25,7 @@ async fn app_lock_job_settlement_distinguishes_apply_and_abandon() {
     ] {
         assert!(
             line.starts_with(&format!(
-                "app_lock_hold=app.off_lock_job.apply.{family}/125.0 cpu_ms="
+                "app_lock_hold=app.off_lock_job.apply.{family}/250.0 cpu_ms="
             )),
             "{line}"
         );

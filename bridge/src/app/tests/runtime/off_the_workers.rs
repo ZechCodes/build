@@ -447,7 +447,7 @@ fn off_lock_apply_logs_the_jobs_fixed_label() {
         );
     });
     assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 cpu_ms="));
+    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/250.0 cpu_ms="));
     assert!(lines[0].ends_with(" job_kind=run_stat settlement=apply"));
 }
 

@@ -191,7 +191,7 @@ impl AppState {
     pub(in crate::app) fn republish_isolation(state: &AppMutex) -> Result<(), String> {
         const ATTEMPTS: usize = 3;
         (0..ATTEMPTS)
-            .any(|_| Self::maintenance_tick(state, crate::logline::say))
+            .any(|_| Self::maintenance_tick(state, |line| crate::logline::say(line)))
             .then_some(())
             .ok_or_else(|| "this device's settings could not be updated".to_string())
     }

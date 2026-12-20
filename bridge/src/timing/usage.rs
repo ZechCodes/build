@@ -121,6 +121,10 @@ fn thread_usage() -> Option<Counters> {
 
 fn run_delay_sample() -> Option<u64> {
     #[cfg(test)]
+    if let Some(clock) = DELAY_RUNQ_READ.take() {
+        clock.advance_ms(125);
+    }
+    #[cfg(test)]
     if let Some((next, rest)) = RUNQ_SAMPLES.get().split_first() {
         RUNQ_SAMPLES.set(rest);
         return *next;
@@ -159,6 +163,9 @@ thread_local! {
         const { Cell::new(&[]) };
     static RUNQ_SAMPLES: Cell<&'static [Option<u64>]> =
         const { Cell::new(&[]) };
+    // Stall one schedstat read on the test clock, as a slow procfs read would.
+    static DELAY_RUNQ_READ: Cell<Option<std::sync::Arc<super::TestLockClock>>> =
+        const { Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -283,6 +290,21 @@ mod tests {
         RUNQ_SAMPLES.set(&[Some(1), Some(2)]);
         drop(state.lock().unwrap());
         assert_eq!(RUNQ_SAMPLES.get(), &[Some(2)]);
+    }
+
+    #[test]
+    fn a_slow_second_run_queue_read_counts_as_held() {
+        use crate::timing::app_lock::LoggedAppLock;
+        use std::sync::Arc;
+
+        let state = ScopedMutex::new(());
+        let time = TestLockClock::start();
+        RUNQ_SAMPLES.set(&[Some(1_000_000), Some(2_000_000)]);
+        let guard = LoggedAppLock::with_sink(&state, "probe", |_| {});
+        time.advance_ms(110);
+        DELAY_RUNQ_READ.set(Some(Arc::clone(&time)));
+        assert_eq!(guard.release().wall, Duration::from_millis(235));
+        assert!(RUNQ_SAMPLES.get().is_empty());
     }
 
     #[cfg(target_os = "linux")]

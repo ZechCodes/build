@@ -22,13 +22,15 @@ const RIFT_MATERIALIZE_DEADLINE: Duration = Duration::from_secs(300);
 pub struct RiftBackend {
     worktrees_root: PathBuf,
     database_path: PathBuf,
-    executable: OsString,
+    /// Set only by tests. Otherwise the program is looked up for each command,
+    /// since a backend can outlive the install of the CLI it runs.
+    fixed_executable: Option<OsString>,
 }
 
 impl RiftBackend {
     pub fn new(worktrees_root: impl Into<PathBuf>) -> Self {
         let worktrees_root = worktrees_root.into();
-        Self::with_registry_root(&worktrees_root, &worktrees_root, OsString::from("rift"))
+        Self::with_registry_root(&worktrees_root, &worktrees_root)
     }
 
     /// Injecting the executable makes command behavior deterministic in unit
@@ -39,18 +41,29 @@ impl RiftBackend {
         executable: impl Into<OsString>,
     ) -> Self {
         let worktrees_root = worktrees_root.into();
-        Self::with_registry_root(&worktrees_root, &worktrees_root, executable)
+        Self::with_registry_root(&worktrees_root, &worktrees_root).running(executable)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running(mut self, executable: impl Into<OsString>) -> Self {
+        self.fixed_executable = Some(executable.into());
+        self
+    }
+
+    fn executable(&self) -> OsString {
+        self.fixed_executable
+            .clone()
+            .unwrap_or_else(super::executable::rift_executable)
     }
 
     pub(crate) fn with_registry_root(
         worktrees_root: impl Into<PathBuf>,
         registry_root: impl Into<PathBuf>,
-        executable: impl Into<OsString>,
     ) -> Self {
         Self {
             worktrees_root: worktrees_root.into(),
             database_path: registry_root.into().join(".rift").join("registry.sqlite"),
-            executable: executable.into(),
+            fixed_executable: None,
         }
     }
 
@@ -88,7 +101,7 @@ impl RiftBackend {
     ) -> Result<Output, WorktreeError> {
         let owned = self.command_args(command);
         let args: Vec<&OsStr> = owned.iter().map(OsString::as_os_str).collect();
-        let output = run_command_with_deadline(&self.executable, dir, &args, deadline)?;
+        let output = run_command_with_deadline(&self.executable(), dir, &args, deadline)?;
         if !output.status.success() {
             return Err(rift_failure(&args, &output));
         }
@@ -170,7 +183,7 @@ impl RiftBackend {
     /// directory into this backend's root.
     pub(crate) fn directory_availability(&self, source: &Path) -> Result<(), String> {
         super::probe::rift_directory_availability_with(
-            &self.executable,
+            &self.executable(),
             source,
             &self.worktrees_root,
         )

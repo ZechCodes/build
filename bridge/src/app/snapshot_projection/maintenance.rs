@@ -163,7 +163,8 @@ impl AppState {
         self
     }
 
-    fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) {
+    /// Answers whether clients now read what this pass observed.
+    fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) -> bool {
         let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.capture");
         let inputs = app.capture_maintenance_inputs();
         let capture = app.release();
@@ -180,7 +181,19 @@ impl AppState {
             ),
             None => ("none", PublishTimings::skipped()),
         };
+        let accepted = publish.outcome == "accepted";
         sink(&timings.line(mode, capture, install, publish));
+        accepted
+    }
+
+    /// Observe isolation again now rather than on the next periodic pass, and
+    /// publish it. A pass that loses to another publication is repeated.
+    pub(in crate::app) fn republish_isolation(state: &AppMutex) -> Result<(), String> {
+        const ATTEMPTS: usize = 3;
+        (0..ATTEMPTS)
+            .any(|_| Self::maintenance_tick(state, crate::logline::say))
+            .then_some(())
+            .ok_or_else(|| "this device's settings could not be updated".to_string())
     }
 
     pub(in crate::app) fn spawn_snapshot_maintenance(state: &Arc<AppMutex>) {
@@ -205,7 +218,7 @@ impl AppState {
                     return;
                 };
                 off_the_workers(move || {
-                    Self::maintenance_tick(&state, |line| crate::logline::say(line))
+                    Self::maintenance_tick(&state, |line| crate::logline::say(line));
                 })
                 .await;
             }

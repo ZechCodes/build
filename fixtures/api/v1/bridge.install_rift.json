@@ -1,0 +1,20 @@
+{
+  "method": "bridge.install_rift",
+  "since": "3.57.0",
+  "params": {
+    "device_id": "device-1",
+    "version": "0.0.13"
+  },
+  "result": {
+    "version": "0.0.13",
+    "action": null,
+    "reason": null,
+    "state": "downloading",
+    "error": null
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable",
+    "conflict"
+  ]
+}

@@ -58,7 +58,7 @@ pub fn copy_directory_with_rift_root(
             destination.display()
         ))
     })?;
-    let backend = RiftBackend::with_registry_root(destination_root, rift_root, "rift");
+    let backend = RiftBackend::with_registry_root(destination_root, rift_root);
     copy_directory_with_backend(source, destination, requested, &backend)
 }
 
@@ -81,8 +81,7 @@ pub(crate) fn remove_directory_with_rift_root(
                     destination.display()
                 ))
             })?;
-            RiftBackend::with_registry_root(destination_root, rift_root, "rift")
-                .remove(source, destination)
+            RiftBackend::with_registry_root(destination_root, rift_root).remove(source, destination)
         }
     }
 }

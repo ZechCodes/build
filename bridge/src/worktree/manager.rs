@@ -45,11 +45,7 @@ impl WorktreeManager {
     }
 
     pub(crate) fn with_rift_registry_root(mut self, registry_root: impl Into<PathBuf>) -> Self {
-        self.rift = RiftBackend::with_registry_root(
-            &self.worktrees_root,
-            registry_root,
-            std::ffi::OsString::from("rift"),
-        );
+        self.rift = RiftBackend::with_registry_root(&self.worktrees_root, registry_root);
         self
     }
 

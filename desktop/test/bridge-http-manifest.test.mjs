@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "159b7c111782192457f43ba97b818f69419fbc1b667700c21e5c0ded6c17df68";
+  "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -36,7 +36,7 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     sha256: "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51",
   });
   assert.equal(provenance.sourceTask, 179);
-  assert.equal(provenance.sourceCommit, "08a5f2ede7f98c550f9d4d1e48806bad64993186");
+  assert.equal(provenance.sourceCommit, "b75e05c7edb067a97d16a13ae48bbc23f704ec31");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });

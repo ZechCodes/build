@@ -12,6 +12,10 @@ use std::path::Path;
 
 mod saved;
 pub(crate) use saved::diff_between_saved_commits_bounded;
+#[cfg(test)]
+mod reuse_tests;
+#[cfg(test)]
+pub(crate) mod spy;
 
 /// Where plan-phase work is supposed to stay confined.
 pub const PLAN_SCOPE_PREFIX: &str = ".build/";
@@ -486,6 +490,9 @@ fn diff_stat_without_rendering(
     repo: &git2::Repository,
     diff: &git2::Diff<'_>,
 ) -> Result<DiffStat, DiffError> {
+    #[cfg(test)]
+    spy::record_line_count();
+
     let stats = diff.stats()?;
     let mut insertions = stats.insertions();
     let mut deletions = stats.deletions();
@@ -605,7 +612,10 @@ fn patch_prints_on_this_thread() -> usize {
 
 fn worktree_diff_from_git_diff(diff: &git2::Diff<'_>) -> Result<WorktreeDiff, DiffError> {
     #[cfg(test)]
-    PATCH_PRINTS.with(|count| count.set(count.get() + 1));
+    {
+        PATCH_PRINTS.with(|count| count.set(count.get() + 1));
+        spy::record_line_count();
+    }
 
     let mut files: Vec<ChangedFile> = diff
         .deltas()
@@ -915,7 +925,7 @@ mod tests {
     /// tracked modification, a tracked deletion, a staged addition, untracked
     /// text without a trailing newline, an untracked binary, an untracked file
     /// past [`LARGE_FILE_BYTES`], and the excluded MCP config.
-    fn mixed_fixture() -> (tempfile::TempDir, PathBuf) {
+    pub(super) fn mixed_fixture() -> (tempfile::TempDir, PathBuf) {
         let (dir, repo) = init_repo();
         std::fs::write(repo.join("tracked-delete.txt"), "gone\nlines\n").unwrap();
         std::fs::write(repo.join("tracked-modify.txt"), "one\ntwo\n").unwrap();

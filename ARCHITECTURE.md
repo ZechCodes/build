@@ -4004,7 +4004,13 @@ output and Build's own files changed after the measured activity, each moved
 directory is renamed back without replacing anything made at its path since.
 Moved directories carry a `held-` name in the trash, which emptying skips,
 until the last look passes. One that cannot be put back keeps it and is
-logged as staged for manual recovery; Build never deletes it. Writes into
+logged as staged for manual recovery; Build never deletes it. A copy also
+stays held when the bridge stops between the move and the last look. Every
+sweep counts the held entries and their allocated bytes onto the lifecycle
+record as `held_trash` (`{entries, bytes}`, absent when nothing is held;
+`bridge/src/reclaim/held.rs`), whether or not pruning is on, and logs the
+count whenever it changes, so an operator can recover or delete the copies
+by hand. A count that cannot finish keeps the last one. Writes into
 build output are not activity, before or during the prune. The last look
 also reads the holds, including every sharing workspace's linked tasks, and
 the conversation again under the lock with the reservation still held; a

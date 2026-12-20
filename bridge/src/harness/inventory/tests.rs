@@ -9,8 +9,9 @@ use super::*;
 use crate::harness::installed::{CliProbe, CliReading};
 use crate::isolation::test_fixture::write_executable;
 
-/// A device: a temporary home with a `bin` on its `PATH`, the variables a
-/// harness would spawn with, and clocks a test moves by hand.
+/// A device: a temporary home whose `bin` is its whole `PATH`, so no CLI
+/// installed on this machine is found, the variables a harness would spawn
+/// with, and clocks a test moves by hand.
 struct Device {
     home: tempfile::TempDir,
     vars: Arc<Mutex<Vec<(String, String)>>>,
@@ -25,7 +26,7 @@ impl Device {
         let vars = vec![
             (
                 "PATH".to_string(),
-                format!("{}:/usr/bin:/bin", home.path().join("bin").display()),
+                home.path().join("bin").display().to_string(),
             ),
             ("HOME".to_string(), home.path().display().to_string()),
         ];
@@ -43,6 +44,12 @@ impl Device {
 
     fn set(&self, name: &str, value: &str) {
         self.vars.lock().unwrap().push((name.into(), value.into()));
+    }
+
+    fn path_variable(&self) -> String {
+        let vars = self.vars.lock().unwrap();
+        let (_, path) = vars.iter().find(|(name, _)| name == "PATH").unwrap();
+        path.clone()
     }
 
     fn write(&self, relative: &str, body: &str) -> PathBuf {
@@ -68,7 +75,8 @@ impl Device {
 
     fn install_tripwire_at(&self, path: &Path, marker: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        write_executable(path, &format!("#!/bin/sh\ntouch \"$HOME/{marker}\"\n"));
+        // The shell makes the marker itself: the device's `PATH` has no `touch`.
+        write_executable(path, &format!("#!/bin/sh\n: > \"$HOME/{marker}\"\n"));
     }
 
     fn ran(&self, marker: &str) -> bool {
@@ -143,6 +151,33 @@ fn facts_of(snapshot: &HarnessesSnapshot, id: &str) -> (AuthMethod, AuthStatus, 
 const CLAUDE_SIGNED_IN: &str = r#"{"claudeAiOauth": {"accessToken": "sk-ant-oat-SECRET",
     "refreshToken": "sk-ant-ort-SECRET", "expiresAt": 99999999999999,
     "scopes": ["user:inference"]}}"#;
+
+#[test]
+fn a_new_device_s_path_names_nothing_outside_its_home() {
+    let device = Device::new();
+    let path = device.path_variable();
+    let outside: Vec<PathBuf> = std::env::split_paths(&path)
+        .filter(|entry| !entry.starts_with(device.home()))
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "the machine's own CLIs would be found in {outside:?}"
+    );
+}
+
+/// Every `!device.ran(..)` assertion means something only while this holds.
+#[test]
+fn a_tripwire_run_with_only_the_device_s_variables_leaves_its_marker() {
+    let device = Device::new();
+    device.install_tripwire("claude", "claude-ran");
+    assert!(!device.ran("claude-ran"));
+    let output = std::process::Command::new(device.home().join("bin/claude"))
+        .env_clear()
+        .envs(device.vars.lock().unwrap().iter().cloned())
+        .output()
+        .unwrap();
+    assert!(device.ran("claude-ran"), "{output:?}");
+}
 
 #[test]
 fn inventory_snapshot_does_not_wait_for_observation_lock() {

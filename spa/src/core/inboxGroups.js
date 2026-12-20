@@ -20,7 +20,7 @@ function finishExpiry(row) {
   return Number.isFinite(at) ? at + DONE_VISIBLE_MS : null;
 }
 
-const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
+export const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
 /** The row's own group at `now`, or null once a finished row has aged out. */
 function naturalGroup(row, now) {

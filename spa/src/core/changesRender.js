@@ -44,6 +44,9 @@ export function commitRowHtml(commit, { selected = false, nowSeconds = Date.now(
     <span class="cmeta"><span class="chash">${esc(commit.short)}</span> · <span class="cauthor">${esc(commit.author)}</span> · <span class="cage">${esc(humanAge(nowSeconds - (commit.time || 0)))}</span></span></div>`;
 }
 
+const uncommittedRailSummary = (status) =>
+  hasUncommittedChanges(status) ? plusMinusHtml(uncommittedTotals(status)) : "clean";
+
 /// The Changes rail, row by row: — for a surface that has one — the review
 /// aggregate at the top (where the surface opens), Uncommitted under it with
 /// its +/− counts, then the "Commits" head and the commit list with its paging
@@ -68,9 +71,9 @@ export function changesRailEntries({ status, log, selected, review = null, nowSe
       key: "review",
       html: rrow("review", "All changes", review.subtitle ? esc(review.subtitle) : `vs ${esc(review.base || "main")}`),
     });
-  entries.push({
+  if (status) entries.push({
     key: "uncommitted",
-    html: rrow("uncommitted", "Uncommitted", hasUncommittedChanges(status) ? plusMinusHtml(uncommittedTotals(status)) : "clean"),
+    html: rrow("uncommitted", "Uncommitted", uncommittedRailSummary(status)),
   });
   entries.push({ key: "commits-head", html: '<div class="rhead">Commits</div>' });
   for (const commit of commits) {

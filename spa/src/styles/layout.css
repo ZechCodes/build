@@ -141,7 +141,6 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
   color:var(--accent); font:inherit; font-size:13px; font-weight:550; cursor:pointer; }
 .chat-back svg { display:block; width:16px; height:16px; }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-#conversation-host[data-header="compact"] .chat-back { display:none; }
 /* On a phone the floating panel is the screen's width, and Back joins a head
    that a worker's own controls already fill. The chevron alone says Back (its
    name stays on the button), the controls stand closer, and the name keeps a
@@ -222,7 +221,12 @@ body.layout-still :is(#shell, #side-panel, #inbox-rail, #conversation-host, .too
   #side-panel *, #side-panel *::before, #side-panel *::after { transition:none !important; }
 }
 
-/* Projects has a return control in either panel layout. */
+/* Show the return control for the source list while it shares the panel. */
 [data-projects-back]:not(#conversation-host[data-from-projects] [data-projects-back]),
 #conversation-host[data-from-projects] :is([data-chat-back], [data-task-chat-back]) { display:none; }
 #conversation-host[data-from-projects] [data-projects-back] { display:inline-flex; }
+
+/* In the side-by-side layout the list and its Layout button stay in view. */
+body[data-layout="two"] #conversation-host :is(
+  [data-chat-back], [data-task-chat-back], [data-projects-back], [data-layout-menu], [data-task-chat-header-slot]
+) { display:none; }

@@ -178,3 +178,17 @@ it("keeps a queued create reserved when the immediate lookup is empty", async ()
   await expect(service.submission()).resolves.toEqual({ secret_ids: [descriptor.secret_id], draft_id: draftId });
   expect(call.mock.calls.filter(([method]) => method === "secrets.create")).toHaveLength(1);
 });
+
+it("reconciles a retried task row by its original request ID before uploading", async () => {
+  const call = vi.fn()
+    .mockRejectedValueOnce(Object.assign(new Error("lost reply"), { uncertain: true }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ secrets: [descriptor], next: null });
+  const { service } = make({ call });
+  await expect(service.stage({ ...input(), requestId })).rejects.toMatchObject({ code: "stage_unresolved" });
+  const retry = { ...input(), requestId, retry: true };
+  await expect(service.stage(retry)).resolves.toEqual(descriptor);
+  expect(retry.value).toBe("");
+  expect(call.mock.calls.filter(([method]) => method === "secrets.create")).toHaveLength(1);
+  expect(await service.entries()).toEqual([descriptor]);
+});

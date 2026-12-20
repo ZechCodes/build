@@ -19,7 +19,7 @@ const project = { id: "p", sources: [
   { id: "docs", name: "Docs", path: "/docs", is_git: true, base_branch: "stable", sync_base: false },
   { id: "assets", name: "Assets", path: "/assets", is_git: false },
 ] };
-const context = () => ({ deviceId: "d", rpc: vi.fn(async () => ({ ok: true })), whenGreeted: async (dispatch) => ({ sent: dispatch() }) });
+const context = () => ({ deviceId: "d", rpc: vi.fn(async () => ({ ok: true })), whenGreeted: async (dispatch) => ({ sent: dispatch(), stands: () => true }) });
 beforeEach(async () => {
   capabilities = { git: { projectSources: true }, projects: { syncBase: true, syncBasePath: true } }; await wipeCache();
   await writeCached(environmentSupportAddress("d"), {
@@ -132,4 +132,22 @@ it("rechecks the source and capabilities when a queued greeting dispatches", asy
   await rpc("git.commit", { project_id: "p", source_id: "code" });
   current = { ...project, sources: [] };
   expect(() => dispatch()).toThrow(/removed/);
+});
+
+it.each(["reply", "error"])("ignores a late status %s from a superseded greeting", async (outcome) => {
+  const machine = context();
+  let current = true;
+  let finish;
+  const held = new Promise((resolve, reject) => {
+    finish = () => outcome === "reply" ? resolve({ status_key: "old" }) : reject(new Error("old greeting"));
+  });
+  machine.rpc.mockReturnValue(held);
+  machine.whenGreeted = async (dispatch) => ({ sent: dispatch(), stands: () => current });
+  const rpc = projectChangesRpc(machine, project.sources[1], { projectId: "p", currentProject: () => project });
+  const read = rpc("git.status", {});
+  const check = expect(read).resolves.toBeNull();
+  expect(machine.rpc).toHaveBeenCalledOnce();
+  current = false;
+  finish();
+  await check;
 });

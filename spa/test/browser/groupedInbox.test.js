@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { groupInboxBy, projectGroup } from "./inboxGrouping.mjs";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const modules = { app: "src/appState.js", feed: "src/core/taskFeed.js", cache: "src/core/localCache.js",
@@ -63,6 +64,48 @@ async function expectOneHoverPaint(page, list) {
   }
   await page.mouse.move(0, 0);
 }
+
+/** A heading fills its bar from edge to edge, and only another control's own box interrupts it. */
+async function expectWholeBarFolds(page, group) {
+  const heading = group.locator(".conversation-heading");
+  const bar = await heading.boundingBox();
+  const scroller = await page.locator(".inbox-scroll").evaluate(node => {
+    const { left } = node.getBoundingClientRect();
+    return { left: left + node.clientLeft, right: left + node.clientLeft + node.clientWidth };
+  });
+  expect(bar.x).toBeCloseTo(scroller.left, 0);
+  expect(bar.x + bar.width).toBeCloseTo(scroller.right, 0);
+  expect(await heading.evaluate(node => getComputedStyle(node).borderRadius)).toBe("0px");
+  const count = await group.locator(".conversation-group-count").boundingBox();
+  const points = [bar.x + 2, bar.x + bar.width / 2, count.x + count.width / 2, bar.x + bar.width - 2];
+  for (const x of points) {
+    const before = await heading.getAttribute("aria-expanded");
+    const now = await heading.boundingBox();
+    await page.mouse.move(x, now.y + now.height / 2);
+    expect(await heading.evaluate(node => node.matches(":hover")), `hover at ${x}`).toBe(true);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => heading.getAttribute("aria-expanded"), `press at ${x}`).not.toBe(before);
+    await page.waitForFunction(() => !document.querySelector(".inbox-travelling"));
+  }
+}
+
+it.each([1280, 390])("folds a section from anywhere on its bar at %ipx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expectWholeBarFolds(page, page.locator("[data-inbox-group=idle]"));
+    await groupInboxBy(page, "projects");
+    await expectWholeBarFolds(page, projectGroup(page, "device/Build"));
+    const tools = projectGroup(page, "device/Build").locator("[data-project-tools]");
+    const heading = projectGroup(page, "device/Build").locator(".conversation-heading");
+    const before = await heading.getAttribute("aria-expanded");
+    await tools.click();
+    expect(await tools.getAttribute("aria-expanded")).toBe("true");
+    expect(await heading.getAttribute("aria-expanded")).toBe(before);
+  }, { width, height: 800, hasTouch: mobile });
+}, 30_000);
 
 async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-open]").click();
@@ -231,7 +274,8 @@ for (const width of [1280, 390]) {
       expect(Math.abs(foot.y + foot.height - (frame.y + frame.height))).toBeLessThan(1);
       const markRead = await list.locator("[data-inbox-mark-read]").boundingBox();
       const unreadHeading = await list.locator("[data-inbox-group=unread] .conversation-heading").boundingBox();
-      expect(markRead.x).toBeGreaterThan(unreadHeading.x + unreadHeading.width - 1);
+      const unreadLabel = await list.locator("[data-inbox-group=unread] .conversation-heading-label").boundingBox();
+      expect(markRead.x).toBeGreaterThan(unreadLabel.x + unreadLabel.width - 1);
       expect(Math.abs(markRead.y + markRead.height / 2 - (unreadHeading.y + unreadHeading.height / 2))).toBeLessThan(1);
       if (!mobile) await expectOneHoverPaint(page, list);
       const working = list.locator("[data-inbox-group=working] button").first();
@@ -529,6 +573,88 @@ it("keeps many folded projects and the last project's actions reachable on a pho
     expect(await headings.first().getAttribute("aria-expanded")).toBe("true");
   }, { width: 320, height: 620, hasTouch: true });
 });
+
+async function writeBuildChatUnread(page, unread) {
+  await page.evaluate(async (unread) => {
+    const { cache } = window.__layoutModules;
+    const address = { kind: "feed", deviceId: "device", entityId: "" };
+    const { value: board } = await cache.readCached(address);
+    const build = board.items.find(item => item.project_id === "Build");
+    build.agents[0].unread_count = unread;
+    await cache.writeCached(address, board);
+  }, unread);
+}
+
+async function writeBuildTaskUnread(page, unread, status = "ready") {
+  await page.evaluate(async ({ unread, status }) => {
+    const { tracker } = window.__layoutModules;
+    const current = await tracker.readTasksRecord("device", "Build");
+    const task = { ...current.tasks[0], status, unread_count: unread, updated_at: new Date().toISOString() };
+    if (status === "done") task.done_at = task.updated_at;
+    await tracker.writeTasksRecord("device", "Build", tracker.tasksRecord([task], current.columns));
+  }, { unread, status });
+}
+
+it.each([1280, 320])("shows unnumbered unread activity in the collapsed project margin at %spx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await groupInboxBy(page, "projects");
+    const project = projectGroup(page, "device/Build");
+    const heading = project.locator(".conversation-heading");
+    const dot = heading.locator(".conversation-project-unread");
+    const count = project.locator(".conversation-group-count");
+    const controls = () => project.evaluate(node => [
+      ".conversation-heading b", ".conversation-heading svg", "[data-project-tools]", ".conversation-group-count",
+    ].map(selector => {
+      const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
+      return [x, y, width, height];
+    }));
+    const expectDot = async (visible) => {
+      await expect.poll(() => dot.isVisible()).toBe(visible);
+      const label = await heading.getAttribute("aria-label");
+      expect(label).toBe(visible ? "Build, 4 conversations, unread activity" : "Build, 4 conversations");
+      expect(await count.textContent()).toBe("4");
+    };
+    await heading.click();
+    await expectDot(true);
+    expect(await dot.textContent()).toBe("");
+    const withDot = await controls();
+    const geometry = await dot.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const label = node.parentElement.querySelector("b").getBoundingClientRect();
+      const scroller = node.closest(".inbox-scroll").getBoundingClientRect();
+      return { width: box.width, height: box.height, gap: label.left - box.right,
+        centerOffset: Math.abs((box.top + box.bottom - label.top - label.bottom) / 2),
+        visible: box.left >= scroller.left && box.right <= scroller.right
+          && box.top >= scroller.top && box.bottom <= scroller.bottom,
+        usesUnreadColor: getComputedStyle(node).backgroundColor === getComputedStyle(node).color };
+    });
+    expect(geometry).toEqual({ width: 6, height: 6, gap: 4, centerOffset: 0, visible: true, usesUnreadColor: true });
+    if (process.env.INBOX_SCREENSHOTS) {
+      await page.mouse.move(0, 0);
+      await page.locator("#inbox-rail").screenshot({ path: `${process.env.INBOX_SCREENSHOTS}/collapsed-project-unread-${width}.png` });
+    }
+
+    await heading.click();
+    await expectDot(false);
+    await heading.click();
+    await expectDot(true);
+    await writeBuildChatUnread(page, 0);
+    await writeBuildTaskUnread(page, 0);
+    await expectDot(false);
+    expect(await controls()).toEqual(withDot);
+    await writeBuildChatUnread(page, 5);
+    await expectDot(true);
+    await writeBuildChatUnread(page, 0);
+    await expectDot(false);
+    await writeBuildTaskUnread(page, 6);
+    await expectDot(true);
+    await writeBuildTaskUnread(page, 6, "done");
+    await expectDot(false);
+  }, { width, height: 620, hasTouch: mobile });
+}, 30_000);
 
 it("shows the same agents and tasks in both groupings without workspace or capture rows", async () => {
   await session.withPage(async ({ page, basePath }) => {

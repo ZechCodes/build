@@ -1,0 +1,10 @@
+/* A menu opened over a list (core/popupMenu.js), in the app's split-menu chrome. */
+/* No transition: reduced motion shortens every element's to one frame, which would show the menu at the edge first. */
+.splitmenu.popup-menu { position:fixed; bottom:auto; right:auto; z-index:100; transition:none;
+  max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px); }
+.popup-menu .mi .md:empty { display:none; }
+.popup-menu .mi[role=menuitemcheckbox] { position:relative; padding-left:34px; }
+.popup-menu .mi[aria-checked=true]::before { content:"✓"; position:absolute; left:13px; color:var(--accent); font-weight:700; }
+@media (any-pointer:coarse) {
+  .popup-menu .mi { min-height:44px; justify-content:center; box-sizing:border-box; }
+}

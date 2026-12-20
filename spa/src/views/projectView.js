@@ -32,7 +32,7 @@ import {
 } from "../core/projectPageModel.js";
 import { refreshFeed, subscribeFeed } from "../core/taskFeed.js";
 import { subscribeCache } from "../core/localCache.js";
-import { askForWorkspaceSizes } from "../core/workspaceSizes.js";
+import { askForWorkspaceSizes, projectNeedsWorkspaceSizes } from "../core/workspaceSizes.js";
 import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
@@ -215,7 +215,6 @@ function switchTab(state, tab) {
   state.tasks = null;
   keepChanges(state, tab);
   state.tab = tab;
-  askForSizesWhileOpen(state);
   state.rail.paint(tab);
   const pane = $("#project-pane");
   pane.replaceChildren();
@@ -223,6 +222,7 @@ function switchTab(state, tab) {
   delete pane.dataset.rows;
   if (tab === TASKS_TAB) mountTasks(state, pane);
   else paint(state);
+  updateWorkspaceSizeAsk(state);
   writeTabHash(state);
 }
 
@@ -380,14 +380,16 @@ function mountTasks(state, pane) {
   });
 }
 
-/** The Workspaces tab asks its machine for every workspace's size once each
- *  time it opens (#273); the sizes arrive through the feed. Leaving the tab
- *  ends an ask still waiting for the machine to greet. */
-function askForSizesWhileOpen(state) {
-  state.sizeAsk?.stop();
-  state.sizeAsk = state.tab === WORKSPACES_TAB
-    ? askForWorkspaceSizes(state.context.deviceId, state.context.rpc, state.route.projectId)
-    : null;
+/** Check the whole scoped roster after paint, including workspaces hidden by
+ *  the selected filter. Leaving the tab ends any pending greeting wait. */
+function updateWorkspaceSizeAsk(state) {
+  const needsSizes = () => projectNeedsWorkspaceSizes(state.feed?.workspaces, routeProjectKey(state.route));
+  if (state.tab !== WORKSPACES_TAB || !needsSizes()) {
+    state.sizeAsk?.stop();
+    state.sizeAsk = null;
+    return;
+  }
+  state.sizeAsk ??= askForWorkspaceSizes(state.context.deviceId, state.context.rpc, state.route.projectId, needsSizes);
 }
 
 /** The page as the feed and the cached size support have it. */
@@ -524,10 +526,10 @@ export async function renderProject({ isCurrent } = {}) {
     rebuildPage(state);
     state.changes?.update(projectRecord(state));
     paint(state);
+    updateWorkspaceSizeAsk(state);
   });
   const unwatchSizeSupport = watchSizeSupport(state);
   const unwatchFilesSupport = watchProjectFilesSupport(state);
-  askForSizesWhileOpen(state);
   if (state.tab === TASKS_TAB) mountTasks(state, $("#project-pane"));
   paint(state);
   App.viewDispose = () => {

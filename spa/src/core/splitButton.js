@@ -29,10 +29,13 @@ const VARIANT_BUTTON_CLASS = {
 /** A row's word to assistive tech. One that carries a standing answer
  *  (`selected` is a boolean) is one of a radio set: the menu is a selection,
  *  and a screen reader says which answer stands. Any other row is a plain
- *  item. */
+ *  item. `toggled` (a boolean) is a switch of its own, on or off. */
 const isAnswer = (option) => typeof option.selected === "boolean";
-const roleAttributes = (option) =>
-  isAnswer(option) ? ` role="menuitemradio" aria-checked="${option.selected}"` : ' role="menuitem"';
+const isSwitch = (option) => typeof option.toggled === "boolean";
+const roleAttributes = (option) => {
+  if (isSwitch(option)) return ` role="menuitemcheckbox" aria-checked="${option.toggled}"`;
+  return isAnswer(option) ? ` role="menuitemradio" aria-checked="${option.selected}"` : ' role="menuitem"';
+};
 
 /** The menu half's rows: one per option, its name and what it does. Each is
  *  reachable from the keyboard once the menu is open — `mountSplitMenu` walks

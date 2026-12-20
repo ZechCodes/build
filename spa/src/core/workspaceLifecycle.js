@@ -11,6 +11,9 @@
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 
+export const workspaceCanBeMeasured = (workspace) =>
+  workspace?.managed !== false && workspace?.status !== "finished";
+
 /** A byte count as a person says it: `17.2 GB`, `640 MB`, `512 B`. The same
  *  reading the bridge gives the project agent. */
 export function humanBytes(bytes) {

@@ -1,5 +1,6 @@
 //! Reset drops the dispatch reservation during retirement. Drive that gap
 //! explicitly so the competing operation runs with its own grant.
+mod narrow;
 mod retarget;
 
 use super::super::super::*;

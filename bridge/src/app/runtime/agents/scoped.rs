@@ -38,6 +38,12 @@ pub(in crate::app) fn scope(
             let agent = params.get("agent_id").and_then(Value::as_str);
             agent_set(&context.delivery_owners(owner, agent)?)
         }
+        // Settlement reserves again from what the claim carried.
+        "conversation.reset" => {
+            let owner = params.get("entity_id")?.as_str()?;
+            let agent = params.get("agent_id")?.as_str()?;
+            agent_set(&context.delivery_owners(owner, Some(agent))?)
+        }
         _ => None,
     }
 }

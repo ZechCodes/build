@@ -1,4 +1,4 @@
-use super::{reset_files::ResetFiles, AppState, ConversationAddress};
+use super::{reset_files::ResetFiles, AppState, ConversationAddress, ResetScope};
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
 use crate::app::scopes::{self, ScopeKey};
@@ -49,7 +49,8 @@ impl AppState {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or("conversation.reset: HOME is unavailable")?;
-        self.defer_lifecycle_holding(row, move |state| {
+        let scope = ResetScope::new(&address, &agents);
+        self.defer_scoped_lifecycle_holding(row, scope, move |state| {
             // The claim and this recheck share the app lock. A dispatch that
             // drained after initial validation cannot spawn from old resume data.
             let held = state.reserve_reset_turns(&address, &agents);
@@ -75,9 +76,11 @@ impl AppState {
                 // Settlement has a new grant. Check every alias before
                 // removing the fence or committing any replacement.
                 state.assert_reset_scope(&address.conversation_id, &agents);
-                state
-                    .resetting_conversations
-                    .remove(&address.conversation_id);
+                if owns_reset_authority {
+                    state
+                        .resetting_conversations
+                        .remove(&address.conversation_id);
+                }
                 let outcome = outcome.and_then(|artifacts| {
                     state.commit_conversation_reset(
                         address.clone(),
@@ -119,6 +122,7 @@ impl AppState {
         mut artifacts: ResetArtifacts,
     ) -> Result<Value, String> {
         self.guard_thread_id(&address, Some(&Value::String(expected.clone())))?;
+        self.guard_reset_members(&address.conversation_id, &agents)?;
         for agent in &agents {
             let current = self.resolve_conversation_address(&agent.owner_id, Some(&agent.id))?;
             if current.conversation_id != address.conversation_id

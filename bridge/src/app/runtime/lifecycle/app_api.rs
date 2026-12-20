@@ -3,6 +3,7 @@ use super::runner::bind_lifecycle;
 #[cfg(test)]
 use super::runner::bind_lifecycle_with_gate;
 use super::runner::{AppReservation, LifecycleOutcome, LifecycleSettlement, WorktreeLifecycleJob};
+use crate::app::conversations::ResetScope;
 use crate::app::{AppState, DeferredWork};
 use crate::lifecycle::{PendingRow, WorktreeMutation};
 use serde_json::Value;
@@ -48,6 +49,24 @@ impl AppState {
         let (task, settlement) = take(self);
         let job = self.lifecycle_job(AppReservation::row_only(row), task, settlement);
         self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
+        Ok(Value::Null)
+    }
+    /// As [`Self::defer_lifecycle_holding`], settling under `scope` rather
+    /// than the device.
+    pub(in crate::app) fn defer_scoped_lifecycle_holding<T, S>(
+        &mut self,
+        row: PendingRow,
+        scope: ResetScope,
+        take: impl FnOnce(&mut AppState) -> (T, S),
+    ) -> Result<Value, String>
+    where
+        T: WorktreeMutation,
+        S: LifecycleSettlement<T::Output>,
+    {
+        self.defer_lifecycle_holding(row, take)?;
+        if let Some(DeferredWork::Lifecycle(job)) = self.deferred_work.as_mut() {
+            job.set_settlement_scope(scope);
+        }
         Ok(Value::Null)
     }
     pub(crate) fn apply_lifecycle(&mut self, outcome: LifecycleOutcome) -> Result<Value, String> {

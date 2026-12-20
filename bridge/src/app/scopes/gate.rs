@@ -1,8 +1,9 @@
 //! Shared app handles retain the published owner index outside the state
 //! mutex, so discovery and queueing never require a state guard.
 use super::{OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
+use crate::app::read_context::{ReadContext, ReadContextSlot};
 use crate::app::{mcp::McpConversationGeneration, runtime::agents, tracker, workspaces};
-use crate::app::{read_context::ReadContextSlot, AppGuard, AppState};
+use crate::app::{AppGuard, AppState};
 use crate::timing::{FrameTimer, LockedFor, ScopedMutex};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -41,13 +42,21 @@ impl AppMutex {
         params: &Value,
         caller: Option<&McpConversationGeneration>,
     ) -> Result<LockedFor<'a, AppState>, &'static str> {
-        self.reserve_dispatch(timer, || {
-            let published = self.owners.load();
-            let context = published.as_deref()?;
+        self.reserve_published(timer, |context| {
             agents::scoped::scope(context, verb, params, caller)
                 .or_else(|| tracker::scoped::scope(context, verb, params, caller))
                 .or_else(|| workspaces::scoped::scope(context, verb, params, caller))
         })
+    }
+
+    /// Reserve what `resolve` reads from the latest published owner index,
+    /// resolving again under the guard. A cold index keeps the device.
+    pub(in crate::app) fn reserve_published<'a>(
+        &'a self,
+        timer: &'a FrameTimer,
+        resolve: impl Fn(&ReadContext) -> Option<ScopeSet>,
+    ) -> Result<LockedFor<'a, AppState>, &'static str> {
+        self.reserve_dispatch(timer, || resolve(self.owners.load().as_deref()?))
     }
 
     pub(in crate::app) fn reserve_dispatch<'a>(

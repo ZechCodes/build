@@ -863,8 +863,8 @@ records, conversations and agents in `ReadContext::delivery_owners`.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Taking exclusive
 Device remains necessary for unresolved ownership, linked plan checkouts,
-reset, global recovery, pending registry reconciliation, mixed task effects
-and spawn admission with parked projects.
+resets of a conversation with a plan member, global recovery, pending registry
+reconciliation, mixed task effects and spawn admission with parked projects.
 
 The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
 handler can release the app mutex for persistence while keeping that grant.
@@ -5244,7 +5244,19 @@ reads. Each harness's exact bytes for each scenario are pinned in
 
 ### Conversation resets
 
-Reset still takes exclusive Device for claim and settlement. Its existing
+Reset locks only the conversation's members. The claim reserves
+`agent_set(delivery_owners(entity, agent))`: the canonical record, the
+conversation and every member agent, aliases included. The deferred outcome
+carries a `ResetScope` (conversation, canonical owner, member IDs), and the
+claim is released before the retirement work. Settlement re-reserves, through
+`reserve_published`, the union of the live members and each carried member's
+current chain, so an alias that has moved since the claim is still covered. A
+plan member, unknown ownership or a set that does not settle within the retry
+budget falls back to exclusive Device. Before any mutation,
+`guard_reset_members` compares the live member IDs with the carried ones and
+refuses the reset if an agent joined or left the conversation in the unlocked
+interval; the held turns are then restored. An unrelated conversation proceeds
+throughout. Only the reset that owns the fence removes it. The existing
 conversation fence spans the unlocked retirement interval. The pending turn
 and in-flight ticket checks include aliases. A stale completion cannot install
 authority for the replacement generation.

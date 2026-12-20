@@ -67,7 +67,7 @@ export function mountTaskReviewPage(host, options) {
   let gitActionsKey = "";
   let picker = null;
   let retryPending = false;
-  let firstRead = null;
+  let reviewRead = null;
   host.classList.add("task-review");
   host.innerHTML = FRAME;
   const node = (part) => host.querySelector(`[data-review-${part}]`);
@@ -488,7 +488,7 @@ export function mountTaskReviewPage(host, options) {
   const readForPaint = () => { cachePaint = hydrate(); return cachePaint; };
   const unwatchRecord = subscribeCache(reviewAddress(scope), () => void readForPaint());
   const unwatchTask = subscribeCache(taskAddress(deviceId, projectId, taskId), () => void readForPaint());
-  const unwatchSupport = subscribeCache(reviewSupportAddress(deviceId), () => { void readForPaint().then(() => repository.refresh()); });
+  const unwatchSupport = subscribeCache(reviewSupportAddress(deviceId), () => void readForPaint().then(restartReviewRead));
   host.querySelector('[data-review-commits-close]').onclick = () => setSheet(false);
   const onKey = (event) => { if (event.key === "Escape") setSheet(false); };
   host.addEventListener("keydown", onKey);
@@ -500,10 +500,16 @@ export function mountTaskReviewPage(host, options) {
     const held = (await readCached(reviewAddress(scope)))?.value;
     return Boolean(held?.error && !held.review);
   }
+  // A first visit can open before the device's support is cached. The read that
+  // support allows replaces the one before it, so only one is ever retrying.
+  function restartReviewRead() {
+    if (disposed) return;
+    reviewRead?.dispose();
+    reviewRead = readReviewUntilHeld({ refresh: repository.refresh, needsReview });
+  }
   const ready = readForPaint().then(async () => {
     await Promise.all([controls?.ready, gitActions?.ready, commitsReader?.ready, feedback?.ready]);
-    if (disposed) return;
-    firstRead = readReviewUntilHeld({ refresh: repository.refresh, needsReview });
+    restartReviewRead();
   });
   return {
     ready,
@@ -537,7 +543,7 @@ export function mountTaskReviewPage(host, options) {
     dispose() {
       disposed = true;
       selectionGeneration++;
-      firstRead?.dispose();
+      reviewRead?.dispose();
       feedback?.dispose();
       unwatchRecord(); unwatchSupport(); unwatchTask();
       host.removeEventListener("keydown", onKey);

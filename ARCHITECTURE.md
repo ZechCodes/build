@@ -4285,7 +4285,9 @@ commit rail as a sheet. PR lifecycle, merge and reclaim controls remain
 under More; legacy reviews offer only Close legacy review there. More stays
 hidden until a review is cached. When the first read of an uncached review
 fails, `coldReviewRead.js` asks again a bounded number of times, since the page
-cannot offer a verdict without a saved revision. In PR reviews,
+cannot offer a verdict without a saved revision. Device review support cached
+after the page opens starts that read again, replacing any retry already
+running. In PR reviews,
 clicking a Changes or Files line opens an inline comment composer;
 inline threads offer Reply. The Comments column starts with the pending tray,
 whose drafts can be edited, removed or opened at their original line. The

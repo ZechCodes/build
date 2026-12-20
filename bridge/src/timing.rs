@@ -847,7 +847,7 @@ impl<'a, T> LockedFor<'a, T> {
         self.timer.mark_request("app_hold_end");
         self.record_hold(held.elapsed.wall);
         report_app_lock_hold(
-            &self.timer.method.method,
+            self.timer.method.method,
             held,
             None,
             self.timer.clock.sink.as_ref(),
@@ -915,7 +915,7 @@ impl Drop for SpawnWaitLog<'_> {
             // SAFETY: record advances count only after writing the slot.
             let (released_at, held) = unsafe { *slot.assume_init_ref() };
             report_app_lock_hold(
-                &self.timer.method.method,
+                self.timer.method.method,
                 held,
                 Some(released_at),
                 sink.as_ref(),

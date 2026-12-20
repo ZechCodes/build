@@ -132,16 +132,15 @@ fn a_frame_that_spans_a_runtime_driver_logs_cpu_unavailable() {
         .unwrap();
     synchronous(|| {
         let spanning = slow_frame(&clock, "board.list");
-        let inside = driving_runtime(|| {
+        driving_runtime(|| {
             assert_eq!(
                 sync_span::current_span_for_test(),
                 0,
                 "no span covers a driver"
             );
-            runtime.block_on(async {})
+            runtime.block_on(async {});
         });
         drop(spanning);
-        inside
     });
     assert_eq!(field(&only_line(&lines), "handler_cpu_ms"), "unavailable");
 

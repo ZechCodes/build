@@ -230,3 +230,16 @@ it("passes the project filter to the creation editor", () => {
   document.querySelector('[data-inbox-create="agent"]').click();
   expect(calls.create).toHaveBeenCalledWith("agent", "laptop/project-1", document.querySelector("#inbox-add button"));
 });
+
+it("only says caught up when a chosen device's list is in the cache", () => {
+  mount({ onDeviceFilter: vi.fn() });
+  const hint = () => document.querySelector("#group-unread .conversation-empty").textContent;
+  const empty = (boards) => ({ ...liveFeedSnapshot({}, {}, {}, "laptop"),
+    devices: Object.fromEntries(Object.entries(boards).map(([id, boardListed]) => [id, { boardListed }])) });
+  update({ feed: empty({}) });
+  expect(hint()).toBe("No conversations synced yet");
+  update({ feed: empty({ laptop: true, server: false }) });
+  expect(hint()).toBe("You’re all caught up");
+  update({ feed: empty({ laptop: true, server: false }), deviceFilter: "server" });
+  expect(hint()).toBe("No conversations synced yet");
+});

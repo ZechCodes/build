@@ -47,6 +47,8 @@ const metadataUses = {
     ["writes.progress",", \"writes.confirmed\" , [\"writes.progress\"] , \"bridge.restarting\" ,",eventTypesFingerprint],
     ["bridge.restarting",", \"writes.progress\" , [\"bridge.restarting\"] , \"webhooks.changed\" ,",eventTypesFingerprint],
     ["webhooks.changed",", \"bridge.restarting\" , [\"webhooks.changed\"] , ] )",eventTypesFingerprint],
+    // #179: one capability lookup; it offers the Rift install and produces no method.
+    ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     // This capability selects the WSS carrier.
     ["term.websocket",". has ( [\"term.websocket\"] ) ; }","9b25792f01ce809172a3cef251b079f5646e96934ad29f1f3f54ebbd039e88f2"],
     ["secrets.attachments",". has ( [\"secrets.attachments\"] ) , sealedUpload","7bb78ae88368517d4112053e77e2808e7e821ab9ff080f53624ae97b42fa3e7e"],
@@ -386,7 +388,7 @@ const sourceFingerprintParts = {
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["40f2d449", "da63eba2", "19608f2d", "fea2ab63", "5fc3a8bd", "7c32ebc4", "2eda69c2", "9e265b52"],
+  "core/bridgeApi/v1/index.js": ["2c1c8ea7", "d223e6a6", "99909880", "94d87825", "47b7e005", "bfa2b974", "ea9f1caf", "ff12f9bb"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -452,7 +454,7 @@ const sourceFingerprintParts = {
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
-  "core/httpSession.js": ["9f779260", "f558d762", "670eb7e0", "3c26f8a9", "f6caeec0", "576d2cb5", "991b2097", "ac18ca0d"],
+  "core/httpSession.js": ["e11a4763", "fadbf7e0", "57b0dec9", "1f46d70a", "210b6df8", "8d454bc5", "3e62370d", "bf986bd5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   "core/inboxCreate.js": ["7ca3d3e4", "fae9b334", "304d846f", "8e2f2dd9", "068cc2d8", "2d7b2c5f", "b6058fc5", "c02f4a53"],
@@ -671,6 +673,9 @@ const sourceFingerprintParts = {
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
   // #1100 gate follow-up: device caller preflight preserves away refusals on frozen params.
   "core/settingsDeletion.js": ["fbeb1c59", "62e9281d", "38b24d73", "14b4040f", "ffb3d14c", "bf61ce72", "9c3ed0d1", "753f5ab7"],
+  // #179: literal bridge.rift_install_status, bridge.install_rift and settings.get only; the
+  // install names the mounted device and the version and action its status answered.
+  "core/riftInstall.js": ["929dfc05", "384a4d1f", "d73ba48e", "b5db1369", "9336cd71", "8a1f93c0", "1aae9ca5", "22edcca5"],
   // #1315: the routed view and legacy sheet share the existing fenced project.list pull.
   "core/settingsRecords.js": ["e2c6007d", "763773f1", "3407d7e3", "b2e06cfa", "06a5966a", "7f18bc11", "24c5c219", "c4333033"],
 };

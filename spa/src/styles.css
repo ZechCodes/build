@@ -512,6 +512,9 @@ input.mini {
 .bridge-update-command { margin:6px 0 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel2); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
 .bridge-update-confirm { margin-top:14px; padding:12px 14px; border:1px solid var(--amber); border-radius:9px; max-width:520px; }
 .bridge-update-confirm p { margin:0; }
+.rift-install { margin-top:4px; max-width:520px; }
+.rift-install p { margin:0 0 8px; overflow-wrap:anywhere; }
+.rift-install p:empty { display:none; }
 #device-projects-path { overflow-wrap:anywhere; }
 body.inbox-collapsed #root.device-settings { padding-top:calc(48px + env(safe-area-inset-top, 0px)); }
 

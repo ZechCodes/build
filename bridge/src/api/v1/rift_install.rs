@@ -4,7 +4,7 @@
 use super::{Handler, NoParams};
 use crate::api::ApiError;
 use crate::app::AppState;
-use crate::rift_install::{RequestError, RiftInstallService, RiftInstallStatus};
+use crate::rift_install::{InstallAction, RequestError, RiftInstallService, RiftInstallStatus};
 use crate::{v1_method, v1_methods};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -36,6 +36,8 @@ pub struct InstallRiftParams {
     pub device_id: String,
     /// The release the person confirmed.
     pub version: String,
+    /// What the status offered: a check is refused rather than downloading.
+    pub action: InstallAction,
 }
 
 fn service(app: &AppState) -> Result<Arc<RiftInstallService>, ApiError> {
@@ -49,14 +51,14 @@ fn status(app: &mut AppState, _params: NoParams) -> Result<RiftInstallStatus, Ap
 
 fn install(app: &mut AppState, params: InstallRiftParams) -> Result<RiftInstallStatus, ApiError> {
     service(app)?
-        .request(&params.device_id, &params.version)
+        .request(&params.device_id, &params.version, params.action)
         .map_err(refused)
 }
 
 fn refused(error: RequestError) -> ApiError {
     match error {
         RequestError::NotOffered(_) => ApiError::unavailable(error.to_string()),
-        RequestError::VersionChanged | RequestError::OtherDevice => {
+        RequestError::VersionChanged | RequestError::OtherDevice | RequestError::StepChanged => {
             ApiError::conflict(error.to_string(), None)
         }
     }

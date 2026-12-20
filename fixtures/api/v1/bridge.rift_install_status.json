@@ -19,7 +19,7 @@
       "result": {
         "version": "0.0.13",
         "action": null,
-        "reason": "Rift is already installed at /usr/bin/rift. Build does not change it",
+        "reason": "Rift is already installed at /usr/bin/rift. Build does not change it, so update or remove that copy yourself",
         "state": "idle",
         "error": null
       }

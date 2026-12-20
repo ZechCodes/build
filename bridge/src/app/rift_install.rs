@@ -58,8 +58,11 @@ impl AppState {
 
 fn recheck(app: &AppMutex) -> Result<(), RecheckError> {
     let root = app.lock().unwrap().worktrees_root.clone();
-    verify(&PathBuf::from(executable::rift_executable()), &root).map_err(RecheckError::Check)?;
-    AppState::republish_isolation(app).map_err(RecheckError::Refresh)
+    let checked = verify(&PathBuf::from(executable::rift_executable()), &root);
+    // Clients learn what is true now, also when Rift no longer works.
+    let refreshed = AppState::republish_isolation(app);
+    checked.map_err(RecheckError::Check)?;
+    refreshed.map_err(RecheckError::Refresh)
 }
 
 fn installer(bin_dir: PathBuf, root: PathBuf) -> Result<Installer, String> {

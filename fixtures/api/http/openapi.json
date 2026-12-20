@@ -1873,7 +1873,8 @@
               },
               "example": {
                 "device_id": "device-1",
-                "version": "0.0.13"
+                "version": "0.0.13",
+                "action": "install"
               }
             }
           }

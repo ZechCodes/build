@@ -36,6 +36,14 @@ impl InstallState {
             Self::Downloading | Self::Verifying | Self::Installing | Self::Checking
         )
     }
+
+    /// The attempt ended with Rift in Build's folder.
+    fn means_placed(self) -> bool {
+        matches!(
+            self,
+            Self::Installed | Self::CheckFailed | Self::RefreshFailed
+        )
+    }
 }
 
 impl From<InstallPhase> for InstallState {
@@ -78,6 +86,11 @@ pub enum RequestError {
     VersionChanged,
     #[error("The install was confirmed for another device. Nothing was changed")]
     OtherDevice,
+    /// A check never becomes a download, nor an install a check.
+    #[error(
+        "Rift on this device has changed since you asked. Nothing was changed. Review it again"
+    )]
+    StepChanged,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -139,7 +152,7 @@ impl RiftInstallService {
     }
 
     pub fn status(&self) -> RiftInstallStatus {
-        let attempt = self.attempt.borrow().clone();
+        let attempt = self.current_attempt();
         let (action, reason) = match self.next_step(attempt.state) {
             _ if attempt.state.is_running() => (None, None),
             Ok(step) => (Some(step.action()), None),
@@ -160,6 +173,7 @@ impl RiftInstallService {
         self: &Arc<Self>,
         device_id: &str,
         version: &str,
+        confirmed: InstallAction,
     ) -> Result<RiftInstallStatus, RequestError> {
         if device_id != self.device_id {
             return Err(RequestError::OtherDevice);
@@ -167,11 +181,35 @@ impl RiftInstallService {
         if version != RIFT_VERSION {
             return Err(RequestError::VersionChanged);
         }
-        let current = self.attempt.borrow().state;
+        let current = self.current_attempt().state;
         if current.is_running() {
             return Ok(self.status());
         }
-        let step = self.next_step(current).map_err(RequestError::NotOffered)?;
+        let step = self.confirmed_step(current, confirmed).inspect_err(|_| {
+            // What clients hold still describes the file that has gone.
+            if confirmed == InstallAction::Check && !self.is_placed() {
+                self.start(Step::Check);
+            }
+        })?;
+        self.start(step);
+        Ok(self.status())
+    }
+
+    fn confirmed_step(
+        &self,
+        state: InstallState,
+        confirmed: InstallAction,
+    ) -> Result<Step, RequestError> {
+        let step = self.next_step(state).map_err(RequestError::NotOffered)?;
+        if step.action() == confirmed {
+            Ok(step)
+        } else {
+            Err(RequestError::StepChanged)
+        }
+    }
+
+    /// Run one step, unless an attempt is already running.
+    fn start(self: &Arc<Self>, step: Step) {
         let started = self.attempt.send_if_modified(|attempt| {
             let idle = !attempt.state.is_running();
             if idle {
@@ -183,7 +221,21 @@ impl RiftInstallService {
             let service = Arc::clone(self);
             tokio::spawn(async move { service.attempt(step).await });
         }
-        Ok(self.status())
+    }
+
+    /// The last attempt, unless it placed a file that has since gone.
+    fn current_attempt(&self) -> Attempt {
+        let attempt = self.attempt.borrow().clone();
+        if attempt.state.means_placed() && !self.is_placed() {
+            return Attempt::default();
+        }
+        attempt
+    }
+
+    fn is_placed(&self) -> bool {
+        self.installer
+            .as_ref()
+            .is_ok_and(|installer| installer.is_placed())
     }
 
     async fn attempt(&self, step: Step) {
@@ -229,7 +281,7 @@ impl RiftInstallService {
     fn next_step(&self, state: InstallState) -> Result<Step, String> {
         if let Some(existing) = (self.find_existing)() {
             return Err(format!(
-                "Rift is already installed at {}. Build does not change it",
+                "Rift is already installed at {}. Build does not change it, so update or remove that copy yourself",
                 existing.display()
             ));
         }

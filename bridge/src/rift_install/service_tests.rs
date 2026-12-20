@@ -68,8 +68,12 @@ async fn duplicate_requests_share_one_attempt_and_refresh_precedes_success() {
     });
     assert_eq!(service.status().action, Some(InstallAction::Install));
 
-    let first = service.request(DEVICE, RIFT_VERSION).unwrap();
-    let second = service.request(DEVICE, RIFT_VERSION).unwrap();
+    let first = service
+        .request(DEVICE, RIFT_VERSION, InstallAction::Install)
+        .unwrap();
+    let second = service
+        .request(DEVICE, RIFT_VERSION, InstallAction::Install)
+        .unwrap();
     assert_eq!(first.state, InstallState::Downloading);
     assert_eq!(second.action, None);
 
@@ -85,7 +89,9 @@ async fn a_failed_attempt_says_why_and_is_offered_again() {
     let home = tempfile::tempdir().unwrap();
     let (service, _server) = fixture(home.path(), |_| ResponseTemplate::new(503)).await;
 
-    service.request(DEVICE, RIFT_VERSION).unwrap();
+    service
+        .request(DEVICE, RIFT_VERSION, InstallAction::Install)
+        .unwrap();
     let failed = settled(&service).await;
 
     assert_eq!(failed.state, InstallState::Failed);
@@ -131,7 +137,7 @@ async fn an_existing_rift_unsupported_machine_or_storage_is_explained_and_refuse
         assert_eq!(status.action, None);
         assert!(status.reason.unwrap().contains(expected));
         assert!(matches!(
-            service.request(DEVICE, RIFT_VERSION),
+            service.request(DEVICE, RIFT_VERSION, InstallAction::Install),
             Err(RequestError::NotOffered(_))
         ));
     }
@@ -146,11 +152,11 @@ async fn a_confirmation_for_another_version_or_device_starts_nothing() {
     })
     .await;
     assert_eq!(
-        service.request(DEVICE, "0.0.1"),
+        service.request(DEVICE, "0.0.1", InstallAction::Install),
         Err(RequestError::VersionChanged)
     );
     assert_eq!(
-        service.request("device-2", RIFT_VERSION),
+        service.request("device-2", RIFT_VERSION, InstallAction::Install),
         Err(RequestError::OtherDevice)
     );
     assert_eq!(service.status().state, InstallState::Idle);
@@ -178,7 +184,9 @@ async fn a_failed_recheck_keeps_the_install_and_retries_without_downloading() {
         }
     });
     let placed = managed_bin_dir(home.path()).join("rift");
-    service.request(DEVICE, RIFT_VERSION).unwrap();
+    service
+        .request(DEVICE, RIFT_VERSION, InstallAction::Install)
+        .unwrap();
 
     for (state, expected) in [
         (InstallState::RefreshFailed, "settings were not refreshed"),
@@ -190,11 +198,70 @@ async fn a_failed_recheck_keeps_the_install_and_retries_without_downloading() {
         assert_eq!(status.action, Some(InstallAction::Check));
         assert!(status.error.unwrap().contains(expected));
         assert_eq!(std::fs::read(&placed).unwrap(), PROGRAM);
-        let retried = service.request(DEVICE, RIFT_VERSION).unwrap();
+        let retried = service
+            .request(DEVICE, RIFT_VERSION, InstallAction::Check)
+            .unwrap();
         assert_eq!(retried.action, None);
     }
 
     assert_eq!(settled(&service).await.state, InstallState::Installed);
     assert_eq!(checks.load(Ordering::SeqCst), 4);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_whose_file_has_gone_is_refused_instead_of_downloading() {
+    let home = tempfile::tempdir().unwrap();
+    let (service, server) = fixture(home.path(), |a| {
+        ResponseTemplate::new(200).set_body_bytes(a)
+    })
+    .await;
+
+    assert_eq!(
+        service.request(DEVICE, RIFT_VERSION, InstallAction::Check),
+        Err(RequestError::StepChanged)
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_whose_file_has_gone_refreshes_availability_and_offers_the_install() {
+    let home = tempfile::tempdir().unwrap();
+    let (service, server) = fixture(home.path(), |a| {
+        ResponseTemplate::new(200).set_body_bytes(a)
+    })
+    .await;
+    let checks = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&checks);
+    service.set_recheck(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        async { Err(RecheckError::Check("Rift CLI was not found".into())) }
+    });
+    service
+        .request(DEVICE, RIFT_VERSION, InstallAction::Install)
+        .unwrap();
+    assert_eq!(settled(&service).await.state, InstallState::CheckFailed);
+    std::fs::remove_file(managed_bin_dir(home.path()).join("rift")).unwrap();
+
+    // The ended attempt no longer describes this device.
+    let gone = service.status();
+    assert_eq!((gone.state, gone.error), (InstallState::Idle, None));
+    assert_eq!(gone.action, Some(InstallAction::Install));
+
+    assert_eq!(
+        service.request(DEVICE, RIFT_VERSION, InstallAction::Check),
+        Err(RequestError::StepChanged)
+    );
+    assert_eq!(service.status().state, InstallState::Checking);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while service.status().state != InstallState::Idle {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the refresh ends");
+
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    assert_eq!(service.status().action, Some(InstallAction::Install));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

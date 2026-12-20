@@ -1,0 +1,27 @@
+//! The removal worker settles under the reclaim grant: it waits for a grant
+//! on any workspace the reclaim covers, and never for an unrelated one.
+
+use super::probe_grants::routed_reclaim;
+use super::revalidation::{link_task, reclaim_events};
+use super::*;
+
+#[test]
+fn reclaim_removal_settles_while_a_sibling_grant_is_held() {
+    let fixture = Fixture::new();
+    link_task(&fixture, &fixture.alias);
+    super::super::finish(&fixture.state, &fixture.first_task);
+    let (root, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let reclaiming = routed_reclaim(&fixture);
+    let sibling = hold_workspace(&fixture, &fixture.independent);
+
+    let answer = reclaiming().recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["result"]["deleted"], true, "{answer}");
+    assert!(!root.exists() && !checkout.exists());
+    assert_eq!(reclaim_events(&fixture), 1);
+    let app = fixture.state.lock();
+    drop(sibling);
+    let app = app.unwrap();
+    assert!(app.workspaces.get(&fixture.root).is_none());
+    assert!(app.workspaces.get(&fixture.alias).is_none());
+}

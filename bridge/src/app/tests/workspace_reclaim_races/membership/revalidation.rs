@@ -47,14 +47,14 @@ fn edit_checkout(checkout: &Path) -> PathBuf {
     file
 }
 
-fn reclaim_events(fixture: &Fixture) -> usize {
+pub(super) fn reclaim_events(fixture: &Fixture) -> usize {
     fixture.store.load_tracker_timeline(&fixture.first_task).unwrap()
         .iter().filter(|entry| matches!(
             entry, TimelineEntry::Event(event) if event.kind == TaskEventKind::WorkspaceReclaimed
         )).count()
 }
 
-fn link_task(fixture: &Fixture, workspace: &str) {
+pub(super) fn link_task(fixture: &Fixture, workspace: &str) {
     let linked = fixture
         .start_link(&fixture.first_task, workspace)
         .recv_timeout(ANSWER_TIMEOUT)

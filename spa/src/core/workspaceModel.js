@@ -1,4 +1,4 @@
-import { workspaceFailedText } from "./text.js";
+import { workspaceFailedText, workspaceRecoveryText } from "./text.js";
 
 export function directoryId(directory) {
   return directory?.source_id || directory?.id || null;
@@ -61,12 +61,29 @@ export const workspaceDisplayName = (workspace, fallback = "Workspace") =>
 const workspaceFailure = (workspace) =>
   (workspace?.directories || []).map((directory) => directory.error).find(Boolean) || "";
 
+/** The states that stand in the way of the work, each in its own wording
+ * (core/text.js). Such a workspace has nothing else to say for itself: a work
+ * summary beside one of these would read as if the work were reachable. */
+const TROUBLE_TEXT = new Map([
+  ["failed", (workspace) => workspaceFailedText(workspaceFailure(workspace))],
+  ["recovery_blocked", () => workspaceRecoveryText],
+]);
+
+/** What went wrong with a workspace, or "" where nothing did. */
+export const workspaceTroubleText = (workspace) => TROUBLE_TEXT.get(workspace?.status)?.(workspace) || "";
+
+/** Whether the bridge is holding this workspace's files aside for somebody to
+ * recover by hand. Its files can be read, and the bridge refuses every change
+ * to the workspace itself: rename, lock, directories, review, Retry, Done and
+ * delete. */
+export const workspaceRecoveryBlocked = (workspace) => workspace?.status === "recovery_blocked";
+
 /** What a workspace's state says wherever it is listed — the rail's rows and
- * the toolbar's switcher. The bridge's own word for every state it reports; for
- * a checkout it could not build, the one failure wording (core/text.js), so the
- * two lists never disagree about the same workspace. */
+ * the toolbar's switcher. The bridge's own word for a state that is going
+ * well; for one that is not, the one wording above, so the two lists never
+ * disagree about the same workspace. */
 export const workspaceStatusText = (workspace) =>
-  (workspace?.status === "failed" ? workspaceFailedText(workspaceFailure(workspace)) : workspace?.status) || "";
+  workspaceTroubleText(workspace) || workspace?.status || "";
 
 /** Whether an old synthetic workspace stands on the project's source checkout.
  * Original sources are a shared place to work on the project workspace; they

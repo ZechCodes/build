@@ -16,7 +16,7 @@ import { workspaceEntries } from "./inbox.js";
 import { navigationCatalog, projectWorkspaceInventory } from "./navigationModel.js";
 import { stampWorkspace } from "./feedMerge.js";
 import { routeProjectKey } from "./deviceKey.js";
-import { workspaceStatusText } from "./workspaceModel.js";
+import { workspaceRecoveryBlocked, workspaceStatusText } from "./workspaceModel.js";
 import { humanBytes, lifecycleView, workspaceCanBeMeasured } from "./workspaceLifecycle.js";
 
 /** The branch a workspace is standing on: the first of its sources that is on
@@ -72,7 +72,9 @@ const pageRow = (entry, workspace, measuresSizes) => ({
   status: workspace?.status || "",
   statusText: workspaceStatusText(workspace),
   // The reclaim service's verdict (#135): null until it has one worth saying.
-  lifecycle: lifecycleView(workspace?.lifecycle),
+  // One measured before the workspace was set aside for manual recovery no
+  // longer describes it.
+  lifecycle: workspaceRecoveryBlocked(workspace) ? null : lifecycleView(workspace?.lifecycle),
   sizeBytes: sizeOf(workspace),
   sizeText: sizeText(sizeOf(workspace), sizeComing(workspace, measuresSizes)),
   sizePending: sizeComing(workspace, measuresSizes),

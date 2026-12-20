@@ -10,12 +10,15 @@ use crate::changes::BoardLists;
 use crate::timing::LoggedAppLock;
 use crate::worktree::{ExternalWorktree, WorktreeManager};
 
-use super::super::board_index::{CachePublication, ScanResult, ScanTotals};
+use super::super::board_index::{
+    CachePublication, Displaced, ScanResult, ScanTotals, StoredRefresh,
+};
 pub(in crate::app) use super::super::board_index::{
     DiffCacheEntry, DiffCacheKey, ExternalScanCache,
 };
 use super::super::snapshot_projection::incremental::PeriodicProjection;
 use super::super::{AppMutex, AppState, CacheEffect, OffLockJob, RefreshClaim};
+use super::refresh_install_timing::{dispose, Disposal, RefreshInstallTiming};
 use super::summary_apply_timing::{SummaryApplyPhase, SummaryApplyTiming};
 
 /// External-worktree scans are refreshed at most this often per project; the
@@ -45,6 +48,15 @@ enum InstalledRefresh {
     Settled(Option<ScanResult>),
 }
 
+/// One diff-refresh install: what is left to publish, how long it took and
+/// what it displaced, to be freed once the app guard is released.
+struct InstalledDiffRefresh {
+    installed: InstalledRefresh,
+    install: RefreshInstallTiming,
+    summary: Option<SummaryApplyTiming>,
+    displaced: Displaced,
+}
+
 fn scan_result_suffix(result: Option<ScanResult>) -> &'static str {
     match result {
         Some(ScanResult::Unchanged) => " scan_result=unchanged",
@@ -61,6 +73,8 @@ struct RefreshSettlement {
     result: Option<ScanResult>,
     totals: Option<ScanTotals>,
     summary: Option<SummaryApplyTiming>,
+    install: RefreshInstallTiming,
+    disposal: Option<Disposal>,
 }
 
 impl std::fmt::Display for RefreshSettlement {
@@ -75,6 +89,10 @@ impl std::fmt::Display for RefreshSettlement {
         }
         if let Some(summary) = self.summary {
             write!(f, "{summary}")?;
+        }
+        write!(f, "{}", self.install)?;
+        if let Some(disposal) = self.disposal {
+            write!(f, "{disposal}")?;
         }
         Ok(())
     }
@@ -111,47 +129,41 @@ impl OffLockJob for DiffRefreshJob {
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
     ) {
-        let (run_id, changed_at, projection) = {
-            // A discarded scan still logs the current totals, even with no entry.
-            let external_scan = claim.is_external_scan();
-            let suffix = std::cell::Cell::new(RefreshSettlement::default());
-            let mut app = LoggedAppLock::lock_job_with_suffix(
-                state,
-                Self::APPLY_LABEL,
-                label,
-                "apply",
-                || suffix.get(),
-            );
-            let (installed, summary) = app.install_diff_refresh(claim, entry);
-            let run_id = match installed {
-                InstalledRefresh::RunStatChanged(run_id) => run_id,
-                InstalledRefresh::Settled(scan_result) => {
-                    suffix.set(RefreshSettlement {
-                        result: scan_result,
-                        totals: external_scan.then(|| app.board.diff().scan_totals()),
-                        summary,
-                    });
-                    return;
-                }
-            };
-            if !app.snapshot_projection_initialized() {
-                app.note_entity_settled(&run_id);
-                return;
+        // A discarded scan still logs the current totals, even with no entry.
+        let external_scan = claim.is_external_scan();
+        let suffix = std::cell::Cell::new(RefreshSettlement::default());
+        let mut app =
+            LoggedAppLock::lock_job_with_suffix(state, Self::APPLY_LABEL, label, "apply", || {
+                suffix.get()
+            });
+        let InstalledDiffRefresh {
+            installed,
+            install,
+            summary,
+            displaced,
+        } = app.install_diff_refresh(claim, entry);
+        let (result, follow_up) = match installed {
+            InstalledRefresh::Settled(result) => (result, None),
+            InstalledRefresh::RunStatChanged(run_id) => {
+                (None, run_stat_follow_up(&mut app, run_id))
             }
-            app.mark_post_attention_snapshot_owner_pending(&run_id);
-            let Some(projection) = capture_run_stat_projection(&app) else {
-                // A borrowed owner prevents a complete capture. Keep the
-                // dirty receipt for the next eligible publisher.
-                return;
-            };
-            let changed_at = app
-                .board
-                .diff()
-                .run_stat_changed_at(&run_id)
-                .expect("the changed stat was installed under this guard");
-            (run_id, changed_at, projection)
         };
-        publish_run_stat_projection(state, label, &run_id, changed_at, projection);
+        let settlement = RefreshSettlement {
+            result,
+            totals: external_scan.then(|| app.board.diff().scan_totals()),
+            summary,
+            install,
+            disposal: None,
+        };
+        app.release_then(|| {
+            suffix.set(RefreshSettlement {
+                disposal: Some(dispose(displaced)),
+                ..settlement
+            });
+        });
+        if let Some((run_id, changed_at, projection)) = follow_up {
+            publish_run_stat_projection(state, label, &run_id, changed_at, projection);
+        }
     }
 
     fn abandon(state: &mut AppState, claim: RefreshClaim) {
@@ -162,6 +174,28 @@ impl OffLockJob for DiffRefreshJob {
 struct RunStatProjection {
     inputs: PeriodicProjection,
     stat_versions: Vec<(String, Option<Instant>)>,
+}
+
+/// A changed run stat's projection, captured under the install guard for
+/// publication after it. `None` when there is nothing to publish off-lock.
+fn run_stat_follow_up(
+    app: &mut AppState,
+    run_id: String,
+) -> Option<(String, Instant, RunStatProjection)> {
+    if !app.snapshot_projection_initialized() {
+        app.note_entity_settled(&run_id);
+        return None;
+    }
+    app.mark_post_attention_snapshot_owner_pending(&run_id);
+    // A borrowed owner prevents a complete capture. Keep the dirty receipt
+    // for the next eligible publisher.
+    let projection = capture_run_stat_projection(app)?;
+    let changed_at = app
+        .board
+        .diff()
+        .run_stat_changed_at(&run_id)
+        .expect("the changed stat was installed under this guard");
+    Some((run_id, changed_at, projection))
 }
 
 fn capture_run_stat_projection(app: &AppState) -> Option<RunStatProjection> {
@@ -722,9 +756,13 @@ impl AppState {
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
     ) {
-        if let (InstalledRefresh::RunStatChanged(run_id), _) =
-            self.install_diff_refresh(claim, entry)
-        {
+        let InstalledDiffRefresh {
+            installed,
+            displaced,
+            ..
+        } = self.install_diff_refresh(claim, entry);
+        drop(displaced);
+        if let InstalledRefresh::RunStatChanged(run_id) = installed {
             self.publish_owner_snapshot_projection(&run_id);
             self.note_entity_settled(&run_id);
         }
@@ -735,34 +773,53 @@ impl AppState {
         &mut self,
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
-    ) -> (InstalledRefresh, Option<SummaryApplyTiming>) {
-        if !matches!(entry, Some(DiffCacheEntry::WorkspaceSummary { .. })) {
-            let (installed, effects) = self.install_refresh_entry(claim, entry);
-            self.apply_cache_effects(effects);
-            return (installed, None);
-        }
-        let mut timing = SummaryApplyTiming::default();
-        let (installed, effects) = timing.measure(SummaryApplyPhase::CacheInstall, || {
-            self.install_refresh_entry(claim, entry)
-        });
-        if effects.is_empty() {
-            self.apply_cache_effects(effects);
+    ) -> InstalledDiffRefresh {
+        let is_summary = matches!(entry, Some(DiffCacheEntry::WorkspaceSummary { .. }));
+        let mut summary = SummaryApplyTiming::default();
+        let (installed, effects, install, displaced) = summary
+            .measure(SummaryApplyPhase::CacheInstall, || {
+                self.install_refresh_entry(claim, entry)
+            });
+        if is_summary && !effects.is_empty() {
+            self.note_workspace_summary_refresh(&mut summary);
         } else {
-            self.note_workspace_summary_refresh(&mut timing);
+            self.apply_cache_effects(effects);
         }
-        (installed, Some(timing))
+        InstalledDiffRefresh {
+            installed,
+            install,
+            summary: is_summary.then_some(summary),
+            displaced,
+        }
     }
 
     fn install_refresh_entry(
         &mut self,
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
-    ) -> (InstalledRefresh, Vec<CacheEffect>) {
-        let publication = self
-            .board
-            .diff_mut()
-            .publish_refresh(claim, entry, Instant::now());
-        self.install_cache_publication(publication)
+    ) -> (
+        InstalledRefresh,
+        Vec<CacheEffect>,
+        RefreshInstallTiming,
+        Displaced,
+    ) {
+        let mut timing = RefreshInstallTiming::default();
+        let settled = timing.measure_claim(|| self.board.diff_mut().settle_claim(claim));
+        let (stored, installed, effects, committed) = timing.measure_store(|| {
+            let stored = match settled {
+                Ok(()) => self.board.diff_mut().store_refreshed(entry, Instant::now()),
+                Err(outcome) => StoredRefresh::discarded(outcome, entry),
+            };
+            let StoredRefresh {
+                publication,
+                outcome,
+                displaced,
+            } = stored;
+            let (installed, effects, committed) = self.install_cache_publication(publication);
+            (outcome, installed, effects, displaced.or(committed))
+        });
+        timing.outcome = stored;
+        (installed, effects, timing, committed)
     }
 
     fn note_workspace_summary_refresh(&self, timing: &mut SummaryApplyTiming) {
@@ -897,7 +954,8 @@ impl AppState {
     }
 
     fn finish_cache_publication(&mut self, publication: CachePublication) -> Vec<CacheEffect> {
-        let (installed, effects) = self.install_cache_publication(publication);
+        let (installed, effects, displaced) = self.install_cache_publication(publication);
+        drop(displaced);
         if let InstalledRefresh::RunStatChanged(run_id) = installed {
             self.publish_owner_snapshot_projection(&run_id);
             self.note_entity_settled(&run_id);
@@ -908,16 +966,24 @@ impl AppState {
     fn install_cache_publication(
         &mut self,
         publication: CachePublication,
-    ) -> (InstalledRefresh, Vec<CacheEffect>) {
+    ) -> (InstalledRefresh, Vec<CacheEffect>, Displaced) {
         match publication {
             CachePublication::Settled {
                 effects,
                 scan_result,
-            } => (InstalledRefresh::Settled(scan_result), effects),
+            } => (
+                InstalledRefresh::Settled(scan_result),
+                effects,
+                Displaced::default(),
+            ),
             CachePublication::RunStatChanged(pending) => {
                 let run_id = pending.run_id().to_owned();
-                self.board.diff_mut().commit_changed_run_stat(pending);
-                (InstalledRefresh::RunStatChanged(run_id), Vec::new())
+                let displaced = self.board.diff_mut().commit_run_stat(pending);
+                (
+                    InstalledRefresh::RunStatChanged(run_id),
+                    Vec::new(),
+                    displaced,
+                )
             }
         }
     }

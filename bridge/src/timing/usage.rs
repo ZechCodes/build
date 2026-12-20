@@ -269,7 +269,10 @@ mod tests {
         });
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains(" runq_ms=3.5 nvcsw="), "{lines:?}");
-        assert!(lines[1].contains(" runq_ms=unavailable nvcsw="), "{lines:?}");
+        assert!(
+            lines[1].contains(" runq_ms=unavailable nvcsw="),
+            "{lines:?}"
+        );
         assert!(RUNQ_SAMPLES.get().is_empty());
     }
 

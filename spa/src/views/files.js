@@ -35,6 +35,7 @@ import { esc, pickAFileText } from "../core/text.js";
 import { directoryCacheId, syncWalksCheckout } from "../core/directoryScope.js";
 import { directoryPageParams, fileTouchedByHint, normalizedDirectoryHint } from "../core/directoryPages.js";
 import { createDirectoryWatcher } from "../core/directoryWatcher.js";
+import { contextFor } from "../core/deviceContexts.js";
 import { deviceSession } from "../core/deviceReconnect.js";
 import { lazyViewReadsEnabled } from "../core/scopedSyncRuntime.js";
 import { deleteCachedIfUnwritten, readCached, recordWriteOf, subscribeCache } from "../core/localCache.js";
@@ -61,7 +62,7 @@ import { locateRooted, mountFileRoots, rootedKey } from "../core/fileRoots.js";
 import { mountFileTabs } from "../core/fileTabs.js";
 import { attachMediaSource, createMediaBody, releaseMediaSource } from "../core/mediaBlob.js";
 import { requestPriorityFields } from "../core/readRequests.js";
-import { bridgeCapabilities } from "../core/changeEvents.js";
+import { bridgeAdapter, bridgeCapabilities } from "../core/changeEvents.js";
 import { mountFilesUploads } from "../core/filesUploads.js";
 import { registerSyncRead, syncPaneShown } from "../core/syncVisibleScopes.js";
 import { trailingRead } from "../core/trailingRead.js";
@@ -904,7 +905,8 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     readsForItself: () => rootReadsForItself(root),
     keepHeldOnError: Boolean(root.scope?.project_id) || lazyViewReadsEnabled(cacheScope?.deviceId),
     listDirectory: (dir, continuation) => callRpc("fs.tree", { ...root.scope, path: dir, ...directoryPageParams(cacheScope?.deviceId, continuation) }),
-    watchDirectory: (visible, onVisible) => createDirectoryWatcher({ deviceId: cacheScope?.deviceId, visible, onVisible,
+    readOpening: () => contextFor(cacheScope?.deviceId)?.greeted ?? bridgeAdapter(cacheScope?.deviceId),
+    watchDirectory: (visible, onVisible, onHidden) => createDirectoryWatcher({ deviceId: cacheScope?.deviceId, visible, onVisible, onHidden,
       scopeOf: () => root.scope, entityIdOf: () => rootAddress(root, "tree", "")?.entityId,
       active: () => !disposed && Boolean(cacheScope?.active()),
     }),

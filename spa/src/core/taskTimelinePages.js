@@ -6,6 +6,7 @@ import { cachedTaskComments, copyCommentSecrets, hydrateTimelineSecrets, taskSec
 import { bridgeCapabilities } from "./changeEvents.js";
 import { mergeCachedAtomically } from "./localCache.js";
 import { contextFor, whenGreeted } from "./deviceContexts.js";
+import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "./sessionRpc.js";
 import { attachTaskTimelineAnchors, sameTimelineAskCoverage, taskTimelineFields } from "./taskTimelineWindow.js";
 export { mergeTaskTimeline } from "./taskTimelineWindow.js";
 
@@ -39,7 +40,7 @@ function sendSecretDetail(options, stands) {
   const assertCurrent = () => {
     if (!current()) throw new Error("This task's session changed before reading its secret attachments.");
   };
-  const answer = options.callRpc("tasks.secretDetail", pagedParams(options.taskId, options), { assertCurrent });
+  const answer = options.callRpc("tasks.secretDetail", pagedParams(options.taskId, options), { assertCurrent, ...(options.signal ? { signal: options.signal } : {}) });
   return { legacy: false, secretDetail: true, answer, current };
 }
 
@@ -50,11 +51,12 @@ function sendTaskDetail(options, stands) {
   if (options.secretOnly) return null;
   const params = anchor ? taskTimelineAnchorReadParams(deviceId, taskId, anchor) : taskDetailReadParams(deviceId, taskId, before);
   const legacy = !params?.timeline_paged;
-  return { legacy, answer: options.callRpc("tasks.get", params || { task_id: taskId }), current: stands };
+  const args = options.signal ? [{ signal: options.signal }] : [];
+  return { legacy, answer: options.callRpc("tasks.get", params || { task_id: taskId }, ...args), current: stands };
 }
 
 /** Select request shape under the same greeting that owns its cache write. */
-export async function requestTaskDetail({ active = () => true, ...options }) {
+async function readTaskDetail({ active, ...options }) {
   const context = contextFor(options.deviceId);
   const direct = () => !contextFor(options.deviceId);
   const request = context ? await whenGreeted(context, (stands) => sendTaskDetail({ ...options, active }, stands))
@@ -68,9 +70,38 @@ export async function requestTaskDetail({ active = () => true, ...options }) {
   return { answer, legacy: sent.legacy, secretDetail: sent.secretDetail === true, accept };
 }
 
+// Older history is serialized per visit. Bound the greeting wait as well
+// as the RPC so a stalled request cannot indefinitely hold the retry button.
+async function readOlderTaskDetail(options) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("The bridge did not answer the older history request before the deadline.");
+      controller.abort(error);
+      reject(error);
+    }, DEFAULT_RPC_TIMEOUT_MS + ANSWER_TIMEOUT_MS);
+  });
+  const { signal } = controller;
+  try {
+    return await Promise.race([
+      readTaskDetail({ ...options, signal, active: () => !signal.aborted && options.active() }),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function requestTaskDetail({ active = () => true, ...options }) {
+  const request = { ...options, active };
+  return options.before ? readOlderTaskDetail(request) : readTaskDetail(request);
+}
+
 const sameGeneration = (held, answer) => (!held?.timeline_incarnation || held.timeline_incarnation === answer?.timeline_incarnation)
   && sameTimelineAskCoverage(held, answer);
-const validPage = (address, answer) => answer?.task?.id === address.sub && Array.isArray(answer.timeline);
+const validPage = (address, answer) => answer?.task?.id === address.sub && Array.isArray(answer.timeline)
+  && (!answer.task.project_id || answer.task.project_id === address.entityId);
 
 export function prependTaskTimeline(address, before, answer, accept = () => true) {
   return mergeCachedAtomically(address, (held) => {

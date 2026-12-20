@@ -512,3 +512,73 @@ describe("bounded exact repair reads", () => {
     expect(call.mock.calls.filter(([, params]) => params.limit === 1)).toHaveLength(REPAIRED_THREAD_ITEMS - 1);
   });
 });
+
+describe("overlapping thread pages", () => {
+  const page = (first, last) => ({
+    items: Array.from({ length: last - first + 1 }, (_, index) => message(first + index, "reply")),
+    has_more: true, thread_last_sequence: last,
+  });
+
+  it("joins overlapping ranges while preserving a push edit and a pending send", async () => {
+    const pending = { type: "message", data: { provisional: true, operation_id: "pending", role: "user", body: "draft" } };
+    await cache.writeCached(address, { ...windowAt(message(1, "opening")), items: [message(1, "opening"), pending] });
+    const late = Promise.withResolvers();
+    const sent = Promise.withResolvers();
+    const request = { ...address, conversationId: address.sub };
+    const earlier = syncThreadWindow({ ...request, call: async () => {
+      sent.resolve();
+      return late.promise;
+    } });
+    await sent.promise;
+    await syncThreadWindow({ ...request, call: async () => page(151, 250) });
+    const newer = (await cache.readCached(address)).value;
+    const edited = { ...message(175, "push edit"), data: { ...message(175, "push edit").data, updated_sequence: 251 } };
+    await cache.writeCached(address, {
+      ...newer, deliveredSequence: 251,
+      items: newer.items.map((item) => item.data.sequence === 175 ? edited : item),
+    });
+    late.resolve(page(101, 200));
+    await earlier;
+    expect((await cache.readCached(address)).value).toMatchObject({
+      items: [...page(101, 250).items.map((item) => item.data.sequence === 175 ? edited : item), pending],
+      deliveredSequence: 251, olderItemsRemain: true,
+    });
+  });
+
+  it.each([false, true])("keeps Earlier above the missing middle page (reverse=%s)", async (reverse) => {
+    await cache.writeCached(address, windowAt(message(1, "opening")));
+    const replies = [Promise.withResolvers(), Promise.withResolvers()];
+    const sent = [Promise.withResolvers(), Promise.withResolvers()];
+    const reads = replies.map((reply, index) => syncThreadWindow({
+      ...address, conversationId: address.sub,
+      call: async (_method, params) => {
+        sent[index].resolve(params.after_sequence);
+        return reply.promise;
+      },
+    }));
+    expect(await Promise.all(sent.map(({ promise }) => promise))).toEqual([1, 1]);
+    const pages = [page(101, 200), page(301, 400)];
+    for (const index of reverse ? [1, 0] : [0, 1]) {
+      replies[index].resolve(pages[index]);
+      await reads[index];
+    }
+    const held = (await cache.readCached(address)).value;
+    expect(held.items).toEqual(pages[1].items);
+    expect(held.deliveredSequence).toBe(400);
+    expect(held.olderItemsRemain).toBe(true);
+    const { createThreadCache } = await import("../src/core/thread.js");
+    const { createAgentRailContext } = await import("../src/core/agentRailContext.js");
+    const thread = createThreadCache();
+    thread.seedWindow(held);
+    const call = vi.fn(async (_method, params) => {
+      expect(params.before_sequence).toBe(301);
+      return page(201, 300);
+    });
+    const rail = createAgentRailContext({ kind: "workspace", workspaceId: "workspace-1" });
+    await rail.olderPage(call, { address, entityId: address.entityId, beforeSequence: thread.olderPageParam().before_sequence });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect((await cache.readCached(address)).value).toMatchObject({
+      items: [...page(201, 300).items, ...pages[1].items], deliveredSequence: 400, olderItemsRemain: true,
+    });
+  });
+});

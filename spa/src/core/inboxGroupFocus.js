@@ -4,7 +4,7 @@
 // row in another group, or hide the action that was just used. Focus follows
 // in the same task, so the next key lands where the reader expects.
 
-const STOPS = ".conversation-heading, .conversation-row button";
+const STOPS = ".conversation-heading, .conversation-row [data-conversation-key]";
 const STEPS = Object.freeze({
   ArrowDown: (stops, at) => stops[at + 1],
   ArrowUp: (stops, at) => stops[at - 1],

@@ -425,7 +425,7 @@ it("leaves legacy matches beyond the bounded key window for normal canonical rec
   await flush();
   expect(titles()).toEqual([]);
   expect(notifyError).not.toHaveBeenCalled();
-  expect(durable.wake).toHaveBeenCalled();
+  expect(durable.register).toHaveBeenCalled();
   await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", canonical,
     trackerCache.tasksRecord([task({ id: "canonical-window", title: "Canonical recovery result", labels: ["Zzz"] })], columns(), 6000));
   await vi.waitFor(() => expect(titles()).toEqual(["Canonical recovery result"]));
@@ -2251,7 +2251,12 @@ it("durable ownership registers the query and prevents mounted legacy list write
   expect(durable.register).toHaveBeenCalledWith(expect.objectContaining({ deviceId: "dev-1", projectId: "proj-1",
     scope: expect.objectContaining({ kind: "project_tasks", project_id: "proj-1" }) }));
   expect(listed("tasks.list")).toHaveLength(0);
-  expect(durable.wake).toHaveBeenCalled();
+  const projectWakes = () => durable.wake.mock.calls.filter(([, matches]) =>
+    matches({ kind: "project_tasks", project_id: "proj-1", filters: { state: "open" } }));
+  expect(projectWakes()).toHaveLength(0);
+  watchers.find(({ entity, kinds }) => entity === "proj-1" && kinds.includes("tasks")).refresh();
+  await flush();
+  expect(projectWakes()).toHaveLength(0);
   pane.dispose(); pane = null;
   expect(durable.release).toHaveBeenCalled();
 });

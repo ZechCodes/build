@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
-// #273: the Workspaces tab asks its machine for every workspace's size once
-// when it opens, and paints from the cache as the sizes arrive. A row with no
+// The Workspaces tab asks for missing or old sizes and paints the cached
+// values while measurements are queued. A row with no
 // size yet shows a quiet placeholder on a machine that will send one; the
 // greeting that says so is the real one (fixtures/api/v1/session.hello.json),
 // through the real greeting path into the real cache.
@@ -62,9 +62,9 @@ const workspace = (id, extra = {}) => ({
   ...extra,
 });
 const project = { id: "proj-1", project_id: "proj-1", name: "Build", deviceId: "dev-1", projectKey: "dev-1/proj-1" };
-const sized = (bytes) => ({
+const sized = (bytes, measuredAt = 1) => ({
   measured_at_ms: 0, last_activity_ms: null, idle: false, reclaimable: false, holds: [], tasks: [],
-  dirty_files: 0, unpushed_commits: 0, behind_commits: 0, size_bytes: bytes, size_measured_at_ms: 1,
+  dirty_files: 0, unpushed_commits: 0, behind_commits: 0, size_bytes: bytes, size_measured_at_ms: measuredAt,
   pruned_bytes: 0, pruned_at_ms: null, noticed_at_ms: null,
 });
 
@@ -90,6 +90,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   App.viewDispose?.();
   App.viewDispose = null;
   stopShell();
@@ -107,6 +108,80 @@ const open = async () => {
 const pressRailTab = (tab) => document.querySelector(`#dir-rail [data-tab="${tab}"]`).click();
 const sizeAsks = () => call.mock.calls.filter(([method]) => method === "workspace.measure_sizes");
 const sizes = () => [...document.querySelectorAll("[data-workspace] .project-size")].map((cell) => cell.textContent);
+
+const NOW = 1_800_000_000_000;
+const fresh = (id, bytes = 0) => workspace(id, { lifecycle: sized(bytes, NOW - 299_999) });
+
+it("paints cached sizes immediately on five fresh returns without a size request", async () => {
+  vi.setSystemTime(NOW);
+  snapshot.workspaces = [
+    fresh("ws-1", 3_000_000_000),
+    fresh("ws-2"),
+    workspace("ws-3", { managed: false }),
+    workspace("ws-4", { status: "finished" }),
+    workspace("ws-5", { deviceId: "dev-2", projectKey: "dev-2/proj-1", workspaceKey: "dev-2/ws-5" }),
+  ];
+  await greet(greeting);
+  App.route = { ...App.route, tab: "tasks" };
+  await open();
+
+  for (let visit = 0; visit < 5; visit += 1) {
+    pressRailTab("workspaces");
+    expect(sizes().filter(Boolean).sort()).toEqual(["0 B", "3.0 GB"]);
+    await flush();
+    pressRailTab("tasks");
+  }
+  expect(sizeAsks()).toEqual([]);
+});
+
+it.each([
+  ["missing bytes", sized(null, NOW - 1)],
+  ["missing timestamp", sized(10, null)],
+  ["stale at the window boundary", sized(10, NOW - 300_000)],
+  ["future timestamp", sized(10, NOW + 1)],
+])("asks when a single eligible row has %s", async (_reason, lifecycle) => {
+  vi.setSystemTime(NOW);
+  snapshot.workspaces = [fresh("ws-1"), workspace("ws-2", { lifecycle })];
+  await greet(greeting);
+  await open();
+  expect(sizeAsks()).toEqual([["workspace.measure_sizes", { project_id: "proj-1" }]]);
+});
+
+it("asks for a newly arrived workspace while preserving cached paint during the reply", async () => {
+  vi.setSystemTime(NOW);
+  snapshot.workspaces = [fresh("ws-1", 3_000_000_000)];
+  let release;
+  call.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+  await greet(greeting);
+  await open();
+  expect(sizeAsks()).toEqual([]);
+
+  snapshot.workspaces = [fresh("ws-1", 3_000_000_000), workspace("ws-2")];
+  deliver();
+  expect(sizes()[0]).toBe("3.0 GB");
+  expect(sizeAsks()).toHaveLength(1);
+  await vi.waitFor(() => expect(sizes()).toEqual(["3.0 GB", "—"]));
+
+  snapshot.workspaces[1] = fresh("ws-2", 2_000_000_000);
+  deliver();
+  expect(sizes()).toEqual(["3.0 GB", "2.0 GB"]);
+  release({ queued: ["ws-2"] });
+  await flush();
+  expect(sizes()).toEqual(["3.0 GB", "2.0 GB"]);
+  expect(sizeAsks()).toHaveLength(1);
+});
+
+it("rechecks cached freshness when the routed device greets", async () => {
+  vi.setSystemTime(NOW);
+  await open();
+  expect(sizeAsks()).toEqual([]);
+
+  snapshot.workspaces = [fresh("ws-1"), fresh("ws-2")];
+  deliver();
+  await greet(greeting);
+  await flush();
+  expect(sizeAsks()).toEqual([]);
+});
 
 it("asks the machine once for the project's sizes on a deep link to the tab", async () => {
   await greet(greeting);

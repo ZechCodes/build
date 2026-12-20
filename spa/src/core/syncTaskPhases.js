@@ -2,11 +2,10 @@
 // inbox phase. Both phases use the sync layer's task-read serialization;
 // pages still land, read back and fold through trackerPages' authority rules.
 import { readProjectColumns } from "./projectColumnsCache.js";
-import { deviceScopedSyncOwns, projectScopedSyncOwns, scopedSyncWriter, wakeScopedSync } from "./scopedSyncRuntime.js";
+import { deviceScopedSyncOwns, projectScopedSyncOwns } from "./scopedSyncRuntime.js";
 import { createTaskPagePull, foldTasksPage, pagesTasks } from "./trackerPages.js";
 import { captureTaskContentRead, observeTaskContent } from "./taskContentAuthority.js";
 import { tasksAddress, tasksRecord, writeTasksRecord } from "./trackerCache.js";
-import { refreshScopedProjectColumns } from "./scopedProjectColumns.js";
 import { writeListedUserSession } from "./userSessionCache.js";
 
 /** Continuations stay background even when the project's first page is shown. */
@@ -56,20 +55,14 @@ async function firstWithColumns(first, columns) {
   return reads[0].value;
 }
 
-const scopedProjectColumns = (context, projectId, ask, priority) => refreshScopedProjectColumns({
-  deviceId: context.deviceId, projectId, active: () => context.active() && scopedSyncWriter(),
-  callRpc: (method, params) => ask(context, method, params, priority, taskReadScope(context, projectId)),
-});
-
-function projectPhases(context, projectId, { ask, readReviews }) {
+function projectPhases(context, projectId, { ask, readReviews, scopedRecovery }) {
   let priority = "foreground";
   let pull = null;
   let firstPromise = null;
   let restPromise = null;
   const begin = () => {
     if (projectScopedSyncOwns(context.deviceId, projectId)) {
-      return Promise.all([wakeScopedSync(context.deviceId, (scope) => scope.project_id === projectId),
-        scopedProjectColumns(context, projectId, ask, priority)]).then(() => true);
+      return scopedRecovery.then(() => true);
     }
     const owner = context;
     const reading = { ...owner, active: () => owner.active() && !projectScopedSyncOwns(owner.deviceId, projectId) };

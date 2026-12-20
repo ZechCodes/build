@@ -575,7 +575,7 @@ function confirmSubscription(state, id, wire, watcher) {
   const deferred = state.deferred.delete(id);
   notifySubscriptionRefusal(state, id, watcher, null);
   announceHeld(state.deviceId, id);
-  if (watcher?.catchUpOnHold || uncertain || retried || deferred) refreshCoveredWatcher(state, watcher);
+  if (watcher?.catchUpOnHold || uncertain || retried || deferred) refreshCoveredWatcher(state, id, wire, watcher);
 }
 
 function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
@@ -595,11 +595,21 @@ function settleSubscription(state, id, wire, watcher, { outcome, refusal }) {
   scheduleSync(state.deviceId);
 }
 
-function refreshCoveredWatcher(state, watcher) {
+function confirmedWatcher(state, id, wire, watcher) {
+  if (id !== MOUNTED_THREAD_SUBSCRIPTION) return watchers.has(watcher) ? watcher : null;
+  // The reader can leave and return to this entity while admission is held.
+  // The current registration inherits the ACK when the wire scope is identical.
+  const wanted = desiredSubscriptions(state.deviceId).get(id);
+  return wanted && JSON.stringify(wanted.spec) === wire ? wanted.watcher : null;
+}
+
+function refreshCoveredWatcher(state, id, wire, watcher) {
   const call = state.call;
   void Promise.resolve().then(() => {
-    if (state.call !== call || !state.current() || !watchers.has(watcher)) return;
-    return watcher.catchUp ? watcher.catchUp() : deliver(watcher);
+    if (state.call !== call || !state.current()) return;
+    const current = confirmedWatcher(state, id, wire, watcher);
+    if (!current) return;
+    return current.catchUp ? current.catchUp() : deliver(current);
   }).catch((error) => console.warn("Subscription catch-up failed:", error));
 }
 
@@ -816,6 +826,8 @@ function withDefaults(registration, defaults) {
  * `onChanges(items)` receives the
  * items for the entities this surface stands for; without one, an item runs
  * `refresh` instead.
+ * `captureCoverage` gives onChanges a second argument, a guard for this
+ * delivery's currently held subscription and opening.
  * `catchUp` can read the affected cache records when coverage resumes.
  * `optional` marks subscriptions that give way first on bounded HTTPS openings.
  * `onSubscriptionRefused(code, { deviceId, subscriptionId })` reports a
@@ -939,7 +951,7 @@ const itemsFor = (watcher, items) =>
 
 /** Hand a watcher what moved. A surface with no `onChanges` has no key to
  *  compare, so the item only says something moved: refetch. */
-function deliverChanges(watcher, items) {
+function deliverChanges(watcher, items, coverage) {
   if (!watcher.onChanges) {
     deliver(watcher);
     return;
@@ -949,7 +961,8 @@ function deliverChanges(watcher, items) {
     return;
   }
   watcher.missed = false;
-  watcher.onChanges(items);
+  if (watcher.captureCoverage) watcher.onChanges(items, coverage);
+  else watcher.onChanges(items);
 }
 
 /** The revision the board item of this flush carries, or null for a flush
@@ -1012,6 +1025,17 @@ function invalidateReverseTaskPages(items, deviceId) {
   for (const projectId of projects) void invalidateTaskWaitingOnBlocks(deviceId, projectId);
 }
 
+// Unaddressed and replayed frames can still wake reads. Only the named,
+// currently held subscription can vouch for carried checkout observations.
+function captureCoverage(watcher, state, id) {
+  const call = state?.call;
+  const current = state?.current;
+  const wire = state?.live.get(id);
+  if (!wire || !specsOf(watcher).some((spec) => spec.subscription_id === id && JSON.stringify(spec) === wire)) return () => false;
+  return () => watchers.has(watcher) && state.call === call && state.current === current
+    && state.live.get(id) === wire && current();
+}
+
 function dispatchItems(payload, deviceId) {
   const list = (Array.isArray(payload.items) ? payload.items.filter(Boolean) : [])
     .filter((item) => !item.project_source || bridgeCapabilities(deviceId).changes.projectSources);
@@ -1021,7 +1045,8 @@ function dispatchItems(payload, deviceId) {
   for (const watcher of audienceFor(payload.subscription_id, deviceId)) {
     const mine = itemsFor(watcher, list);
     if (!mine.length || (watchesBoard(watcher) && !boardIsNews)) continue;
-    deliverChanges(watcher, mine);
+    const coverage = watcher.captureCoverage ? captureCoverage(watcher, bridgeFor(deviceId), idText(payload.subscription_id)) : undefined;
+    deliverChanges(watcher, mine, coverage);
   }
   scheduleSync(deviceId);
   return true;

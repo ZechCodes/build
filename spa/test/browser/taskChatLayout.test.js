@@ -156,7 +156,10 @@ it("keeps the title and the icons on one row in two columns, with no way back an
     expect(seen.overflowsSideways).toBe(false);
 
     // The shell changes layout without remounting: the same chat, the other header.
-    await page.evaluate(() => window.__chat.setHeader("single"));
+    await page.evaluate(() => {
+      document.body.dataset.layout = "one";
+      window.__chat.setHeader("single");
+    });
     const single = await page.evaluate(boxes);
     expect(single.back).not.toBeNull();
     expect(single.title.top).toBeGreaterThanOrEqual(single.back.bottom);

@@ -18,7 +18,7 @@ export function directoryWatchSpec(scope, deviceId) {
   return { entity: scope.project_id || null, kinds: [chooseFilePushKind(deviceId)] };
 }
 
-export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active = () => true, visible = () => true, onVisible = () => {} }) {
+export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active = () => true, visible = () => true, onVisible = () => {}, onHidden = () => {} }) {
   let watcher = null, signature = null, generation = 0, disposed = false;
   let bindingCurrent = () => false;
   const shown = () => visible() && !globalThis.document?.hidden;
@@ -58,9 +58,10 @@ export function createDirectoryWatcher({ deviceId, scopeOf, entityIdOf, active =
     if (spec) subscribe(spec);
   };
   const visibilityChanged = () => {
-    const next = shown(), returned = next && !wasShown;
+    const next = shown(), returned = next && !wasShown, left = !next && wasShown;
     wasShown = next;
     bind();
+    if (left) onHidden();
     if (returned && signature) void onVisible(bindingCurrent);
   };
   const stopGreet = onBridgeGreeted((changed) => { if (changed === deviceId) bind(true); });

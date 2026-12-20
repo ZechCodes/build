@@ -12,6 +12,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { called, passesSettled } from "./waits.js";
 import { task as trackerTask } from "./trackerWireFixture.js";
 import { deviceRecords, projectOwnerRecords } from "./fixtures/deviceSync.js";
+import { gitFact, pushedHead } from "./fixtures/gitPush.js";
 
 const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 
@@ -2652,6 +2653,101 @@ const configureScopedProject = (records = []) => {
   script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "scoped-cursor", changes: [] });
 };
 
+it("shares warm project columns across filters and wakes each task cursor once per hint", async () => {
+  vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
+  configureScopedProject();
+  deviceScopedSupported = true;
+  const registry = await import("../src/core/scopedSyncRegistry.js");
+  const { projectColumnsAddress } = await import("../src/core/projectColumnsCache.js");
+  const scopes = [registry.projectSyncScope("p1"), registry.projectSyncScope("p1", { state: "open" })];
+  const cursorFor = ({ filters }) => filters?.states ? "open-cursor" : "all-cursor";
+  const counts = (scenario) => {
+    const columns = calls("tasks.columns").length;
+    const queries = calls("sync.changes").flatMap(([, { scope, cursor }]) =>
+      scope.kind === "project_tasks" ? [cursor] : []);
+    const device = calls("sync.changes").filter(([, { scope }]) => scope.kind === "device").length;
+    console.info("task-refresh", scenario, JSON.stringify({ columns, queries, device }));
+    expect.soft(columns, scenario).toBe(1);
+    expect.soft(queries.sort(), scenario).toEqual(["all-cursor", "open-cursor"]);
+    if (scenario !== "warm") expect.soft(device, scenario).toBe(1);
+  };
+  script["sync.snapshot"] = ({ scope }) => scopedAnswer({ watermark: "1", cursor: cursorFor(scope), records: [] });
+  script["sync.changes"] = ({ cursor }) => scopedAnswer({ head: "1", cursor, changes: [] });
+  script["tasks.columns"] = () => ({ columns: [{ id: "backlog", name: "Backlog" }] });
+  await cache.writeCached(projectColumnsAddress("dev-1", "p1"), {
+    columns: [{ id: "backlog", name: "Cached backlog" }], columns_read_order: 1,
+  });
+  sync.startCacheSync();
+  const releases = [];
+  try {
+    await passesSettled(sync, "dev-1");
+    bridge.call.mockClear();
+    for (const scope of scopes) releases.push(registry.registerScopedSync({ deviceId: "dev-1", projectId: "p1", scope }));
+    await vi.waitFor(() => expect(calls("sync.changes").filter(([, { scope }]) => scope.kind === "project_tasks")).toHaveLength(2));
+    await settle();
+    counts("warm");
+
+    bridge.call.mockClear();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await passesSettled(sync, "dev-1");
+    await settle();
+    counts("visibility");
+
+    const inbox = registeredWatchers.find((watcher) => watcher.id === "s-inbox" && !watcher.disposed);
+    const hint = (id) => inbox.onChanges([{ entity_id: "p1", tasks: { task_ids: [id] } }]);
+    const address = projectColumnsAddress("dev-1", "p1");
+    const columns = [{ id: "backlog", name: "Renamed" }, { id: "custom", name: "Added" }];
+    bridge.call.mockClear();
+    script["tasks.columns"] = () => ({ columns });
+    await hint("changed-task");
+    await vi.waitFor(async () => expect((await cache.readCached(address))?.value?.columns).toEqual(columns));
+    await settle();
+    counts("hint");
+
+    const entityId = "run-mixed";
+    await cache.writeCached({ deviceId: "dev-1", entityId, kind: "row" }, branchItem({ run_id: entityId }));
+    bridge.call.mockClear();
+    await inbox.onChanges([
+      { entity_id: entityId, git: gitFact(pushedHead) },
+      { entity_id: "p1", tasks: { task_ids: ["mixed-task"] } },
+    ], () => true);
+    await settle();
+    counts("mixed frame");
+    expect(calls("git.status")).toHaveLength(0);
+    expect(calls("git.log")).toHaveLength(0);
+    expect((await read(entityId, "status")).value.head).toBe(pushedHead);
+    expect((await read(entityId, "log")).value.newest).toBe(pushedHead);
+
+    bridge.call.mockClear();
+    const next = [{ id: "custom", name: "Moved first" }, { id: "backlog", name: "Renamed again" }];
+    let releaseColumns, releaseChanges;
+    const heldColumns = new Promise((resolve) => { releaseColumns = resolve; });
+    const heldChanges = new Promise((resolve) => { releaseChanges = resolve; });
+    try {
+      script["tasks.columns"] = () => heldColumns;
+      script["sync.changes"] = async ({ cursor }) => {
+        await heldChanges;
+        return scopedAnswer({ head: "1", cursor, changes: [] });
+      };
+      await hint("first-task");
+      await vi.waitFor(() => {
+        expect(calls("tasks.columns")).toHaveLength(1);
+        expect(calls("sync.changes")).toHaveLength(3);
+      });
+      await hint("later-task");
+      expect((await cache.readCached(address))?.value?.columns).toEqual(columns);
+      script["tasks.columns"] = () => ({ columns: next });
+      releaseColumns({ columns });
+      releaseChanges();
+      await vi.waitFor(async () => expect((await cache.readCached(address))?.value?.columns).toEqual(next));
+      await settle();
+      expect(calls("tasks.columns")).toHaveLength(2);
+      expect(calls("sync.changes").flatMap(([, { scope, cursor }]) =>
+        scope.kind === "project_tasks" ? [cursor] : []).sort()).toEqual(["all-cursor", "all-cursor", "open-cursor", "open-cursor"]);
+    } finally { releaseColumns({ columns }); releaseChanges(); }
+  } finally { releases.forEach((release) => release()); vi.unstubAllGlobals(); }
+});
+
 it.each(["connection", "push"])("finishes a held scope wake after switching from whole-list to filtered ownership (%s)", async (entry) => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   configureScopedProject();
@@ -2662,15 +2758,13 @@ it.each(["connection", "push"])("finishes a held scope wake after switching from
   const held = new Promise((resolve) => { releaseWake = resolve; });
   const wakeHeld = new Promise((resolve) => { enteredWake = resolve; });
   if (entry === "push") { sync.startCacheSync(); await passesSettled(sync, "dev-1"); }
-  const wake = runtime.wakeScopedSync;
-  let wakeCount = 0;
-  const delayed = vi.spyOn(runtime, "wakeScopedSync").mockImplementation(async (...args) => {
-    // applyTasks wakes once before entering the task queue. Hold its second
-    // wake, inside readTasksNow, so both entry paths really own the queue.
-    if (entry === "push" && ++wakeCount === 1) return wake(...args);
+  const method = entry === "push" ? "wakeScopedSyncChanges" : "captureScopedSync";
+  const recover = runtime[method];
+  const delayed = vi.spyOn(runtime, method).mockImplementation(async (...args) => {
+    const result = recover(...args);
     enteredWake();
     await held;
-    return wake(...args);
+    return result;
   });
   try {
     let pushed;

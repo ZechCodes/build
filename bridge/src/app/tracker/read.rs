@@ -129,7 +129,11 @@ impl TaskReadContext {
     }
 
     /// True when a named workspace belongs to another project.
-    pub(in crate::app) fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool {
+    pub(in crate::app) fn workspace_in_other_project(
+        &self,
+        workspace: &str,
+        project: &str,
+    ) -> bool {
         self.edits
             .workspace_projects
             .get(workspace)

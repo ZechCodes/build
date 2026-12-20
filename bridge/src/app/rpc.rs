@@ -518,13 +518,14 @@ pub(in crate::app) type ReservedRoute =
 /// A route that admits itself without the app mutex. It checks liveness,
 /// deletion and archive state from the published read context once its scope
 /// grant is held. `None` sends the request down the locked route.
-pub(in crate::app) type UnlockedRoute = fn(
-    &AppMutex,
-    &FrameTimer,
-    &str,
-    &Value,
-    &SessionSender,
-) -> Option<(Result<Value, ApiError>, Option<crate::app::DeferredJob>)>;
+pub(in crate::app) type UnlockedRoute =
+    fn(
+        &AppMutex,
+        &FrameTimer,
+        &str,
+        &Value,
+        &SessionSender,
+    ) -> Option<(Result<Value, ApiError>, Option<crate::app::DeferredJob>)>;
 
 fn unlocked_route(method: &str) -> Option<UnlockedRoute> {
     crate::app::tracker::scoped::unlocked_route(method)
@@ -576,8 +577,8 @@ fn routed(
     // released. See `AppState::deferred_work`.
     #[cfg(test)]
     timer.mark_request("dispatch_start");
-    let unlocked = unlocked_route(method)
-        .and_then(|route| route(state, timer, method, params, context));
+    let unlocked =
+        unlocked_route(method).and_then(|route| route(state, timer, method, params, context));
     let (dispatched, deferred) = if let Some(unlocked) = unlocked {
         unlocked
     } else {

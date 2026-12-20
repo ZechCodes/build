@@ -217,9 +217,12 @@ fn claim(
         let Some(prepared) = prepared else {
             return Ok(None);
         };
-        let Some(required) =
-            edit_claims(&*round.published, &round.project, task_id, &prepared.footprint)
-        else {
+        let Some(required) = edit_claims(
+            &*round.published,
+            &round.project,
+            task_id,
+            &prepared.footprint,
+        ) else {
             return Ok(None);
         };
         let required = required.build();

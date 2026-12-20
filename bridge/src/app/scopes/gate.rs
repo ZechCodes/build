@@ -49,7 +49,10 @@ impl AppMutex {
 
     /// Fixtures that share their state before installing the update service.
     #[cfg(test)]
-    pub(in crate::app) fn install_update_service(&self, updates: Arc<crate::update::UpdateService>) {
+    pub(in crate::app) fn install_update_service(
+        &self,
+        updates: Arc<crate::update::UpdateService>,
+    ) {
         self.update_admission.store(Some(updates.admission()));
         self.lock().unwrap().updates = Some(updates);
     }
@@ -58,7 +61,9 @@ impl AppMutex {
         self.store.clone()
     }
 
-    pub(in crate::app) fn read_context(&self) -> Option<Arc<crate::app::read_context::ReadContext>> {
+    pub(in crate::app) fn read_context(
+        &self,
+    ) -> Option<Arc<crate::app::read_context::ReadContext>> {
         self.owners.load_full()
     }
 

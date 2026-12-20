@@ -24,7 +24,10 @@ impl UnrelatedHolder {
             let clock = state.lock().unwrap().frame_clock.clone();
             let timer = clock.frame("test.unrelated_holder");
             let unrelated = ScopeSet::builder()
-                .exclusive(&OwnerChain::project("unrelated-project"), ScopeLevel::Project)
+                .exclusive(
+                    &OwnerChain::project("unrelated-project"),
+                    ScopeLevel::Project,
+                )
                 .build();
             let grant = state
                 .scopes()

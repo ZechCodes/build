@@ -146,7 +146,7 @@ impl ControlPlane {
             let timer = arrived.start(control_timing::READ);
             return Some(read_lane::answer(Arc::clone(&self.reads), frame, action, timer).await);
         }
-        let timer = arrived.start(control_timing::writer(&frame));
+        let timer = arrived.start_internal(control_timing::writer(&frame));
         let turn = Turn::take(self, &timer).await;
         answer_off_the_workers(state, frame, timer, turn).await
     }
@@ -376,9 +376,11 @@ async fn answer_off_the_workers(
     let waiting = WaitTimer::start();
     off_the_workers(move || {
         timer.record_pool_wait(waiting.elapsed());
-        runtime.block_on(handle_authenticated_mcp_frame(
-            &state, &frame, &timer, &mut turn,
-        ))
+        crate::timing::driving_runtime(|| {
+            runtime.block_on(handle_authenticated_mcp_frame(
+                &state, &frame, &timer, &mut turn,
+            ))
+        })
     })
     .await
 }

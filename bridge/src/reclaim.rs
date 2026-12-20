@@ -556,6 +556,39 @@ impl Subject {
         false
     }
 
+    /// The last look, after build output was moved aside: Git still clean and
+    /// pushed, as `confirm_git` reads it, and no file of the work changed
+    /// after the activity `record` measured. As in `measure`, build output,
+    /// Build's own files and `.git` are not the work. An edit made at any time
+    /// before the move shows here.
+    pub fn unchanged_since_measured(
+        &self,
+        record: &mut LifecycleRecord,
+        policy: &ReclaimPolicy,
+        budget: &Budget,
+    ) -> bool {
+        if !self.confirm_git(record, policy, budget) {
+            return false;
+        }
+        let changed = self
+            .boundary
+            .as_ref()
+            .and_then(|boundary| boundary.validate().ok())
+            .map(|guard| guard.newest_change_ms(budget));
+        match changed {
+            Some(Ok(newest)) if newest <= record.last_activity_ms => true,
+            Some(Ok(newest)) => {
+                record.last_activity_ms = newest;
+                record.idle = false;
+                false
+            }
+            _ => {
+                record.unmeasured();
+                false
+            }
+        }
+    }
+
     /// The build output this workspace could lose, each directory inspected.
     ///
     /// Only what is inside the workspace counts: the root and every checkout

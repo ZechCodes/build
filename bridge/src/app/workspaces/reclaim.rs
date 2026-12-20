@@ -39,7 +39,7 @@ pub(super) use explicit::Reclaiming;
 
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::reclaim::artifacts::{self, Artifact};
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{Trashed, WorkspaceBoundary};
 use crate::reclaim::{
     Budget, IndexSnapshot, LifecycleRecord, LinkedTask, ReclaimPolicy, Subject, HOLD_LOCKED,
 };
@@ -150,6 +150,9 @@ pub(in crate::app) enum PrunePhase {
     Inspected,
     /// The final child has validated candidates, before the locked move.
     Validated,
+    /// Moved into the trash, before the last look decides whether it stays
+    /// there.
+    Moved,
 }
 
 /// A workspace the project agent is about to hear about.
@@ -343,8 +346,8 @@ impl AppState {
             if budget.stopped() {
                 break;
             }
-            // Whatever an interrupted sweep left in the trash. Only ever what
-            // Build moved there.
+            // Whatever an interrupted sweep released but did not delete. Only
+            // ever what Build moved there and a last look let go.
             if let Some(guard) = subject
                 .boundary
                 .as_ref()
@@ -442,26 +445,96 @@ impl AppState {
             } else {
                 Vec::new()
             };
-            app.release_reservation(&subject.workspace_id);
+            if moved.is_empty() {
+                app.release_reservation(&subject.workspace_id);
+            }
             moved
+        };
+        let moved = if moved.is_empty() {
+            moved
+        } else {
+            racer(PrunePhase::Moved);
+            Self::keep_if_unchanged(state, &subject, moved, &mut fresh, policy, &stop)
         };
         Self::deliver_after_sweep(state);
         if moved.is_empty() {
             return fresh;
         }
-        if let Some(guard) = subject
-            .boundary
-            .as_ref()
-            .and_then(|boundary| boundary.validate().ok())
-        {
-            guard.empty_trash(&policy.budget(Arc::clone(&stop)));
-        }
-        fresh.pruned_bytes += moved.iter().map(|artifact| artifact.bytes).sum::<u64>();
+        fresh.pruned_bytes += Self::delete_build_output(&subject, &moved, policy, &stop);
         fresh.pruned_at_ms = Some(now_ms);
         if !subject.resize(&mut fresh, &policy.budget(stop), now_ms) {
             fresh.unmeasured();
         }
         fresh
+    }
+
+    /// Build output moved aside stays in the trash only if the last look,
+    /// taken after the move, finds the work as it was measured and nothing
+    /// holding it: no check before the move can see an edit, a link or a
+    /// message that lands just before it. Otherwise it goes back. The
+    /// reservation is held until this has decided.
+    fn keep_if_unchanged(
+        state: &Arc<AppMutex>,
+        subject: &Subject,
+        moved: Vec<Trashed>,
+        record: &mut LifecycleRecord,
+        policy: &ReclaimPolicy,
+        stop: &Arc<AtomicBool>,
+    ) -> Vec<Trashed> {
+        let budget = policy.final_check_budget(Arc::clone(stop));
+        if subject.unchanged_since_measured(record, policy, &budget)
+            && Self::release_if_unheld(state, subject, record)
+        {
+            return moved;
+        }
+        if !Self::restore_build_output(subject, &moved) {
+            record.unmeasured();
+        }
+        LoggedAppLock::lock(state, "workspace.reclaim.restored")
+            .release_reservation(&subject.workspace_id);
+        Vec::new()
+    }
+
+    /// The holds and the conversation read again with the reservation still
+    /// held. When nothing holds the workspace the reservation ends under the
+    /// same lock, so nothing lands between the read and the release.
+    fn release_if_unheld(
+        state: &Arc<AppMutex>,
+        subject: &Subject,
+        record: &mut LifecycleRecord,
+    ) -> bool {
+        let mut app = LoggedAppLock::lock(state, "workspace.reclaim.verified");
+        let unheld = app.nothing_holds(subject, record) && !app.spoken_to_since(subject, record);
+        if unheld {
+            app.release_reservation(&subject.workspace_id);
+        }
+        unheld
+    }
+
+    /// Only output whose last look passed is released to be deleted.
+    fn delete_build_output(
+        subject: &Subject,
+        moved: &[Trashed],
+        policy: &ReclaimPolicy,
+        stop: &Arc<AtomicBool>,
+    ) -> u64 {
+        subject
+            .boundary
+            .as_ref()
+            .and_then(|boundary| boundary.validate().ok())
+            .map_or(0, |guard| {
+                let released = guard.release_for_deletion(moved);
+                guard.empty_trash(&policy.budget(Arc::clone(stop)));
+                released
+            })
+    }
+
+    fn restore_build_output(subject: &Subject, moved: &[Trashed]) -> bool {
+        subject
+            .boundary
+            .as_ref()
+            .and_then(|boundary| boundary.validate().ok())
+            .is_some_and(|guard| guard.restore_from_trash(moved))
     }
 
     /// Only cheap checks remain under the mutex. The same deadline that
@@ -473,18 +546,13 @@ impl AppState {
         record: &mut LifecycleRecord,
         snapshots: &[IndexSnapshot],
         last_look: &Budget,
-    ) -> Vec<Artifact> {
+    ) -> Vec<Trashed> {
         if last_look.check().is_err() {
             record.unmeasured();
             return Vec::new();
         }
-        match self.prune_holds(&subject.workspace_id, true) {
-            Some((holds, _)) if holds.is_empty() => {}
-            Some((holds, _)) => {
-                record.hold(&holds);
-                return Vec::new();
-            }
-            None => return Vec::new(),
+        if !self.nothing_holds(subject, record) {
+            return Vec::new();
         }
         for snapshot in snapshots {
             if last_look.check().is_err() || !snapshot.unchanged() {
@@ -511,6 +579,20 @@ impl AppState {
             record.unmeasured();
         }
         moved
+    }
+
+    /// Whether nothing holds the workspace its reservation holder is pruning,
+    /// with the linked tasks of every workspace sharing its root read again.
+    /// `record` says what holds it.
+    fn nothing_holds(&self, subject: &Subject, record: &mut LifecycleRecord) -> bool {
+        match self.prune_holds(&subject.workspace_id, true) {
+            Some((holds, _)) if holds.is_empty() => true,
+            Some((holds, _)) => {
+                record.hold(&holds);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Whether somebody wrote to the workspace's conversation since `subject`
@@ -901,8 +983,10 @@ impl AppState {
         Ok(linked)
     }
 
-    /// A destructive reclaim or prune checks links to the same fully
-    /// contained workspace aliases that deletion can retire.
+    /// A destructive reclaim or prune checks the links of every workspace
+    /// that shares a path with the root, not only the fully contained aliases
+    /// deletion can retire: an open task on a workspace rooted elsewhere that
+    /// shares the checkout still needs its build output.
     fn tasks_of_reclaim_root(
         &self,
         workspace_id: &str,
@@ -910,7 +994,7 @@ impl AppState {
     ) -> Result<Vec<LinkedTask>, String> {
         let linked = self.tasks_linking_workspaces()?;
         let aliases = self
-            .workspace_aliases_within(workspace_id, root)
+            .workspaces_sharing(workspace_id, root)
             .map(|alias| alias.id.as_str());
         let mut seen = HashSet::new();
         Ok(std::iter::once(workspace_id)

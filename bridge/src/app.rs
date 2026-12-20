@@ -495,6 +495,9 @@ pub struct AppState {
     mutation_service: Option<mutations::MutationService>,
     creation_source_claims: std::collections::HashMap<String, Vec<projects::SourceDirectoryLease>>,
     creation_wakeup: Option<std::sync::mpsc::SyncSender<()>>,
+    /// Signals each creation sweep that queues for admission or finishes.
+    #[cfg(test)]
+    pub(in crate::app) creation_sweep_witness: Option<std::sync::mpsc::Sender<()>>,
     creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
     /// The result type `api/v1` declares for the verb that filled
     /// [`AppState::deferred_work`], as a check the published value must pass.
@@ -995,6 +998,8 @@ impl AppState {
             mutation_service: None,
             creation_source_claims: Default::default(),
             creation_wakeup: None,
+            #[cfg(test)]
+            creation_sweep_witness: None,
             creation_roots: Default::default(),
             deferred_result_check: None,
             pending_rows: Vec::new(),

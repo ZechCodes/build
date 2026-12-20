@@ -52,6 +52,7 @@ pub(in crate::app) fn start(state: &Arc<AppMutex>) {
     let writer = app.store.as_ref().expect("store checked").writer();
     let (sender, receiver) = mpsc::sync_channel(1);
     app.creation_wakeup = Some(sender);
+    let witness = SweepWitness::take(&mut app);
     drop(app);
     if let Err(error) = writer.recover_mutations() {
         eprintln!("classify interrupted writes: {error}");
@@ -71,18 +72,19 @@ pub(in crate::app) fn start(state: &Arc<AppMutex>) {
     let weak = Arc::downgrade(state);
     if let Err(error) = std::thread::Builder::new()
         .name("bridge-creation".into())
-        .spawn(move || worker(weak, receiver))
+        .spawn(move || worker(weak, receiver, witness))
     {
         eprintln!("start creation executor: {error}");
         state.lock().unwrap().creation_wakeup = None;
     }
 }
-fn worker(state: Weak<AppMutex>, receiver: mpsc::Receiver<()>) {
+fn worker(state: Weak<AppMutex>, receiver: mpsc::Receiver<()>, witness: SweepWitness) {
     let mut retries = RetryBackoff::default();
     loop {
         let Some(app) = state.upgrade() else {
             return;
         };
+        witness.before_sweep();
         let writer = app.lock().unwrap().store.as_ref().map(|s| s.writer());
         if let Some(writer) = writer {
             if let Err(error) = reconcile_pending(&app, &writer, &mut retries, Instant::now()) {
@@ -90,6 +92,7 @@ fn worker(state: Weak<AppMutex>, receiver: mpsc::Receiver<()>) {
             }
         }
         drop(app);
+        witness.after_sweep();
         if matches!(
             receiver.recv_timeout(Duration::from_secs(30)),
             Err(mpsc::RecvTimeoutError::Disconnected)
@@ -167,4 +170,36 @@ pub(super) fn reconcile_pending(
         }
     }
     Ok(())
+}
+
+/// Tests learn when a sweep queues for admission or finishes, whichever
+/// comes first, so a sweep that no longer queues cannot hang them.
+#[derive(Default)]
+struct SweepWitness {
+    #[cfg(test)]
+    signal: Option<mpsc::Sender<()>>,
+}
+
+impl SweepWitness {
+    fn take(_app: &mut AppState) -> Self {
+        Self {
+            #[cfg(test)]
+            signal: _app.creation_sweep_witness.take(),
+        }
+    }
+
+    fn before_sweep(&self) {
+        #[cfg(test)]
+        if let Some(signal) = &self.signal {
+            crate::timing::install_test_lock_witness(signal.clone());
+        }
+    }
+
+    fn after_sweep(&self) {
+        #[cfg(test)]
+        if self.signal.is_some() {
+            // Fires only if the sweep never queued: one signal per sweep.
+            crate::timing::witness_scope_wait();
+        }
+    }
 }

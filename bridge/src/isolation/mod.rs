@@ -384,6 +384,14 @@ impl IsolationAvailability {
         }
     }
 
+    /// Which prerequisites this device has before any project is registered,
+    /// for checkouts under `worktrees_root`.
+    pub fn of_device(worktrees_root: &Path) -> Self {
+        IsolationAvailability {
+            rift: probe::rift_device_availability(worktrees_root),
+        }
+    }
+
     /// Rift is unavailable for a reason no probe answered — the caller's
     /// own sentence, carried in the shape every control already reads, so the
     /// representation stays here rather than being rebuilt by whoever has a

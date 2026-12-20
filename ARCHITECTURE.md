@@ -3476,6 +3476,13 @@ mise or asdf shim, or a script that runs a per-project binary): a remembered
 pass for the wrapper would stand for whichever binary it runs. Dynamic
 libraries the CLI loads are not part of the key.
 
+The account setting reports the first project's availability. With no project
+registered it probes the device instead: the same CLI check, run against the
+nearest existing ancestor of the worktrees root, creating nothing.
+`settings.set` and an uncached `settings.get` probe at that moment; snapshots
+read only the stored answer in `app/snapshot_projection/device_isolation.rs`,
+observed at startup and off the app lock in each maintenance pass.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy

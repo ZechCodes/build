@@ -18,6 +18,7 @@ pub(in crate::app) struct MaintenanceInputs {
     projects: super::source_publication::PeriodicSources,
     tasks: super::task_observations::ProjectTaskRefresh,
     observations: super::observations::SnapshotObservationRefresh,
+    device_isolation: super::device_isolation::DeviceIsolationRefresh,
 }
 
 pub(in crate::app) struct MaintenanceResults {
@@ -26,6 +27,7 @@ pub(in crate::app) struct MaintenanceResults {
     projects: super::source_publication::LoadedSources,
     tasks: super::task_observations::LoadedProjectTaskRefresh,
     observations: super::observations::RenderedSnapshotObservations,
+    device_isolation: super::device_isolation::DeviceIsolationObservation,
 }
 
 impl MaintenanceInputs {
@@ -38,12 +40,14 @@ impl MaintenanceInputs {
         // reads are independent, so keep rendering out of the interval.
         let tasks = tasks.read();
         let observations = self.observations.load();
+        let device_isolation = self.device_isolation.observe();
         MaintenanceResults {
             workspaces,
             board,
             projects,
             tasks: tasks.prepare(),
             observations,
+            device_isolation,
         }
     }
 }
@@ -69,6 +73,7 @@ impl MaintenanceInstall<'_> {
         self.0.claim_board_refresh(results.board, jobs);
         self.0.install_project_task_refresh(results.tasks);
         results.projects.install(self.0);
+        self.0.install_device_isolation(results.device_isolation);
     }
 }
 
@@ -104,6 +109,7 @@ impl AppState {
             projects: super::source_publication::PeriodicSources::capture(self),
             tasks: self.capture_project_task_refresh(),
             observations: self.capture_snapshot_observations(),
+            device_isolation: self.capture_device_isolation_refresh(),
         }
     }
 

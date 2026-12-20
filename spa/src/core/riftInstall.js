@@ -166,8 +166,10 @@ export function mountRiftInstall(host, {
     status = answer;
     if (isRunning(status) || status.state === "installed") problem = "";
   };
-  /** Take an answer and follow it until the attempt ends. */
+  /** Take an answer and follow it until the attempt ends. Cached settings are
+   *  not its explanation until this page has read them or needs no read. */
   const follow = async (answer) => {
+    refresh = "reading";
     take(answer);
     while (isRunning(status) && current()) {
       watched = true;
@@ -176,7 +178,9 @@ export function mountRiftInstall(host, {
       if (current()) take(await callRpc("bridge.rift_install_status"));
     }
     await record.whenPainted();
-    if (status.state === "installed" && (watched || !riftReady(settings)) && current()) await refreshSettings();
+    if (status.state !== "installed" || !current()) return;
+    if (watched || !riftReady(settings)) await refreshSettings();
+    else refresh = "read";
   };
   const readStatus = async () => {
     try {

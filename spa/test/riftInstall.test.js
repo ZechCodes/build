@@ -270,6 +270,30 @@ describe("the mounted control", () => {
     expect(message()).toBe("Rift 0.0.13 is installed, but it isn’t available here.");
   });
 
+  it("gives the reason when another read locks Rift after this page saw it ready", async () => {
+    await writeCached(deviceSettingsAddress("dev-1"), READY);
+    bridge["bridge.rift_install_status"] = () => at("installed", { project_reason: LAYOUT });
+    await mount();
+    expect(calls.map(([method]) => method)).toEqual(["bridge.rift_install_status"]);
+    expect(document.querySelector("[data-rift=panel]").hidden).toBe(true);
+
+    await writeCached(deviceSettingsAddress("dev-1"), LAYOUT_LOCKED);
+    await vi.waitFor(() => expect(message()).toBe("Rift 0.0.13 is installed, but it isn’t available here."));
+    expect(document.querySelector("[data-rift=detail]").textContent).toBe(`${LAYOUT}.`);
+    expect(button().hidden).toBe(true);
+  });
+
+  it("never gives an old cached reason as the answer while its own read is still to come", async () => {
+    const said = [];
+    bridge["bridge.rift_install_status"] = () => at("installed");
+    const mounting = mount();
+    new MutationObserver(() => said.push(message()))
+      .observe(document.querySelector("[data-rift=message]"), { childList: true });
+    await mounting;
+    expect(said).toContain("Refreshing these settings…");
+    expect(said.join()).not.toContain("isn’t available here");
+  });
+
   it("drops a lost reply's error once the device shows the install went ahead", async () => {
     const states = ["installing", "installed"];
     await mount();

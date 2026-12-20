@@ -5,13 +5,13 @@ import { pendingTaskSecretChips, taskSecretChipsHtml, taskSecretFormStatusHtml }
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
-import { isFinished, taskOutcomeLabel } from "./trackerModel.js";
+import { isFinished, taskOutcomeLabel, taskStatus } from "./trackerModel.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
 import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
-import { ageHtml, ageText, numberHtml, stateMarkHtml, taskStalledHtml } from "./trackerChips.js";
+import { ageHtml, ageText, numberHtml, stateMarkHtml, statusChipHtml, taskStalledHtml } from "./trackerChips.js";
 import { composerControlHtml, composerPartIds } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { ICON_REPLY } from "./icons.js";
@@ -42,6 +42,14 @@ export const taskHeadingMarksHtml = (task, context) => {
 
 export const taskHeadWorkHtml = (task, context) =>
   isReviewTask(task, context) ? "" : taskLinkedReviewsHtml(task, context);
+
+export const taskOpeningPreviewHtml = (task, columns) => task ? `<header class="task-page-head">
+  <div class="task-head-content">
+    <div class="task-page-marks">${numberHtml(task)}${statusChipHtml(columns, taskStatus(task))}</div>
+    <h1 class="task-page-title">${esc(task.title)}</h1>
+    <p role="status">Loading task details…</p>
+  </div>
+</header>` : "";
 
 export const taskHeadHtml = (task, context = {}, live = false) => `<header class="task-page-head">
   <div class="task-head-content${isReviewTask(task, context) ? " task-review-title" : ""}">

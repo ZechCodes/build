@@ -203,3 +203,27 @@ it.each([undefined, "snapshot"])("makes legacy review mode %s read-only even wit
   expect(document.querySelector('[data-review-reviewer]')).toBeNull();
   expect(document.querySelector('[data-review-comment-unavailable]').hidden).toBe(true);
 });
+
+it("hides More and recovers the verdict controls after a cold review read times out", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await rememberReviewSupport(scope.deviceId, { reviews: { ...support, pullRequests: true, comments: true } });
+    const reviewReads = vi.fn()
+      .mockRejectedValueOnce(new Error("Request timed out"))
+      .mockRejectedValueOnce(new Error("Request timed out"))
+      .mockResolvedValue(prFixture.result);
+    const callRpc = vi.fn((method) => method === "tasks.review.get" ? reviewReads() : new Promise(() => {}));
+    page = mountTaskReviewPage(document.querySelector("#review"), { ...scope, callRpc, workspaces: () => [], task: () => ({ id: scope.taskId }) });
+    await vi.waitFor(() => expect(document.querySelector("[data-review-error]").textContent).toContain("timed out"));
+    expect(document.querySelector("[data-review-more]").hidden).toBe(true);
+    expect(document.querySelector('[data-review-verdict="approve"]')).toBeNull();
+
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(document.querySelector('[data-review-verdict="approve"]')).not.toBeNull();
+    }, { timeout: 8000 });
+    expect(reviewReads).toHaveBeenCalledTimes(3);
+    expect(document.querySelector("[data-review-more]").hidden).toBe(false);
+    expect(document.querySelector("[data-review-error]").hidden).toBe(true);
+  } finally { vi.useRealTimers(); }
+});

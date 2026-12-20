@@ -116,8 +116,13 @@ export function createTaskSecretDraftService({
     guard();
     const entry = matchesMetadata(raw, scope);
     if (!sameUpload(entry, request, scope)) throw stageMismatch();
-    await finishUpload(request, entry, guard);
-    await metadata?.upsert(entry, projectScope, { current: guardIsCurrent(guard) });
+    try {
+      await finishUpload(request, entry, guard);
+      await metadata?.upsert(entry, projectScope, { current: guardIsCurrent(guard) });
+    } catch {
+      guard();
+      throw stageUnresolved();
+    }
     guard();
     return entry;
   }
@@ -157,13 +162,36 @@ export function createTaskSecretDraftService({
     return stageAccepted(request, raw, guard);
   }
 
+  async function retryUpload(request, guard) {
+    const held = await read();
+    guard();
+    const entry = held.entries.find(item => item.request_id === request.request_id);
+    if (entry && sameUpload(entry, request, scope)) return entry;
+    if (!held.pending.some(item => item.request_id === request.request_id)) return null;
+    const mayRelease = !uploadOpenings.get(uploadKey(request))?.();
+    const recovered = await lookup(request, guard, mayRelease);
+    if (!recovered && !mayRelease) throw stageUnresolved();
+    return recovered;
+  }
+
   async function stage(input) {
+    try {
+      const guard = requireGreeting();
+      const request = stageRequest(input, deviceId, createRequestId);
+      const recovered = input.retry ? await retryUpload(request, guard) : null;
+      if (recovered) return recovered;
+      if (!input.value) return null;
+      return await createUpload(request, input, guard);
+    } finally {
+      input.value = "";
+      input.clearValue?.();
+    }
+  }
+
+  async function createUpload(request, input, guard) {
+    const key = deviceTransportPublicKey();
     let value = input.value;
     input.value = "";
-    input.clearValue?.();
-    const guard = requireGreeting();
-    const request = stageRequest(input, deviceId, createRequestId);
-    const key = deviceTransportPublicKey();
     let envelope;
     try {
       const sealing = sealUpload({
@@ -174,7 +202,7 @@ export function createTaskSecretDraftService({
       value = "";
       envelope = await sealing;
     } catch {
-      throw stageUnresolved();
+      throw new ApiError("stage_unavailable", "The secret upload could not be prepared.");
     } finally {
       value = "";
     }
@@ -271,12 +299,12 @@ const guardIsCurrent = guard => () => {
   catch { return false; }
 };
 
-function stageRequest({ name, scope = "project", ttlSeconds = null }, deviceId, createRequestId) {
+function stageRequest({ name, scope = "project", ttlSeconds = null, requestId }, deviceId, createRequestId) {
   if (scope !== "project" || !validSecretName(name) || typeof name !== "string") {
     throw new ApiError("invalid_params", "Choose a valid project secret name.");
   }
   const ttl = ttlSeconds === null ? null : secretTtlSeconds(String(ttlSeconds), "");
-  const requestId = createRequestId();
+  requestId ??= createRequestId();
   if (!taskSecretUuid(requestId)) throw stageUnresolved();
   return { request_id: requestId, device_id: deviceId, creator: "device_user", name, ttl_seconds: ttl };
 }

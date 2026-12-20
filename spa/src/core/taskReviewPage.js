@@ -3,6 +3,7 @@ import "../styles/taskReview.css";
 import { readCached, subscribeCache } from "./localCache.js";
 import { reviewSupportAddress, readReviewSupport, reviewSupportFor, NO_REVIEW_SUPPORT } from "./taskReviewSupport.js";
 import { createTaskReviewRepository, reviewAddress } from "./taskReviewCache.js";
+import { readReviewUntilHeld } from "./coldReviewRead.js";
 import { createReviewCommitsReader, reviewCommitsAddress } from "./taskReviewReads.js";
 import { reviewSnapshot, reviewDirectory, reviewHeadHtml, reviewDirectoryHtml, reviewRailHtml, reviewBaseline, reviewComparisonBaseline, reviewSinceCount, reviewAuthorLabel } from "./taskReviewRender.js";
 import { selectionForReview, routeReviewSelection, reviewAnchorSelection, switchReviewSelection } from "./taskReviewSelection.js";
@@ -66,6 +67,7 @@ export function mountTaskReviewPage(host, options) {
   let gitActionsKey = "";
   let picker = null;
   let retryPending = false;
+  let firstRead = null;
   host.classList.add("task-review");
   host.innerHTML = FRAME;
   const node = (part) => host.querySelector(`[data-review-${part}]`);
@@ -396,6 +398,7 @@ export function mountTaskReviewPage(host, options) {
     paintHead(saved);
     paintControls(saved);
     paintGitActions(saved);
+    node("more").hidden = !review();
     paintFeedback(saved);
     paintDirectories(saved, dir);
     paintCommits(saved, dir);
@@ -493,9 +496,14 @@ export function mountTaskReviewPage(host, options) {
     notice = "";
     choose({ snapshotId: null, path: "", side: null, line: null, commit: null, view: "changes", ...target });
   });
+  async function needsReview() {
+    const held = (await readCached(reviewAddress(scope)))?.value;
+    return Boolean(held?.error && !held.review);
+  }
   const ready = readForPaint().then(async () => {
     await Promise.all([controls?.ready, gitActions?.ready, commitsReader?.ready, feedback?.ready]);
-    void repository.refresh();
+    if (disposed) return;
+    firstRead = readReviewUntilHeld({ refresh: repository.refresh, needsReview });
   });
   return {
     ready,
@@ -529,6 +537,7 @@ export function mountTaskReviewPage(host, options) {
     dispose() {
       disposed = true;
       selectionGeneration++;
+      firstRead?.dispose();
       feedback?.dispose();
       unwatchRecord(); unwatchSupport(); unwatchTask();
       host.removeEventListener("keydown", onKey);

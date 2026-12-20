@@ -270,3 +270,24 @@ it("preserves immutable comment refs across legacy heads and fills the exact gap
   expect((await cache.readCached(address)).value.timeline.map(row => row.secrets)).toEqual([old.timeline[0].secrets, [], undefined]);
   expect(await pages.supplementTaskCommentSecrets(address, "b", bounded, () => true)).toBe(false);
 });
+
+it("releases a stalled older read and aborts its transport before accepting another page", async () => {
+  greeting.paged = true;
+  const { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } = await import("../src/core/sessionRpc.js");
+  vi.useFakeTimers();
+  try {
+    let release;
+    const callRpc = vi.fn().mockImplementationOnce(() => new Promise((done) => { release = done; }))
+      .mockResolvedValueOnce(record(["a"]));
+    const options = { deviceId: "d1", projectId: "p1", taskId: "t1", before: "older", callRpc };
+    const first = pages.requestTaskDetail(options);
+    const refused = expect(first).rejects.toThrow("before the deadline");
+    await vi.advanceTimersByTimeAsync(ANSWER_TIMEOUT_MS + DEFAULT_RPC_TIMEOUT_MS);
+    await refused;
+    expect(callRpc.mock.calls[0][2].signal.aborted).toBe(true);
+    expect((await pages.requestTaskDetail(options)).answer.timeline).toEqual([entry("a")]);
+    release(record(["late"]));
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -15,6 +15,7 @@ use crate::isolation::worktree::{
 use crate::remote_url::usable_remote_url;
 use crate::source_sync::unfinished_on_branch;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -103,38 +104,33 @@ pub fn recover_pr_fences(source: &Path) -> Result<(), String> {
     pr::fence_owner::recover_fences(source)
 }
 
+/// A repository gains a remote for every review, so this reads all of them
+/// with a fixed number of Git children. Starting a child is the slow part.
 pub fn destinations(
     directory: &ReviewDirectory,
     source_path: &Path,
 ) -> Result<GitDestinations, String> {
     source_repo(directory, source_path)?;
-    let mut branches = git(
+    let refs = git(
         source_path,
-        &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"],
-    )?
-    .lines()
-    .map(str::to_owned)
-    .collect::<Vec<_>>();
-    branches.sort();
-    let mut remotes = Vec::new();
-    for name in git(source_path, &["remote"])?.lines() {
-        valid_remote(source_path, name)?;
-        let prefix = format!("refs/remotes/{name}");
-        let mut remote_branches = git(
-            source_path,
-            &["for-each-ref", "--format=%(refname)", &prefix],
-        )?
-        .lines()
-        .filter_map(|reference| reference.strip_prefix(&(prefix.clone() + "/")))
-        .filter(|branch| *branch != "HEAD")
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-        remote_branches.sort();
-        remotes.push(ReviewRemote {
-            name: name.into(),
-            branches: remote_branches,
-        });
-    }
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    let branches = branches_under(&refs, "refs/heads/");
+    let remotes = push_remotes(source_path)?
+        .into_iter()
+        .map(|name| ReviewRemote {
+            branches: branches_under(&refs, &format!("refs/remotes/{name}/"))
+                .into_iter()
+                .filter(|branch| branch != "HEAD")
+                .collect(),
+            name,
+        })
+        .collect();
     let live_head = git2::Repository::open(&directory.path)
         .ok()
         .and_then(|repo| {
@@ -262,6 +258,32 @@ fn push_with_runner(
     }
 }
 
+fn branches_under(refs: &str, prefix: &str) -> Vec<String> {
+    let mut branches = refs
+        .lines()
+        .filter_map(|reference| reference.strip_prefix(prefix))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    branches.sort();
+    branches
+}
+
+/// Every configured remote, refused as a whole when one cannot be pushed to.
+fn push_remotes(repo: &Path) -> Result<Vec<String>, String> {
+    let mut urls = BTreeMap::<String, Vec<String>>::new();
+    // `<name>\t<url> (fetch|push)`; a remote without a url keeps only its name.
+    for line in git(repo, &["remote", "--verbose"])?.lines() {
+        let (name, location) = line.split_once('\t').unwrap_or((line, ""));
+        let pushes = urls.entry(name.to_owned()).or_default();
+        pushes.extend(location.strip_suffix(" (push)").map(str::to_owned));
+    }
+    for (name, pushes) in &urls {
+        valid_remote_name(name)?;
+        usable_push_urls(name, pushes.iter().map(String::as_str))?;
+    }
+    Ok(urls.into_keys().collect())
+}
+
 fn source_repo(directory: &ReviewDirectory, source_path: &Path) -> Result<(), String> {
     if !directory.is_git || directory.head.is_none() {
         return Err("review source has no saved Git head".into());
@@ -270,10 +292,29 @@ fn source_repo(directory: &ReviewDirectory, source_path: &Path) -> Result<(), St
     Ok(())
 }
 
-fn valid_remote(repo: &Path, remote: &str) -> Result<(), String> {
+fn valid_remote_name(remote: &str) -> Result<(), String> {
     if remote.starts_with('-') || !git2::Remote::is_valid_name(remote) {
         return Err(format!("invalid remote name {remote:?}"));
     }
+    Ok(())
+}
+
+fn usable_push_urls<'a>(
+    remote: &str,
+    urls: impl IntoIterator<Item = &'a str>,
+) -> Result<(), String> {
+    let mut urls = urls.into_iter().peekable();
+    if urls.peek().is_none() {
+        return Err(format!("remote {remote:?} has no push location"));
+    }
+    for url in urls {
+        usable_remote_url(url).map_err(|reason| format!("remote {remote:?}: {reason}"))?;
+    }
+    Ok(())
+}
+
+fn valid_remote(repo: &Path, remote: &str) -> Result<(), String> {
+    valid_remote_name(remote)?;
     if !git(repo, &["remote"])?.lines().any(|name| name == remote) {
         return Err(format!("remote {remote:?} is not configured"));
     }
@@ -281,13 +322,7 @@ fn valid_remote(repo: &Path, remote: &str) -> Result<(), String> {
         repo,
         &["remote", "get-url", "--push", "--all", "--", remote],
     )?;
-    if urls.trim().is_empty() {
-        return Err(format!("remote {remote:?} has no push location"));
-    }
-    for url in urls.lines() {
-        usable_remote_url(url).map_err(|reason| format!("remote {remote:?}: {reason}"))?;
-    }
-    Ok(())
+    usable_push_urls(remote, urls.lines())
 }
 
 fn saved_head(directory: &ReviewDirectory) -> Result<&str, String> {
@@ -309,7 +344,14 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     git_os(repo, &args)
 }
 
+#[cfg(test)]
+thread_local! {
+    static GIT_CHILDREN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn git_os(repo: &Path, args: &[&OsStr]) -> Result<String, String> {
+    #[cfg(test)]
+    GIT_CHILDREN.with(|children| children.set(children.get() + 1));
     let output = run_git_unattended(repo, args, Duration::from_secs(30))
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -988,6 +1030,113 @@ mod tests {
         .unwrap()
         .trim()
         .to_owned()
+    }
+
+    fn destination_directory(repo: &Path) -> ReviewDirectory {
+        ReviewDirectory {
+            id: "directory".into(),
+            source_id: "source".into(),
+            name: "Source".into(),
+            path: repo.to_path_buf(),
+            source_path: repo.to_path_buf(),
+            is_git: true,
+            status: ReviewDirectoryStatus::Git,
+            base: None,
+            head: Some(oid(repo, "HEAD")),
+            branch: Some("main".into()),
+            reason: None,
+            common_git_dir: None,
+            uncommitted_files: None,
+        }
+    }
+
+    fn add_remote(repo: &Path, name: &str, branches: &[&str]) {
+        git_in(
+            repo,
+            &["remote", "add", name, "https://example.test/repo.git"],
+        );
+        for branch in branches {
+            git_in(
+                repo,
+                &[
+                    "update-ref",
+                    &format!("refs/remotes/{name}/{branch}"),
+                    "HEAD",
+                ],
+            );
+        }
+    }
+
+    fn counted_destinations(repo: &Path) -> (Result<GitDestinations, String>, usize) {
+        let directory = destination_directory(repo);
+        GIT_CHILDREN.with(|children| children.set(0));
+        let found = destinations(&directory, repo);
+        (found, GIT_CHILDREN.with(std::cell::Cell::get))
+    }
+
+    #[test]
+    fn destinations_start_the_same_git_children_however_many_remotes_exist() {
+        let (_temp, repo) = init_repo();
+        add_remote(&repo, "origin", &["main"]);
+        let (_, with_one) = counted_destinations(&repo);
+        for number in 0..8 {
+            add_remote(&repo, &format!("build-review-{number}"), &["topic"]);
+        }
+        let (found, with_nine) = counted_destinations(&repo);
+        assert_eq!(found.unwrap().remotes.len(), 9);
+        assert_eq!(with_nine, with_one);
+    }
+
+    #[test]
+    fn destinations_group_branches_under_each_remote() {
+        let (_temp, repo) = init_repo();
+        git_in(&repo, &["branch", "a-topic"]);
+        add_remote(&repo, "origin", &["topic/two", "main"]);
+        git_in(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        add_remote(&repo, "origin-mirror", &["mirrored"]);
+        add_remote(&repo, "empty", &[]);
+        add_remote(&repo, "team/fork", &["fix"]);
+        for url in ["https://one.test/a.git", "https://two.test/a.git"] {
+            git_in(&repo, &["config", "--add", "remote.origin.pushurl", url]);
+        }
+
+        let found = counted_destinations(&repo).0.unwrap();
+
+        assert_eq!(found.branches, ["a-topic", "main"]);
+        let remotes = found
+            .remotes
+            .iter()
+            .map(|remote| (remote.name.as_str(), remote.branches.join(",")))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            remotes,
+            [
+                ("empty", String::new()),
+                ("origin", "main,topic/two".into()),
+                ("origin-mirror", "mirrored".into()),
+                ("team/fork", "fix".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn destinations_refuse_a_remote_whose_push_location_is_unusable() {
+        let (_temp, repo) = init_repo();
+        add_remote(&repo, "origin", &["main"]);
+        git_in(
+            &repo,
+            &["config", "remote.origin.pushurl", "ext::run-something"],
+        );
+        let error = counted_destinations(&repo).0.unwrap_err();
+        assert!(error.contains("remote \"origin\""), "{error}");
+        assert!(error.contains("transport helpers"), "{error}");
     }
 
     #[test]

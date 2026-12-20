@@ -82,3 +82,51 @@ it("reads the mounted thread when its live coverage lands and fences a retired m
     stop();
   }
 });
+
+it("repairs the conversation selected at ACK and retires the repair on reconnect", async () => {
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const { readCached } = await import("../src/core/localCache.js");
+  const selected = { deviceId: "lazy-device", entityId: "lazy-run", agentId: "agent-a", conversationId: "conversation-a" };
+  let opening = 0;
+  const stop = registerSyncThread(() => ({ ...selected }), () => true, () => opening);
+  const page = (body, threadId, sequence) => ({
+    thread_id: threadId, thread_last_sequence: sequence,
+    items: [{ type: "message", data: { role: "agent", sequence, body } }],
+  });
+  const sent = Promise.withResolvers();
+  const oldReply = Promise.withResolvers();
+  const oldContext = fake.context;
+  const replies = (rpc, reply) => {
+    const defaultReply = rpc.getMockImplementation();
+    rpc.mockImplementation((method, params) => method === "thread.page" ? reply(params) : defaultReply(method, params));
+  };
+  try {
+    sync.startCacheSync();
+    await passesSettled(sync, "lazy-device");
+    const watcher = fake.watchers.find((held) => held.id === "s-thread" && !held.disposed);
+    expect(watcher.catchUpOnHold).toBe(true);
+    selected.agentId = "agent-b";
+    selected.conversationId = "conversation-b";
+    opening += 1;
+    replies(oldContext.rpc, (params) => {
+      sent.resolve(params.agent_id);
+      return oldReply.promise;
+    });
+    const oldRepair = watcher.catchUp();
+    expect(await sent.promise).toBe("agent-b");
+    const previousRpc = oldContext.rpc;
+    fake.context.session = {};
+    fake.context.rpc = vi.fn(previousRpc.getMockImplementation());
+    replies(fake.context.rpc, async () => page("from the replacement session", "generation-b", 1));
+    await watcher.catchUp();
+    oldReply.resolve(page("from the retired session", "generation-b", 2));
+    await oldRepair;
+    const target = { deviceId: selected.deviceId, entityId: selected.entityId, kind: "thread", sub: selected.conversationId };
+    expect((await readCached(target)).value).toMatchObject({ items: page("from the replacement session", "generation-b", 1).items, deliveredSequence: 1 });
+    expect(previousRpc.mock.calls.filter(([method]) => method === "thread.page")).toHaveLength(1);
+    expect(fake.context.rpc.mock.calls.filter(([method]) => method === "thread.page")).toHaveLength(1);
+  } finally {
+    oldReply.resolve(null);
+    stop();
+  }
+});

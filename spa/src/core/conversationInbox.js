@@ -7,7 +7,7 @@ import { publishInboxAttentionCount } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { activeFilterCount, deviceChoices, keptFilters, noFilters, withFilter } from "./inboxFilters.js";
 import { createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
-import { renderInboxGroups } from "./inboxGroupView.js";
+import { closeInboxRowMenu, renderInboxGroups } from "./inboxGroupView.js";
 import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
 import { isBulkReadTarget } from "./inboxReadBounds.js";
@@ -53,6 +53,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   let notice = null;
   let targets = [];
   let face = "inbox";
+  let shownList = null;
 
   // Keep the same filter object on cache repaints. A response belongs
   // only to the selection that started the read.
@@ -125,6 +126,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
 
   function update({ list, visible = true, feed, devices, route, selectedAgentId, workspace, ...shell }) {
     face = shell.face || "inbox";
+    shownList = list;
     const projects = projectMenuModel({ projects: feed.projects, devices });
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
@@ -144,7 +146,12 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     return drawGroups(list, projection.options, result, metadata, openRows);
   }
 
-  return { update, closeMenus: header.closeMenus, dispose: header.closeMenus };
+  function closeMenus() {
+    header.closeMenus();
+    closeInboxRowMenu(shownList);
+  }
+
+  return { update, closeMenus, dispose: closeMenus };
 }
 
 function projectGroupLabel(project, rows) {

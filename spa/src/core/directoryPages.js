@@ -2,7 +2,7 @@
 // cursor from a newer bridge never rides a legacy fs.tree request.
 import { bridgeCapabilities, onBridgeGreeted } from "./changeEvents.js";
 import { cachedAddresses, mergeCachedRecordsTogether, readCached, recordWriteOf } from "./localCache.js";
-import { mountedFilePaths, visibleSyncReads, visibleTreePaths } from "./syncVisibleScopes.js";
+import { mountedFilePaths, mountedTreePaths, visibleSyncReads, visibleTreePaths } from "./syncVisibleScopes.js";
 import { parentPath } from "./fileTreeModel.js";
 
 export const chooseFilePushKind = (deviceId) =>
@@ -51,16 +51,17 @@ async function legacyRootForVisibleReader(deviceId, entityId, files) {
   if (!visibleRoot(deviceId, entityId)) return null;
   const address = { deviceId, entityId, kind: "tree", sub: "" };
   const written = recordWriteOf(await readCached(address));
-  return { address, written, value: { path: "", entries: root.entries } };
+  return { written, value: { path: "", entries: root.entries } };
 }
-
-const staleListing = (record) => record?.value && !record.value.stale ? { ...record.value, stale: true } : null;
 
 async function cacheDirectoryHint(deviceId, entityId, files, hint, active) {
   const root = await legacyRootForVisibleReader(deviceId, entityId, files);
-  const held = (await cachedAddresses({ deviceId, entityId, kind: "tree" }))
-    .filter(({ sub }) => directoryTouchedByHint(sub, hint));
-  const addresses = root && !held.some(({ sub }) => sub === "") ? [...held, root.address] : held;
+  const prefix = { deviceId, entityId, kind: "tree" };
+  const mounted = new Set(mountedTreePaths(deviceId, entityId));
+  const held = await cachedAddresses(prefix);
+  const paths = new Set([...held.map(({ sub }) => sub), ...mounted, ...(root ? [""] : [])]);
+  const addresses = [...paths].filter((sub) => directoryTouchedByHint(sub, hint) || (root && sub === ""))
+    .map((sub) => ({ ...prefix, sub }));
   let acceptedRoot = false;
   const changed = await mergeCachedRecordsTogether(addresses, (records) => records.map((record, index) => {
     if (!active()) return null;
@@ -71,7 +72,9 @@ async function cacheDirectoryHint(deviceId, entityId, files, hint, active) {
         return root.value;
       }
     }
-    return staleListing(record);
+    // Even a stale listing or a mounted directory's first read needs a new
+    // write stamp when another hint arrives while its request is on the wire.
+    return record || mounted.has(addresses[index].sub) ? { ...record?.value, stale: true } : null;
   }));
   return changed && acceptedRoot ? [""] : [];
 }

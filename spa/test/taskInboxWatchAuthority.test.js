@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { taskInboxSelector } from "./inboxTaskFixture.js";
+import { turnOffWatch } from "./inboxRowMenu.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -60,9 +61,10 @@ async function mountInbox() {
   runtime.inbox.setInboxView("projects");
   runtime.inbox.mountInboxList(() => {});
   await runtime.feed.startFeed();
-  const control = () => document.querySelector(`${taskInboxSelector(project.projectKey, taskId)} [data-unwatch]`);
-  await vi.waitFor(() => expect(control()).not.toBeNull());
-  return { row, address, pending, session, control };
+  const shownRow = () => document.querySelector(taskInboxSelector(project.projectKey, taskId));
+  const unwatch = () => turnOffWatch(shownRow());
+  await vi.waitFor(() => expect(shownRow()?.querySelector("[data-row-menu]")).toBeTruthy());
+  return { row, address, pending, session, shownRow, unwatch };
 }
 
 it("keeps an optimistic inbox unwatch across a pending read from an independent cache connection", async () => {
@@ -71,8 +73,8 @@ it("keeps an optimistic inbox unwatch across a pending read from an independent 
     databases.add(this);
     return original.apply(this, args);
   });
-  const { row, address, pending, session, control } = await mountInbox();
-  control().click();
+  const { row, address, pending, session, unwatch } = await mountInbox();
+  unwatch();
   await vi.waitFor(() => expect(session.call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
   expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
   expect((await runtime.tracker.readTasksRecord(deviceId, projectId)).tasks[0].watched).toBe(false);
@@ -106,13 +108,13 @@ it("contains a refused inbox owner registration and sends no unwatch RPC", async
   const notices = await import("../src/core/notify.js");
   const begin = vi.spyOn(watch, "beginTaskWatchMutation").mockResolvedValue(null);
   const notice = vi.spyOn(notices, "notifyError").mockImplementation(() => {});
-  mounted.control().click();
+  mounted.unwatch();
   await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
   await vi.waitFor(() => expect(notice).toHaveBeenCalledWith(expect.stringContaining("Couldn't stop watching"), expect.any(String)));
   expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0);
   expect(mounted.session.call.mock.calls.filter(([method]) => method === "tasks.unwatch")).toHaveLength(0);
   expect((await runtime.tracker.readTasksRecord(deviceId, projectId)).tasks[0].watched).toBe(true);
-  expect(mounted.control()).not.toBeNull();
+  expect(mounted.shownRow()).not.toBeNull();
 });
 
 it.each(["foreign task", "foreign project", "null task", "opposite watch", "missing body"])(
@@ -121,7 +123,7 @@ it.each(["foreign task", "foreign project", "null task", "opposite watch", "miss
     const notices = await import("../src/core/notify.js");
     const watch = await import("../src/core/taskWatchAuthority.js");
     const notice = vi.spyOn(notices, "notifyError").mockImplementation(() => {});
-    mounted.control().click();
+    mounted.unwatch();
     await vi.waitFor(() => expect(mounted.session.call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
     const answer = { ...mounted.row, watched: false };
     if (kind === "foreign task") answer.id = "foreign-task";
@@ -141,7 +143,7 @@ it("retains the legacy no-task inbox acknowledgment without fabricating a full t
   const notices = await import("../src/core/notify.js");
   const watch = await import("../src/core/taskWatchAuthority.js");
   const notice = vi.spyOn(notices, "notifyError").mockImplementation(() => {});
-  mounted.control().click();
+  mounted.unwatch();
   await vi.waitFor(() => expect(mounted.session.call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
   mounted.pending.resolve({});
   await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));

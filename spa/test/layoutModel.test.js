@@ -54,9 +54,20 @@ describe("#1667 layout state", () => {
     expect(withWidth(one, NARROW).open).toBe(false);
   });
 
-  it("closes the floating panel when Workspace is chosen, whatever holds focus", () => {
-    const chosen = withPreference(two, "workspace", { focus: "list" });
-    expect(chosen).toMatchObject({ preferred: "workspace", effective: "workspace", open: false });
+  it.each(["one", "workspace"])("keeps an open conversation when changing from two columns to %s", (preferred) => {
+    const chosen = withPreference(withFace(two, "detail"), preferred, { hasConversation: true });
+    expect(chosen).toMatchObject({ preferred, effective: preferred, face: "detail", open: preferred === "workspace" });
+    expect(paneVisibility(chosen)).toEqual({ panel: true, list: false, detail: true });
+  });
+
+  it.each(["one", "workspace"])("keeps the list face when changing from two columns to %s without a chat", (preferred) => {
+    const chosen = withPreference(withFace(two, "detail"), preferred);
+    expect(chosen).toMatchObject({ preferred, effective: preferred, face: "list", open: false });
+  });
+
+  it.each(["one", "workspace"])("keeps a mounted conversation dismissed when changing to %s", (preferred) => {
+    const chosen = withPreference(two, preferred, { hasConversation: true });
+    expect(chosen).toMatchObject({ preferred, effective: preferred, face: "list", open: false });
   });
 
   it("leaves an open floating panel alone when a choice cannot take effect at this width", () => {

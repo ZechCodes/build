@@ -88,6 +88,17 @@ pub(super) enum Removal {
     Reclaim(Box<Reclaiming>),
 }
 
+impl Removal {
+    /// Tasks known before settlement. A finish notes the tasks linking its
+    /// branches through versioned task writes, which need no claim.
+    fn noted_tasks(&self) -> Vec<&str> {
+        match self {
+            Self::Reclaim(reclaiming) => reclaiming.task_ids().collect(),
+            Self::Finish(_) | Self::Delete => Vec::new(),
+        }
+    }
+}
+
 /// What a Done does beyond a delete: where it writes the record of what it
 /// finished, and the local branches it deletes once the checkouts are gone.
 pub(super) struct Finishing {
@@ -105,15 +116,12 @@ struct CheckoutRegistration<'a> {
 
 impl DeferredGitWork for DeleteWorkspaceFiles {
     fn removal_scope(&self) -> Option<super::removal_scope::RemovalScope<'_>> {
-        let Removal::Reclaim(reclaiming) = &self.removal else {
-            return None;
-        };
         Some(super::removal_scope::RemovalScope {
             workspaces: std::iter::once(self.workspace_id.as_str())
                 .chain(self.aliases.iter().map(|(id, _)| id.as_str()))
                 .collect(),
             runs: &self.run_ids,
-            tasks: reclaiming.task_ids().collect(),
+            tasks: self.removal.noted_tasks(),
         })
     }
 

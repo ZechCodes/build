@@ -174,71 +174,62 @@ fn every_production_runtime_driver_ends_the_cpu_span() {
     );
 }
 
+/// Each source with the number of unmarked drivers the guard must find.
+const PROBES: &[(&str, usize)] = &[
+    ("fn f() { runtime.block_on(work); }", 1),
+    (
+        "fn f() { crate::timing::driving_runtime(|| runtime.block_on(work)); }",
+        0,
+    ),
+    (
+        "fn f() { driving_runtime(|| { let x = 1; handle.block_on(work(x)) }); }",
+        0,
+    ),
+    ("fn f() { select!(handle.block_on(work)); }", 1),
+    // Qualified calls drive as much as method calls do.
+    (
+        "fn f() { tokio::runtime::Handle::block_on(&handle, work); }",
+        1,
+    ),
+    ("fn f() { Runtime::block_on(&runtime, work); }", 1),
+    (
+        "fn f() { driving_runtime(|| tokio::runtime::Handle::block_on(&handle, work)); }",
+        0,
+    ),
+    // An imported executor hides behind a bare call; a local helper's own
+    // body is what the guard checks.
+    (
+        "use futures::executor::block_on; fn f() { block_on(work); }",
+        1,
+    ),
+    (
+        "use futures::executor::block_on as drive; fn f() { drive(work); }",
+        1,
+    ),
+    ("#[cfg(test)] use futures::executor::block_on;", 0),
+    (
+        "fn block_on(w: W) { driving_runtime(|| r.block_on(w)) } fn g() { block_on(x); }",
+        0,
+    ),
+    // Test-gated code is skipped; any other cfg is production.
+    (
+        "#[cfg(test)] mod tests { fn f() { runtime.block_on(work); } }",
+        0,
+    ),
+    ("#[cfg(test)] fn f() { runtime.block_on(work); }", 0),
+    ("fn f() { #[cfg(test)] let x = runtime.block_on(work); }", 0),
+    (
+        "#[cfg(all(test, unix))] mod t { fn f() { r.block_on(w); } }",
+        0,
+    ),
+    ("#[cfg(not(test))] fn f() { r.block_on(w); }", 1),
+    ("#[cfg(any(test, unix))] fn f() { r.block_on(w); }", 1),
+    ("#[cfg(unix)] fn f() { r.block_on(w); }", 1),
+];
+
 #[test]
 fn the_guard_finds_unmarked_drivers_and_skips_test_code() {
-    assert_eq!(unmarked_drivers("fn f() { runtime.block_on(work); }"), 1);
-    assert_eq!(
-        unmarked_drivers("fn f() { crate::timing::driving_runtime(|| runtime.block_on(work)); }"),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("fn f() { driving_runtime(|| { let x = 1; handle.block_on(work(x)) }); }"),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("fn f() { select!(handle.block_on(work)); }"),
-        1
-    );
-    assert_eq!(
-        unmarked_drivers("fn f() { tokio::runtime::Handle::block_on(&handle, work); }"),
-        1
-    );
-    assert_eq!(
-        unmarked_drivers("fn f() { Runtime::block_on(&runtime, work); }"),
-        1
-    );
-    assert_eq!(
-        unmarked_drivers(
-            "fn f() { driving_runtime(|| tokio::runtime::Handle::block_on(&handle, work)); }"
-        ),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("use futures::executor::block_on; fn f() { block_on(work); }"),
-        1
-    );
-    assert_eq!(
-        unmarked_drivers("use futures::executor::block_on as drive; fn f() { drive(work); }"),
-        1
-    );
-    assert_eq!(
-        unmarked_drivers("#[cfg(test)] use futures::executor::block_on;"),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers(
-            "fn block_on(w: W) { driving_runtime(|| r.block_on(w)) } fn g() { block_on(x); }"
-        ),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("#[cfg(test)] mod tests { fn f() { runtime.block_on(work); } }"),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("#[cfg(test)] fn f() { runtime.block_on(work); }"),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("fn f() { #[cfg(test)] let x = runtime.block_on(work); }"),
-        0
-    );
-    assert_eq!(
-        unmarked_drivers("#[cfg(all(test, unix))] mod t { fn f() { r.block_on(w); } }"),
-        0
-    );
-    for production in ["not(test)", "any(test, unix)", "unix"] {
-        let source = format!("#[cfg({production})] fn f() {{ r.block_on(w); }}");
-        assert_eq!(unmarked_drivers(&source), 1, "{source}");
+    for &(source, expected) in PROBES {
+        assert_eq!(unmarked_drivers(source), expected, "{source}");
     }
 }

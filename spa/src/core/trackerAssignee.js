@@ -14,7 +14,7 @@
 //
 // No DOM, no app imports.
 
-import { agentDisplayName } from "./agentName.js";
+import { agentDisplayName, normalizedAgentName } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { assigneeKey } from "./trackerModel.js";
@@ -235,7 +235,7 @@ const ASSIGNEE_BY_KIND = Object.freeze({
   }),
   new_project_agent: (_option, extras) => ({
     kind: "new_project_agent",
-    ...namedField("agent_name", String(extras.name || "").trim()),
+    ...namedField("agent_name", normalizedAgentName(extras.name)),
     ...agentChoiceFields(extras.choice),
   }),
   new_workspace: (option, extras) => ({

@@ -455,6 +455,8 @@ input.mini {
     [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=image]), textarea):read-only:not(:disabled) {
   color:var(--ink2); cursor:default;
 }
+/* A refused agent name (core/agentNameField.js) marks the field its note is under. */
+input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .task-compose-title { font-weight:550; }
 .task-compose-title::placeholder { font-weight:400; }
 /* The glass composer wears the field frame on its panel. */

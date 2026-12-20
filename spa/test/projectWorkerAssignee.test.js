@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assignableAgents, assigneeOptions, assignParams, workspaceAgents } from "../src/core/trackerAssignee.js";
 import { openAssigneePicker } from "../src/core/trackerAssigneePicker.js";
+import { openTaskComposer } from "../src/core/taskComposer.js";
 import { actorName } from "../src/core/trackerLineWords.js";
 import { taskAvatarHtml } from "../src/core/taskAvatar.js";
 import { actorHref } from "../src/core/trackerIdentity.js";
@@ -60,6 +61,66 @@ describe("cached project worker assignees", () => {
     expect(first.assignee.agent_name).toBe("Ada");
     expect(first.operation_id).toEqual(expect.any(String));
     expect(callRpc.mock.calls[1][1].operation_id).toBe(first.operation_id);
+  });
+  describe("the worker name's limits", () => {
+    const options = assigneeOptions(assignableAgents(feed, projectKey));
+    const open = () => {
+      const callRpc = vi.fn(async () => ({ task: {} }));
+      picker = openAssigneePicker({ task: { id: "task", project_id: "proj-1", number: 1 }, options,
+        current: "new_project_agent", callRpc });
+      return callRpc;
+    };
+    const note = (input) => input.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent);
+    const type = (input, value) => { input.value = value; input.dispatchEvent(new Event("input")); };
+
+    it("keeps the picker's field, focus and caret while it counts", () => {
+      open();
+      const name = document.querySelector("#task-assign-worker");
+      expect(note(name)).toEqual(["2–24 characters", "0 of 24"]);
+      name.focus();
+      type(name, "Rail scroll");
+      expect(document.activeElement).toBe(name);
+      expect(name.isConnected).toBe(true);
+      expect(note(name)).toEqual(["2–24 characters", "11 of 24"]);
+    });
+    it("assigns nothing from the picker until the name fits", async () => {
+      const callRpc = open();
+      type(document.querySelector("#task-assign-worker"), "a".repeat(25));
+      document.querySelector("[data-assign-go]").click();
+      const name = document.querySelector("#task-assign-worker");
+      expect(document.activeElement).toBe(name);
+      expect(name.value).toBe("a".repeat(25));
+      expect(name.disabled).toBe(false);
+      type(name, " one  two three four ");
+      document.querySelector("[data-assign-go]").click();
+      await called(callRpc, (mock) => mock.mock.calls.length === 1);
+      expect(callRpc.mock.calls[0][1].assignee.agent_name).toBe("one two three four");
+    });
+    it("keeps a choice made after the name was typed", () => {
+      open();
+      type(document.querySelector("#task-assign-worker"), "Ada");
+      document.querySelector("[data-agent-choice-toggle]").click();
+      expect(document.querySelector("#task-assign-worker").value).toBe("Ada");
+      expect(document.querySelector("[data-agent-choice-toggle]").getAttribute("aria-expanded")).toBe("true");
+    });
+    it("files no task from the composer until the name fits", async () => {
+      const callRpc = vi.fn(async () => ({ task: { id: "task" } }));
+      const host = document.body.appendChild(document.createElement("div"));
+      picker = openTaskComposer(host, { projectId: "proj-1", projectName: "Build", columns: null, labels: [], options, catalog: null, callRpc });
+      type(host.querySelector("#task-new-summary"), "Limits");
+      const select = host.querySelector("[data-assignee-select]");
+      select.value = "new_project_agent";
+      select.dispatchEvent(new Event("change"));
+      type(host.querySelector("#task-new-worker"), "a");
+      expect(note(host.querySelector("#task-new-worker"))).toEqual(["Too short. Use 2–24 characters.", "1 of 24"]);
+      host.querySelector("#task-new-summary").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+      expect(document.activeElement).toBe(host.querySelector("#task-new-worker"));
+      expect(callRpc).not.toHaveBeenCalled();
+      type(host.querySelector("#task-new-worker"), "");
+      host.querySelector("[data-compose-file]").click();
+      await called(callRpc, (mock) => mock.mock.calls.some(([method]) => method === "tasks.create"));
+      expect(callRpc.mock.calls.find(([method]) => method === "tasks.create")[1].assignee).not.toHaveProperty("agent_name");
+    });
   });
   it("reconciles a late cached roster without replacing the selection with another agent", async () => {
     const callRpc = vi.fn();

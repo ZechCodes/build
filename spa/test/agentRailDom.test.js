@@ -5004,6 +5004,53 @@ describe("the chat tab of a branch with no agent", () => {
     expect(panel().querySelector("#railinput").placeholder).toContain("start an agent");
   });
 
+  describe("the new agent's name", () => {
+    const name = () => panel().querySelector("[data-new-agent-name]");
+    const note = () => name().getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent);
+    const type = (value) => {
+      name().value = value;
+      name().dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    it("starts nothing while the name does not fit, and keeps the message", async () => {
+      payload = agentless();
+      await mount();
+      expect(note()).toEqual(["2–24 characters", "0 of 24"]);
+      type("a".repeat(25));
+      expect(name().value).toBe("a".repeat(25));
+      expect(note()).toEqual(["Too long. Use 2–24 characters.", "25 of 24"]);
+
+      pressSend("start here");
+      await flush();
+      expect(callsTo("agent.add")).toEqual([]);
+      expect(callsTo("thread.post")).toEqual([]);
+      expect(panel().querySelector("#railinput").value).toBe("start here");
+      expect(document.activeElement).toBe(name());
+
+      type("  Prompt  &  tool polish ");
+      await send("start here");
+      expect(callsTo("agent.add")[0].params.name).toBe("Prompt & tool polish");
+    });
+
+    it("keeps a name that does not fit when another harness is chosen", async () => {
+      payload = agentless();
+      await mount();
+      type("a".repeat(30));
+      card("codex").click();
+      await flush();
+      expect(name().value).toBe("a".repeat(30));
+      expect(note()).toEqual(["Too long. Use 2–24 characters.", "30 of 24"]);
+    });
+
+    it("names nothing when the field is left blank", async () => {
+      payload = agentless();
+      await mount();
+      type("   ");
+      await send("start here");
+      expect(callsTo("agent.add")[0].params).not.toHaveProperty("name");
+    });
+  });
+
   it("creates the chosen agent, delivers to it, starts it, and opens its bubble", async () => {
     payload = agentless();
     await mount();

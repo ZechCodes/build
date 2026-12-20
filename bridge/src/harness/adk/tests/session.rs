@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn adk_child_starts_in_the_pinned_directory_after_its_name_is_replaced() {
+    let parent = tempfile::tempdir().unwrap();
+    let admitted = parent.path().join("admitted");
+    let parked = parent.path().join("parked");
+    std::fs::create_dir(&admitted).unwrap();
+    let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
+    let pinned_path = pin.process_path();
+    std::fs::rename(&admitted, &parked).unwrap();
+    std::fs::create_dir(&admitted).unwrap();
+    // ADK needs the handle only through its pre-exec chdir. The child writes
+    // ordinary parked paths after exec; its reported pwd proves which inode
+    // became the process cwd.
+    let pwd = parked.join("adk-pwd");
+    let marker = parked.join("adk-marker");
+    let spec = HarnessSpec::new("sh")
+        .arg("-c")
+        .arg("pwd -P > \"$1\"; : > \"$2\"; cat >/dev/null")
+        .arg("build-adk-pinned-cwd")
+        .arg(pwd.to_string_lossy())
+        .arg(marker.to_string_lossy());
+
+    let (session, _activity) = AdkSession::spawn(
+        &spec,
+        Some(pinned_path),
+        &ModelChoice {
+            provider: AgentProvider::ClaudeAdk,
+            ..ModelChoice::default()
+        },
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !parked.join("adk-marker").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        std::fs::read_to_string(parked.join("adk-pwd"))
+            .unwrap()
+            .trim(),
+        parked.canonicalize().unwrap().to_string_lossy()
+    );
+    assert!(!admitted.join("adk-marker").exists());
+    session.end();
+}
+
+#[test]
 fn only_the_three_bad_endings_count_as_a_failure() {
     for failed in ["failed", "error", "timed_out"] {
         assert!(task_status_failed(failed), "{failed}");

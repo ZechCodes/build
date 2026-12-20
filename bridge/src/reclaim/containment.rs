@@ -5,6 +5,8 @@
 use super::artifacts::Artifact;
 use super::Budget;
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::Metadata;
@@ -33,6 +35,16 @@ impl FileId {
 
 const CLEANUP_MARKER_PREFIX: &str = ".build-workspace-removing-";
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_RECLAIM_PREFLIGHT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn after_reclaim_preflight_for_test(hook: impl FnOnce() + 'static) {
+    AFTER_RECLAIM_PREFLIGHT.set(Some(Box::new(hook)));
+}
+
 pub(crate) fn is_cleanup_marker(name: &OsStr) -> bool {
     name.as_bytes()
         .strip_prefix(CLEANUP_MARKER_PREFIX.as_bytes())
@@ -42,6 +54,10 @@ pub(crate) fn is_cleanup_marker(name: &OsStr) -> bool {
                     .iter()
                     .all(|&byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         })
+}
+
+pub(crate) fn cleanup_marker_matches(name: &OsStr, root_name: &OsStr) -> bool {
+    name == cleanup_marker(root_name)
 }
 
 fn cleanup_marker(root_name: &OsStr) -> OsString {
@@ -210,6 +226,26 @@ impl WorkspaceBoundary {
         self.open(true)
     }
 
+    pub(crate) fn pin_reclaim_checkouts(
+        &self,
+        guard: &ValidatedBoundary,
+    ) -> io::Result<Vec<(PathBuf, OwnedFd)>> {
+        let device = file_id(guard.root.as_raw_fd())?.device;
+        self.checkouts
+            .iter()
+            .map(|path| {
+                let relative = path.strip_prefix(&self.root).map_err(|_| refused())?;
+                let fd = guard.open_checkout(&guard.expected_root.join(relative))?;
+                // A mount may resolve under the root without moving on its
+                // filesystem. Reclaim never walks into that checkout.
+                if file_id(fd.as_raw_fd())?.device != device {
+                    return Err(refused());
+                }
+                Ok((relative.to_path_buf(), fd))
+            })
+            .collect()
+    }
+
     fn open(&self, missing_checkouts_allowed: bool) -> io::Result<ValidatedBoundary> {
         let storage = open_absolute(&self.anchor.canonical)?;
         let actual = file_id(storage.as_raw_fd())?;
@@ -268,7 +304,7 @@ impl WorkspaceBoundary {
         Ok(ValidatedBoundary {
             storage,
             root,
-            project,
+            parent: project,
             root_name: root_name.to_os_string(),
             expected_storage: self.anchor.canonical.clone(),
             expected_root: self.expected_root.clone(),
@@ -279,10 +315,25 @@ impl WorkspaceBoundary {
 pub struct ValidatedBoundary {
     storage: OwnedFd,
     root: OwnedFd,
-    project: OwnedFd,
+    parent: OwnedFd,
     root_name: OsString,
     expected_storage: PathBuf,
     expected_root: PathBuf,
+}
+
+pub(crate) struct RemoveContentsError {
+    error: io::Error,
+    unlinked: bool,
+}
+
+impl RemoveContentsError {
+    pub(crate) fn unlinked(&self) -> bool {
+        self.unlinked
+    }
+
+    pub(crate) fn into_inner(self) -> io::Error {
+        self.error
+    }
 }
 
 pub(crate) struct CheckoutCleanupMarker {
@@ -445,11 +496,20 @@ impl ValidatedBoundary {
             return 0;
         };
         let mut freed = 0;
+        let mut unlinked = false;
         for name in names {
             if budget.check().is_err() || self.ensure_current().is_err() {
                 break;
             }
-            let Ok(bytes) = remove_child(trash.as_raw_fd(), &name, budget, 0) else {
+            let Ok(bytes) = remove_child(
+                trash.as_raw_fd(),
+                &name,
+                budget,
+                0,
+                Path::new(&name),
+                &[],
+                &mut unlinked,
+            ) else {
                 break;
             };
             freed += bytes;
@@ -462,22 +522,169 @@ impl ValidatedBoundary {
     pub(crate) fn mark_cleanup_started(&self) -> io::Result<CheckoutCleanupMarker> {
         self.ensure_current()?;
         let name = cleanup_marker(&self.root_name);
-        let project = std::fs::File::from(self.project.try_clone()?);
+        let project = std::fs::File::from(self.parent.try_clone()?);
         child_directory(project.as_raw_fd(), &name, true)?;
         project.sync_all()?;
         Ok(CheckoutCleanupMarker { project, name })
     }
 
+    /// Move every checkout away from its published path in one rename.
+    /// The existing cleanup marker reserves that path and hides the staged
+    /// manifest from registry scans until rollback or durable deletion.
+    pub(crate) fn stage_reclaim(
+        &self,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> io::Result<(Self, CheckoutCleanupMarker)> {
+        self.check_pinned_checkouts(checkouts)?;
+        let storage = self.storage.try_clone()?;
+        let root = self.root.try_clone()?;
+        let marker = CheckoutCleanupMarker {
+            project: self.parent.try_clone()?.into(),
+            name: cleanup_marker(&self.root_name),
+        };
+        rustix::fs::mkdirat(&marker.project, &marker.name, rustix::fs::Mode::RWXU)?;
+        match self.move_into_cleanup_marker(storage, root, &marker) {
+            Ok(staged) => Ok((staged, marker)),
+            Err(error) => {
+                let _ = marker.clear();
+                Err(error)
+            }
+        }
+    }
+
+    fn move_into_cleanup_marker(
+        &self,
+        storage: OwnedFd,
+        root: OwnedFd,
+        marker: &CheckoutCleanupMarker,
+    ) -> io::Result<Self> {
+        let parent = open_child(marker.project.as_raw_fd(), &marker.name)?;
+        let root_name = OsString::from("checkout");
+        let expected_root = self
+            .expected_root
+            .with_file_name(&marker.name)
+            .join(&root_name);
+        marker.project.sync_all()?;
+        self.ensure_current()?;
+        rustix::fs::renameat_with(
+            &marker.project,
+            &self.root_name,
+            &parent,
+            &root_name,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )?;
+        Ok(Self {
+            storage,
+            root,
+            parent,
+            root_name,
+            expected_storage: self.expected_storage.clone(),
+            expected_root,
+        })
+    }
+
+    pub(crate) fn restore_reclaim(&self, staged: &Self) -> io::Result<()> {
+        self.ensure_parent_current()?;
+        staged.ensure_current()?;
+        rustix::fs::renameat_with(
+            &staged.parent,
+            &staged.root_name,
+            &self.parent,
+            &self.root_name,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn check_reclaim_destination(&self) -> io::Result<()> {
+        self.ensure_parent_current()?;
+        match child_stat(self.parent.as_raw_fd(), &self.root_name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        }
+    }
+
+    pub(crate) fn check_pinned_checkouts(
+        &self,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> io::Result<()> {
+        self.ensure_current()?;
+        for (relative, pinned) in checkouts {
+            let current = open_relative(self.root.as_raw_fd(), relative)?;
+            if file_id(current.as_raw_fd())? != file_id(pinned.as_raw_fd())? {
+                return Err(refused());
+            }
+        }
+        Ok(())
+    }
+
     /// Remove the tree while leaving its manifest discoverable if cleanup
     /// stops. Metadata unregistering runs before the final manifest unlink.
     pub fn remove_contents_preserving_manifest(&self, budget: &Budget) -> io::Result<()> {
-        self.ensure_current()?;
-        for name in directory_names(self.root.as_raw_fd(), budget)? {
+        self.remove_pinned_contents(budget, &[])
+    }
+
+    pub(crate) fn remove_pinned_contents(
+        &self,
+        budget: &Budget,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> io::Result<()> {
+        self.remove_pinned_contents_tracked(budget, checkouts)
+            .map_err(RemoveContentsError::into_inner)
+    }
+
+    pub(crate) fn remove_pinned_contents_tracked(
+        &self,
+        budget: &Budget,
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> Result<(), RemoveContentsError> {
+        let mut unlinked = false;
+        self.check_pinned_checkouts(checkouts)
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        #[cfg(test)]
+        if let Some(hook) = AFTER_RECLAIM_PREFLIGHT.take() {
+            hook();
+        }
+        let names = directory_names(self.root.as_raw_fd(), budget)
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        self.check_reclaim_entries(&names, checkouts)
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        for name in names {
             if name.as_os_str() == OsStr::new(crate::workspace::MANIFEST_FILE) {
                 continue;
             }
-            self.ensure_current()?;
-            remove_child(self.root.as_raw_fd(), &name, budget, 0)?;
+            self.ensure_current()
+                .map_err(|error| RemoveContentsError { error, unlinked })?;
+            remove_child(
+                self.root.as_raw_fd(),
+                &name,
+                budget,
+                0,
+                Path::new(&name),
+                checkouts,
+                &mut unlinked,
+            )
+            .map_err(|error| RemoveContentsError { error, unlinked })?;
+        }
+        Ok(())
+    }
+
+    fn check_reclaim_entries(
+        &self,
+        names: &[OsString],
+        checkouts: &[(PathBuf, OwnedFd)],
+    ) -> io::Result<()> {
+        self.check_pinned_checkouts(checkouts)?;
+        for (relative, _) in checkouts {
+            let first = relative
+                .components()
+                .next()
+                .ok_or_else(refused)?
+                .as_os_str();
+            if !names.iter().any(|name| name == first) {
+                return Err(refused());
+            }
         }
         Ok(())
     }
@@ -492,7 +699,7 @@ impl ValidatedBoundary {
             Err(error) => return Err(error),
         }
         self.ensure_current()?;
-        unlink_child(self.project.as_raw_fd(), &self.root_name, true)
+        unlink_child(self.parent.as_raw_fd(), &self.root_name, true)
     }
 
     pub fn remove_workspace(&self, budget: &Budget) -> io::Result<()> {
@@ -501,26 +708,30 @@ impl ValidatedBoundary {
     }
 
     fn ensure_current(&self) -> io::Result<()> {
-        for (expected, pinned) in [
-            (self.expected_storage.as_path(), self.storage.as_raw_fd()),
-            (
-                self.expected_root.parent().ok_or_else(refused)?,
-                self.project.as_raw_fd(),
-            ),
-            (self.expected_root.as_path(), self.root.as_raw_fd()),
-        ] {
-            let current = open_absolute(expected)?;
-            if file_id(current.as_raw_fd())? != file_id(pinned)? {
-                return Err(refused());
-            }
-        }
-        Ok(())
+        self.ensure_parent_current()?;
+        check_identity(&self.expected_root, &self.root)
+    }
+
+    fn ensure_parent_current(&self) -> io::Result<()> {
+        check_identity(&self.expected_storage, &self.storage)?;
+        check_identity(
+            self.expected_root.parent().ok_or_else(refused)?,
+            &self.parent,
+        )
     }
 
     fn trash(&self, create: bool) -> io::Result<OwnedFd> {
         let build = child_directory(self.root.as_raw_fd(), OsStr::new(".build"), create)?;
         child_directory(build.as_raw_fd(), OsStr::new("reclaim"), create)
     }
+}
+
+fn check_identity(path: &Path, pinned: &OwnedFd) -> io::Result<()> {
+    let current = open_absolute(path)?;
+    if file_id(current.as_raw_fd())? != file_id(pinned.as_raw_fd())? {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 fn normal_components(path: &Path) -> bool {
@@ -731,36 +942,62 @@ fn errno_ptr() -> *mut libc::c_int {
     unsafe { libc::__error() }
 }
 
-fn remove_child(parent: RawFd, name: &OsStr, budget: &Budget, depth: usize) -> io::Result<u64> {
+fn remove_child(
+    parent: RawFd,
+    name: &OsStr,
+    budget: &Budget,
+    depth: usize,
+    relative: &Path,
+    checkouts: &[(PathBuf, OwnedFd)],
+    unlinked: &mut bool,
+) -> io::Result<u64> {
     if depth >= 256 {
         return Err(refused());
     }
     budget.spend().map_err(|_| refused())?;
-    let name_c = name_c(name)?;
-    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    if unsafe {
-        libc::fstatat(
-            parent,
-            name_c.as_ptr(),
-            stat.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    } < 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    let stat = unsafe { stat.assume_init() };
+    let stat = child_stat(parent, name)?;
     let bytes = (stat.st_blocks as u64).saturating_mul(512);
+    let pinned = checkouts.iter().find(|(checkout, _)| checkout == relative);
     if stat.st_mode & libc::S_IFMT != libc::S_IFDIR {
+        if pinned.is_some() {
+            return Err(refused());
+        }
         unlink_child(parent, name, false)?;
+        *unlinked = true;
         return Ok(bytes);
     }
     let directory = open_child(parent, name)?;
+    if let Some((_, pinned)) = pinned {
+        if file_id(directory.as_raw_fd())? != file_id(pinned.as_raw_fd())? {
+            return Err(refused());
+        }
+    }
     let mut freed = bytes;
     for child in directory_names(directory.as_raw_fd(), budget)? {
-        freed += remove_child(directory.as_raw_fd(), &child, budget, depth + 1)?;
+        // Only explicit reclaim needs a path for matching pinned checkouts.
+        let relative = if checkouts.is_empty() {
+            PathBuf::new()
+        } else {
+            relative.join(&child)
+        };
+        freed += remove_child(
+            directory.as_raw_fd(),
+            &child,
+            budget,
+            depth + 1,
+            &relative,
+            checkouts,
+            unlinked,
+        )?;
+    }
+    if let Some((_, pinned)) = pinned {
+        let current = open_child(parent, name)?;
+        if file_id(current.as_raw_fd())? != file_id(pinned.as_raw_fd())? {
+            return Err(refused());
+        }
     }
     unlink_child(parent, name, true)?;
+    *unlinked = true;
     Ok(freed)
 }
 

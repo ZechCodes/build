@@ -29,6 +29,7 @@ mod final_check_tests;
 /// argument, so the test binary can stand in for the bridge (its arguments
 /// are its test harness's).
 pub const REPOSITORY_VAR: &str = "BUILD_GIT_READING_REPOSITORY";
+const STAGED_WORKDIR_VAR: &str = "BUILD_GIT_READING_STAGED_WORKDIR";
 const CANDIDATES_VAR: &str = "BUILD_GIT_READING_CANDIDATES";
 #[cfg(test)]
 const PAUSE_CANDIDATE_VAR: &str = "BUILD_GIT_READING_PAUSE_CANDIDATE";
@@ -142,6 +143,7 @@ impl From<std::fs::Metadata> for IndexFingerprint {
 pub struct GitProbe {
     program: PathBuf,
     args: Vec<OsString>,
+    staged_workdir: bool,
     #[cfg(test)]
     candidate_pause: Option<PathBuf>,
 }
@@ -171,6 +173,7 @@ impl GitProbe {
         Self {
             program,
             args,
+            staged_workdir: false,
             #[cfg(test)]
             candidate_pause: None,
         }
@@ -181,6 +184,7 @@ impl GitProbe {
         Self {
             program: program.into(),
             args: args.iter().map(OsString::from).collect(),
+            staged_workdir: false,
             #[cfg(test)]
             candidate_pause: None,
         }
@@ -190,6 +194,13 @@ impl GitProbe {
     pub(crate) fn pause_during_candidate_validation(mut self, marker: &Path) -> Self {
         self.candidate_pause = Some(marker.to_path_buf());
         self
+    }
+
+    pub(crate) fn for_staged_workdir(&self) -> Self {
+        Self {
+            staged_workdir: true,
+            ..self.clone()
+        }
     }
 
     /// Read `repository`, waiting only while `budget` lasts. `Err` when it
@@ -261,6 +272,10 @@ impl GitProbe {
             .args(&self.args)
             .env(REPOSITORY_VAR, repository)
             .env(CANDIDATES_VAR, request)
+            .env(
+                STAGED_WORKDIR_VAR,
+                if self.staged_workdir { "1" } else { "0" },
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -428,7 +443,14 @@ pub fn reading_line() -> String {
         .ok()
         .and_then(|json| serde_json::from_str::<Vec<PathBuf>>(&json).ok());
     let reading = std::env::var_os(REPOSITORY_VAR)
-        .map(|repository| read_here(Path::new(&repository), candidates.as_deref()))
+        .map(|repository| {
+            let path = Path::new(&repository);
+            if std::env::var_os(STAGED_WORKDIR_VAR).is_some_and(|value| value == "1") {
+                read_staged_workdir(path).unwrap_or_default()
+            } else {
+                read_here(path, candidates.as_deref())
+            }
+        })
         .unwrap_or_default();
     format!(
         "{MARKER}{}",
@@ -459,6 +481,32 @@ fn read_here(repository: &Path, candidates: Option<&[PathBuf]>) -> GitReading {
         index_snapshot,
         ignore_snapshots,
     }
+}
+
+/// A linked worktree's Git registration still points at its original
+/// path. The child already entered the pinned, staged checkout. Override
+/// the workdir on this repository handle without rewriting the registration.
+fn read_staged_workdir(path: &Path) -> Option<GitReading> {
+    let repo = git2::Repository::open_ext(
+        path,
+        git2::RepositoryOpenFlags::NO_SEARCH,
+        std::iter::empty::<&Path>(),
+    )
+    .ok()?;
+    if repo.is_bare() {
+        return None;
+    }
+    repo.set_workdir(path, false).ok()?;
+    let summary = crate::gitgui::summarize_worktree(&repo).ok()?;
+    Some(GitReading {
+        read: true,
+        pushes: summary.pushes,
+        behind: summary.behind,
+        dirty: summary.dirty,
+        dirty_files: count_dirty_files(&repo),
+        newest_commit_ms: commit_time_ms(&repo),
+        ..GitReading::default()
+    })
 }
 
 /// One index read for all candidates of this repository. An absent or
@@ -622,6 +670,10 @@ fn dirty_file_count(repository: &Path) -> u64 {
     let Ok(repo) = git2::Repository::open(repository) else {
         return 0;
     };
+    count_dirty_files(&repo)
+}
+
+fn count_dirty_files(repo: &git2::Repository) -> u64 {
     let mut options = git2::StatusOptions::new();
     options
         .include_untracked(true)
@@ -634,6 +686,10 @@ fn dirty_file_count(repository: &Path) -> u64 {
 
 fn head_commit_ms(repository: &Path) -> Option<i64> {
     let repo = git2::Repository::open(repository).ok()?;
+    commit_time_ms(&repo)
+}
+
+fn commit_time_ms(repo: &git2::Repository) -> Option<i64> {
     let commit = repo.head().ok()?.peel_to_commit().ok()?;
     Some(commit.time().seconds().saturating_mul(1000))
 }

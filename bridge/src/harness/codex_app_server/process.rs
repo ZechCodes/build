@@ -432,6 +432,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn app_server_starts_in_the_pinned_checkout_without_inheriting_it() {
+        let parent = tempfile::tempdir().unwrap();
+        let admitted = parent.path().join("admitted");
+        let parked = parent.path().join("parked");
+        std::fs::create_dir(&admitted).unwrap();
+        let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
+        let pinned_path = pin.process_path();
+        std::fs::rename(&admitted, &parked).unwrap();
+        std::fs::create_dir(&admitted).unwrap();
+        let spec = HarnessSpec::new("sh").arg("-c").arg(
+            "pwd -P > app-server-pwd; \
+             for fd in /proc/$$/fd/*; do readlink \"$fd\"; done > app-server-fds; \
+             : > app-server-marker; cat >/dev/null",
+        );
+        let events: TerminalEventSink = Arc::new(|_| {});
+
+        let (process, pipes) = AppServerProcess::spawn(
+            &spec,
+            pinned_path,
+            AppServerLimits::default().process(),
+            events,
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !parked.join("app-server-marker").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(pipes);
+        process.shutdown().unwrap();
+
+        let parked = parked.canonicalize().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(parked.join("app-server-pwd"))
+                .unwrap()
+                .trim(),
+            parked.to_string_lossy()
+        );
+        assert!(!admitted.join("app-server-marker").exists());
+        let open_paths = std::fs::read_to_string(parked.join("app-server-fds")).unwrap();
+        assert!(
+            !open_paths
+                .lines()
+                .any(|path| path == parked.to_string_lossy()),
+            "the app-server inherited the pinned checkout: {open_paths}"
+        );
+        drop(pin);
+    }
+
+    #[test]
     fn stderr_tail_caps_each_line_and_the_aggregate() {
         let mut tail = StderrTail::new(StderrRetention {
             line_bytes: 4,

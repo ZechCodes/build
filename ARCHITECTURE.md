@@ -2151,10 +2151,13 @@ probation and the startup secret-profile cleanup.
   hook list are checked again before the pinned script runs off the app
   lock. The script gets the trusted receipt time, so it can check a
   provider signature's freshness.
-- **Admission.** Under the app lock the drain reconciles the message's
-  operation id first, then checks the hook list, the registry, the hook
-  list again and the roster. Only then does it post the script's answer to
-  the agent, as the webhook rather than as the user.
+- **Admission.** Each tick first reads, off the app lock, whether any
+  message is due. An idle tick stops there: it takes neither the lock nor
+  its exclusive Device scope, and never waits on the store's writer while
+  holding them. Otherwise, under the app lock the drain reconciles the
+  message's operation id first, then checks the hook list, the registry,
+  the hook list again and the roster. Only then does it post the script's
+  answer to the agent, as the webhook rather than as the user.
 - **Delivered.** A call counts as delivered only once that message is
   durable. A lost reply or a crash after the post is reconciled by the
   operation id, so each delivery posts at most one message and the script
@@ -3459,6 +3462,20 @@ captured threshold across a supported in-place model change.
   `git worktree` CLI.
 - `rift.rs`: a copy-on-write checkout through the Rift CLI.
 
+Rift availability (`probe.rs`) checks the paths on every call, then asks the
+CLI for four help pages. `probe/help_cache.rs` remembers a pass process-wide,
+keyed by the resolved absolute executable and its file identity (device,
+inode, size, mtime, ctime), so periodic projections stop forking four children
+per project. A missing CLI and a failed probe are not remembered, and a search
+path a child could resolve per working directory (PATH unset, or with an
+empty or relative entry) probes every time. A pass is stored only when the
+identity is unchanged across the probe. No lock is held while probing.
+The cache trusts the identity of the file it runs, so `rift` on the bridge's
+PATH must not be a wrapper whose target depends on the working directory (a
+mise or asdf shim, or a script that runs a per-project binary): a remembered
+pass for the wrapper would stand for whichever binary it runs. Dynamic
+libraries the CLI loads are not part of the key.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy
@@ -4017,6 +4034,11 @@ The answer names each repository's outcome (`deleted`, `kept`,
 the branch records the same entry as `branch_deleted` or `branch_kept`, under
 whoever reclaimed and without waking its trackers. The verdicts persist in the store's `meta`
 table (`bridge/src/store/workspace_lifecycle.rs`).
+
+Before explicit reclaim deletes the workspace, it moves the checkout tree
+aside, rechecks Git and the checkout identity, and then deletes immediately.
+A save at the original path is outside that tree. Reclaim cannot preserve
+writes made through files opened before reclaim.
 
 **Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces tab
 asks for the rest: opening it calls `workspace.measure_sizes`, which queues a

@@ -577,6 +577,24 @@ fn a_drain_waiting_on_the_app_lock_at_stop_posts_nothing() {
 }
 
 #[test]
+fn an_empty_inbox_drains_without_waiting_for_the_app_lock() {
+    let fx = Arc::new(fixture(Ok("x".into())));
+    let held = fx.agents.lock().unwrap();
+    let (finished, report) = mpsc::channel();
+    let worker = {
+        let fx = fx.clone();
+        std::thread::spawn(move || finished.send(fx.runner.drain(8).unwrap()).unwrap())
+    };
+    let report = report.recv_timeout(Duration::from_secs(5));
+    drop(held);
+    worker.join().unwrap();
+    assert_eq!(
+        report.expect("a drain with nothing queued never waits for the app lock"),
+        crate::webhook_inbox::DrainReport::default()
+    );
+}
+
+#[test]
 fn a_stop_mid_batch_admits_nothing_further() {
     let fx = fixture(Ok("x".into()));
     fx.accept();

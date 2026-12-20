@@ -912,3 +912,32 @@ async fn a_call_on_an_unsupported_runner_fails_script_setup_failed_without_a_pro
         "the unsupported runner started the script"
     );
 }
+
+/// The daemon's drain over the real app lock. With nothing queued it never
+/// takes the lock, so an idle device's ticks hold no exclusive Device scope
+/// and wait on no store writer while holding it.
+#[test]
+fn an_idle_drain_holds_no_app_lock() {
+    use crate::webhook_runner::{PinnedScripts, RunnerParts, WebhookRunner, DRAIN_BATCH};
+    let device = device(ECHO, Setup::Healthy);
+    let webhooks = device.webhooks.as_ref().expect("a runner");
+    let scripts = ScriptStore::open(&scripts_root(device.dir.path())).unwrap();
+    let runner = WebhookRunner::new(RunnerParts {
+        store: device.store.clone(),
+        keys: webhooks.keys().clone(),
+        gate: crate::webhook_socket::RevocationGate::new(),
+        handler: Arc::new(PinnedScripts::new(scripts, HandlerLimits::default())),
+        agents: device.app.clone(),
+        clock: Arc::new(key_clock_ms),
+    });
+    let lines = crate::timing::capture_raw_holds_for_test(|| {
+        let report = runner.drain(DRAIN_BATCH).unwrap();
+        assert_eq!(report, crate::webhook_inbox::DrainReport::default());
+    });
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.contains("webhook_delivery.rs")),
+        "an idle drain held the app lock: {lines:?}"
+    );
+}

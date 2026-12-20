@@ -376,10 +376,18 @@ pub fn diff_against_commit_for(
     paths: DiffPaths<'_>,
 ) -> Result<WorktreeDiff, DiffError> {
     let repo = git2::Repository::open(worktree_path)?;
+    diff_against_commit_in(&repo, base, paths)
+}
+
+pub(crate) fn diff_against_commit_in(
+    repo: &git2::Repository,
+    base: Option<git2::Oid>,
+    paths: DiffPaths<'_>,
+) -> Result<WorktreeDiff, DiffError> {
     let tree = base
         .map(|oid| repo.find_commit(oid).and_then(|commit| commit.tree()))
         .transpose()?;
-    diff_tree_to_dirty_workdir(&repo, tree.as_ref(), paths)
+    diff_tree_to_dirty_workdir(repo, tree.as_ref(), paths)
 }
 
 /// Cheap identity corresponding exactly to [`diff_against_commit`].

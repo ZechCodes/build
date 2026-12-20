@@ -34,6 +34,10 @@ mod sizes;
 mod snapshot_base;
 mod snapshots;
 
+#[cfg(test)]
+pub(in crate::app) use deletion::{
+    before_reclaim_cleanup_for_test, before_reclaim_unlink_for_test,
+};
 pub(in crate::app) use maintenance::{WorkspaceChanges, WorkspaceSnapshotRefresh};
 #[cfg(test)]
 pub(in crate::app) use ownership::work_counts as ownership_work_counts;

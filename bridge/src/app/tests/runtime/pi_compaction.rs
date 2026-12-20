@@ -176,6 +176,7 @@ fn launch(agent: &CompactingAgent, directory: &Path, outcome: &str) -> (EndingSe
         .open_session(SessionOpenRequest {
             spec,
             root: agent.root.clone(),
+            spawn_root: None,
             choice,
             compaction_policy: Some(policy),
             terminal: TerminalOpenOptions {
@@ -185,6 +186,7 @@ fn launch(agent: &CompactingAgent, directory: &Path, outcome: &str) -> (EndingSe
                 activity_locator: None,
             },
             resume_session_id: None,
+            directory_pins: Vec::new(),
             recovery_context: None,
         })
         .unwrap();

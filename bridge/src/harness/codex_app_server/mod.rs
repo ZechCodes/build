@@ -234,6 +234,10 @@ impl Harness for CodexAppServerHarness {
                 request.compaction_policy.as_ref(),
             )?,
             recovery: request.recovery_context,
+            launch_directory: session::LaunchDirectory {
+                process_dir: request.spawn_root,
+                pins: request.directory_pins,
+            },
         };
         let (session, activity) = session::CodexAppServerSession::spawn_with_settings(
             &request.spec,

@@ -203,6 +203,42 @@ fn compaction_fake_children_keep_ordinary_file_start_resume_snapshots_distinct()
 }
 
 #[test]
+fn pinned_launch_sends_the_logical_checkout_as_the_thread_cwd() {
+    let checkout = tempfile::tempdir().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    write_stale_configs(&root);
+    let policy = native_policy(150_000);
+    let mut options = spawn_options();
+    options.cwd = root.clone();
+    options.compaction_policy = Some(policy.clone());
+    let mut spec = super::CodexAppServerHarness
+        .spec(&selected_choice(), &options, &harness_context())
+        .unwrap();
+    spec.binary = "python3".into();
+    spec.args.splice(0..0, ["-c".into(), CHILD.into()]);
+    let pin = crate::delivery::PinnedDirectory::open(&root).unwrap();
+    let mut request = open_request(&root, spec, policy, None);
+    request.spawn_root = Some(pin.process_path());
+    request.directory_pins = vec![pin];
+
+    let session = super::CodexAppServerHarness
+        .open_session(request)
+        .unwrap()
+        .session;
+    let captured = root.join("captured.json");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.session_id().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let captured: Value = serde_json::from_slice(&std::fs::read(captured).unwrap()).unwrap();
+    session.end();
+
+    assert_eq!(captured["method"], "thread/start");
+    assert_eq!(captured["params"]["cwd"], root.to_string_lossy().as_ref());
+    assert_eq!(session.session_id().as_deref(), Some("fresh"));
+}
+
+#[test]
 fn compaction_open_rejects_another_launch_choice_before_spawning() {
     let mut policy = native_policy(150_000);
     policy.choice.model = Some("other-model".into());
@@ -234,8 +270,10 @@ fn open_request(
         compaction_policy: Some(policy),
         spec,
         root: root.to_path_buf(),
+        spawn_root: None,
         choice: selected_choice(),
         resume_session_id: resume.map(str::to_owned),
+        directory_pins: Vec::new(),
         recovery_context: None,
         terminal: crate::harness::TerminalOpenOptions {
             size: portable_pty::PtySize {

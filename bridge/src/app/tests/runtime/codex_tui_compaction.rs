@@ -165,6 +165,7 @@ fn launch(
                 compaction_policy: None,
                 spec,
                 root: agent.root.clone(),
+                spawn_root: None,
                 choice,
                 terminal: TerminalOpenOptions {
                     size: portable_pty::PtySize::default(),
@@ -173,6 +174,7 @@ fn launch(
                     activity_locator: None,
                 },
                 resume_session_id: None,
+                directory_pins: Vec::new(),
                 recovery_context: None,
             })
             .unwrap()

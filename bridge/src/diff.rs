@@ -9,7 +9,7 @@
 
 use counts::{stat_dirty_workdir, LineSource};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod counts;
 mod key;
@@ -298,6 +298,11 @@ fn native_delta_path<'a>(delta: &git2::DiffDelta<'a>) -> Option<&'a Path> {
     delta.new_file().path().or_else(|| delta.old_file().path())
 }
 
+/// Where a delta's file is on disk, or `None` in a bare repository.
+fn workdir_file(repo: &git2::Repository, delta: &git2::DiffDelta<'_>) -> Option<PathBuf> {
+    Some(repo.workdir()?.join(native_delta_path(delta)?))
+}
+
 /// How much of a changeset a read covers.
 ///
 /// `All` is the whole delta — what a review surface opens with and what a
@@ -478,8 +483,8 @@ fn diff_stat_without_rendering(
         }
         files_changed += 1;
         if delta.status() == git2::Delta::Untracked {
-            if let Some(workdir) = repo.workdir() {
-                insertions += added_lines(&workdir.join(&path));
+            if let Some(file) = workdir_file(repo, &delta) {
+                insertions += added_lines(&file);
             }
         }
     }
@@ -770,7 +775,7 @@ pub fn uncommitted_file_deltas(repo_path: &Path) -> Result<Vec<FileDelta>, DiffE
             continue;
         }
         deltas.push(if delta.status() == git2::Delta::Untracked {
-            untracked_file_delta(repo.workdir(), path)
+            untracked_file_delta(workdir_file(&repo, &delta), path)
         } else {
             tracked_file_delta(&diff, index, path)?
         });
@@ -781,10 +786,9 @@ pub fn uncommitted_file_deltas(repo_path: &Path) -> Result<Vec<FileDelta>, DiffE
 /// An untracked file's lines, counted off disk because its content was never
 /// loaded into the diff. A file with bytes but no countable line is what
 /// libgit2 would print as `Binary files … differ`.
-fn untracked_file_delta(workdir: Option<&Path>, path: String) -> FileDelta {
-    let absolute = workdir.map(|root| root.join(&path));
-    let added = absolute.as_deref().map(added_lines).unwrap_or(0);
-    let bytes = absolute
+fn untracked_file_delta(file: Option<PathBuf>, path: String) -> FileDelta {
+    let added = file.as_deref().map(added_lines).unwrap_or(0);
+    let bytes = file
         .and_then(|file| std::fs::symlink_metadata(file).ok())
         .map_or(0, |metadata| metadata.len());
     FileDelta {
@@ -871,7 +875,6 @@ fn head_tree_if_born(repo: &git2::Repository) -> Result<Option<git2::Tree<'_>>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     use crate::git_fixture::{git_in, init_repo_with_readme};
     use crate::git_process::run_git;
@@ -1311,6 +1314,63 @@ mod tests {
         let rendered = diff_uncommitted(&repo).unwrap();
         assert_eq!(rendered.files().len(), 1, "{:?}", rendered.files());
         assert_eq!(stat_uncommitted(&repo).unwrap(), rendered.stat());
+    }
+
+    /// Git allows any bytes in a name, so the file is found by those bytes and
+    /// not by the readable path the row shows. Linux only: macOS refuses to
+    /// create such a name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_untracked_name_that_is_not_utf8_counts_like_its_patch() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (_dir, repo) = init_repo();
+        let folder = repo.join(std::ffi::OsStr::from_bytes(b"d\xe9p\xf4t"));
+        std::fs::create_dir(&folder).unwrap();
+        for (file, content) in [
+            (
+                repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")),
+                "a\nb\n",
+            ),
+            (folder.join("plain.txt"), "c\nd\nno-newline"),
+        ] {
+            std::fs::write(file, content).unwrap();
+        }
+
+        let rendered = diff_uncommitted(&repo).unwrap();
+        assert_eq!(rendered.stat().insertions, 5, "{}", rendered.patch());
+        assert_eq!(stat_uncommitted(&repo).unwrap(), rendered.stat());
+
+        let counted: Vec<_> = uncommitted_file_deltas(&repo)
+            .unwrap()
+            .into_iter()
+            .map(|delta| (delta.path, delta.added, delta.binary))
+            .collect();
+        let printed: Vec<_> = rendered
+            .files()
+            .iter()
+            .map(|file| (file.path.clone(), file.additions, false))
+            .collect();
+        assert_eq!(counted, printed);
+    }
+
+    /// A binary file is marked binary whatever bytes its name holds.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_untracked_binary_whose_name_is_not_utf8_is_marked_binary() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (_dir, repo) = init_repo();
+        let file = repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.bin"));
+        std::fs::write(file, [0u8, 1, 2, b'\n']).unwrap();
+
+        let deltas = uncommitted_file_deltas(&repo).unwrap();
+        assert_eq!(deltas.len(), 1, "{deltas:?}");
+        assert!(deltas[0].binary, "{deltas:?}");
+        assert_eq!(
+            stat_uncommitted(&repo).unwrap(),
+            diff_uncommitted(&repo).unwrap().stat()
+        );
     }
 
     #[test]

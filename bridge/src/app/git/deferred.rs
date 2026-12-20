@@ -234,9 +234,9 @@ pub(in crate::app) trait DeferredGitWork: Send {
         None
     }
 
-    /// Only the first read-only reclaim probe may settle under workspace
-    /// claims. The final probe can admit destructive work.
-    fn initial_reclaim_probe(&self) -> Option<&str> {
+    /// Both reclaim probes settle under the reclaim grant: every workspace
+    /// overlapping the target, exclusively, under shared ancestors.
+    fn reclaim_probe(&self) -> Option<&str> {
         None
     }
 

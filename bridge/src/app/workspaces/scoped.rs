@@ -1,5 +1,6 @@
 //! Explicit reclaim probes own their workspace and its observed aliases.
-//! The final reclaim decision still settles under Device.
+//! Both probe settlements, including the final one that hands the checkout to
+//! the removal worker, revalidate and keep that grant.
 use crate::api::ApiError;
 use crate::app::scopes::{ScopeKey, ScopeMode, ScopeSet};
 use crate::app::{mcp::McpConversationGeneration, read_context::ReadContext, AppMutex, AppState};
@@ -49,7 +50,7 @@ fn dispatch_reclaim<'a>(
     app.dispatch_deferring_with_context(method, params, Some(context))
 }
 
-pub(in crate::app) fn lock_initial_reclaim_settlement<'a>(
+pub(in crate::app) fn lock_reclaim_settlement<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,
     workspace_id: &str,

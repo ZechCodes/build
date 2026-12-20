@@ -170,8 +170,8 @@ impl DeferredDone {
             }
         }
         if let DeferredOutcome::Git { git, .. } = &self.outcome {
-            if let Some(workspace_id) = git.call.initial_reclaim_probe() {
-                return crate::app::workspaces::scoped::lock_initial_reclaim_settlement(
+            if let Some(workspace_id) = git.call.reclaim_probe() {
+                return crate::app::workspaces::scoped::lock_reclaim_settlement(
                     state,
                     timer,
                     workspace_id,

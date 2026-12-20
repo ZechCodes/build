@@ -9,14 +9,18 @@ use std::path::{Path, PathBuf};
 
 const RECLAIM: &str = "workspace.reclaim";
 
-fn start_routed_reclaim(fixture: &Fixture) -> Receiver<Value> {
+/// Builds the handler now, since that takes the legacy lock, and dispatches
+/// the reclaim when the returned closure runs.
+fn routed_reclaim(fixture: &Fixture) -> impl FnOnce() -> Receiver<Value> {
     let handler = scoped_tracker_handler(&fixture.state);
     let frame = req(RECLAIM, json!({"workspace_id": fixture.root}));
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = send.send(handler.call(SessionSender::detached("reclaim-grants"), frame));
-    });
-    receive
+    move || {
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(handler.call(SessionSender::detached("reclaim-grants"), frame));
+        });
+        receive
+    }
 }
 
 fn probe_grant_covers(fixture: &Fixture, key: &ScopeKey, mode: ScopeMode) -> bool {
@@ -51,8 +55,9 @@ fn reclaim_keeps_an_edit_when_a_sibling_grant_is_held_from_before_dispatch() {
     let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
     let (gate, probe) = OffLockGate::new();
     fixture.state.lock().unwrap().reclaim_probe_gate = Some(gate);
+    let dispatch = routed_reclaim(&fixture);
     let sibling = hold_workspace(&fixture, &fixture.independent);
-    let reclaiming = start_routed_reclaim(&fixture);
+    let reclaiming = dispatch();
     // Admission and the first settlement do not wait for the unrelated sibling.
     probe.wait_for_arrival();
     probe.release();

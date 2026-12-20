@@ -29,6 +29,14 @@ function namedRows(feed, projects) {
   return rows;
 }
 
+/** Whether the cache holds no list from any device the filter leaves. An empty
+ *  group then says nothing about what those devices hold. */
+function nothingListed(feed, devices, deviceId) {
+  if (!feed.devices) return false;
+  const chosen = devices.filter((device) => deviceId == null || device.id === deviceId);
+  return chosen.length > 0 && !chosen.some((device) => feed.devices[device.id]?.boardListed);
+}
+
 /** When the rows on screen next read differently: a clock, a hold or a notice. */
 function nextChange(result, expanded, now, notice) {
   const shown = Object.keys(result.groups).filter((id) => expanded.has(id)).flatMap((id) => result.groups[id]);
@@ -131,7 +139,8 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
-    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey };
+    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey,
+      unlisted: nothingListed(feed, devices, filters.deviceId) };
     const status = grouping.project(rows, options);
     const projection = face === "projects"
       ? projectProjection(status, feed.projects, projects, shell, options)

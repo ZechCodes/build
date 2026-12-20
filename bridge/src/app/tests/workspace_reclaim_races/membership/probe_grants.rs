@@ -32,10 +32,18 @@ fn probe_grant_covers(fixture: &Fixture, key: &ScopeKey, mode: ScopeMode) -> boo
 
 fn assert_probe_workspace_grant(fixture: &Fixture, id: &str) {
     let workspace = ScopeKey::Workspace(id.into());
-    assert!(probe_grant_covers(fixture, &workspace, ScopeMode::Exclusive));
+    assert!(probe_grant_covers(
+        fixture,
+        &workspace,
+        ScopeMode::Exclusive
+    ));
     let project = ScopeKey::Project(fixture.project.clone());
     assert!(probe_grant_covers(fixture, &project, ScopeMode::Shared));
-    assert!(!probe_grant_covers(fixture, &ScopeKey::Device, ScopeMode::Exclusive));
+    assert!(!probe_grant_covers(
+        fixture,
+        &ScopeKey::Device,
+        ScopeMode::Exclusive
+    ));
 }
 
 fn edit_readme(checkout: &Path) -> PathBuf {

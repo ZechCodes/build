@@ -43,7 +43,10 @@ fn a_copy_a_crash_left_held_is_reported_and_kept() {
     assert_eq!(reported["entries"], 1, "{reported:?}");
     let bytes = reported["bytes"].as_u64().unwrap();
     assert!(bytes >= 64 * 1024, "{reported:?}");
-    assert!(bytes < 1024 * 1024, "only the held copy is counted: {reported:?}");
+    assert!(
+        bytes < 1024 * 1024,
+        "only the held copy is counted: {reported:?}"
+    );
 }
 
 /// Held trash is reported whether or not pruning is on: a copy held before
@@ -60,7 +63,10 @@ fn held_trash_is_reported_with_pruning_off() {
     assert!(output.join("pkg/index.js").exists(), "pruning is off");
     let reported = held_trash(&state, &ws);
     assert_eq!(reported["entries"], 2, "{reported:?}");
-    assert!(reported["bytes"].as_u64().unwrap() >= 16 * 1024, "{reported:?}");
+    assert!(
+        reported["bytes"].as_u64().unwrap() >= 16 * 1024,
+        "{reported:?}"
+    );
 }
 
 /// The copy a refused put-back stages for manual recovery is reported by

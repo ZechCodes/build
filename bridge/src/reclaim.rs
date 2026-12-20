@@ -21,12 +21,14 @@ mod budget;
 pub mod containment;
 pub mod digest;
 mod git_probe;
+mod held;
 mod measure;
 mod sizes;
 
 pub use budget::{Budget, Unfinished};
 pub use digest::{DigestSchedule, DigestTime, DEFAULT_DIGEST_AT};
 pub use git_probe::{reading_line as git_reading_line, GitProbe, IndexSnapshot};
+pub use held::HeldTrash;
 pub use measure::{
     measure_repositories, measure_repositories_with_candidates, newest_change_ms, RepositoryMeasure,
 };
@@ -305,6 +307,10 @@ pub struct LifecycleRecord {
     pub pruned_at_ms: Option<i64>,
     /// When the project agent was last told about this workspace.
     pub noticed_at_ms: Option<i64>,
+    /// Build output a prune moved aside and kept for manual recovery (#112).
+    /// Absent when nothing is held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_trash: Option<HeldTrash>,
 }
 
 impl LifecycleRecord {

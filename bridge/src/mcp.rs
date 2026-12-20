@@ -182,7 +182,7 @@ pub enum BridgeAction {
     SetTopic {
         topic: String,
     },
-    /// Say what to CALL this agent: one or two meaningful words that replace
+    /// Say what to CALL this agent: a short, meaningful name that replaces
     /// "Agent 1" everywhere it is drawn. Already normalized — trimmed, one
     /// space between words — by the tool boundary; the daemon still has the
     /// last word on whether it is taken.
@@ -978,7 +978,7 @@ impl DoneServer {
                 "properties": {
                     "project_id": { "type": "string" },
                     "branch": { "type": "string", "description": "The existing branch the work continues on, spelled exactly as it is — it is used as given, prefix and all. Omit only when the capture is new branch work whose name comes from the instruction." },
-                    "name": { "type": "string", "description": "A short name for the new agent, required because you are creating it." },
+                    "name": { "type": "string", "description": "A short name for the new agent, 2 to 24 characters, required because you are creating it." },
                     "instruction": { "type": "string", "description": "What the agent should do, in the user's terms." },
                     "rationale": { "type": "string", "description": "One line on why this branch is the destination." }
                 },
@@ -1220,7 +1220,7 @@ impl DoneServer {
         json!({
             "type": "object",
             "properties": {
-                "name": { "type": "string", "description": "One or two meaningful words for what you are: \"Tracker\", \"Rail scroll\", \"Transport\". At most three words and 24 characters, and not a name another agent on this conversation already has." }
+                "name": { "type": "string", "description": "A short, meaningful name for what you are: \"Tracker\", \"Rail scroll\", \"Prompt & tool polish\". It must be 2 to 24 characters, and not a name another agent on this conversation already has." }
             },
             "required": ["name"]
         })
@@ -1388,7 +1388,7 @@ impl DoneServer {
                                 "agent_id": { "type": "string", "description": "With kind=agent. An agent of your project; one outside it is refused." },
                                 "workspace_id": { "type": "string", "description": "With kind=new_agent: the workspace the new agent works in." },
                                 "name": { "type": "string", "description": "With kind=new_workspace, the WORKSPACE name. The task's title when omitted." },
-                                "agent_name": { "type": "string", "minLength": 1, "description": "Required with kind=new_workspace, new_agent or new_project_agent. A short name describing the agent's job, like \"Flaky test fixer\"." },
+                                "agent_name": { "type": "string", "minLength": 1, "description": "Required with kind=new_workspace, new_agent or new_project_agent. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\"." },
                                 "isolation": { "type": "string", "enum": ["worktree", "rift"], "description": "With kind=new_workspace. Omit for the project's own setting." },
                                 "harness": { "type": "string", "description": "What a new agent runs on. Omit for the user's default." },
                                 "model": { "type": "string" },
@@ -1749,7 +1749,7 @@ impl DoneServer {
                         "harness": Self::harness_enum(),
                         "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
                         "effort": Self::effort_enum(),
-                        "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, like \"Flaky test fixer\". It is what you and the user will see instead of \"Agent 2\"." },
+                        "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\". It is what you and the user will see instead of \"Agent 2\"." },
                         "notify_user": { "type": "boolean", "description": "Watch this new agent and show its workspace in the USER's inbox. Off by default: pass true only when the user asked to follow its work; starting work they asked for is not that." }
                     },
                     "required": ["workspace_id", "name"]
@@ -1839,7 +1839,7 @@ impl DoneServer {
                         "harness": Self::harness_enum(),
                         "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
                         "effort": Self::effort_enum(),
-                        "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, like \"Docs writer\". It is what you and the user will see instead of \"Agent 2\"." },
+                        "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Docs writer\". It is what you and the user will see instead of \"Agent 2\"." },
                         "notify_user": { "type": "boolean", "description": "Watch this new agent and show it in the USER's inbox. Off by default: pass true only when the user asked to follow its work." }
                     },
                     "required": ["name"]
@@ -3105,7 +3105,7 @@ const MESSAGE_AGENT_DESCRIPTION: &str = "Say something to another agent working 
 
 const SEARCH_CONVERSATION_DESCRIPTION: &str = "Search your Build conversation history — every past message and event, including the ones from sessions before yours. Use it whenever you need context you do not have: what was decided about a file, why a commit was made, what the reviewer already asked for. Search rather than replay: never scroll the terminal or re-read the whole conversation to find something. Filters combine, results are newest first, and each hit is an excerpt with its sequence number, not the full item.";
 
-const SET_NAME_DESCRIPTION: &str = "Say what to call you: one or two meaningful words for what you are working on — \"Tracker\", \"Rail scroll\", \"Transport\". This is your NAME, not your topic: the topic is what you are doing now and changes with the work, the name is who you are and replaces \"Agent 1\" in the rail, in every message you send and everywhere else you are named. Pick something the user would recognise from across a list of agents, and set it once.";
+const SET_NAME_DESCRIPTION: &str = "Say what to call you: a short, meaningful name for what you are working on — \"Tracker\", \"Rail scroll\", \"Prompt & tool polish\". This is your NAME, not your topic: the topic is what you are doing now and changes with the work, the name is who you are and replaces \"Agent 1\" in the rail, in every message you send and everywhere else you are named. Pick something the user would recognise from across a list of agents, and set it once.";
 
 const SET_TOPIC_DESCRIPTION: &str = "Name what this conversation is about, in 2-4 words: the objective you are setting out to achieve, not the steps. The conversation header shows it in place of the harness name, and says \"Starting\" until you call this. Call it first thing in a new conversation, and again if the objective changes.";
 
@@ -5835,6 +5835,24 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("An agent's name needs at least"));
+    }
+
+    /// An agent picks its name from what the tool says, so the tool gives the
+    /// one limit there is, length, and never a number of words.
+    #[test]
+    fn set_name_asks_for_a_length_and_not_a_word_count() {
+        let schema = DoneServer::set_name_input_schema();
+        let field = schema["properties"]["name"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(field.contains("2 to 24 characters"), "{field}");
+        for guidance in [
+            field,
+            SET_NAME_DESCRIPTION,
+            crate::templates::MESSAGE_AGENT_NAME,
+        ] {
+            assert!(!guidance.contains("words"), "{guidance}");
+        }
     }
 
     /// The socket enforces the same split on the frames themselves, so it needs

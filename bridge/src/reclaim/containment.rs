@@ -407,27 +407,31 @@ impl ValidatedBoundary {
     }
 
     pub fn size_on_disk(&self, budget: &Budget) -> Result<u64, super::Unfinished> {
-        let mut pending = vec![PathBuf::new()];
-        let mut total = 0u64;
-        while let Some(relative) = pending.pop() {
-            let directory =
-                open_relative(self.root.as_raw_fd(), &relative).map_err(|_| super::Unfinished)?;
-            budget.spend()?;
-            total = total
-                .saturating_add(fd_blocks(directory.as_raw_fd()).map_err(|_| super::Unfinished)?);
-            for name in
-                directory_names(directory.as_raw_fd(), budget).map_err(|_| super::Unfinished)?
-            {
-                let stat =
-                    child_stat(directory.as_raw_fd(), &name).map_err(|_| super::Unfinished)?;
-                if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
-                    pending.push(relative.join(&name));
-                } else {
-                    total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
-                }
+        allocated_within(self.root.as_raw_fd(), budget)
+    }
+
+    /// The trash entries emptying skips, with their allocated bytes (#112):
+    /// copies moved aside whose last look never passed, or that could not be
+    /// put back. Only read, never removed. No trash means nothing held.
+    pub fn held_trash(&self, budget: &Budget) -> Result<super::HeldTrash, super::Unfinished> {
+        self.ensure_current().map_err(|_| super::Unfinished)?;
+        let trash = match self.trash(false) {
+            Ok(trash) => trash,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(super::HeldTrash::default())
             }
+            Err(_) => return Err(super::Unfinished),
+        };
+        let names = directory_names(trash.as_raw_fd(), budget).map_err(|_| super::Unfinished)?;
+        let mut held = super::HeldTrash::default();
+        for name in names.into_iter().filter(|name| is_held(name)) {
+            budget.spend()?;
+            held.entries += 1;
+            held.bytes =
+                held.bytes
+                    .saturating_add(allocated_child(trash.as_raw_fd(), &name, budget)?);
         }
-        Ok(total)
+        Ok(held)
     }
 
     pub fn manifest_created_ms(&self) -> Result<i64, super::Unfinished> {
@@ -804,6 +808,38 @@ impl ValidatedBoundary {
         let build = child_directory(self.root.as_raw_fd(), OsStr::new(".build"), create)?;
         child_directory(build.as_raw_fd(), OsStr::new("reclaim"), create)
     }
+}
+
+/// Allocated bytes of `name` under `parent`: a file's blocks, or a
+/// directory walked from its own descriptor.
+fn allocated_child(parent: RawFd, name: &OsStr, budget: &Budget) -> Result<u64, super::Unfinished> {
+    let stat = child_stat(parent, name).map_err(|_| super::Unfinished)?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFDIR {
+        return Ok((stat.st_blocks as u64).saturating_mul(512));
+    }
+    let directory = open_child(parent, name).map_err(|_| super::Unfinished)?;
+    allocated_within(directory.as_raw_fd(), budget)
+}
+
+/// Allocated bytes of everything under the directory `base`.
+fn allocated_within(base: RawFd, budget: &Budget) -> Result<u64, super::Unfinished> {
+    let mut pending = vec![PathBuf::new()];
+    let mut total = 0u64;
+    while let Some(relative) = pending.pop() {
+        let directory = open_relative(base, &relative).map_err(|_| super::Unfinished)?;
+        budget.spend()?;
+        total =
+            total.saturating_add(fd_blocks(directory.as_raw_fd()).map_err(|_| super::Unfinished)?);
+        for name in directory_names(directory.as_raw_fd(), budget).map_err(|_| super::Unfinished)? {
+            let stat = child_stat(directory.as_raw_fd(), &name).map_err(|_| super::Unfinished)?;
+            if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
+                pending.push(relative.join(&name));
+            } else {
+                total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// Prefix of a trash entry that must not be deleted yet: moved aside before

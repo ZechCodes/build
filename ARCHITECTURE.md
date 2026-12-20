@@ -949,8 +949,10 @@ build. On a miss it unlocks state, releases the stale grant and retries up to
 three times. Unresolved ownership takes exclusive Device after both releases.
 Published facts and independent SQL reads bypass the gate. A source
 subscription missing from facts tries a shared project claim. Cloning the
-startup update-admission handle takes shared Device. The update readiness
-probe scans live records and tries exclusive Device.
+update-admission handle reads the copy `AppMutex` kept at construction and
+takes no scope, so request and delivery admission never wait for the app
+mutex. The update readiness probe scans live records and tries exclusive
+Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,

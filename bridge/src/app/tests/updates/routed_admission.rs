@@ -54,8 +54,8 @@ fn presence_uses_one_admission(updates: bool) {
         "{captured}"
     );
     assert_eq!(
-        captured["user.present"]["entered.lock"]["count"], 3,
-        "one request admission, one dispatch, one queue/maintenance claim: {captured}"
+        captured["user.present"]["entered.lock"]["count"], 2,
+        "one dispatch and one queue/maintenance claim; request admission reads the cached gate without the lock: {captured}"
     );
 }
 

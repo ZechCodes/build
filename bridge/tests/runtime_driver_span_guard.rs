@@ -61,6 +61,26 @@ impl<'ast> Visit<'ast> for Drivers {
         }
     }
 
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if !test_gated(&item.attrs) {
+            syn::visit::visit_item_use(self, item);
+        }
+    }
+
+    // An imported executor (`use futures::executor::block_on`) is a driver
+    // its bare calls would hide.
+    fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+        if name.ident == "block_on" {
+            self.unmarked += 1;
+        }
+    }
+
+    fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+        if rename.ident == "block_on" {
+            self.unmarked += 1;
+        }
+    }
+
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         if !test_gated(&item.attrs) {
             syn::visit::visit_item_fn(self, item);
@@ -85,9 +105,22 @@ impl<'ast> Visit<'ast> for Drivers {
     }
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        let marker = matches!(&*call.func, syn::Expr::Path(path)
-            if path.path.segments.last().is_some_and(|last| last.ident == "driving_runtime"));
-        if marker {
+        let path = match &*call.func {
+            syn::Expr::Path(path) => Some(&path.path),
+            _ => None,
+        };
+        let last = |name: &str| {
+            path.and_then(|path| path.segments.last())
+                .is_some_and(|last| last.ident == name)
+        };
+        // A qualified call (`Handle::block_on(&handle, work)`) drives too. A
+        // bare `block_on(work)` is a local helper, whose own body is checked,
+        // or an import, which `visit_use_name` counts.
+        let qualified = path.is_some_and(|path| path.segments.len() > 1);
+        if qualified && last("block_on") && self.inside_marker == 0 {
+            self.unmarked += 1;
+        }
+        if last("driving_runtime") {
             self.inside_marker += 1;
             syn::visit::visit_expr_call(self, call);
             self.inside_marker -= 1;
@@ -155,6 +188,38 @@ fn the_guard_finds_unmarked_drivers_and_skips_test_code() {
     assert_eq!(
         unmarked_drivers("fn f() { select!(handle.block_on(work)); }"),
         1
+    );
+    assert_eq!(
+        unmarked_drivers("fn f() { tokio::runtime::Handle::block_on(&handle, work); }"),
+        1
+    );
+    assert_eq!(
+        unmarked_drivers("fn f() { Runtime::block_on(&runtime, work); }"),
+        1
+    );
+    assert_eq!(
+        unmarked_drivers(
+            "fn f() { driving_runtime(|| tokio::runtime::Handle::block_on(&handle, work)); }"
+        ),
+        0
+    );
+    assert_eq!(
+        unmarked_drivers("use futures::executor::block_on; fn f() { block_on(work); }"),
+        1
+    );
+    assert_eq!(
+        unmarked_drivers("use futures::executor::block_on as drive; fn f() { drive(work); }"),
+        1
+    );
+    assert_eq!(
+        unmarked_drivers("#[cfg(test)] use futures::executor::block_on;"),
+        0
+    );
+    assert_eq!(
+        unmarked_drivers(
+            "fn block_on(w: W) { driving_runtime(|| r.block_on(w)) } fn g() { block_on(x); }"
+        ),
+        0
     );
     assert_eq!(
         unmarked_drivers("#[cfg(test)] mod tests { fn f() { runtime.block_on(work); } }"),

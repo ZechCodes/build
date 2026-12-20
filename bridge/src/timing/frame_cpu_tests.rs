@@ -168,3 +168,31 @@ fn a_nested_span_restores_the_outer_span_on_exit() {
         .parse::<f64>()
         .is_ok());
 }
+
+/// A driver ends every enclosing span, not just the innermost: restoring the
+/// outer id after a nested span exits must not let a frame from before the
+/// driver pair across work the driver polled.
+#[test]
+fn a_frame_spanning_a_nested_runtime_driver_logs_cpu_unavailable() {
+    let (clock, lines) = recording_clock();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let drive = || driving_runtime(|| runtime.block_on(async {}));
+    synchronous(|| {
+        let spanning = slow_frame(&clock, "board.list");
+        synchronous(drive);
+        drop(spanning);
+    });
+    assert_eq!(field(&only_line(&lines), "handler_cpu_ms"), "unavailable");
+
+    // A frame started after the nested driver, back in the outer span, pairs.
+    lines.lock().unwrap().clear();
+    synchronous(|| {
+        synchronous(drive);
+        drop(slow_frame(&clock, "board.list"));
+    });
+    assert!(field(&only_line(&lines), "handler_cpu_ms")
+        .parse::<f64>()
+        .is_ok());
+}

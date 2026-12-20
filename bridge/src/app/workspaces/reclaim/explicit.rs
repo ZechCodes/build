@@ -91,8 +91,8 @@ impl DeferredGitWork for MeasureBeforeReclaim {
         false
     }
 
-    fn initial_reclaim_probe(&self) -> Option<&str> {
-        (self.phase == ProbePhase::Initial).then_some(self.claim.workspace.id.as_str())
+    fn reclaim_probe(&self) -> Option<&str> {
+        Some(self.claim.workspace.id.as_str())
     }
 
     fn run(&self, _: &Value) -> Result<Value, String> {

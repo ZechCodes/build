@@ -62,18 +62,23 @@ fn reclaim_keeps_an_edit_when_a_sibling_grant_is_held_from_before_dispatch() {
     let fixture = Fixture::new();
     let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
     let (gate, probe) = OffLockGate::new();
-    fixture.state.lock().unwrap().reclaim_probe_gate = Some(gate);
+    let (removal_gate, removal) = OffLockGate::new();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        app.reclaim_probe_gate = Some(gate);
+        app.off_lock_gate = Some(removal_gate);
+    }
     let dispatch = routed_reclaim(&fixture);
     let sibling = hold_workspace(&fixture, &fixture.independent);
     let reclaiming = dispatch();
-    // Admission and the first settlement do not wait for the unrelated sibling.
+    // Admission and both probe settlements do not wait for the unrelated sibling.
     probe.wait_for_arrival();
     probe.release();
     probe.wait_for_arrival();
     probe.release();
-    // Both Git reads finished; the sibling still holds the final settlement.
-    fixture.state.scopes().wait_for_queue_len(1);
+    removal.wait_for_arrival();
     let edited = edit_readme(&checkout);
+    removal.release();
     drop(sibling);
 
     let refusal = reclaiming.recv_timeout(ANSWER_TIMEOUT).unwrap();
@@ -97,22 +102,55 @@ fn reclaim_keeps_an_edit_when_a_sibling_grant_is_held_from_before_dispatch() {
 }
 
 #[test]
-fn reclaim_uses_device_when_the_target_observation_disagrees_with_the_boundary() {
+fn reclaim_final_settlement_waits_for_a_grant_on_its_alias() {
     let fixture = Fixture::new();
+    let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let (gate, probe) = OffLockGate::new();
+    let (removal_gate, removal) = OffLockGate::new();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        app.reclaim_probe_gate = Some(gate);
+        app.off_lock_gate = Some(removal_gate);
+    }
+    let reclaiming = routed_reclaim(&fixture)();
+    probe.wait_for_arrival();
+    probe.release();
+    probe.wait_for_arrival();
+    let alias = hold_workspace(&fixture, &fixture.alias);
+    probe.release();
+    fixture.state.scopes().wait_for_queue_len(1);
+    assert!(!removal.has_pending_arrival());
+    assert!(checkout.is_dir());
+    drop(alias);
+
+    removal.wait_for_arrival();
+    removal.release();
+    let answer = reclaiming.recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(!checkout.exists());
+}
+
+/// Publishes an observation of the target root that points elsewhere, then
+/// puts the real directory back, so only the cached observation is stale.
+fn observe_target_elsewhere(fixture: &Fixture) {
     let (root, _) = root_and_checkout(&fixture.state, &fixture.root);
     let elsewhere = fixture._home.path().join("observed-elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    {
-        let mut app = fixture.state.lock().unwrap();
-        let saved = fixture._home.path().join("original-root");
-        std::fs::rename(&root, &saved).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &root).unwrap();
-        app.record_snapshot_root_observation(&root, &root.canonicalize().unwrap());
-        std::fs::remove_file(&root).unwrap();
-        std::fs::rename(saved, &root).unwrap();
-        app.publish_read_metadata();
-        assert_ne!(app.cached_snapshot_root(&root), root);
-    }
+    let mut app = fixture.state.lock().unwrap();
+    let saved = fixture._home.path().join("original-root");
+    std::fs::rename(&root, &saved).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &root).unwrap();
+    app.record_snapshot_root_observation(&root, &root.canonicalize().unwrap());
+    std::fs::remove_file(&root).unwrap();
+    std::fs::rename(saved, &root).unwrap();
+    app.publish_read_metadata();
+    assert_ne!(app.cached_snapshot_root(&root), root);
+}
+
+#[test]
+fn reclaim_uses_device_when_the_target_observation_disagrees_with_the_boundary() {
+    let fixture = Fixture::new();
+    observe_target_elsewhere(&fixture);
     assert!(probe_grant_covers(
         &fixture,
         &ScopeKey::Device,
@@ -172,4 +210,26 @@ fn reclaim_recomputes_grants_for_an_alias_added_while_queued() {
     app.publish_read_metadata();
     drop(app);
     assert!(caller.join().unwrap());
+}
+
+#[test]
+fn reclaim_settlement_uses_device_when_the_target_goes_stale_mid_probe() {
+    let fixture = Fixture::new();
+    let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let (gate, probe) = OffLockGate::new();
+    fixture.state.lock().unwrap().reclaim_probe_gate = Some(gate);
+    let reclaiming = routed_reclaim(&fixture)();
+    probe.wait_for_arrival();
+    observe_target_elsewhere(&fixture);
+    let sibling = hold_workspace(&fixture, &fixture.independent);
+    probe.release();
+    fixture.state.scopes().wait_for_queue_len(1);
+    assert!(!probe.has_pending_arrival());
+    drop(sibling);
+
+    let answer = reclaiming.recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["error_code"], "conflict", "{answer}");
+    assert!(!probe.has_pending_arrival());
+    assert!(checkout.is_dir());
 }

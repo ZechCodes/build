@@ -13,7 +13,57 @@ mod help_cache;
 const PROBE_DEADLINE: Duration = Duration::from_secs(2);
 
 pub fn rift_availability(project: &Path, worktrees_root: &Path) -> Result<(), String> {
-    rift_availability_with(OsStr::new("rift"), project, worktrees_root)
+    rift_availability_with(&rift_executable(), project, worktrees_root)
+}
+
+/// Whether this device could cut Rift checkouts under `worktrees_root`, before
+/// any project is there to copy. A project adds only its own layout to this.
+pub(crate) fn rift_device_availability(worktrees_root: &Path) -> Result<(), String> {
+    rift_device_availability_with(&rift_executable(), worktrees_root)
+}
+
+pub(crate) fn rift_device_availability_with(
+    executable: &OsStr,
+    worktrees_root: &Path,
+) -> Result<(), String> {
+    let storage_parent = existing_storage_parent(&resolved_path(worktrees_root)?)?;
+    help_cache::verified(executable, &storage_parent, require_capabilities)
+}
+
+#[cfg(not(test))]
+fn rift_executable() -> OsString {
+    super::executable::rift_executable()
+}
+
+#[cfg(test)]
+thread_local! {
+    static RIFT_FOR_TEST: std::cell::RefCell<Option<OsString>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn rift_executable() -> OsString {
+    RIFT_FOR_TEST
+        .with(|rift| rift.borrow().clone())
+        .unwrap_or_else(super::executable::rift_executable)
+}
+
+/// Probes on this thread ask `executable` instead of PATH until this drops.
+#[cfg(test)]
+pub(crate) struct RiftForTest;
+
+#[cfg(test)]
+impl RiftForTest {
+    pub(crate) fn install(executable: impl Into<OsString>) -> Self {
+        RIFT_FOR_TEST.with(|rift| *rift.borrow_mut() = Some(executable.into()));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for RiftForTest {
+    fn drop(&mut self) {
+        RIFT_FOR_TEST.with(|rift| *rift.borrow_mut() = None);
+    }
 }
 
 pub(crate) fn rift_availability_with(
@@ -79,6 +129,11 @@ pub(crate) fn validate_storage_paths(source: &Path, workspaces_root: &Path) -> R
     if worktrees_root.starts_with(&source) {
         return Err("Rift checkout storage must be outside the directory being copied".to_string());
     }
+    existing_storage_parent(&worktrees_root).map(|_| ())
+}
+
+/// The directory checkout storage is, or would be created under.
+fn existing_storage_parent(worktrees_root: &Path) -> Result<PathBuf, String> {
     let ancestor = worktrees_root
         .ancestors()
         .find(|ancestor| ancestor.exists())
@@ -89,7 +144,7 @@ pub(crate) fn validate_storage_paths(source: &Path, workspaces_root: &Path) -> R
             ancestor.display()
         ));
     }
-    Ok(())
+    Ok(ancestor.to_path_buf())
 }
 
 pub(crate) fn has_independent_git_dir(path: &Path) -> bool {
@@ -238,6 +293,34 @@ mod tests {
 
         assert!(!root.exists());
         assert!(!project.join(".rift").exists());
+    }
+
+    #[test]
+    fn a_device_is_probed_through_its_storage_without_creating_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let _rift = RiftForTest::install(fake_rift(
+            dir.path(),
+            "#!/bin/sh\nprintf '%s\\n' 'init create remove list gc --here --name --into --copy-all --no-hooks'\n",
+        ));
+        let root = dir.path().join("outside").join("worktrees");
+
+        rift_device_availability(&root).unwrap();
+        assert!(!dir.path().join("outside").exists());
+
+        let blocked = dir.path().join("file");
+        std::fs::write(&blocked, "").unwrap();
+        let reason = rift_device_availability(&blocked.join("worktrees")).unwrap_err();
+        assert!(reason.contains("cannot be created under"), "{reason}");
+    }
+
+    #[test]
+    fn a_device_without_the_cli_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let _rift = RiftForTest::install(dir.path().join("missing"));
+
+        let reason = rift_device_availability(dir.path()).unwrap_err();
+
+        assert!(reason.contains("Rift CLI is unavailable"), "{reason}");
     }
 
     #[test]

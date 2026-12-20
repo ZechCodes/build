@@ -3480,6 +3480,13 @@ mise or asdf shim, or a script that runs a per-project binary): a remembered
 pass for the wrapper would stand for whichever binary it runs. Dynamic
 libraries the CLI loads are not part of the key.
 
+The account setting reports the first project's availability. With no project
+registered it probes the device instead: the same CLI check, run against the
+nearest existing ancestor of the worktrees root, creating nothing.
+`settings.set` and an uncached `settings.get` probe at that moment; snapshots
+read only the stored answer in `app/snapshot_projection/device_isolation.rs`,
+observed at startup and off the app lock in each maintenance pass.
+
 `isolation/executable.rs` decides which Rift runs, for capability checks and
 checkout operations alike, and is asked each time. A `rift` on the bridge's
 PATH always wins, even an unusable one; the copy Build installed is used only
@@ -4724,6 +4731,10 @@ work settles, even when local integration already marked the PR Merged.
 Active receivers use Git's normal pruning grace period: `--prune=now` could race
 native pushes before ref publication. Maintenance reports reclaimed bytes and
 preserves receivers whose ownership or in-flight operation cannot be established.
+Terminal ref cleanup follows Git's precedence: under both native locks the loose
+ref decides the tip, and an outdated `packed-refs` entry it hides is removed
+with it. A tip that moved since cleanup read it is refused. Setup cancellation
+stays stricter and refuses any differing packed entry.
 Its Git-lock recovery uses a maintenance-only try-lock policy and retries contention;
 foreground opening and recovery retain their existing wait semantics. Recovery,
 opening and PR fence lock guards explicitly unlock on scope exit, including

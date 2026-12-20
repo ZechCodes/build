@@ -454,7 +454,7 @@ const sourceFingerprintParts = {
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
-  "core/httpSession.js": ["e11a4763", "fadbf7e0", "57b0dec9", "1f46d70a", "210b6df8", "8d454bc5", "3e62370d", "bf986bd5"],
+  "core/httpSession.js": ["9f779260", "f558d762", "670eb7e0", "3c26f8a9", "f6caeec0", "576d2cb5", "991b2097", "ac18ca0d"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   "core/inboxCaptures.js": ["48a7f5fb", "b2132a83", "5901fb31", "4fb0c5ae", "97005297", "2d0b9db6", "be2c3e6d", "1271b663"],
   "core/inboxCreate.js": ["7ca3d3e4", "fae9b334", "304d846f", "8e2f2dd9", "068cc2d8", "2d7b2c5f", "b6058fc5", "c02f4a53"],
@@ -470,7 +470,8 @@ const sourceFingerprintParts = {
   // #1310: redraw from the device cache readback with the existing RPC call sites.
   "core/inboxView.js": ["5f2901fb", "312fc646", "d39cb323", "5146afad", "6ad7bae1", "7829a0cc", "3cef14be", "f5435fc4"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
-  "core/isolation.js": ["01514f04", "0d56054d", "998a3859", "2de9ab6f", "4dcaf22a", "b30c10ca", "51351480", "f9b3362b"],
+  // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
+  "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
   "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
   "core/navigationVisits.js": ["f8d32f7a", "6bf64af6", "81866475", "02ebd8fc", "3a0be61c", "c9f0d9f3", "e1cc0c06", "dd4dc05a"],
@@ -639,7 +640,8 @@ const sourceFingerprintParts = {
   "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   "views/deviceProjects.js": ["09436574", "c48b5b43", "df8bb0f3", "422438aa", "0d66436d", "66611a43", "40fd56b6", "cf72f29f"],
-  "views/deviceSettings.js": ["3add1d50", "b0904a3b", "46bb4cf1", "026adf2f", "82ef33c0", "83de193e", "dee16b32", "25b87947"],
+  // #179: passes the device's name for the install confirmation; calls are unchanged.
+  "views/deviceSettings.js": ["680900e4", "11378111", "86d59f23", "ef995d93", "a5913532", "bdbaface", "4ed3d847", "8351a8df"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
   "views/files.js": ["f4ddce09", "e8905cae", "e13a3a4e", "13bc13e7", "55be86c0", "5c508a24", "2cae29bd", "7ed02a2f"],

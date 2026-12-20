@@ -58,7 +58,7 @@ impl AppState {
 
 fn recheck(app: &AppMutex) -> Result<(), RecheckError> {
     let root = app.lock().unwrap().worktrees_root.clone();
-    let checked = verify(&PathBuf::from(executable::rift_executable()), &root);
+    let checked = probe::rift_device_availability(&root);
     // Clients learn what is true now, also when Rift no longer works.
     let refreshed = AppState::republish_isolation(app);
     checked.map_err(RecheckError::Check)?;
@@ -67,13 +67,49 @@ fn recheck(app: &AppMutex) -> Result<(), RecheckError> {
 
 fn installer(bin_dir: PathBuf, root: PathBuf) -> Result<Installer, String> {
     let archive = pinned_archive().map_err(|error| error.to_string())?;
-    let check = Box::new(move |staged: &Path| verify(staged, &root));
+    let check = Box::new(move |staged: &Path| {
+        probe::rift_device_availability_with(staged.as_os_str(), &root)
+    });
     Installer::new(bin_dir, archive, check).map_err(|error| error.to_string())
 }
 
-/// The same CLI capabilities a checkout relies on.
-fn verify(rift: &Path, root: &Path) -> Result<(), String> {
-    // Interim until the device-wide probe (#177) merges.
-    let folder = rift.parent().unwrap_or(root);
-    probe::rift_directory_availability_with(rift.as_os_str(), folder, root)
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::isolation::probe::RiftForTest;
+    use crate::isolation::{test_fixture::write_executable, Isolation};
+
+    fn published(app: &AppMutex) -> serde_json::Value {
+        let view = app.lock().unwrap().read_view.load();
+        let settings = view.get("settings.get", "").unwrap();
+        settings["isolation_available"]["rift"].clone()
+    }
+
+    /// The check after an install asks the device, so it needs no project, and
+    /// clients read its answer at once, also when a working Rift breaks.
+    #[test]
+    fn a_recheck_without_projects_publishes_the_answer_and_keeps_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let rift = dir.path().join("rift");
+        let _rift = RiftForTest::install(rift.clone());
+        let mut state = AppState::new_unrooted(dir.path().join("wt"), "main", true, "/tmp/t.sock")
+            .with_config(dir.path().join("config.json"))
+            .unwrap();
+        state.initialize_snapshot_projection();
+        let app = AppMutex::new(state);
+        assert_eq!(published(&app), false);
+
+        write_executable(
+            &rift,
+            "#!/bin/sh\nprintf '%s\\n' 'init create remove list gc --here --name --into --copy-all --no-hooks'\n",
+        );
+        assert!(recheck(&app).is_ok());
+        assert_eq!(published(&app), true);
+        assert_eq!(app.lock().unwrap().isolation, Isolation::Worktree);
+
+        std::fs::remove_file(&rift).unwrap();
+        assert!(matches!(recheck(&app), Err(RecheckError::Check(_))));
+        assert_eq!(published(&app), false);
+        assert_eq!(app.lock().unwrap().isolation, Isolation::Worktree);
+    }
 }

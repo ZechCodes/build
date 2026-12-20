@@ -233,9 +233,18 @@ async fn a_check_whose_file_has_gone_refreshes_availability_and_offers_the_insta
     .await;
     let checks = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&checks);
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held = Arc::clone(&release);
     service.set_recheck(move || {
-        counter.fetch_add(1, Ordering::SeqCst);
-        async { Err(RecheckError::Check("Rift CLI was not found".into())) }
+        let refreshing = counter.fetch_add(1, Ordering::SeqCst) == 1;
+        let held = Arc::clone(&held);
+        async move {
+            // Held, or it could end before the test sees it running.
+            if refreshing {
+                held.notified().await;
+            }
+            Err(RecheckError::Check("Rift CLI was not found".into()))
+        }
     });
     service
         .request(DEVICE, RIFT_VERSION, InstallAction::Install)
@@ -253,6 +262,7 @@ async fn a_check_whose_file_has_gone_refreshes_availability_and_offers_the_insta
         Err(RequestError::StepChanged)
     );
     assert_eq!(service.status().state, InstallState::Checking);
+    release.notify_one();
     tokio::time::timeout(Duration::from_secs(10), async {
         while service.status().state != InstallState::Idle {
             tokio::time::sleep(Duration::from_millis(5)).await;

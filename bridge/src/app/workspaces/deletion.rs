@@ -751,6 +751,23 @@ impl AppState {
         })
     }
 
+    /// Every other workspace with its root or a checkout inside `root`, or
+    /// around it: what it links to depends on these files too, whether or
+    /// not deletion could retire it.
+    pub(super) fn workspaces_sharing<'a>(
+        &'a self,
+        workspace_id: &'a str,
+        root: &'a Path,
+    ) -> impl Iterator<Item = &'a Workspace> + 'a {
+        self.workspaces.iter().filter(move |other| {
+            other.id != workspace_id
+                && std::iter::once(&other.root)
+                    .chain(other.directories.iter().map(|directory| &directory.path))
+                    .map(|path| self.cached_snapshot_root(path))
+                    .any(|path| path.starts_with(root) || root.starts_with(&path))
+        })
+    }
+
     /// The runs whose checkout stands inside `root`: the conversation the
     /// workspace owns, and anything adopted below it. Resolved now, because
     /// once the tree is gone there is no path left to match on.

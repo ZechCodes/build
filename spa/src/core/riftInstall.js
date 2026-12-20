@@ -21,33 +21,56 @@ const PROGRESS = {
   checking: () => "Checking that Rift works with Build…",
 };
 const riftLocked = (settings) => settings?.isolation_available?.rift === false;
+const riftReady = (settings) => settings?.isolation_available?.rift === true;
 const isRunning = (status) => Object.hasOwn(PROGRESS, status?.state || "");
 
 const sentence = (text) => (!text || /[.!?…]$/.test(text) ? text || "" : `${text}.`);
+const sentences = (...texts) => texts.filter(Boolean).map(sentence).join(" ");
 const said = (message, detail = "", action = null) => ({ message, detail, action });
 const again = (kind) => ({ kind, label: "Check again" });
 
-const checkFailed = ({ error }) => said("Rift is installed. Build couldn’t verify it.", sentence(error), again("check"));
+const checkFailed = ({ error, project_reason: project }) =>
+  said("Rift is installed. Build couldn’t verify it.", sentences(error, project), again("check"));
 
 const INSTALL = { kind: "install", label: "Install Rift…" };
+const STAYS_GIT = "Git worktree keeps working on this device.";
 
-function idle(status, _refreshing, removed) {
-  if (removed) {
-    const offered = status.action === "install";
-    return said("Rift is no longer installed on this device.", offered ? UNVERIFIED : sentence(status.reason), offered ? INSTALL : null);
-  }
-  if (status.action === "install") return said(UNVERIFIED, "", INSTALL);
-  if (status.action === "check") return checkFailed(status);
-  return status.reason ? said(sentence(status.reason), "Git worktree keeps working on this device.") : null;
+/** Each step the bridge offers, where nothing has been tried yet. */
+const OFFERED = {
+  install: () => said(UNVERIFIED, "", INSTALL),
+  check: checkFailed,
+  none: ({ reason }) => reason ? said(sentence(reason), STAYS_GIT) : null,
+};
+/** The same steps where the project locks Rift whatever its CLI can do. */
+const OFFERED_WITH_LOCKED_PROJECT = {
+  install: ({ project_reason: project }) => said("Installing Rift won’t make it available here yet.", sentence(project), INSTALL),
+  check: ({ project_reason: project }) => said("Rift is installed, but it isn’t available here.", sentence(project)),
+  none: ({ project_reason: project }) => said(sentence(project), STAYS_GIT),
+};
+
+function idle(status, { removed }) {
+  if (!removed) return (status.project_reason ? OFFERED_WITH_LOCKED_PROJECT : OFFERED)[status.action || "none"](status);
+  const offered = status.action === "install";
+  return said("Rift is no longer installed on this device.",
+    sentence(status.project_reason || (offered ? UNVERIFIED : status.reason)), offered ? INSTALL : null);
 }
+
+/** A finished install beside settings that still lock Rift. Only a read that
+ *  failed is worth repeating; one that succeeded brought the real reason. */
+const STILL_LOCKED = {
+  failed: () => said(NOT_REFRESHED, "", again("refresh")),
+  read: ({ version }, settings) => said(`Rift ${version} is installed, but it isn’t available here.`,
+    sentence(settings.isolation_available.reason)),
+  reading: () => said("Refreshing these settings…"),
+};
 
 /** What an attempt that has ended says while Rift is still unavailable. */
 const ENDED = {
-  failed: ({ action, error, reason }) => said("Rift was not installed.", [error, reason].filter(Boolean).map(sentence).join(" "),
+  failed: ({ action, error, reason, project_reason: project }) => said("Rift was not installed.", sentences(error, reason, project),
     action === "install" ? { kind: "install", label: "Try again…" } : null),
   check_failed: checkFailed,
   refresh_failed: ({ error }) => said(NOT_REFRESHED, sentence(error), again("check")),
-  installed: (_status, refreshing) => refreshing ? said("Refreshing these settings…") : said(NOT_REFRESHED, "", again("refresh")),
+  installed: (status, { refresh, settings }) => STILL_LOCKED[refresh](status, settings),
 };
 
 const installed = ({ state, version }) => state === "installed"
@@ -55,13 +78,14 @@ const installed = ({ state, version }) => state === "installed"
   : null;
 
 /** What to show for one bridge answer beside the cached settings, or null for
- *  nothing. `watched` is an attempt this page saw running, and `removed` an
+ *  nothing. `refresh` is how this page's settings read after an install went:
+ *  "reading", "read" or "failed". `watched` is an attempt this page saw running, and `removed` an
  *  install this page asked to check and found gone. */
-export function riftInstallView({ status, settings, refreshing = false, watched = false, removed = false }) {
+export function riftInstallView({ status, settings, refresh = "reading", watched = false, removed = false }) {
   if (!status) return null;
   if (isRunning(status)) return said(PROGRESS[status.state](status.version));
   if (!riftLocked(settings)) return watched ? installed(status) : null;
-  return (ENDED[status.state] || idle)(status, refreshing, removed);
+  return (ENDED[status.state] || idle)(status, { settings, refresh, removed });
 }
 
 export const riftInstallHtml = () => `<div class="rift-install" data-rift="panel" hidden>
@@ -71,13 +95,14 @@ export const riftInstallHtml = () => `<div class="rift-install" data-rift="panel
       <p class="adderr" data-rift="error" role="alert"></p>
     </div>`;
 
-const confirmation = (version, deviceName) => ({
+const confirmation = ({ version, project_reason: project }, deviceName) => ({
   title: `Install Rift ${version} on ${deviceName}?`,
   intro: "Build installs it on this device for the current user only, without administrator access.",
   actions: [
     `Download the Rift ${version} release from github.com/anomalyco/rift and verify its checksum.`,
     "Install it in a folder Build manages. Other Rift installs and your shell settings stay as they are.",
     "Check that it works with Build. Your work isolation setting stays as it is until you change it.",
+    ...(project ? [`Rift stays unavailable in these settings after the install. ${sentence(project)}`] : []),
   ],
   confirmLabel: "Install Rift",
 });
@@ -112,10 +137,10 @@ export function mountRiftInstall(host, {
 
   const lifetime = new AbortController();
   const current = () => !lifetime.signal.aborted && ui.panel.isConnected;
-  let status, settings, problem = "", lost = false, busy = false, refreshing = false, watched = false, removed = false;
+  let status, settings, problem = "", lost = false, busy = false, refresh = "reading", watched = false, removed = false;
 
   const view = () => {
-    const shown = riftInstallView({ status, settings, refreshing, watched, removed });
+    const shown = riftInstallView({ status, settings, refresh, watched, removed });
     return lost ? { ...(shown || said("")), action: again("status") } : shown;
   };
   const paint = () => { if (current()) ui.paint(view(), problem, busy); };
@@ -131,23 +156,27 @@ export function mountRiftInstall(host, {
   });
 
   const refreshSettings = async () => {
-    refreshing = true;
+    refresh = "reading";
     paint();
-    // A refused read leaves the old settings, which the view already words.
-    await record.pull(() => callRpc("settings.get")).catch(() => {});
-    refreshing = false;
+    refresh = await record.pull(() => callRpc("settings.get")).then(() => "read", () => "failed");
   };
   const pause = () => new Promise((resolve) => { setTimeout(resolve, pollMs); });
+  /** An attempt under way or done outlives whatever went wrong asking for it. */
+  const take = (answer) => {
+    status = answer;
+    if (isRunning(status) || status.state === "installed") problem = "";
+  };
   /** Take an answer and follow it until the attempt ends. */
   const follow = async (answer) => {
-    status = answer;
+    take(answer);
     while (isRunning(status) && current()) {
       watched = true;
       paint();
       await pause();
-      if (current()) status = await callRpc("bridge.rift_install_status");
+      if (current()) take(await callRpc("bridge.rift_install_status"));
     }
-    if (status.state === "installed" && watched && current()) await refreshSettings();
+    await record.whenPainted();
+    if (status.state === "installed" && (watched || !riftReady(settings)) && current()) await refreshSettings();
   };
   const readStatus = async () => {
     try {
@@ -189,7 +218,7 @@ export function mountRiftInstall(host, {
   const steps = {
     install: async () => {
       const { version } = status;
-      const confirmed = await confirmAction(confirmation(version, deviceName()), { signal: lifetime.signal });
+      const confirmed = await confirmAction(confirmation(status, deviceName()), { signal: lifetime.signal });
       if (confirmed && current()) await request("install", version);
     },
     check: () => request("check", status.version),

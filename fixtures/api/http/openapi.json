@@ -1856,7 +1856,7 @@
         "x-build-contract": {
           "source": "bridge/src/api/v1/rift_install.rs",
           "params": "InstallRiftParams",
-          "result": "RiftInstallStatus",
+          "result": "RiftInstallAnswer",
           "fixture": "fixtures/api/v1/bridge.install_rift.json"
         },
         "x-build-request-max-bytes": 1048576,
@@ -1897,7 +1897,8 @@
                         "action": null,
                         "reason": null,
                         "state": "downloading",
-                        "error": null
+                        "error": null,
+                        "project_reason": null
                       }
                     }
                   }
@@ -2100,7 +2101,7 @@
         "x-build-contract": {
           "source": "bridge/src/api/v1/rift_install.rs",
           "params": "NoParams",
-          "result": "RiftInstallStatus",
+          "result": "RiftInstallAnswer",
           "fixture": "fixtures/api/v1/bridge.rift_install_status.json"
         },
         "x-build-request-max-bytes": 1048576,
@@ -2124,7 +2125,8 @@
                         "action": "install",
                         "reason": null,
                         "state": "idle",
-                        "error": null
+                        "error": null,
+                        "project_reason": null
                       }
                     }
                   }

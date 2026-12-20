@@ -431,7 +431,7 @@
       "contract": {
         "source": "bridge/src/api/v1/rift_install.rs",
         "params": "InstallRiftParams",
-        "result": "RiftInstallStatus"
+        "result": "RiftInstallAnswer"
       }
     },
     {
@@ -467,7 +467,7 @@
       "contract": {
         "source": "bridge/src/api/v1/rift_install.rs",
         "params": "NoParams",
-        "result": "RiftInstallStatus"
+        "result": "RiftInstallAnswer"
       }
     },
     {

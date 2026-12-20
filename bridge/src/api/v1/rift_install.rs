@@ -18,13 +18,13 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             "bridge.rift_install_status",
             status,
             NoParams,
-            RiftInstallStatus
+            RiftInstallAnswer
         ),
         v1_method!(
             "bridge.install_rift",
             install,
             InstallRiftParams,
-            RiftInstallStatus
+            RiftInstallAnswer
         ),
     ]
 }
@@ -40,19 +40,36 @@ pub struct InstallRiftParams {
     pub action: InstallAction,
 }
 
+/// The device's install, beside what installing cannot change.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct RiftInstallAnswer {
+    #[serde(flatten)]
+    pub status: RiftInstallStatus,
+    /// Why Rift stays unavailable in the device's settings even once it works.
+    pub project_reason: Option<String>,
+}
+
+fn answer(app: &AppState, status: RiftInstallStatus) -> RiftInstallAnswer {
+    RiftInstallAnswer {
+        status,
+        project_reason: app.rift_project_reason(),
+    }
+}
+
 fn service(app: &AppState) -> Result<Arc<RiftInstallService>, ApiError> {
     app.rift_install_service()
         .ok_or_else(|| ApiError::unavailable("this bridge cannot install Rift"))
 }
 
-fn status(app: &mut AppState, _params: NoParams) -> Result<RiftInstallStatus, ApiError> {
-    Ok(service(app)?.status())
+fn status(app: &mut AppState, _params: NoParams) -> Result<RiftInstallAnswer, ApiError> {
+    Ok(answer(app, service(app)?.status()))
 }
 
-fn install(app: &mut AppState, params: InstallRiftParams) -> Result<RiftInstallStatus, ApiError> {
-    service(app)?
+fn install(app: &mut AppState, params: InstallRiftParams) -> Result<RiftInstallAnswer, ApiError> {
+    let status = service(app)?
         .request(&params.device_id, &params.version, params.action)
-        .map_err(refused)
+        .map_err(refused)?;
+    Ok(answer(app, status))
 }
 
 fn refused(error: RequestError) -> ApiError {

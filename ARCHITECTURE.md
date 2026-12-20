@@ -3512,7 +3512,10 @@ destination, and no MCP tool reaches it.
   `ack_confirm_methods`, so it is never queued or replayed.
 - `bridge.rift_install_status` reports progress. A copy in place that Build
   could not run is `check_failed`; one that ran while the settings refresh
-  failed is `refresh_failed`. Both retry without downloading. There is no push
+  failed is `refresh_failed`. Both retry without downloading. `project_reason`
+  says why the first project, which answers for the device once there is one,
+  keeps Rift locked even when its CLI works, so the client never blames the CLI
+  or a settings refresh for a project's layout. There is no push
   event: `spa/src/core/riftInstall.js` polls while an attempt runs, then pulls
   `settings.get` into the cache. The isolation preference is never written.
 

@@ -7,6 +7,7 @@ import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "
 
 const OFFER = offered.result;
 const CHECK_FAILED = { ...OFFER, state: "check_failed", action: "check", error: "Rift did not answer" };
+const LAYOUT = "Rift requires the project to be a standalone Git repository, not a linked worktree";
 const SIZES = [{ label: "desktop", width: 1280, height: 820 }, { label: "phone", width: 390, height: 760 }];
 const MODULES = {
   app: "src/app.js", contexts: "src/core/deviceContexts.js",
@@ -30,7 +31,7 @@ function standUp(page, status) {
         status: { ...first }, refusal: "", held: null, calls: [],
         settings: {
           projects_dir: "/home/ada/Projects", default_harness: "claude", agent_modes: {}, isolation: "worktree",
-          isolation_available: { rift: false, reason: "Rift CLI was not found on this device" },
+          isolation_available: { rift: false, reason: first.project_reason || "Rift CLI was not found on this device" },
         },
       };
       const answers = {
@@ -123,6 +124,23 @@ for (const { label, ...size } of SIZES) {
       const overflow = await page.locator("[data-rift=panel]").evaluate((panel) => panel.getBoundingClientRect().right - innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
       await capture(page, `rift-installed-${label}.png`);
+    });
+  }, 60_000);
+
+  it(`names the project that rules Rift out before and after installing on ${label}`, async () => {
+    await withDevices(size, { ...OFFER, project_reason: LAYOUT }, async (page) => {
+      await says(page, "Installing Rift won’t make it available here yet.");
+      await capture(page, `rift-project-offer-${label}.png`);
+      await reach(page, "laptop", { status: { ...OFFER, project_reason: LAYOUT, action: null, state: "installed" } });
+      await page.locator("[data-rift=action]").click();
+      expect(await page.locator("#confirm-scrim").textContent()).toContain(LAYOUT);
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
+      await captureLayout(page, `rift-project-confirm-${label}.png`);
+      await page.locator("[data-confirm-ok]").click();
+
+      await says(page, "is installed, but it isn’t available here.");
+      expect(await shown(page)).toMatchObject({ detail: `${LAYOUT}.`, error: "", action: null, choice: "worktree", riftDisabled: true });
+      await capture(page, `rift-project-installed-${label}.png`);
     });
   }, 60_000);
 

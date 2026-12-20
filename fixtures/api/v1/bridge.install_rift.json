@@ -11,7 +11,8 @@
     "action": null,
     "reason": null,
     "state": "downloading",
-    "error": null
+    "error": null,
+    "project_reason": null
   },
   "errors": [
     "invalid_params",

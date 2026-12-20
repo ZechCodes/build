@@ -412,6 +412,10 @@ it is until you select Rift.
   settings say so. Otherwise it is confirmed when the first checkout is made.
 - **Check again** appears when Rift is installed but Build could not verify it
   or refresh the settings. It does not download anything.
+- The device's setting follows the first project on it. If Rift cannot copy that
+  project, for example because it is a linked Git worktree, the settings give
+  that reason before and after the install, and Rift stays unavailable there
+  until the project changes.
 - If the device's bridge is too old to offer this, update Build there, or
   install the Rift CLI yourself and make `rift` available on the bridge's
   `PATH`.

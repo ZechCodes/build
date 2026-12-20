@@ -37,6 +37,14 @@ impl AppState {
         self.rift_install.clone()
     }
 
+    /// Why these settings keep Rift locked even once it works: the project that
+    /// answers for the device cannot be copied. `None` when only Rift itself
+    /// decides, as before there is any project.
+    pub(crate) fn rift_project_reason(&self) -> Option<String> {
+        let project = self.projects.iter().next()?;
+        project.orch.worktrees().rift_layout_reason()
+    }
+
     /// Let a finished install check the CLI and republish what clients read.
     /// Called once the app is shared.
     pub fn connect_rift_install(app: &Arc<AppMutex>) {
@@ -111,5 +119,51 @@ mod tests {
         assert!(matches!(recheck(&app), Err(RecheckError::Check(_))));
         assert_eq!(published(&app), false);
         assert_eq!(app.lock().unwrap().isolation, Isolation::Worktree);
+    }
+
+    /// Rift can work while the project that answers for the device cannot use
+    /// it. The check still passes, and the project's reason is told apart from
+    /// a missing CLI, before and after the install.
+    #[test]
+    fn a_project_that_rules_rift_out_is_named_apart_from_the_cli() {
+        let (dir, repo) = crate::git_fixture::init_repo();
+        let linked = dir.path().join("linked");
+        crate::git_fixture::git_in(
+            &repo,
+            &["worktree", "add", "-b", "feature", linked.to_str().unwrap()],
+        );
+        let rift = dir.path().join("rift");
+        let _rift = RiftForTest::install(rift.clone());
+        let mut state = AppState::new_unrooted(dir.path().join("wt"), "main", true, "/tmp/t.sock")
+            .with_config(dir.path().join("config.json"))
+            .unwrap();
+        assert_eq!(state.rift_project_reason(), None);
+        state.add_project(linked, "main".into());
+        state.initialize_snapshot_projection();
+        let app = AppMutex::new(state);
+
+        let before = app.lock().unwrap().rift_project_reason().unwrap();
+        assert!(before.contains("linked worktree"), "{before}");
+
+        write_executable(
+            &rift,
+            "#!/bin/sh\nprintf '%s\\n' 'init create remove list gc --here --name --into --copy-all --no-hooks'\n",
+        );
+        assert!(recheck(&app).is_ok());
+        assert_eq!(published(&app), false);
+        let view = app.lock().unwrap().read_view.load();
+        let settings = view.get("settings.get", "").unwrap();
+        assert_eq!(settings["isolation_available"]["reason"], before.as_str());
+        assert_eq!(app.lock().unwrap().rift_project_reason(), Some(before));
+    }
+
+    #[test]
+    fn a_standalone_project_leaves_the_answer_to_rift() {
+        let (dir, repo) = crate::git_fixture::init_repo();
+        let mut state = AppState::new_unrooted(dir.path().join("wt"), "main", true, "/tmp/t.sock")
+            .with_config(dir.path().join("config.json"))
+            .unwrap();
+        state.add_project(repo, "main".into());
+        assert_eq!(state.rift_project_reason(), None);
     }
 }

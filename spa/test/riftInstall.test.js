@@ -21,6 +21,8 @@ const { capabilitiesOf } = await import("../src/core/bridgeApi/v1/index.js");
 const LOCKED = { isolation: "worktree", isolation_available: { rift: false, reason: "Rift CLI was not found" } };
 const READY = { isolation: "worktree", isolation_available: { rift: true, reason: null } };
 const OFFER = offered.result;
+const LAYOUT = "Rift requires the project to be a standalone Git repository, not a linked worktree";
+const LAYOUT_LOCKED = { isolation: "worktree", isolation_available: { rift: false, reason: LAYOUT } };
 const at = (state, more = {}) => ({ ...OFFER, action: null, state, ...more });
 const view = (status, settings = LOCKED, more = {}) => riftInstallView({ status, settings, ...more });
 
@@ -61,10 +63,33 @@ describe("what each answer says", () => {
   });
 
   it("only re-reads settings when the bridge finished and this page is behind", () => {
-    const behind = view(at("installed"));
+    const behind = view(at("installed"), LOCKED, { refresh: "failed" });
     expect(behind.message).toBe("Rift is installed and verified. Build couldn’t refresh these settings.");
     expect(behind.action).toEqual({ kind: "refresh", label: "Check again" });
-    expect(view(at("installed"), LOCKED, { refreshing: true }).action).toBe(null);
+    expect(view(at("installed"), LOCKED, { refresh: "reading" }).action).toBe(null);
+  });
+
+  it("gives the published reason, and no retry, when fresh settings still lock Rift", () => {
+    const shown = view(at("installed", { project_reason: LAYOUT }), LAYOUT_LOCKED, { refresh: "read" });
+    expect(shown).toEqual({ message: "Rift 0.0.13 is installed, but it isn’t available here.", detail: `${LAYOUT}.`, action: null });
+  });
+
+  it("says before installing that the project rules Rift out too", () => {
+    const blocked = { ...OFFER, project_reason: LAYOUT };
+    for (const [status, more] of [[blocked, {}], [blocked, { removed: true }], [{ ...blocked, state: "failed", error: "x" }, {}]]) {
+      const shown = view(status, LAYOUT_LOCKED, more);
+      expect(shown.detail).toContain(LAYOUT);
+      expect(shown.action.kind).toBe("install");
+    }
+    expect(view(blocked, LAYOUT_LOCKED).message).toBe("Installing Rift won’t make it available here yet.");
+  });
+
+  it("blames the project, not an installed Rift, when nobody has checked that Rift", () => {
+    const placed = view(at("idle", { action: "check", project_reason: LAYOUT }), LAYOUT_LOCKED);
+    expect(placed).toEqual({ message: "Rift is installed, but it isn’t available here.", detail: `${LAYOUT}.`, action: null });
+    const own = view(at("idle", { reason: "Rift is already installed at /usr/bin/rift", project_reason: LAYOUT }), LAYOUT_LOCKED);
+    expect(own.message).toBe(`${LAYOUT}.`);
+    expect(own.action).toBe(null);
   });
 
   it("stays silent where Rift already works, and reports an install it watched", () => {
@@ -214,6 +239,45 @@ describe("the mounted control", () => {
     await click();
     await vi.waitFor(() => expect(message()).toContain("is installed. Your"));
     expect(installs()).toHaveLength(1);
+  });
+
+  it("shows a project's own reason once the settings read succeeds, and asks for no retry", async () => {
+    bridge["bridge.rift_install_status"] = () => ({ ...OFFER, project_reason: LAYOUT });
+    bridge["bridge.install_rift"] = () => at("installed", { project_reason: LAYOUT });
+    bridge["settings.get"] = () => LAYOUT_LOCKED;
+    await mount();
+    await click();
+    await vi.waitFor(() => expect(message()).toBe("Rift 0.0.13 is installed, but it isn’t available here."));
+    expect(JSON.stringify(confirmAction.mock.calls[0][0])).toContain(LAYOUT);
+    expect(document.querySelector("[data-rift=detail]").textContent).toBe(`${LAYOUT}.`);
+    expect(button().hidden).toBe(true);
+    expect(calls.filter(([method]) => method === "settings.get")).toHaveLength(1);
+  });
+
+  it("reads the settings before explaining an install that finished before the page opened", async () => {
+    bridge["bridge.rift_install_status"] = () => at("installed", { project_reason: LAYOUT });
+    bridge["settings.get"] = () => LAYOUT_LOCKED;
+    await mount();
+    expect(message()).toBe("Rift 0.0.13 is installed, but it isn’t available here.");
+    expect(button().hidden).toBe(true);
+  });
+
+  it("reads them too when this page holds no settings yet", async () => {
+    await wipeCache();
+    bridge["bridge.rift_install_status"] = () => at("installed", { project_reason: LAYOUT });
+    bridge["settings.get"] = () => LAYOUT_LOCKED;
+    await mount();
+    expect(message()).toBe("Rift 0.0.13 is installed, but it isn’t available here.");
+  });
+
+  it("drops a lost reply's error once the device shows the install went ahead", async () => {
+    const states = ["installing", "installed"];
+    await mount();
+    bridge["bridge.rift_install_status"] = () => at(states.length > 1 ? states.shift() : states[0]);
+    bridge["bridge.install_rift"] = () => { throw new Error("The connection was lost"); };
+    await click();
+    await vi.waitFor(() => expect(message()).toContain("is installed. Your"));
+    expect(document.querySelector("[data-rift=error]").textContent).toBe("");
   });
 
   it("shows a refusal in the bridge's words and what the device says now", async () => {

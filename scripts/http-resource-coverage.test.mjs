@@ -677,7 +677,7 @@ const sourceFingerprintParts = {
   "core/settingsDeletion.js": ["fbeb1c59", "62e9281d", "38b24d73", "14b4040f", "ffb3d14c", "bf61ce72", "9c3ed0d1", "753f5ab7"],
   // #179: literal bridge.rift_install_status, bridge.install_rift and settings.get only; the
   // install names the mounted device and the version and action its status answered.
-  "core/riftInstall.js": ["929dfc05", "384a4d1f", "d73ba48e", "b5db1369", "9336cd71", "8a1f93c0", "1aae9ca5", "22edcca5"],
+  "core/riftInstall.js": ["1272478b", "362f7c99", "e99b68fa", "4446e401", "342c23f4", "0f2adbab", "2686f494", "2a1897ce"],
   // #1315: the routed view and legacy sheet share the existing fenced project.list pull.
   "core/settingsRecords.js": ["e2c6007d", "763773f1", "3407d7e3", "b2e06cfa", "06a5966a", "7f18bc11", "24c5c219", "c4333033"],
 };

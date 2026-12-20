@@ -359,6 +359,7 @@ impl AppState {
             if policy.prune && record.idle && record.reclaimable {
                 record = Self::prune_workspace(state, &subject, record, now_ms, policy, racer);
             }
+            subject.count_held_trash(&mut record, &policy.budget(Arc::clone(&stop)));
             measured.push((subject, record));
         }
         LoggedAppLock::lock(state, "workspace.reclaim.settle")

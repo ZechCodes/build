@@ -22,6 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod aliases;
+mod held_trash;
 mod late_prune;
 mod lifecycle;
 mod linked_source_sync;

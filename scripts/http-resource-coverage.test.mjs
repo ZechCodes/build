@@ -1511,7 +1511,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /182 explicit resource routes; generated artifacts current/);
+  assert.match(output, /184 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1538,7 +1538,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 182);
+  assert.equal(manifest.operations.length, 184);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

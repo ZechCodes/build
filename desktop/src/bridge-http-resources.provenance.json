@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1519,
-  "sourceCommit": "ee0786b0c971e35c50de97cd019d2d0f70a97e96",
+  "sourceTask": 179,
+  "sourceCommit": "08a5f2ede7f98c550f9d4d1e48806bad64993186",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51",
+  "sha256": "159b7c111782192457f43ba97b818f69419fbc1b667700c21e5c0ded6c17df68",
   "predecessor": {
-    "sourceTask": 1535,
-    "sourceCommit": "6952b376d7e5def71a2d070b1d994226f20c7b54",
-    "sha256": "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82"
+    "sourceTask": 1519,
+    "sourceCommit": "ee0786b0c971e35c50de97cd019d2d0f70a97e96",
+    "sha256": "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51"
   },
-  "scope": "#1519 packages the 182-operation manifest with the withheld webhook settings resources."
+  "scope": "#179 packages the 184-operation manifest with the Rift install resources."
 }

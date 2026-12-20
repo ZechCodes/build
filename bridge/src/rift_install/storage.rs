@@ -5,17 +5,23 @@
 use std::path::Path;
 
 /// Why checkouts under `root` cannot be copy-on-write, when that is certain.
+/// `root` is where checkouts go, wherever the CLI itself is installed.
 pub(crate) fn blocker(root: &Path) -> Option<String> {
     let existing = root.ancestors().find(|ancestor| ancestor.exists())?;
     let name = without_clones(existing)?;
     Some(format!(
-        "Build keeps its checkouts on {name} storage, which cannot make copy-on-write copies. Rift needs a filesystem such as Btrfs, XFS with reflinks, or APFS"
+        "Build keeps its checkouts on {name} storage, which cannot make copy-on-write copies. Rift needs {REQUIRED}"
     ))
 }
 
+#[cfg(target_os = "macos")]
+const REQUIRED: &str = "APFS";
+#[cfg(not(target_os = "macos"))]
+const REQUIRED: &str = "a filesystem such as Btrfs or XFS with reflinks";
+
 #[cfg(target_os = "linux")]
-fn without_clones(path: &Path) -> Option<&'static str> {
-    linux_name(rustix::fs::statfs(path).ok()?.f_type as u32)
+fn without_clones(path: &Path) -> Option<String> {
+    linux_name(rustix::fs::statfs(path).ok()?.f_type as u32).map(str::to_string)
 }
 
 /// Filesystem magic numbers from `linux/magic.h`.
@@ -31,7 +37,7 @@ fn linux_name(magic: u32) -> Option<&'static str> {
 }
 
 #[cfg(target_os = "macos")]
-fn without_clones(path: &Path) -> Option<&'static str> {
+fn without_clones(path: &Path) -> Option<String> {
     let stat = rustix::fs::statfs(path).ok()?;
     let name: Vec<u8> = stat
         .f_fstypename
@@ -39,16 +45,24 @@ fn without_clones(path: &Path) -> Option<&'static str> {
         .map(|byte| *byte as u8)
         .take_while(|byte| *byte != 0)
         .collect();
-    match name.as_slice() {
-        b"hfs" => Some("Mac OS Extended"),
-        b"msdos" => Some("FAT"),
-        b"exfat" => Some("exFAT"),
-        _ => None,
+    macos_name(&name)
+}
+
+/// Rift supports only APFS on macOS, so any other named type is a mismatch.
+/// A volume that does not name its type is unknown, not a mismatch.
+#[cfg(any(target_os = "macos", test))]
+fn macos_name(name: &[u8]) -> Option<String> {
+    match name {
+        b"" | b"apfs" => None,
+        b"hfs" => Some("Mac OS Extended".to_string()),
+        b"msdos" => Some("FAT".to_string()),
+        b"exfat" => Some("exFAT".to_string()),
+        other => Some(String::from_utf8_lossy(other).into_owned()),
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn without_clones(_path: &Path) -> Option<&'static str> {
+fn without_clones(_path: &Path) -> Option<String> {
     None
 }
 
@@ -63,6 +77,14 @@ mod tests {
         for undecided in [0x9123_683E, 0x5846_5342, 0x2FC1_2FC1, 0x6969] {
             assert_eq!(linux_name(undecided), None, "{undecided:#x}");
         }
+    }
+
+    #[test]
+    fn on_macos_every_known_volume_but_apfs_is_a_blocker() {
+        assert_eq!(macos_name(b"hfs").as_deref(), Some("Mac OS Extended"));
+        assert_eq!(macos_name(b"smbfs").as_deref(), Some("smbfs"));
+        assert_eq!(macos_name(b"apfs"), None);
+        assert_eq!(macos_name(b""), None, "an unnamed volume is unknown");
     }
 
     #[test]

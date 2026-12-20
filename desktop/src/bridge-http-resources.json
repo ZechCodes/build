@@ -26,7 +26,9 @@
       "branch_dispatch",
       "branch_finish",
       "bridge_check_update",
+      "bridge_install_rift",
       "bridge_install_update",
+      "bridge_rift_install_status",
       "bridge_stats",
       "bridge_update_status",
       "capture_answer",
@@ -415,6 +417,24 @@
       }
     },
     {
+      "method": "bridge.install_rift",
+      "operationId": "bridge_install_rift",
+      "verb": "POST",
+      "path": "/v1/bridge/rift-installations",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/rift_install.rs",
+        "params": "InstallRiftParams",
+        "result": "RiftInstallStatus"
+      }
+    },
+    {
       "method": "bridge.install_update",
       "operationId": "bridge_install_update",
       "verb": "POST",
@@ -430,6 +450,24 @@
         "source": "bridge/src/api/v1/updates.rs",
         "params": "InstallParams",
         "result": "UpdateStatus"
+      }
+    },
+    {
+      "method": "bridge.rift_install_status",
+      "operationId": "bridge_rift_install_status",
+      "verb": "GET",
+      "path": "/v1/bridge/rift-installation",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/rift_install.rs",
+        "params": "NoParams",
+        "result": "RiftInstallStatus"
       }
     },
     {

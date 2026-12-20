@@ -25,3 +25,37 @@ fn reclaim_removal_settles_while_a_sibling_grant_is_held() {
     assert!(app.workspaces.get(&fixture.root).is_none());
     assert!(app.workspaces.get(&fixture.alias).is_none());
 }
+
+#[test]
+fn delete_removal_settles_while_a_sibling_grant_is_held() {
+    removal_settles_while_a_sibling_grant_is_held("workspace.delete");
+}
+
+#[test]
+fn finish_removal_settles_while_a_sibling_grant_is_held() {
+    removal_settles_while_a_sibling_grant_is_held("workspace.finish");
+}
+
+fn removal_settles_while_a_sibling_grant_is_held(method: &'static str) {
+    let fixture = Fixture::new();
+    let (root, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let (gate, parked) = OffLockGate::new();
+    fixture.state.lock().unwrap().off_lock_gate = Some(gate);
+    let deleting = frame_on_a_thread(
+        &fixture.state,
+        "remove-root",
+        method,
+        json!({"workspace_id": fixture.root}),
+    );
+    parked.wait_for_arrival();
+    let sibling = hold_workspace(&fixture, &fixture.independent);
+    parked.release();
+
+    let answer = deleting.recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(!root.exists() && !checkout.exists());
+    drop(sibling);
+    let app = fixture.state.lock().unwrap();
+    assert!(app.workspaces.get(&fixture.root).is_none());
+    assert!(app.workspaces.get(&fixture.alias).is_none());
+}

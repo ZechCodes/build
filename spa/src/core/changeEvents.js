@@ -130,6 +130,7 @@ const NO_CAPABILITIES = Object.freeze({
   environments: Object.freeze({ list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false }),
   webhooks: Object.freeze({ v1: false }),
+  rift: Object.freeze({ install: false }),
 });
 
 // Event mode is a fact about one bridge, so it is held per device: one machine

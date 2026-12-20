@@ -67,6 +67,8 @@ const metadataUses = {
     ["tasks.secretAttachments","greeting , [ [\"tasks.secretAttachments\"] , \"tasks.secretDetail\" ]","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["tasks.secretDetail","[ \"tasks.secretAttachments\" , [\"tasks.secretDetail\"] ] ) ;","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
+    // #179: one capability lookup; it offers the Rift install and produces no method.
+    ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     ["changes.subscriptions",". has ( [\"changes.subscriptions\"] ) ; const","44d664fb9679f90836ed574cfbc0fb74fdd4b7f8ef358b0452764b3502b47030"],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) , ackConfirmMethods",baseCapabilitiesFingerprint],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) ) }",baseCapabilitiesFingerprint],
@@ -386,7 +388,7 @@ const sourceFingerprintParts = {
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["40f2d449", "da63eba2", "19608f2d", "fea2ab63", "5fc3a8bd", "7c32ebc4", "2eda69c2", "9e265b52"],
+  "core/bridgeApi/v1/index.js": ["2c1c8ea7", "d223e6a6", "99909880", "94d87825", "47b7e005", "bfa2b974", "ea9f1caf", "ff12f9bb"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -468,7 +470,8 @@ const sourceFingerprintParts = {
   // #1310: redraw from the device cache readback with the existing RPC call sites.
   "core/inboxView.js": ["5f2901fb", "312fc646", "d39cb323", "5146afad", "6ad7bae1", "7829a0cc", "3cef14be", "f5435fc4"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
-  "core/isolation.js": ["01514f04", "0d56054d", "998a3859", "2de9ab6f", "4dcaf22a", "b30c10ca", "51351480", "f9b3362b"],
+  // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
+  "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
   "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
   "core/navigationVisits.js": ["f8d32f7a", "6bf64af6", "81866475", "02ebd8fc", "3a0be61c", "c9f0d9f3", "e1cc0c06", "dd4dc05a"],
@@ -637,7 +640,8 @@ const sourceFingerprintParts = {
   "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   "views/deviceProjects.js": ["09436574", "c48b5b43", "df8bb0f3", "422438aa", "0d66436d", "66611a43", "40fd56b6", "cf72f29f"],
-  "views/deviceSettings.js": ["3add1d50", "b0904a3b", "46bb4cf1", "026adf2f", "82ef33c0", "83de193e", "dee16b32", "25b87947"],
+  // #179: passes the device's name for the install confirmation; calls are unchanged.
+  "views/deviceSettings.js": ["680900e4", "11378111", "86d59f23", "ef995d93", "a5913532", "bdbaface", "4ed3d847", "8351a8df"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["08b0f804", "b07d81d8", "d68f1e0f", "7ccb1fec", "8d648af5", "4fb53bdb", "44a32a3f", "03581a20"],
   "views/files.js": ["f4ddce09", "e8905cae", "e13a3a4e", "13bc13e7", "55be86c0", "5c508a24", "2cae29bd", "7ed02a2f"],
@@ -671,6 +675,9 @@ const sourceFingerprintParts = {
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
   // #1100 gate follow-up: device caller preflight preserves away refusals on frozen params.
   "core/settingsDeletion.js": ["fbeb1c59", "62e9281d", "38b24d73", "14b4040f", "ffb3d14c", "bf61ce72", "9c3ed0d1", "753f5ab7"],
+  // #179: literal bridge.rift_install_status, bridge.install_rift and settings.get only; the
+  // install names the mounted device and the version and action its status answered.
+  "core/riftInstall.js": ["54225c4c", "0c032b8b", "4c708f27", "1329ae5a", "a5a50501", "d27d4e80", "1b964678", "0e35cd30"],
   // #1315: the routed view and legacy sheet share the existing fenced project.list pull.
   "core/settingsRecords.js": ["e2c6007d", "763773f1", "3407d7e3", "b2e06cfa", "06a5966a", "7f18bc11", "24c5c219", "c4333033"],
 };
@@ -1511,7 +1518,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /182 explicit resource routes; generated artifacts current/);
+  assert.match(output, /184 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1538,7 +1545,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 182);
+  assert.equal(manifest.operations.length, 184);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

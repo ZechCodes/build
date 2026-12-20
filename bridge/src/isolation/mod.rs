@@ -10,6 +10,7 @@
 //! a backend does. `WorktreeManager` is the only caller.
 
 mod directory;
+pub mod executable;
 pub mod probe;
 pub mod rift;
 #[cfg(all(test, unix))]

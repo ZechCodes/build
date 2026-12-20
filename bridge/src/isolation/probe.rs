@@ -32,7 +32,7 @@ pub(crate) fn rift_device_availability_with(
 
 #[cfg(not(test))]
 fn rift_executable() -> OsString {
-    OsString::from("rift")
+    super::executable::rift_executable()
 }
 
 #[cfg(test)]
@@ -44,7 +44,7 @@ thread_local! {
 fn rift_executable() -> OsString {
     RIFT_FOR_TEST
         .with(|rift| rift.borrow().clone())
-        .unwrap_or_else(|| OsString::from("rift"))
+        .unwrap_or_else(super::executable::rift_executable)
 }
 
 /// Probes on this thread ask `executable` instead of PATH until this drops.

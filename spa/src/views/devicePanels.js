@@ -11,7 +11,7 @@ import { refreshFeed } from "../core/taskFeed.js";
 import { deviceProjectsPanelHtml, mountDeviceProjects } from "./deviceProjects.js";
 import { agentModesPanelHtml, mountAgentModes } from "../core/agentModes.js";
 import { defaultHarnessPanelHtml, mountDefaultHarness } from "../core/defaultHarness.js";
-import { DEVICE_ISOLATION, isolationPanelHtml, mountIsolation } from "../core/isolation.js";
+import { isolationPanelHtml, mountDeviceIsolation } from "../core/isolation.js";
 import { mountProjectAgentSetting, projectAgentPanelHtml } from "../core/projectAgentSetting.js";
 import { agentRolesPanelHtml, mountAgentRoles } from "../core/agentRolesPanel.js";
 import { mountWatchSetting, watchSettingPanelHtml } from "../core/watchSetting.js";
@@ -24,7 +24,7 @@ const BRIDGE_PANELS = [
   { html: defaultHarnessPanelHtml, mount: mountDefaultHarness },
   { html: projectAgentPanelHtml, mount: mountProjectAgentSetting },
   { html: agentRolesPanelHtml, mount: mountAgentRoles },
-  { html: isolationPanelHtml, mount: (host, options) => mountIsolation(host, { ...options, target: DEVICE_ISOLATION }) },
+  { html: isolationPanelHtml, mount: mountDeviceIsolation },
   // Whether this machine watches what its agents file (#65). The bridge holds
   // it because the bridge is what decides, at the moment an agent files.
   { html: watchSettingPanelHtml, mount: mountWatchSetting },
@@ -49,10 +49,13 @@ async function refreshAccountCatalog(deviceId) {
 /**
  * Paint and wire every panel about `device`, on `callRpc`.
  *
+ * `deviceName` answers with the current label, which can change while the page
+ * stays open.
+ *
  * The markup is rebuilt on each call, so a reconnect starts from what the
  * machine says now and not from the last connection's refusal.
  */
-export function standUpDevicePanels({ projectsHost, bridgeHost, callRpc, device }) {
+export function standUpDevicePanels({ projectsHost, bridgeHost, callRpc, device, deviceName = () => device.name }) {
   projectsHost.innerHTML = deviceProjectsPanelHtml();
   bridgeHost.innerHTML = BRIDGE_PANELS.map((panel) => panel.html()).join("");
   const mounts = [mountDeviceProjects(projectsHost, {
@@ -64,7 +67,7 @@ export function standUpDevicePanels({ projectsHost, bridgeHost, callRpc, device 
     // has never answered the app itself, and then there is nothing to re-read.
     onProjectCreated: (_project, target) => refreshFeed(target.id),
   })];
-  const options = { callRpc, deviceId: device.id, onSaved: () => refreshAccountCatalog(device.id) };
+  const options = { callRpc, deviceId: device.id, deviceName, onSaved: () => refreshAccountCatalog(device.id) };
   for (const panel of BRIDGE_PANELS) mounts.push(panel.mount(bridgeHost, options));
   void Promise.allSettled(mounts);
   return () => {

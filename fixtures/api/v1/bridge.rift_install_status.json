@@ -1,0 +1,54 @@
+{
+  "method": "bridge.rift_install_status",
+  "since": "3.57.0",
+  "params": {},
+  "result": {
+    "version": "0.0.13",
+    "action": "install",
+    "reason": null,
+    "state": "idle",
+    "error": null,
+    "project_reason": null
+  },
+  "errors": [
+    "unavailable"
+  ],
+  "examples": [
+    {
+      "since": "3.57.0",
+      "params": {},
+      "result": {
+        "version": "0.0.13",
+        "action": null,
+        "reason": "Rift is already installed at /usr/bin/rift. Build does not change it, so update or remove that copy yourself",
+        "state": "idle",
+        "error": null,
+        "project_reason": null
+      }
+    },
+    {
+      "since": "3.57.0",
+      "params": {},
+      "result": {
+        "version": "0.0.13",
+        "action": "check",
+        "reason": null,
+        "state": "check_failed",
+        "error": "Rift did not answer",
+        "project_reason": null
+      }
+    },
+    {
+      "since": "3.57.0",
+      "params": {},
+      "result": {
+        "version": "0.0.13",
+        "action": "install",
+        "reason": null,
+        "state": "idle",
+        "error": null,
+        "project_reason": "Rift requires the project to be a standalone Git repository, not a linked worktree"
+      }
+    }
+  ]
+}

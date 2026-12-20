@@ -5,7 +5,9 @@
     "secrets_edit",
     "project_set_task_stall_thresholds",
     "tasks_dismiss_ask",
-    "thread_dismiss_failed"
+    "thread_dismiss_failed",
+    "bridge_install_rift",
+    "bridge_rift_install_status"
   ],
   "bridge_withheld": [
     "webhooks_calls",

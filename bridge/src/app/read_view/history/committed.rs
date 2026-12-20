@@ -3,6 +3,7 @@
 use super::{insert, SharedHistory};
 use crate::app::read_view::shared_json::DigestPatch;
 use crate::app::read_view::SnapshotDelta;
+use crate::app::scopes::ScopeKey;
 use crate::app::AppState;
 use crate::store::CommittedThreadItems;
 use crate::thread::Thread;
@@ -66,16 +67,7 @@ impl AppState {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.committed");
         self.committed_entities.apply_thread_items(committed);
-        for agents in self
-            .plans
-            .values_mut()
-            .map(|active| &mut active.agents)
-            .chain(self.runs.values_mut().map(|active| &mut active.agents))
-        {
-            for agent in agents.iter_mut() {
-                committed.apply_to(&mut agent.thread);
-            }
-        }
+        self.apply_committed_to_host(committed);
         self.read_view.publish_current(|previous, version| {
             let history = previous
                 .history(&committed.conversation_id)?
@@ -107,6 +99,35 @@ impl AppState {
             }
             Some(delta)
         });
+    }
+
+    /// Only the live record hosting the conversation changes, under its own
+    /// scope. Plan and run IDs can coincide, so the kind comes from the roster.
+    fn apply_committed_to_host(&mut self, committed: &CommittedThreadItems) {
+        let conversation = committed.conversation_id.as_str();
+        let host = self
+            .plans
+            .iter()
+            .find(|(_, plan)| plan.agents.by_id(conversation).is_some())
+            .map(|(id, _)| ScopeKey::Plan(id.clone()))
+            .or_else(|| {
+                self.runs
+                    .iter()
+                    .find(|(_, run)| run.agents.by_id(conversation).is_some())
+                    .map(|(id, _)| ScopeKey::Run(id.clone()))
+            });
+        let Some(host) = host else {
+            return;
+        };
+        self.assert_record_scope(|| host.clone());
+        let roster = match &host {
+            ScopeKey::Plan(id) => self.plans.get_mut(id).map(|plan| &mut plan.agents),
+            ScopeKey::Run(id) => self.runs.get_mut(id).map(|run| &mut run.agents),
+            _ => None,
+        };
+        if let Some(agent) = roster.and_then(|roster| roster.by_id_mut(conversation)) {
+            committed.apply_to(&mut agent.thread);
+        }
     }
 
     pub(in crate::app) fn snapshot_thread_sequence(&self, thread: &Thread) -> u64 {

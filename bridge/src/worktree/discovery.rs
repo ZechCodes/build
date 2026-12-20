@@ -179,7 +179,8 @@ impl WorktreeManager {
     /// collects them makes no filesystem call), with a review summary each. Read-only apart
     /// from the base sync each checkout needs before its counts mean anything.
     /// A checkout whose summary cannot be computed is skipped — one broken
-    /// stray must not fail the scan.
+    /// stray must not fail the scan. A scan is also when the line counts kept
+    /// for checkouts that have left the disk are dropped.
     pub fn discover(
         &self,
         base_branch: &str,
@@ -205,6 +206,7 @@ impl WorktreeManager {
             }
         }
         sort_checkouts(&mut found);
+        crate::diff::forget_missing_checkouts();
         Ok(found)
     }
 }

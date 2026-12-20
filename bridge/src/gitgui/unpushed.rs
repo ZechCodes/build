@@ -226,9 +226,8 @@ pub(crate) fn summarize_worktree(repo: &git2::Repository) -> Result<WorkSummary,
             .statuses(Some(&mut status_options))
             .map_err(|error| error.to_string())?
             .is_empty();
-    let stat = crate::diff::diff_against_commit_in(repo, base.oid(), crate::diff::DiffPaths::All)
-        .map_err(|error| error.to_string())?
-        .stat();
+    let stat = crate::diff::patch_stat_against_commit(repo, base.oid())
+        .map_err(|error| error.to_string())?;
     Ok(WorkSummary {
         pushes,
         behind,

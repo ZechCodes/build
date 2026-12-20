@@ -242,7 +242,7 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 | Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
 | Persistence | `store.rs` + `store/` (SQLite), `identity.rs`, `workspace.rs` (manifests) |
-| Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs`, `gitgui/`, `git_process.rs` |
+| Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs` + `diff/`, `gitgui/`, `git_process.rs` |
 | Agents | `harness/` (providers), `pty.rs`, `screen.rs`, `agent.rs`, `thread/`, `delivery.rs`, `reaper.rs`, `resume.rs`, `priority.rs`, `mcp.rs` + `mcp/` |
 | Work model | `orchestrator/`, `plan.rs`, `run.rs`, `branch.rs`, `capture.rs`, `router.rs`, `tracker.rs`, `attention.rs`, `operation.rs` |
 | Services | `update/` (self-update), `service/` (install), `notify.rs` + `notify/` (web push for what adds to the unread counter, #191, its content sealed to each browser's notification key, #200; see [Sealed push content](#sealed-push-content)), `reclaim.rs` + `reclaim/` (workspace reclaim, run by `app/workspaces/reclaim.rs`) |
@@ -3613,6 +3613,29 @@ the app guard. A newer snapshot can invalidate the assembled update. Two
 rejected attempts lead to one synchronous publication from current state so
 Git subscribers still receive the committed refresh. That fallback logs
 `fallback=sync` with its attempt count under the diff refresh label.
+
+Run stats, checkout scans and workspace summaries all count a dirty checkout
+against a base tree, and `bridge/src/diff/counts.rs` keeps the last count of each
+(checkout, base tree) pair process-wide. A refresh always walks the checkout to
+find what changed, derives a key from that one diff (`diff/key.rs`), and counts
+lines from it only when the key differs from the stored one. The key covers the
+base tree, each changed path's status, object ids and modes, its size, inode,
+mtime and ctime, the `core`, `diff` and `filter` Git settings, and
+`info/attributes` and `core.attributesFile`. Branch, ahead/behind, commit times
+and workspace push counts are read on every refresh. Workspace summaries count
+the rendered patch and the others use libgit2's line stats. The two can differ
+over untracked files, so their counts are stored separately.
+
+Because a stored count is checked against the checkout on every read, nothing
+invalidates it. Reads are numbered as they begin, and a count never replaces
+one that a later read stored or reused. A count is not stored when a changed
+file's metadata moved while it ran or is under two seconds old, since a second
+edit in the same filesystem clock tick could leave the metadata alike. A delta
+naming a submodule is always counted. The store holds at most 4,096 counts,
+evicting the one unread for longest, and each external checkout scan drops the
+counts of checkouts no longer on disk. No lock is held during Git work. A write
+through an already dirty shared memory map, a Git-ignored `.gitattributes` and
+Git's default machine-wide attributes files are outside the key.
 
 The M3.2 `project.rename` and `environment.rename` change display names
 only: a nonempty trimmed line of at most 200 UTF-8 bytes, with control characters

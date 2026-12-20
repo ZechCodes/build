@@ -237,7 +237,7 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 
 | Area | Modules |
 | --- | --- |
-| RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
+| RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `checkout_counts`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
 | Wire contract | `api/` (`API_VERSION`, capabilities, `ApiError`), `api/v1/` (typed verbs, one file per family) |
 | Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
@@ -1347,7 +1347,9 @@ checks, legacy alias discovery, parked-folder checks, path canonicalization
 and review and task reads run after releasing the app guard. The installer
 checks the captured workspace row identity, including edits that restored
 the same value. Physical path and branch results carry revisions so a delayed
-probe cannot replace a newer observation. The per-pass HEAD cache shares a
+probe cannot replace a newer observation. Counts that merely aged out can be
+served again without a walk (see [When counts are taken](#when-counts-are-taken)).
+The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
@@ -3970,8 +3972,41 @@ A workspace brings together one checkout per project source. Its manifest is
 (`bridge/src/workspace.rs`). Creation and deletion live in
 `bridge/src/app/workspaces/` and `bridge/src/lifecycle/`. Work branches are named
 `build/<slug>`. `bridge/src/watch.rs` runs one filesystem watcher per checkout,
-and those feed git and files changes into the `ChangeBus`.
+shared by every entity on it. Those feed git and files changes into the
+`ChangeBus` and tell `app/checkout_counts.rs` when a checkout's counts may have
+moved.
 Workspace Done and branch rows share an outcome computed from all runs on the workspace root, including runs hidden from the inbox.
+
+#### When counts are taken
+
+Board refreshes ask for every checkout's counts every ten seconds (#164).
+`CheckoutCounts` (`bridge/src/app/checkout_counts.rs`) serves the last answer
+instead of walking the tree while all of these hold:
+- The branch, HEAD, base, upstream and the project's own base tip are the ones
+  it was counted between. They are read on every ask, so a moved base recounts
+  every checkout compared with it, with or without an event.
+- The checkout's watcher has seen nothing move since before the count began,
+  has missed nothing, and still sits on the same directory.
+- The answer is under five minutes old. The full count after that bounds
+  anything the watcher was never told.
+
+Failed and partial counts are never kept. An explicit refresh, or one whose
+cached value was thrown away, always counts.
+
+`app/watchers.rs` watches a checkout when a client subscribes to it, or when the
+board asks for its counts and it was active in the last five days: a commit,
+branch change, staged or edited file, or an agent running there. A subscription
+(an open workspace) is honoured whatever the activity. An inactive checkout
+gives its watches back and is counted every five minutes, or at once when one of
+its tips moves. A change found by that check makes it active again.
+
+A watcher stops vouching for its counts when the event queue overflows, `notify`
+reports an error, a new directory cannot be watched, an ignore file changes, or
+its root or Git metadata is replaced. It is started again, at most once every ten
+seconds per checkout, and the counts are taken in full meanwhile. They are also
+taken in full where a watcher cannot start. Ignored directories are left
+unwatched unless they hold a tracked file. Force-adding a file inside one, or
+editing the global excludes, is caught only by the five-minute count.
 
 **Workspace locks** (#398). `workspace.set_locked` takes `workspace_id` and
 the Boolean `locked`, persists the change, returns a `WorkspaceRow`, and notes

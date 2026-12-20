@@ -1,5 +1,6 @@
 use super::*;
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 
 fn fixture() -> (tempfile::TempDir, git2::Repository, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();

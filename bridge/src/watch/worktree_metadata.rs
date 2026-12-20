@@ -1,9 +1,11 @@
 //! Shared Git metadata coverage for checkout subscriptions. Directory traversal
 //! excludes object databases, other worktrees and private refs before watching.
+use super::event_or_rescan;
+use notify::event::Flag;
 use notify::{Event, EventKind, Watcher};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -18,6 +20,14 @@ pub(super) struct MetadataSubscription {
 impl MetadataSubscription {
     pub(super) fn coverage(&self) -> usize {
         self.tree.registered.lock().unwrap().len()
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn lose_coverage_for_test(&self) {
+        self.tree.deliver(rescan());
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn shares_tree_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.tree, &other.tree)
     }
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn root(&self) -> &Path {
@@ -44,7 +54,11 @@ pub(super) fn subscribe(
 ) -> Result<MetadataSubscription, String> {
     let mut registry = REGISTRY.get_or_init(Registry::default).lock().unwrap();
     registry.retain(|_, tree| tree.strong_count() > 0);
-    let tree = match registry.get(root).and_then(Weak::upgrade) {
+    let standing = registry
+        .get(root)
+        .and_then(Weak::upgrade)
+        .filter(|tree| !tree.is_broken());
+    let tree = match standing {
         Some(tree) => tree,
         None => {
             let tree = MetadataTree::start(root)?;
@@ -53,8 +67,19 @@ pub(super) fn subscribe(
         }
     };
     let subscriber = NEXT_SUBSCRIBER.fetch_add(1, Ordering::Relaxed);
-    tree.subscribers.lock().unwrap().insert(subscriber, sender);
+    tree.subscribers
+        .lock()
+        .unwrap()
+        .insert(subscriber, sender.clone());
+    // It may have broken, and told its subscribers, just before this one.
+    if tree.is_broken() {
+        let _ = sender.send(rescan());
+    }
     Ok(MetadataSubscription { tree, subscriber })
+}
+
+fn rescan() -> Event {
+    Event::new(EventKind::Other).set_flag(Flag::Rescan)
 }
 
 struct MetadataTree {
@@ -62,14 +87,15 @@ struct MetadataTree {
     watcher: Mutex<notify::RecommendedWatcher>,
     registered: Mutex<BTreeSet<PathBuf>>,
     subscribers: Mutex<BTreeMap<u64, Sender<Event>>>,
+    /// It missed something, or watches a directory that has gone. Those
+    /// already subscribed are told and start again; nobody new joins it.
+    broken: AtomicBool,
 }
 impl MetadataTree {
     fn start(root: &Path) -> Result<Arc<Self>, String> {
         let (sender, receiver) = std::sync::mpsc::channel();
-        let watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-            if let Ok(event) = result {
-                let _ = sender.send(event);
-            }
+        let watcher = notify::recommended_watcher(move |result| {
+            let _ = sender.send(event_or_rescan(result));
         })
         .map_err(|error| error.to_string())?;
         let tree = Arc::new(Self {
@@ -77,6 +103,7 @@ impl MetadataTree {
             watcher: Mutex::new(watcher),
             registered: Mutex::new(BTreeSet::new()),
             subscribers: Mutex::new(BTreeMap::new()),
+            broken: AtomicBool::new(false),
         });
         tree.watch_directory(root)?;
         let weak = Arc::downgrade(&tree);
@@ -84,7 +111,24 @@ impl MetadataTree {
         Ok(tree)
     }
 
+    fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::SeqCst)
+    }
+
+    /// Watch `path` and everything under it. Git prunes empty ref directories
+    /// as it goes, so one that vanishes during the walk is not a failure.
     fn watch_directory(&self, path: &Path) -> Result<(), String> {
+        self.register_tree(path).or_else(|error| {
+            let vanished = path != self.root && std::fs::symlink_metadata(path).is_err();
+            if vanished {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+    }
+
+    fn register_tree(&self, path: &Path) -> Result<(), String> {
         if !self.includes(path) {
             return Ok(());
         }
@@ -123,7 +167,10 @@ impl MetadataTree {
             .is_ok_and(|relative| !excluded(relative))
     }
 
-    fn update_directories(&self, event: &Event) {
+    /// Follow directories as they come and go. False when one could not be
+    /// watched, or when the one everything hangs from has gone.
+    fn update_directories(&self, event: &Event) -> bool {
+        let mut covered = true;
         for (index, path) in event.paths.iter().enumerate() {
             let exists = path.exists();
             // Removal can reach us after the same path has already been
@@ -131,13 +178,16 @@ impl MetadataTree {
             let removed = removal(&event.kind, index) || !exists;
             if removed {
                 self.forget(path);
+                covered &= *path != self.root;
             }
             if exists && (removed || super::may_add_a_directory(&event.kind)) {
                 if let Err(error) = self.watch_directory(path) {
                     crate::logline::say(format!("watch: metadata {}: {error}", path.display()));
+                    covered = false;
                 }
             }
         }
+        covered
     }
 
     fn forget(&self, path: &Path) {
@@ -159,10 +209,13 @@ impl MetadataTree {
             return;
         }
         event.paths.retain(|path| self.includes(path));
-        if event.paths.is_empty() {
+        if event.paths.is_empty() && !event.need_rescan() {
             return;
         }
-        self.update_directories(&event);
+        if !self.update_directories(&event) || event.need_rescan() {
+            self.broken.store(true, Ordering::SeqCst);
+            event = event.set_flag(Flag::Rescan);
+        }
         self.subscribers
             .lock()
             .unwrap()
@@ -170,7 +223,8 @@ impl MetadataTree {
     }
 }
 
-fn removal(kind: &EventKind, index: usize) -> bool {
+/// Whether the path at `index` of such an event is one that went away.
+pub(super) fn removal(kind: &EventKind, index: usize) -> bool {
     use notify::event::{ModifyKind, RenameMode};
     match kind {
         EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => true,

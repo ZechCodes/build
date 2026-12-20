@@ -14,6 +14,7 @@
 mod board;
 mod board_index;
 mod captures;
+mod checkout_counts;
 mod config;
 mod creation;
 mod device_lifecycle;

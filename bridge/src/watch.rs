@@ -28,26 +28,32 @@
 //! #128). So the tree is walked once at start, the directories the repository
 //! ignores are skipped along with everything beneath them, and each watched
 //! directory is watched on its own; a directory created later is adopted the
-//! same way when its creation is seen. Linked worktrees also watch their actual
+//! same way when its creation is seen. An ignored directory that holds a tracked
+//! file is watched, because edits to that file are still counted. Linked worktrees also watch their actual
 //! Git directory and common directory through shared metadata subscriptions.
 //! Object databases, private refs and their reflogs are excluded before watches
 //! are registered. Multiple linked checkouts share their common coverage.
+//!
+//! The sink is also told, before the debounce, when the checkout's counts may
+//! have moved, and when the watcher can no longer promise to see that: lost
+//! events, a directory it could not watch, rewritten ignore rules or a replaced
+//! root. It never recovers from that itself; its owner starts a new one.
 //! [`metadata`] supplies subscription-independent committed-ref notifications.
 
+mod classifier;
 pub mod metadata;
 mod worktree_metadata;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use notify::event::ModifyKind;
+use notify::event::{Flag, ModifyKind};
 use notify::{Event, EventKind, Watcher};
 
-use crate::changes::{ChangeBus, Kind};
+use classifier::{slash_path, Classifier};
 
 /// How long a burst of raw filesystem events collapses before it is noted.
 /// Short enough that the focused workspace's git pane still updates "within a
@@ -87,17 +93,15 @@ pub struct WorktreeWatcher {
 type SharedWatcher = Arc<Mutex<notify::RecommendedWatcher>>;
 
 impl WorktreeWatcher {
-    /// Begin watching `worktree_root`, noting every classified burst against
-    /// `entity_id` on `bus`.
+    /// Begin watching `worktree_root`, noting what it sees on `sink`.
     ///
     /// Runs on a blocking task: `notify`'s backend and the classifying thread
     /// are both synchronous.
     pub fn start(
         worktree_root: &Path,
-        entity_id: &str,
-        bus: Arc<ChangeBus>,
+        sink: Arc<impl ChangeSink>,
     ) -> Result<WorktreeWatcher, WatchError> {
-        start_with_sink(worktree_root, entity_id, bus, DEBOUNCE)
+        start_with_sink(worktree_root, sink, DEBOUNCE)
     }
 
     /// How many directories carry a watch, and how many ignored subtrees do
@@ -105,18 +109,6 @@ impl WorktreeWatcher {
     pub fn coverage(&self) -> (usize, usize) {
         (self.watched, self.skipped)
     }
-}
-
-/// What the watcher does with a change. Named so the classification is a pure
-/// function over a path and the tests can pin every rule without a bus.
-#[derive(Debug, PartialEq, Eq)]
-enum Class {
-    /// Metadata movement only: note `git`, name no file.
-    Git,
-    /// A working-tree path, relative to the root, plus `git`.
-    File(String),
-    /// Noise. Nothing is noted.
-    Drop,
 }
 
 /// Everything one debounced burst amounts to.
@@ -128,31 +120,27 @@ struct Burst {
     files: BTreeSet<String>,
 }
 
-/// Where the watcher notes what it saw. [`ChangeBus`] is the only production
-/// implementation; the tests record instead, which is what keeps this module
-/// free of the bus's flush machinery.
-trait ChangeSink: Send + Sync + 'static {
+/// Where the watcher of one checkout notes what it saw. The app fans it out to
+/// the push subscriptions and the cached counts; the tests record instead,
+/// which keeps this module free of both.
+pub trait ChangeSink: Send + Sync + 'static {
     /// These working-tree paths moved (relative to the worktree root).
-    fn note_files(&self, entity_id: &str, paths: &[String]);
-    /// Git state for this entity moved.
-    fn note_git(&self, entity_id: &str);
-}
-
-impl ChangeSink for ChangeBus {
-    fn note_files(&self, entity_id: &str, paths: &[String]) {
-        ChangeBus::note_files(self, entity_id, paths);
-    }
-
-    fn note_git(&self, entity_id: &str) {
-        self.note_kind(entity_id, Kind::Git);
-    }
+    fn note_files(&self, paths: &[String]);
+    /// Git state for this checkout moved.
+    fn note_git(&self);
+    /// Something the checkout's counts are taken from may have moved. Called
+    /// as each event arrives, ahead of the debounce, so a count read before
+    /// the event can never be mistaken for one taken after it.
+    fn note_counts_moved(&self);
+    /// Events were missed, or may be from here on. What this watcher covers
+    /// is no longer all that can move, so it has to be started again.
+    fn note_coverage_lost(&self, reason: &str);
 }
 
 /// [`WorktreeWatcher::start`] over any sink and debounce — the seam the tests
 /// drive.
 fn start_with_sink<S: ChangeSink>(
     worktree_root: &Path,
-    entity_id: &str,
     sink: Arc<S>,
     debounce: Duration,
 ) -> Result<WorktreeWatcher, WatchError> {
@@ -166,10 +154,8 @@ fn start_with_sink<S: ChangeSink>(
 
     let (raw_tx, raw_rx) = std::sync::mpsc::channel::<Event>();
     let metadata_tx = raw_tx.clone();
-    let watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-        if let Ok(event) = res {
-            let _ = raw_tx.send(event);
-        }
+    let watcher = notify::recommended_watcher(move |result| {
+        let _ = raw_tx.send(event_or_rescan(result));
     })
     .map_err(|err| fail(err.to_string()))?;
     let watcher: SharedWatcher = Arc::new(Mutex::new(watcher));
@@ -183,16 +169,13 @@ fn start_with_sink<S: ChangeSink>(
         .map(|subscription| subscription.coverage())
         .sum::<usize>();
 
-    let entity_id = entity_id.to_string();
     // Weak, so the thread's hold on the watcher is not a hold at all: the
     // owner dropping it is what stops the watching and closes the channel.
     let adopter = Adopter {
         watcher: Arc::downgrade(&watcher),
         classifier: Arc::clone(&classifier),
     };
-    std::thread::spawn(move || {
-        classify_loop(raw_rx, &classifier, &adopter, &entity_id, &*sink, debounce)
-    });
+    std::thread::spawn(move || classify_loop(raw_rx, &classifier, &adopter, &*sink, debounce));
 
     Ok(WorktreeWatcher {
         _watcher: watcher,
@@ -200,6 +183,12 @@ fn start_with_sink<S: ChangeSink>(
         watched: coverage.watched,
         skipped: coverage.skipped,
     })
+}
+
+/// A backend that failed to read its events has missed some, which is what a
+/// rescan says of a queue that overflowed.
+fn event_or_rescan(result: notify::Result<Event>) -> Event {
+    result.unwrap_or_else(|_| Event::new(EventKind::Other).set_flag(Flag::Rescan))
 }
 
 /// Linked checkouts share common metadata coverage and subscribe separately to
@@ -228,7 +217,9 @@ struct Coverage {
 /// Watch `dir` and, beneath it, every directory the repository does not
 /// ignore. Git metadata is covered by the shared metadata subscriptions,
 /// which exclude private history before registering any directories. A watch
-/// that cannot be added ends the walk so the checkout can fall back to polling.
+/// that cannot be added ends the walk so the checkout can fall back to polling,
+/// unless the directory it was for has gone: a build tool's scratch directory
+/// must not cost the checkout its watcher.
 fn watch_tree(
     watcher: &SharedWatcher,
     classifier: &Classifier,
@@ -238,11 +229,18 @@ fn watch_tree(
     if classifier.metadata.contains(dir) {
         return Ok(());
     }
-    watcher
+    let registered = watcher
         .lock()
         .unwrap()
-        .watch(dir, notify::RecursiveMode::NonRecursive)
-        .map_err(|err| err.to_string())?;
+        .watch(dir, notify::RecursiveMode::NonRecursive);
+    if let Err(error) = registered {
+        let vanished = dir != classifier.root && std::fs::symlink_metadata(dir).is_err();
+        return if vanished {
+            Ok(())
+        } else {
+            Err(error.to_string())
+        };
+    }
     coverage.watched += 1;
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Ok(()); // vanished or unreadable since it was seen: nothing to watch
@@ -258,7 +256,7 @@ fn watch_tree(
         if kind.is_dir() {
             if relative == Path::new(".git") {
                 continue;
-            } else if classifier.is_ignored_dir(relative) {
+            } else if classifier.skips_dir(relative) {
                 coverage.skipped += 1;
             } else {
                 watch_tree(watcher, classifier, &path, coverage)?;
@@ -281,11 +279,11 @@ impl Adopter {
     /// A directory was created or moved into place: watch it and what is
     /// under it, unless the repository ignores it, and name the files already
     /// inside it (written before any watch could see them).
-    fn adopt(&self, dir: &Path, burst: &mut Burst) {
+    fn adopt<S: ChangeSink>(&self, dir: &Path, burst: &mut Burst, sink: &S) {
         let Ok(relative) = dir.strip_prefix(&self.classifier.root) else {
             return;
         };
-        if relative.starts_with(".git") || self.classifier.is_ignored_dir(relative) {
+        if relative.starts_with(".git") || self.classifier.skips_dir(relative) {
             return;
         }
         let Some(watcher) = self.watcher.upgrade() else {
@@ -293,11 +291,10 @@ impl Adopter {
         };
         let mut coverage = Coverage::default();
         if let Err(reason) = watch_tree(&watcher, &self.classifier, dir, &mut coverage) {
-            crate::logline::say(format!(
-                "watch: cannot watch {}: {reason}; its later writes reach the TTL refresh only",
-                dir.display()
-            ));
+            sink.note_coverage_lost(&format!("cannot watch {}: {reason}", dir.display()));
         }
+        // Whatever landed in it since its creation was seen had no watch.
+        sink.note_counts_moved();
         for file in coverage.files {
             burst.git = true;
             burst.files.insert(file);
@@ -312,22 +309,40 @@ fn classify_loop<S: ChangeSink>(
     raw_rx: Receiver<Event>,
     classifier: &Classifier,
     adopter: &Adopter,
-    entity_id: &str,
     sink: &S,
     debounce: Duration,
 ) {
     while let Ok(first) = raw_rx.recv() {
         let mut burst = Burst::default();
-        classifier.absorb(&mut burst, &first.paths);
-        adopt_new_directories(adopter, &first, &mut burst);
+        take_in(&first, classifier, adopter, sink, &mut burst);
         while let Ok(more) = raw_rx.recv_timeout(debounce) {
-            classifier.absorb(&mut burst, &more.paths);
-            adopt_new_directories(adopter, &more, &mut burst);
+            take_in(&more, classifier, adopter, sink, &mut burst);
         }
-        note(&burst, entity_id, sink);
+        note(&burst, sink);
     }
     // The outer `recv` only fails once the channel is closed: the watcher was
     // dropped, so this thread is done.
+}
+
+/// Tell the counts about one event now, and fold the rest into the burst.
+fn take_in<S: ChangeSink>(
+    event: &Event,
+    classifier: &Classifier,
+    adopter: &Adopter,
+    sink: &S,
+    burst: &mut Burst,
+) {
+    let lost = classifier.loses_coverage(event);
+    if let Some(reason) = lost {
+        sink.note_coverage_lost(reason);
+    }
+    if lost.is_some() || event.paths.iter().any(|path| classifier.moves_counts(path)) {
+        sink.note_counts_moved();
+    }
+    // What was dropped is unknown, so readers look again.
+    burst.git |= event.need_rescan();
+    classifier.absorb(burst, &event.paths);
+    adopt_new_directories(adopter, event, burst, sink);
 }
 
 /// Whether an event can be a directory appearing under a watched one: a
@@ -339,7 +354,12 @@ fn may_add_a_directory(kind: &EventKind) -> bool {
     )
 }
 
-fn adopt_new_directories(adopter: &Adopter, event: &Event, burst: &mut Burst) {
+fn adopt_new_directories<S: ChangeSink>(
+    adopter: &Adopter,
+    event: &Event,
+    burst: &mut Burst,
+    sink: &S,
+) {
     if !may_add_a_directory(&event.kind) {
         return;
     }
@@ -347,145 +367,31 @@ fn adopt_new_directories(adopter: &Adopter, event: &Event, burst: &mut Burst) {
         // `symlink_metadata`: a symlink to a directory is a file here, as it
         // is to git, and following it could leave the worktree.
         if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-            adopter.adopt(path, burst);
+            adopter.adopt(path, burst, sink);
         }
     }
 }
 
 /// Put one debounced burst on the sink: the named paths first, then git, so a
 /// single flush carries both kinds.
-fn note<S: ChangeSink>(burst: &Burst, entity_id: &str, sink: &S) {
+fn note<S: ChangeSink>(burst: &Burst, sink: &S) {
     if !burst.files.is_empty() {
         let paths: Vec<String> = burst.files.iter().cloned().collect();
-        sink.note_files(entity_id, &paths);
+        sink.note_files(&paths);
     }
     if burst.git {
-        sink.note_git(entity_id);
+        sink.note_git();
     }
-}
-
-/// The root and its ignore rules — everything needed to turn a raw path into a
-/// [`Class`].
-struct Classifier {
-    root: PathBuf,
-    metadata: BTreeSet<PathBuf>,
-    /// The root's `.gitignore` and `.git/info/exclude`.
-    ignores: Gitignore,
-    /// The user's global excludes (`core.excludesFile`).
-    global: Gitignore,
-}
-
-impl Classifier {
-    /// Build the matcher once, at start. A `.gitignore` edited later is itself
-    /// a working-tree change; re-reading it per event would put file I/O on the
-    /// watcher thread, which is the thing this module refuses to do.
-    fn for_root(root: &Path) -> Classifier {
-        let mut builder = GitignoreBuilder::new(root);
-        // Both `add` calls return the error rather than failing: a repository
-        // with no `.gitignore` is the common case, and an unreadable one must
-        // not cost the worktree its watcher.
-        builder.add(root.join(".gitignore"));
-        if let Ok(repository) = git2::Repository::open(root) {
-            builder.add(repository.commondir().join("info/exclude"));
-        }
-        let ignores = builder.build().unwrap_or_else(|_| Gitignore::empty());
-        let (global, _) = Gitignore::global();
-        Classifier {
-            root: root.to_path_buf(),
-            metadata: metadata::metadata_roots(root).unwrap_or_default(),
-            ignores,
-            global,
-        }
-    }
-
-    /// Fold every path of one raw event into the burst.
-    fn absorb(&self, burst: &mut Burst, paths: &[PathBuf]) {
-        for path in paths {
-            match self.classify(path) {
-                Class::Drop => {}
-                Class::Git => burst.git = true,
-                Class::File(relative) => {
-                    burst.git = true;
-                    burst.files.insert(relative);
-                }
-            }
-        }
-    }
-
-    /// What one raw path means.
-    fn classify(&self, path: &Path) -> Class {
-        for root in self.metadata.iter().rev() {
-            if let Ok(relative) = path.strip_prefix(root) {
-                return classify_git_metadata(relative);
-            }
-        }
-        let Ok(relative) = path.strip_prefix(&self.root) else {
-            return Class::Drop; // outside the worktree; not ours to report
-        };
-        if let Ok(inside_git) = relative.strip_prefix(".git") {
-            return classify_git_metadata(inside_git);
-        }
-        let text = slash_path(relative);
-        if text.is_empty() {
-            return Class::Drop; // the root itself
-        }
-        if self.is_ignored(relative) {
-            return Class::Git;
-        }
-        Class::File(text)
-    }
-
-    /// Ignored by the root's rules or by the user's global excludes. Parents
-    /// count: `node_modules/` ignores everything beneath it.
-    fn is_ignored(&self, relative: &Path) -> bool {
-        self.matched(relative, false)
-    }
-
-    /// The same question for a directory, which a rule like `target/` names
-    /// only when asked about a directory.
-    fn is_ignored_dir(&self, relative: &Path) -> bool {
-        self.matched(relative, true)
-    }
-
-    fn matched(&self, relative: &Path, is_dir: bool) -> bool {
-        self.ignores
-            .matched_path_or_any_parents(relative, is_dir)
-            .is_ignore()
-            || self
-                .global
-                .matched_path_or_any_parents(relative, is_dir)
-                .is_ignore()
-    }
-}
-
-/// A path under `.git/`, relative to `.git/` itself. `index`, `HEAD`, `refs/`,
-/// `MERGE_HEAD` and `logs/HEAD` are real movement; loose-object writes and any
-/// lock file are the churn every one of those writes drags behind it.
-fn classify_git_metadata(inside_git: &Path) -> Class {
-    let text = slash_path(inside_git);
-    if text.is_empty() {
-        return Class::Drop; // the `.git` directory's own mtime
-    }
-    if text.ends_with(".lock") || worktree_metadata::excluded(inside_git) {
-        return Class::Drop;
-    }
-    Class::Git
-}
-
-/// A relative path as the wire spells it: `/`-separated, never `\`.
-fn slash_path(relative: &Path) -> String {
-    relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "linux")]
+    mod count_tests;
+    #[cfg(target_os = "linux")]
     mod resource_tests;
 
+    use super::classifier::Class;
     use super::*;
     use std::sync::Mutex;
     use std::time::Instant;
@@ -496,6 +402,8 @@ mod tests {
     struct Recorder {
         files: Mutex<Vec<Vec<String>>>,
         git: Mutex<usize>,
+        counts_moved: Mutex<usize>,
+        lost: Mutex<Vec<String>>,
     }
 
     impl Recorder {
@@ -525,16 +433,34 @@ mod tests {
         fn forget(&self) {
             self.files.lock().unwrap().clear();
             *self.git.lock().unwrap() = 0;
+            *self.counts_moved.lock().unwrap() = 0;
+            self.lost.lock().unwrap().clear();
+        }
+
+        fn counts_moved(&self) -> bool {
+            *self.counts_moved.lock().unwrap() > 0
+        }
+
+        fn lost(&self) -> bool {
+            !self.lost.lock().unwrap().is_empty()
         }
     }
 
     impl ChangeSink for Recorder {
-        fn note_files(&self, _entity_id: &str, paths: &[String]) {
+        fn note_files(&self, paths: &[String]) {
             self.files.lock().unwrap().push(paths.to_vec());
         }
 
-        fn note_git(&self, _entity_id: &str) {
+        fn note_git(&self) {
             *self.git.lock().unwrap() += 1;
+        }
+
+        fn note_counts_moved(&self) {
+            *self.counts_moved.lock().unwrap() += 1;
+        }
+
+        fn note_coverage_lost(&self, reason: &str) {
+            self.lost.lock().unwrap().push(reason.to_string());
         }
     }
 
@@ -551,7 +477,7 @@ mod tests {
 
     fn start_recording(root: &Path) -> (WorktreeWatcher, Arc<Recorder>) {
         let sink = Arc::new(Recorder::default());
-        let watcher = start_with_sink(root, "run-7", sink.clone(), Duration::from_millis(60))
+        let watcher = start_with_sink(root, sink.clone(), Duration::from_millis(60))
             .expect("watcher starts on a real repo");
         // notify's backend registers asynchronously on some platforms; give it
         // a beat so the write under test is not missed.
@@ -707,7 +633,7 @@ mod tests {
         let missing = dir.path().join("no-such-worktree");
 
         let sink = Arc::new(Recorder::default());
-        let Err(err) = start_with_sink(&missing, "run-7", sink, DEBOUNCE) else {
+        let Err(err) = start_with_sink(&missing, sink, DEBOUNCE) else {
             panic!("a path that cannot be watched must not yield a watcher");
         };
 

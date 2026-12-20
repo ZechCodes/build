@@ -805,7 +805,7 @@ impl AppState {
     ) {
         let mut timing = RefreshInstallTiming::default();
         let settled = timing.measure_claim(|| self.board.diff_mut().settle_claim(claim));
-        let (stored, installed, effects, committed) = timing.measure_store(|| {
+        let (outcome, installed, effects, displaced) = timing.measure_store(|| {
             let stored = match settled {
                 Ok(()) => self.board.diff_mut().store_refreshed(entry, Instant::now()),
                 Err(outcome) => StoredRefresh::discarded(outcome, entry),
@@ -818,8 +818,8 @@ impl AppState {
             let (installed, effects, committed) = self.install_cache_publication(publication);
             (outcome, installed, effects, displaced.or(committed))
         });
-        timing.outcome = stored;
-        (installed, effects, timing, committed)
+        timing.outcome = outcome;
+        (installed, effects, timing, displaced)
     }
 
     fn note_workspace_summary_refresh(&self, timing: &mut SummaryApplyTiming) {

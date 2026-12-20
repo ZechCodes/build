@@ -710,3 +710,21 @@ describe("project source subscriptions", () => {
     expect(onChanges).toHaveBeenCalledTimes(1);
   });
 });
+
+it("only vouches for Git data delivered on the active acknowledged subscription", async () => {
+  const deviceId = "git-coverage";
+  const onChanges = vi.fn();
+  subscribingBridge();
+  const watcher = changeEvents.watchChanges({ id: "test-git", deviceId, entity: "run-1", kinds: ["git"], captureCoverage: true, refresh: () => {}, onChanges });
+  await changeEvents.greetBridge(call, { deviceId });
+  await settle();
+  const [subscribed] = subscribes();
+  const items = [{ entity_id: "run-1", git: { status_key: "example" } }];
+  changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: "gone", items }, deviceId);
+  expect(onChanges.mock.calls[0][1]()).toBe(false);
+  changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: subscribed.subscription_id, items }, deviceId);
+  const [, current] = onChanges.mock.calls[1];
+  expect(current()).toBe(true);
+  watcher.dispose();
+  expect(current()).toBe(false);
+});

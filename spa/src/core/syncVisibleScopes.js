@@ -26,8 +26,8 @@ export const registerSyncTree = (address, pathsGetter, activeGetter = alwaysActi
 export const registerSyncDiff = (address, activeGetter = alwaysActive) =>
   register(diffs, address, null, activeGetter);
 
-export const registerSyncThread = (identityGetter, activeGetter = alwaysActive) => {
-  const stop = register(threads, identityGetter, null, activeGetter);
+export const registerSyncThread = (identityGetter, activeGetter = alwaysActive, openingGetter = () => null) => {
+  const stop = register(threads, identityGetter, openingGetter, activeGetter);
   // A rail registers while its mount is still initializing its painters.
   queueMicrotask(notifyThreadReaders);
   return () => { stop(); notifyThreadReaders(); };
@@ -80,13 +80,30 @@ export function mountedFilePaths(deviceId, entityId) {
 }
 
 /** The mounted chat may remember a different agent than the URL names. */
-export function visibleSyncThread(deviceId) {
+function visibleThreadScope(deviceId) {
   for (const scope of threads) {
     if (!scope.active()) continue;
     const identity = addressOf(scope.address);
-    if (identity?.deviceId === deviceId && identity.entityId && identity.agentId) return identity;
+    if (identity?.deviceId === deviceId && identity.entityId && identity.agentId) return { scope, identity };
   }
   return null;
+}
+
+export const visibleSyncThread = (deviceId) => visibleThreadScope(deviceId)?.identity || null;
+
+/** A repair belongs to the particular visit, including a return to the same
+ * conversation in the same mounted rail. */
+export function captureVisibleSyncThread(deviceId) {
+  const captured = visibleThreadScope(deviceId);
+  if (!captured) return null;
+  const { scope, identity } = captured;
+  const opening = scope.value();
+  return { identity, active: () => {
+    const shown = visibleThreadScope(deviceId);
+    return shown?.scope === scope && scope.value() === opening
+      && shown.identity.entityId === identity.entityId && shown.identity.agentId === identity.agentId
+      && shown.identity.conversationId === identity.conversationId && shown.identity.threadId === identity.threadId;
+  } };
 }
 
 const presentThreads = () => {
@@ -138,19 +155,21 @@ export function subscribeThreadReaders(listener) {
   };
 }
 
-const matches = (scope, deviceId, entityId, kind) => {
+const matchesAddress = (scope, deviceId, entityId, kind) => {
   const address = addressOf(scope.address);
-  return address?.deviceId === deviceId && address?.entityId === entityId
-    && address?.kind === kind && scope.active();
+  return address?.deviceId === deviceId && address?.entityId === entityId && address?.kind === kind;
 };
 
-export const visibleTreePaths = (deviceId, entityId) => [...new Set(
-  [...trees].filter((scope) => matches(scope, deviceId, entityId, "tree"))
+const treePaths = (deviceId, entityId, includes) => [...new Set(
+  [...trees].filter((scope) => matchesAddress(scope, deviceId, entityId, "tree") && includes(scope))
     .flatMap((scope) => scope.value()),
 )];
 
+export const visibleTreePaths = (deviceId, entityId) => treePaths(deviceId, entityId, (scope) => scope.active());
+export const mountedTreePaths = (deviceId, entityId) => treePaths(deviceId, entityId, alwaysActive);
+
 export const visibleWorkingDiff = (deviceId, entityId) =>
-  [...diffs].some((scope) => matches(scope, deviceId, entityId, "diff"));
+  [...diffs].some((scope) => matchesAddress(scope, deviceId, entityId, "diff") && scope.active());
 
 /** A mounted pane can stay connected while its root/tab is folded away. */
 export function syncPaneShown(element) {

@@ -312,6 +312,14 @@ impl WorkspaceBoundary {
     }
 }
 
+/// Build output moved into the workspace's trash, with its name there, so a
+/// prune whose last look fails can put it back.
+#[derive(Clone, Debug)]
+pub struct Trashed {
+    pub artifact: Artifact,
+    name: OsString,
+}
+
 pub struct ValidatedBoundary {
     storage: OwnedFd,
     root: OwnedFd,
@@ -399,27 +407,31 @@ impl ValidatedBoundary {
     }
 
     pub fn size_on_disk(&self, budget: &Budget) -> Result<u64, super::Unfinished> {
-        let mut pending = vec![PathBuf::new()];
-        let mut total = 0u64;
-        while let Some(relative) = pending.pop() {
-            let directory =
-                open_relative(self.root.as_raw_fd(), &relative).map_err(|_| super::Unfinished)?;
-            budget.spend()?;
-            total = total
-                .saturating_add(fd_blocks(directory.as_raw_fd()).map_err(|_| super::Unfinished)?);
-            for name in
-                directory_names(directory.as_raw_fd(), budget).map_err(|_| super::Unfinished)?
-            {
-                let stat =
-                    child_stat(directory.as_raw_fd(), &name).map_err(|_| super::Unfinished)?;
-                if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
-                    pending.push(relative.join(&name));
-                } else {
-                    total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
-                }
+        allocated_within(self.root.as_raw_fd(), budget)
+    }
+
+    /// The trash entries emptying skips, with their allocated bytes (#112):
+    /// copies moved aside whose last look never passed, or that could not be
+    /// put back. Only read, never removed. No trash means nothing held.
+    pub fn held_trash(&self, budget: &Budget) -> Result<super::HeldTrash, super::Unfinished> {
+        self.ensure_current().map_err(|_| super::Unfinished)?;
+        let trash = match self.trash(false) {
+            Ok(trash) => trash,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(super::HeldTrash::default())
             }
+            Err(_) => return Err(super::Unfinished),
+        };
+        let names = directory_names(trash.as_raw_fd(), budget).map_err(|_| super::Unfinished)?;
+        let mut held = super::HeldTrash::default();
+        for name in names.into_iter().filter(|name| is_held(name)) {
+            budget.spend()?;
+            held.entries += 1;
+            held.bytes =
+                held.bytes
+                    .saturating_add(allocated_child(trash.as_raw_fd(), &name, budget)?);
         }
-        Ok(total)
+        Ok(held)
     }
 
     pub fn manifest_created_ms(&self) -> Result<i64, super::Unfinished> {
@@ -441,7 +453,7 @@ impl ValidatedBoundary {
             .map_err(|_| super::Unfinished)
     }
 
-    pub fn move_to_trash(&self, artifacts: &[Artifact], budget: &Budget) -> Vec<Artifact> {
+    pub fn move_to_trash(&self, artifacts: &[Artifact], budget: &Budget) -> Vec<Trashed> {
         if budget.check().is_err() || self.ensure_current().is_err() {
             return Vec::new();
         }
@@ -471,7 +483,7 @@ impl ValidatedBoundary {
                 }) {
                     return None;
                 }
-                let target = format!("{stamp}-{index}-{}", name.to_string_lossy());
+                let target = format!("{HELD}{stamp}-{index}-{}", name.to_string_lossy());
                 budget.check().ok()?;
                 rename_child(
                     parent.as_raw_fd(),
@@ -480,11 +492,83 @@ impl ValidatedBoundary {
                     OsStr::new(&target),
                 )
                 .ok()
-                .map(|()| artifact.clone())
+                .map(|()| Trashed {
+                    artifact: artifact.clone(),
+                    name: target.into(),
+                })
             })
             .collect()
     }
 
+    /// Put build output moved by `move_to_trash` back where it was. Nothing
+    /// made at its old path since is replaced: that copy stays, and the moved
+    /// one is left in the trash for the next sweep. Answers whether all of it
+    /// went back.
+    pub fn restore_from_trash(&self, trashed: &[Trashed]) -> bool {
+        if self.ensure_current().is_err() {
+            return false;
+        }
+        let Ok(trash) = self.trash(false) else {
+            return false;
+        };
+        trashed.iter().fold(true, |all, item| {
+            let restored = self.restore_one(&trash, item);
+            if let Err(error) = &restored {
+                eprintln!(
+                    "workspace reclaim: could not put {} back ({error}); staged for manual recovery at {}",
+                    item.artifact.path.display(),
+                    self.expected_root
+                        .join(".build/reclaim")
+                        .join(&item.name)
+                        .display()
+                );
+            }
+            all && restored.is_ok()
+        })
+    }
+
+    fn restore_one(&self, trash: &OwnedFd, item: &Trashed) -> io::Result<()> {
+        let relative = item
+            .artifact
+            .path
+            .strip_prefix(&self.expected_root)
+            .map_err(|_| refused())?;
+        let parent = open_relative(
+            self.root.as_raw_fd(),
+            relative.parent().ok_or_else(refused)?,
+        )?;
+        let name = relative.file_name().ok_or_else(refused)?;
+        rename_child_no_replace(trash.as_raw_fd(), &item.name, parent.as_raw_fd(), name)
+    }
+
+    /// Hand moved build output to `empty_trash` once the last look has
+    /// passed: drop the held prefix. Returns the bytes handed over; whatever
+    /// cannot be renamed stays held, never deleted.
+    pub fn release_for_deletion(&self, trashed: &[Trashed]) -> u64 {
+        if self.ensure_current().is_err() {
+            return 0;
+        }
+        let Ok(trash) = self.trash(false) else {
+            return 0;
+        };
+        trashed
+            .iter()
+            .filter(|item| {
+                let released = &item.name.as_bytes()[HELD.len()..];
+                rename_child_no_replace(
+                    trash.as_raw_fd(),
+                    &item.name,
+                    trash.as_raw_fd(),
+                    OsStr::from_bytes(released),
+                )
+                .is_ok()
+            })
+            .map(|item| item.artifact.bytes)
+            .sum()
+    }
+
+    /// Delete what the trash holds, except anything still held: output moved
+    /// aside whose last look has not passed, or that could not be put back.
     pub fn empty_trash(&self, budget: &Budget) -> u64 {
         if self.ensure_current().is_err() {
             return 0;
@@ -497,7 +581,7 @@ impl ValidatedBoundary {
         };
         let mut freed = 0;
         let mut unlinked = false;
-        for name in names {
+        for name in names.into_iter().filter(|name| !is_held(name)) {
             if budget.check().is_err() || self.ensure_current().is_err() {
                 break;
             }
@@ -726,6 +810,46 @@ impl ValidatedBoundary {
     }
 }
 
+/// Allocated bytes of `name` under `parent`: a file's blocks, or a
+/// directory walked from its own descriptor.
+fn allocated_child(parent: RawFd, name: &OsStr, budget: &Budget) -> Result<u64, super::Unfinished> {
+    let stat = child_stat(parent, name).map_err(|_| super::Unfinished)?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFDIR {
+        return Ok((stat.st_blocks as u64).saturating_mul(512));
+    }
+    let directory = open_child(parent, name).map_err(|_| super::Unfinished)?;
+    allocated_within(directory.as_raw_fd(), budget)
+}
+
+/// Allocated bytes of everything under the directory `base`.
+fn allocated_within(base: RawFd, budget: &Budget) -> Result<u64, super::Unfinished> {
+    let mut pending = vec![PathBuf::new()];
+    let mut total = 0u64;
+    while let Some(relative) = pending.pop() {
+        let directory = open_relative(base, &relative).map_err(|_| super::Unfinished)?;
+        budget.spend()?;
+        total =
+            total.saturating_add(fd_blocks(directory.as_raw_fd()).map_err(|_| super::Unfinished)?);
+        for name in directory_names(directory.as_raw_fd(), budget).map_err(|_| super::Unfinished)? {
+            let stat = child_stat(directory.as_raw_fd(), &name).map_err(|_| super::Unfinished)?;
+            if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
+                pending.push(relative.join(&name));
+            } else {
+                total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// Prefix of a trash entry that must not be deleted yet: moved aside before
+/// its last look, or kept for manual recovery after a failed put-back.
+const HELD: &str = "held-";
+
+fn is_held(name: &OsStr) -> bool {
+    name.as_bytes().starts_with(HELD.as_bytes())
+}
+
 fn check_identity(path: &Path, pinned: &OwnedFd) -> io::Result<()> {
     let current = open_absolute(path)?;
     if file_id(current.as_raw_fd())? != file_id(pinned.as_raw_fd())? {
@@ -887,6 +1011,40 @@ fn rename_child(from: RawFd, name: &OsStr, to: RawFd, target: &OsStr) -> io::Res
     } else {
         Ok(())
     }
+}
+
+fn rename_child_no_replace(from: RawFd, name: &OsStr, to: RawFd, target: &OsStr) -> io::Result<()> {
+    let name = name_c(name)?;
+    let target = name_c(target)?;
+    if rename_no_replace(from, &name, to, &target) < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn rename_no_replace(from: RawFd, name: &CString, to: RawFd, target: &CString) -> libc::c_int {
+    // SAFETY: both names are relative to live directory descriptors;
+    // RENAME_NOREPLACE atomically refuses a destination made since.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        libc::renameat2(
+            from,
+            name.as_ptr(),
+            to,
+            target.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rename_no_replace(from: RawFd, name: &CString, to: RawFd, target: &CString) -> libc::c_int {
+    // SAFETY: both names are relative to live directory descriptors;
+    // RENAME_EXCL atomically refuses a destination made since.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe { libc::renameatx_np(from, name.as_ptr(), to, target.as_ptr(), libc::RENAME_EXCL) }
 }
 
 fn unlink_child(parent: RawFd, name: &OsStr, directory: bool) -> io::Result<()> {

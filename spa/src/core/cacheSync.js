@@ -52,11 +52,12 @@ import { threadHistoryStart, trimThreadHistory } from "./threadRetention.js";
 import { projectTerminalRpc } from "./projectTerminalRpc.js";
 import { projectTerminalScopes, writeProjectTerminalRoster } from "./projectTerminalCache.js";
 import { directoryCacheId } from "./directoryScope.js";
+import { captureGitPush, missingGitPushData, storeGitPush } from "./gitPushCache.js";
 import { projectRosterRows } from "./projectRosterFeed.js";
 import { projectAgentsAddress, projectsWithAgentRosters, syncProjectAgents, validProjectRoster } from "./projectAgentsCache.js";
 import { trailingRead } from "./trailingRead.js";
 import { combinePushItems, createPushQueue } from "./pushQueue.js";
-import { subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
+import { captureVisibleSyncThread, subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
 import { createSyncPhases } from "./syncPhases.js";
 import { applyDirectoryHint, fileTouchedByHint, markFileBodiesStale, normalizedDirectoryHint } from "./directoryPages.js";
 import { createBackgroundStreams } from "./syncBackgroundStreams.js";
@@ -67,7 +68,7 @@ import { admitEnvironmentListWrite, writeCachedEnvironments } from "./environmen
 import { App } from "../appState.js";
 import { contextFor, liveContexts, onDeviceStateChanged } from "./deviceContexts.js";
 import { bridgeCapabilities, onSubscriptionHeld, subscriptionsSettledFor, watchChanges } from "./changeEvents.js";
-import { entityDataInvalidatedSince, entityChangedSince, forgetPushes, noteEntityCacheChange, notePush, pushFence, pushedSince, removedSince } from "./pushFence.js";
+import { entityDataInvalidatedSince, entityChangedSince, forgetPushes, noteEntityCacheChange, noteGitDelivery, notePush, pushFence, pushedSince, removedSince } from "./pushFence.js";
 import { cacheableEntityIds, inboxEntries, isFinishedState, routedEntityId } from "./inbox.js";
 import { cachedRouteEntityId } from "./cachedRows.js";
 import { entityIdOf } from "./entityId.js";
@@ -76,7 +77,7 @@ import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
 import { createThreadCatchups } from "./threadCatchups.js";
-import { syncThreadWindow, threadWindow } from "./threadSync.js";
+import { acknowledgeThreadCoverage, syncThreadWindow, threadWindow } from "./threadSync.js";
 import { replaceSessionList, sessionListObservation, updateSessionSummary } from "./sessionListCache.js";
 import {
   cachedAddresses,
@@ -316,6 +317,7 @@ const syncContext = (context, turn = null) => {
   return {
     deviceId: context.deviceId,
     call: context.rpc,
+    session,
     requestScope,
     syncTurn: turn,
     backgroundStreams: backgroundStreams.forContext({ deviceId: context.deviceId, session, requestScope, lifetime: startedIn }),
@@ -486,6 +488,7 @@ function joinRunningPass(deviceId, running, reason) {
 }
 
 function startRequestedPass(deviceId, reason) {
+  if (reason === "visibility") return startPass(deviceId, null, null, reason);
   if (readingSessions.get(deviceId) !== sessionOf(deviceId)) return startPass(deviceId);
   const observed = observedReadGroups.get(deviceId);
   const groups = reason.startsWith("subscription-")
@@ -550,11 +553,11 @@ const sessionOf = (deviceId) => contextFor(deviceId)?.session ?? null;
 /** Run one pass and hold it where the next ask can find it. The promise never
  *  rejects: a pass that threw is a pass that did not finish, and the caller's
  *  question is only ever whether it got all the way through. */
-function startPass(deviceId, connection = null, groups = null) {
+function startPass(deviceId, connection = null, groups = null, reason) {
   const turn = { groups, observed: new Set(), successorGroups: undefined, connection, session: sessionOf(deviceId), superseded: false, reading: false, again: false, next: null, done: null };
   turn.done = (async () => {
     try {
-      return await orderedSync(deviceId, turn);
+      return await orderedSync(deviceId, turn, reason);
     } catch {
       return false;
     } finally {
@@ -593,7 +596,7 @@ function diagnosticStage(turn, name) {
   turn.finishDiagnosticStage = syncDiagnostics.stageStart(turn.diagnostic, name);
 }
 
-async function orderedSync(deviceId, turn) {
+async function orderedSync(deviceId, turn, reason) {
   const context = await greetedContext(deviceId, turn);
   if (!context) return false;
   diagnosticStage(turn, "subscriptions");
@@ -602,7 +605,7 @@ async function orderedSync(deviceId, turn) {
   diagnosticStage(turn, "held");
   await heldBeforeReading(context);
   if (!context.active()) return false;
-  const scopedRecovery = captureScopedSync(deviceId);
+  const scopedRecovery = reason === "visibility" ? wakeScopedSync(deviceId) : captureScopedSync(deviceId);
   if (deviceScopedSyncOwns(deviceId)) await scopedRecovery;
   const recovery = fileRecoveryFor(context, turn.session);
   const recoveryRevision = recovery.revision;
@@ -629,7 +632,7 @@ async function orderedSync(deviceId, turn) {
     sourceTerminalReads: lists.sourceTerminalReads,
     entityContext: (id) => whileOnBoard(context, id, fence),
     readers: workspaceReaders,
-    tasks: createTaskPhases(context, { ask, readReviews: (context, projectId) => readReviews(context, projectId),
+    tasks: createTaskPhases(context, { ask, scopedRecovery, readReviews: (context, projectId) => readReviews(context, projectId),
       serialize: (projectId, operation) => serializeTasks(context, projectId, operation) }),
   });
   turn.context = context;
@@ -1038,10 +1041,7 @@ const projectIds = (view) => (view.projects || []).map((project) => project.proj
  *  tracker at all refuses both and writes nothing, which is a cold Tasks tab
  *  and never an error the reader sees. */
 async function readTasksNow(context, projectId) {
-  if (projectScopedSyncOwns(context.deviceId, projectId)) {
-    await wakeScopedSync(context.deviceId, (scope) => scope.project_id === projectId);
-    return;
-  }
+  if (projectScopedSyncOwns(context.deviceId, projectId)) return;
   const owner = context;
   context = { ...owner, active: () => owner.active() && !projectScopedSyncOwns(owner.deviceId, projectId) };
   if (pagesTasks(context.deviceId)) return readTaskPagesNow(context, projectId);
@@ -1423,12 +1423,14 @@ const unpushedCommits = (log) => (log?.commits || []).filter((commit) => commit.
 /** The commit list, read forward from the newest hash the cache holds — or the
  *  latest 20 when it holds none. */
 async function syncLog(context, entityId, scope, priority) {
+  const address = addressOf(context, entityId, "log");
+  const fence = pushFence();
   const held = await heldValue(context, entityId, "log");
   const params = held?.newest ? { ...scope, since: held.newest } : { ...scope, limit: LATEST_COMMITS };
-  const answer = await ask(context, "git.log", params, priority, addressOf(context, entityId, "log"));
+  const answer = await ask(context, "git.log", params, priority, address);
   if (!answer || !context.active()) return;
-  await mergeCached(addressOf(context, entityId, "log"), (current) =>
-    context.active() ? mergedLog(current, answer) : null);
+  await mergeCachedAtomically(address, (current) =>
+    context.active() && !pushedSince(address, fence) ? mergedLog(current, answer) : null);
 }
 
 /**
@@ -1692,16 +1694,21 @@ const staleDiffRecord = (held) => (!held || held.stale ? null : { ...held, stale
 /** One conversation, read forward from the sequence the cache holds — or the
  *  latest capability-sized page where it holds none. */
 async function syncThread(context, entityId, agent, priority) {
+  const target = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
+  const mounted = threadReadIsVisible(context, target);
+  const opening = context.session?.bridgeEpoch?.current()?.opening;
+  const reader = { ...context, active: () => context.active() && context.session?.bridgeEpoch?.current()?.opening === opening };
   await syncThreadWindow({
     deviceId: context.deviceId,
-    call: (method, params, envelope) => callWhileActive(context, method, params, envelope,
-      addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id)),
-    active: context.active,
+    session: mounted ? context.session : null,
+    opening,
+    call: (method, params, envelope) => callWhileActive(reader, method, params, envelope, target),
+    active: reader.active,
     entityId,
     agentId: agent.id,
     conversationId: agent.conversation_id,
     threadId: agent.thread_id,
-    priority,
+    priority: mounted ? "foreground" : priority,
   });
 }
 
@@ -1719,7 +1726,8 @@ const subscriptionShape = (deviceId) => ({
   // A push carries bodies, so a hidden tab writing them is a hidden tab that
   // paints instantly when it comes back. Nothing here is a read to defer.
   pausesWhileHidden: false,
-  onChanges: (items) => applyChanges(items, deviceId),
+  captureCoverage: true,
+  onChanges: (items, coverage) => applyChanges(items, deviceId, coverage),
 });
 
 /** The three watchers, and the one that follows the reader — taken out before
@@ -1784,21 +1792,20 @@ function followVisibleThread(deviceId) {
   held.threadEntityId = wanted;
   held.thread = wanted ? watchChanges({ ...subscriptionShape(deviceId), id: "s-thread",
     entity: wanted, kinds: ["thread"], mode: "realtime", priority: "foreground",
+    catchUpOnHold: true,
     catchUp: () => catchUpVisibleThread(deviceId, wanted),
   }) : null;
 }
 
 function catchUpVisibleThread(deviceId, entityId) {
-  const thread = visibleSyncThread(deviceId);
+  const captured = captureVisibleSyncThread(deviceId);
   const context = syncContext(contextFor(deviceId));
-  if (!holdingLock || !context || thread?.entityId !== entityId) return;
-  const active = () => {
-    const shown = visibleSyncThread(deviceId);
-    return context.active() && shown?.entityId === entityId && shown.agentId === thread.agentId
-      && shown.conversationId === thread.conversationId && shown.threadId === thread.threadId;
-  };
+  if (!holdingLock || !context || captured?.identity.entityId !== entityId) return;
+  acknowledgeThreadCoverage(context.session);
+  const { agentId, conversationId, threadId } = captured.identity;
+  const active = () => context.active() && captured.active();
   return syncThread({ ...context, active }, entityId, {
-    id: thread.agentId, conversation_id: thread.conversationId, thread_id: thread.threadId,
+    id: agentId, conversation_id: conversationId, thread_id: threadId,
   }, "foreground");
 }
 
@@ -2000,15 +2007,42 @@ function deferPush(context, entityId, key, run, replaceable = true) {
   context.pushCompletions?.push(settled);
 }
 
-async function applyChanges(items, deviceId) {
+async function applyChanges(items, deviceId, coverage) {
   const context = syncContext(contextFor(deviceId));
   if (!context) return Promise.resolve();
   if (!holdingLock) return wakeScopedSyncChanges(deviceId, items);
-  void wakeScopedSyncChanges(deviceId, items).catch(() => {});
+  // Recover each named scope once, even when the legacy task queue also needs the hint.
+  context.scopedPushRecovery = wakeScopedSyncChanges(deviceId, items).catch(() => {});
   context.pushing = true;
   const queues = queuesFor(context);
-  const applied = await queues.body.enqueueApplied(context, admitEnvironmentPushes(context, items));
+  const admitted = admitGitPushes(context, admitEnvironmentPushes(context, items), coverage);
+  const applied = await queues.body.enqueueApplied(context, admitted);
   await Promise.all(applied.map((job) => job?.settled));
+}
+
+function sameEntityCheckout(entityId, current, before) {
+  const scope = gitScopeOf(current);
+  return scope && entityIdOf(current) === entityId && JSON.stringify(scope) === JSON.stringify(gitScopeOf(before));
+}
+
+function captureGitDelivery(context, entityId, git, coverage, owner) {
+  const scoped = whileOnBoard(context, entityId, pushFence());
+  const latest = noteGitDelivery({ deviceId: context.deviceId, entityId });
+  return {
+    active: () => scoped.active() && latest(),
+    admission: captureGitPush({ deviceId: context.deviceId, entityId, git, coverage, owner }),
+  };
+}
+
+function admitGitPushes(context, items, coverage) {
+  if (!lazyViewReadsEnabled(context.deviceId)) return items;
+  return items.map((item) => {
+    if (!item.git || item.project_source || !item.entity_id) return item;
+    const entityId = String(item.entity_id);
+    const owner = { address: addressOf(context, entityId, "row"),
+      matches: (current, before) => sameEntityCheckout(entityId, current, before) };
+    return { ...item, gitDelivery: captureGitDelivery(context, entityId, item.git, coverage, owner) };
+  });
 }
 
 function admitEnvironmentPushes(context, items) {
@@ -2050,6 +2084,7 @@ async function applyEntityBodies(context, entityId, item) {
   if (item.state) await applyDeviceState(scoped, entityId, item.state, context);
   if (!scoped.active()) return;
   if (item.terminals) await applyTerminals(scoped, entityId, item.terminals);
+  if (Object.hasOwn(item, "gitDelivery")) await applyModernEntityGit(scoped, entityId, item.gitDelivery);
   enqueuePushRemainder(scoped, item);
 }
 
@@ -2057,11 +2092,38 @@ function enqueuePushRemainder(context, item) {
   if (!context.active()) return;
   const entityId = String(item.entity_id);
   if (item.state || item.thread) deferPush(context, entityId, `roster:${entityId}`, () => refreshProjectAgents(context, null, entityId));
-  const remainder = Object.fromEntries(APPLIERS.slice(2).filter(([field]) => field !== "terminals" && item[field])
+  const remainder = Object.fromEntries(APPLIERS.slice(2).filter(([field]) => item[field] && queuedPushField(item, field))
     .map(([field]) => [field, item[field]]));
   if (!Object.keys(remainder).length) return;
   remainder.entity_id = item.entity_id;
   context.pushCompletions?.push(queuesFor(context).background.enqueueApplied(context, [remainder], context.connectionSnapshot?.()));
+}
+
+const queuedPushField = (item, field) => field !== "terminals" && (field !== "git" || !Object.hasOwn(item, "gitDelivery"));
+
+const sourceMatches = (source, expected) => source?.project_id === expected.project_id
+  && source?.source_id === expected.source_id && source?.source_path === expected.source_path;
+
+function registeredSource(projects, source) {
+  const project = projects?.find((row) => (row.id || row.project_id) === source.project_id);
+  return project?.sources?.some((row) => row.id === source.source_id && row.path === source.source_path);
+}
+
+/** The mounted subscription binds its cache address to an exact run, worktree
+ * or original source. Other board and Files notices keep their normal path. */
+export async function applyMountedGitChanges(items, { deviceId, entityId, scope, active, coverage }) {
+  const source = scope.project_id && scope.source_id && scope.source_path ? scope : null;
+  const item = items.findLast((item) => item.git && (source
+    ? sourceMatches(item.project_source, source) : !item.project_source && item.entity_id === entityId));
+  if (!item || !entityId || !active()) return false;
+  const owner = source ? {
+    address: { deviceId, entityId: "", kind: "projects" },
+    matches: (projects) => bridgeCapabilities(deviceId).changes.projectSources && registeredSource(projects, source),
+  } : null;
+  const delivery = captureGitDelivery({ deviceId, active }, entityId, item.git, coverage, owner);
+  const missing = await storeGitPush(delivery.admission, delivery.active, windowedLog);
+  await refreshMissingGit({ deviceId, active: delivery.active }, entityId, missing);
+  return true;
 }
 
 /** Source subscriptions are owned by their mounted panes; writes still go
@@ -2091,9 +2153,7 @@ async function applyProjectSourceItem(context, item) {
   if (!bridgeCapabilities(context.deviceId).changes.projectSources) return;
   const source = item.project_source;
   const projects = await heldValue(context, "", "projects");
-  const project = (projects || []).find((row) => (row.id || row.project_id) === source.project_id);
-  const registered = (project?.sources || []).find((row) => row.id === source.source_id && row.path === source.source_path);
-  if (!registered || !context.active()) return;
+  if (!registeredSource(projects, source) || !context.active()) return;
   const entityId = directoryCacheId(source);
   if (item.git) await applySourceGit(context, entityId, item.git, source);
   await applySourceTerminals(context, source, item.terminals);
@@ -2451,18 +2511,29 @@ async function deferThreadCatchup(context, entityId, tip, sub, held) {
   else await settled;
 }
 
-async function refreshOpenReads(context, entityId, kinds) {
-  for (const { key, read } of visibleSyncReads(context.deviceId)) {
-    if (!context.active()) return;
-    if (key.entityId === entityId && kinds.includes(key.kind)) await read(context.active);
-  }
+function refreshMissingGit(context, entityId, { reads, logCovered }) {
+  if (!context.active() || !reads.length) return Promise.resolve([]);
+  const mounted = visibleSyncReads(context.deviceId)
+    .filter(({ key }) => key.entityId === entityId && reads.includes(key.kind));
+  return Promise.all(mounted.map(({ read }) => read(context.active, { gitPush: true, logCovered })));
+}
+
+async function applyModernEntityGit(context, entityId, delivery) {
+  const reading = { ...context, active: delivery.active };
+  const missing = await storeGitPush(delivery.admission, reading.active, windowedLog);
+  // Network replies must never hold the push publication queue while a newer
+  // frame for this checkout is waiting to publish.
+  deferPush(reading, entityId, `git:${entityId}`, () => refreshMissingGit(reading, entityId, missing));
 }
 
 /** `git`: the shapes ride the push, so nothing is asked for them. Two things
  *  never ride one — the patch behind a commit, and a working-tree diff too big
  *  to send — and those are pulled here. */
 async function applyGit(context, entityId, git) {
-  if (lazyViewReadsEnabled(context.deviceId)) return refreshOpenReads(context, entityId, ["status", "log", "unpushed", "diff"]);
+  if (lazyViewReadsEnabled(context.deviceId)) {
+    const { active } = captureGitDelivery(context, entityId);
+    return refreshMissingGit({ ...context, active }, entityId, missingGitPushData);
+  }
   return applyLegacyGit(context, entityId, git);
 }
 
@@ -2732,10 +2803,8 @@ async function readGitReviews(context, entityId, row) {
 /** Task invalidations carry IDs only. Read the project list first so a new
  * PR summary can discover its metadata without probing ordinary tasks. */
 const applyTasks = async (context, projectId, tasks) => {
-  await wakeScopedSync(context.deviceId, (scope) => scope.project_id === projectId
-    || scope.kind === "task" && (tasks?.truncated || tasks?.task_ids?.includes(scope.task_id)));
   if (!context.active() || lazyViewReadsEnabled(context.deviceId)) return;
-  await readTasks(context, projectId);
+  await Promise.all([readTasks(context, projectId), context.scopedPushRecovery]);
   if (context.active()) await readReviews(context, projectId, tasks?.truncated ? null : tasks?.task_ids || null);
 };
 
@@ -2821,9 +2890,12 @@ async function syncSessionOnce(deviceId, session) {
  *  was away is whatever a pass reads, so every open device gets one. */
 function onVisibilityChange() {
   if (!pageVisible()) return;
-  for (const context of liveContexts()) void wakeScopedSync(context.deviceId).catch(() => {});
-  if (!holdingLock) return;
-  for (const context of liveContexts()) void syncDevice(context.deviceId, "visibility");
+  for (const { deviceId } of liveContexts()) {
+    // A new visibility pass owns its wake. A follower or an already running
+    // pass still has to deliver the hint now.
+    if (!holdingLock || passes.has(deviceId)) void wakeScopedSync(deviceId).catch(() => {});
+    if (holdingLock) void syncDevice(deviceId, "visibility");
+  }
 }
 
 export function startCacheSync() {

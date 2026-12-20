@@ -16,6 +16,7 @@
 // paint; the keyboard selection is `.cursor` — two states, drawn differently.
 
 import { mergeCachedRecordsTogether, readCached, recordWriteOf, subscribeCache } from "./localCache.js";
+import { recordKey } from "./idbRecords.js";
 import { watchUiState } from "./localUiState.js";
 import { ancestorsOf, fileTreeHtml, treeEdge, treeKeyMove, visibleTreeRows } from "./fileTreeModel.js";
 import { registerSyncRead, registerSyncTree, syncPaneShown } from "./syncVisibleScopes.js";
@@ -23,6 +24,8 @@ import { appendDirectoryPage, directoryListing, directoryTouchedByHint, normaliz
 
 const heldRecord = (address) => (address ? readCached(address) : Promise.resolve(undefined));
 const alwaysActive = () => true;
+const noOpening = () => null;
+const listingKey = (address) => address && recordKey(address);
 const DIRECTORY_PAGE_CAP = 8;
 const heldPageCount = (listing) => {
   // Earlier paged caches kept entries but no depth; infer their 100-row pages.
@@ -75,6 +78,7 @@ const markRows = (listEl, openPath, cursorPath) => {
  * - `readsForItself()`: whether a held listing is only a seed (nobody else
  *   keeps this checkout's records true), so it is painted and read anyway;
  * - `listDirectory(dir)`: the `fs.tree` read;
+ * - `readOpening()`: the current bridge opening for a live checkout;
  * - `finePointer()`: whether a click selects rather than opens;
  * - `onOpen(path)`: open a file;
  * - `baseDepth`: how many levels the rows stand under (1 under a workspace's
@@ -84,7 +88,7 @@ const markRows = (listEl, openPath, cursorPath) => {
  *
  * Returns { ready, setOpenPath, reveal, relist, dispose }.
  */
-export function mountFileTree(listEl, { listingAddress, stateAddress = null, readsForItself, listDirectory, finePointer, onOpen, baseDepth = 0, onEdge = null, keepHeldOnError = false, keepReadingPlace = (paint) => paint(), watchDirectory = () => null }) {
+export function mountFileTree(listEl, { listingAddress, stateAddress = null, readsForItself, listDirectory, finePointer, onOpen, baseDepth = 0, onEdge = null, keepHeldOnError = false, keepReadingPlace = (paint) => paint(), watchDirectory = () => null, readOpening = noOpening }) {
   let disposed = false;
   const listings = new Map();
   let expanded = new Set();
@@ -95,6 +99,7 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
   const requests = new Map(); // shown directory → the read its paints still speak for
   const paging = new Map();
   const loading = new Map();
+  const pendingPages = new Map();
 
   const focusCursor = (options) => {
     const row = rowsIn(listEl).find((candidate) => candidate.dataset.path === cursorPath);
@@ -131,7 +136,7 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
   const reread = async (dir, request) => {
     if (!stillListing(dir, request)) return;
     const held = (await heldRecord(listingAddress(dir)))?.value;
-    if (stillListing(dir, request) && held) takeListing(dir, held);
+    if (stillListing(dir, request) && held?.entries) takeListing(dir, held);
   };
 
   const askMachine = async (dir, cursor = null) => {
@@ -141,6 +146,23 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
     } catch (error) {
       return { error: error?.message || "error", error_code: error?.code || error?.error_code };
     }
+  };
+
+  // Share the wire reply within this mount. Each caller still owns its
+  // request and must pass the normal fences before publishing the answer.
+  const readPage = (dir, cursor, opening, key, written) => {
+    const pages = pendingPages.get(dir) || new Map();
+    const basis = JSON.stringify([key, cursor, written]);
+    const held = pages.get(basis);
+    if (held && held.opening === opening) return held.answer;
+    const answer = askMachine(dir, cursor);
+    pages.set(basis, { opening, answer });
+    pendingPages.set(dir, pages);
+    void answer.then(() => {
+      if (pages.get(basis)?.answer === answer) pages.delete(basis);
+      if (!pages.size && pendingPages.get(dir) === pages) pendingPages.delete(dir);
+    });
+    return answer;
   };
 
   /** A directory nothing holds a listing for (or nothing else keeps true):
@@ -158,12 +180,12 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
     return true;
   };
 
-  const readHeldWindow = async (dir, request, active, first, previous) => {
+  const readHeldWindow = async (read, current, first, previous) => {
     let listing = first, count = 1;
     const tail = previous?.entries?.at(-1), budget = heldPageCount(previous);
     while (needsHeldTail(listing, tail, count, budget)) {
-      if (!stillListing(dir, request, active)) return null;
-      const page = await askMachine(dir, listing.next_cursor);
+      if (!current()) return null;
+      const page = await read(listing.next_cursor);
       if (page.error) return page;
       listing = appendDirectoryPage(listing, page, listing.next_cursor);
       count += 1;
@@ -171,16 +193,16 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
     return countedListing(listing, count);
   };
 
-  const readListingWindow = async (dir, request, active, cursor, previous) => {
-    const first = await askMachine(dir, cursor);
+  const readListingWindow = async (read, current, cursor, previous) => {
+    const first = await read(cursor);
     if (cursor || first.error) return first;
-    const window = await readHeldWindow(dir, request, active, first, previous);
-    if (!refusedHeldWindow(window) || !stillListing(dir, request, active)) return window;
+    const window = await readHeldWindow(read, current, first, previous);
+    if (!refusedHeldWindow(window) || !current()) return window;
     // Restart one invalid internal cursor without changing the captured owner
     // or write basis. A second refusal leaves the painted cache untouched.
-    const fresh = await askMachine(dir);
+    const fresh = await read(null);
     if (fresh.error) return fresh;
-    const retried = await readHeldWindow(dir, request, active, fresh, previous);
+    const retried = await readHeldWindow(read, current, fresh, previous);
     return refusedHeldWindow(retried) ? null : retried;
   };
 
@@ -190,15 +212,18 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
   };
 
   const listFromMachine = async (dir, request, previousWrite, quiet = false, active = alwaysActive, cursor = null, previous = null) => {
-    if (!stillListing(dir, request, active)) return;
-    const listing = await readListingWindow(dir, request, active, cursor, previous);
-    if (!listing || !stillListing(dir, request, active)) return;
     const address = listingAddress(dir);
+    const opening = readOpening(), key = listingKey(address);
+    const current = () => stillListing(dir, request, active) && readOpening() === opening && listingKey(listingAddress(dir)) === key;
+    if (!current()) return;
+    const read = (nextCursor) => readPage(dir, nextCursor, opening, key, previousWrite);
+    const listing = await readListingWindow(read, current, cursor, previous);
+    if (!listing || !current()) return;
     // An error is this mount's news, not the directory's: it never replaces a record.
     if (listing.error) return handleListingError(dir, previousWrite, active, listing, cursor, quiet);
     if (!address) return takeListing(dir, mergedListing(listings.get(dir), listing, cursor));
     await mergeCachedRecordsTogether([address], ([record]) => [
-      stillListing(dir, request, active) && recordWriteOf(record) === previousWrite
+      current() && recordWriteOf(record) === previousWrite
         ? mergedListing(record?.value, listing, cursor) : null,
     ]);
   };
@@ -224,11 +249,12 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
     const request = beginListing(dir);
     const record = await heldRecord(listingAddress(dir));
     if (!stillListing(dir, request, active)) return;
-    if (record?.value) {
-      takeListing(dir, record.value);
-      if (cachedListingSuffices(record.value, force, fulfilled)) return;
+    const listing = record?.value;
+    if (listing?.entries) {
+      takeListing(dir, listing);
+      if (cachedListingSuffices(listing, force, fulfilled)) return;
     }
-    await listFromMachine(dir, request, recordWriteOf(record), force, active, null, record?.value);
+    await listFromMachine(dir, request, recordWriteOf(record), force, active, null, listing);
   };
   const load = (dir, ...options) => {
     const reading = loadListing(dir, ...options);
@@ -282,17 +308,22 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
 
   const hintDirectories = (files) => ["", ...expanded].filter(shown)
     .filter((dir) => directoryTouchedByHint(dir, files));
-  const refreshShown = (active = alwaysActive, { files, fulfilledDirectories = [] } = {}) => {
+  const refreshShown = (active = alwaysActive, { files, fulfilledDirectories = [], fresh = false } = {}) => {
     const directories = files ? hintDirectories(normalizedDirectoryHint(files)) : ["", ...expanded].filter(shown);
-    return Promise.all(directories.map((dir) => load(dir, true, active, fulfilledDirectories.includes(dir))));
+    return Promise.all(directories.map((dir) => {
+      if (fresh) pendingPages.delete(dir);
+      return load(dir, true, active, fulfilledDirectories.includes(dir));
+    }));
   };
   const unregisterSyncRead = registerSyncRead(
     () => listingAddress(""), refreshShown,
     () => !disposed && syncPaneShown(listEl),
   );
-  const directoryWatcher = watchDirectory(() => !disposed && syncPaneShown(listEl), (active) => refreshShown(active));
+  const directoryWatcher = watchDirectory(() => !disposed && syncPaneShown(listEl),
+    (active) => refreshShown(active), () => pendingPages.clear());
 
   const stop = (dir) => {
+    pendingPages.delete(dir);
     watches.get(dir)?.();
     watches.delete(dir);
     requests.set(dir, (requests.get(dir) || 0) + 1);
@@ -390,7 +421,7 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
     ready,
     more,
     setVisible: () => directoryWatcher?.setVisible?.(),
-    invalidate: (files, active = alwaysActive) => active() && syncPaneShown(listEl) ? refreshShown(active, { files }) : Promise.resolve(),
+    invalidate: (files, active = alwaysActive) => active() && syncPaneShown(listEl) ? refreshShown(active, { files, fresh: true }) : Promise.resolve(),
     /** The file in the preview: highlighted wherever its row is drawn, and
      *  where the keyboard selection moves to. */
     setOpenPath(path) {
@@ -416,7 +447,7 @@ export function mountFileTree(listEl, { listingAddress, stateAddress = null, rea
     /** Read every shown directory again — the scope under the tree moved. */
     relist(paths = null) {
       ["", ...expanded].filter((dir) => shown(dir) && (!paths || !dir || paths.some((path) => path === dir || path.startsWith(`${dir}/`))))
-        .forEach((dir) => void load(dir));
+        .forEach((dir) => { pendingPages.delete(dir); void load(dir); });
     },
     dispose() {
       disposed = true;

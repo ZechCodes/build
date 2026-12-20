@@ -45,9 +45,14 @@ for (const { label, width, height, hasTouch } of [
       await rowFor(page, QUIET_TASK).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
       await adoptWatchedTaskSession(page);
-      const eye = rowFor(page, QUIET_TASK).getByRole("button", { name: "Stop watching Quiet task" });
-      if (hasTouch) await eye.tap();
-      else await eye.click();
+      const actions = rowFor(page, QUIET_TASK).getByRole("button", { name: "Actions for Quiet task" });
+      const watch = page.getByRole("menuitemcheckbox", { name: "Watch" });
+      const press = (control) => hasTouch ? control.tap() : control.click();
+      await press(actions);
+      expect(await watch.getAttribute("aria-checked")).toBe("true");
+      expect(await menuGapFromButton(page)).toBeCloseTo(0, 0);
+      await captureLayout(page, `watched-task-inbox-row-menu-${label}.png`);
+      await press(watch);
       await page.waitForFunction(() => Boolean(window.__settleWatchedTaskUnwatch));
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "");
       expect(await rowFor(page, QUIET_TASK).count()).toBe(0);
@@ -60,16 +65,27 @@ for (const { label, width, height, hasTouch } of [
       await page.evaluate(() => window.__settleWatchedTaskUnwatch.reject(new Error("Watch update refused")));
       await rowFor(page, QUIET_TASK).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
-      expect(await eye.isVisible()).toBe(true);
+      expect(await actions.isVisible()).toBe(true);
       await disposeWatchedTaskInbox(page);
     }, { width, height, hasTouch });
   }, 30_000);
 }
 
+/** From its first frame the menu's right edge lines up with the button that opened it. */
+const menuGapFromButton = page => page.evaluate(() => {
+  const right = selector => document.querySelector(selector).getBoundingClientRect().right;
+  return right(".inbox-row-menu") - right('[data-row-menu][aria-expanded="true"]');
+});
+
 async function rowActionIsUsable(page, id) {
-  return rowFor(page, id).getByRole("button", { name: /Stop watching/ }).evaluate(button => {
+  return rowFor(page, id).getByRole("button", { name: /^Actions for/ }).evaluate(button => {
     const box = button.getBoundingClientRect();
     const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-    return button.contains(hit) && box.right <= innerWidth;
+    const row = button.closest(".conversation-row");
+    const line = (selector) => row.querySelector(selector).getBoundingClientRect();
+    const middle = (rect) => rect.top + rect.height / 2;
+    const secondLine = line(".conversation-context");
+    return button.contains(hit) && box.right <= innerWidth && box.left >= secondLine.right
+      && box.top >= line(".conversation-meta").bottom - 1 && Math.abs(middle(box) - middle(secondLine)) < 6;
   });
 }

@@ -26,11 +26,12 @@ import { columns, comment as wireComment, event as wireEvent, task as wireTask }
 
 let watchers = [];
 let carriesWatching = false;
+let carriesTimelinePaging = false;
 vi.mock("../src/core/changeEvents.js", () => ({
   onBridgeGreeted: () => () => {},
   bridgeCapabilities: () => ({
     changes: { subscriptions: true, kinds: ["tasks"] },
-    tasks: { attachments: true, watching: carriesWatching },
+    tasks: { attachments: true, watching: carriesWatching, timelinePaged: carriesTimelinePaging },
   }),
   watchChanges: (registration) => {
     const watcher = { ...registration, disposed: false };
@@ -129,6 +130,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   watchers = [];
   carriesWatching = false;
+  carriesTimelinePaging = false;
   durable.owns = false;
   shown = true;
   globalThis.indexedDB = new IDBFactory();
@@ -182,6 +184,37 @@ describe("painting", () => {
     expect(clock.isConnected).toBe(true);
     expect(clock.textContent).toBe("8m");
     expect(day.textContent).toBe("Yesterday");
+  });
+
+  it("skips transcript work for unrelated feed publications and redraws when an actor changes", async () => {
+    const now = new Date(2026, 7, 21, 10, 6).getTime();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    let snapshot = feed;
+    await mounted({ feed: () => snapshot });
+    const row = host.querySelector(".task-chat-message");
+    const input = field();
+    input.focus();
+    const parse = vi.spyOn(Date, "parse");
+
+    for (let index = 0; index < 4; index += 1) {
+      snapshot = { ...feed, items: [...feed.items, { projectKey: "other", run_id: `other-${index}` }] };
+      chat.feedMoved();
+    }
+
+    expect(parse).not.toHaveBeenCalled();
+    expect(host.querySelector(".task-chat-message")).toBe(row);
+    expect(document.activeElement).toBe(input);
+
+    const [owner] = feed.items;
+    snapshot = { ...feed, items: [{ ...owner, agents: [{ ...owner.agents[0], name: "Renamed agent" }] }] };
+    chat.feedMoved();
+    expect(parse).toHaveBeenCalledTimes(TIMELINE.length);
+    expect(host.querySelector(".task-chat-message:last-child .task-actor-name").textContent).toContain("Renamed agent");
+
+    const [renamedOwner] = snapshot.items;
+    snapshot = { ...snapshot, items: [{ ...renamedOwner, agents: [{ ...renamedOwner.agents[0], provider: "codex_app_server" }] }] };
+    chat.feedMoved();
+    expect(host.querySelector(".task-chat-message:last-child .task-avatar.is-harness")).not.toBeNull();
   });
 
   it("keeps history, hidden replies and backlogs still", async () => {
@@ -375,6 +408,7 @@ describe("reading", () => {
 
   it("marks nothing on a bridge that does not carry watching", async () => {
     carriesWatching = false;
+  carriesTimelinePaging = false;
     await mounted();
     await new Promise((done) => setTimeout(done, 40));
     expect(marks()).toEqual([]);
@@ -1016,4 +1050,114 @@ describe("returning to a task (#1670)", () => {
       expect(selected()).toEqual([1, 4, "backward"]);
     });
   });
+});
+
+it("shows only cached board metadata while the authoritative task is loading", async () => {
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord([
+    task({ id: "cold", number: 42, title: "Cached title", body: "Private detail" }),
+  ], columns()));
+  mount({ taskId: "cold" });
+  await vi.waitFor(() => expect(listed("tasks.get")).toHaveLength(1));
+  await vi.waitFor(() => expect(host.querySelector("[data-task-chat-title]").textContent).toBe("Cached title"));
+  expect(host.querySelector("[data-task-chat-crumb]").textContent).toContain("#42");
+  expect(host.textContent).toContain("In progress");
+  expect(host.textContent).not.toContain("Private detail");
+  expect(send().disabled).toBe(true);
+  expect(listed("tasks.read_through")).toHaveLength(0);
+});
+
+it.each([true, false])("retries failed unread history once between paints (success: %s)", async (recovers) => {
+  carriesTimelinePaging = true;
+  const over = { watched: true, unread_count: 2, read_through: comment(1).id };
+  const window = { ...record(over, [comment(5, { body: "Head" })]), has_more: true, next_cursor: "older" };
+  const { writeCached } = await import("../src/core/localCache.js");
+  await writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), window);
+  const earlier = vi.fn(async () => {
+    if (!recovers || earlier.mock.calls.length === 1) throw new Error("History unavailable");
+    return { ...record(over, [comment(2, { body: "Missed history" })]), has_more: false };
+  });
+  call = vi.fn((method, params) => {
+    if (method !== "tasks.get") return Promise.resolve({});
+    return params.before ? earlier() : new Promise(() => {});
+  });
+  mount();
+  await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(2));
+  if (recovers) {
+    await vi.waitFor(() => expect(messages()).toContain("Missed history"));
+  } else {
+    for (let index = 0; index < 8; index++) chat.feedMoved();
+    await new Promise((done) => setTimeout(done, 500));
+    expect(earlier).toHaveBeenCalledTimes(2);
+    host.querySelector("[data-task-chat-earlier]").click();
+    await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(3));
+  }
+});
+
+it("shares automatic unread recovery when switching between task chat and the task page", async () => {
+  carriesTimelinePaging = true;
+  const over = { watched: true, unread_count: 2, read_through: comment(1).id };
+  const window = { ...record(over, [comment(5, { body: "Head" })]), has_more: true, next_cursor: "older" };
+  const local = await import("../src/core/localCache.js");
+  await local.writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), window);
+  const earlier = vi.fn(async () => { throw new Error("History unavailable"); });
+  call = vi.fn((method, params) => {
+    if (method !== "tasks.get") return Promise.resolve({});
+    return params.before ? earlier() : new Promise(() => {});
+  });
+  mount();
+  await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(1));
+  chat.dispose();
+
+  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+  const page = mountTaskPage(host, {
+    deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY, taskId: "task-1",
+    callRpc: call, feed: () => feed, catalog: () => ({ providers: [] }), navigate() {},
+  });
+  try {
+    await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(2));
+  } finally {
+    page.dispose();
+  }
+  mount();
+  await vi.waitFor(() => expect(messages()).toContain("Head"));
+  await new Promise((done) => setTimeout(done, 500));
+  expect(earlier).toHaveBeenCalledTimes(2);
+  host.querySelector("[data-task-chat-earlier]").click();
+  await vi.waitFor(() => expect(earlier).toHaveBeenCalledTimes(3));
+});
+
+it("fences an outstanding unread page when navigation leaves the task", async () => {
+  carriesTimelinePaging = true;
+  carriesWatching = true;
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  mockChatViewport();
+  const over = { watched: true, unread_count: 2, read_through: comment(1).id };
+  const window = { ...record(over, [comment(5, { body: "Head" })]), has_more: true, next_cursor: "older" };
+  const local = await import("../src/core/localCache.js");
+  await local.writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), window);
+  let release;
+  call = vi.fn((method, params) => {
+    if (method !== "tasks.get") return Promise.resolve({});
+    if (params.before) return new Promise((done) => { release = done; });
+    return new Promise(() => {});
+  });
+  mount();
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  chat.dispose();
+  const nextComment = comment(9, { task_id: "next", body: "Already read on the next task" });
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", "next", {
+    task: task({ id: "next", number: 1640, title: "Next task", watched: true, read_through: nextComment.id }),
+    timeline: [nextComment],
+  });
+  mount({ taskId: "next" });
+  release({ ...record(over, [comment(2, { body: "Late page" })]), has_more: false });
+  await vi.waitFor(() => expect(host.querySelector("[data-task-chat-title]").textContent).toBe("Next task"));
+  expect(messages()).toEqual([nextComment.body]);
+  const saved = await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1");
+  expect(saved.next_cursor).toBe("older");
+  expect(saved.timeline.map((row) => row.body)).toEqual(["Head"]);
+  expect(saved.task.read_through).toBe(over.read_through);
+  const next = await trackerCache.readTaskRecord("dev-1", "proj-1", "next");
+  expect(next.task.read_through).toBe(nextComment.id);
+  expect(listed("tasks.read_through")).toHaveLength(0);
 });

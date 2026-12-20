@@ -21,12 +21,14 @@ mod budget;
 pub mod containment;
 pub mod digest;
 mod git_probe;
+mod held;
 mod measure;
 mod sizes;
 
 pub use budget::{Budget, Unfinished};
 pub use digest::{DigestSchedule, DigestTime, DEFAULT_DIGEST_AT};
 pub use git_probe::{reading_line as git_reading_line, GitProbe, IndexSnapshot};
+pub use held::HeldTrash;
 pub use measure::{
     measure_repositories, measure_repositories_with_candidates, newest_change_ms, RepositoryMeasure,
 };
@@ -305,6 +307,10 @@ pub struct LifecycleRecord {
     pub pruned_at_ms: Option<i64>,
     /// When the project agent was last told about this workspace.
     pub noticed_at_ms: Option<i64>,
+    /// Build output a prune moved aside and kept for manual recovery (#112).
+    /// Absent when nothing is held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_trash: Option<HeldTrash>,
 }
 
 impl LifecycleRecord {
@@ -554,6 +560,39 @@ impl Subject {
         record.unpushed_commits = git.unpushed_commits;
         record.hold(&git.holds);
         false
+    }
+
+    /// The last look, after build output was moved aside: Git still clean and
+    /// pushed, as `confirm_git` reads it, and no file of the work changed
+    /// after the activity `record` measured. As in `measure`, build output,
+    /// Build's own files and `.git` are not the work. An edit made at any time
+    /// before the move shows here.
+    pub fn unchanged_since_measured(
+        &self,
+        record: &mut LifecycleRecord,
+        policy: &ReclaimPolicy,
+        budget: &Budget,
+    ) -> bool {
+        if !self.confirm_git(record, policy, budget) {
+            return false;
+        }
+        let changed = self
+            .boundary
+            .as_ref()
+            .and_then(|boundary| boundary.validate().ok())
+            .map(|guard| guard.newest_change_ms(budget));
+        match changed {
+            Some(Ok(newest)) if newest <= record.last_activity_ms => true,
+            Some(Ok(newest)) => {
+                record.last_activity_ms = newest;
+                record.idle = false;
+                false
+            }
+            _ => {
+                record.unmeasured();
+                false
+            }
+        }
     }
 
     /// The build output this workspace could lose, each directory inspected.

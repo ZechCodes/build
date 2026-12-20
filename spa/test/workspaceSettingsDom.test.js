@@ -109,6 +109,42 @@ describe("the workspace settings sheet", () => {
     expect(confirmAction).not.toHaveBeenCalled();
   });
 
+  describe("while the workspace waits for manual recovery", () => {
+    const detail = { id: WORKSPACE.id, directories: [{ id: "dir-1", source_id: "source-1", name: "bridge", path: "/w/bridge" }] };
+    const refused = () => ["#wslabel", "#wssave", "#wsdiradd", "[data-remove-directory]", "#wsdelete"].map((control) => $(control).matches(":disabled"));
+    const note = () => $("#wsrecovery");
+
+    it("shuts what the bridge refuses, says why, and leaves the rest", async () => {
+      await writeCached(workspaceSettingsAddress("dev-1", WORKSPACE.id), { ...detail, status: "recovery_blocked" });
+      const callRpc = open({ callRpc: vi.fn(() => new Promise(() => {})) });
+      await vi.waitFor(() => expect($("[data-remove-directory]")).toBeTruthy());
+      expect(refused()).toEqual([true, true, true, true, true]);
+      expect(note().hidden).toBe(false);
+      expect(note().textContent).toContain("Needs manual recovery");
+      expect($("#wscancel").matches(":disabled")).toBe(false);
+      $("#wsdelete").click();
+      expect(confirmAction).not.toHaveBeenCalled();
+      expect(callRpc).not.toHaveBeenCalledWith("workspace.delete", expect.anything());
+    });
+
+    it("follows the feed over a stale detail, keeping the name draft", async () => {
+      await writeCached(workspaceSettingsAddress("dev-1", WORKSPACE.id), { ...detail, status: "ready" });
+      open({ callRpc: vi.fn(() => new Promise(() => {})) });
+      await vi.waitFor(() => expect($("[data-remove-directory]")).toBeTruthy());
+      type("unsaved name");
+      expect(note().hidden).toBe(true);
+      expect(refused()).toEqual([false, false, false, false, false]);
+      settingsFeedListener({ workspaces: [{ ...WORKSPACE, deviceId: "dev-1", status: "recovery_blocked" }] });
+      expect(refused()).toEqual([true, true, true, true, true]);
+      await writeCached(workspaceSettingsAddress("dev-1", WORKSPACE.id), { ...detail, status: "ready", name: "x" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(refused()).toEqual([true, true, true, true, true]);
+      settingsFeedListener({ workspaces: [{ ...WORKSPACE, deviceId: "dev-1", status: "ready" }] });
+      expect(refused()).toEqual([false, false, false, false, false]);
+      expect($("#wslabel").value).toBe("unsaved name");
+    });
+  });
+
   it("updates deletion from the settings cache while keeping the name draft", async () => {
     open({ callRpc: vi.fn(() => new Promise(() => {})) });
     type("unsaved name");

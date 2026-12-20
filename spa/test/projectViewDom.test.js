@@ -182,6 +182,15 @@ describe("the project surface", () => {
     expect(document.querySelector(".project-row .sdot, .project-row .inbox-unread")).toBeNull();
   });
 
+  it("says a workspace in trouble once, with no Done and no Reclaim", async () => {
+    const lifecycle = { reclaimable: true, idle: true, holds: [] };
+    snapshot = { ...snapshot, workspaces: [workspace("ws-1", { status: "recovery_blocked", can_finish: true, lifecycle }), workspace("ws-2", { status: "failed" })] };
+    await openWorkspacesTab();
+    await flush();
+    expect(rows().map((row) => row.querySelector(".inbox-facts").textContent)).toEqual(["build/login · Needs manual recovery", "build/login · Failed"]);
+    expect(rows()[0].querySelector("[data-workspace-done], [data-workspace-reclaim]")).toBeNull();
+  });
+
   it("repaints a workspace's status dot when unread activity is read", async () => {
     const conversation = { kind: "branch", run_id: "run-1", project_id: "proj-1", deviceId: "dev-1", projectKey: "dev-1/proj-1", working: true };
     snapshot = { ...snapshot, workspaces: [workspace("ws-1", { entity_id: "run-1" })],

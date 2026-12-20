@@ -48,7 +48,7 @@ import { freshestRosters, runningAgentCount, watchedAgentsRunning, watchedUnread
 import { conversationSummaryUnreadCount } from "./conversationUnread.js";
 import { agentIsRunning } from "./agentRunning.js";
 import { NO_TASK_UNREAD } from "./taskUnread.js";
-import { standsOnProjectCheckout, workspaceDisplayName, workspaceRun, workspaceStatusText } from "./workspaceModel.js";
+import { standsOnProjectCheckout, workspaceDisplayName, workspaceRun, workspaceTroubleText } from "./workspaceModel.js";
 import { hasSessionSummary, sessionTimes } from "./sessionSpans.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { statusDotHtml } from "./inboxStatusDot.js";
@@ -61,12 +61,14 @@ export { byAnchor, workspaceIsRecent, RECENT_AFTER_MS } from "./inboxOrdering.js
  * omits the summary when even one repository cannot be read, so absence must
  * remain visibly unknown rather than looking like a clean workspace.
  *
- * A checkout the bridge could not build has no work to summarize at all, and
+ * A checkout the bridge could not build, or is holding for manual recovery, has
+ * no work to summarize at all, and
  * calling that an unavailable summary reads as a hiccup in the reporting rather
  * than as the thing that went wrong. It says what the toolbar's switcher says
  * for the same workspace. */
 function workspaceFacts(workspace) {
-  if (workspace.status === "failed") return workspaceStatusText(workspace);
+  const trouble = workspaceTroubleText(workspace);
+  if (trouble) return trouble;
   const summary = workspace.work_summary;
   const values = summary && [summary.pushes, summary.additions, summary.deletions];
   if (!values || values.some((value) => !Number.isSafeInteger(value) || value < 0)) return "Work summary unavailable";

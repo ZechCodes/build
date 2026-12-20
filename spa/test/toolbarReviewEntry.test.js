@@ -87,6 +87,16 @@ beforeEach(async () => {
 afterEach(async () => { await stopToolbar(); });
 
 describe("workspace actions review entry", () => {
+  it("requests no review of a workspace waiting for manual recovery, and still opens one it has", async () => {
+    await mount();
+    await vi.waitFor(() => expect(actionTrigger()?.hidden).toBe(false));
+    deliver([workspace({ status: "recovery_blocked" })]);
+    await vi.waitFor(() => expect(actionTrigger().hidden).toBe(true));
+    deliver([workspace({ status: "recovery_blocked", active_review: activeReview() })]);
+    await openActions();
+    expect(reviewButton().textContent).toBe("View review");
+  });
+
   it("keeps scoped creation in the picker and reviews in workspace actions", async () => {
     await mount();
     expect(reviewButton()).toBeNull();

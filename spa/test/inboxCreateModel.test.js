@@ -111,3 +111,7 @@ it("distinguishes identically named projects on different devices", () => {
   const choices = projectChoices([projects[1], second], devices);
   expect(choices.map(row => row.label).sort()).toEqual(["Build · Desk", "Build · Laptop"]);
 });
+
+it("offers no new agent in a workspace waiting for manual recovery", () => {
+  expect(workspaceChoices([{ id: "staged", projectKey: "d/p", status: "recovery_blocked" }], "d/p")).toEqual([]);
+});

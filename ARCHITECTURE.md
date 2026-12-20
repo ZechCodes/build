@@ -6526,6 +6526,15 @@ targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and
 return behavior. Named children use their given workspace names.
 
+A workspace the bridge reports as `recovery_blocked` reads "Needs manual
+recovery" in every list, in place of its work summary (`workspaceTroubleText` in
+`workspaceModel.js`). No RPC puts it back and the bridge refuses changes to it,
+so the SPA withholds lock, rename, directories, Reclaim, delete, Git
+initialization and new reviews, and does not offer it to new agents. A review
+it already has stays readable. `workspaceRecoveryNotice.js` stands above every
+face of the workspace, naming where its files were kept and opening Files. All
+of it follows the cached status and goes when that status does.
+
 `spa/src/views/projectChanges.js` mounts the shared kept directory panes from
 `workspaceChanges.js`, one per configured source. Each Git pane works on that
 source's actual checkout HEAD, with ordinary history and commit-all actions,

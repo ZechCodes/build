@@ -5,7 +5,7 @@ import { readWorkspaceReview } from "./taskReviewCache.js";
 import { readReviewSupport, reviewSupportFor } from "./taskReviewSupport.js";
 import { cachedFeedView } from "./cachedRows.js";
 import { directoryCacheId } from "./directoryScope.js";
-import { workspaceScope } from "./workspaceModel.js";
+import { workspaceRecoveryBlocked, workspaceScope } from "./workspaceModel.js";
 import { deviceKey } from "./deviceKey.js";
 import { assigneeOptions, assignableAgents } from "./trackerAssignee.js";
 import { readTaskRecord } from "./trackerCache.js";
@@ -47,8 +47,13 @@ export async function readWorkspaceReviewContext(scope) {
   return { workspace, project, held, createDraft, reviewedSnapshot: lastReviewedSnapshot(held?.review, task), sources: await sourceRecords(scope, workspace), catalog,
     tasks,
     reviewerOptions: assigneeOptions(assignableAgents(keyed, projectKey)).filter((option) => ["user", "project_agent", "agent"].includes(option.kind)),
-    support: reviewSupportFor(held?.review, support) };
+    support: workspaceReviewSupport(workspace, reviewSupportFor(held?.review, support)) };
 }
+
+/** A workspace held for manual recovery can still show the review it has; the
+ *  bridge opens none from it and publishes nothing out of it. */
+const workspaceReviewSupport = (workspace, support) =>
+  workspaceRecoveryBlocked(workspace) ? { ...support, open: false, push: false } : support;
 
 export function boundSourceFacts(context) {
   const held = context.held;

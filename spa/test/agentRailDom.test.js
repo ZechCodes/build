@@ -2300,6 +2300,97 @@ describe("the rail over a machine that is asked nothing", () => {
   });
 });
 
+describe("a workspace held for manual recovery", () => {
+  const said = (sequence, body) => ({ type: "message", data: { sequence, role: "agent", body } });
+  const listed = (status) => ({ items: [], projects: [], workspaces: [
+    { id: "ws-held", workspace_id: "ws-held", project_id: "p1", name: "Held", entity_id: "run-3", status },
+  ] });
+  const mountWorkspace = async (status, agents, over = {}) => {
+    feedSnapshot = listed(status);
+    await writeRailBoard({ projects: [{ project_id: "p1", name: "build", entity_id: "run-project" }],
+      workspaces: listed(status).workspaces });
+    await writeRailWorkItem(branchRow({ agents }));
+    await writeRailThread("run-3", "ag-1", { items: [said(1, "words said before")] });
+    rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-held", ...over }));
+    await flush();
+  };
+  const addBubble = () => railHost().querySelector('[data-bubble="add"]');
+  const composer = () => railHost().querySelector("#railinput");
+  const refusal = () => railHost().querySelector(".rail-no-new-agent");
+
+  it("keeps the agents it has readable and follows the cached status for another", async () => {
+    await mountWorkspace("recovery_blocked", [agent()]);
+    expect(addBubble()).toBeNull();
+    expect(railHost().querySelector("#rail-body").textContent).toContain("words said before");
+
+    await pushFeed(listed("ready"));
+    expect(addBubble()).not.toBeNull();
+
+    await pushFeed(listed("recovery_blocked"));
+    expect(addBubble()).toBeNull();
+    expect(railHost().querySelector("#rail-body").textContent).toContain("words said before");
+  });
+
+  it("says why nobody can start in an empty one, and offers the form once it is ready", async () => {
+    await mountWorkspace("recovery_blocked", []);
+    expect(refusal().textContent).toContain("Needs manual recovery");
+    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    expect(composer()).toBeNull();
+
+    await pushFeed(listed("ready"));
+    expect(refusal()).toBeNull();
+    expect(railHost().querySelector(".rail-newagent")).not.toBeNull();
+    expect(composer()).not.toBeNull();
+  });
+
+  it("closes a new-agent form that was open when the workspace became blocked", async () => {
+    await mountWorkspace("ready", [agent()]);
+    addBubble().click();
+    await flush();
+    expect(railHost().querySelector(".rail-newagent")).not.toBeNull();
+
+    await pushFeed(listed("recovery_blocked"));
+    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    expect(composer()).toBeNull();
+    expect(refusal()).not.toBeNull();
+
+    railHost().querySelector('[data-bubble="agent"]').click();
+    await flush();
+    expect(railHost().querySelector("#rail-body").textContent).toContain("words said before");
+  });
+
+  it("does not open the form from a new-agent link", async () => {
+    await mountWorkspace("recovery_blocked", [agent()], { addingAgent: true });
+    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    expect(composer()).toBeNull();
+    expect(refusal()).not.toBeNull();
+  });
+
+  it("offers no + in the overview until the cached status is ready", async () => {
+    await mountWorkspace("recovery_blocked", [agent()]);
+    railHost().querySelector(".rail-overview-toggle").click();
+    const section = () => railHost().querySelector('.rail-overview-section[aria-label="Held"]');
+    await waitForRailPaint(() => expect(section()).toBeTruthy());
+    expect(section().querySelector(".rail-overview-add")).toBeNull();
+
+    await pushFeed(listed("ready"));
+    expect(section().querySelector(".rail-overview-add")).not.toBeNull();
+  });
+
+  it("withholds the + from the project agent's side of the workspace", async () => {
+    payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [agent({ id: "ag-project" })] };
+    await mountWorkspace("recovery_blocked", [agent()], { projectAgent: { projectId: "p1", entityId: "run-project", name: "build" } });
+    await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="project"]')).toBeTruthy());
+    railHost().querySelector('[data-bubble="project"]').click();
+    await flush();
+    expect(railHost().querySelector('[data-bubble="agent"]')).not.toBeNull();
+    expect(addBubble()).toBeNull();
+
+    await pushFeed(listed("ready"));
+    expect(addBubble()).not.toBeNull();
+  });
+});
+
 describe("the bubble strip", () => {
   it("wires a cache-backed grouped navigator while thread payloads are late", async () => {
     payload = branchRow({ run: { run_id: "run-3", thread: { sessions: [], items: [

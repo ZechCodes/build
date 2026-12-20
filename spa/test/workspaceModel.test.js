@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { workspaceRoute } from "../src/core/projectModel.js";
-import { directoryId, selectedDirectory, workspaceDirectoryModel, workspaceScope } from "../src/core/workspaceModel.js";
+import { directoryId, selectedDirectory, workspaceDirectoryModel, workspaceRecoveryBlocked, workspaceScope, workspaceStatusText } from "../src/core/workspaceModel.js";
 
 const workspace = {
   id: "ws-1",
@@ -42,5 +42,23 @@ describe("workspace navigation model", () => {
       ["docs", "Docs", false],
       ["app", "App", true],
     ]);
+  });
+});
+
+describe("what a workspace's state says", () => {
+  it("says a recovery-blocked workspace needs a hand, never the bridge's own word", () => {
+    expect(workspaceStatusText({ status: "recovery_blocked" })).toBe("Needs manual recovery");
+  });
+
+  it("keeps the words of every other state", () => {
+    expect(["ready", "provisioning", "finished"].map((status) => workspaceStatusText({ status }))).toEqual(["ready", "provisioning", "finished"]);
+    expect(workspaceStatusText({ status: "failed" })).toBe("Failed");
+    expect(workspaceStatusText(null)).toBe("");
+  });
+
+  it("knows only that state as recovery blocked", () => {
+    expect(workspaceRecoveryBlocked({ status: "recovery_blocked" })).toBe(true);
+    expect(workspaceRecoveryBlocked({ status: "failed" })).toBe(false);
+    expect(workspaceRecoveryBlocked(undefined)).toBe(false);
   });
 });

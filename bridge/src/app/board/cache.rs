@@ -16,6 +16,7 @@ pub(in crate::app) use super::super::board_index::{
 };
 use super::super::snapshot_projection::incremental::PeriodicProjection;
 use super::super::{AppMutex, AppState, CacheEffect, OffLockJob, RefreshClaim};
+use super::summary_apply_timing::{SummaryApplyPhase, SummaryApplyTiming};
 
 /// External-worktree scans are refreshed at most this often per project; the
 /// board polls `board.list` every ~1.6 s and must never trigger a full rescan per
@@ -53,14 +54,16 @@ fn scan_result_suffix(result: Option<ScanResult>) -> &'static str {
     }
 }
 
-/// Capture totals under the installation guard, then format after unlock.
+/// Capture totals and phase timing under the installation guard, then format
+/// after unlock.
 #[derive(Clone, Copy, Default)]
-struct ScanSettlement {
+struct RefreshSettlement {
     result: Option<ScanResult>,
     totals: Option<ScanTotals>,
+    summary: Option<SummaryApplyTiming>,
 }
 
-impl std::fmt::Display for ScanSettlement {
+impl std::fmt::Display for RefreshSettlement {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(scan_result_suffix(self.result))?;
         if let Some(totals) = self.totals {
@@ -69,6 +72,9 @@ impl std::fmt::Display for ScanSettlement {
                 " scan_unchanged_total={} scan_age_only_total={} scan_material_total={}",
                 totals.unchanged, totals.age_only, totals.material
             )?;
+        }
+        if let Some(summary) = self.summary {
+            write!(f, "{summary}")?;
         }
         Ok(())
     }
@@ -108,7 +114,7 @@ impl OffLockJob for DiffRefreshJob {
         let (run_id, changed_at, projection) = {
             // A discarded scan still logs the current totals, even with no entry.
             let external_scan = claim.is_external_scan();
-            let suffix = std::cell::Cell::new(ScanSettlement::default());
+            let suffix = std::cell::Cell::new(RefreshSettlement::default());
             let mut app = LoggedAppLock::lock_job_with_suffix(
                 state,
                 Self::APPLY_LABEL,
@@ -116,12 +122,14 @@ impl OffLockJob for DiffRefreshJob {
                 "apply",
                 || suffix.get(),
             );
-            let run_id = match app.install_diff_refresh(claim, entry) {
+            let (installed, summary) = app.install_diff_refresh(claim, entry);
+            let run_id = match installed {
                 InstalledRefresh::RunStatChanged(run_id) => run_id,
                 InstalledRefresh::Settled(scan_result) => {
-                    suffix.set(ScanSettlement {
+                    suffix.set(RefreshSettlement {
                         result: scan_result,
                         totals: external_scan.then(|| app.board.diff().scan_totals()),
+                        summary,
                     });
                     return;
                 }
@@ -714,39 +722,65 @@ impl AppState {
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
     ) {
-        if let InstalledRefresh::RunStatChanged(run_id) = self.install_diff_refresh(claim, entry) {
+        if let (InstalledRefresh::RunStatChanged(run_id), _) = self.install_diff_refresh(claim, entry)
+        {
             self.publish_owner_snapshot_projection(&run_id);
             self.note_entity_settled(&run_id);
         }
     }
 
+    /// A workspace summary also returns the timing of each apply phase.
     fn install_diff_refresh(
         &mut self,
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
-    ) -> InstalledRefresh {
-        let workspace_summary = matches!(entry, Some(DiffCacheEntry::WorkspaceSummary { .. }));
+    ) -> (InstalledRefresh, Option<SummaryApplyTiming>) {
+        if !matches!(entry, Some(DiffCacheEntry::WorkspaceSummary { .. })) {
+            let (installed, effects) = self.install_refresh_entry(claim, entry);
+            self.apply_cache_effects(effects);
+            return (installed, None);
+        }
+        let mut timing = SummaryApplyTiming::default();
+        let (installed, effects) = timing.measure(SummaryApplyPhase::CacheInstall, || {
+            self.install_refresh_entry(claim, entry)
+        });
+        if effects.is_empty() {
+            self.apply_cache_effects(effects);
+        } else {
+            self.note_workspace_summary_refresh(&mut timing);
+        }
+        (installed, Some(timing))
+    }
+
+    fn install_refresh_entry(
+        &mut self,
+        claim: RefreshClaim,
+        entry: Option<DiffCacheEntry>,
+    ) -> (InstalledRefresh, Vec<CacheEffect>) {
         let publication = self
             .board
             .diff_mut()
             .publish_refresh(claim, entry, Instant::now());
-        let (installed, effects) = self.install_cache_publication(publication);
-        if workspace_summary && !effects.is_empty() {
-            self.note_workspace_summary_refresh();
-        } else {
-            self.apply_cache_effects(effects);
-        }
-        installed
+        self.install_cache_publication(publication)
     }
 
-    fn note_workspace_summary_refresh(&self) {
+    fn note_workspace_summary_refresh(&self, timing: &mut SummaryApplyTiming) {
         // The summary changes the board's Git counts and finish warnings.
         // Checkout discovery and lifecycle producers update watcher roots.
-        self.settle_device_lifecycle();
+        timing.measure(SummaryApplyPhase::LifecycleSettlement, || {
+            self.settle_device_lifecycle();
+        });
         let lists = BoardLists::default();
-        if !self.defer_maintenance_notice(lists) {
-            self.publish_read_metadata();
-            self.changes.note_board_lists(lists);
+        let deferred = timing.measure(SummaryApplyPhase::BoardNotification, || {
+            self.defer_maintenance_notice(lists)
+        });
+        if !deferred {
+            timing.measure(SummaryApplyPhase::MetadataPublication, || {
+                self.publish_read_metadata();
+            });
+            timing.measure(SummaryApplyPhase::BoardNotification, || {
+                self.changes.note_board_lists(lists);
+            });
         }
     }
 

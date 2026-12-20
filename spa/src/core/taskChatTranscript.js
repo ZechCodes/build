@@ -30,6 +30,19 @@ const AT_UNREAD_LINE = Object.freeze({ unreadSelector: "[data-task-chat-unread]"
 const KEYED = Object.freeze({ keyOf: (entry) => entry.key, render: (entry) => entry.html, signatureOf: (entry) => entry.html });
 const READING = followConversation();
 const READING_WITH_EARLIER = followConversation({ olderItemsPrepended: true });
+const CLOCK_BUCKET_MS = 30_000;
+
+function sameValues(left, right) {
+  const entries = Object.entries(left);
+  return entries.length === Object.keys(right).length
+    && entries.every(([key, value]) => Object.hasOwn(right, key) && right[key] === value);
+}
+
+function sameFeedContext(left, right) {
+  return left.projectName === right.projectName
+    && sameValues(left.agentLabels, right.agentLabels)
+    && sameValues(left.agentProviders, right.agentProviders);
+}
 
 /** Whether this paint says anything the last one did not, and remember it. */
 function tookChange(painted, entries) {
@@ -63,6 +76,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
   const empty = host.querySelector("[data-task-chat-empty]");
   const earlier = host.querySelector("[data-task-chat-earlier]");
   const painted = new Map();
+  let lastDrawn = null;
   const files = taskFiles(state, list);
   const clocks = watchTimeUpdates(() => refreshChatTimes(list));
   const visibilityChanged = () => clocks.setVisible(shown());
@@ -87,13 +101,27 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     opening.painted(list);
   }
 
+  function reuseFeedPaint(fromFeed, { rows, boundary, clock, drawn }) {
+    if (!fromFeed || lastDrawn?.rows !== rows || lastDrawn.boundary !== boundary || lastDrawn.clock !== clock) return false;
+    if (!sameFeedContext(lastDrawn.drawn, drawn)) return false;
+    if (opening.active()) place(() => {}, false, painted.size > 0);
+    return true;
+  }
+
   /** `inPlace` is a repaint the reader asked for where they are (a run opened
    *  or closed): the scroll position is left exactly as it is. */
-  function paint({ olderItemsPrepended = false, inPlace = false } = {}) {
+  function paint({ olderItemsPrepended = false, inPlace = false, fromFeed = false } = {}, drawn = context()) {
     const now = Date.now();
-    const items = taskChatItems(state.rows, { boundary: visit.boundary(), now });
-    const drawn = { ...context(), now };
-    const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, drawn) }));
+    const { rows } = state;
+    const boundary = visit.boundary();
+    const inputs = { rows, boundary, clock: Math.floor(now / CLOCK_BUCKET_MS), drawn };
+    // Feed publications only change speaker names and avatars. Cache, reference
+    // index and local control changes have their own calls to paint.
+    if (reuseFeedPaint(fromFeed, inputs)) return;
+    const items = taskChatItems(rows, { boundary, now });
+    const markupContext = { ...drawn, now };
+    const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, markupContext) }));
+    lastDrawn = inputs;
     const changed = tookChange(painted, entries);
     const repaint = () => {
       if (inPlace || olderItemsPrepended || !shown()) return patchList(list, entries, KEYED);

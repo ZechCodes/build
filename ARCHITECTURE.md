@@ -1953,7 +1953,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   comment record; old anchors keep their original snapshot identity.
   3.8.0 adds `tasks.review.act` (#330): per-source Merge and Push steps against
   saved commits. `tasks.review.get` also returns available destinations and
-  persisted action results. The action capability is independent of review
+  persisted action results. Reading the destinations starts a fixed number of
+  Git children however many remotes the source has, because every review adds
+  one. The action capability is independent of review
   reads, comments and explicit completion.
   3.9.0 adds `fs.projectSources` (#359): `fs.tree`, `fs.read` and
   `fs.write` accept `project_id` plus `source_id`, resolving one configured
@@ -4250,7 +4252,10 @@ commit rail; `trackerTaskPage.js` places the existing task timeline beside it.
 Desktop has commits, Changes/Files and comments in three columns. At widths up
 to 640px, Changes, Files and Comments become tabs and the header opens the
 commit rail as a sheet. PR lifecycle, merge and reclaim controls remain
-under More; legacy reviews offer only Close legacy review there. In PR reviews,
+under More; legacy reviews offer only Close legacy review there. More stays
+hidden until a review is cached. When the first read of an uncached review
+fails, `coldReviewRead.js` asks again a bounded number of times, since the page
+cannot offer a verdict without a saved revision. In PR reviews,
 clicking a Changes or Files line opens an inline comment composer;
 inline threads offer Reply. The Comments column starts with the pending tray,
 whose drafts can be edited, removed or opened at their original line. The
@@ -6489,6 +6494,9 @@ before its name. Its fixed width avoids layout shifts as sources change.
 Changing it or changing faces leaves the selected shell and pane standing.
 Explicit tab close uses the tab's captured source assertion and updates only that roster. Collapse
 and navigation detach client screens without closing server shells.
+Opening and collapsing slide the tray, which can carry a button out from under a
+held press. `movedButtonPress.js` gives that click back to the button when the
+pointer stayed still; both consoles mount it and stop it when disposed.
 
 `projectTerminalSupport.js` remembers `term.projectSources` for cold rendering.
 `projectTerminalRpc.js` checks the current compatible greeting and exact cached
@@ -6570,7 +6578,9 @@ An agent conversation uses the topic as its title, with the agent name,
 harness and scope below it. Only the topic changes during title animation.
 In a single panel a separate bar carries Back, the breadcrumb, the layout
 menu and the link to the conversation's page. Two columns keeps the inbox
-beside the conversation and uses a compact heading.
+beside the conversation and uses a compact heading. The conversation bar
+keeps the project breadcrumb (including the number for a task) and hides
+Back and its Layout button while the list is visible beside it.
 An explicit cached
 `projectWorkers: false` shows “Update this device to use project agents.”
 on a project host; unknown support and workspace pins keep
@@ -6851,11 +6861,15 @@ with a truncated dismissal delta discards the stale window and reloads
 the latest page while preserving the local outbox.
 
 Secret attachments follow the same cache rule without sharing the file path.
-`secretComposer.js` owns the accessible Agent/Project/This environment and TTL modal. Its live
-value exists only in the password field and the immediate sealed request: it is
-masked by default, a user-controlled toggle can reveal only the value still
-being typed, and close or submit wipes and re-masks the field. No later UI can
-retrieve a value.
+`secretComposer.js` owns the shared attachment dialog, including one scope
+selection and up to ten rows. A value can be revealed while its field has focus.
+Submit validates all rows, wipes the fields, and stages rows in order. After a
+partial upload, confirmed rows stay staged and the remaining values must be
+re-entered. A retry of the same row keeps the request ID so the staging service
+can recover a lost response. `secretExpiry.js` links the local date and time
+preview to the exact duration in seconds. The duration starts when the secret
+is attached or the message is sent. Dismissal wipes the live fields and any
+values still waiting to stage.
 `secretDrafts.js` stages and revokes descriptors, while `secretMetadataCache.js`
 stores metadata-only environment, project and conversation-generation records.
 Environment metadata has its own cache key even when names overlap; inherited
@@ -8333,6 +8347,8 @@ current page. `layoutController.js` stores the preferred layout locally.
 Workspace floats the panel. One column (the default) docks it from 901 px.
 Two columns shows list and detail together from 1280 px. Narrowing falls
 back to the nearest layout that fits without overwriting the preference.
+Choosing One column or Workspace from Two columns keeps an open conversation
+visible. If the Inbox list had focus, the conversation panel takes focus.
 The outgoing face becomes inert immediately and stops reporting reads.
 Reversing a transition starts at its current position. Reduced motion
 settles both faces immediately.
@@ -8391,6 +8407,9 @@ scrolling stack, including folded headings, in the registration order stored
 by each device, concatenated in account device order. The cached project
 directory has no cross-device registration timestamp. Groups use device and
 project identity, and row-only projects follow the directory in stable key order.
+A collapsed project with unread activity on a matching unfinished conversation
+shows a dot in the existing margin and includes unread activity in the
+heading's accessible name.
 
 Both groupings show the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
@@ -8417,9 +8436,12 @@ waits for its cached task list, agent ownership and actual policy, including a
 false policy. Later reads retain per-dependency eviction and session fences;
 user RPCs and cache writes do not acquire these background read slots.
 Task and agent rows open their exact device's hosted conversation in either
-grouping. Back restores list focus and scroll. Both modes offer Stop watching
-on open watched task rows and use the same optimistic task watch update and
-rollback. Compose keeps queued captures and expires its settled capture
+grouping. Back restores list focus and scroll. A row's first line holds its
+name, unread count and time; its second holds where it lives. In both modes an
+open watched task row ends its second line with a menu button, whose checked
+Watch switch (`inboxRowMenu.js`) turns off through the same optimistic task
+watch update and rollback. That menu and the file context menu share
+`popupMenu.js`, which stands on the body so a cache redraw cannot replace it. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page

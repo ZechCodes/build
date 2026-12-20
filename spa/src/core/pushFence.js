@@ -18,6 +18,7 @@
 // stands down.
 
 let pushes = 0;
+const gitDeliveries = new Map(); // checkout → its latest Git delivery, including invalidations
 const marks = new Map(); // record address → the latest push that touched it
 const entityChanges = new Map(); // entity → its latest cache change or push
 const invalidations = new Map(); // entity data lifetime, independent of board membership
@@ -25,6 +26,15 @@ const removals = new Map(); // entity → the latest push that took it away
 
 const markKey = ({ deviceId, entityId, kind, sub = "" }) => JSON.stringify([deviceId, entityId, kind, sub]);
 const entityKey = ({ deviceId, entityId }) => JSON.stringify([deviceId, entityId]);
+
+/** A Git hint can supersede an older fallback before writing any data. Its
+ * delivery guard orders those reads independently of the records they repair. */
+export function noteGitDelivery(address) {
+  const key = entityKey(address);
+  const delivery = ++pushes;
+  gitDeliveries.set(key, delivery);
+  return () => gitDeliveries.get(key) === delivery;
+}
 
 /** Where the pushes stand now: what a read takes before it asks. */
 export const pushFence = () => pushes;
@@ -66,6 +76,7 @@ export function pushedSince(address, fence) {
 
 /** The sync layer stood down: no read it asked will be written. */
 export function forgetPushes() {
+  gitDeliveries.clear();
   marks.clear();
   entityChanges.clear();
   removals.clear();

@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
-const scoped = vi.hoisted(() => ({ owns: false, wake: vi.fn(async () => []) }));
+const scoped = vi.hoisted(() => ({ owns: false }));
 vi.mock("../src/core/scopedSyncRuntime.js", () => ({
   lazyViewReadsEnabled: () => false,
   deviceScopedSyncOwns: () => false,
   projectScopedSyncOwns: () => scoped.owns,
-  scopedSyncWriter: () => true,
-  wakeScopedSync: (...args) => scoped.wake(...args),
 }));
 let paging = true;
 
@@ -23,14 +21,14 @@ beforeEach(async () => {
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
-  paging = true; scoped.owns = false; scoped.wake.mockClear();
+  paging = true; scoped.owns = false;
   const pages = await import("../src/core/trackerPages.js");
   vi.spyOn(pages, "pagesTasks").mockImplementation(() => paging);
   phases = await import("../src/core/syncTaskPhases.js");
   trackerCache = await import("../src/core/trackerCache.js");
 });
 
-function fixture(answers = {}) {
+function fixture(answers = {}, scopedRecovery = Promise.resolve([])) {
   const context = { deviceId: "dev-1", active: () => true };
   const ask = vi.fn(async (_context, method, params) => {
     if (answers[method]) return answers[method](params);
@@ -39,7 +37,7 @@ function fixture(answers = {}) {
   });
   const readReviews = vi.fn(async () => {});
   const serialize = vi.fn((_projectId, operation) => operation());
-  const pass = phases.createTaskPhases(context, { ask, readReviews, serialize });
+  const pass = phases.createTaskPhases(context, { ask, readReviews, serialize, scopedRecovery });
   return { context, ask, readReviews, serialize, pass };
 }
 
@@ -139,40 +137,28 @@ describe("project tasks split around the inbox phase", () => {
 });
 
 describe("scoped task phase ownership", () => {
-  it("wakes durable recovery without legacy page writes for the tracked unfiltered default-order query", async () => {
+  it("reuses durable recovery without legacy reads for the tracked unfiltered default-order query", async () => {
     scoped.owns = true;
     const { pass, ask } = fixture();
     await pass.first("p1");
     await pass.rest("p1");
     expect(ask.mock.calls.filter(([, method]) => method === "tasks.list")).toHaveLength(0);
-    expect(scoped.wake).toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
     expect(await trackerCache.readTasksRecord("dev-1", "p1")).toBeNull();
   });
   it("keeps the page walk when durable recovery does not own the project", async () => {
     const { pass, ask } = fixture();
     await pass.rest("p1");
     expect(ask.mock.calls.filter(([, method]) => method === "tasks.list")).toHaveLength(2);
-    expect(scoped.wake).not.toHaveBeenCalled();
   });
 });
 
-it("retains custom cold board columns while scoped recovery owns membership", async () => {
-  scoped.owns = true;
-  const { pass, ask } = fixture({ "tasks.columns": () => ({ columns: [{ id: "custom", name: "Custom" }] }) });
-  await pass.first("p1");
-  expect(ask.mock.calls.filter(([, method]) => method === "tasks.columns")).toHaveLength(1);
-  expect(await trackerCache.readTasksRecord("dev-1", "p1")).toBeNull();
-  const { readProjectColumns } = await import("../src/core/projectColumnsCache.js");
-  expect(await readProjectColumns("dev-1", "p1")).toEqual([{ id: "custom", name: "Custom" }]);
-  expect(ask.mock.calls.filter(([, method]) => method === "tasks.list")).toHaveLength(0);
-});
 it("refreshes independent review metadata after scoped catch-up finishes", async () => {
   scoped.owns = true;
   const waking = gate();
-  scoped.wake.mockReturnValueOnce(waking.promise);
-  const { pass, context, ask, readReviews } = fixture();
+  const { pass, context, ask, readReviews, serialize } = fixture({}, waking.promise);
   const finishing = pass.rest("p1", "background");
-  await vi.waitFor(() => expect(scoped.wake).toHaveBeenCalled());
+  await vi.waitFor(() => expect(serialize).toHaveBeenCalled());
   expect(readReviews).not.toHaveBeenCalled();
   waking.release([]);
   expect(await finishing).toBe(true);

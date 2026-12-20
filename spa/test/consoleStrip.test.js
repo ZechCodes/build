@@ -195,6 +195,28 @@ describe("the head's rules", () => {
 });
 
 describe("the strip as a keyed list", () => {
+  it("opens one terminal when the + moves from under a held press, and none once disposed", async () => {
+    await openConsole(["term-1"]);
+    const add = region().querySelector(".console-new");
+    const press = (type, target) => target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, clientX: 10, clientY: 10 }));
+    const pressAndMove = () => {
+      add.getBoundingClientRect = () => ({ left: 0, top: 0, right: 20, bottom: 20 });
+      press("pointerdown", add);
+      add.getBoundingClientRect = () => ({ left: 0, top: 300, right: 20, bottom: 320 });
+    };
+    pressAndMove();
+    press("click", document.body);
+    await flush();
+    expect(manager.createTerminal).toHaveBeenCalledTimes(1);
+    pressAndMove();
+    panel.dispose();
+    panel = null;
+    press("click", document.body);
+    await flush();
+    expect(manager.createTerminal).toHaveBeenCalledTimes(1);
+  });
+
   it("grows a new terminal's tab into the row", async () => {
     await openConsole(["term-1"]);
     region().querySelector(".console-new").click();

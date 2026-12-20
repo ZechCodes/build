@@ -73,7 +73,7 @@ const answer = () => ({
   timeline: [comment({ id: "tc-1", created_at: "2026-09-21T10:01:00Z", body: "The first word." })],
 });
 
-const mount = async (deviceId = "dev-1") => {
+function mountPage(deviceId) {
   page = mountTaskPage(host, {
     projectId: "proj-1", deviceId, projectKey: `${deviceId}|proj-1`, taskId: "task-1",
     callRpc: call,
@@ -82,9 +82,17 @@ const mount = async (deviceId = "dev-1") => {
     feed: () => ({ workspaces: [], items: [], projects: [] }),
     navigate: vi.fn(),
   });
-  await painted(() => host.querySelector(".task-page-title"), host);
-  return page;
-};
+}
+
+function detailPainted(commentId = "tc-1") {
+  // The identity preview has a title but only the full record supplies comments.
+  return painted((root) => root.querySelector(`.task-timeline [data-comment-id="${commentId}"]`), host);
+}
+
+async function mount({ deviceId = "dev-1", commentId } = {}) {
+  mountPage(deviceId);
+  await detailPainted(commentId);
+}
 
 const listed = (method) => call.mock.calls.filter(([name]) => name === method);
 async function waitForRpc(method) {
@@ -154,6 +162,33 @@ describe("the gate, asked of a bridge that actually greeted", () => {
 });
 
 describe("the page, on top of that gate", () => {
+  it("shows cached identity before detail enables the watch switch and read-through", async () => {
+    await greet(WATCHING);
+    const cached = answer();
+    await writeTasksRecord("dev-1", "proj-1", { tasks: [cached.task], columns: columns() });
+    const detail = Promise.withResolvers();
+    call.mockImplementation(async (method) => (method === "tasks.get" ? detail.promise : {}));
+
+    mountPage("dev-1");
+    try {
+      const title = await painted((root) => root.querySelector(".task-page-title"), host);
+      await waitForRpc("tasks.get");
+      expect(title.textContent).toBe(cached.task.title);
+      expect(host.querySelector(".task-timeline")).toBeNull();
+      expect(host.querySelector("#task-comment")).toBeNull();
+      expect(host.querySelector(".rail-watch")).toBeNull();
+      expect(listed("tasks.read_through")).toHaveLength(0);
+    } finally {
+      detail.resolve(cached);
+    }
+
+    await detailPainted();
+    expect(host.querySelector(".task-page-title").textContent).toBe(cached.task.title);
+    expect(host.querySelector("#task-comment")).not.toBeNull();
+    expect(host.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("false");
+    expect(await waitForRpc("tasks.read_through")).toEqual({ task_id: "task-1", event_id: "tc-1" });
+  });
+
   it("draws a switch from the task record but marks nothing read before watching is announced", async () => {
     await greet(NO_WATCHING);
     await mount();
@@ -223,7 +258,7 @@ describe("the page, on top of that gate", () => {
     const timeline = [comment({ id: "tc-2", author: { kind: "agent", agent_id: "agent-1" } })];
     await writeTaskRecord("dev-1", "proj-1", "task-1", taskRecord(cached, timeline));
     call.mockImplementation(async (method) => (method === "tasks.get" ? new Promise(() => {}) : {}));
-    await mount();
+    await mount({ commentId: "tc-2" });
     expect(host.querySelector(".task-unread-line")).not.toBeNull();
     expect(listed("tasks.read_through")).toHaveLength(0);
   });
@@ -274,7 +309,7 @@ describe("the page, on top of that gate", () => {
   it("keeps read-through off on the machine that does not name watching", async () => {
     await greet(WATCHING);
     await greet(NO_WATCHING, { deviceId: "dev-old" });
-    await mount("dev-old");
+    await mount({ deviceId: "dev-old" });
     expect(host.querySelector(".rail-watch")).not.toBeNull();
     expect(listed("tasks.read_through")).toHaveLength(0);
   });

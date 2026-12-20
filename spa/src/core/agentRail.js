@@ -210,6 +210,8 @@ import { createAgentOverview, overviewAddFor, overviewHtml } from "./agentOvervi
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { ICON_CHAT_OVERVIEW } from "./icons.js";
 import { scopeLinkHtml } from "./scopeLink.js";
+import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
+import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
 import { fieldTraits } from "./fieldTraits.js";
 
@@ -235,6 +237,7 @@ const STRIP_BUTTONS = ".rail-strip > [data-bubble]";
 const OVERVIEW_BODY = "overview";
 const OVERVIEW_PANEL = `#rail-panel[data-body="${OVERVIEW_BODY}"]`;
 const COMPOSER_IDS = { input: "railinput", send: "railsend", hint: "railhint" };
+const NEW_AGENT_NAME_ID = "rail-new-agent-name";
 const RAIL_STATUS_ID = "rail-status";
 const RAIL_STATUS_LEAD_ID = "rail-status-lead";
 const RAIL_STATUS_PILLS_ID = "rail-status-pills";
@@ -1851,9 +1854,15 @@ function mountRailOnContext(host, context, swap) {
    *  the rail rather than in the choice, because it belongs to the one agent
    *  about to be made and not to the harness that will run it. */
   let pendingAgentName = "";
-  const newAgentName = () => pendingAgentName.trim();
-  const writeNewAgentName = (word) => {
-    pendingAgentName = String(word || "").slice(0, 24);
+  const newAgentName = () => normalizedAgentName(pendingAgentName);
+
+  /** Stop a send whose agent could not take the name typed for it, before the
+   *  message leaves the composer. */
+  const assertNewAgentName = () => {
+    const refusal = agentNameRefusal(pendingAgentName);
+    if (!refusal) return;
+    host.querySelector("[data-new-agent-name]")?.focus();
+    throw new Error(`Agent name: ${refusal}`);
   };
 
   /** The adopting caller for a checkout Build owns nothing in — an external
@@ -3215,11 +3224,12 @@ function mountRailOnContext(host, context, swap) {
       <p>Start a new conversation</p>
       ${notice}
       <div class="rail-harness-picker" role="group" aria-label="Agent harness">${choices}</div>
-      <label class="rail-newagent-name">
-        <span>Label <em>optional</em></span>
-        <input type="text" data-new-agent-name maxlength="24" ${fieldTraits("line")}
-          placeholder="Rail scroll" aria-label="What to call this agent" value="${esc(newAgentName())}">
-      </label>
+      <div class="rail-newagent-name">
+        <label for="${NEW_AGENT_NAME_ID}">Agent name <em>optional</em></label>
+        <input type="text" data-new-agent-name ${fieldTraits("line")}
+          placeholder="Rail scroll" ${agentNameInputAttributes(NEW_AGENT_NAME_ID, pendingAgentName)}>
+        ${agentNameNoteHtml(NEW_AGENT_NAME_ID, pendingAgentName)}
+      </div>
       <div class="rail-newagent-work">
         <label><span>Role <em>optional</em></span>
           <select data-new-agent-role aria-label="What this agent is to be">
@@ -3233,9 +3243,9 @@ function mountRailOnContext(host, context, swap) {
     body.dataset.newAgentProviders = offered;
     // Held outside the repaint: the picker rewrites itself when the harness
     // highlight moves, and a name half-typed must not go with it.
-    body.querySelector("[data-new-agent-name]").oninput = (event) => {
-      writeNewAgentName(event.target.value);
-    };
+    const nameInput = body.querySelector("[data-new-agent-name]");
+    wireAgentNameField(nameInput);
+    nameInput.oninput = () => { pendingAgentName = nameInput.value; };
     // The reader is told what "coding / deep" will actually start, before they
     // press: the device's grid answers it, and the answer is not guessable
     // from two words in a select.
@@ -3760,7 +3770,10 @@ function mountRailOnContext(host, context, swap) {
           }
           await controller.retryOperation(operationId, {
             beforeRetry: recoveryNeedsRefresh(recovery) ? refresh : undefined,
-            retryCreation: (submission) => postProvisional(controller, submission, { retry: true }),
+            retryCreation: (submission) => {
+              assertNewAgentName();
+              return postProvisional(controller, submission, { retry: true });
+            },
           });
           await refresh();
         } catch (error) {
@@ -4650,6 +4663,7 @@ function mountRailOnContext(host, context, swap) {
     if (resettingConversation) return undefined;
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
+      assertNewAgentName();
       const submission = controller.captureProvisionalSubmission(
         message,
         { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },

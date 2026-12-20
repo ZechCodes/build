@@ -28,6 +28,7 @@ mod ownership;
 mod projection_rendering;
 mod reclaim;
 mod removal_aliases;
+pub(in crate::app) mod removal_scope;
 pub(in crate::app) mod scoped;
 mod secret_sources;
 mod sizes;

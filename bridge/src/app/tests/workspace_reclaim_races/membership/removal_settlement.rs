@@ -19,9 +19,9 @@ fn reclaim_removal_settles_while_a_sibling_grant_is_held() {
     assert_eq!(answer["result"]["deleted"], true, "{answer}");
     assert!(!root.exists() && !checkout.exists());
     assert_eq!(reclaim_events(&fixture), 1);
-    let app = fixture.state.lock();
+    // Later bookkeeping may still queue for the device behind the sibling.
     drop(sibling);
-    let app = app.unwrap();
+    let app = fixture.state.lock().unwrap();
     assert!(app.workspaces.get(&fixture.root).is_none());
     assert!(app.workspaces.get(&fixture.alias).is_none());
 }

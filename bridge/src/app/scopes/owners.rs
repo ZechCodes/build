@@ -396,6 +396,18 @@ impl ScopeOwners {
             .map(|view| view.scopes.published_scope_roots());
     }
 
+    /// A registered workspace under its project, while the registry is settled.
+    pub(in crate::app) fn workspace_owner(&self, id: &str) -> Option<OwnerChain> {
+        if !self.registry_settled {
+            return None;
+        }
+        let workspace = self.workspaces.rows.get(id)?;
+        Some(OwnerChain {
+            workspaces: vec![id.to_owned()],
+            ..OwnerChain::project(&workspace.project_id)
+        })
+    }
+
     /// Probe admission claims roots and checkouts observed to overlap the
     /// managed boundary, including aliases owned by other projects.
     pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {

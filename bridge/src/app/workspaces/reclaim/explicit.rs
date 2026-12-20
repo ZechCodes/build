@@ -46,6 +46,10 @@ pub(in crate::app::workspaces) struct Reclaiming {
 }
 
 impl Reclaiming {
+    pub(in crate::app::workspaces) fn task_ids(&self) -> impl Iterator<Item = &str> {
+        self.tasks.iter().map(|task| task.task_id.as_str())
+    }
+
     pub(in crate::app::workspaces) fn validate_git(
         &self,
         workspace: &Workspace,

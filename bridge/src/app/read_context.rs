@@ -68,6 +68,10 @@ impl ReadContext {
         self.deleting_project
     }
 
+    pub(in crate::app) fn workspace_scope_owner(&self, id: &str) -> Option<OwnerChain> {
+        self.scope_owners.workspace_owner(id)
+    }
+
     /// Discover from one published revision. A collision, retired sibling
     /// with the same bare ID or inconsistent binding requires Device.
     pub(in crate::app) fn delivery_owners(

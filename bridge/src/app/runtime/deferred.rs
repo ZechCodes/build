@@ -201,24 +201,7 @@ impl DeferredDone {
             }
         }
         if let DeferredOutcome::Git { git, .. } = &self.outcome {
-            if let Some(workspace_id) = git.call.reclaim_probe() {
-                return crate::app::workspaces::scoped::lock_reclaim_settlement(
-                    state,
-                    timer,
-                    workspace_id,
-                );
-            }
-            if let Some((task_id, caller)) = git.call.tracker_comment() {
-                if let Ok(app) =
-                    state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
-                {
-                    return crate::app::tracker::scoped::mutation::Mutation::for_task(
-                        task_id, caller,
-                    )
-                    .claim(state, timer, app)
-                    .unwrap_or_else(|| timer.lock(state));
-                }
-            }
+            return lock_git_settlement(git, state, timer);
         }
         self.lock_dispatch_scope(state, timer)
     }
@@ -237,6 +220,29 @@ impl DeferredDone {
             .reserve_published(timer, |_| Some(ScopeSet::clone(scope)))
             .unwrap_or_else(|_| timer.lock(state))
     }
+}
+
+fn lock_git_settlement<'a>(
+    git: &DeferredGit,
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+) -> crate::timing::LockedFor<'a, AppState> {
+    if let Some(workspace_id) = git.call.reclaim_probe() {
+        return crate::app::workspaces::scoped::lock_reclaim_settlement(state, timer, workspace_id);
+    }
+    if let Some(removal) = git.call.removal_scope() {
+        return removal.lock_settlement(state, timer);
+    }
+    if let Some((task_id, caller)) = git.call.tracker_comment() {
+        if let Ok(app) =
+            state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
+        {
+            return crate::app::tracker::scoped::mutation::Mutation::for_task(task_id, caller)
+                .claim(state, timer, app)
+                .unwrap_or_else(|| timer.lock(state));
+        }
+    }
+    timer.lock(state)
 }
 
 #[cfg(test)]

@@ -1706,7 +1706,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.56.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.57.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.57.0 adds `bridge.rift_install_status`, `bridge.install_rift` and the
+  `rift.install` capability (#179); the opening lists all 184 operations.
+  Clients gate on `rift.install` and keep both operations optional, because
+  older bridges have neither.
   3.56.0 adds `inbox.messageFacts` for optional sent-message timestamps,
   chat completion and task comment timestamps (#1611).
   3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
@@ -3475,6 +3479,35 @@ PATH must not be a wrapper whose target depends on the working directory (a
 mise or asdf shim, or a script that runs a per-project binary): a remembered
 pass for the wrapper would stand for whichever binary it runs. Dynamic
 libraries the CLI loads are not part of the key.
+
+`isolation/executable.rs` decides which Rift runs, for capability checks and
+checkout operations alike, and is asked each time. A `rift` on the bridge's
+PATH always wins, even an unusable one; the copy Build installed is used only
+when there is none. The bridge, agent and terminal PATH are never changed.
+
+**Installing Rift.** `bridge/src/rift_install/` installs one pinned upstream
+release for the current user, when a person confirms it in the device's Work
+isolation settings. No client value selects the version, source, digest or
+destination, and no MCP tool reaches it.
+
+- `platform.rs` compiles in the version and each platform's archive digest.
+  `service.rs` decides what the device can be offered: an install, a check of
+  the copy already in place, or the reason there is neither. An existing
+  `rift`, a platform without a release, and a checkout volume known not to
+  support copy-on-write (`storage.rs`) each block it. An unrecognized volume is
+  offered, described as unverified, and decided by the first checkout.
+- `install.rs` bounds the download, verifies its SHA-256 before unpacking, and
+  stages the binary beside `~/.local/share/build-bridge/rift/bin/rift` before
+  moving it into place. It never replaces a file that is already there.
+- `bridge.install_rift` carries the `device_id`, `version` and `action` the
+  person confirmed. The bridge refuses any that no longer match, so a confirmed
+  check can never become a download. It is a write, outside
+  `ack_confirm_methods`, so it is never queued or replayed.
+- `bridge.rift_install_status` reports progress. A copy in place that Build
+  could not run is `check_failed`; one that ran while the settings refresh
+  failed is `refresh_failed`. Both retry without downloading. There is no push
+  event: `spa/src/core/riftInstall.js` polls while an attempt runs, then pulls
+  `settings.get` into the cache. The isolation preference is never written.
 
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in

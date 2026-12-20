@@ -47,8 +47,6 @@ const metadataUses = {
     ["writes.progress",", \"writes.confirmed\" , [\"writes.progress\"] , \"bridge.restarting\" ,",eventTypesFingerprint],
     ["bridge.restarting",", \"writes.progress\" , [\"bridge.restarting\"] , \"webhooks.changed\" ,",eventTypesFingerprint],
     ["webhooks.changed",", \"bridge.restarting\" , [\"webhooks.changed\"] , ] )",eventTypesFingerprint],
-    // #179: one capability lookup; it offers the Rift install and produces no method.
-    ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     // This capability selects the WSS carrier.
     ["term.websocket",". has ( [\"term.websocket\"] ) ; }","9b25792f01ce809172a3cef251b079f5646e96934ad29f1f3f54ebbd039e88f2"],
     ["secrets.attachments",". has ( [\"secrets.attachments\"] ) , sealedUpload","7bb78ae88368517d4112053e77e2808e7e821ab9ff080f53624ae97b42fa3e7e"],
@@ -69,6 +67,8 @@ const metadataUses = {
     ["tasks.secretAttachments","greeting , [ [\"tasks.secretAttachments\"] , \"tasks.secretDetail\" ]","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["tasks.secretDetail","[ \"tasks.secretAttachments\" , [\"tasks.secretDetail\"] ] ) ;","3543fc632b79107ba49a218713d5afc0c2303ba24030932115ff59001c839388"],
     ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
+    // #179: one capability lookup; it offers the Rift install and produces no method.
+    ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     ["changes.subscriptions",". has ( [\"changes.subscriptions\"] ) ; const","44d664fb9679f90836ed574cfbc0fb74fdd4b7f8ef358b0452764b3502b47030"],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) , ackConfirmMethods",baseCapabilitiesFingerprint],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) ) }",baseCapabilitiesFingerprint],

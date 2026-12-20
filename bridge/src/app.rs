@@ -19,6 +19,7 @@ mod creation;
 mod device_lifecycle;
 #[cfg(test)]
 mod device_lifecycle_tests;
+mod device_signals;
 mod environments;
 mod facts;
 mod fs;
@@ -247,7 +248,7 @@ use crate::lifecycle::BranchDispatchStep;
 #[cfg(test)]
 use crate::mcp::{BridgeAction, DoneReport, DoneStatus};
 use crate::models::{AgentProvider, ModelChoice};
-use crate::notify::{Notifier, NotifyThrottle};
+use crate::notify::Notifier;
 use crate::orchestrator::{ActivePlan, ActiveRun, Agent, ResumeIdProbe, SessionLocatorFactory};
 #[cfg(test)]
 use crate::orchestrator::{
@@ -544,8 +545,6 @@ pub struct AppState {
     /// queued it has answered. The queue's in-flight counters let the idle
     /// sweep distinguish an agent on its way from one that never arrived.
     delivery_queue: self::runtime::delivery::queue::DeliveryQueue,
-    /// Volatile fairness cursor for polling accepted verdict operations.
-    review_verdict_poll_after: i64,
     /// Whether a task an AGENT files goes into the user's inbox without
     /// being asked for (spec: Tasks → Watching).
     ///
@@ -625,7 +624,9 @@ pub struct AppState {
     /// The size walks the Workspaces tab asked for (#273), which the size
     /// walker (`app/workspaces/sizes.rs`) takes one at a time.
     size_requests: std::sync::Arc<crate::reclaim::SizeRequests>,
-    stall_sweep_wakeup: std::sync::Arc<tokio::sync::Notify>,
+    /// The notify windows, the stall sweep's wakeup and the verdict poll
+    /// cursor. [`AppMutex`] holds a clone outside its lock.
+    device_signals: self::device_signals::DeviceSignals,
     /// The harnesses out of usage on this device, and the agents whose turns
     /// stopped at a limit (task #58). In memory: a restart resumes every live
     /// agent anyway, and one still limited says so again on its first turn.
@@ -663,8 +664,6 @@ pub struct AppState {
     notifier: Option<Notifier>,
     /// The `gh` that `github.repos` runs.
     github: crate::github::GithubCli,
-    /// At most one push per entity per debounce window.
-    notify_throttle: NotifyThrottle,
     /// Every notify [`spawn_notify`](Self::spawn_notify) was asked to send, as
     /// `(entity_id, kind)`: what the tests read instead of an api.
     #[cfg(test)]
@@ -1013,7 +1012,6 @@ impl AppState {
             uploads: HashMap::new(),
             session_registry,
             delivery_queue: Default::default(),
-            review_verdict_poll_after: 0,
             watch_agent_filed_tasks: false,
             compact_above_tokens: crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS,
             compaction_policies: config::CompactionPolicies::default(),
@@ -1038,7 +1036,7 @@ impl AppState {
             reclaim_settings: Default::default(),
             reclaim_stop: Default::default(),
             size_requests: Default::default(),
-            stall_sweep_wakeup: Default::default(),
+            device_signals: Default::default(),
             usage_limits: Default::default(),
             operation_ledger: Default::default(),
             board_notices: Default::default(),
@@ -1053,7 +1051,6 @@ impl AppState {
             github: crate::github::GithubCli::default(),
             #[cfg(test)]
             github: crate::github::GithubCli::absent(),
-            notify_throttle: NotifyThrottle::default(),
             #[cfg(test)]
             sent_notifies: Vec::new(),
             #[cfg(test)]

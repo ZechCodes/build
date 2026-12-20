@@ -96,7 +96,7 @@ fn agent_says(state: &mut AppState, owner: &str, agent_id: &str, body: &str) {
 
 /// Nothing a debounce window remembers: each case below is its own news.
 fn forget_debounce(state: &mut AppState) {
-    state.notify_throttle = crate::notify::NotifyThrottle::default();
+    state.device_signals.forget_notify_windows();
 }
 
 // ---- agents -----------------------------------------------------------------

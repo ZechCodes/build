@@ -29,11 +29,8 @@ impl AppState {
         startup_resume: tokio::task::JoinHandle<()>,
     ) -> Option<TaskStallService> {
         let weak = Arc::downgrade(&state);
-        let (store, wake) = off_the_workers(move || {
-            let app = state.lock().unwrap();
-            (app.store.clone(), Arc::clone(&app.stall_sweep_wakeup))
-        })
-        .await;
+        let wake = state.signals().stall_sweep_wakeup();
+        let store = off_the_workers(move || state.lock().unwrap().store.clone()).await;
         let store = store?;
         Some(TaskStallService(tokio::spawn(async move {
             // The saved restart roster owns pending wakes until startup
@@ -54,7 +51,7 @@ impl AppState {
     }
 
     pub(in crate::app) fn nudge_stall_sweep(&self) {
-        self.stall_sweep_wakeup.notify_one();
+        self.device_signals.nudge_stall_sweep();
     }
 
     #[cfg(test)]

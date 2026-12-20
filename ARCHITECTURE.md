@@ -492,7 +492,9 @@ A stream also ends, and returns its reservation, on any of these:
 
 1. `signaling()`: `rtc.offer`, `rtc.ice`, `rtc.close`, answered without the app
    lock (`bridge/src/app/rtc.rs`).
-2. the update-admission gate (`bridge/src/update/admission.rs`).
+2. the update-admission gate (`bridge/src/update/admission.rs`). `AppMutex`
+   keeps the handle it was built with, so admission never waits for the app
+   mutex.
 3. `session_scoped()`: verbs that need the caller's own `SessionSender` or the
    shared state (`session.hello`, `bridge.stats`, `term.*`, `agent.attach`,
    `agent.start`, `agent.interrupt`).
@@ -874,7 +876,8 @@ Device remains necessary for unresolved ownership, linked plan checkouts,
 resets of a conversation with a plan member, global recovery, pending registry
 reconciliation, mixed task effects and spawn admission with parked projects.
 
-The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
+The RPC selector first offers an `UnlockedRoute` the request without any
+guard, then hands a `ReservedRoute` its existing timed guard. A scoped
 handler can release the app mutex for persistence while keeping that grant.
 `AgentWrite` checks the addressed keys, project, roster bindings and thread
 generations before saving and again before installation. The old committed
@@ -887,7 +890,20 @@ The tracker publishes task-to-project ownership after a committed task write.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
 takes the task, its dependency neighbors and its parent chain exclusively.
 It checks the affected set again in the SQLite writer and holds the grant through
-publication of committed task and dependency observations. The task row
+publication of committed task and dependency observations.
+
+A board move (`tasks.update`) is an `UnlockedRoute` and waits for the app
+mutex only to publish after its commit. It reserves from the published read
+context and, under the grant, rereads that context. It continues only while
+the context is warm, the lifecycle flag shared with `AppMutex` is clean, no
+project deletion is in progress, and the task's project is neither archived
+nor deletion-pending. Writers that change those facts exclude the grant and
+publish before releasing it. The affected set comes from the published
+workspace-to-project map and task owners. Identities are captured from the
+edit's own SQL snapshot plus the published live overlay, as reads derive
+them. A roster change whose save failed therefore reaches neither. Anything
+the context cannot clear, including a move naming another guarded address,
+takes the locked route, which checks under exclusive Device. The task row
 version advances on every SQLite update, including dependency and
 reconciliation writes. A whole-row writer checks that version in its
 transaction before saving.

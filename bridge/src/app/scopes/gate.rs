@@ -16,6 +16,12 @@ pub struct AppMutex {
     // Only the delivery sweep uses this queue. RPC delivery owns its
     // settlement separately and continues to wait for its result.
     pub(in crate::app) delivery_settlements: Mutex<VecDeque<tracker::DeliverySettlement>>,
+    pub(in crate::app) lifecycle_dirty: crate::app::device_lifecycle::DirtyFlag,
+    // Installed before the state is shared, so admission never needs a guard.
+    update_admission: arc_swap::ArcSwapOption<crate::update::AdmissionGate>,
+    // Attached at startup before sharing. Without it, writers that admit
+    // off-lock take their locked route instead.
+    store: Option<crate::store::Store>,
 }
 
 impl AppMutex {
@@ -23,6 +29,9 @@ impl AppMutex {
         Self {
             owners: Arc::clone(&app.read_context),
             signals: app.device_signals.clone(),
+            lifecycle_dirty: app.device_lifecycle_dirty.clone(),
+            update_admission: arc_swap::ArcSwapOption::new(app.update_admission()),
+            store: app.store.clone(),
             state: ScopedMutex::new(app),
             delivery_settlements: Mutex::default(),
         }
@@ -32,6 +41,25 @@ impl AppMutex {
     /// request holds the app mutex or waits for the device.
     pub(in crate::app) fn signals(&self) -> &crate::app::device_signals::DeviceSignals {
         &self.signals
+    }
+
+    pub(in crate::app) fn update_admission(&self) -> Option<Arc<crate::update::AdmissionGate>> {
+        self.update_admission.load_full()
+    }
+
+    /// Fixtures that share their state before installing the update service.
+    #[cfg(test)]
+    pub(in crate::app) fn install_update_service(&self, updates: Arc<crate::update::UpdateService>) {
+        self.update_admission.store(Some(updates.admission()));
+        self.lock().unwrap().updates = Some(updates);
+    }
+
+    pub(in crate::app) fn store(&self) -> Option<crate::store::Store> {
+        self.store.clone()
+    }
+
+    pub(in crate::app) fn read_context(&self) -> Option<Arc<crate::app::read_context::ReadContext>> {
+        self.owners.load_full()
     }
 
     #[cfg(test)]

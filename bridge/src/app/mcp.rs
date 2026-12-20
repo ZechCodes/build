@@ -398,7 +398,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             .map(BridgeAction::tool_name)
             .unwrap_or("done"),
     );
-    let admission = state.update_admission_for(timer);
+    let admission = state.update_admission();
     let _lease = match admission {
         Some(gate) => match gate.try_enter() {
             Some(lease) => Some(lease),

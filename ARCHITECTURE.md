@@ -7383,6 +7383,16 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   Device snapshots start with the bridge's default page and request up to 500
   rows per continuation under the same byte ceiling and five-minute lease.
   An expired lease can retry even before any cursor has been committed.
+  `scopedSnapshotStage.js` holds those unpublished pages. A timeout, lost
+  carrier or transient refusal keeps them, and the next attempt asks for the
+  page that failed instead of page one. They resume only within the same
+  request opening, against the same stored cursor and within five minutes of
+  asking for the first page, so never past the lease. Expiry, any other resync,
+  a mismatched page or a nontransient refusal drops them and starts from page
+  one. A resumed snapshot still publishes once, whole, against the capture taken
+  before its first page, so a push or local write since then refuses it.
+  Each page that lands restarts that page's backoff; refused whole snapshots
+  back off on the scope's own count.
   Every changes continuation keeps that run's original request cursor; the latest
   committed cursor supplies only the transaction's comparison baseline.
   Historical upserts carry the current entity projection, so a null current
@@ -7475,6 +7485,12 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   pending mutations and shared task generations, and rejects captures whose
   cache records changed. Historical events use current membership when
   applying tombstones, so an old delete cannot remove a recreated record.
+  On an empty cache, runtime board fields that land during the first snapshot
+  do not refuse it; a write of `items`, `projects` or `workspaces` does.
+  Until a chosen device's `feed` record holds an `items` list, empty or not,
+  empty Inbox groups say "No conversations synced yet". With several devices
+  chosen, one list is enough for the ordinary empty wording. This reads the
+  cache alone, never the connection.
   A completed device snapshot, including an empty one, replaces owned
   membership and removes rows known only to the legacy writer. Change pages
   remain incremental. Snapshot cleanup preserves independent archive history

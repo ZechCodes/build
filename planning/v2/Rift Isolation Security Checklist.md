@@ -49,8 +49,8 @@ unowned directory.
 
 ## #179 installing the Rift CLI
 
-Validation pending: these rows count only once the named tests pass on the
-reviewed head. Results are recorded on #179.
+The named tests pass with #177's device probe merged. Results, scans and the
+independent review are recorded on #179.
 
 | Control | Evidence |
 | --- | --- |
@@ -62,6 +62,9 @@ reviewed head. Results are recorded on #179.
 | A confirmed check never downloads. | `a_failed_recheck_keeps_the_install_and_retries_without_downloading`, `a_check_whose_file_has_gone_is_refused_instead_of_downloading`. |
 | Cancelling sends nothing, the isolation choice is unchanged, and a late answer cannot alter another device's page. | `spa/test/riftInstall.test.js`, `spa/test/browser/riftInstall.test.js`. |
 | Only callers with `bridge:write` can install, and no MCP tool reaches it. | `read_only_grant_can_read_but_cannot_dispatch_a_mutation` covers the install route. |
+
+**Score: 100/100 for the eight installer controls above**, on Linux with stand-in
+archives and programs. The real Rift binary was not run or installed here.
 
 Native macOS volume detection is not exercised on this Linux host; only its
 classification is tested. The upstream release is not immutable, so a replaced

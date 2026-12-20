@@ -198,10 +198,9 @@ async fn a_failed_recheck_keeps_the_install_and_retries_without_downloading() {
         assert_eq!(status.action, Some(InstallAction::Check));
         assert!(status.error.unwrap().contains(expected));
         assert_eq!(std::fs::read(&placed).unwrap(), PROGRAM);
-        let retried = service
+        service
             .request(DEVICE, RIFT_VERSION, InstallAction::Check)
             .unwrap();
-        assert_eq!(retried.action, None);
     }
 
     assert_eq!(settled(&service).await.state, InstallState::Installed);

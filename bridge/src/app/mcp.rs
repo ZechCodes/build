@@ -827,6 +827,10 @@ impl AppState {
         if answered.is_err() {
             self.drop_turns_queued_since(queued_before);
         }
+        #[cfg(test)]
+        if let Some(work) = self.mcp_deferral_probe.take() {
+            self.deferred_work = Some(work);
+        }
         let deferred = self.take_deferred();
         self.settle_device_lifecycle();
         (answered, deferred)

@@ -37,6 +37,11 @@ const roleAttributes = (option) => {
   return isAnswer(option) ? ` role="menuitemradio" aria-checked="${option.selected}"` : ' role="menuitem"';
 };
 
+/** An option marked `disabled` cannot be taken right now: shown in its place,
+ *  in the row and on the button, and run from neither. */
+const unavailableRow = (option) => (option.disabled ? ' aria-disabled="true"' : "");
+const unavailableButton = (option) => (option.disabled ? " disabled data-unavailable" : "");
+
 /** The menu half's rows: one per option, its name and what it does. Each is
  *  reachable from the keyboard once the menu is open — `mountSplitMenu` walks
  *  them with the arrows — and out of the tab order otherwise.
@@ -49,7 +54,7 @@ function menuItemsHtml(options) {
   return options
     .map(
       (o) =>
-        `<div class="mi${o.danger ? " danger" : ""}${o.selected ? " on" : ""}" data-action="${esc(o.id)}"${roleAttributes(o)} tabindex="-1"><span class="mt">${esc(o.menuLabel ?? o.label)}</span><span class="md">${esc(o.description)}</span></div>`,
+        `<div class="mi${o.danger ? " danger" : ""}${o.selected ? " on" : ""}" data-action="${esc(o.id)}"${roleAttributes(o)}${unavailableRow(o)} tabindex="-1"><span class="mt">${esc(o.menuLabel ?? o.label)}</span><span class="md">${esc(o.description)}</span></div>`,
     )
     .join("");
 }
@@ -133,7 +138,7 @@ export function splitButtonMarkup(options, { variant = "primary", primaryId = ""
   const buttonClass = VARIANT_BUTTON_CLASS[variant];
   if (!buttonClass) throw new Error(`unknown split button variant: ${variant}`);
   const primary = options[0];
-  const primaryButton = `<button class="${buttonClass}"${primaryId ? ` id="${esc(primaryId)}"` : ""} data-action="${esc(primary.id)}">${esc(primary.label ?? primary.menuLabel)}</button>`;
+  const primaryButton = `<button class="${buttonClass}"${primaryId ? ` id="${esc(primaryId)}"` : ""} data-action="${esc(primary.id)}"${unavailableButton(primary)}>${esc(primary.label ?? primary.menuLabel)}</button>`;
   if (options.length === 1) return `<div class="splitbtn">${primaryButton}</div>`;
   return `<div class="splitbtn">${primaryButton}<button class="${buttonClass} caret" title="More actions" aria-label="More actions"${POPUP_ATTRIBUTES}><span class="disclosure-caret" aria-hidden="true">▾</span></button>${menuHtml(menuItemsHtml(options), "More actions")}</div>`;
 }
@@ -592,8 +597,8 @@ export function mountSplitButton(container, { options, run, variant = "primary",
   const { closeMenu } = mountSplitMenu(container, { onChoose: (optionId) => invoke(optionId) });
 
   const invoke = async (optionId) => {
-    if (!flight.begin()) return;
     const option = byId[optionId];
+    if (option.disabled || !flight.begin()) return;
     closeMenu();
     primary.disabled = true;
     if (caret) caret.disabled = true;
@@ -605,7 +610,7 @@ export function mountSplitButton(container, { options, run, variant = "primary",
     } catch {
       // Rejection: the caller has shown the error; restore the buttons so the
       // user can retry a different action.
-      primary.disabled = false;
+      primary.disabled = Boolean(options[0].disabled);
       if (caret) caret.disabled = false;
       primary.textContent = restoreLabel;
     } finally {

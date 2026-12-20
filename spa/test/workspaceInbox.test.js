@@ -344,6 +344,16 @@ describe("workspace inbox rows", () => {
     const [silent] = entriesOf([{ id: "workspace-2", project_id: "project-1", status: "failed" }]);
     expect(silent.facts).toBe("Failed");
   });
+
+  it("says a recovery-blocked workspace needs recovery, even over a summary it once had, and offers no Done", () => {
+    const [blocked] = entriesOf([{
+      id: "workspace-1", project_id: "project-1", status: "recovery_blocked", can_finish: true,
+      work_summary: { pushes: 0, behind: 0, additions: 0, deletions: 0 },
+    }]);
+    expect(blocked.facts).toBe("Needs manual recovery");
+    expect(blocked.canFinish).toBe(false);
+    expect(blocked.ready).toBe(false);
+  });
 });
 
 // The sync layer's `s-active` subscription names ONE entity: the workspace the

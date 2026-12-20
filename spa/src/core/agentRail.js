@@ -132,7 +132,7 @@ import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { agentLabels as agentLabelsOf, assignableAgents } from "./trackerAssignee.js";
 import { toolbarIdentity } from "./toolbarModel.js";
-import { esc } from "./text.js";
+import { esc, workspaceTakesNoAgentText } from "./text.js";
 import {
   activityRunDrawn,
   activityRunThroughAt,
@@ -207,7 +207,7 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { createAgentOverview, overviewAddFor, overviewHtml } from "./agentOverview.js";
-import { workspaceDisplayName } from "./workspaceModel.js";
+import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { ICON_CHAT_OVERVIEW } from "./icons.js";
 import { scopeLinkHtml } from "./scopeLink.js";
 import "../styles/shell.css";
@@ -1546,6 +1546,12 @@ function mountRailOnContext(host, context, swap) {
    *  workspace gets a name: a tracking notice is about somebody else's act
    *  (core/trackerNotice.js), so the row this rail stands on is not enough. */
   let feedView = null;
+  /** The workspaces of this machine the bridge would refuse a new agent in, off
+   *  the same cached list. The status is the workspace's, so neither its
+   *  conversation's row nor the entity read off that row carries it. */
+  let blockedWorkspaces = new Set();
+  const takesNewAgent = (workspaceId) => !blockedWorkspaces.has(workspaceId);
+  const pageTakesNewAgent = () => takesNewAgent(pageWorkspaceId(context, alongside));
   let statusTicker = null;
   let threadTimeWatcher = null;
   // One-shot: the composer steals focus the first time it paints, then never
@@ -2375,7 +2381,7 @@ function mountRailOnContext(host, context, swap) {
     const list = host.querySelector(".rail-overview-list");
     if (!list) return;
     const markup = overviewHtml(read.rows, { showProjectAgents: !!projectId, scope: overviewScope,
-      workspaces: read.workspaces, tasks: read.tasks || [] });
+      workspaces: read.workspaces, tasks: read.tasks || [], takesNewAgent });
     patchInnerHtml(list, markup);
     list.onclick = (event) => {
       const add = overviewAddFor(event.target);
@@ -2452,14 +2458,23 @@ function mountRailOnContext(host, context, swap) {
     else overview.close();
   };
 
+  /** Whether the work item below the line takes another agent: its own payload
+   *  says, or its kind does while the rail is standing on it (null). */
+  const anotherAgentOffered = (below) => {
+    if (below.kind === "project") return below.canAdd;
+    if (!pageTakesNewAgent()) return false;
+    return onProjectAgentRail ? below.canAdd : null;
+  };
+
   const stripBubbles = () => {
     const below = belowTheLine();
     const bubbles = railBubbles({
       // Below the line are the work item's agents, whichever side of the swap
       // this rail is standing on.
       agents: withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents()),
-      selectedId, selectedKind, kind: below.kind, chatCapable: below.chatCapable !== false,
-      canAdd: below.kind === "project" ? below.canAdd : onProjectAgentRail ? below.canAdd : null,
+      selectedId, selectedKind, kind: below.kind,
+      chatCapable: below.chatCapable !== false && pageTakesNewAgent(),
+      canAdd: anotherAgentOffered(below),
       pinnedAgentId: below.pinnedAgentId,
       projectAgent: projectAgentEntry(),
       projectName,
@@ -2614,10 +2629,19 @@ function mountRailOnContext(host, context, swap) {
   const conversationIsUnselected = () =>
     !visibleAgents().length && (!selectedId || isProvisionalKey(selectedId));
 
+  /** Whether the panel is where a new agent would be made, in a workspace that
+   *  takes none. The project's own conversation is not the workspace's. */
+  const newAgentIsRefused = () => context.kind === "workspace" && !resettingConversation
+    && (conversationIsUnselected() || addingAgent()) && !pageTakesNewAgent();
+
+  const offersComposer = () =>
+    !rememberedConversationIsLoading() && entity.chatCapable !== false && !newAgentIsRefused();
+
   const conversationBodyIdentity = (threadId) => threadId ? `conversation:${threadId}` : "conversation";
 
   const panelBodyIdentity = () => {
     if (resettingConversation) return "reset";
+    if (newAgentIsRefused()) return "refused";
     if (addingAgent()) return "new";
     // Every existing agent uses the same mounted conversation frame. Moving
     // between bubbles changes what the shared thread painter reconciles into
@@ -2750,7 +2774,7 @@ function mountRailOnContext(host, context, swap) {
       panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
-          ? `${rememberedConversationIsLoading() || entity.chatCapable === false ? "" : composerRowHtml()}`
+          ? `${offersComposer() ? composerRowHtml() : ""}`
           : ""}`;
       panel.dataset.head = wantedHead;
       panel.dataset.title = wantedTitle;
@@ -2759,7 +2783,7 @@ function mountRailOnContext(host, context, swap) {
       mountTitleMotion(panel);
       wireHead(panel);
       if (shownMode === "tui") mountTui();
-      else if (!rememberedConversationIsLoading() && entity.chatCapable !== false) {
+      else if (offersComposer()) {
         wireComposer(panel);
         deliverDroppedFiles();
         if (autofocusComposerPending) {
@@ -3508,12 +3532,19 @@ function mountRailOnContext(host, context, swap) {
     () => conversationOpening,
   );
 
+  /// What stands where there is neither a conversation nor a way to start one.
+  const chatNoticeHtml = () => {
+    if (entity.chatCapable === false) return '<div class="rail-chat-loading">This workspace does not have an agent conversation yet.</div>';
+    return newAgentIsRefused() ? `<div class="rail-chat-loading rail-no-new-agent">${esc(workspaceTakesNoAgentText)}</div>` : "";
+  };
+
   const paintChat = ({ olderItemsPrepended = false } = {}) => {
     if (!chatIsVisible()) return;
     const body = host.querySelector("#rail-body");
     if (!body) return;
-    if (entity.chatCapable === false) {
-      body.innerHTML = '<div class="rail-chat-loading">This workspace does not have an agent conversation yet.</div>';
+    const notice = chatNoticeHtml();
+    if (notice) {
+      body.innerHTML = notice;
       return;
     }
     if (resettingConversation) {
@@ -4781,7 +4812,7 @@ function mountRailOnContext(host, context, swap) {
    *  that stored the carrier no surface offers any more creates the agent every
    *  other surface would have created. */
   const openNewAgent = () => {
-    if (!entity.entityId) return;
+    if (!entity.entityId || !pageTakesNewAgent()) return;
     selectKind("add");
     recordRailSelection("add");
     // The browser's stored harness preference seeds the chooser's highlight,
@@ -4922,12 +4953,26 @@ function mountRailOnContext(host, context, swap) {
 
   // ---- lifecycle ------------------------------------------------------------
 
+  /** Take up which workspaces are blocked, and redraw what offers an agent
+   *  where that moved: no row moves with a workspace's status.
+   *  The snapshot replayed at subscribe is drawn by the first paint below. */
+  let firstPaintDone = false;
+  const learnBlockedWorkspaces = () => {
+    const next = new Set((feedView?.workspaces || []).filter(workspaceRecoveryBlocked)
+      .map((workspace) => workspace.workspace_id || workspace.id));
+    if (next.size === blockedWorkspaces.size && [...next].every((id) => blockedWorkspaces.has(id))) return;
+    blockedWorkspaces = next;
+    if (!firstPaintDone) return;
+    paint();
+    paintOverviewRows(overviewRead);
+  };
   const unsubscribeFeed = subscribeFeed((feed) => {
     // One machine's rows, not the merge: this work item is on the machine its
     // link named, and every machine mints a `proj-1` — so the row is looked for
     // by the machine and the project together.
     feedView = deviceFeedView(feed, context.deviceId);
     feedRow = toolbarIdentity(feedRoute(), feedView).row;
+    learnBlockedWorkspaces();
     paintRailStatus();
     // A tracking notice names the agent that acted, and that name comes off
     // the feed — so a feed that moved can change a line already on screen.
@@ -4955,6 +5000,7 @@ function mountRailOnContext(host, context, swap) {
     // would wipe the remembered choice the record is about to honor.
     settleSelection();
   }
+  firstPaintDone = true;
   paint();
   refresh();
   readProjectAgent();

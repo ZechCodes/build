@@ -219,6 +219,18 @@ describe("filing a task", () => {
     });
     expect(dialog()).toBeNull();
   });
+
+  it("offers a new agent in a ready workspace and not in one held for manual recovery", async () => {
+    const offered = () => [...field("[data-assignee-select]").options].map((option) => option.value);
+    const withStatus = (status) => workspaces.map((workspace) => ({ ...workspace, status }));
+    await open("task", { projectKey: "dev-1/proj-1", workspaces: withStatus("ready") });
+    expect(offered()).toContain("new_agent:ws-1");
+    await opened.close();
+
+    await open("task", { projectKey: "dev-1/proj-1", workspaces: withStatus("recovery_blocked") });
+    expect(offered()).toContain("project_agent");
+    expect(offered()).not.toContain("new_agent:ws-1");
+  });
 });
 
 describe("making a project on the way", () => {

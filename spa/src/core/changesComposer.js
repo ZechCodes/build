@@ -29,9 +29,13 @@ const commentLabel = (pendingComments) =>
  * to (a historical commit, an unadoptable worktree) can still be committed
  * against; one with nothing uncommitted can only be commented on; a changeset
  * that takes neither gets no box at all.
+ *
+ * `commentsUnavailable` is why a note cannot be sent for now. The verb keeps
+ * its place, disabled, so a press meant for it never lands on Commit.
  */
 export function changesComposerOptions({
   commentable = false,
+  commentsUnavailable = "",
   uncommitted = false,
   pendingComments = 0,
   commitExtras = [],
@@ -44,6 +48,7 @@ export function changesComposerOptions({
       menuLabel: "Notes to agent",
       description: "send this to the coding agent",
       busyLabel: "sending…",
+      disabled: Boolean(commentsUnavailable),
     });
   if (uncommitted)
     options.push({
@@ -70,6 +75,7 @@ export function changesComposerPlaceholder({ commentable = false, uncommitted = 
  *  own. */
 export function changesComposerHtml(placeholder) {
   return `<div class="csbox">
+    <span class="hint csunavailable" role="status"></span>
     <span class="hint githint"></span>
     <div class="csbox-row">
       <textarea class="csinput" rows="1" ${fieldTraits("prose")} placeholder="${esc(placeholder)}"></textarea>
@@ -133,6 +139,12 @@ export function mountChangesComposer(host, { offers, run, readDraft, writeDraft 
     fit = autoGrow(box);
   };
 
+  const sayUnavailable = ({ commentable, commentsUnavailable = "" }) => {
+    const reason = commentable ? commentsUnavailable : "";
+    const line = host.querySelector(".csunavailable");
+    if (line.textContent !== reason) line.textContent = reason;
+  };
+
   const refresh = () => {
     const offer = offers();
     const options = changesComposerOptions(offer);
@@ -149,6 +161,7 @@ export function mountChangesComposer(host, { offers, run, readDraft, writeDraft 
       input().placeholder = changesComposerPlaceholder(offer);
     }
     mountedOffer = offer;
+    sayUnavailable(offer);
     mountSplitButton(host.querySelector(".csbox-actions"), { options, run: runWith });
   };
 

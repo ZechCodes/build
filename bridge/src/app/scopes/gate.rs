@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, TryLockResult};
 pub struct AppMutex {
     state: ScopedMutex<AppState>,
     owners: ReadContextSlot,
+    signals: crate::app::device_signals::DeviceSignals,
     // Only the delivery sweep uses this queue. RPC delivery owns its
     // settlement separately and continues to wait for its result.
     pub(in crate::app) delivery_settlements: Mutex<VecDeque<tracker::DeliverySettlement>>,
@@ -21,9 +22,16 @@ impl AppMutex {
     pub fn new(app: AppState) -> Self {
         Self {
             owners: Arc::clone(&app.read_context),
+            signals: app.device_signals.clone(),
             state: ScopedMutex::new(app),
             delivery_settlements: Mutex::default(),
         }
+    }
+
+    /// Device-wide signals that need no admission: reachable while any
+    /// request holds the app mutex or waits for the device.
+    pub(in crate::app) fn signals(&self) -> &crate::app::device_signals::DeviceSignals {
+        &self.signals
     }
 
     #[cfg(test)]

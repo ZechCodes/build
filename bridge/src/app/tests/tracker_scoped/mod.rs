@@ -225,15 +225,54 @@ fn ask_dismissals_serialize_one_task_and_allow_another_task_to_commit() {
 
 #[test]
 fn board_move_with_a_dependency_commits_during_an_independent_ask_save() {
-    move_while_ask_is_parked(false);
+    move_while_ask_is_parked(false, false);
 }
 
 #[test]
 fn board_move_waits_for_its_dependency_neighbors_ask_save() {
-    move_while_ask_is_parked(true);
+    move_while_ask_is_parked(true, false);
 }
 
-fn move_while_ask_is_parked(hold_dependent: bool) {
+/// The #73 probe order with the real worker: its sweep comes after the parked
+/// ask and before the move, so a Device request from it would queue between.
+#[test]
+fn board_move_commits_while_the_creation_worker_sweeps_behind_an_ask_save() {
+    move_while_ask_is_parked(false, true);
+}
+
+#[test]
+fn board_move_still_waits_for_its_neighbors_ask_save_with_the_creation_worker() {
+    move_while_ask_is_parked(true, true);
+}
+
+/// Start the real worker and let its first sweep finish before anything parks.
+/// The creation worker's wakeup, and a signal per sweep that queued or finished.
+type CreationWorker = (
+    std::sync::mpsc::SyncSender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+
+fn start_creation_worker(state: &std::sync::Arc<crate::app::AppMutex>) -> CreationWorker {
+    let (signal, swept) = std::sync::mpsc::channel();
+    state.lock().unwrap().creation_sweep_witness = Some(signal);
+    crate::app::creation::start(state);
+    swept
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the first creation sweep finishes");
+    // Taken now: once the ask parks, a legacy lock here would queue too.
+    let wakeup = state.lock().unwrap().creation_wakeup.clone().unwrap();
+    (wakeup, swept)
+}
+
+/// Wake the worker and wait until its sweep either finished or queued.
+fn sweep_behind_parked_ask((wakeup, witness): &CreationWorker) {
+    wakeup.try_send(()).unwrap();
+    witness
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the creation sweep finishes or queues");
+}
+
+fn move_while_ask_is_parked(hold_dependent: bool, creation_sweep: bool) {
     use super::{req, tracker, SessionSender};
     use crate::test_support::off_lock::OffLockGate;
     use crate::timing::install_test_lock_witness;
@@ -266,6 +305,7 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
     let ask = add_pending_ask(&store, &row);
     let state = app.shared();
     let handler = scoped_tracker_handler(&state);
+    let creation = creation_sweep.then(|| start_creation_worker(&state));
 
     let (gate, parked) = OffLockGate::new();
     let first = std::thread::spawn({
@@ -282,6 +322,9 @@ fn move_while_ask_is_parked(hold_dependent: bool) {
         }
     });
     parked.wait_for_arrival();
+    if let Some(worker) = &creation {
+        sweep_behind_parked_ask(worker);
+    }
     let (signal, waited) = mpsc::channel();
     let move_worker = std::thread::spawn({
         let moved = moved.clone();

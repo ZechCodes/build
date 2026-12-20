@@ -23,7 +23,7 @@ impl AppState {
             return;
         }
         if self
-            .notify_throttle
+            .device_signals
             .should_notify(&write.task.id, crate::notify::unix_seconds())
         {
             let content = self.task_push_content(write).map(Into::into);

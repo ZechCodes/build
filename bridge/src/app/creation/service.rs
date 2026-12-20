@@ -52,6 +52,7 @@ pub(in crate::app) fn start(state: &Arc<AppMutex>) {
     let writer = app.store.as_ref().expect("store checked").writer();
     let (sender, receiver) = mpsc::sync_channel(1);
     app.creation_wakeup = Some(sender);
+    let witness = SweepWitness::take(&mut app);
     drop(app);
     if let Err(error) = writer.recover_mutations() {
         eprintln!("classify interrupted writes: {error}");
@@ -71,25 +72,31 @@ pub(in crate::app) fn start(state: &Arc<AppMutex>) {
     let weak = Arc::downgrade(state);
     if let Err(error) = std::thread::Builder::new()
         .name("bridge-creation".into())
-        .spawn(move || worker(weak, receiver))
+        .spawn(move || worker(weak, writer, receiver, witness))
     {
         eprintln!("start creation executor: {error}");
         state.lock().unwrap().creation_wakeup = None;
     }
 }
-fn worker(state: Weak<AppMutex>, receiver: mpsc::Receiver<()>) {
+/// Sweeps through the writer handle taken at startup, so an empty sweep or one
+/// whose retries are all backing off never queues for the device.
+fn worker(
+    state: Weak<AppMutex>,
+    writer: StoreWriter,
+    receiver: mpsc::Receiver<()>,
+    witness: SweepWitness,
+) {
     let mut retries = RetryBackoff::default();
     loop {
         let Some(app) = state.upgrade() else {
             return;
         };
-        let writer = app.lock().unwrap().store.as_ref().map(|s| s.writer());
-        if let Some(writer) = writer {
-            if let Err(error) = reconcile_pending(&app, &writer, &mut retries, Instant::now()) {
-                eprintln!("read pending creations: {error}");
-            }
+        witness.before_sweep();
+        if let Err(error) = reconcile_pending(&app, &writer, &mut retries, Instant::now()) {
+            eprintln!("read pending creations: {error}");
         }
         drop(app);
+        witness.after_sweep();
         if matches!(
             receiver.recv_timeout(Duration::from_secs(30)),
             Err(mpsc::RecvTimeoutError::Disconnected)
@@ -150,8 +157,9 @@ pub(super) fn reconcile_pending(
     let pending: HashSet<_> = records.iter().map(|record| record.command_id).collect();
     retries.records.retain(|id, _| pending.contains(id));
     for record in records {
-        if guard_archived_creation_record(&app.lock().unwrap(), &record).is_err()
-            || !retries.ready(&record, now)
+        // Backoff first: only eligible work pays for the archive check's lock.
+        if !retries.ready(&record, now)
+            || guard_archived_creation_record(&app.lock().unwrap(), &record).is_err()
         {
             continue;
         }
@@ -167,4 +175,36 @@ pub(super) fn reconcile_pending(
         }
     }
     Ok(())
+}
+
+/// Tests learn when a sweep queues for admission or finishes, whichever
+/// comes first, so a sweep that no longer queues cannot hang them.
+#[derive(Default)]
+struct SweepWitness {
+    #[cfg(test)]
+    signal: Option<mpsc::Sender<()>>,
+}
+
+impl SweepWitness {
+    fn take(_app: &mut AppState) -> Self {
+        Self {
+            #[cfg(test)]
+            signal: _app.creation_sweep_witness.take(),
+        }
+    }
+
+    fn before_sweep(&self) {
+        #[cfg(test)]
+        if let Some(signal) = &self.signal {
+            crate::timing::install_test_lock_witness(signal.clone());
+        }
+    }
+
+    fn after_sweep(&self) {
+        #[cfg(test)]
+        if self.signal.is_some() {
+            // Fires only if the sweep never queued: one signal per sweep.
+            crate::timing::witness_scope_wait();
+        }
+    }
 }

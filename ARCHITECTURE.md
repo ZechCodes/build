@@ -3631,11 +3631,12 @@ invalidates it. Reads are numbered as they begin, and a count never replaces
 one that a later read stored or reused. A count is not stored when a changed
 file's metadata moved while it ran or is under two seconds old, since a second
 edit in the same filesystem clock tick could leave the metadata alike. A delta
-naming a submodule is always counted. The store holds at most 4,096 counts,
-evicting the one unread for longest, and each external checkout scan drops the
-counts of checkouts no longer on disk. No lock is held during Git work. A write
-through an already dirty shared memory map, a Git-ignored `.gitattributes` and
-Git's default machine-wide attributes files are outside the key.
+naming a submodule, or a file not deleted whose metadata cannot be read, is
+always counted. The store holds at most 4,096 counts, evicting the one unread
+for longest, and each external checkout scan drops the counts of checkouts no
+longer on disk. No lock is held during Git work. A write through an already
+dirty shared memory map, a Git-ignored `.gitattributes` and Git's default
+machine-wide attributes files are outside the key.
 
 The M3.2 `project.rename` and `environment.rename` change display names
 only: a nonempty trimmed line of at most 200 UTF-8 bytes, with control characters

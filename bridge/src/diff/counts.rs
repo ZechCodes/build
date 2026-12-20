@@ -15,12 +15,14 @@
 //! - A second edit within the same filesystem clock tick, of the same size. A
 //!   count over a file changed in the last [`SETTLE`] is not stored.
 //! - An edit inside a submodule. A delta that names one is always counted.
+//! - An edit to a file whose metadata cannot be read. Unless git calls the
+//!   file deleted, the checkout is always counted.
 //! - A write through a shared memory map the writer already dirtied, which the
 //!   kernel may stamp only once; an attributes file that is Git-ignored, or
 //!   the machine-wide default one. These are missed until something else in
 //!   the key moves.
 
-use super::key::{delta_key, file_marks, FileMark};
+use super::key::{delta_key, file_marks, marks_tell_edits_apart, FileMark};
 use super::{
     diff_stat_without_rendering, dirty_workdir_options, worktree_diff_from_git_diff, DiffError,
     DiffStat,
@@ -136,6 +138,9 @@ impl Observation {
         }
         let settled_by = now().checked_sub(SETTLE)?.as_nanos();
         let marks = Marks::of(repo, diff);
+        if !marks_tell_edits_apart(diff, &marks.files) {
+            return None;
+        }
         let mut key = delta_key(base, diff, &marks.files);
         let _ = write!(
             key,

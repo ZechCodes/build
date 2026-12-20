@@ -1,7 +1,7 @@
 //! A cheap identity for a dirty checkout's delta: what changed and what the
 //! filesystem says about each changed file, read without opening a file body.
 
-use super::{delta_path, fnv1a64_hex, is_mcp_config};
+use super::{delta_path, fnv1a64_hex, is_mcp_config, native_delta_path};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -18,7 +18,7 @@ pub(super) struct FileMark {
 }
 
 impl FileMark {
-    /// `None` when there is no file at `path`.
+    /// `None` when there is no file at `path`, or its metadata cannot be read.
     pub(super) fn of(path: &Path) -> Option<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt as _;
@@ -72,12 +72,21 @@ fn counted_deltas<'a>(
         .filter(|(_, path)| !is_mcp_config(path))
 }
 
-/// The mark of every file `diff` names, in delta order.
+/// The mark of every file `diff` names, in delta order. `None` for one that
+/// is deleted or cannot be read; [`marks_tell_edits_apart`] knows which.
 pub(super) fn file_marks(repo: &git2::Repository, diff: &git2::Diff<'_>) -> Vec<Option<FileMark>> {
     let root = repo.workdir().unwrap_or_else(|| repo.path());
     counted_deltas(diff)
-        .map(|(_, path)| FileMark::of(&root.join(path)))
+        .map(|(delta, _)| FileMark::of(&root.join(native_delta_path(&delta)?)))
         .collect()
+}
+
+/// Whether the [`file_marks`] of `diff` would show the next edit to any of its
+/// files. A file git did not call deleted needs a mark for that.
+pub(super) fn marks_tell_edits_apart(diff: &git2::Diff<'_>, marks: &[Option<FileMark>]) -> bool {
+    counted_deltas(diff)
+        .zip(marks)
+        .all(|((delta, _), mark)| mark.is_some() || delta.status() == git2::Delta::Deleted)
 }
 
 /// The identity of `diff` against `old_tree`, given the [`file_marks`] of its

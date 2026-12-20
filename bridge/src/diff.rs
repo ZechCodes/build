@@ -287,12 +287,15 @@ pub(crate) fn is_mcp_config(path: &str) -> bool {
 }
 
 fn delta_path(delta: &git2::DiffDelta) -> String {
-    delta
-        .new_file()
-        .path()
-        .or_else(|| delta.old_file().path())
+    native_delta_path(delta)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// The path as git holds it, to find the file by. [`delta_path`] is for
+/// reading: it replaces any bytes that are not UTF-8.
+fn native_delta_path<'a>(delta: &git2::DiffDelta<'a>) -> Option<&'a Path> {
+    delta.new_file().path().or_else(|| delta.old_file().path())
 }
 
 /// How much of a changeset a read covers.

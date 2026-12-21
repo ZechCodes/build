@@ -506,7 +506,7 @@ impl Readings {
         reading
     }
 
-    fn update_claude_account(&self, binary: &str) {
+    fn update_claude_account(&self, binary: &'static str) {
         if binary != "claude" {
             return;
         }

@@ -97,10 +97,46 @@ struct Entry {
     /// because the retained usable reading still has an older version.
     observed_version: Option<Version>,
     claude_account: Option<claude_account::Account>,
+    /// The last Claude attempt can verify the version without a model list.
+    claude_version_verified: bool,
     probe: Option<&'static dyn CliProbe>,
 }
 
 impl Entry {
+    fn current_for(&self, binary: &str, executable: &Option<Executable>) -> bool {
+        if binary == "claude" {
+            self.claude_version_verified && &self.attempted_executable == executable
+        } else {
+            !self.retry && &self.executable == executable
+        }
+    }
+
+    fn claude_catalog_reading(
+        &mut self,
+        mut reading: Arc<CliReading>,
+        scoped: bool,
+    ) -> Arc<CliReading> {
+        self.claude_version_verified = reading.version.is_some();
+        if scoped && self.claude_account.is_none() && reading.listed.is_some() {
+            Arc::make_mut(&mut reading).listed = None;
+        }
+        let held = self.reading.as_ref().and_then(|held| held.version.as_ref());
+        if reading
+            .version
+            .as_ref()
+            .is_some_and(|version| Some(version) != held)
+            || reading.listed.as_ref().is_some_and(Vec::is_empty)
+        {
+            self.reading_usable = false;
+        }
+        if scoped && reading.version.is_none() {
+            if let Some(version) = held.or(self.observed_version.as_ref()) {
+                Arc::make_mut(&mut reading).version = Some(version.clone());
+            }
+        }
+        reading
+    }
+
     fn record_attempt(
         &mut self,
         reading: Arc<CliReading>,
@@ -294,7 +330,7 @@ impl Readings {
         };
         let age = entry
             .read_at
-            .filter(|_| !entry.retry && entry.executable == executable)
+            .filter(|_| entry.current_for(binary, &executable))
             .map(|read_at| (self.now)().duration_since(read_at));
         (entry.reading.clone(), age)
     }
@@ -317,7 +353,7 @@ impl Readings {
             let entry = entries.entry(binary).or_default();
             let young = entry
                 .read_at
-                .filter(|_| !entry.retry && entry.executable == executable)
+                .filter(|_| entry.current_for(binary, &executable))
                 .is_some_and(|read_at| (self.now)().duration_since(read_at) < fresh);
             if young || self.schedule.is_none() {
                 return entry.reading.clone();
@@ -390,7 +426,9 @@ impl Readings {
     pub(crate) fn compaction_version(&self, binary: &str) -> Option<String> {
         let entries = self.entries.lock().unwrap();
         let entry = entries.get(binary)?;
-        if entry.retry {
+        if (binary == "claude" && !entry.claude_version_verified)
+            || (binary != "claude" && entry.retry)
+        {
             return None;
         }
         entry
@@ -450,27 +488,12 @@ impl Readings {
             .entry(binary)
             .or_default()
             .probe = Some(probe);
-        let mut reading = if ends_ask {
+        let reading = Arc::new(if ends_ask {
             reader.read(binary)
         } else {
             reader.read_for_refusal(binary)
-        };
+        });
         self.update_claude_account(binary);
-        if binary == "claude" && self.claude_account.is_some() {
-            let entries = self.entries.lock().unwrap();
-            let entry = &entries[binary];
-            if entry.generation != generation || entry.claude_account.is_none() {
-                reading.listed = None;
-            }
-            if reading.version.is_none() {
-                reading.version = entry
-                    .reading
-                    .as_ref()
-                    .and_then(|held| held.version.clone())
-                    .or_else(|| entry.observed_version.clone());
-            }
-        }
-        let reading = Arc::new(reading);
         let retry = probe.needs_retry(&reading);
         self.record(
             binary,
@@ -566,17 +589,14 @@ impl Readings {
             if entry.generation != generation {
                 return false;
             }
+            let reading = if binary == "claude" {
+                entry.claude_catalog_reading(reading, self.claude_account.is_some())
+            } else {
+                reading
+            };
             let revoked = binary == "claude" && reading.listed.as_ref().is_some_and(Vec::is_empty);
-            if binary == "claude" && retry {
-                let version = reading.version.as_ref();
-                let held = entry
-                    .reading
-                    .as_ref()
-                    .and_then(|held| held.version.as_ref());
-                if revoked || version.is_some() && version != held {
-                    entry.reading_usable = false;
-                }
-            }
+            let retry = retry
+                || binary == "claude" && self.claude_account.is_some() && reading.listed.is_none();
             let changed = entry.record_attempt(reading, retry, executable, (self.now)(), self.ttl);
             // An explicit sign-out is useful evidence for the fallback even
             // though discovery still retries it to detect the next sign-in.

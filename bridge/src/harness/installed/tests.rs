@@ -1174,3 +1174,36 @@ fn sign_out_revokes_the_claude_alias_without_changing_a_pin() {
         ["--model", "claude-opus-5-6", "--effort", "high"]
     );
 }
+
+#[test]
+fn claude_version_only_evidence_is_fresh_until_a_probe_fails() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let mut readings = inline_standing_in(clock, cli);
+    Arc::get_mut(&mut readings).unwrap().claude_account = Some(Arc::new(|| None));
+    let choice = ModelChoice {
+        provider: AgentProvider::Claude,
+        model: Some("claude-sonnet-5-5".into()),
+        effort: None,
+    };
+    cli.set(CliReading {
+        version: Some(version("2.1.280")),
+        listed: None,
+    });
+    readings.warm();
+    assert_eq!(
+        readings.compaction_version("claude").as_deref(),
+        Some("2.1.280")
+    );
+    assert!(held_refusal(&readings, &choice).is_some());
+
+    cli.set(CliReading::default());
+    clock.advance(REFUSAL_FRESHNESS);
+    assert!(refuse_unrunnable(&readings, &choice).is_ok());
+    assert!(held_refusal(&readings, &choice).is_none());
+    assert_eq!(readings.compaction_version("claude"), None);
+    assert_eq!(
+        model_offer_from(&readings, choice.provider).cli_version,
+        Some(version("2.1.280"))
+    );
+}

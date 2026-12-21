@@ -67,7 +67,7 @@ async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_throug
         );
         assert_eq!(
             catalog_alias(&fixture, provider),
-            ("2.1.354".into(), format!("Latest Opus ({PREVIOUS})"))
+            ("2.1.354".to_owned(), format!("Latest Opus ({PREVIOUS})"))
         );
         assert!(!catalog_has_pin(&fixture, provider));
 
@@ -91,7 +91,7 @@ async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_throug
         .expect("a greeted session saw the same-version catalog change");
         assert_eq!(
             catalog_alias(&fixture, provider),
-            ("2.1.354".into(), format!("Latest Opus ({PIN})"))
+            ("2.1.354".to_owned(), format!("Latest Opus ({PIN})"))
         );
         assert!(catalog_has_pin(&fixture, provider));
 

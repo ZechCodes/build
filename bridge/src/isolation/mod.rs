@@ -24,6 +24,7 @@ use crate::git_process::GitError;
 pub(crate) use directory::remove_directory_with_rift_root;
 pub use directory::{copy_directory, copy_directory_with_rift_root};
 pub use rift::RiftBackend;
+pub(crate) use worktree::is_away;
 pub use worktree::WorktreeBackend;
 
 /// Things that can go wrong managing a checkout.

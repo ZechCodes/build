@@ -526,7 +526,7 @@ impl AppState {
         if self.checkout_removal_blocks_writers(&physical)
             || !matches!(
                 self.workspaces
-                    .storage_anchor()
+                    .storage_anchor_for(&physical)
                     .checkout_cleanup_started(&physical),
                 Ok(false)
             )

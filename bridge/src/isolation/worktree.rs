@@ -118,7 +118,10 @@ impl WorktreeBackend {
         match repo.find_worktree(name) {
             Ok(registered) => {
                 let mut options = git2::WorktreePruneOptions::new();
-                options.valid(true).working_tree(true);
+                options
+                    .valid(true)
+                    .working_tree(true)
+                    .locked(crate::workspace::in_workspace_location(path));
                 registered.prune(Some(&mut options))?;
             }
             Err(error) if error.code() == git2::ErrorCode::NotFound => {}
@@ -139,6 +142,9 @@ impl IsolationBackend for WorktreeBackend {
         let reference = repo.find_reference(&local_branch_ref(branch))?;
         let mut options = git2::WorktreeAddOptions::new();
         options.reference(Some(&reference));
+        // Git's own rule for a drive that may be away: a locked registration
+        // survives every prune, including the one `git gc` runs.
+        options.lock(crate::workspace::in_workspace_location(path));
         // libgit2 checks for the shared directory before creating it exclusively.
         // Two first worktrees can both see it missing, so initialize it here.
         let registry = repo.commondir().join("worktrees");
@@ -240,6 +246,25 @@ impl IsolationBackend for WorktreeBackend {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// Whether `path` is a checkout Git was told to keep while it is out of sight,
+/// such as one on a disconnected drive.
+pub(crate) fn is_away(project: &Path, path: &Path) -> bool {
+    let away = |repo: &git2::Repository, name: &str| {
+        repo.find_worktree(name).is_ok_and(|registered| {
+            registered.path() == path
+                && matches!(
+                    registered.is_locked(),
+                    Ok(git2::WorktreeLockStatus::Locked(_))
+                )
+        })
+    };
+    !path.exists()
+        && git2::Repository::open(project).is_ok_and(|repo| {
+            repo.worktrees()
+                .is_ok_and(|names| names.iter().flatten().any(|name| away(&repo, name)))
+        })
 }
 
 /// Create a short-lived review checkout on an existing branch. Its ownership

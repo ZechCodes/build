@@ -485,7 +485,7 @@ impl AppState {
         if workspace.status == WorkspaceStatus::RecoveryBlocked
             || self
                 .workspaces
-                .storage_anchor()
+                .storage_anchor_for(&workspace.root)
                 .checkout_cleanup_started(&workspace.root)
                 .map_err(|error| {
                     format!(

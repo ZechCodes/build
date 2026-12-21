@@ -863,7 +863,7 @@ impl AppState {
         workspace: &Workspace,
     ) -> Option<WorkspaceBoundary> {
         WorkspaceBoundary::new(
-            self.workspaces.storage_anchor(),
+            self.workspaces.storage_anchor_for(&workspace.root),
             &workspace.root,
             workspace
                 .directories

@@ -142,6 +142,9 @@ impl AppState {
         for path in [&self.projects_dir, &self.worktrees_root] {
             crate::config::vault::validate_tree("project storage root", path, state_root)?;
         }
+        for path in self.workspaces.location_paths() {
+            crate::config::vault::validate_tree("workspace location", path, state_root)?;
+        }
         for project in self.projects.iter() {
             for path in std::iter::once(&project.repo_path)
                 .chain(project.sources.iter().map(|source| &source.path))

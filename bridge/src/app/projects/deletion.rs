@@ -114,6 +114,7 @@ impl AppState {
         if let Some(result) = self.retry_recorded_project_delete(&project_id, params)? {
             return Ok(result);
         }
+        self.workspaces.verify_project_storage(&project_id)?;
         if self.store.is_some() {
             return self.prepare_recorded_project_delete(&project_id, params["tasks"] == "delete");
         }

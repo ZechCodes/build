@@ -176,7 +176,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         self.cleanup_marker.borrow().is_none()
             && matches!(
                 app.workspaces
-                    .storage_anchor()
+                    .storage_anchor_for(self.boundary.expected_root())
                     .checkout_cleanup_started(self.boundary.expected_root()),
                 Ok(false)
             )
@@ -394,7 +394,11 @@ impl DeleteWorkspaceFiles {
             match registration.repository.find_worktree(&registration.name) {
                 Ok(worktree) => {
                     let mut options = git2::WorktreePruneOptions::new();
-                    options.valid(true).working_tree(false);
+                    // Only a lock Build made: anyone else's still refuses.
+                    options
+                        .valid(true)
+                        .working_tree(false)
+                        .locked(crate::workspace::in_workspace_location(path));
                     worktree.prune(Some(&mut options)).map_err(|error| {
                         format!(
                             "Workspace cleanup failed at {}: {error}. Retry the deletion",
@@ -690,7 +694,7 @@ impl AppState {
             );
         }
         let boundary = WorkspaceBoundary::new(
-            self.workspaces.storage_anchor(),
+            self.workspaces.storage_anchor_for(&workspace.root),
             &workspace.root,
             workspace
                 .directories

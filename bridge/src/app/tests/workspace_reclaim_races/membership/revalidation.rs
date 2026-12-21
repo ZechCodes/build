@@ -489,7 +489,7 @@ fn reclaim_refuses_a_checkout_redirected_after_handoff_without_staging() {
         .lock()
         .unwrap()
         .workspaces
-        .storage_anchor()
+        .storage_anchor_for(&root)
         .checkout_cleanup_started(&root)
         .unwrap());
 }

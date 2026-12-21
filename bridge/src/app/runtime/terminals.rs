@@ -559,9 +559,6 @@ impl AppState {
                 })
                 .await;
                 skips.record(reaped.is_some());
-                for term_id in reaped.unwrap_or_default() {
-                    eprintln!("terminal reaper: closed {term_id} (worktree gone)");
-                }
             }
         });
     }

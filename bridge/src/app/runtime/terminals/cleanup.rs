@@ -26,7 +26,8 @@ impl AppState {
     /// takes no guard; each one is fenced again under the guard before it is
     /// reaped. Unless `wait`, a reap whose guard would queue behind a waiting
     /// writer ends the pass with `None` ([`super::super::busy_ticks`]): the
-    /// next tick finds the same vanished roots.
+    /// next tick finds the same vanished roots. Each reap is logged as it
+    /// happens, so a pass that ends early still reports what it closed.
     pub(in crate::app) fn reap_orphaned_terminals_within(
         state: &Arc<AppMutex>,
         mut root_exists: impl FnMut(&Path) -> bool,
@@ -38,8 +39,10 @@ impl AppState {
             .filter(|candidate| !root_exists(&candidate.key().root));
         let mut reaped = Vec::new();
         for candidate in vanished {
-            let mut app = tick_lock(state, "terminal.cleanup.reap", wait)?;
-            if let Some(wire_id) = app.reap_terminal_candidate(&candidate) {
+            let closed = tick_lock(state, "terminal.cleanup.reap", wait)?
+                .reap_terminal_candidate(&candidate);
+            if let Some(wire_id) = closed {
+                eprintln!("terminal reaper: closed {wire_id} (worktree gone)");
                 reaped.push(wire_id);
             }
         }

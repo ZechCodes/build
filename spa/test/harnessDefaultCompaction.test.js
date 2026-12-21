@@ -96,6 +96,11 @@ describe("writing the harness default", () => {
     }
   });
 
+  it("never travels in the legacy device scalar, which only holds a number", () => {
+    expect(compactionWriteError("settings.set", { compact_above_tokens: "harness_default" }, true, true)?.code).toBe("invalid_params");
+    expect(compactionWriteError("settings.set", { compact_above_tokens: 200000 }, true, true)).toBeNull();
+  });
+
   it("still refuses other words and non-positive numbers", () => {
     for (const value of ["default", 0, -1, 1.5]) {
       expect(compactionWriteError("settings.set", { compaction_thresholds: { pi: value } }, true, true)?.code).toBe("invalid_params");

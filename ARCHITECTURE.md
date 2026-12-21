@@ -3246,17 +3246,23 @@ Loading a config without a device map seeds all five entries from the legacy
 and an absent value (a fresh installation) becomes the harness default, so a
 new device injects no Build threshold into any harness. Existing configs
 always persisted the scalar and the map, so their numbers are kept.
-An explicitly empty map is never reseeded. Agent JSON loading clears a legacy
-`max_context_tokens` zero to inheritance. The legacy device scalar is retained,
-with an absent or zero value normalized to 200000 on load, including runtime
-checks, settings/digest reads and subsequent persistence. Runtime threshold
-resolution also treats a legacy conversation zero as inheritance and a device
-zero as 200000; zero no longer disables automatic compaction.
-An old scalar write broadcasts a positive safe integer to all five device
-entries and leaves narrower scopes alone. Combining a scalar and map mutation
-is refused. The legacy read scalar is the normalized legacy value or the last
-scalar broadcast; it cannot describe divergent harness entries or narrower
-scope maps. Config preserves out-of-range
+An explicitly empty map is never reseeded: every harness then resolves to the
+built-in harness default. Agent JSON loading clears a legacy
+`max_context_tokens` zero to inheritance; zero never disables compaction.
+
+The scalar `compact_above_tokens` stays only for clients older than per-harness
+thresholds. It is retained, with an absent or zero value read and saved as
+200000. It is never an effective threshold: nothing resolves from it after the
+load above, so a device on the harness default still reports 200000 there. It
+cannot describe harness defaults, divergent harness entries or narrower scopes.
+`SettingsPatch::threshold_for_every_harness` decides what a scalar in
+`settings.set` means. Sent alone, or with a value other than the reported one,
+it is a request: it sets all five device entries to that number, 200000
+included, and leaves narrower scopes alone. Sent unchanged beside other
+settings it is an old client echoing what it read, and every per-harness entry
+stays as it is. An old client that wants the reported number on every harness
+again sends the scalar alone. Combining a scalar and map mutation is refused.
+Config preserves out-of-range
 legacy integers exactly; internal read maps use `{tokens_decimal: "…"}`, and
 resolved observations use `tokens: null` with that exact decimal and an
 `unsupported_representation` reason. Those representations cannot be submitted
@@ -3284,9 +3290,9 @@ state invalidations continue to carry session-open policy changes.
 #### Compaction session policy
 
 `bridge/src/harness/compaction.rs` owns the wrapper contract. Each admission
-captures the resolver's positive token threshold and source, the queued
-launch's frozen model/provider choice, the canonical thread generation and a
-unique launch identity. `AgentLaunch`, `SpawnOptions`, `PreparedAgentLaunch`
+captures the resolver's threshold (tokens or the harness default) and source,
+the queued launch's frozen model/provider choice, the canonical thread
+generation and a unique launch identity. `AgentLaunch`, `SpawnOptions`, `PreparedAgentLaunch`
 and `SessionOpenRequest` carry that same value through off-lock preparation.
 A settings edit during preparation stays pending for the next opening.
 
@@ -3313,7 +3319,11 @@ leaves its spec untouched (no `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, settings
 merge or `--autocompact`), even when managed policy disables auto-compaction:
 the user's own Claude configuration then decides, and Build adds no fallback.
 Codex sets no `model_auto_compact_token_limit` override. Pi receives no
-threshold. Explicit `/compact` is unchanged.
+threshold; its policy says `harness_default: true` so the extension keeps
+reporting telemetry without one. Compacting by hand (`/compact`, the Compact
+action, `compact_self`) keeps the availability it has under a number: refused
+where managed Claude policy disables the command and on a Pi version Build has
+not qualified.
 
 **Native-first compaction (#884): every wrapper lets the harness compact itself.**
 Build's automatic between-turn scheduler is reserved for a harness without an

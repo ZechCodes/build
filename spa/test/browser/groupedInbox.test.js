@@ -107,6 +107,79 @@ it.each([1280, 390])("folds a section from anywhere on its bar at %ipx", async (
   }, { width, height: 800, hasTouch: mobile });
 }, 30_000);
 
+/** Where every row and heading of the list sits, to see that nothing moves. */
+const listLayout = list => list.evaluate(node => [...node.querySelectorAll(".conversation-heading, .conversation-row")]
+  .map(el => el.getBoundingClientRect().toJSON()));
+
+// The ⋯ on a project heading opens its actions as a menu over the list (#204):
+// the rows stay where they are, the section stays folded or open, and the
+// menu stays on screen beside its button.
+it.each([1280, 390, 320])("opens a project's actions as a menu over the list at %ipx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile, ["Docs", "Infra", "Mobile", "Website"]);
+    await groupInboxBy(page, "projects");
+    const list = page.locator("#inbox-list");
+    const build = projectGroup(page, "device/Build");
+    const tools = build.locator("[data-project-tools]");
+    const heading = build.locator(".conversation-heading");
+    const menu = page.locator(".inbox-project-menu");
+    const press = target => mobile ? target.tap() : target.click();
+    await heading.waitFor();
+    const folded = await heading.getAttribute("aria-expanded");
+    const before = await listLayout(list);
+
+    await press(tools);
+    await menu.waitFor();
+    expect(await tools.getAttribute("aria-expanded")).toBe("true");
+    expect(await heading.getAttribute("aria-expanded")).toBe(folded);
+    expect(await listLayout(list)).toEqual(before);
+    expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Open Workspaces", "Chat", "New workspace", "Hide"]);
+    const button = await tools.boundingBox();
+    const box = await menu.boundingBox();
+    const items = await menu.getByRole("menuitem").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+    expect(items.every((item, index) => !index || item.top >= items[index - 1].bottom)).toBe(true);
+    expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    expect(box.x + box.width).toBeLessThanOrEqual(width - 8);
+    expect(Math.abs(box.x + box.width - (button.x + button.width))).toBeLessThanOrEqual(Math.max(0, box.x + box.width - (width - 8)) + 1);
+    const captures = process.env.INBOX_PROJECT_MENU_SCREENSHOTS;
+    if (captures) await page.screenshot({ path: `${captures}/project-menu-${width}.png` });
+
+    await press(page.locator("#inbox-header .inbox-title"));
+    expect(await menu.count()).toBe(0);
+    expect(await tools.getAttribute("aria-expanded")).toBe("false");
+
+    await press(tools);
+    await menu.waitFor();
+    const scroller = list.locator(".inbox-scroll");
+    expect(await scroller.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+    await scroller.evaluate(node => { node.scrollTop += 40; });
+    await expect.poll(() => menu.count()).toBe(0);
+    expect(await tools.getAttribute("aria-expanded")).toBe("false");
+
+    const last = projectGroup(page, "device/Website");
+    const lastTools = last.locator("[data-project-tools]");
+    await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await last.locator(".conversation-heading").evaluate(node => node.scrollIntoView({ block: "end" }));
+    const bottom = await lastTools.boundingBox();
+    const viewportHeight = await page.evaluate(() => innerHeight);
+    const room = viewportHeight - (bottom.y + bottom.height);
+    await press(lastTools);
+    await menu.waitFor();
+    const above = await menu.boundingBox();
+    expect(above.y).toBeGreaterThanOrEqual(8);
+    expect(above.y + above.height).toBeLessThanOrEqual(viewportHeight - 8);
+    if (room < above.height + 4) expect(above.y + above.height).toBeLessThanOrEqual(bottom.y);
+    if (captures) await page.screenshot({ path: `${captures}/project-menu-${width}-bottom.png` });
+
+    await press(menu.getByRole("menuitem", { name: "Hide" }));
+    expect(await menu.count()).toBe(0);
+    await last.waitFor({ state: "detached" });
+    expect(await build.count()).toBe(1);
+  }, { width, height: mobile ? 640 : 720, hasTouch: mobile });
+}, 30_000);
+
 async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-open]").click();
   await page.locator('[data-inbox-filter=project]').selectOption(key);
@@ -203,22 +276,23 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await expectHeaderSpacing(head, controlGap);
     if (captures) await rail.screenshot({ path: `${captures}/${width}-project.png` });
     const tools = build.locator("[data-project-tools]");
-    const actions = build.locator("[data-project-workspaces], [data-project-chat], [data-project-create], [data-project-hide]");
+    const actions = page.locator(".inbox-project-menu").getByRole("menuitem");
     await tools.press("Enter");
     expect(await tools.getAttribute("aria-expanded")).toBe("true");
-    expect(await actions.count()).toBeGreaterThan(0);
-    const scroll = await list.locator(".inbox-scroll").boundingBox();
+    expect(await actions.allTextContents()).toEqual(["Open Workspaces", "Chat", "New workspace", "Hide"]);
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     for (const action of await actions.all()) {
       expect(await action.isVisible()).toBe(true);
-      await page.keyboard.press("Tab");
       expect(await action.evaluate(el => el === document.activeElement)).toBe(true);
       const box = await action.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(width);
-      expect(box.y).toBeGreaterThanOrEqual(scroll.y);
-      expect(box.y + box.height).toBeLessThanOrEqual(scroll.y + scroll.height);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      await page.keyboard.press("ArrowDown");
     }
     await page.keyboard.press("Escape");
+    expect(await actions.count()).toBe(0);
     expect(await tools.getAttribute("aria-expanded")).toBe("false");
     expect(await tools.evaluate(el => el === document.activeElement)).toBe(true);
 
@@ -560,15 +634,14 @@ it("keeps many folded projects and the last project's actions reachable on a pho
     expect(await groupsIn(list, "inbox-anchored")).toEqual([]);
     const tools = list.getByRole("button", { name: "Actions for Project 12", exact: true });
     await tools.press("Space");
-    await page.keyboard.press("Tab");
-    const action = list.getByRole("button", { name: "Open Workspaces", exact: true });
+    const menu = page.getByRole("menu", { name: "Project actions" });
+    const action = menu.getByRole("menuitem", { name: "Open Workspaces", exact: true });
     expect(await action.evaluate(node => node === document.activeElement)).toBe(true);
-    await expect.poll(async () => {
-      const box = await action.boundingBox();
-      const scroll = await list.locator(".inbox-scroll").boundingBox();
-      return box.y >= scroll.y && box.y + box.height <= scroll.y + scroll.height;
-    }).toBe(true);
+    const box = await menu.boundingBox();
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(620);
     await page.keyboard.press("Escape");
+    expect(await tools.evaluate(node => node === document.activeElement)).toBe(true);
     await headings.first().scrollIntoViewIfNeeded();
     expect(await headings.first().getAttribute("aria-expanded")).toBe("true");
   }, { width: 320, height: 620, hasTouch: true });

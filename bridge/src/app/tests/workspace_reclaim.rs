@@ -142,7 +142,7 @@ pub(super) fn timeline_kinds(state: &Arc<AppMutex>, task: &str) -> Vec<Value> {
 }
 
 /// What Build said on the project agent's conversation.
-fn project_agent_notices(state: &Arc<AppMutex>, project_id: &str) -> Vec<String> {
+pub(super) fn project_agent_notices(state: &Arc<AppMutex>, project_id: &str) -> Vec<String> {
     let owner = call(
         state,
         "project.ensure_conversation",

@@ -34,6 +34,7 @@ mod explicit;
 #[cfg(test)]
 mod legacy_deletion_tests;
 mod notice;
+mod scopes;
 
 pub(super) use explicit::Reclaiming;
 
@@ -337,7 +338,7 @@ impl AppState {
         racer: &dyn Fn(PrunePhase),
     ) {
         let (subjects, stop) = {
-            let app = LoggedAppLock::lock(state, "workspace.reclaim.capture");
+            let app = LoggedAppLock::lock_device_read(state, "workspace.reclaim.capture");
             (app.reclaim_subjects(), Arc::clone(&app.reclaim_stop))
         };
         let mut measured = Vec::new();
@@ -362,8 +363,14 @@ impl AppState {
             subject.count_held_trash(&mut record, &policy.budget(Arc::clone(&stop)));
             measured.push((subject, record));
         }
-        LoggedAppLock::lock(state, "workspace.reclaim.settle")
-            .settle_workspace_sweep(measured, now_ms, policy);
+        LoggedAppLock::lock_planned(state, "workspace.reclaim.settle", |app| {
+            app.sweep_settlement_claims(&measured, now_ms)
+        })
+        .settle_measured(measured, now_ms, policy);
+        LoggedAppLock::lock_planned(state, "workspace.reclaim.digest", |app| {
+            app.idle_digest_claims(now_ms, policy)
+        })
+        .publish_idle_digests(now_ms, policy);
     }
 
     /// Drop a quiet workspace's build output, under a reservation, and answer
@@ -382,7 +389,8 @@ impl AppState {
             return record;
         };
         let (stop, tasks, aliases) = {
-            let mut app = LoggedAppLock::lock(state, "workspace.reclaim.reserve");
+            let mut app =
+                Self::lock_prune(state, "workspace.reclaim.reserve", &subject.workspace_id);
             match app.prune_holds(&subject.workspace_id, false) {
                 Some((holds, tasks)) if holds.is_empty() => {
                     app.reserve_workspace(&subject.workspace_id);
@@ -436,7 +444,7 @@ impl AppState {
         let snapshots =
             revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.physically_current());
         let moved = {
-            let mut app = LoggedAppLock::lock(state, "workspace.reclaim.move");
+            let mut app = Self::lock_prune(state, "workspace.reclaim.move", &subject.workspace_id);
             let snapshots =
                 revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.registry_current(&app));
             let moved = if app.spoken_to_since(&subject, &mut fresh) {
@@ -491,7 +499,7 @@ impl AppState {
         if !Self::restore_build_output(subject, &moved) {
             record.unmeasured();
         }
-        LoggedAppLock::lock(state, "workspace.reclaim.restored")
+        Self::lock_prune(state, "workspace.reclaim.restored", &subject.workspace_id)
             .release_reservation(&subject.workspace_id);
         Vec::new()
     }
@@ -504,7 +512,7 @@ impl AppState {
         subject: &Subject,
         record: &mut LifecycleRecord,
     ) -> bool {
-        let mut app = LoggedAppLock::lock(state, "workspace.reclaim.verified");
+        let mut app = Self::lock_prune(state, "workspace.reclaim.verified", &subject.workspace_id);
         let unheld = app.nothing_holds(subject, record) && !app.spoken_to_since(subject, record);
         if unheld {
             app.release_reservation(&subject.workspace_id);
@@ -1021,7 +1029,19 @@ impl AppState {
     /// Keep what was measured, record on the linked tasks what they should
     /// hear, and send each project agent its daily digest once it is due. A
     /// workspace a stopped sweep never reached keeps its last verdict.
+    #[cfg(test)]
     pub(in crate::app) fn settle_workspace_sweep(
+        &mut self,
+        measured: Vec<(Subject, LifecycleRecord)>,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+    ) {
+        self.settle_measured(measured, now_ms, policy);
+        self.publish_idle_digests(now_ms, policy);
+    }
+
+    /// Keep what was measured and record each prune on its linked tasks.
+    fn settle_measured(
         &mut self,
         measured: Vec<(Subject, LifecycleRecord)>,
         now_ms: i64,
@@ -1058,9 +1078,24 @@ impl AppState {
             self.workspace_lifecycle
                 .insert(subject.workspace_id, record);
         }
-        self.send_idle_digests(now_ms, policy);
         self.persist_workspace_lifecycle();
-        self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
+        self.publish_workspace_lifecycle();
+    }
+
+    /// Clients' workspace list carries the lifecycle. The device registry
+    /// holds no lifecycle row, so the notice skips its reconcile, which needs
+    /// exclusive Device and these sections may hold only their scopes.
+    fn publish_workspace_lifecycle(&self) {
+        self.note_board_lists_while_reconciling(crate::changes::BoardLists::WORKSPACES);
+    }
+
+    /// Send each project agent its daily digest once it is due, keeping when
+    /// each listed workspace was noticed.
+    fn publish_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) {
+        if self.send_idle_digests(now_ms, policy) {
+            self.persist_workspace_lifecycle();
+            self.publish_workspace_lifecycle();
+        }
     }
 
     /// A timeline entry by Build on every task linking the workspace. Written

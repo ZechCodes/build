@@ -2,6 +2,7 @@
 
 mod ancestor_watch;
 mod assignment;
+mod creation_probe;
 mod edits;
 mod linked;
 mod notices;

@@ -1,3 +1,4 @@
+use super::claims;
 use super::*;
 use crate::app::workspaces::journal_creation::{WorkspaceCreationEvent, WorkspaceCreationObserver};
 use crate::app::AppMutex;
@@ -6,21 +7,30 @@ use crate::workspace::Workspace;
 
 const STALE_PROJECT_IDENTITY: &str = "saved creation project identity is no longer available";
 
-pub(in crate::app) fn execute(
-    state: &Arc<AppMutex>,
-    mut record: MutationRecord,
-) -> Result<(), String> {
+pub(in crate::app) fn execute(state: &Arc<AppMutex>, record: MutationRecord) -> Result<(), String> {
     if matches!(record.state.as_str(), "succeeded" | "failed") {
         return Ok(());
     }
-    let writer = state
-        .lock()
-        .unwrap()
-        .store
-        .as_ref()
-        .ok_or("creation store missing")?
-        .writer();
+    let (writer, clock) = {
+        let app = claims::lock(state, "creation.execute", &record.execution);
+        let store = app.store.as_ref().ok_or("creation store missing")?;
+        (store.writer(), app.frame_clock.clone())
+    };
+    let result = execute_claimed(state, &writer, record);
+    // A section under its project leaves a lifecycle reconcile to Device.
+    state.settle_deferred_device_lifecycle(&clock.frame("creation.lifecycle_settle"));
+    result
+}
+fn execute_claimed(
+    state: &Arc<AppMutex>,
+    writer: &StoreWriter,
+    mut record: MutationRecord,
+) -> Result<(), String> {
     let _activity = CreationActivity::new(state, &record)?;
+    #[cfg(test)]
+    if let Some(pause) = _activity.pause.as_ref() {
+        pause.arrive();
+    }
     if record.state == "accepted"
         && !writer
             .claim_mutation(PRINCIPAL, &record.operation_id)
@@ -32,11 +42,11 @@ pub(in crate::app) fn execute(
         .creation_record(PRINCIPAL, &record.operation_id)
         .map_err(string)?
         .ok_or("creation disappeared")?;
-    state
-        .lock()
-        .unwrap()
-        .track_creation_workspace(&record.execution);
-    let service = state.lock().unwrap().mutation_service();
+    let service = {
+        let mut app = claims::lock(state, "creation.track", &record.execution);
+        app.track_creation_workspace(&record.execution);
+        app.mutation_service()
+    };
     // A stale identity parks cleanup as unknown without discarding its residue.
     // If authority returns, resume that cleanup rather than provisioning again.
     let result = if let Some(error) = record.execution["failure_intent"]["error"].as_str() {
@@ -44,9 +54,9 @@ pub(in crate::app) fn execute(
     } else if record.execution["effect_state"] == "settled" {
         Err("settled failure intent missing; outcome unknown".into())
     } else if record.state == "reconciling" || !record.execution["residue"].is_null() {
-        cleanup(state, &writer, &record)
+        cleanup(state, writer, &record)
     } else {
-        provision(state, &writer, &record)
+        provision(state, writer, &record)
     };
     match result {
         Ok(Some(result)) => {
@@ -63,7 +73,7 @@ pub(in crate::app) fn execute(
         }
         Ok(None) => {}
         Err(error) => {
-            finish_failure(state, &writer, &record, &error)?;
+            finish_failure(state, writer, &record, &error)?;
         }
     }
     if let Some(record) = writer
@@ -71,9 +81,7 @@ pub(in crate::app) fn execute(
         .map_err(string)?
     {
         if matches!(record.state.as_str(), "succeeded" | "failed") {
-            state
-                .lock()
-                .unwrap()
+            claims::lock(state, "creation.release", &record.execution)
                 .release_creation_workspace(&record.execution);
         }
     }
@@ -82,10 +90,12 @@ pub(in crate::app) fn execute(
 /// Keep deletion and reclaim fenced through publication and terminal recording.
 struct CreationActivity {
     _filesystem: FilesystemLease,
+    #[cfg(test)]
+    pause: Option<crate::test_support::off_lock::OffLockGate>,
 }
 impl CreationActivity {
     fn new(state: &Arc<AppMutex>, record: &MutationRecord) -> Result<Self, String> {
-        let mut app = state.lock().unwrap();
+        let mut app = claims::lock(state, "creation.activity", &record.execution);
         guard_archived_creation_record(&app, record)
             .map_err(crate::app::projects::archive_error_string)?;
         let project = record.execution["project_key"]
@@ -95,7 +105,11 @@ impl CreationActivity {
             Some(project) => app.claim_project_filesystem(&project),
             None => app.claim_device_filesystem(),
         };
-        Ok(Self { _filesystem: lease })
+        Ok(Self {
+            _filesystem: lease,
+            #[cfg(test)]
+            pause: app.creation_activity_pause.take(),
+        })
     }
 }
 fn provision(
@@ -114,24 +128,19 @@ fn provision(
         &record.params
     };
     if evidence.get("workspace").is_none() {
-        let reserved = state
-            .lock()
-            .unwrap()
+        let reserved = claims::lock(state, "creation.reserve_workspace", &evidence)
             .reserve_creation_workspace(&id, workspace_params)?;
         evidence["workspace"] = json!(reserved);
         writer
             .checkpoint_creation(PRINCIPAL, &record.operation_id, evidence.clone())
             .map_err(string)?;
     }
-    state.lock().unwrap().track_creation_workspace(&evidence);
     let reserved: Workspace =
         serde_json::from_value(evidence["workspace"].clone()).map_err(string)?;
     let recovered = {
-        state
-            .lock()
-            .unwrap()
-            .workspaces
-            .recovered_creation_workspace(&reserved)?
+        let mut app = claims::lock(state, "creation.recover_workspace", &evidence);
+        app.track_creation_workspace(&evidence);
+        app.workspaces.recovered_creation_workspace(&reserved)?
     };
     if let Some(existing) = recovered {
         evidence["workspace"] = json!(existing);
@@ -158,7 +167,13 @@ fn provision(
         "running",
         None,
     );
-    let result = run_workspace(state, &reserved, Some(observer), no_prior_workspace_effects)?;
+    let result = run_workspace(
+        state,
+        &record.execution,
+        &reserved,
+        Some(observer),
+        no_prior_workspace_effects,
+    )?;
     let mut saved = evidence.lock().unwrap();
     complete_workspace(state, writer, record, &mut saved)?;
     drop(saved);
@@ -191,7 +206,7 @@ fn creation_result(
     id: &str,
     result: Value,
 ) -> Result<Value, String> {
-    let app = state.lock().unwrap();
+    let app = claims::lock(state, "creation.result", &record.execution);
     let project = app.project_for(id)?;
     let result = if record.method == "environment.create" {
         let environments = app.environment_list();
@@ -216,9 +231,7 @@ pub(super) fn project_step(
     state: &Arc<AppMutex>,
     record: &MutationRecord,
 ) -> Result<Value, String> {
-    let writer = state
-        .lock()
-        .unwrap()
+    let writer = claims::lock(state, "creation.project_step", &record.execution)
         .store
         .as_ref()
         .ok_or("creation store missing")?
@@ -387,27 +400,29 @@ fn observer(
 }
 fn run_workspace(
     state: &Arc<AppMutex>,
+    evidence: &Value,
     reserved: &Workspace,
     observer: Option<WorkspaceCreationObserver>,
     no_prior_workspace_effects: bool,
 ) -> Result<Value, String> {
     let (work, filesystem) = {
-        let mut app = LoggedAppLock::lock(state, "workspace.creation.prepare");
+        let mut app = claims::lock(state, "workspace.creation.prepare", evidence);
         let work =
             app.prepare_creation_workspace(reserved, observer, no_prior_workspace_effects)?;
         let filesystem = app.claim_git_filesystem(&work);
         app.active_device_registry_jobs += 1;
         (work, filesystem)
     };
-    run_work(state, work, filesystem)
+    run_work(state, evidence, work, filesystem)
 }
 fn run_work(
     state: &Arc<AppMutex>,
+    evidence: &Value,
     work: crate::app::DeferredGit,
     filesystem: Option<FilesystemLease>,
 ) -> Result<Value, String> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work.run()));
-    let mut app = LoggedAppLock::lock(state, "workspace.creation.settle");
+    let mut app = claims::lock(state, "workspace.creation.settle", evidence);
     drop(filesystem);
     app.active_device_registry_jobs -= 1;
     #[cfg(test)]
@@ -500,7 +515,9 @@ fn finish_failure(
         .park_creation(PRINCIPAL, id, "reconciling", evidence)
         .map_err(string)?;
     progress(state, id, &failed.execution, step, "failed", Some(error));
-    state.lock().unwrap().mutation_service().clear_progress(id);
+    claims::lock(state, "creation.failure", &failed.execution)
+        .mutation_service()
+        .clear_progress(id);
     #[cfg(test)]
     tests::at_boundary(tests::Boundary::BeforeFailureTerminal);
     writer.finish_creation(PRINCIPAL,id,json!({"state":"failed","effect":if landed{"partial"}else{"unapplied"},"error":{"code":"creation_failed","message":error,"retryable":false,"details":details}})).map_err(string)?;
@@ -571,7 +588,9 @@ fn retain_nonterminal(
         );
         "reconciling"
     } else {
-        state.lock().unwrap().mutation_service().clear_progress(id);
+        claims::lock(state, "creation.retain", &record.execution)
+            .mutation_service()
+            .clear_progress(id);
         "unknown"
     };
     writer
@@ -620,7 +639,7 @@ fn ambiguous_workspace(evidence: &Value, error: &str) -> bool {
             .is_some_and(|root| std::fs::symlink_metadata(root).is_ok())
 }
 fn failure_resources(state: &Arc<AppMutex>, key: Option<&str>) -> (bool, Value) {
-    let app = state.lock().unwrap();
+    let app = claims::lock_for_key(state, "creation.failure_resources", key);
     let project = app
         .projects
         .iter()
@@ -651,7 +670,7 @@ fn validate_saved_project(state: &Arc<AppMutex>, evidence: &Value) -> Result<(),
     let key = evidence["project_key"]
         .as_str()
         .ok_or(STALE_PROJECT_IDENTITY)?;
-    let app = state.lock().unwrap();
+    let app = claims::lock(state, "creation.validate_project", evidence);
     let project = app.project_for(id).map_err(|_| STALE_PROJECT_IDENTITY)?;
     if project.project_key != key {
         return Err(STALE_PROJECT_IDENTITY.into());
@@ -675,13 +694,17 @@ fn cleanup(
         Some("Cleaning up…"),
     );
     let (work, filesystem) = {
-        let mut app = LoggedAppLock::lock(state, "workspace.creation.prepare_cleanup");
+        let mut app = claims::lock(
+            state,
+            "workspace.creation.prepare_cleanup",
+            &record.execution,
+        );
         let work = app.prepare_creation_cleanup(&reserved)?;
         let filesystem = app.claim_git_filesystem(&work);
         app.active_device_registry_jobs += 1;
         (work, filesystem)
     };
-    if let Err(error) = run_work(state, work, filesystem) {
+    if let Err(error) = run_work(state, &record.execution, work, filesystem) {
         progress(
             state,
             &record.operation_id,
@@ -730,7 +753,7 @@ pub(super) fn progress(
     status: &str,
     detail: Option<&str>,
 ) {
-    let service = state.lock().unwrap().mutation_service();
+    let service = claims::lock(state, "creation.progress", evidence).mutation_service();
     let mut list: Vec<WriteProgress> = service
         .current_progress(id)
         .unwrap_or_else(|| serde_json::from_value(evidence["steps"].clone()).unwrap_or_default());
@@ -761,7 +784,7 @@ fn created_environment(state: &Arc<AppMutex>, record: &MutationRecord) -> Option
     if record.method != "environment.create" {
         return None;
     }
-    let app = state.lock().unwrap();
+    let app = claims::lock(state, "creation.environment", &record.execution);
     app.environment_list()["environments"]
         .as_array()?
         .iter()

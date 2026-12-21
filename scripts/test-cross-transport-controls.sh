@@ -58,7 +58,26 @@ printf 'python %s\n' "\$*" >> '$CALLS'
 printf 'mutated %s\n' "\$3" >> "\$2"
 EOF
 printf '#!/bin/sh\nexec grep "$@"\n' > "$WORK/bin/rg"
-chmod +x "$WORK/bin/cargo" "$WORK/bin/python" "$WORK/bin/rg"
+# Invocation cap, owned by the fixture rather than the script under test:
+# every bash the controls start (their own re-runs included) passes through
+# this shim, which refuses once a run has started BASH_CAP of them. A broken
+# --one or a recursion then stops after a few fake calls, not at the timeout.
+# The script needs 14 (itself and 13 controls).
+BASH_CAP=16
+BASH_COUNT="$WORK/bash-count"
+REAL_BASH=$(command -v bash)
+cat > "$WORK/bin/bash" <<SHIM
+#!/bin/sh
+count=\$(cat '$BASH_COUNT' 2>/dev/null || echo 0)
+count=\$((count + 1))
+echo "\$count" > '$BASH_COUNT'
+if [ "\$count" -gt $BASH_CAP ]; then
+    echo "fixture: bash invocation cap $BASH_CAP reached" >&2
+    exit 97
+fi
+exec '$REAL_BASH' "\$@"
+SHIM
+chmod +x "$WORK/bin/cargo" "$WORK/bin/python" "$WORK/bin/rg" "$WORK/bin/bash"
 
 tree_digest() { (cd "$FIXTURE" && find bridge -type f -print0 | sort -z | xargs -0 sha256sum); }
 real_bridge_digest() { git -C "$REAL_REPO" status --porcelain -- bridge; }
@@ -66,15 +85,31 @@ PRISTINE=$(tree_digest)
 REAL_BEFORE=$(real_bridge_digest)
 
 run_controls() {
-    rm -f -- "$CALLS"
+    rm -f -- "$CALLS" "$BASH_COUNT"
     rm -rf -- "$SCRATCH"
     : > "$WORK/out"
     status=0
-    env -i HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" TMPDIR="$WORK" \
-        BUILD_CONTROLS_SCRATCH="$SCRATCH" "$@" > "$WORK/out" 2>&1 || status=$?
+    # The timeout is only a backup for the fixture's invocation cap.
+    timeout --signal=TERM --kill-after=5 60 env -i HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" \
+        TMPDIR="$WORK" BUILD_CONTROLS_SCRATCH="$SCRATCH" "$@" > "$WORK/out" 2>&1 || status=$?
 }
 calls() { cat -- "$CALLS" 2>/dev/null || true; }
 untouched() { [ ! -e "$CALLS" ] && [ ! -e "$SCRATCH" ] && [ "$(tree_digest)" = "$PRISTINE" ]; }
+
+# The cap itself, with a fake that only re-runs itself: it must stop at the
+# cap within seconds, well before the backup timeout.
+printf '%s\n' 'printf "depth\n" >> "$TMPDIR/recursions"' 'bash "$0"' > "$WORK/recurse.sh"
+started=$(date +%s)
+run_controls bash "$WORK/recurse.sh"
+elapsed=$(($(date +%s) - started))
+runs=$(wc -l < "$WORK/recursions" 2>/dev/null || echo 0)
+if [ "$status" -eq 97 ] && [ "$runs" -eq "$BASH_CAP" ] && [ "$elapsed" -lt 10 ] &&
+    grep -q 'invocation cap' "$WORK/out"; then
+    pass "fixture cap stops a self-recursing fake after $BASH_CAP bash runs (${elapsed}s)"
+else
+    fail "fixture cap stops a self-recursing fake" "exit $status after ${elapsed}s and $runs runs"
+fi
+rm -f -- "$WORK/recurse.sh" "$WORK/recursions"
 
 # Malformed and unknown arguments: refused with usage before any side effect.
 while IFS= read -r case_args; do

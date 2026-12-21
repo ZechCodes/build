@@ -6,13 +6,15 @@
 import { expect, it } from "vitest";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { expectHeadNames, nameTakesPress } from "./headNames.mjs";
 
 const names = {
   project: "Build platform with an unusually long project name",
   workspace: "simplify-chat-navigation-and-show-device-chips-everywhere",
   device: "Studio workstation with a very long machine name",
-  otherDevice: "Laptop",
+  agent: "Coordinator for the unusually long project name and its workspaces",
 };
+const short = { project: "Build", workspace: "chips", device: "Goblin", agent: "Scout" };
 
 const CARET = ".rail-head .rail-surface-menu .caret";
 
@@ -27,6 +29,7 @@ const spill = (head) => head.evaluate((node) => {
 });
 
 it.each([
+  { width: 320, height: 740, name: "small-phone" },
   { width: 390, height: 844, name: "phone" },
   { width: 1280, height: 800, name: "desktop" },
 ])("names the project, machine and workspace with long names at $width px", async ({ width, height, name }) => {
@@ -52,6 +55,9 @@ it.each([
     for (const part of await spill(head)) expect(part).toMatchObject({ inside: true });
     for (const part of await spill(head)) expect(part.width).toBeGreaterThan(0);
     await captureLayout(page, `chat-head-workspace-${name}.png`);
+    await expectHeadNames(head, { cut: ["project", "device", "agent", "scope"] });
+    expect(await nameTakesPress(scope)).toBe(true);
+    expect(await nameTakesPress(project)).toBe(true);
 
     // Watch now lives in the ⋮, a checkbox item that says it is on.
     await page.locator(CARET).click();
@@ -73,4 +79,24 @@ it.each([
     expect(await scope.getAttribute("href")).toContain("/workspace/menu-workspace");
     expect(await project.getAttribute("href")).toMatch(/\/project\/menu-project$/);
   }, { width, height });
+}, 45_000);
+
+// A short name beside a long one shows every letter, whichever of the two is
+// the long one, and the long one stays readable. The account has one device.
+it.each([320, 390].flatMap((width) => [
+  { width, name: "short-scope", given: { ...names, project: short.project, workspace: short.workspace },
+    whole: ["project", "scope"], cut: ["device", "agent"] },
+  { width, name: "short-device", given: { ...names, device: short.device, agent: short.agent },
+    whole: ["device", "agent"], cut: ["project", "scope"] },
+  { width, name: "all-short", given: short, whole: ["project", "device", "agent", "scope"], cut: [] },
+]))("keeps the short names whole at $width px: $name", async ({ width, name, given, whole, cut }) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChatMenu(page, basePath, `head-${name}`, { theme: "light", bigCounts: false, names: given });
+    page.setDefaultTimeout(5000);
+    const head = page.locator(".rail-head");
+    await head.locator(".chat-head-device").waitFor();
+    await captureLayout(page, `chat-head-${width}-${name}.png`);
+    await expectHeadNames(head, { whole, cut });
+    expect(await nameTakesPress(head.locator("a.chat-head-scope"))).toBe(true);
+  }, { width, height: 760 });
 }, 45_000);

@@ -88,25 +88,27 @@ it("fits a long cached workspace device name on a 320px phone", async () => {
     const deviceName = "Workshop Mac — Dedicated build and integration machine";
     await mountWorkspaceLanding(page, basePath, { deviceName });
     const header = page.locator(".rail-head");
-    const label = header.locator(".chat-head-device > span");
+    const label = header.locator(".chat-head-crumbs .chat-head-device");
     await page.evaluate(() => window.__writeLandingRow("a", { topic: "Check workspace changes" }));
     await header.getByText("Check workspace changes", { exact: true }).waitFor();
     await header.getByText(deviceName, { exact: true }).waitFor();
     expect(await header.locator(".chat-head-scope > span").textContent()).toBe("Workspace a");
-    expect(await header.locator(".chat-head-device").getAttribute("title")).toBe(deviceName);
+    expect(await header.locator(".chat-head-device").getAttribute("title")).toBe(`Device: ${deviceName}`);
     await captureLayout(page, "chat-device-workspace-phone.png");
     expect(await label.evaluate((node) => {
-      const meta = node.closest(".chat-head-meta");
+      const crumbs = node.closest(".chat-head-crumbs");
+      const project = crumbs.querySelector(".chat-head-project");
+      const meta = node.closest(".rail-head").querySelector(".chat-head-meta");
       const scope = meta.querySelector(".chat-head-scope > span");
       const agent = meta.querySelector(".chat-head-identity .rail-who-name");
       return {
         clipped: node.scrollWidth > node.clientWidth,
         readable: node.clientWidth > 40,
-        fits: meta.scrollWidth <= meta.clientWidth,
-        sameLine: node.getBoundingClientRect().top === scope.getBoundingClientRect().top,
-        identityFits: [scope, agent].every((part) => part.scrollWidth <= part.clientWidth),
+        fits: [crumbs, meta].every((line) => line.scrollWidth <= line.clientWidth),
+        followsProject: node.getBoundingClientRect().left >= project.getBoundingClientRect().right,
+        namesFit: [project, scope, agent].every((part) => part.scrollWidth <= part.clientWidth),
       };
-    })).toEqual({ clipped: true, readable: true, fits: true, sameLine: true, identityFits: true });
+    })).toEqual({ clipped: true, readable: true, fits: true, followsProject: true, namesFit: true });
     await page.evaluate(() => window.__layoutModules.shell.stopShell());
   }, { width: 320, height: 740 });
 }, 30_000);

@@ -2,6 +2,7 @@ import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from 
 import { expect, it } from "vitest";
 import { captureLayout, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { expectCenteredHeaderIcon } from "./headerIconGeometry.mjs";
+import { expectHeadNames, nameTakesPress } from "./headNames.mjs";
 import { hostedShellHtml } from "./hostedChatShell.mjs";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { sidePanelModules } from "./sidePanelSeed.mjs";
@@ -283,9 +284,11 @@ it("keeps project and task identity while hiding redundant controls as the layou
           expect.soft(await head.getByText("#13", { exact: true }).isVisible()).toBe(true);
           expect.soft(await head.locator("[data-task-chat-header-slot]").isVisible()).toBe(false);
         } else {
-          expect(await head.locator(".chat-head-device").innerText()).toBe("Goblin");
           expect(await head.getByRole("button", { name: "Secrets this agent can use" }).count()).toBe(0);
         }
+        // Three columns leave room for every short name, whole.
+        expect(await head.locator(".chat-head-device").innerText()).toBe("Goblin");
+        await expectHeadNames(head, { whole: ["project", "device", ...(kind === "agent" ? ["agent", "scope"] : [])] });
         await last.focus();
         await page.keyboard.press("Tab");
         expect.soft(await head.evaluate(node => !node.contains(document.activeElement))).toBe(true);
@@ -390,6 +393,13 @@ it.each([
       const layout = head.getByRole("button", { name: "Inbox layout" });
       const end = head.getByRole("button", { name: endLabel });
       await captureLayout(page, `${capturePrefix}-${kind}.png`);
+      // One long device name, on the account's only device, and a long agent
+      // name: the project's short name stays whole in the bar and in the scope.
+      if (phone || split) {
+        await expectHeadNames(head, kind === "agent"
+          ? { whole: ["project", "scope"], cut: phone ? ["device", "agent"] : [] } : { whole: ["project"], cut: phone ? ["device"] : [] });
+        if (kind === "agent") expect(await nameTakesPress(head.locator("a.chat-head-scope"))).toBe(true);
+      }
       const measured = await head.evaluate((el, title) => {
         const box = (node) => node.getBoundingClientRect().toJSON();
         // The bar's controls; the scope link under the topic is the title's own.

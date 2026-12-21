@@ -13,8 +13,8 @@ export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #ro
 
 /** Runs in the page: `page.evaluate(seedChatMenu, { theme, bigCounts })`.
  *  `bigCounts` puts four-digit counts on the surface rows (the wrap check). */
-/** `names` renames the project, the workspace and the machine, and a second
- *  machine (`otherDevice`) makes the bar's device chip show (#203). */
+/** `names` renames the project, the workspace, the agent and the account's one
+ *  machine (#203). */
 export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, names = {} }) {
   document.documentElement.dataset.theme = theme;
   const { App } = window.__layoutModules.app;
@@ -26,9 +26,8 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
   const deviceId = "menu-device";
   const projectId = "menu-project";
   const { project: projectName = "Build", workspace: workspaceName = "chat-menu-groups",
-    device: deviceName = "This computer", otherDevice = null } = names;
-  App.devices = [{ id: deviceId, name: deviceName, status: "online" },
-    ...(otherDevice ? [{ id: "menu-other-device", name: otherDevice, status: "online" }] : [])];
+    device: deviceName = "This computer", agent: agentName = "Chat menu design" } = names;
+  App.devices = [{ id: deviceId, name: deviceName, status: "online" }];
   App.selectedDeviceId = deviceId;
   const minute = (at) => new Date(Date.UTC(2026, 8, 24, 1, at)).toISOString();
   const many = (count, make) => Array.from({ length: count }, (_, index) => make(index));
@@ -43,7 +42,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
       { id: "c3", subject: "Screenshots", state: "pending" },
     ];
   const agent = {
-    id: "menu-agent", name: "Chat menu design", topic: "Split chat context menu", ordinal: 1,
+    id: "menu-agent", name: agentName, topic: "Split chat context menu", ordinal: 1,
     provider: "claude_adk", state: "live", unread_count: 0, working: true, watched: true,
     conversation_id: "conversation-menu-agent",
     ...(resetCapable ? { thread_id: "thread:conversation-menu-agent", thread_generation_revision: 0 } : {}),

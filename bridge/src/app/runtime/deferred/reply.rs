@@ -46,6 +46,13 @@ impl VerbReply {
         }
     }
 
+    /// Whether the work this reply hands on changes the device registry.
+    /// Until that work settles the registry is still changing, so nothing
+    /// may reconcile it in between.
+    pub(in crate::app) fn hands_on_registry_work(&self) -> bool {
+        matches!(&self.0, Reply::Deferred(work) if work.changes_device_registry())
+    }
+
     /// The answer this reply already holds; `None` for a deferral.
     pub(crate) fn answered(&self) -> Option<&Value> {
         match &self.0 {

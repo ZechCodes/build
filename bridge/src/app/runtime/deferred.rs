@@ -1046,7 +1046,16 @@ impl AppState {
             Err(_) => self.drop_turns_queued_since(queued_before),
         }
         self.device_lifecycle_holds -= 1;
-        self.settle_device_lifecycle();
+        // A stage that hands registry work on leaves the reconcile to that
+        // work's own write-back. Reconciling here would lift the lease fence
+        // while the next stage, returned and not yet claimed, still has to
+        // change the registry off the lock.
+        if !applied
+            .as_ref()
+            .is_ok_and(VerbReply::hands_on_registry_work)
+        {
+            self.settle_device_lifecycle();
+        }
         (applied, check, wake_delivery)
     }
 

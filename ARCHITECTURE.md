@@ -3212,7 +3212,7 @@ writes a prospective config atomically before changing memory.
 Device `compaction_thresholds` lives at the config root, project
 `compaction_thresholds` on the project entry, and
 `workspace_compaction_thresholds[workspace_id]` at the root. Those maps hold
-numbers only, so an older bridge still loads the file. Harness-default entries
+numbers only, so an older bridge should still load the file. Harness-default entries
 live in sibling provider lists: root and project-entry
 `compaction_harness_defaults`, and root
 `workspace_compaction_harness_defaults[workspace_id]`. A conversation's
@@ -3268,6 +3268,15 @@ resolved observations use `tokens: null` with that exact decimal and an
 `unsupported_representation` reason. Those representations cannot be submitted
 as mutations. Older bridge binaries can discard the new maps when rewriting
 config; downgrade preservation is unsupported.
+
+Rolling back past 3.58.0 can bring numeric compaction back: an older bridge
+ignores harness defaults and inherits the nearest number or its built-in
+200,000. Its next config save drops the harness-default lists, and saving a
+conversation's agent record drops that conversation's flag. After upgrading
+again the device still resolves to the harness default, but project, workspace
+and conversation choices inherit. Back up the config file and conversation store
+before rolling back. This is from inspecting the older code; no older bridge was
+run against these files.
 
 Under the harness default every count Build would report is null: the
 resolved observation is `{tokens: null, harness_default: true, source}`, the

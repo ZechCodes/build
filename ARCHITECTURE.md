@@ -2590,7 +2590,8 @@ Final deletion reconciliation refreshes secret membership as well as device
 registry rows, including after a post-file projection error and on completed
 journal retries. When a workspace removal settles under its own narrow
 grant, this refresh runs as a Device settle queued right after that settlement
-releases its grant. It captures config and a memory revision under app, waits for
+releases its grant: at the end of the routed verb, the MCP frame or the
+delivery sweep step that ran it, once its drain holds nothing. It captures config and a memory revision under app, waits for
 in-flight config commits off-lock, and checks the revision inside the writer
 transaction before applying membership. Superseded snapshots are recaptured;
 clear/publication happens only after the result still matches current app state.
@@ -3639,7 +3640,8 @@ uses the source path or the resolved folder it moves to keeps exclusive
 Device, as does a reach that keeps moving after three attempts. A settlement
 under such a narrow grant does not reconcile the device registry: it leaves
 the device lifecycle dirty for the next Device dispatch, which is either the
-next routed verb or the Device settle queued once that grant is released.
+next routed verb or the Device settle queued once that grant is released
+(by the routed verb, the MCP frame or the delivery sweep step).
 The Git and configuration probes run outside the reservation, and an inherited
 edit keeps the source-move fences for every member through that off-lock work.
 The routed dispatch and its final settlement around these sections still take

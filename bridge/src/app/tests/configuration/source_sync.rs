@@ -788,17 +788,20 @@ fn sync_source_captured_path_survives_queue_and_lock_wait() {
     assert_eq!(asked["ok"], true, "{asked}");
     let (held, _) = SyncLock::acquire_elsewhere(&fixture.docs, Duration::ZERO).unwrap();
     let state = Arc::clone(&shared);
-    let syncing =
-        std::thread::spawn(move || AppState::sync_sources(&state, SyncPass::Requested, 1_000));
-    // Wait until the service has captured its subject and drained the queue.
-    let deadline = std::time::Instant::now() + ANSWERED_WITHIN;
-    loop {
-        if shared.lock().unwrap().source_sync_requested.is_empty() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::yield_now();
-    }
+    let (waiting, service_waits) = std::sync::mpsc::channel();
+    let syncing = std::thread::spawn(move || {
+        crate::source_sync::install_test_sync_lock_wait_witness(move || {
+            let _ = waiting.send(());
+        });
+        AppState::sync_sources(&state, SyncPass::Requested, 1_000)
+    });
+    // Move the source only once the service waits on the Git lock: a move
+    // between its last validation and an unwaited acquisition is the
+    // production writer's job to prevent (it takes the lock too).
+    service_waits
+        .recv_timeout(ANSWERED_WITHIN)
+        .expect("the service waits on the held Git lock");
+    assert!(shared.lock().unwrap().source_sync_requested.is_empty());
     shared
         .lock()
         .unwrap()

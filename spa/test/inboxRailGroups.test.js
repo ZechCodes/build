@@ -121,27 +121,24 @@ it("follows keyboard focus to the row or the folded group that now contains it",
   expect(document.activeElement).toBe(list.querySelector("[data-inbox-group=idle] .conversation-heading"));
 });
 
-it("reads the clock against the render time and names the unread badge", () => {
+it("says no last-activity time and names the unread badge (#201)", () => {
   const now = new Date(2025, 4, 15, 12).getTime();
   model.groups.unread = [{ ...row, lastMessageMs: now - 8 * 60 * 1000 }, { ...row, key: "b", lastMessageMs: now - 5000 }];
   renderInboxGroups(list, { ...model, now });
-  expect([...list.querySelectorAll("time")].map((e) => e.textContent)).toEqual(["8m", "Now"]);
+  expect(list.querySelector("time")).toBeNull();
   expect(list.querySelector('.conversation-count[role=img][aria-label="4 unread"]')).not.toBeNull();
 });
 
-it("updates clock buckets and the exact timestamp on the same row", () => {
+it("gives a row without a badge or working mark no meta cell, and the time passing changes nothing (#201)", () => {
   const now = Date.parse("2026-12-14T12:00:00Z");
-  model.groups.unread = [{ ...row, lastMessageMs: now }];
+  model.groups.unread = [{ ...row, unreadCount: 0, lastMessageMs: now }];
   renderInboxGroups(list, { ...model, now });
-  const clock = list.querySelector("time");
-  expect(clock.textContent).toBe("Now");
-  renderInboxGroups(list, { ...model, now: now + 65_000 });
-  expect(clock.textContent).toBe("1m");
-  model.groups.unread = [{ ...row, lastMessageMs: now + 1000 }];
-  renderInboxGroups(list, { ...model, now: now + 65_000 });
-  expect(clock.textContent).toBe("1m");
-  expect(clock.dateTime).toBe("2026-12-14T12:00:01.000Z");
-  expect(list.querySelector("time")).toBe(clock);
+  const button = list.querySelector(".conversation-row button");
+  const before = button.outerHTML;
+  expect(button.querySelector(".conversation-meta")).toBeNull();
+  renderInboxGroups(list, { ...model, now: now + 86_400_000 });
+  expect(list.querySelector(".conversation-row button")).toBe(button);
+  expect(button.outerHTML).toBe(before);
 });
 
 it("reports the current task display even when its visual fields match", () => {
@@ -252,11 +249,11 @@ const task = { kind: "task", key: "t", title: "Ship it", name: "#7 Ship it", num
 const opener = (key = "t") => list.querySelector(`[data-row-menu="${key}"]`);
 const rowMenu = () => document.querySelector('body > [role="menu"]');
 
-it("keeps the count on the first line beside the time, and the menu button outside the row's own button", () => {
+it("keeps the count alone on the first line, and the menu button outside the row's own button", () => {
   model.groups.unread = [task, row];
   renderInboxGroups(list, { ...model, onUnwatch: change });
   expect([...list.querySelector(".conversation-meta").children].map(each => each.className || each.localName))
-    .toEqual(["conversation-count", "time"]);
+    .toEqual(["conversation-count"]);
   expect(opener().getAttribute("aria-label")).toBe("Actions for Ship it");
   expect(opener().getAttribute("aria-expanded")).toBe("false");
   expect(opener().parentElement.matches(".conversation-row")).toBe(true);

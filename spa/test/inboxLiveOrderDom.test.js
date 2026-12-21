@@ -84,7 +84,7 @@ it("keeps the selected chat visible until five seconds after leaving, across rea
   expect(document.querySelectorAll(".conversation-row")).toHaveLength(1);
 });
 
-it("moves a visible message's clock on from Now to minutes without a cache update", async () => {
+it("shows a watched conversation without a last-activity time as the minutes pass (#201)", async () => {
   const minuteOld = new Date(2026, 9, 17).getTime();
   const last = minuteOld - 60000;
   vi.setSystemTime(minuteOld - 10000);
@@ -94,11 +94,11 @@ it("moves a visible message's clock on from Now to minutes without a cache updat
   modules.inboxView.setInboxView("inbox");
   modules.inboxView.mountInboxList();
   await modules.taskFeed.startFeed();
-  const label = () => document.querySelector("#group-unread time")?.textContent;
-  await vi.waitFor(() => expect(label()).toBeDefined(), WAIT);
-  expect(label()).toBe("Now");
-  await vi.advanceTimersByTimeAsync(minuteOld - Date.now() - 1);
-  expect(label()).toBe("Now");
-  await vi.advanceTimersByTimeAsync(1);
-  expect(label()).toBe("1m");
+  const shown = () => document.querySelector("#group-unread .conversation-row");
+  await vi.waitFor(() => expect(shown()).not.toBeNull(), WAIT);
+  const before = shown().outerHTML;
+  expect(shown().querySelector("time")).toBeNull();
+  await vi.advanceTimersByTimeAsync(minuteOld - Date.now() + 120_000);
+  expect(shown().querySelector("time")).toBeNull();
+  expect(shown().outerHTML).toBe(before);
 });

@@ -377,3 +377,29 @@ describe("a sub-task's row names its parent (#1229, Sub-tasks Plan 3.6.3)", () =
     expect(inboxRowHtml(listed[0])).toBe(inboxRowHtml({ ...listed[0], parent: undefined }));
   });
 });
+
+describe("a watched task row names its board column (#201)", () => {
+  const label = (task, columns) => watchedTaskEntries([{ ...source([task]), columns }], { includeFinished: true })[0].statusLabel;
+
+  it("uses the built-in column names before the project's columns are cached", () => {
+    expect(label(watched({ id: "a", status: "in_review", assignee: { kind: "agent", agent_id: "x" }, dependencies: {} }))).toBe("In review");
+    expect(label(watched({ id: "a", status: "in_progress" }))).toBe("In progress");
+    expect(label(watched({ id: "a", status: "done" }))).toBe("Done");
+  });
+
+  it("follows a status change from Assigned work to In review", () => {
+    const held = { assignee: { kind: "agent", agent_id: "x" }, dependencies: { blocked: false } };
+    const [working] = watchedTaskEntries([source([watched({ id: "a", status: "in_progress", ...held })])]);
+    const [review] = watchedTaskEntries([source([watched({ id: "a", status: "in_review", ...held })])]);
+    expect([working.statusLabel, working.facts]).toEqual(["In progress", "Assigned"]);
+    expect(review.statusLabel).toBe("In review");
+    expect(review.facts).toMatch(/^Assigned/);
+  });
+
+  it("uses the cached custom column name, and the slug for a column the project no longer lists", () => {
+    const columns = [{ id: "qa", name: "Quality check" }, { id: "in_review", name: "Awaiting review" }];
+    expect(label(watched({ id: "a", status: "qa" }), columns)).toBe("Quality check");
+    expect(label(watched({ id: "a", status: "in_review" }), columns)).toBe("Awaiting review");
+    expect(label(watched({ id: "a", status: "parked" }), columns)).toBe("parked");
+  });
+});

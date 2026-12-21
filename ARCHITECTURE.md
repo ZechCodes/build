@@ -7260,6 +7260,18 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   timelines supply the latest unread ask preview. Mentions with missing or
   older details use the existing bounded task-detail feed, including
   when project sync carries summary rows. Paints keep using the cache.
+- **Inbox task rows** (#201). A watched task row says its numbers, then its
+  board column, then its facts ("#900 › #901 · In review · Assigned"). The
+  column name comes from the project's cached columns
+  (`projectColumnsCache.js`), and `watchedTaskFollower.js` follows that
+  address too, so a renamed column repaints. Without a cached name the slug is
+  shown. A word the facts repeat is said once. Grouped by project
+  (`inboxGroups.js` `projectInboxGroups`), the Inbox keeps agent rows and
+  active task rows only: a Done or Closed task leaves its project group and
+  its count, selected or not, and stays in the status grouping's Done and
+  Closed groups. No Inbox row shows a last-activity time. Rows keep their
+  recency order, and a row without a badge or working mark gives the title
+  that space.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from

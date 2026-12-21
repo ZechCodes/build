@@ -4119,6 +4119,18 @@ the branch records the same entry as `branch_deleted` or `branch_kept`, under
 whoever reclaimed and without waking its trackers. The verdicts persist in the store's `meta`
 table (`bridge/src/store/workspace_lifecycle.rs`).
 
+`workspace.delete` and `workspace.finish` admit under the claims reclaim's
+probe takes: the workspace and every alias overlapping its root, exclusively
+(#10, `app/workspaces/scoped.rs`). A merged Done completes the open tasks
+linking the workspace, so it widens once to its project exclusively; that wait
+releases the app mutex, so after relocking it refuses a request whose
+authorization has ended. Under the
+guard the claims are resolved again; a grant that no longer matches them is
+refused as busy. An unsettled registry, an unknown workspace or an MCP caller
+falls back to exclusive Device. The settlement keeps the narrow grant as
+described for removals above, and leaves the device lifecycle for a Device
+settle.
+
 Before explicit reclaim deletes the workspace, it moves the checkout tree
 aside, rechecks Git and the checkout identity, and then deletes immediately.
 A save at the original path is outside that tree. Reclaim cannot preserve

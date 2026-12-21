@@ -338,11 +338,11 @@ refuses any ungated `cargo` that would compile. Don't work around a refusal:
 exit 78 is a machine problem to report, and exit 75 means busy or full.
 `cargo fmt`, eslint, ruff, shellcheck and the scans don't need the gate;
 `cargo clippy` compiles, so it does. Without a policy (CI, other machines)
-nothing changes. `buildctl bridge deploy` is not gated yet, and on a policy
-machine the guard refuses its build for refs that carry the guard; see the
-remaining gaps in the doc before deploying from such a machine. See
-[`docs/heavy-builds.md`](docs/heavy-builds.md) for the policy, how to install it
-and its limits.
+nothing changes. `buildctl bridge deploy` builds through the gate of the
+checkout you run it from, so deploy from an up-to-date checkout. Never check
+the guard with a bridge build: `scripts/test-heavy-build-cargo.sh` uses a tiny
+offline crate instead. See [`docs/heavy-builds.md`](docs/heavy-builds.md) for
+the policy, how to install and smoke-test it, and its limits.
 
 | tier | from | commands |
 | --- | --- | --- |

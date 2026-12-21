@@ -20,6 +20,15 @@ builds can fill the system disk and run in parallel until they do.
   again after, the gate resolves each output directory that exists
   (`cargo-target`, the checkout's target, `tmp`, `npm-cache`) and refuses
   (exit 78) if a symlink leads it off the policy drive or nowhere.
+- **Every layer of the mount.** `findmnt -T` lists each filesystem stacked at
+  the heavy root. All of them must be the policy drive, so a tmpfs or another
+  disk mounted over it cannot borrow the UUID of the drive it hides.
+- **Output stays on the drive under the lock too.** Holding the lock is not
+  enough: inside the gate the rustc guard checks every path rustc would write
+  (`--out-dir`, `-o`, `-C incremental`, `--emit` and `--print KIND=PATH`,
+  including `@argfiles`) and refuses (exit 78) one off the policy drive. That
+  catches `cargo --target-dir` and build-dir overrides. The gate also drops
+  inherited `CARGO_BUILD_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`.
 - **The lock is proven, not inherited.** A process counts as inside the gate
   only when one of its ancestors is the `flock` holding this machine's
   `heavy.lock`. Environment variables never count, so a variable leaked into a
@@ -31,7 +40,9 @@ builds can fill the system disk and run in parallel until they do.
   `dev`/`test`, and `TMPDIR` and `npm_config_cache` under the heavy root. The
   command runs under `nice -n 10`. `BUILD_HEAVY_CARGO_TARGET_DIR` repeats the
   target for scripts that pass their own `--target-dir`; `scripts/build-bridge.sh`
-  uses it.
+  uses it. A caller with no checkout of its own (buildctl's deploy worker) sets
+  `BUILD_HEAVY_CHECKOUT_KEY=<group>/<name>` to pick a stable target in place of
+  the parent and checkout directories.
 
 ## Entry points
 
@@ -55,6 +66,17 @@ builds can fill the system disk and run in parallel until they do.
   guard refuses it.
 - **Fixture and browser temp files.** The Pi-extension fixture tests and the
   SPA browser captures use `os.tmpdir()`, which follows the gate's `TMPDIR`.
+- **`buildctl bridge deploy`.** With a policy installed, the deploy worker
+  builds through `scripts/heavy-build.sh` from the operator checkout it was
+  started from, never from the ref being built, so refs that predate the gate
+  are confined too. It uses the target key `buildctl/<env>` and copies the
+  binary out while it still holds the lock. If that checkout has no gate, the
+  deploy is refused before any worktree or install. Without a policy the
+  build is unchanged.
+- **Scratch-target scripts.** `scripts/bridge-cross-transport-controls.sh` and
+  the HTTP qualification harness (`scripts/bridge-http-qualification/`) use
+  `BUILD_HEAVY_CARGO_TARGET_DIR` and the gate's job cap when run through the
+  gate, and their own scratch target only when ungated.
 
 ## Using it
 
@@ -121,38 +143,50 @@ BUILD_HEAVY_ACTIVE=1 BUILD_HEAVY_LOCKED=1 BUILD_HEAVY_LOCK_WAIT_SECONDS=0 \
   scripts/heavy-build.sh true; echo "exit=$?"                                         # exit=75
 wait
 rm -f /tmp/heavy-wrong.conf /tmp/heavy-full.conf
-# 5. Bare cargo is refused before it compiles (rustc's version query passes).
-(cd bridge && cargo build; echo "exit=$?")                                            # exit=101, "run cargo through scripts/heavy-build.sh"
+# 5. Real Cargo on a tiny offline fixture crate (never the bridge): ungated is
+#    refused, gated output lands only in the gated target, an off-drive
+#    --target-dir is refused, an inherited CARGO_BUILD_TARGET_DIR is ignored.
+mkdir -p "$(sed -n 's/^HEAVY_ROOT=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/build/heavy-build.conf")/smoke"
+bash scripts/test-heavy-build-cargo.sh \
+  "$(sed -n 's/^HEAVY_ROOT=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/build/heavy-build.conf")/smoke"; echo "exit=$?"  # exit=0
 ```
 
-Step 5 compiles nothing: the guard refuses the first crate with exit 78 and
-Cargo stops with its own status. Cargo may create `bridge/target/debug` with its
-lock files, but no build output appears there.
+Step 5 builds one dependency-free `hello` crate, with no registry or network,
+in fresh fixtures under the directory you name, each with its own private test
+policy. It refuses a directory on the root filesystem, so a broken guard
+cannot put even that crate on the system disk, and it removes its fixtures
+when it ends. Never smoke-test with a bridge build: if the guard were broken,
+that build is exactly the one this policy exists to stop.
+
+A refused Cargo build still leaves Cargo's own metadata in the target it was
+given: its rustc probe cache, `CACHEDIR.TAG`, lock files, fingerprints and
+empty `out` directories, a few KiB. With an off-drive `--target-dir` that
+metadata lands off the drive. No compiler output does: the guard refuses
+before rustc writes anything.
 
 `scripts/test-heavy-build.sh` covers the same rules offline, using shimmed
 `findmnt` and `df`, and `scripts/test-shared-gate.sh` covers the delegation.
+`scripts/test-cross-transport-controls.sh` checks the controls script's
+argument handling and gated target against fake `cargo`, `python` and `rg`,
+with no bridge sources.
 
 ## Remaining gaps
 
 These are the known ways a heavy build can still reach the system disk or skip
 the queue on a machine with a policy, with the proposed project-scoped fix.
 
-- **`buildctl bridge deploy`.** It builds a release binary in a fresh worktree
-  of the deploy ref, with its own `CARGO_TARGET_DIR` under
-  `~/.local/state/build-dev/builds/`, inside a systemd worker that no gate
-  is an ancestor of. For a ref that contains `.cargo/config.toml`, the guard
-  refuses that build: the deploy stops before installing anything, and the
-  running bridge is untouched. For an older ref, the build bypasses the
-  guard and writes to the system disk as before. Proposed fix: when a policy is
-  installed, buildctl's worker runs its cargo through the deploy worktree's
-  `scripts/heavy-build.sh`, with a stable per-environment target (a
-  checkout-key override such as `buildctl/<env>`), and stages the binary from
-  `BUILD_HEAVY_CARGO_TARGET_DIR`. Until that lands, deploy refs with this change
-  only from a machine without a policy, or after that fix.
+- **`cargo -j N` overrides the job cap.** The gate sets `CARGO_BUILD_JOBS=1`,
+  but an explicit `-j`/`--jobs` on the command line wins. Output still stays
+  on the drive and the run is still serialized; only its parallelism (and
+  peak memory) grows. Nothing in this repository passes `-j` under the gate.
 - **`RUSTC_WRAPPER` in the environment** overrides the config's wrapper, and
   `--config build.rustc-wrapper=...` does too. Nothing in this repository sets
   either. A deliberate bypass is out of scope, but the gate already replaces
   both with its own environment.
+- **Old refs deployed by an old buildctl.** The deploy worker is confined only
+  when the operator checkout it runs from carries this change. Run deploys
+  from an up-to-date checkout (the AGENTS.md pre-rollout checks already
+  require `tools/buildctl` to match `origin/dev`).
 - **Cargo run from outside the checkout.** Cargo looks for
   `.cargo/config.toml` from the working directory up, not from
   `--manifest-path`, so `cargo build --manifest-path <repo>/bridge/Cargo.toml`
@@ -161,13 +195,10 @@ the queue on a machine with a policy, with the proposed project-scoped fix.
 - **Container builds.** The bridge image build context is `bridge/`, so the
   root `.cargo/config.toml` is not in it. Image builds don't run on a policy
   machine today.
-- **Scripts with a fixed scratch target.** `scripts/bridge-cross-transport-controls.sh`
-  and the HTTP qualification harness (`scripts/bridge-http-qualification/`) set
-  `CARGO_TARGET_DIR` under `~/Projects/.agent-scratch/<task>` and the harness
-  sets `CARGO_BUILD_JOBS=8` for its child. Run through the gate, they are
-  queued and space-checked, but their output lands there, not in the gated
-  target. Proposed fix: take `BUILD_HEAVY_CARGO_TARGET_DIR` when it is set, as
-  `scripts/build-bridge.sh` now does.
+- **Ungated scratch-target scripts.** Run ungated, the controls script and
+  the qualification harness still default to their own scratch target (and
+  the controls script to eight jobs). On a policy machine the guard refuses
+  those compiles; run them through the gate.
 - **Nothing reclaims the heavy root.** Bridge reclaim cleans `target`,
   `node_modules`, `.venv` and `dist` inside workspaces only. One target per
   checkout accumulates under `<heavy root>/cargo-target/` after its workspace

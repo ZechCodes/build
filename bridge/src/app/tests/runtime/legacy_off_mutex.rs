@@ -157,14 +157,26 @@ async fn scoped_term_attach_answers_while_a_device_writer_waits() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_frame_answers_while_a_device_writer_waits() {
     let f = Fixture::new().with_shell();
+    let (sender, _pushes, _key) = SessionSender::observable("s-closing");
+    let screens = f.state.lock().unwrap().session_registry.screen_handles();
+    let [screen] = screens.as_slice() else {
+        panic!("one shell screen: {}", screens.len());
+    };
+    screen.attach(&sender, None);
+    assert_eq!(screen.attached(), 1);
     let closed = f.behind_waiter(
-        SessionSender::detached("s-closing"),
+        sender,
         Frame {
             frame_type: crate::transport::CLOSE_FRAME_TYPE.into(),
             ..req("", json!({}))
         },
     );
     assert_eq!(closed["ok"], true, "{closed}");
+    assert_eq!(
+        screen.attached(),
+        0,
+        "the closed session left the screen off the published tab index"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

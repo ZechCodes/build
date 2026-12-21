@@ -7,7 +7,9 @@
 //! roster and conversation, shares each quiet workspace it lists and takes
 //! each task it notes. An unsettled registry, an unresolved owner or a
 //! project agent that would have to be made or bound falls back to exclusive
-//! Device, where the digest provisions as it always has.
+//! Device, where the digest provisions as it always has. So does a section
+//! that would reconcile device-wide state: settlement dropping the record of a
+//! removed workspace, or a digest forgetting the day of a removed project.
 
 use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet, ScopeSetBuilder};
 use crate::app::{AppGuard, AppMutex, AppState};
@@ -32,6 +34,9 @@ impl AppState {
         measured: &[(Subject, LifecycleRecord)],
         now_ms: i64,
     ) -> Option<ScopeSet> {
+        if self.holds_removed_workspace_records() {
+            return None;
+        }
         let mut claims = device_read();
         for (subject, record) in measured {
             if self.workspaces.get(&subject.workspace_id).is_none() {
@@ -54,6 +59,9 @@ impl AppState {
         let Some((_, owed)) = self.owed_idle_digests(now_ms, policy) else {
             return Some(claims.build());
         };
+        if self.remembers_removed_project_digests() {
+            return None;
+        }
         for (project_id, quiet) in owed.iter().filter(|(_, quiet)| !quiet.is_empty()) {
             claims = self.project_agent_claims(claims, project_id)?;
             for listed in quiet {
@@ -64,6 +72,25 @@ impl AppState {
             }
         }
         Some(claims.build())
+    }
+
+    /// Settlement drops these records: a device-wide reconcile, which needs
+    /// exclusive Device.
+    fn holds_removed_workspace_records(&self) -> bool {
+        self.workspace_lifecycle
+            .keys()
+            .any(|workspace_id| self.workspaces.get(workspace_id).is_none())
+    }
+
+    /// A due digest forgets these days: a device-wide reconcile, which needs
+    /// exclusive Device.
+    fn remembers_removed_project_digests(&self) -> bool {
+        self.idle_digest_sent.keys().any(|project_id| {
+            !self
+                .projects
+                .iter()
+                .any(|project| &project.id == project_id)
+        })
     }
 
     /// The project agent a digest goes to, when it needs neither making nor

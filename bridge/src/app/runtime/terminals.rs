@@ -733,18 +733,35 @@ impl AppState {
         poll_interval: Duration,
     ) {
         tokio::spawn(async move {
-            let mut skips = BusySkips::default();
+            let mut sweep_skips = BusySkips::default();
+            let mut capture_skips = BusySkips::default();
             loop {
                 tokio::time::sleep(poll_interval).await;
                 let sweeping = Arc::clone(&state);
-                let wait = skips.wait();
-                let ran = off_the_workers(move || {
-                    AppState::sweep_idle_within(&sweeping, quiet_threshold, wait)
+                (sweep_skips, capture_skips) = off_the_workers(move || {
+                    AppState::idle_monitor_tick(
+                        &sweeping,
+                        quiet_threshold,
+                        &mut sweep_skips,
+                        &mut capture_skips,
+                    );
+                    (sweep_skips, capture_skips)
                 })
                 .await;
-                skips.record(ran);
             }
         });
+    }
+
+    /// One tick of [`Self::spawn_idle_monitor`], recording its outcome in
+    /// the loop's run counters.
+    fn idle_monitor_tick(
+        state: &Arc<AppMutex>,
+        quiet_threshold: Duration,
+        sweep_skips: &mut BusySkips,
+        _capture_skips: &mut BusySkips,
+    ) {
+        let ran = Self::sweep_idle_within(state, quiet_threshold, sweep_skips.wait());
+        sweep_skips.record(ran);
     }
 
     /// One tick of the idle monitor that skips a busy device.
@@ -780,12 +797,26 @@ impl AppState {
         for capture_id in routers {
             eprintln!("idle monitor: the router on {capture_id} stopped");
         }
+        #[cfg(test)]
+        AFTER_IDLE_SWEEP.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
         // Asked with the lock RELEASED: a terminal answers this off its
         // harness's transcript tree, which is a filesystem read. A busy
         // device skips it; the next tick asks again.
         capture_conversation_names_within(state, wait);
         true
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs on the sweeping thread between the idle sweep's guard and the
+    /// name capture's.
+    static AFTER_IDLE_SWEEP: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Live reads sample the latest completed resize.
@@ -1237,5 +1268,104 @@ mod idle_monitor_tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].starts_with("app_lock_hold=agent.idle_monitor.sweep/250.0 cpu_ms="));
         assert!(lines[1].starts_with("app_lock_hold=agent.self_report.capture/250.0 cpu_ms="));
+    }
+
+    /// A narrow hold with a whole-device writer queued behind it, so a guard
+    /// asked for now would queue. The hold ends on `release`, or after a
+    /// second so a capture that waits is granted.
+    struct Contention {
+        release: std::sync::mpsc::Sender<()>,
+        holder: std::thread::JoinHandle<()>,
+        waiter: std::thread::JoinHandle<()>,
+    }
+
+    impl Contention {
+        fn start(state: &Arc<AppMutex>) -> Self {
+            use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+            let (held_tx, held) = std::sync::mpsc::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let holding = Arc::clone(state);
+            let holder = std::thread::spawn(move || {
+                let hold = ScopeSet::builder()
+                    .exclusive(
+                        &OwnerChain::project("idle-monitor-hold"),
+                        ScopeLevel::Project,
+                    )
+                    .build();
+                let reservation = holding
+                    .scopes()
+                    .try_reserve("idle-monitor.hold", hold)
+                    .expect("the narrow hold is free");
+                held_tx.send(()).unwrap();
+                let _ = released.recv_timeout(Duration::from_secs(1));
+                drop(reservation);
+            });
+            held.recv().unwrap();
+            let waiting = Arc::clone(state);
+            let waiter = std::thread::spawn(move || {
+                drop(waiting.lock().unwrap_or_else(|error| error.into_inner()));
+            });
+            state.scopes().wait_for_queue_len(1);
+            Self {
+                release,
+                holder,
+                waiter,
+            }
+        }
+
+        fn end(self) {
+            let _ = self.release.send(());
+            self.holder.join().unwrap();
+            self.waiter.join().unwrap();
+        }
+    }
+
+    /// The name capture keeps its own run of skips: while the sweep's guard
+    /// is granted every tick and the capture's keeps coming back busy, the
+    /// capture waits on the tick after its fifth skip.
+    #[test]
+    fn name_capture_waits_after_its_own_skip_limit_while_the_sweep_runs() {
+        use crate::app::runtime::busy_ticks::SKIP_LIMIT;
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+        let contentions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let contending = Arc::clone(&state);
+        let started = std::rc::Rc::clone(&contentions);
+        AFTER_IDLE_SWEEP.with(|hook| {
+            hook.replace(Some(Box::new(move || {
+                started.borrow_mut().push(Contention::start(&contending));
+            })));
+        });
+        let (mut sweep_skips, mut capture_skips) = (BusySkips::default(), BusySkips::default());
+        let mut swept = Vec::new();
+        let mut captured = Vec::new();
+        for _ in 0..=SKIP_LIMIT + 1 {
+            let lines = crate::timing::capture_raw_holds_for_test(|| {
+                AppState::idle_monitor_tick(
+                    &state,
+                    Duration::from_secs(600),
+                    &mut sweep_skips,
+                    &mut capture_skips,
+                );
+            });
+            for contention in contentions.borrow_mut().drain(..) {
+                contention.end();
+            }
+            let held = |callsite: &str| {
+                lines
+                    .iter()
+                    .any(|line| line.starts_with(&format!("app_lock_hold={callsite}/")))
+            };
+            swept.push(held("agent.idle_monitor.sweep"));
+            captured.push(held("agent.self_report.capture"));
+        }
+        AFTER_IDLE_SWEEP.with(|hook| hook.replace(None));
+        assert!(swept.iter().all(|ran| *ran), "every sweep ran: {swept:?}");
+        let mut expected = vec![false; SKIP_LIMIT as usize];
+        expected.extend([true, false]);
+        assert_eq!(
+            captured, expected,
+            "the capture waits on the tick after its fifth skip"
+        );
     }
 }

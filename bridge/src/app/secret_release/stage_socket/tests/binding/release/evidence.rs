@@ -1,5 +1,29 @@
 use super::*;
 use crate::app::AppMutex;
+use crate::changes::ChangeBus;
+use crate::carrier::OutboundEnvelope;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+/// The pushes a session has received once the secrets change reached it.
+pub(super) async fn pushes_through_secrets(
+    changes: &ChangeBus,
+    pushes: &mut UnboundedReceiver<OutboundEnvelope>,
+    key: &str,
+) -> Vec<Value> {
+    changes.flush();
+    let mut delivered = Vec::new();
+    while let Ok(frame) = pushes.try_recv() {
+        delivered.push(SessionSender::decrypt_push(key, &frame));
+    }
+    delivered
+}
+
+fn carries_secrets(push: &Value) -> bool {
+    push["type"] == "secrets.changed"
+        || push["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["kind"] == "secrets"))
+}
 
 pub(super) async fn scoped_reads(
     repo: &Path,
@@ -166,10 +190,7 @@ pub(super) fn sweep(store: &Store, repo: &Path, pushes: &[Value]) {
         assert_no_marker(store, marker);
     }
     assert_eq!(counts(store)[..4], [1, 1, 3, 3]);
-    assert!(pushes.iter().any(|push| push["type"] == "secrets.changed"
-        || push["items"]
-            .as_array()
-            .is_some_and(|items| { items.iter().any(|item| item["kind"] == "secrets") })));
+    assert!(pushes.iter().any(carries_secrets));
     assert_clean(&serde_json::to_vec(pushes).unwrap());
 
     assert!(

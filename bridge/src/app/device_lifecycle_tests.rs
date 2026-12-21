@@ -297,9 +297,10 @@ fn lifecycle_observation_branch_change_marks_before_manifest_and_publishes_then_
 fn lifecycle_observation_unrelated_git_job_does_not_hold_an_existing_marker() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
-    app.defer_git_work(UnrelatedGitFixture, |_, _| Ok(json!({})), &json!({}), true)
+    let reply = app
+        .defer_git_work(UnrelatedGitFixture, |_, _| Ok(json!({})), &json!({}), true)
         .unwrap();
-    let job = app.take_deferred().unwrap();
+    let job = app.claim_returned(reply);
     app.mark_device_lifecycle_dirty().unwrap();
     app.settle_device_lifecycle();
     assert_registry_ready(&store);
@@ -334,8 +335,10 @@ impl crate::app::git::deferred::DeferredGitWork for RefusedRegistryHandoff {
     }
     fn invalidate(&self, _: &mut AppState) {}
     fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
-        app.defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
+        let reply = app
+            .defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
             .unwrap();
+        app.park_reply(reply);
         Err("synthetic refused registry handoff".into())
     }
 }

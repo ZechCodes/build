@@ -1240,10 +1240,6 @@ fn wants_tracking(action: &BridgeAction) -> bool {
     }
 }
 
-/// Whether this write left the task finished, by being the move, the close or
-/// the filing that put it there. Tracking ends with the work (#444), so `track`
-/// on such a write is not honoured: following starts again only on a task
-/// somebody acts on later.
 /// A deferred write has no answer yet, so the follow-ups that read one
 /// (tracking, watching, assignment delivery) have nothing to act on: the
 /// deferral goes straight back to the caller, as its null placeholder did.
@@ -1255,6 +1251,10 @@ fn split_deferred(reply: Result<VerbReply, String>) -> Result<Result<Value, Stri
     }
 }
 
+/// Whether this write left the task finished, by being the move, the close or
+/// the filing that put it there. Tracking ends with the work (#444), so `track`
+/// on such a write is not honoured: following starts again only on a task
+/// somebody acts on later.
 fn finished_by(action: &BridgeAction, task: &Value) -> bool {
     let finishing = matches!(
         action,

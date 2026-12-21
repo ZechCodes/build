@@ -13,7 +13,9 @@ export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #ro
 
 /** Runs in the page: `page.evaluate(seedChatMenu, { theme, bigCounts })`.
  *  `bigCounts` puts four-digit counts on the surface rows (the wrap check). */
-export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false }) {
+/** `names` renames the project, the workspace and the machine, and a second
+ *  machine (`otherDevice`) makes the bar's device chip show (#203). */
+export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, names = {} }) {
   document.documentElement.dataset.theme = theme;
   const { App } = window.__layoutModules.app;
   const { mountAgentRail } = window.__layoutModules.rail;
@@ -23,7 +25,10 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
   const { greetBridge } = window.__layoutModules.events;
   const deviceId = "menu-device";
   const projectId = "menu-project";
-  App.devices = [{ id: deviceId, name: "This computer", status: "online" }];
+  const { project: projectName = "Build", workspace: workspaceName = "chat-menu-groups",
+    device: deviceName = "This computer", otherDevice = null } = names;
+  App.devices = [{ id: deviceId, name: deviceName, status: "online" },
+    ...(otherDevice ? [{ id: "menu-other-device", name: otherDevice, status: "online" }] : [])];
   App.selectedDeviceId = deviceId;
   const minute = (at) => new Date(Date.UTC(2026, 8, 24, 1, at)).toISOString();
   const many = (count, make) => Array.from({ length: count }, (_, index) => make(index));
@@ -67,9 +72,9 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     { type: "message", data: { id: "m1", sequence: 1, role: "user", body: "Separate the settings from what the agent opened.", created_at: minute(1) } },
     { type: "message", data: { id: "m2", sequence: 2, role: "agent", body: "Reading the menu code now.", created_at: minute(2) } },
   ] });
-  await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: "Build" }]);
+  await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: projectName }]);
   await writeCached({ deviceId, entityId: "", kind: "workspaces", sub: "" }, [
-    { id: "menu-workspace", project_id: projectId, entity_id: "menu-run", name: "chat-menu-groups" },
+    { id: "menu-workspace", project_id: projectId, entity_id: "menu-run", name: workspaceName },
   ].map((workspace) => stampWorkspace(workspace, deviceId)));
   await startFeed();
   window.__menuSettingsAsked = [];
@@ -87,7 +92,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     window.__menuRail?.dispose();
     window.__menuRail = mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "workspace", deviceId, projectId, workspaceId: "menu-workspace", entityId: "menu-run",
-      ...place, hosted: true, call,
+      projectName, ...place, hosted: true, call,
     });
   };
   const call = async (method, params) => {

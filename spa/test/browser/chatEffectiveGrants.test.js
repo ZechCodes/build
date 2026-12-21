@@ -423,6 +423,27 @@ it("keeps a closed grant subview out of the project tab URL after an agent switc
   }, { width: 1280, height: 800 });
 }, 30_000);
 
+it("holds Watch and Secrets together in the chat's ⋮ on a phone", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await page.locator(".rail-head").getByText("Build coordinator", { exact: true }).first().waitFor();
+    await menuCaret(page).click();
+    const conversation = page.locator('.rail-head .rail-surface-menu .mi[data-action^="conversation:"]');
+    await secretsItem(page).waitFor();
+    expect(await conversation.evaluateAll(items => items.map(item => item.dataset.action)))
+      .toEqual(["conversation:watch", "conversation:secrets"]);
+    const watch = page.locator('.rail-head .rail-surface-menu .mi[data-action="conversation:watch"]');
+    expect(await watch.getAttribute("role")).toBe("menuitemcheckbox");
+    expect(["true", "false"]).toContain(await watch.getAttribute("aria-checked"));
+    // The menu scrolls inside itself on a phone: bring the Conversation group
+    // into sight and let the opening motion end before the picture.
+    await watch.evaluate(node => node.scrollIntoView({ block: "center" }));
+    await page.waitForFunction(() => document.getAnimations()
+      .every(animation => animation.effect?.getTiming().iterations === Infinity), null, { timeout: 5000 });
+    await captureLayout(page, "chat-menu-watch-secrets-phone.png");
+  }, { width: 390, height: 844 });
+}, 30_000);
+
 it("opens grants from the ⋮ menu by keyboard and restores focus to the ⋮ from project settings", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, {

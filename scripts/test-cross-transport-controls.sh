@@ -13,8 +13,30 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REAL_REPO=$(cd -- "$SCRIPT_DIR/.." && pwd)
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/cross-transport-controls-test.XXXXXX")
-trap 'rm -rf -- "$WORK"' EXIT
+TMP_ROOT=$(realpath -e -- "${TMPDIR:-/tmp}")
+WORK=$(mktemp -d "$TMP_ROOT/cross-transport-controls-test.XXXXXX")
+# Every path this test creates, changes or removes lies under WORK. Refuse to
+# go on unless WORK is the fresh mktemp directory it should be.
+case "$WORK" in
+    "$TMP_ROOT"/cross-transport-controls-test.??????) ;;
+    *) printf 'unexpected scratch root %s\n' "${WORK:-<empty>}" >&2; exit 2 ;;
+esac
+[ -d "$WORK" ] && [ ! -L "$WORK" ] || { printf 'scratch root %s is not a directory\n' "$WORK" >&2; exit 2; }
+# Removes only paths strictly inside WORK.
+remove_in_work() {
+    for target in "$@"; do
+        case "$target" in
+            "$WORK"/?*) rm -rf -- "$target" ;;
+            *) printf 'refusing to remove %s outside %s\n' "${target:-<empty>}" "$WORK" >&2; exit 2 ;;
+        esac
+    done
+}
+cleanup() {
+    case "$WORK" in
+        "$TMP_ROOT"/cross-transport-controls-test.??????) rm -rf -- "$WORK" ;;
+    esac
+}
+trap cleanup EXIT
 
 FIXTURE="$WORK/repo"
 SCRATCH="$WORK/scratch"
@@ -85,8 +107,7 @@ PRISTINE=$(tree_digest)
 REAL_BEFORE=$(real_bridge_digest)
 
 run_controls() {
-    rm -f -- "$CALLS" "$BASH_COUNT"
-    rm -rf -- "$SCRATCH"
+    remove_in_work "$CALLS" "$BASH_COUNT" "$SCRATCH"
     : > "$WORK/out"
     status=0
     # The timeout is only a backup for the fixture's invocation cap.
@@ -109,7 +130,7 @@ if [ "$status" -eq 97 ] && [ "$runs" -eq "$BASH_CAP" ] && [ "$elapsed" -lt 10 ] 
 else
     fail "fixture cap stops a self-recursing fake" "exit $status after ${elapsed}s and $runs runs"
 fi
-rm -f -- "$WORK/recurse.sh" "$WORK/recursions"
+remove_in_work "$WORK/recurse.sh" "$WORK/recursions"
 
 # Malformed and unknown arguments: refused with usage before any side effect.
 while IFS= read -r case_args; do
@@ -192,7 +213,7 @@ else
         fail "regression drill: a disabled check is caught, and only fakes ran" "exit $status; calls: $(calls)"
     fi
 fi
-rm -f -- "$MUTANT"
+remove_in_work "$MUTANT"
 
 if [ "$(real_bridge_digest)" = "$REAL_BEFORE" ]; then
     pass "the real bridge tree is untouched"

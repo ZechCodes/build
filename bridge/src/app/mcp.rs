@@ -258,6 +258,7 @@ pub(in crate::app) async fn apply_off_the_socket(
     turn: &mut Turn,
     mut deferred: DeferredJob,
 ) -> Result<Value, String> {
+    let dispatch_scope = deferred.dispatch_scope();
     loop {
         let waiting = WaitTimer::start();
         let (done, pool_wait) = turn
@@ -277,7 +278,7 @@ pub(in crate::app) async fn apply_off_the_socket(
             done,
         ) {
             DeferredNext::Answered(answer) => return answer,
-            DeferredNext::Again(next) => deferred = next,
+            DeferredNext::Again(next) => deferred = next.under(dispatch_scope.clone()),
         }
     }
 }
@@ -665,7 +666,7 @@ impl AppState {
         } else {
             eprintln!("on_agent_done: unknown entity {entity_id}");
         }
-        self.take_deferred()
+        self.take_deferred().map(DeferredJob::under_entered_grant)
     }
 
     /// Route a report while retaining the authenticated actor long enough to
@@ -827,7 +828,11 @@ impl AppState {
         if answered.is_err() {
             self.drop_turns_queued_since(queued_before);
         }
-        let deferred = self.take_deferred();
+        #[cfg(test)]
+        if let Some(work) = self.mcp_deferral_probe.take() {
+            self.deferred_work = Some(work);
+        }
+        let deferred = self.take_deferred().map(DeferredJob::under_entered_grant);
         self.settle_device_lifecycle();
         (answered, deferred)
     }

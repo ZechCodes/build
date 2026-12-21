@@ -1,5 +1,6 @@
 use crate::api::ApiError;
 use crate::app::runtime::lifecycle::{LifecycleOutcome, WorktreeLifecycleJob};
+use crate::app::scopes::ScopeSet;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
@@ -131,6 +132,7 @@ pub(in crate::app) struct DeferredJob {
     work: Result<DeferredWork, &'static str>,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+    dispatch_scope: Option<Arc<ScopeSet>>,
 }
 
 impl DeferredJob {
@@ -143,7 +145,31 @@ impl DeferredJob {
             ),
             check: self.check,
             filesystem: self.filesystem,
+            dispatch_scope: self.dispatch_scope,
         }
+    }
+
+    /// Settle under the grant entered on this thread, which an MCP tool was
+    /// dispatched with. A device grant leaves settlement on the device.
+    pub(in crate::app) fn under_entered_grant(self) -> Self {
+        let scope = crate::app::scopes::entered_set()
+            .filter(|set| !set.includes(&ScopeSet::legacy_exclusive()));
+        self.under(scope)
+    }
+
+    /// Carry a grant to the next stage of the same work. Work that changes
+    /// the device registry keeps none: settling it reconciles the registry
+    /// once the last such job ends, and that needs exclusive Device whatever
+    /// grant dispatched it. Checked per stage, since a later stage can be
+    /// registry work when the first was not.
+    pub(in crate::app) fn under(mut self, scope: Option<Arc<ScopeSet>>) -> Self {
+        let registry = matches!(&self.work, Ok(work) if work.changes_device_registry());
+        self.dispatch_scope = scope.filter(|_| !registry);
+        self
+    }
+
+    pub(in crate::app) fn dispatch_scope(&self) -> Option<Arc<ScopeSet>> {
+        self.dispatch_scope.clone()
     }
 }
 
@@ -153,6 +179,7 @@ pub(in crate::app) struct DeferredDone {
     outcome: DeferredOutcome,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+    dispatch_scope: Option<Arc<ScopeSet>>,
 }
 
 impl DeferredDone {
@@ -189,7 +216,22 @@ impl DeferredDone {
                 }
             }
         }
-        timer.lock(state)
+        self.lock_dispatch_scope(state, timer)
+    }
+
+    /// Re-reserve the grant the work was dispatched with; with none, or when
+    /// it cannot be reserved, the device.
+    fn lock_dispatch_scope<'a>(
+        &self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+    ) -> crate::timing::LockedFor<'a, AppState> {
+        let Some(scope) = &self.dispatch_scope else {
+            return timer.lock(state);
+        };
+        state
+            .reserve_published(timer, |_| Some(ScopeSet::clone(scope)))
+            .unwrap_or_else(|_| timer.lock(state))
     }
 }
 
@@ -1066,6 +1108,7 @@ impl AppState {
             work,
             check,
             filesystem,
+            dispatch_scope: None,
         })
     }
 

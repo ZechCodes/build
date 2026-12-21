@@ -458,6 +458,11 @@ pub struct AppState {
     /// test holds it through an Arc. Their source preflights cannot relock it.
     #[cfg(test)]
     inline_deferred: bool,
+    /// Test-only work a narrow MCP tool parks after it answers, so the
+    /// settlement path runs for a deferral no live narrow tool makes yet.
+    /// #127 replaces it with a real narrow tool's deferral once setters return jobs.
+    #[cfg(test)]
+    mcp_deferral_probe: Option<DeferredWork>,
     /// Project-list-only gate, kept separate so a lifecycle test's global git
     /// gate does not also stop the unrelated project.list probe it uses to
     /// prove the mutex is free.
@@ -977,6 +982,8 @@ impl AppState {
             off_lock_review_observation_loaded: None,
             #[cfg(test)]
             inline_deferred: false,
+            #[cfg(test)]
+            mcp_deferral_probe: None,
             #[cfg(test)]
             off_lock_project_list_gate: None,
             #[cfg(test)]

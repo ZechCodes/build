@@ -3,15 +3,17 @@
 use super::*;
 use crate::app::git::deferred::{DeferredGit, DeferredGitWork};
 use crate::app::mcp::{
-    authenticated_mcp_owner, handle_coding_mcp_frame, AddressedSession, ControlPlane,
-    McpConversationGeneration, Turn as ControlTurn, MCP_CONTROL_METHOD,
+    authenticated_mcp_owner, handle_authenticated_mcp_frame, handle_coding_mcp_frame,
+    AddressedSession, ControlPlane, McpConversationGeneration, Turn as ControlTurn,
+    MCP_CONTROL_METHOD,
 };
 use crate::app::runtime::agents::scoped::agent_set;
-use crate::app::scopes::{Reservation, ScopeSet};
+use crate::app::scopes::{Reservation, ScopeKey, ScopeMode, ScopeSet};
 use crate::app::tests::tracker::{filed, tracked};
 use crate::app::tests::tracker_tools::coding_agent;
 use crate::app::DeferredWork;
 use crate::mcp::BridgeAction;
+use crate::store::Store;
 use crate::timing::FrameClock;
 use std::sync::mpsc::{Receiver, Sender};
 
@@ -24,6 +26,7 @@ struct Settling {
     _home: tempfile::TempDir,
     _root: tempfile::TempDir,
     state: Arc<AppMutex>,
+    store: Store,
     clock: Arc<FrameClock>,
     plane: Arc<ControlPlane>,
     caller: ScopeSet,
@@ -91,10 +94,12 @@ impl Settling {
         app.initialize_read_context();
         let (caller, unrelated) = (agent_grant(&app, &caller), agent_grant(&app, &unrelated));
         let (clock, plane) = (Arc::clone(&app.frame_clock), ControlPlane::new(&app));
+        let store = app.store.as_ref().unwrap().clone();
         Self {
             _home: home,
             _root: root,
             state: app.shared(),
+            store,
             clock,
             plane,
             caller,
@@ -116,6 +121,16 @@ impl Settling {
     /// Send the frame through the socket path and wait for its deferral to
     /// arrive off the lock.
     fn dispatch(&self) -> Receiver<Option<Value>> {
+        self.send(false)
+    }
+
+    /// The same frame through the whole authenticated handler, which ends
+    /// the frame after its delivery drain.
+    fn dispatch_authenticated(&self) -> Receiver<Option<Value>> {
+        self.send(true)
+    }
+
+    fn send(&self, authenticated: bool) -> Receiver<Option<Value>> {
         let (answered, answers) = std::sync::mpsc::channel();
         let (state, plane, frame, generation) = (
             Arc::clone(&self.state),
@@ -131,12 +146,38 @@ impl Settling {
                 .unwrap()
                 .block_on(async {
                     let mut turn = ControlTurn::take(&plane, &timer).await;
+                    if authenticated {
+                        return handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn)
+                            .await;
+                    }
                     handle_coding_mcp_frame(&state, &frame, &generation, &timer, &mut turn).await
                 });
             let _ = answered.send(reply);
         });
         self.arrival.recv_timeout(ANSWER).expect("the deferral ran");
         answers
+    }
+
+    /// Leave a registry change pending under `set` alone, as narrow work
+    /// beside the parked tool would.
+    fn mark_dirty_under(&self, set: &ScopeSet) {
+        let timer = self.clock.frame("test.mark_dirty");
+        let app = self
+            .state
+            .reserve_dispatch(&timer, || Some(set.clone()))
+            .unwrap();
+        assert!(!app
+            .reservation()
+            .covers(&ScopeKey::Device, ScopeMode::Exclusive));
+        app.mark_device_lifecycle_dirty().unwrap();
+    }
+
+    /// Read from the store, not the app: taking the app lock settles too.
+    fn registry_marked(&self) -> bool {
+        let markers = self.store.writer().device_registry_markers().unwrap();
+        markers
+            .iter()
+            .any(|(kind, key, _)| kind == "registry" && key == "lifecycle")
     }
 }
 
@@ -213,4 +254,32 @@ fn deferred_mcp_registry_work_settles_under_the_device() {
     );
     drop(held);
     settled(answers.recv_timeout(ANSWER).unwrap());
+}
+
+#[test]
+fn narrow_mcp_dispatch_leaves_its_reconcile_to_a_device_settle() {
+    let fixture = Settling::new();
+    // Held from before dispatch: Device waits for it, the narrow tool does not.
+    let held = fixture.hold(&fixture.unrelated);
+    let answers = fixture.dispatch_authenticated();
+    // Dirty only once admitted, so the tool keeps its narrow grant.
+    fixture.mark_dirty_under(&fixture.caller);
+    assert!(fixture.registry_marked());
+    fixture.release.send(()).unwrap();
+    let reply = answers.recv_timeout(ANSWER);
+    let reconciled_under_the_narrow_grant = !fixture.registry_marked();
+    drop(held);
+    settled(reply.expect("the tool waited for an unrelated agent's grant"));
+    assert!(
+        !reconciled_under_the_narrow_grant,
+        "the device registry reconciled under the tool's narrow grant"
+    );
+    let deadline = std::time::Instant::now() + ANSWER;
+    while fixture.registry_marked() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the Device settle never reconciled"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

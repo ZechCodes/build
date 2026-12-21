@@ -25,6 +25,11 @@ impl MetadataSubscription {
     pub(super) fn lose_coverage_for_test(&self) {
         self.tree.deliver(rescan());
     }
+    /// Whether the tree still covers everything after following `event`.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn follows_for_test(&self, event: &Event) -> bool {
+        self.tree.update_directories(event)
+    }
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn shares_tree_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.tree, &other.tree)
@@ -167,19 +172,27 @@ impl MetadataTree {
     }
 
     /// Follow directories as they come and go. False when one could not be
-    /// watched, or when the one everything hangs from has gone.
+    /// looked at or watched, or when the one everything hangs from has gone.
     fn update_directories(&self, event: &Event) -> bool {
         let mut covered = true;
         for (index, path) in event.paths.iter().enumerate() {
-            let exists = path.exists();
+            let found = match super::look_at(path) {
+                Ok(found) => found,
+                Err(error) => {
+                    crate::logline::say(format!("watch: metadata {}: {error}", path.display()));
+                    covered = false;
+                    continue;
+                }
+            };
             // Removal can reach us after the same path has already been
             // recreated. Forget the old subtree before adopting its new inode.
-            let removed = removal(&event.kind, index) || !exists;
+            let removed = removal(&event.kind, index) || found.is_none();
+            let directory = found.is_some_and(|metadata| metadata.is_dir());
             if removed {
                 self.forget(path);
                 covered &= *path != self.root;
             }
-            if exists && (removed || super::may_add_a_directory(&event.kind)) {
+            if directory && (removed || super::may_add_a_directory(&event.kind)) {
                 if let Err(error) = self.watch_directory(path) {
                     crate::logline::say(format!("watch: metadata {}: {error}", path.display()));
                     covered = false;

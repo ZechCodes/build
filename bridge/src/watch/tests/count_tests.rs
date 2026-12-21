@@ -293,3 +293,68 @@ fn metadata_that_cannot_be_walked_fails_the_subscription() {
     let (sender, _receiver) = std::sync::mpsc::channel();
     assert!(worktree_metadata::subscribe(&common, sender).is_err());
 }
+
+/// A create event names a child, and a parent that lost search permission
+/// before the event was handled hides it. The child is still there, and
+/// edits beneath it would go unseen, so coverage is lost rather than the
+/// event read as the child having gone.
+#[test]
+fn a_new_directory_that_cannot_be_looked_at_loses_coverage() {
+    let dir = repo();
+    let root = dir.path().canonicalize().unwrap();
+    let Some(locked) = Unsearchable::holding_a_directory(root.join("src/locked")) else {
+        return;
+    };
+    let created = Event::new(EventKind::Create(notify::event::CreateKind::Folder))
+        .add_path(locked.0.join("inner"));
+    let sink = classify_events(&root, vec![created]);
+    assert!(sink.lost(), "the hidden child was taken for gone");
+    assert!(sink.counts_moved());
+}
+
+#[test]
+fn a_new_directory_gone_before_its_event_keeps_coverage() {
+    let dir = repo();
+    let root = dir.path().canonicalize().unwrap();
+    let created = Event::new(EventKind::Create(notify::event::CreateKind::Folder))
+        .add_path(root.join("src/vanished"));
+    let sink = classify_events(&root, vec![created]);
+    assert!(!sink.lost(), "{:?}", sink.lost.lock().unwrap());
+    assert!(sink.counts_moved());
+}
+
+fn metadata_create(path: PathBuf) -> Event {
+    Event::new(EventKind::Create(notify::event::CreateKind::Folder)).add_path(path)
+}
+
+#[test]
+fn metadata_that_cannot_be_looked_at_on_an_event_loses_coverage() {
+    let dir = repo();
+    let repository = committed(dir.path());
+    let common = repository.path().canonicalize().unwrap();
+    let (sender, _receiver) = std::sync::mpsc::channel();
+    let subscription = worktree_metadata::subscribe(&common, sender).unwrap();
+    let Some(locked) = Unsearchable::holding_a_directory(common.join("refs/heads/locked")) else {
+        return;
+    };
+    assert!(
+        !subscription.follows_for_test(&metadata_create(locked.0.join("inner"))),
+        "the hidden ref directory was taken for removed"
+    );
+}
+
+#[test]
+fn metadata_gone_before_its_event_keeps_coverage() {
+    let dir = repo();
+    let repository = committed(dir.path());
+    let common = repository.path().canonicalize().unwrap();
+    let (sender, _receiver) = std::sync::mpsc::channel();
+    let subscription = worktree_metadata::subscribe(&common, sender).unwrap();
+    let vanished = common.join("refs/heads/vanished");
+    assert!(subscription.follows_for_test(&metadata_create(vanished.clone())));
+    std::os::unix::fs::symlink(common.join("refs"), &vanished).unwrap();
+    assert!(
+        subscription.follows_for_test(&metadata_create(vanished)),
+        "a symlink is not followed, and is not a failure"
+    );
+}

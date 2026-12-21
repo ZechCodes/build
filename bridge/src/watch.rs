@@ -295,12 +295,25 @@ fn watch_entry(
 /// a directory, so nothing beneath it can move. Any other failure to read it
 /// leaves edits beneath it unseen.
 fn is_gone(path: &Path) -> bool {
+    look_at(path).is_ok_and(|found| found.is_none_or(|metadata| !metadata.is_dir()))
+}
+
+/// What is at `path` now, without following a symlink (one to a directory is
+/// a file here, as it is to git, and following it could leave the worktree).
+/// `None` once nothing is there; an error when something may be there but
+/// cannot be looked at, so what happens beneath it goes unseen.
+fn look_at(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) => !metadata.is_dir(),
-        Err(error) => matches!(
-            error.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-        ),
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -400,10 +413,13 @@ fn adopt_new_directories<S: ChangeSink>(
         return;
     }
     for path in &event.paths {
-        // `symlink_metadata`: a symlink to a directory is a file here, as it
-        // is to git, and following it could leave the worktree.
-        if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
-            adopter.adopt(path, burst, sink);
+        match look_at(path) {
+            Ok(Some(metadata)) if metadata.is_dir() => adopter.adopt(path, burst, sink),
+            Ok(_) => {}
+            // It may be a directory nobody watches.
+            Err(error) => {
+                sink.note_coverage_lost(&format!("cannot look at {}: {error}", path.display()));
+            }
         }
     }
 }

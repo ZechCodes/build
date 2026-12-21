@@ -4122,7 +4122,9 @@ table (`bridge/src/store/workspace_lifecycle.rs`).
 `workspace.delete` and `workspace.finish` admit under the claims reclaim's
 probe takes: the workspace and every alias overlapping its root, exclusively
 (#10, `app/workspaces/scoped.rs`). A merged Done completes the open tasks
-linking the workspace, so it widens once to its project exclusively. Under the
+linking the workspace, so it widens once to its project exclusively; that wait
+releases the app mutex, so after relocking it refuses a request whose
+authorization has ended. Under the
 guard the claims are resolved again; a grant that no longer matches them is
 refused as busy. An unsettled registry, an unknown workspace or an MCP caller
 falls back to exclusive Device. The settlement keeps the narrow grant as

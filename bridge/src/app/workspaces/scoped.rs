@@ -72,6 +72,12 @@ fn dispatch_removal<'a>(
                     .recompute(state.scopes(), required, None)
                     .expect("unbounded workspace removal reservation");
                 app = timer.lock_reserved(state, wider);
+                if !context.method_is_live(method) {
+                    return (
+                        Err(ApiError::unavailable("request authorization has ended")),
+                        None,
+                    );
+                }
                 let covered = id
                     .and_then(|id| removal_claims(&app, method, id))
                     .is_some_and(|(_, required)| app.reservation().set().includes(&required));

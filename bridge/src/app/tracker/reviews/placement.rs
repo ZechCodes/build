@@ -6,6 +6,20 @@
 //! app when the verb is admitted, which captures the revisions they depend
 //! on. Under the fence, the job compares those revisions, and rereads the
 //! workspace manifest itself, and never touches the app.
+//!
+//! The writer revisions cover only reclaim reservations and pending
+//! directory rows. Two other writer blocks never drop a revision:
+//! a checkout removal's `writer_root` (`checkout_removal_blocks_writers`) and
+//! a workspace being created (`creation_roots`). That is safe only because
+//! every review job is a `DeferredGit` with no footprint of its own, so
+//! `claim_deferred` gives it the device-wide `Footprint::Device` lease. That
+//! lease conflicts with every path, so `workspace_removal_busy` (through
+//! `workspace_filesystem_busy`) refuses to start removing or reclaiming the
+//! workspace while the job runs. A creation root names a workspace that is not
+//! live yet, and admission checked that this one is live. If review jobs
+//! ever claim a path footprint instead, removal can start under a running
+//! job. Each of these blocks then needs a writer revision, and a test that
+//! reserves after admission.
 use super::opening::validate_live_workspace;
 use crate::app::AppState;
 use crate::lifecycle::{PendingRow, PendingState};

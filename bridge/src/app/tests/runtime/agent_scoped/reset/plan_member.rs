@@ -3,6 +3,7 @@
 //! move, still resets under the device.
 use super::*;
 use crate::app::runtime::agents::scoped::agent_set;
+use crate::app::runtime::sessions::McpReadAuthority;
 use crate::app::scopes::Reservation;
 use crate::app::PeersSlot;
 use std::sync::mpsc::Receiver;
@@ -15,6 +16,7 @@ struct PlanReset {
     state: Arc<AppMutex>,
     peers: Arc<PeersSlot>,
     params: Value,
+    authority: McpReadAuthority,
     unrelated: String,
     unrelated_agent: String,
 }
@@ -29,7 +31,7 @@ impl PlanReset {
         let plan = if linked {
             planned_run_in_review(&mut app, "linked plan").0
         } else {
-            file_legacy_task(&mut app, "unlinked plan")
+            drafting_plan(&mut app, "unlinked plan")
         };
         if app.entity_agents(&plan).unwrap().primary().is_none() {
             let added = app.handle(req("agent.add", json!({ "entity_id": plan })));
@@ -43,11 +45,13 @@ impl PlanReset {
         let params = reset_params(&app, &plan, &agent);
         app.initialize_read_context();
         let peers = app.peers_slot();
+        let authority = app.session_registry.mcp_read_authority();
         Self {
             _dir: dir,
             state: app.shared(),
             peers,
             params,
+            authority,
             unrelated,
             unrelated_agent,
         }
@@ -87,6 +91,19 @@ impl PlanReset {
     }
 }
 
+/// A plan drafting in its own workspace, with no implementation yet.
+fn drafting_plan(app: &mut AppState, goal: &str) -> String {
+    let plan_id = file_legacy_task(app, goal);
+    let project_id = app.project_of(&plan_id).unwrap();
+    let orch = app.orch_for(&project_id).unwrap().clone();
+    let store = app.require_store().unwrap().clone();
+    let workspace = orch.prepare_plan_workspace(&plan_id, &store).unwrap();
+    let mut active = app.plans.remove(&plan_id).unwrap();
+    orch.open_plan_drafting(&mut active, workspace).unwrap();
+    app.finish_plan_mutation(plan_id.clone(), active).unwrap();
+    plan_id
+}
+
 #[test]
 fn unlinked_plan_member_reset_never_waits_for_an_unrelated_conversation() {
     let fixture = PlanReset::new(false);
@@ -109,6 +126,13 @@ fn linked_plan_member_reset_still_takes_the_device() {
     assert!(
         reply.recv_timeout(Duration::from_millis(300)).is_err(),
         "a linked plan's reset ran beside an unrelated grant"
+    );
+    // The claim itself waits for the device; settlement's own fallback alone
+    // would let the claim fence and retire beside the unrelated grant.
+    let conversation = fixture.params["conversation_id"].as_str().unwrap();
+    assert!(
+        !fixture.authority.load().is_resetting(conversation),
+        "a linked plan's reset claimed beside an unrelated grant"
     );
     drop(held);
     let reply = reply.recv_timeout(ANSWER).unwrap();

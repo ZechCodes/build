@@ -230,9 +230,7 @@ impl AppState {
     }
     fn apply_finished_project(&mut self, plan: &ProjectDeletionPlan) {
         if plan.delete_tasks {
-            self.task_admission_keys
-                .borrow_mut()
-                .retain(|_, key| key != &plan.project_key);
+            self.retire_task_admission_project(&plan.project_key);
         }
         for id in &plan.run_ids {
             self.runs.remove(id);

@@ -284,6 +284,7 @@ mod rtc;
 mod runtime;
 mod session_control;
 mod shell;
+mod task_admission_overlay;
 mod task_custody;
 mod task_stall_service;
 mod tracker;

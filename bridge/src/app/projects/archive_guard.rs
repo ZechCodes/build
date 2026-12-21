@@ -123,10 +123,9 @@ impl AppState {
     }
 
     fn guard_archived_task(&self, task: &str) -> Result<(), ApiError> {
-        let keys = self.task_admission_keys.borrow();
-        if let Some(id) = keys
-            .get(task)
-            .and_then(|key| self.project_id_for_archive_key(key))
+        if let Some(id) = self
+            .task_admission_key(task)
+            .and_then(|key| self.project_id_for_archive_key(&key))
         {
             self.refuse_archived_project(&id)?;
         }

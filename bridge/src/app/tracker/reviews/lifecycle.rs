@@ -4,10 +4,11 @@ use crate::app::VerbReply;
 mod closing;
 
 use super::observation::ReviewInvalidation;
+use super::placement::PlacementRevision;
 use super::projection;
 use crate::api::v1::reviews::{errors, ReviewVersionParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
+use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::changes::{BoardLists, Kind};
 use crate::reviews::lifecycle::{ReopenHooks, ReopenRequest};
 use crate::reviews::model::{PullRequestStatus, ReviewMode};
@@ -16,7 +17,6 @@ use crate::store::Store;
 use crate::tracker::{Actor, Task};
 use crate::workspace::{Workspace, MANIFEST_FILE};
 use serde_json::{json, Value};
-use std::sync::Weak;
 
 pub(super) fn version(review: &Review, expected: u64) -> Result<(), String> {
     if review.version != expected {
@@ -90,7 +90,7 @@ impl SyncJob {
                     .stored()?
                     .ok_or("unknown PR review")?;
                 version(&review, request.expected_version)?;
-                if self.hooks.state.is_some() {
+                if self.hooks.off_lock {
                     crate::app::scopes::assert_no_reserved_wait("review reopen fences");
                 }
                 crate::reviews::lifecycle::reopen(&self.store, request, &self.hooks)
@@ -120,25 +120,50 @@ impl DeferredGitWork for SyncJob {
     }
 }
 
-/// The deferred claim holds registry mutations until this job settles. Shared
-/// hooks also check live reclaim/placement at every service checkpoint.
+/// The deferred claim holds registry mutations until this job settles. The
+/// live reclaim/placement check runs at admission; every service checkpoint
+/// compares the revisions it captured, under the service's Git fences.
 struct WorkspaceHooks {
-    state: Option<Weak<AppMutex>>,
+    /// Off the app mutex; the synchronous test adapter runs jobs under it.
+    off_lock: bool,
+    placement: Option<Result<PlacementRevision, String>>,
+}
+
+impl WorkspaceHooks {
+    fn unchecked(app: &AppState) -> Self {
+        Self {
+            off_lock: app.self_handle.is_some(),
+            placement: None,
+        }
+    }
+
+    fn checked(app: &mut AppState, workspace: &Workspace) -> Self {
+        let placement = live_checkouts(app, workspace)
+            .and_then(|()| PlacementRevision::checkouts(app, workspace));
+        Self {
+            placement: Some(placement),
+            ..Self::unchecked(app)
+        }
+    }
+}
+
+fn live_checkouts(app: &AppState, workspace: &Workspace) -> Result<(), String> {
+    app.refuse_writers_while_reserved(&workspace.root)?;
+    let current = app
+        .workspaces
+        .get(&workspace.id)
+        .ok_or("restore the original review workspace before reopening")?;
+    check_placement(current, workspace)?;
+    for directory in &workspace.directories {
+        app.refuse_writers_while_reserved(&directory.path)?;
+    }
+    Ok(())
 }
 
 impl ReopenHooks for WorkspaceHooks {
     fn check_workspace(&self, workspace: &Workspace) -> Result<(), String> {
-        if let Some(state) = self.state.as_ref().and_then(Weak::upgrade) {
-            let app = state.lock().map_err(|_| "PR workspace state unavailable")?;
-            app.refuse_writers_while_reserved(&workspace.root)?;
-            let current = app
-                .workspaces
-                .get(&workspace.id)
-                .ok_or("restore the original review workspace before reopening")?;
-            check_placement(current, workspace)?;
-            for directory in &workspace.directories {
-                app.refuse_writers_while_reserved(&directory.path)?;
-            }
+        if let Some(placement) = &self.placement {
+            placement.as_ref().map_err(Clone::clone)?.check()?;
         }
         let bytes =
             std::fs::read(workspace.root.join(MANIFEST_FILE)).map_err(|error| error.to_string())?;
@@ -226,6 +251,7 @@ impl AppState {
                 "workspace_id":review.workspace_id,"recovery":"Restore the original managed workspace before reopening."
             })))?;
         self.refuse_writers_while_reserved(&workspace.root)?;
+        let hooks = WorkspaceHooks::checked(self, &workspace);
         let request = ReopenRequest {
             task_id: params.task_id,
             expected_version: params.expected_version,
@@ -250,9 +276,7 @@ impl AppState {
             project_id,
             workspace_id: review.workspace_id,
             operation: SyncOperation::Reopen(request),
-            hooks: WorkspaceHooks {
-                state: self.self_handle.clone(),
-            },
+            hooks,
         }))
     }
 
@@ -274,9 +298,7 @@ impl AppState {
                 expected_version: params.expected_version,
                 actor,
             },
-            hooks: WorkspaceHooks {
-                state: self.self_handle.clone(),
-            },
+            hooks: WorkspaceHooks::unchecked(self),
         }))
     }
 

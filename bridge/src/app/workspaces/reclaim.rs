@@ -757,6 +757,7 @@ impl AppState {
             paths.push(root.clone());
         }
         let sources = self.filesystem_paths(git_source_paths(workspace));
+        self.writer_revisions.reserve_paths(&paths);
         self.reclaim_reserved.insert(
             workspace_id.to_string(),
             ReclaimReservation {

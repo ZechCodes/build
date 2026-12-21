@@ -331,6 +331,8 @@ pub struct AppState {
     /// Projects one of whose sources is moving; their workers wait (#533).
     source_moves: projects::SourceMoves,
     source_directory_claims: projects::SourceDirectoryClaims,
+    /// Revisions fenced review checks hold against new writer reservations.
+    writer_revisions: workspaces::writer_revisions::WriterRevisions,
     active_deferred_filesystem_jobs: workspaces::filesystem_claims::FilesystemClaims,
     /// Only jobs that can publish project/workspace registry changes fence sync.
     active_device_registry_jobs: usize,
@@ -896,6 +898,7 @@ impl AppState {
             secret_membership_revision: Default::default(),
             source_moves: projects::SourceMoves::default(),
             source_directory_claims: projects::SourceDirectoryClaims::default(),
+            writer_revisions: Default::default(),
             active_deferred_filesystem_jobs: Default::default(),
             active_device_registry_jobs: 0,
             worktrees_root,

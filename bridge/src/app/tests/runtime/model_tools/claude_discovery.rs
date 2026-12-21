@@ -138,7 +138,7 @@ fn discovered_claude_model_is_selectable_from_the_agent_tool() {
     readings.warm();
 
     let rejected = fixture.set(future, None).unwrap_err();
-    assert!(rejected.contains("does not offer it"), "{rejected}");
+    assert!(rejected.contains("does not offer model"), "{rejected}");
     rollout.enabled.store(true, Ordering::Relaxed);
     *clock.lock().unwrap() += READING_TTL;
     readings.warm();

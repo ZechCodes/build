@@ -183,7 +183,7 @@ impl AppState {
                 next.threads.retain_owner_agents(self, owner);
                 Arc::make_mut(&mut next.addresses).retain_owner_agents(self, owner);
             }
-            next.tasks = self.task_read_context();
+            next.tasks = self.task_read_context_after(&previous.tasks);
             next.tasks
                 .retain_live_owners(&previous.tasks, self, Some((owner, saved)));
             next.deleting_project = self.project_deletion_in_progress;
@@ -205,7 +205,7 @@ impl AppState {
                     Arc::make_mut(&mut next.bootstrap).update_owner(self, owner);
                 }
             }
-            next.tasks = self.task_read_context();
+            next.tasks = self.task_read_context_after(&previous.tasks);
             next.scope_owners.refresh_metadata(self);
             next.tasks
                 .retain_saved_owners(&previous.tasks, self, owners);
@@ -224,7 +224,7 @@ impl AppState {
             next.threads.forget_owner(owner);
             next.scope_owners.forget_owner(self, key);
             Arc::make_mut(&mut next.addresses).forget_owner(self, owner);
-            next.tasks = self.task_read_context();
+            next.tasks = self.task_read_context_after(&previous.tasks);
             next.tasks.retain_live_owners(&previous.tasks, self, None);
             next.tasks.forget_live_owner(owner);
             next.mutations = super::mutations::MutationAuthority::capture(self);
@@ -306,12 +306,44 @@ impl AppState {
         });
     }
 
+    /// Task ownership for admission, as the latest overlay publishes it. The
+    /// attach-time seed answers only until the overlay first exists.
+    pub(in crate::app) fn task_admission_keys(&self) -> imbl::HashMap<String, String> {
+        self.read_context.load().as_deref().map_or_else(
+            || self.task_admission_seed.clone(),
+            |context| context.tasks.admission_keys.clone(),
+        )
+    }
+
+    pub(in crate::app) fn task_admission_key(&self, task: &str) -> Option<String> {
+        match self.read_context.load().as_deref() {
+            Some(context) => context.tasks.admission_keys.get(task).cloned(),
+            None => self.task_admission_seed.get(task).cloned(),
+        }
+    }
+
     /// Task commits can add an admission key without publishing any new agent
-    /// or project observations.
-    pub(in crate::app) fn publish_task_admission_keys(&self, keys: &imbl::HashMap<String, String>) {
+    /// or project observations. The overlay is the only record, so a commit
+    /// made before any handler starts it starts it here rather than drop it.
+    pub(in crate::app) fn publish_task_admission(&self, entries: &[(String, String)]) {
+        self.initialize_read_context();
         self.update_read_overlay(|previous| {
             let mut next = previous.clone();
-            next.tasks.admission_keys = keys.clone();
+            for (task, key) in entries {
+                next.tasks.admission_keys.insert(task.clone(), key.clone());
+            }
+            next
+        });
+    }
+
+    /// A finished task deletion retires every key of the deleted project.
+    pub(in crate::app) fn retire_task_admission_project(&self, project_key: &str) {
+        self.initialize_read_context();
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks
+                .admission_keys
+                .retain(|_, key| key.as_str() != project_key);
             next
         });
     }
@@ -322,7 +354,9 @@ impl AppState {
     pub(in crate::app) fn publish_task_admission_for_test(&self, task: &str, key: &str) {
         self.update_read_overlay(|previous| {
             let mut next = previous.clone();
-            next.tasks.admission_keys.insert(task.to_owned(), key.to_owned());
+            next.tasks
+                .admission_keys
+                .insert(task.to_owned(), key.to_owned());
             next
         });
     }
@@ -345,7 +379,7 @@ impl AppState {
         scope_owners.refresh_metadata(self);
         let mut next = ReadContext {
             scope_owners,
-            tasks: self.task_read_context(),
+            tasks: self.task_read_context_after(&previous.tasks),
             threads: previous.threads.clone(),
             addresses,
             bootstrap: Arc::clone(&previous.bootstrap),

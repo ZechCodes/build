@@ -93,7 +93,7 @@ impl AppState {
             sync_project_paths: project_paths.clone(),
             project_paths,
             project_ids,
-            admission_keys: self.task_admission_keys.borrow().clone(),
+            admission_keys: self.task_admission_keys(),
             identities: Default::default(),
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
@@ -102,12 +102,28 @@ impl AppState {
     }
     /// Producer-only capture. Path aliases are resolved here, never by a read.
     pub(in crate::app) fn task_read_context(&self) -> TaskReadContext {
+        self.capture_task_read_context(self.task_admission_keys())
+    }
+
+    /// A producer rebuild keeps the task ownership of the revision it replaces,
+    /// so a retried overlay update never mixes in a sibling's keys.
+    pub(in crate::app) fn task_read_context_after(
+        &self,
+        previous: &TaskReadContext,
+    ) -> TaskReadContext {
+        self.capture_task_read_context(previous.admission_keys.clone())
+    }
+
+    fn capture_task_read_context(
+        &self,
+        admission_keys: imbl::HashMap<String, String>,
+    ) -> TaskReadContext {
         let (project_paths, project_ids) = self.task_project_maps();
         TaskReadContext {
             sync_project_paths: project_paths.clone(),
             project_paths,
             project_ids,
-            admission_keys: self.task_admission_keys.borrow().clone(),
+            admission_keys,
             identities: self.task_identity_context(),
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),

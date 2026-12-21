@@ -313,9 +313,11 @@ pub struct AppState {
         std::collections::HashMap<String, crate::store::ProjectDeletionPlan>,
     project_deletion_retirements: std::collections::HashMap<String, Vec<crate::reaper::Retirement>>,
     deletion_config_write: bool,
-    /// Immutable task ownership for admission; seeded before sharing, published
-    /// with committed task observations. Never consult SQLite from a guard.
-    task_admission_keys: std::cell::RefCell<imbl::HashMap<String, String>>,
+    /// Task ownership the Store held when it was attached, before sharing.
+    /// The read overlay starts from it and is the only source afterwards;
+    /// committed task observations publish there. Never consult SQLite from
+    /// a guard.
+    task_admission_seed: imbl::HashMap<String, String>,
     read_context: read_context::ReadContextSlot,
     committed_entities: transactions::CommittedEntities,
     read_view: read_view::ReadViewSlot,
@@ -881,7 +883,7 @@ impl AppState {
             project_deletion_provisional: Default::default(),
             project_deletion_retirements: Default::default(),
             deletion_config_write: false,
-            task_admission_keys: Default::default(),
+            task_admission_seed: Default::default(),
             read_context: Arc::new(arc_swap::ArcSwapOption::empty()),
             committed_entities: Default::default(),
             read_view: read_view::ReadViewSlot::default(),
@@ -1129,13 +1131,12 @@ impl AppState {
         let config = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         let stored = load_stored_tasks(dir, self.config_loaded_from_disk.then_some(&config))?;
         self.restore_stored_tasks(stored)?;
-        self.task_admission_keys = std::cell::RefCell::new(
-            self.store
-                .as_ref()
-                .expect("attached store")
-                .task_admission_snapshot()
-                .map_err(|e| e.to_string())?,
-        );
+        self.task_admission_seed = self
+            .store
+            .as_ref()
+            .expect("attached store")
+            .task_admission_snapshot()
+            .map_err(|e| e.to_string())?;
         Ok(self)
     }
 

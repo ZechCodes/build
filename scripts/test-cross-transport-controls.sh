@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Offline test for scripts/bridge-cross-transport-controls.sh.
+#
+# The script under test is copied into a disposable fixture repo whose
+# bridge/ holds placeholder files, never real bridge sources. Its scratch is
+# private to this run, and PATH starts with fake cargo, python and rg that
+# only record their calls; the real cargo is not on PATH at all. So even a
+# regressed argument check edits fixture files and calls a fake, and the
+# call log shows it.
+#
+#   bash scripts/test-cross-transport-controls.sh
+set -euo pipefail
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REAL_REPO=$(cd -- "$SCRIPT_DIR/.." && pwd)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/cross-transport-controls-test.XXXXXX")
+trap 'rm -rf -- "$WORK"' EXIT
+
+FIXTURE="$WORK/repo"
+SCRATCH="$WORK/scratch"
+CALLS="$WORK/calls"
+CONTROLS="$FIXTURE/scripts/bridge-cross-transport-controls.sh"
+failures=0
+passes=0
+pass() { passes=$((passes + 1)); printf 'ok   %s\n' "$1"; }
+fail() { failures=$((failures + 1)); printf 'FAIL %s\n     %s\n' "$1" "$2"; }
+
+SOURCES="bridge/src/carrier.rs bridge/src/http/limits.rs bridge/src/execution/session.rs
+bridge/src/http/listener.rs bridge/src/http/runtime.rs bridge/src/liveness.rs
+bridge/src/http/sse_stream.rs bridge/src/http/runtime/tests/subscriptions/cross_transport/load.rs"
+
+mkdir -p "$FIXTURE/scripts" "$WORK/bin"
+cp -- "$SCRIPT_DIR/bridge-cross-transport-controls.sh" "$CONTROLS"
+for source in $SOURCES; do
+    mkdir -p "$FIXTURE/$(dirname "$source")"
+    printf 'placeholder for %s\n' "$source" > "$FIXTURE/$source"
+done
+
+# Fake cargo: records the call and reports the named test as an executed
+# failure (exit 101) carrying every expected-failure message.
+cat > "$WORK/bin/cargo" <<EOF
+#!/bin/sh
+printf 'cargo %s\n' "\$*" >> '$CALLS'
+for arg in "\$@"; do
+    case "\$arg" in cross_transport_*|buffer_reservation_*) name=\$arg ;; esac
+done
+printf 'test %s ... FAILED\n' "\$name"
+printf '%s\n' 'REST must return 200 while all four RTC handlers remain pending' \\
+    'SSE pushes preserve exact sequence without duplicates' \\
+    'exactly three pushes: no trailing duplicate remains queued'
+exit 101
+EOF
+# Fake python: records the call and "mutates" the named fixture file.
+cat > "$WORK/bin/python" <<EOF
+#!/bin/sh
+cat > /dev/null
+printf 'python %s\n' "\$*" >> '$CALLS'
+printf 'mutated %s\n' "\$3" >> "\$2"
+EOF
+printf '#!/bin/sh\nexec grep "$@"\n' > "$WORK/bin/rg"
+chmod +x "$WORK/bin/cargo" "$WORK/bin/python" "$WORK/bin/rg"
+
+tree_digest() { (cd "$FIXTURE" && find bridge -type f -print0 | sort -z | xargs -0 sha256sum); }
+real_bridge_digest() { git -C "$REAL_REPO" status --porcelain -- bridge; }
+PRISTINE=$(tree_digest)
+REAL_BEFORE=$(real_bridge_digest)
+
+run_controls() {
+    rm -f -- "$CALLS"
+    rm -rf -- "$SCRATCH"
+    : > "$WORK/out"
+    status=0
+    env -i HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" TMPDIR="$WORK" \
+        BUILD_CONTROLS_SCRATCH="$SCRATCH" "$@" > "$WORK/out" 2>&1 || status=$?
+}
+calls() { cat -- "$CALLS" 2>/dev/null || true; }
+untouched() { [ ! -e "$CALLS" ] && [ ! -e "$SCRATCH" ] && [ "$(tree_digest)" = "$PRISTINE" ]; }
+
+# Malformed and unknown arguments: refused with usage before any side effect.
+while IFS= read -r case_args; do
+    # shellcheck disable=SC2086 # each line is a word list; '' marks an empty argument
+    eval "set -- $case_args"
+    run_controls bash "$CONTROLS" "$@"
+    if [ "$status" -eq 2 ] && grep -q '^usage:' "$WORK/out" && untouched; then
+        pass "refused before side effects: $case_args"
+    else
+        fail "refused before side effects: $case_args" \
+            "exit $status; calls: $(calls); scratch: $([ -e "$SCRATCH" ] && echo created || echo none); out: $(cat "$WORK/out")"
+    fi
+done <<'CASES'
+--bogus
+''
+-x
+--cargo-env extra
+--cargo-env=1
+--CARGO-ENV
+--one
+--one ''
+--one nope
+--one rtc_admission extra
+--ONE rtc_admission
+rtc_admission
+--one --cargo-env
+--cargo-env --one rtc_admission
+CASES
+
+# --cargo-env, ungated: the scratch target and eight jobs, and nothing else.
+run_controls bash "$CONTROLS" --cargo-env
+if [ "$status" -eq 0 ] && grep -qx "CARGO_TARGET_DIR=$SCRATCH/target" "$WORK/out" &&
+    grep -qx 'CARGO_BUILD_JOBS=8' "$WORK/out" && untouched; then
+    pass "--cargo-env ungated prints the scratch target and changes nothing"
+else
+    fail "--cargo-env ungated prints the scratch target and changes nothing" "exit $status; calls: $(calls); out: $(cat "$WORK/out")"
+fi
+
+# --cargo-env under the gate: the gated target and the gate's single job.
+run_controls BUILD_HEAVY_CARGO_TARGET_DIR="$WORK/gated" CARGO_BUILD_JOBS=1 bash "$CONTROLS" --cargo-env
+if [ "$status" -eq 0 ] && grep -qx "CARGO_TARGET_DIR=$WORK/gated" "$WORK/out" &&
+    grep -qx 'CARGO_BUILD_JOBS=1' "$WORK/out" && untouched; then
+    pass "--cargo-env gated keeps the gated target and one job, changes nothing"
+else
+    fail "--cargo-env gated keeps the gated target and one job, changes nothing" "exit $status; calls: $(calls); out: $(cat "$WORK/out")"
+fi
+
+# Documented invocations still work, against fakes: one control, then all.
+run_controls bash "$CONTROLS" --one rtc_admission
+if [ "$status" -eq 0 ] && grep -q 'rtc_admission: restored and cmp verified' "$WORK/out" &&
+    [ "$(grep -c '^cargo ' "$CALLS")" -eq 1 ] &&
+    grep -q 'cross_transport_rtc_admission_is_bounded_without_starving_rest' "$CALLS" &&
+    [ "$(tree_digest)" = "$PRISTINE" ]; then
+    pass "--one rtc_admission mutates, runs fake cargo once and restores"
+else
+    fail "--one rtc_admission mutates, runs fake cargo once and restores" "exit $status; calls: $(calls); out: $(cat "$WORK/out")"
+fi
+
+run_controls bash "$CONTROLS"
+if [ "$status" -eq 0 ] && [ "$(grep -c 'restored and cmp verified' "$WORK/out")" -eq 13 ] &&
+    [ "$(grep -c '^cargo ' "$CALLS")" -eq 13 ] && [ "$(tree_digest)" = "$PRISTINE" ]; then
+    pass "no argument runs all thirteen controls against fakes and restores"
+else
+    fail "no argument runs all thirteen controls against fakes and restores" "exit $status; calls: $(calls); out: $(cat "$WORK/out")"
+fi
+
+# Regression drill, the #209 incident: an unknown single argument falls
+# through to the full controls. The fixture must catch that, and it must hit
+# only fakes and fixture files.
+MUTANT="$FIXTURE/scripts/controls-without-validation.sh"
+sed 's/^  1) \[\[ \$1 == --cargo-env \]\] || usage; mode=cargo-env ;;$/  1) [[ $1 == --cargo-env ]] \&\& mode=cargo-env ;;/' \
+    "$CONTROLS" > "$MUTANT"
+if cmp -s "$CONTROLS" "$MUTANT"; then
+    fail "regression drill disables the argument check" "sed did not match the one-argument case"
+else
+    run_controls bash "$MUTANT" --bogus
+    if ! untouched && [ "$(grep -c '^cargo ' "$CALLS")" -eq 13 ] && [ "$(tree_digest)" = "$PRISTINE" ]; then
+        pass "regression drill: a disabled check is caught, and only fakes ran"
+    else
+        fail "regression drill: a disabled check is caught, and only fakes ran" "exit $status; calls: $(calls)"
+    fi
+fi
+rm -f -- "$MUTANT"
+
+if [ "$(real_bridge_digest)" = "$REAL_BEFORE" ]; then
+    pass "the real bridge tree is untouched"
+else
+    fail "the real bridge tree is untouched" "$(real_bridge_digest)"
+fi
+
+printf '%s passed, %s failed\n' "$passes" "$failures"
+[ "$failures" -eq 0 ]

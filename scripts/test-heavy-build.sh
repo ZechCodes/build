@@ -402,6 +402,9 @@ for bad_key in ../escape a/../b a/b/c . a/. "a b/c" "/abs/x" ""; do
     expect_refused "BUILD_HEAVY_CHECKOUT_KEY '$bad_key' is refused" "$status" 78 "BUILD_HEAVY_CHECKOUT_KEY"
 done
 
+# The cross-transport controls' gated target, job cap and argument checks are
+# tested offline, against fakes, by scripts/test-cross-transport-controls.sh.
+
 # --- direct cargo: the repo's rustc-wrapper guard ---------------------------------
 # .cargo/config.toml makes cargo run every rustc through rustc-guard.sh. It must
 # refuse an ungated compile on a machine with a policy, and stay out of the way

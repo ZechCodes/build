@@ -207,9 +207,12 @@ test "$status" -eq 1
 
 # Slot 1 is the lock older copies of this helper take, so a gate holding it
 # from another workspace's older checkout still counts against the slots.
+# The holder also lets go once the scratch directory is gone, so a failed run
+# leaves nothing behind.
 hold() {
   # shellcheck disable=SC2016 # expanded by sh
-  flock "$queue" sh -c 'touch "$0/held"; while [ ! -e "$0/release" ]; do sleep 0.1; done' "$1" &
+  flock "$queue" sh -c 'touch "$0/held"
+    while [ -d "$0" ] && [ ! -e "$0/release" ]; do sleep 0.1; done' "$1" &
   holder=$!
   wait_lines "$1/held" 0
 }

@@ -3,7 +3,7 @@ use super::deferred::{FileTarget, PreparedFile};
 use super::{AppState, FileScope};
 use crate::api::v1::git::{FsUploadBeginParams, FsUploadChunkParams, FsUploadIdParams};
 use crate::api::ApiError;
-use crate::app::AppMutex;
+use crate::app::{AppMutex, VerbReply};
 use crate::carrier::{Opening, SessionSender};
 use crate::scoped_upload::{Destination, StagedFile};
 use crate::staging_ledger::StagingLedger;
@@ -226,7 +226,7 @@ impl AppState {
         &mut self,
         params: FsUploadIdParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         // The CAS decides cancellation while the map entry is still present.
         // A finish may have claimed publication after owned_upload's first read.
         self.owned_upload(&params.upload_id, caller)?.try_cancel()?;
@@ -252,7 +252,7 @@ impl AppState {
         &mut self,
         params: FsUploadBeginParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let target = FileTarget::capture(
             self,
             FileScope::parse(&crate::api::v1::WireParams::wire(&params.scope))
@@ -357,7 +357,7 @@ impl AppState {
             self.uploads.remove(&id);
         }
         upload.cancel();
-        self.defer_file(
+        self.park_file(
             vec![upload.root.clone()],
             move || upload.dispose(),
             |_app, ()| Err(error),
@@ -378,7 +378,7 @@ impl AppState {
         self.uploads.get_mut(&id).expect("admitted upload").root = prepared.root.clone();
         let work = upload.clone();
         let ledger = StagingLedger::for_process(&self.state_root);
-        Ok(self.defer_file(
+        Ok(self.park_file(
             vec![prepared.root.clone()],
             move || {
                 #[cfg(test)]
@@ -418,7 +418,7 @@ impl AppState {
         &mut self,
         params: FsUploadChunkParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let upload = self.owned_upload(&params.upload_id, caller)?.clone();
         let target = upload.target.clone();
         Ok(self.prepare_file(target, move |app, _target, prepared| {
@@ -426,7 +426,7 @@ impl AppState {
             app.upload_is_current(&params.upload_id, &upload)?;
             upload.validate_scope(app, &prepared.root)?;
             let work = upload.clone();
-            Ok(app.defer_file(
+            Ok(app.park_file(
                 vec![prepared.root.clone()],
                 move || {
                     let result = write_upload_chunk(&work, &params, &prepared.root);
@@ -463,7 +463,7 @@ impl AppState {
         &mut self,
         params: FsUploadIdParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let upload = self.owned_upload(&params.upload_id, caller)?.clone();
         let mut target = upload.target.clone();
         target.destination = Some(upload.path.clone());
@@ -480,7 +480,7 @@ impl AppState {
             let reopened = app.file_reopen(&target)?;
             let work = upload.clone();
             let root = prepared.root.clone();
-            Ok(app.defer_file(
+            Ok(app.park_file(
                 vec![root.clone()],
                 move || {
                     let result = finish_upload(&work, &root, reopened);

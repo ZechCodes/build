@@ -2,7 +2,7 @@ use super::{reset_files::ResetFiles, AppState, ConversationAddress, ResetScope};
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
 use crate::app::scopes::{self, ScopeKey};
-use crate::app::{model_choice_from, require_str, DigestScope, TabKey};
+use crate::app::{model_choice_from, require_str, DigestScope, TabKey, VerbReply};
 use crate::harness::{AgentSession, HarnessConversationCleanup};
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
 use crate::models::ModelChoice;
@@ -18,7 +18,7 @@ const DELIVERY_BUSY: &str =
 
 impl AppState {
     /// Replace history, keeping every durable identity and ownership link.
-    pub(crate) fn conversation_reset(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn conversation_reset(&mut self, params: &Value) -> Result<VerbReply, String> {
         let entity_id = require_str(params, "entity_id")?;
         let project_id = require_str(params, "project_id")?;
         require_str(params, "agent_id")?;

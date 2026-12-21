@@ -366,9 +366,10 @@ fn git_lock_released_before_app_admission_for_stage() {
     std::fs::write(repo.join("added.txt"), "added\n").unwrap();
     let git = {
         let mut app = state.lock().unwrap();
-        app.git_stage(&json!({"project_id": project, "paths": ["added.txt"]}))
+        let reply = app
+            .git_stage(&json!({"project_id": project, "paths": ["added.txt"]}))
             .unwrap();
-        let Some(DeferredWork::Git(git)) = app.deferred_work.take() else {
+        let Ok(DeferredWork::Git(git)) = reply.into_work() else {
             panic!("stage must defer");
         };
         git

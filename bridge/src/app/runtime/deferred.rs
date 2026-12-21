@@ -1165,6 +1165,18 @@ impl AppState {
         self.claim_deferred(work, None)
     }
 
+    /// Park a stage's returned work in the slot and give back its
+    /// placeholder. For a settle stage, which answers a `Value` and so still
+    /// hands the next stage of its verb on by the slot; it goes with the
+    /// slot.
+    pub(in crate::app) fn park_reply(&mut self, reply: VerbReply) -> Value {
+        let (value, work) = reply.into_parts();
+        if let Some(work) = work {
+            self.deferred_work = Some(work);
+        }
+        value
+    }
+
     pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {
         let check = self.deferred_result_check.take();
         let work = self.deferred_work.take()?;

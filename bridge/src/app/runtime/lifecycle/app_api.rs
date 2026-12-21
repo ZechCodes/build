@@ -4,7 +4,7 @@ use super::runner::bind_lifecycle;
 use super::runner::bind_lifecycle_with_gate;
 use super::runner::{AppReservation, LifecycleOutcome, LifecycleSettlement, WorktreeLifecycleJob};
 use crate::app::conversations::ResetScope;
-use crate::app::{AppState, DeferredWork};
+use crate::app::{AppState, DeferredWork, VerbReply};
 use crate::lifecycle::{PendingRow, WorktreeMutation};
 use serde_json::Value;
 
@@ -27,29 +27,40 @@ impl AppState {
         row: PendingRow,
         task: T,
         settlement: S,
-    ) -> Result<Value, String>
+    ) -> Result<VerbReply, String>
     where
         T: WorktreeMutation,
         S: LifecycleSettlement<T::Output>,
     {
         let job = self.reserve_lifecycle(row, task, settlement)?;
-        self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
-        Ok(Value::Null)
+        Ok(VerbReply::deferred(DeferredWork::Lifecycle(Box::new(job))))
     }
     pub(crate) fn defer_lifecycle_holding<T, S>(
         &mut self,
         row: PendingRow,
         take: impl FnOnce(&mut AppState) -> (T, S),
-    ) -> Result<Value, String>
+    ) -> Result<VerbReply, String>
+    where
+        T: WorktreeMutation,
+        S: LifecycleSettlement<T::Output>,
+    {
+        Ok(VerbReply::deferred(DeferredWork::Lifecycle(Box::new(
+            self.lifecycle_job_holding(row, take)?,
+        ))))
+    }
+
+    fn lifecycle_job_holding<T, S>(
+        &mut self,
+        row: PendingRow,
+        take: impl FnOnce(&mut AppState) -> (T, S),
+    ) -> Result<WorktreeLifecycleJob, String>
     where
         T: WorktreeMutation,
         S: LifecycleSettlement<T::Output>,
     {
         let row = self.reserve_row(row)?;
         let (task, settlement) = take(self);
-        let job = self.lifecycle_job(AppReservation::row_only(row), task, settlement);
-        self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
-        Ok(Value::Null)
+        Ok(self.lifecycle_job(AppReservation::row_only(row), task, settlement))
     }
     /// As [`Self::defer_lifecycle_holding`], settling under `scope` rather
     /// than the device.
@@ -58,16 +69,14 @@ impl AppState {
         row: PendingRow,
         scope: ResetScope,
         take: impl FnOnce(&mut AppState) -> (T, S),
-    ) -> Result<Value, String>
+    ) -> Result<VerbReply, String>
     where
         T: WorktreeMutation,
         S: LifecycleSettlement<T::Output>,
     {
-        self.defer_lifecycle_holding(row, take)?;
-        if let Some(DeferredWork::Lifecycle(job)) = self.deferred_work.as_mut() {
-            job.set_settlement_scope(scope);
-        }
-        Ok(Value::Null)
+        let mut job = self.lifecycle_job_holding(row, take)?;
+        job.set_settlement_scope(scope);
+        Ok(VerbReply::deferred(DeferredWork::Lifecycle(Box::new(job))))
     }
     pub(crate) fn apply_lifecycle(&mut self, outcome: LifecycleOutcome) -> Result<Value, String> {
         outcome.apply(self)

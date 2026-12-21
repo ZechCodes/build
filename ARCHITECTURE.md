@@ -5138,7 +5138,7 @@ catalog seen through what its installed CLI said, and that is what
   resolves `opus`, a separate Latest Opus entry labelled with that version.
   Advertised efforts are intersected with the harness's accepted efforts.
   Known CLI minimums still gate offerings and launch. Context limits are
-  filled from the curated rows where known.
+  filled from the curated rows where known. [Agent SDK ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
 - Codex (`codex`, `codex_app_server`) is asked its own list over a short-lived
   `codex app-server` (`initialize`, then `model/list` with hidden models),
   because only the CLI knows the account's list. The picker gets the unhidden
@@ -5188,8 +5188,10 @@ last successful reading across transient failures. An explicit signed-out or
 non-first-party response revokes the resolved catalog. The periodic sweep watches
 selected profile and credential metadata and the Omarchy account selector.
 A changed or unknown account drops its old discovery and invalidates in-flight
-results. Custom selectors and OS-keychain-only accounts without an observable
-profile are outside discovery coverage. A changed answer is pushed as
+results when the next account observation runs. An idle device usually
+observes local account changes at the next 15-second sweep. Custom selectors
+and OS-keychain-only accounts without an observable profile are outside
+discovery coverage. A changed answer is pushed as
 `models.changed` (`bridge/src/app/model_catalog.rs`).
 
 An explicit Claude model ID remains a pin, including when it leaves the

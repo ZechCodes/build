@@ -9,10 +9,13 @@ mod compaction_wire;
 pub(in crate::app) mod files;
 mod persistence;
 mod settings;
+mod writes;
 pub(in crate::app) use compaction::CompactionPolicies;
 pub(in crate::app) use compaction_wire::ScopeCompaction;
 
 pub(in crate::app) use persistence::isolation_downgrade_note;
+pub(in crate::app) use settings::unlocked_route;
+pub(crate) use writes::ConfigWrites;
 
 /// The harness a bridge nobody has configured creates agents on, and the
 /// answer `settings.get` gives until someone chooses otherwise.

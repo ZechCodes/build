@@ -42,6 +42,9 @@ pub(super) fn config_removal(
         before,
         store: app.store.clone().ok_or("missing deletion store")?,
         path: app.config_path.clone(),
+        // No ConfigWrites slot: admitted under exclusive Device, which waits out
+        // any settings write's Device-shared grant, and settings refuse while
+        // `deletion_config_write` is set.
         writer: app.config_file_writer(),
         failure: DeletionFailure::capture(app),
         revision: app.secret_membership_revision.begin()?,

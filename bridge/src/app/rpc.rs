@@ -530,6 +530,7 @@ pub(in crate::app) type UnlockedRoute =
 
 fn unlocked_route(method: &str) -> Option<UnlockedRoute> {
     crate::app::tracker::scoped::unlocked_route(method)
+        .or_else(|| crate::app::config::unlocked_route(method))
 }
 
 fn reserved_route(method: &str) -> Option<ReservedRoute> {

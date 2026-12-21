@@ -1,6 +1,7 @@
 use super::{reset_files::ResetFiles, AppState, ConversationAddress, ResetScope};
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
+use crate::app::runtime::sessions::ResetFence;
 use crate::app::scopes::{self, ScopeKey};
 use crate::app::{model_choice_from, require_str, DigestScope, TabKey, VerbReply};
 use crate::harness::{harness_for, AgentSession, HarnessConversationCleanup};
@@ -56,8 +57,8 @@ impl AppState {
             // drained after initial validation cannot spawn from old resume data.
             let held = state.reserve_reset_turns(&address, &agents);
             let refusal = held.as_ref().err().cloned();
-            let held = held.ok();
-            let owns_reset_authority = held.is_some();
+            // A refused reset holds no fence, so it never lifts another's.
+            let (fence, held) = held.ok().unzip();
             let completions = state.reset_delivery_completions(&native);
             let native = if refusal.is_none() {
                 state.retire_reset_sessions(native)
@@ -75,13 +76,8 @@ impl AppState {
             };
             let settle = move |state: &mut AppState, outcome: Result<ResetArtifacts, String>| {
                 // Settlement has a new grant. Check every alias before
-                // removing the fence or committing any replacement.
+                // committing any replacement.
                 state.assert_reset_scope(&address.conversation_id, &agents);
-                if owns_reset_authority {
-                    state
-                        .resetting_conversations
-                        .remove(&address.conversation_id);
-                }
                 let outcome = outcome.and_then(|artifacts| {
                     state.commit_conversation_reset(
                         address.clone(),
@@ -100,14 +96,9 @@ impl AppState {
                         state.delivery_queue.restore_conversation(held);
                     }
                 }
-                // Keep independent readers fenced through the complete commit
+                // Keep every reader fenced through the complete commit
                 // (including committed cleanup errors) or failure restoration.
-                // A refused operation never clears another reset's reservation.
-                if owns_reset_authority {
-                    state
-                        .session_registry
-                        .set_mcp_resetting(&address.conversation_id, false);
-                }
+                drop(fence);
                 outcome
             };
             (work, settle)
@@ -406,23 +397,15 @@ impl AppState {
         &mut self,
         address: &ConversationAddress,
         agents: &[Agent],
-    ) -> Result<HeldConversationTurns, String> {
+    ) -> Result<(ResetFence, HeldConversationTurns), String> {
         self.guard_conversation_reservation(address)?;
         self.assert_reset_scope(&address.conversation_id, agents);
-        self.resetting_conversations
-            .insert(address.conversation_id.clone());
-        self.session_registry
-            .set_mcp_resetting(&address.conversation_id, true);
-        if let Err(error) = self.refuse_reset_in_flight(address, agents) {
-            self.resetting_conversations
-                .remove(&address.conversation_id);
-            self.session_registry
-                .set_mcp_resetting(&address.conversation_id, false);
-            return Err(error);
-        }
-        Ok(self
+        let fence = self.session_registry.fence_reset(&address.conversation_id);
+        self.refuse_reset_in_flight(address, agents)?;
+        let held = self
             .delivery_queue
-            .take_conversation(&address.conversation_id))
+            .take_conversation(&address.conversation_id);
+        Ok((fence, held))
     }
 
     fn reset_delivery_completions(&self, native: &[ResetNativeAgent]) -> Vec<DeliveryCompletion> {

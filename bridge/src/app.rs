@@ -550,7 +550,6 @@ pub struct AppState {
     /// Build sent and has not yet measured. See
     /// [`CompactionLedger`](self::runtime::delivery::compaction::CompactionLedger).
     compactions: self::runtime::delivery::compaction::CompactionLedger,
-    resetting_conversations: std::collections::HashSet<String>,
     /// The task each agent's CURRENT turn was dispatched under (spec: Tasks
     /// → Automatic activity).
     ///
@@ -1005,7 +1004,6 @@ impl AppState {
             compact_above_tokens: crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS,
             compaction_policies: config::CompactionPolicies::default(),
             compactions: Default::default(),
-            resetting_conversations: Default::default(),
             dispatched_task: HashMap::new(),
             agent_failures: Default::default(),
             task_completion_authority: HashMap::new(),

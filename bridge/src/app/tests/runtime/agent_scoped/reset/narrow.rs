@@ -167,7 +167,7 @@ fn unrelated_conversation_progresses_while_the_reset_conversation_stays_fenced()
     assert_eq!(free["ok"], true, "{free}");
     {
         let app = fixture.state.lock().unwrap();
-        assert!(app.resetting_conversations.contains(&fixture.canonical));
+        assert!(app.session_registry.reset_fenced(&fixture.canonical));
         assert!(app
             .delivery_queue
             .queued()
@@ -217,7 +217,7 @@ fn assert_stale_reset_changed_nothing(fixture: &Shared, reply: &Value) {
     );
     assert_eq!(fixture.thread_id(), fixture.params["expected_thread_id"]);
     let app = fixture.state.lock().unwrap();
-    assert!(!app.resetting_conversations.contains(&fixture.canonical));
+    assert!(!app.session_registry.reset_fenced(&fixture.canonical));
     let restored = app
         .delivery_queue
         .queued()

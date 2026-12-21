@@ -123,6 +123,20 @@ const SUMMARY_PHASES: [&str; 4] = [
     "board_notification",
 ];
 
+/// After the summary phases and the outcome: the cache install's two
+/// sub-phases, then the off-lock free with its running totals.
+const INSTALL_AND_DROP_FIELDS: [&str; 9] = [
+    "install_claim_ms",
+    "install_claim_cpu_ms",
+    "install_store_ms",
+    "install_store_cpu_ms",
+    "drop_ms",
+    "drop_cpu_ms",
+    "drop_applies_total",
+    "drop_ms_total",
+    "drop_ms_max",
+];
+
 /// Every clock read during the apply advances the test clock by `step_ms`, so
 /// a nonzero step holds the lock past the logging threshold and zero never does.
 fn settle_summary_on_worker(fixture: SummaryFixture, step_ms: u64) -> Vec<String> {
@@ -152,7 +166,7 @@ fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
         .map(|field| field.split_once('=').unwrap())
         .collect::<Vec<_>>();
     let names = fields.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let expected = SUMMARY_PHASES
+    let mut expected = SUMMARY_PHASES
         .iter()
         .flat_map(|phase| {
             [
@@ -161,8 +175,11 @@ fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
             ]
         })
         .collect::<Vec<_>>();
+    expected.push("outcome".to_string());
+    expected.extend(INSTALL_AND_DROP_FIELDS.map(String::from));
     assert_eq!(names, expected, "{line}");
-    for (name, value) in fields {
+    assert_eq!(fields[SUMMARY_PHASES.len() * 2], ("outcome", "inserted"));
+    for (name, value) in fields.into_iter().filter(|(name, _)| *name != "outcome") {
         let parsed = value
             .parse::<f64>()
             .unwrap_or_else(|_| panic!("{name}={value} is not a sample: {line}"));
@@ -172,9 +189,13 @@ fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
 
 #[test]
 fn a_workspace_summary_apply_under_the_hold_threshold_logs_nothing() {
-    assert_eq!(
-        settle_summary_on_worker(SummaryFixture::new(), 0),
-        Vec::<String>::new()
+    let fixture = SummaryFixture::new();
+    // Other tests apply concurrently, so the shared total only bounds below.
+    let before = crate::app::board::disposals_for_test();
+    assert_eq!(settle_summary_on_worker(fixture, 0), Vec::<String>::new());
+    assert!(
+        crate::app::board::disposals_for_test() > before,
+        "a short apply still counts its off-lock free"
     );
 }
 

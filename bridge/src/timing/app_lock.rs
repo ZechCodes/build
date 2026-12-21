@@ -114,9 +114,20 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
         self.unlock()
     }
 
+    /// Release, run `after_release` off the lock, then log the hold. The
+    /// hold's timing ends at release; the log sink sees what the work recorded.
+    pub(crate) fn release_then(mut self, after_release: impl FnOnce()) {
+        self.unlock_then(after_release);
+    }
+
     fn unlock(&mut self) -> Elapsed {
+        self.unlock_then(|| {})
+    }
+
+    fn unlock_then(&mut self, after_release: impl FnOnce()) -> Elapsed {
         let guard = self.guard.take().expect("held until unlock");
         let (held, ()) = guard.finish_hold(self.acquired_at, drop);
+        after_release();
         report_app_lock_hold(self.callsite, held, None, &self.sink);
         held.elapsed
     }

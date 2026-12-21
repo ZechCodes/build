@@ -204,7 +204,7 @@ describe("the task chat's crumb", () => {
     expect(root.textContent).toContain("#42");
   });
 
-  it("has no chip with one device, or before the project is known", () => {
+  it("has no chip for a device with no known name, or before the project is known", () => {
     expect(crumb({ projectName: "Build", deviceName: "" }).querySelector(".chat-head-device")).toBeNull();
     expect(crumb({ deviceName: "Studio" }).querySelector(".chat-head-device")).toBeNull();
   });

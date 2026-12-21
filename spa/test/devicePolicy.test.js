@@ -154,14 +154,16 @@ describe("creationDeviceId", () => {
 describe("shownDeviceName", () => {
   const two = [{ id: "a", name: " Goblin " }, { id: "b", name: "Workshop" }];
 
-  it("names the conversation's device when there are devices to tell apart", () => {
+  it("names the conversation's device, the account's only one included", () => {
     expect(shownDeviceName(two, "a")).toBe("Goblin");
     expect(shownDeviceName(two, "b")).toBe("Workshop");
+    expect(shownDeviceName([{ id: "a", name: "Goblin" }], "a")).toBe("Goblin");
   });
 
-  it("shows nothing for a single device, an unknown device or no list", () => {
-    expect(shownDeviceName([{ id: "a", name: "Goblin" }], "a")).toBe("");
+  it("shows nothing for an unknown device, a nameless one or no list", () => {
     expect(shownDeviceName(two, "missing")).toBe("");
+    expect(shownDeviceName([{ id: "a" }, { id: "b", name: "  " }], "a")).toBe("");
+    expect(shownDeviceName([{ id: "a" }, { id: "b", name: "  " }], "b")).toBe("");
     expect(shownDeviceName(undefined, "a")).toBe("");
   });
 });

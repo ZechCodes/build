@@ -33,6 +33,7 @@
 import "../styles/tasks.css";
 import "../styles/taskChat.css";
 import { App } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { shownDeviceName } from "./devicePolicy.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
@@ -259,6 +260,8 @@ export function mountTaskChat(host, options) {
     onBridgeGreeted((deviceId) => { if (deviceId === state.deviceId) openingHistory.advance(); }),
     subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask()),
     subscribeCache(projectColumnsAddress(state.deviceId, state.projectId), () => void paintColumnsFromCache()),
+    // The bar's device chip: the list can arrive, or rename, after the chat opens.
+    onDevicesChanged(() => paintIdentity(context())),
     // A reference in a comment becomes a link once the index knows its target.
     subscribeReferenceIndex(() => paint()),
   ];

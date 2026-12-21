@@ -105,12 +105,13 @@ function scopeHtml(scope) {
 
 const deviceLabel = (name) => `Device: ${name}`;
 
-/** Name the machine on the bar's chip, or put the chip away for one machine. */
 /** The compact chip naming the device a conversation is on, after its
- *  project's name. Empty when there is no name to give (one device). */
+ *  project's name. Empty when there is no name to give. */
 export const deviceChipHtml = (name) => (name
   ? `<span class="chat-head-device" title="${esc(deviceLabel(name))}">${esc(name)}</span>` : "");
 
+/** Name the device on the bar's chip, or put the chip away while its name is
+ *  not known. */
 export function syncChatHeaderDevice(panel, name) {
   const device = panel?.querySelector(".chat-head-device");
   if (!device || device.textContent === name) return;

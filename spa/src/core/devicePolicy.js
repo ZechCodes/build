@@ -15,10 +15,9 @@ export function onlineStickyDeviceId(devices, selectedDeviceId) {
 export const deviceNameOf = (devices, deviceId) =>
   (devices || []).find((device) => device.id === deviceId)?.name || null;
 
-/** The name a conversation's device chip shows: only where the account has
- *  more than one device to tell apart, and empty otherwise. */
-export const shownDeviceName = (devices, deviceId) =>
-  ((devices || []).length > 1 ? deviceNameOf(devices, deviceId)?.trim() || "" : "");
+/** The name a conversation's device chip shows: whatever the account calls the
+ *  device, its only one included, and empty while that is not known. */
+export const shownDeviceName = (devices, deviceId) => deviceNameOf(devices, deviceId)?.trim() || "";
 
 /** The pick, or the first of them, or nobody: how home is chosen out of any
  *  list of candidates, so both tiers below choose it the same way. */

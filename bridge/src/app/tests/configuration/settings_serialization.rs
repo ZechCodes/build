@@ -114,7 +114,10 @@ fn two_concurrent_settings_writes_commit_one_after_the_other() {
     );
     assert_eq!(first["ok"], true, "{first}");
     assert_eq!(second["ok"], true, "{second}");
-    assert_eq!(second["result"]["watch_agent_filed_tasks"], true, "{second}");
+    assert_eq!(
+        second["result"]["watch_agent_filed_tasks"], true,
+        "{second}"
+    );
     let saved = board.saved();
     assert_eq!(saved["watch_agent_filed_tasks"], true, "{saved}");
     assert_eq!(saved["compact_above_tokens"], 123_456, "{saved}");

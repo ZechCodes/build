@@ -1,8 +1,10 @@
 //! Small device-wide state that never needed the app mutex: the notify
-//! debounce windows, the stall sweep's wakeup and the review verdict poll
-//! cursor. One shared handle sits on [`AppState`](super::AppState) and a
-//! clone sits on [`AppMutex`](super::AppMutex) outside its lock, so a caller
-//! can reach any of them without queueing for the device.
+//! debounce windows, the stall sweep's wakeup, the review verdict poll cursor
+//! and shared config's write service. One shared handle sits on
+//! [`AppState`](super::AppState) and a clone sits on
+//! [`AppMutex`](super::AppMutex) outside its lock, so a caller can reach any
+//! of them without queueing for the device.
+use crate::app::config::ConfigWrites;
 use crate::notify::NotifyThrottle;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,6 +18,7 @@ struct Signals {
     stall_sweep_wakeup: Arc<tokio::sync::Notify>,
     review_verdict_poll_after: AtomicI64,
     lifecycle_settle_deferred: AtomicBool,
+    config_writes: ConfigWrites,
 }
 
 impl DeviceSignals {
@@ -58,6 +61,11 @@ impl DeviceSignals {
         self.0
             .lifecycle_settle_deferred
             .swap(false, Ordering::AcqRel)
+    }
+
+    /// Shared config's serialization service.
+    pub(crate) fn config_writes(&self) -> &ConfigWrites {
+        &self.0.config_writes
     }
 }
 

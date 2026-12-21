@@ -301,7 +301,7 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-            assert!(!reply.is_deferred());
+            assert!(reply.is_deferred(), "a subscription returns its watch work");
         }
         let absent = crate::api::v1::dispatch(&mut app, "changes.subscribe", &params)
             .unwrap()
@@ -315,7 +315,10 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(!reply.is_deferred());
+        assert!(
+            reply.is_deferred(),
+            "an unsubscription returns its watch work"
+        );
         assert!(app.changes().list(first.session_id()).is_empty());
         assert_eq!(app.changes().list(second.session_id()).len(), 1);
     }

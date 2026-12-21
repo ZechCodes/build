@@ -7,15 +7,18 @@ use std::time::Instant;
 const PIN: &str = "claude-opus-5-6";
 const PREVIOUS: &str = "claude-opus-5-5";
 
-struct ClaudeRollout(AtomicBool);
+struct ClaudeRollout {
+    enabled: AtomicBool,
+    next: &'static str,
+}
 
 impl CliProbe for ClaudeRollout {
     fn read(&self, binary: &str) -> CliReading {
         if binary != "claude" {
             return CliReading::default();
         }
-        let id = if self.0.load(Ordering::Relaxed) {
-            PIN
+        let id = if self.enabled.load(Ordering::Relaxed) {
+            self.next
         } else {
             PREVIOUS
         };
@@ -45,7 +48,10 @@ impl CliProbe for ClaudeRollout {
 async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_through_launch() {
     for provider in [AgentProvider::Claude, AgentProvider::ClaudeAdk] {
         let fixture = ModelTool::new(choice(provider, PIN, Some("high")));
-        let rollout = Box::leak(Box::new(ClaudeRollout(AtomicBool::new(false))));
+        let rollout = Box::leak(Box::new(ClaudeRollout {
+            enabled: AtomicBool::new(false),
+            next: PIN,
+        }));
         let clock = Arc::new(Mutex::new(Instant::now()));
         let source = Arc::clone(&clock);
         let readings =
@@ -70,7 +76,7 @@ async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_throug
         readings.warm();
         assert_eq!(*readings.changes().borrow(), before);
 
-        rollout.0.store(true, Ordering::Relaxed);
+        rollout.enabled.store(true, Ordering::Relaxed);
         *clock.lock().unwrap() += READING_TTL;
         readings.warm();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -89,7 +95,7 @@ async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_throug
         );
         assert!(catalog_has_pin(&fixture, provider));
 
-        rollout.0.store(false, Ordering::Relaxed);
+        rollout.enabled.store(false, Ordering::Relaxed);
         *clock.lock().unwrap() += READING_TTL;
         readings.warm();
         assert!(!catalog_has_pin(&fixture, provider));
@@ -99,6 +105,7 @@ async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_throug
         );
         fixture.queue_next_turn();
         fixture.drain();
+        wait_for_deliveries(&fixture.app).await;
         let launches = launches.lock().unwrap();
         assert_eq!(launches.len(), 1);
         assert!(launches[0].windows(2).any(|pair| pair == ["--model", PIN]));
@@ -106,6 +113,41 @@ async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_throug
             .windows(2)
             .any(|pair| pair == ["--effort", "high"]));
     }
+}
+
+#[test]
+fn discovered_claude_model_is_selectable_from_the_agent_tool() {
+    let provider = AgentProvider::ClaudeAdk;
+    let future = "claude-opus-99-7";
+    let fixture = ModelTool::new(choice(provider, PREVIOUS, Some("high")));
+    fixture.open(
+        DictatedSession::reporting(AgentStatus::Waiting).natively_accepting(choice(
+            provider,
+            future,
+            Some("high"),
+        )),
+    );
+    let rollout = Box::leak(Box::new(ClaudeRollout {
+        enabled: AtomicBool::new(false),
+        next: future,
+    }));
+    let clock = Arc::new(Mutex::new(Instant::now()));
+    let now = Arc::clone(&clock);
+    let readings = Readings::answering_inline_at(rollout, Arc::new(move || *now.lock().unwrap()));
+    fixture.app.lock().unwrap().cli_readings = Arc::clone(&readings);
+    readings.warm();
+
+    let rejected = fixture.set(future, None).unwrap_err();
+    assert!(rejected.contains("does not offer it"), "{rejected}");
+    rollout.enabled.store(true, Ordering::Relaxed);
+    *clock.lock().unwrap() += READING_TTL;
+    readings.warm();
+
+    assert!(fixture.set(future, None).is_ok());
+    assert_eq!(
+        fixture.choice_digest(&fixture.app.lock().unwrap())["model"],
+        future
+    );
 }
 
 fn catalog_row(fixture: &ModelTool, provider: AgentProvider) -> Value {

@@ -5004,42 +5004,6 @@ describe("the chat tab of a branch with no agent", () => {
     expect(panel().querySelector("#railinput").placeholder).toContain("start an agent");
   });
 
-  it("creates a chat on a newly discovered Opus pin after its moving alias changes again", async () => {
-    const { dispatchChangeEvent } = await import("../src/core/changeEvents.js");
-    const offer = (version) => ({
-      ...CATALOG,
-      providers: CATALOG.providers.map((provider) => provider.id === "claude_adk" ? {
-        ...provider, cli_version: "2.1.354",
-        models: [
-          { id: "opus", label: `Latest Opus (Claude Opus ${version})`, supports_effort: true },
-          { id: `claude-opus-${version.replace(".", "-")}`, label: `Claude Opus ${version}`, supports_effort: true },
-        ],
-      } : provider),
-    });
-    catalog = offer("5.5");
-    payload = agentless();
-    await mount();
-    modelMenuButton().click();
-    expect(menuItem("model:opus").textContent).toContain("Claude Opus 5.5");
-    expect(menuItem("model:claude-opus-5-6")).toBeNull();
-    modelMenuButton().click();
-
-    catalog = offer("5.6");
-    dispatchChangeEvent({ type: "models.changed" }, "dev-1");
-    modelMenuButton().click();
-    await vi.waitFor(() => expect(menuItem("model:claude-opus-5-6")).toBeTruthy());
-    expect(menuItem("model:opus").textContent).toContain("Claude Opus 5.6");
-    menuItem("model:claude-opus-5-6").click();
-
-    catalog = offer("5.5");
-    dispatchChangeEvent({ type: "models.changed" }, "dev-1");
-    await vi.waitFor(() => expect(callsTo("models.list")).toHaveLength(3));
-    await send("start here");
-    expect(callsTo("agent.add")[0].params).toMatchObject({
-      provider: "claude_adk", model: "claude-opus-5-6",
-    });
-  });
-
   describe("the new agent's name", () => {
     const name = () => panel().querySelector("[data-new-agent-name]");
     const note = () => name().getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent);

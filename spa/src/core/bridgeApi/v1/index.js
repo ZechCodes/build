@@ -273,7 +273,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       listSubtasks: names.has("tasks.listSubtasks"),
     },
     secrets: secretCapabilities(names, version),
-    compaction: { harnessThresholds: names.has("compaction.harnessThresholds") },
+    compaction: { harnessThresholds: names.has("compaction.harnessThresholds"), harnessDefault: names.has("compaction.harnessDefault") },
     conversations: { settings: names.has("conversations.settings"), reset: names.has("conversation.reset") },
     github: { repos: names.has("github.repos") },
     inbox: { messageFacts: names.has("inbox.messageFacts") },
@@ -352,7 +352,7 @@ export function create(call, greeting, { writeOperations, taskSecretRoute, manag
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);
     guardWebhookRotate(capabilities, args);
-    const refusal = compactionWriteError(args[0], args[1], capabilities.compaction.harnessThresholds);
+    const refusal = compactionWriteError(args[0], args[1], capabilities.compaction.harnessThresholds, capabilities.compaction.harnessDefault);
     if (refusal) throw new ApiError(refusal.code, refusal.message);
     let reply;
     try {

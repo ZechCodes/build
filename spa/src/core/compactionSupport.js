@@ -5,10 +5,12 @@ export const compactionSupportAddress = (deviceId) => ({ deviceId, entityId: "",
 export function rememberCompactionSupport(deviceId, capabilities, current = () => true) {
   if (!deviceId) return Promise.resolve(false);
   const harnessThresholds = capabilities?.compaction?.harnessThresholds === true;
+  const harnessDefault = capabilities?.compaction?.harnessDefault === true;
   return mergeCachedAtomically(compactionSupportAddress(deviceId), (held) =>
-    current() && held?.harnessThresholds !== harnessThresholds ? { harnessThresholds } : null);
+    current() && (held?.harnessThresholds !== harnessThresholds || held?.harnessDefault !== harnessDefault)
+      ? { harnessThresholds, harnessDefault } : null);
 }
 export async function readCompactionSupport(deviceId) {
   const held = deviceId ? (await readCached(compactionSupportAddress(deviceId)))?.value : null;
-  return { harnessThresholds: held?.harnessThresholds === true };
+  return { harnessThresholds: held?.harnessThresholds === true, harnessDefault: held?.harnessDefault === true };
 }

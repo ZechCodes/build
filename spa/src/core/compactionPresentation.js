@@ -4,9 +4,15 @@ export const COMPACTION_SAVED = "Saved. Applies on the next start or resume.";
 export const COMPACTION_FALLBACK = "This harness version checks the threshold between turns. A long turn can exceed it.";
 
 export const positiveCompactionTokens = (value) => Number.isSafeInteger(value) && value > 0;
+/** The wire word for "Build sets no threshold; the harness decides". */
+export const HARNESS_DEFAULT = "harness_default";
+export const HARNESS_DEFAULT_LABEL = "Harness default";
+/** A stored value (`"harness_default"`) or an observation (`harness_default: true`). */
+export const isHarnessDefault = (policy) => policy === HARNESS_DEFAULT || policy?.harness_default === true;
 
 /** Abbreviate only exact thousands. Preserve unsupported wire decimals verbatim. */
 export function compactionTokenLabel(policy) {
+  if (isHarnessDefault(policy)) return HARNESS_DEFAULT_LABEL;
   if (policy?.tokens_decimal) return `${policy.tokens_decimal} tokens`;
   const tokens = policy?.tokens;
   if (!positiveCompactionTokens(tokens)) return "Unknown";
@@ -15,7 +21,8 @@ export function compactionTokenLabel(policy) {
 
 export function inheritedCompactionLabel(policy) {
   if (!policy) return "Use inherited setting";
-  const source = { workspace: "workspace", project: "project", device: "device", default: "default" }[policy.source?.kind];
+  const builtIn = policy.source?.kind === "default" && isHarnessDefault(policy);
+  const source = builtIn ? null : { workspace: "workspace", project: "project", device: "device", default: "default" }[policy.source?.kind];
   return `Use inherited setting — ${compactionTokenLabel(policy)}${source ? ` from ${source}` : ""}`;
 }
 

@@ -1,6 +1,6 @@
 // Context usage is measured against observed enforcement, never configured intent.
 import { setAttr, setData, setHidden } from "../dom.js";
-import { COMPACTION_FALLBACK, compactionPendingLabel, compactionTokenLabel, positiveCompactionTokens } from "./compactionPresentation.js";
+import { COMPACTION_FALLBACK, compactionPendingLabel, compactionTokenLabel, isHarnessDefault, positiveCompactionTokens } from "./compactionPresentation.js";
 import { composerPartIds } from "./composer.js";
 
 /** The windows the harnesses run at, by provider id. The Claude models all
@@ -57,7 +57,8 @@ function policyCopy(compaction) {
   const applied = active ? `Applied at last start: ${compactionTokenLabel(active)}` : "";
   const pending = compactionPendingLabel(compaction);
   const fallback = compaction?.enforcement === "between_turn" ? COMPACTION_FALLBACK : "";
-  const unknownTrigger = compaction?.enforcement === "native" && !positiveCompactionTokens(active?.translated_trigger)
+  const unknownTrigger = compaction?.enforcement === "native" && !isHarnessDefault(active)
+    && !positiveCompactionTokens(active?.translated_trigger)
     ? "Native trigger unknown." : "";
   return [pending || applied, fallback, unknownTrigger].filter(Boolean).map((text) => text.endsWith(".") ? text : `${text}.`).join(" ");
 }

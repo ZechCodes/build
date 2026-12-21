@@ -21,6 +21,10 @@ pub(in crate::app) fn execute(
         .ok_or("creation store missing")?
         .writer();
     let _activity = CreationActivity::new(state, &record)?;
+    #[cfg(test)]
+    if let Some(pause) = _activity.pause.as_ref() {
+        pause.arrive();
+    }
     if record.state == "accepted"
         && !writer
             .claim_mutation(PRINCIPAL, &record.operation_id)
@@ -82,6 +86,8 @@ pub(in crate::app) fn execute(
 /// Keep deletion and reclaim fenced through publication and terminal recording.
 struct CreationActivity {
     _filesystem: FilesystemLease,
+    #[cfg(test)]
+    pause: Option<crate::test_support::off_lock::OffLockGate>,
 }
 impl CreationActivity {
     fn new(state: &Arc<AppMutex>, record: &MutationRecord) -> Result<Self, String> {
@@ -95,7 +101,11 @@ impl CreationActivity {
             Some(project) => app.claim_project_filesystem(&project),
             None => app.claim_device_filesystem(),
         };
-        Ok(Self { _filesystem: lease })
+        Ok(Self {
+            _filesystem: lease,
+            #[cfg(test)]
+            pause: app.creation_activity_pause.take(),
+        })
     }
 }
 fn provision(

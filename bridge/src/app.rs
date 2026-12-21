@@ -493,6 +493,9 @@ pub struct AppState {
     /// Signals each creation sweep that queues for admission or finishes.
     #[cfg(test)]
     pub(in crate::app) creation_sweep_witness: Option<std::sync::mpsc::Sender<()>>,
+    /// Parks the next creation once its activity is claimed, off the lock.
+    #[cfg(test)]
+    pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
     creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
     /// Rows a lifecycle verb has claimed and not yet settled: the board's
     /// carrier for a checkout being cut or discarded right now, and the claim
@@ -989,6 +992,8 @@ impl AppState {
             creation_wakeup: None,
             #[cfg(test)]
             creation_sweep_witness: None,
+            #[cfg(test)]
+            creation_activity_pause: None,
             creation_roots: Default::default(),
             pending_rows: Vec::new(),
             live_roster: None,

@@ -14,7 +14,7 @@ use crate::thread::SessionInstance;
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut, Index};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[derive(Default)]
 pub(super) struct Tabs {
@@ -24,12 +24,14 @@ pub(super) struct Tabs {
 }
 
 /// What a terminal verb needs from one registered tab, published so it can
-/// be read without the app mutex. The session and screen are shared handles;
-/// liveness is read from the session itself, as [`Tab::session_is_live`] does.
+/// be read without the app mutex. The screen is a shared handle; the session
+/// is held weakly so the index never keeps a replaced or removed session
+/// alive (the registry stays its only owner). Liveness is read from the
+/// session itself, as [`Tab::session_is_live`] does.
 pub(in crate::app) struct PublishedTab {
     pub(in crate::app) wire_id: String,
     pub(in crate::app) role: TabRole,
-    pub(in crate::app) session: Arc<dyn AgentSession>,
+    pub(in crate::app) session: Weak<dyn AgentSession>,
     pub(in crate::app) session_instance: Option<SessionInstance>,
     pub(in crate::app) screen: Option<ScreenHandle>,
     pub(in crate::app) live: bool,
@@ -40,7 +42,7 @@ impl PublishedTab {
         Self {
             wire_id: tab.wire_id(),
             role: tab.role.clone(),
-            session: Arc::clone(&tab.session),
+            session: Arc::downgrade(&tab.session),
             session_instance: tab.session_instance.clone(),
             screen: tab.screen.clone(),
             live: tab.live,
@@ -50,15 +52,17 @@ impl PublishedTab {
     /// The same two conjuncts as [`Tab::session_is_live`].
     pub(in crate::app) fn session_is_live(&self) -> bool {
         self.live
-            && !matches!(
-                self.session.status(),
-                crate::harness::AgentStatus::Ended { .. }
-            )
+            && self.session.upgrade().is_some_and(|session| {
+                !matches!(session.status(), crate::harness::AgentStatus::Ended { .. })
+            })
     }
 
     /// The same capability as [`Tab::terminal_handle`].
     pub(in crate::app) fn terminal_handle(&self) -> Result<TerminalHandle, String> {
-        TerminalHandle::of(&self.session, &self.screen)
+        // A session already dropped belongs to a tab the registry removed
+        // after this publication was loaded.
+        let session = self.session.upgrade().ok_or("unknown term_id")?;
+        TerminalHandle::of(&session, &self.screen)
             .ok_or_else(|| crate::app::no_terminal_here(&self.wire_id))
     }
 
@@ -118,11 +122,13 @@ impl TabSnapshot {
     pub(in crate::app) fn cleanup_candidates(&self) -> Vec<TerminalCleanupCandidate> {
         self.tabs
             .iter()
-            .map(|(key, tab)| TerminalCleanupCandidate::Tab {
-                key: key.clone(),
-                role: tab.role.clone(),
-                session: Arc::clone(&tab.session),
-                instance: tab.session_instance.clone(),
+            .filter_map(|(key, tab)| {
+                Some(TerminalCleanupCandidate::Tab {
+                    key: key.clone(),
+                    role: tab.role.clone(),
+                    session: tab.session.upgrade()?,
+                    instance: tab.session_instance.clone(),
+                })
             })
             .chain(self.waiting.iter().map(|(key, screen)| {
                 TerminalCleanupCandidate::WaitingScreen {

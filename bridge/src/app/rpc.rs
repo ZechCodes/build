@@ -1383,6 +1383,27 @@ mod request_effect_lock_tests {
                 .unwrap();
             let request = sessions.request(&session, Arc::new(Sink), None).unwrap();
             let sender = SessionSender::from_request(&request);
+            if method != "term.create" {
+                // Input and resize read the published tab index and never
+                // wait for the app mutex (#158 S7): a cancelled request is
+                // refused at once, with the app still held elsewhere.
+                request.cancellation().cancel();
+                let held = state.lock().unwrap();
+                let result = match method {
+                    "term.input" => term_input(&state, &sender, &params, &timer),
+                    _ => term_resize(&state, &sender, &params, &timer),
+                };
+                drop(held);
+                assert!(
+                    result
+                        .unwrap_err()
+                        .contains("request authorization has ended"),
+                    "{method}"
+                );
+                assert_eq!(terminal.writes.load(Ordering::SeqCst), 1, "{method}");
+                assert_eq!(terminal.resizes.load(Ordering::SeqCst), 1, "{method}");
+                continue;
+            }
             let held = state.lock().unwrap();
             std::thread::scope(|scope| {
                 let (started, waiting) = std::sync::mpsc::channel();

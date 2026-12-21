@@ -271,6 +271,40 @@ fn assert_clean(bytes: &[u8]) {
 
 mod evidence;
 
+/// The bus can hold the secrets change past a test's own flush: the realtime
+/// window after the previous push holds it here, as the background flusher
+/// does while it gathers. The drain waits for the push instead of racing it.
+#[tokio::test]
+async fn release_drain_waits_for_a_secrets_push_the_window_still_holds() {
+    let changes = crate::changes::ChangeBus::new(std::time::Duration::from_millis(300));
+    crate::changes::ChangeBus::spawn_flusher(changes.clone());
+    let (browser, mut pushes, key) = SessionSender::observable("held-secrets-push");
+    changes.subscribe(
+        &browser,
+        crate::changes::SubscriptionSpec {
+            id: "held-secrets-push".into(),
+            scope: crate::changes::Scope::All,
+            kinds: crate::changes::Kind::ALL.into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    let secret_change = |revision: u64| {
+        json!({"type":"secrets.changed","scope":"project","project_id":"project-a",
+            "revision":revision,"secret_ids":["sec_synthetic"]})
+    };
+    changes.note_secret_change(secret_change(1));
+    assert_eq!(changes.flush(), 1, "the first push opens the window");
+    pushes.try_recv().unwrap();
+    changes.note_secret_change(secret_change(2));
+
+    let delivered = evidence::pushes_through_secrets(&changes, &mut pushes, &key).await;
+    assert!(
+        delivered.iter().any(|push| push["revision"] == 2),
+        "the held secrets push was drained before it was sent"
+    );
+}
+
 #[tokio::test]
 async fn task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke() {
     let mut f = Fixture::new();
@@ -326,11 +360,7 @@ async fn task_secret_release_stdin_to_mcp_to_scoped_read_release_and_revoke() {
         )
         .await;
     }
-    changes.flush();
-    let mut delivered = Vec::new();
-    while let Ok(frame) = pushes.try_recv() {
-        delivered.push(SessionSender::decrypt_push(&key, &frame));
-    }
+    let delivered = evidence::pushes_through_secrets(&changes, &mut pushes, &key).await;
     evidence::notice(&state, &f.owner, &worker, &comment, &ids[2]);
     evidence::sweep(&store, &repo, &delivered);
 

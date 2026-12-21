@@ -562,18 +562,21 @@ impl Readings {
             if entry.generation != generation {
                 return false;
             }
+            let revoked = binary == "claude" && reading.listed.as_ref().is_some_and(Vec::is_empty);
             if binary == "claude" && retry {
                 let version = reading.version.as_ref();
                 let held = entry
                     .reading
                     .as_ref()
                     .and_then(|held| held.version.as_ref());
-                let revoked = reading.listed.as_ref().is_some_and(Vec::is_empty);
                 if revoked || version.is_some() && version != held {
                     entry.reading_usable = false;
                 }
             }
             let changed = entry.record_attempt(reading, retry, executable, (self.now)(), self.ttl);
+            // An explicit sign-out is useful evidence for the fallback even
+            // though discovery still retries it to detect the next sign-in.
+            entry.reading_usable |= revoked;
             let previous = self.catalog.load();
             let installation_changed = previous.iter().any(|row| {
                 entries

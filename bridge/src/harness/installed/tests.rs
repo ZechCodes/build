@@ -1159,10 +1159,15 @@ fn sign_out_revokes_the_claude_alias_without_changing_a_pin() {
     readings.refresh();
 
     assert_eq!(*readings.changes().borrow(), before + 1);
-    assert!(!model_offer_from(&readings, provider)
-        .models
-        .iter()
-        .any(|model| model.id == "opus"));
+    let signed_out = model_offer_from(&readings, provider);
+    assert!(!signed_out.models.iter().any(|model| model.id == "opus"));
+
+    cli.set(CliReading::default());
+    clock.advance(RETRY_BACKOFF);
+    readings.refresh();
+    assert_eq!(model_offer_from(&readings, provider), signed_out);
+    assert_eq!(*readings.changes().borrow(), before + 1);
+
     assert!(refuse_unrunnable(&readings, &pin).is_ok());
     assert_eq!(
         harness_for(provider).model_args(&pin),

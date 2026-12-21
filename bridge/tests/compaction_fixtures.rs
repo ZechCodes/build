@@ -53,6 +53,44 @@ fn tokens(value: &Value) -> u64 {
         .unwrap_or_else(|| value["tokens_decimal"].as_str().unwrap().parse().unwrap())
 }
 
+/// The policy a raw choice (`"harness_default"` or tokens) makes at `source`.
+fn chosen(value: &Value, source: CompactionSource) -> ResolvedCompactionPolicy {
+    if value == "harness_default" {
+        ResolvedCompactionPolicy::harness_default(source)
+    } else {
+        ResolvedCompactionPolicy::at(tokens(value), source)
+    }
+}
+
+/// The policy an observation states.
+fn observed(value: &Value) -> ResolvedCompactionPolicy {
+    let source = source(&value["source"]);
+    if value["harness_default"] == true {
+        assert!(value["tokens"].is_null(), "a harness default has no count");
+        return ResolvedCompactionPolicy::harness_default(source);
+    }
+    ResolvedCompactionPolicy::at(
+        value["tokens"].as_u64().unwrap_or_else(|| tokens(value)),
+        source,
+    )
+}
+
+/// The resolver's built-in answer is the harness default, never a number.
+#[test]
+fn compaction_fixture_built_in_defaults_defer_to_the_harness() {
+    let mut count = 0;
+    fixtures(&mut |observation| {
+        if observation["source"]["kind"] == "default" {
+            count += 1;
+            assert_eq!(
+                *observation,
+                ResolvedCompactionPolicy::harness_default(CompactionSource::Default).observation()
+            );
+        }
+    });
+    assert!(count > 0);
+}
+
 #[test]
 fn compaction_fixture_scope_maps_match_their_effective_observations() {
     let mut count = 0;
@@ -70,8 +108,8 @@ fn compaction_fixture_scope_maps_match_their_effective_observations() {
             if raw[name].is_null() {
                 assert_eq!(effective, &record["compaction"]["inherited"][name]);
             } else {
-                let expected = ResolvedCompactionPolicy::at(
-                    tokens(&raw[name]),
+                let expected = chosen(
+                    &raw[name],
                     if let Some(id) = record["workspace_id"].as_str() {
                         CompactionSource::Workspace(id.into())
                     } else if let Some(id) = record["project_id"].as_str() {
@@ -96,9 +134,9 @@ fn compaction_fixture_agents_match_configured_inheritance() {
         else {
             return;
         };
-        if let Some(tokens) = agent["max_context_tokens"].as_u64() {
-            let expected = ResolvedCompactionPolicy::at(
-                tokens,
+        if !agent["max_context_tokens"].is_null() {
+            let expected = chosen(
+                &agent["max_context_tokens"],
                 CompactionSource::Conversation(agent["conversation_id"].as_str().unwrap().into()),
             );
             assert_eq!(compaction["configured"], expected.observation());
@@ -140,10 +178,7 @@ fn compaction_fixture_agents_match_production_preparation() {
 fn check_applied(agent: &Value, compaction: &Value) {
     let active = &compaction["active"];
     let provider = AgentProvider::from_wire(active["provider"].as_str().unwrap()).unwrap();
-    let requested = ResolvedCompactionPolicy::at(
-        active["tokens"].as_u64().unwrap_or_else(|| tokens(active)),
-        source(&active["source"]),
-    );
+    let requested = observed(active);
     let policy = harness_for(provider)
         .prepare_compaction_policy(
             requested,

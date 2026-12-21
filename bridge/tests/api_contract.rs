@@ -3073,7 +3073,7 @@ fn webhooks_are_the_3_55_capability_addition() {
 fn inbox_message_facts_are_the_3_56_capability_addition() {
     let previous = read_json(&fixtures_root().join("history/verbs-3.55.json"));
     let previous_capabilities = string_set(&previous, "capabilities");
-    let released = previous_release_manifest();
+    let released = read_json(&fixtures_root().join("history/verbs-3.56.json"));
     assert_eq!(released["api_version"], "3.56.0");
     let added: Vec<_> = string_set(&released, "capabilities")
         .into_iter()
@@ -3091,11 +3091,13 @@ fn inbox_message_facts_are_the_3_56_capability_addition() {
 /// install of the pinned Rift CLI. Older bridges announce neither.
 #[test]
 fn rift_install_is_the_3_57_capability_addition() {
-    assert_eq!(API_VERSION, "3.58.0");
-    let previous_capabilities = string_set(&previous_release_manifest(), "capabilities");
-    let added: Vec<_> = capabilities(false)
+    let previous = read_json(&fixtures_root().join("history/verbs-3.56.json"));
+    let previous_capabilities = string_set(&previous, "capabilities");
+    let released = previous_release_manifest();
+    assert_eq!(released["api_version"], "3.57.0");
+    let added: Vec<_> = string_set(&released, "capabilities")
         .into_iter()
-        .filter(|name| !previous_capabilities.contains(*name))
+        .filter(|name| !previous_capabilities.contains(name))
         .collect();
     assert_eq!(
         added,
@@ -3108,5 +3110,42 @@ fn rift_install_is_the_3_57_capability_addition() {
     for method in ["bridge.install_rift", "bridge.rift_install_status"] {
         let fixture = read_json(&fixtures_root().join(format!("v1/{method}.json")));
         assert_eq!(fixture["since"], "3.57.0", "{method}");
+    }
+}
+
+/// 3.58.0 adds `compaction.harnessDefault`: the word `"harness_default"` as a
+/// scope or conversation compaction choice. No verb changes. Bridges without
+/// it accept only numbers and null.
+#[test]
+fn harness_default_compaction_is_the_3_58_capability_addition() {
+    assert_eq!(API_VERSION, "3.58.0");
+    let previous_capabilities = string_set(&previous_release_manifest(), "capabilities");
+    let added: Vec<_> = capabilities(false)
+        .into_iter()
+        .filter(|name| !previous_capabilities.contains(*name))
+        .collect();
+    assert_eq!(added, ["compaction.harnessDefault"]);
+    let methods = v1::methods();
+    for method in [
+        "settings.get",
+        "settings.set",
+        "project.set_compaction",
+        "workspace.set_compaction",
+        "conversation.settings",
+        "agent.list",
+    ] {
+        let fixture = read_json(&fixtures_root().join(format!("v1/{method}.json")));
+        let note = &fixture["harness_default_compaction"];
+        assert_eq!(note["since"], API_VERSION, "{method}");
+        assert_eq!(note["capability"], "compaction.harnessDefault", "{method}");
+        let handler = &methods.iter().find(|(name, _)| *name == method).unwrap().1;
+        for example in fixture["examples"].as_array().unwrap() {
+            handler.parse_params(&example["params"]).unwrap();
+            assert_eq!(
+                handler.round_trip_result(&example["result"]).unwrap(),
+                example["result"],
+                "{method}"
+            );
+        }
     }
 }

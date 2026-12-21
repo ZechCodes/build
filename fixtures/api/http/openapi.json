@@ -16971,31 +16971,36 @@
                         "compaction": {
                           "inherited": {
                             "claude": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "claude_adk": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex_app_server": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "pi": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
@@ -17245,31 +17250,36 @@
                         "compaction": {
                           "inherited": {
                             "claude": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "claude_adk": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex_app_server": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "pi": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }

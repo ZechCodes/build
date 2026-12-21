@@ -294,7 +294,7 @@ fn claude_does_not_offer_a_resolved_alias_below_its_known_cli_minimum() {
         "Claude Opus 99.7",
         Some("2.1.354"),
     )];
-    let offer = ModelOffer::claude(&known, Some(&reading), EFFORTS);
+    let offer = ModelOffer::claude(&known, Some(&reading), &EFFORTS);
     assert!(offer.models.is_empty());
     assert_eq!(offer.unavailable[0].id, "claude-opus-99-7");
 }

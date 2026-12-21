@@ -758,7 +758,7 @@ async fn only_a_recently_painting_agent_counts_as_working() {
     let mut s = state.lock().unwrap();
     let agent = s.session_registry.test_tab(&key).expect("the agent tab");
     assert!(
-        agent_is_working(&agent),
+        agent_is_working(agent),
         "a freshly spawned agent has just painted"
     );
 

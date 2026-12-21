@@ -58,6 +58,9 @@ pub fn retry_reviewer_dispatch(
 /// Deliver a published opening's pending reviewer from settlement, which
 /// holds the app and so never waits for the journal. A busy journal belongs
 /// to another job for the same opening; that job delivers when it settles.
+/// If that holder is a repeated publish whose fenced check then fails, it
+/// never settles, and the reviewer stays Pending until the open is repeated
+/// (or [`retry_reviewer_dispatch`] runs).
 /// Returns the delivery state; the job's own result stands otherwise, so
 /// settlement never rereads the review.
 pub fn settle_reviewer_dispatch(

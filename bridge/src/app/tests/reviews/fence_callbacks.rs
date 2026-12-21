@@ -282,3 +282,103 @@ fn merge_lease_reports_progress_without_the_app() {
     let detail = fixture.call("workspace.get", json!({"workspace_id":fixture.workspace}));
     assert_eq!(detail["active_review"]["status"], "merged", "{detail}");
 }
+
+// A reclaim reservation that arrives after admission, while the review job
+// holds its Device lease: removal is refused, and the job's fenced check sees
+// the reservation through the writer revisions it captured. Opening has its
+// own case in `opening.rs`.
+
+impl Fixture {
+    /// Admit `method`, then, under the same app guard, show removal is
+    /// refused and reserve the workspace for reclaim before the job runs.
+    fn call_reserved_after_admission(&self, method: &str, params: Value) -> String {
+        let job = {
+            let mut app = self.state.lock().unwrap();
+            let (answer, job) = app.dispatch_deferring(method, &params);
+            answer.unwrap();
+            let removal = app.handle(req(
+                "workspace.delete",
+                json!({"workspace_id":self.workspace}),
+            ));
+            assert_eq!(removal["error_code"], "busy", "{removal}");
+            app.reserve_workspace_for_test(&self.workspace);
+            job.expect("review verbs defer their fenced work")
+        };
+        let done = job.run();
+        let mut app = self.state.lock().unwrap();
+        let error = app.apply_deferred(method, &params, done).unwrap_err();
+        app.release_workspace_reservation_for_test(&self.workspace);
+        error
+    }
+
+    fn review(&self, task_id: &Value) -> Value {
+        self.call("tasks.review.get", json!({"task_id":task_id}))["review"].clone()
+    }
+}
+
+fn assert_reserved(error: String) {
+    assert!(error.contains(crate::reclaim::RESERVED), "{error}");
+    assert_eq!(crate::api::ApiError::classify(error).code(), "busy");
+}
+
+#[test]
+fn a_push_checks_a_reclaim_reservation_made_after_admission() {
+    let fixture = Fixture::new();
+    let opened = fixture.open("reserved-push");
+    let binding = &opened["review"]["bindings"][0];
+    let working = Path::new(binding["working_repository"].as_str().unwrap());
+    let head = commit(working, "reserved.txt");
+    assert_reserved(fixture.call_reserved_after_admission(
+        "tasks.review.push",
+        json!({
+            "task_id":opened["task"]["id"],"expected_version":opened["review"]["version"],
+            "sources":[{"directory_id":binding["directory_id"],"expected_head":head,
+                "expected_received_head":binding["last_received_head"]}],
+        }),
+    ));
+    let review = fixture.review(&opened["task"]["id"]);
+    assert_eq!(
+        review["bindings"][0]["last_received_head"], binding["last_received_head"],
+        "{review}"
+    );
+}
+
+#[test]
+fn a_base_update_checks_a_reclaim_reservation_made_after_admission() {
+    let fixture = Fixture::new();
+    let opened = fixture.open("reserved-update");
+    let binding = &opened["review"]["bindings"][0];
+    let source = Path::new(binding["source_repository"].as_str().unwrap());
+    git_in(source, &["branch", "release"]);
+    assert_reserved(fixture.call_reserved_after_admission(
+        "tasks.review.update",
+        json!({
+            "task_id":opened["task"]["id"],"expected_version":opened["review"]["version"],
+            "bases":[{"directory_id":binding["directory_id"],"branch":"release"}],
+        }),
+    ));
+    let review = fixture.review(&opened["task"]["id"]);
+    assert_eq!(
+        review["bindings"][0]["base_branch_ref"], binding["base_branch_ref"],
+        "{review}"
+    );
+}
+
+#[test]
+fn a_reopen_checks_a_reclaim_reservation_made_after_admission() {
+    let fixture = Fixture::new();
+    let opened = fixture.open("reserved-reopen");
+    let closed = fixture.call(
+        "tasks.review.close",
+        json!({
+            "task_id":opened["task"]["id"],"expected_version":opened["review"]["version"],
+            "description":"Close before reopening",
+        }),
+    );
+    assert_reserved(fixture.call_reserved_after_admission(
+        "tasks.review.reopen",
+        json!({"task_id":closed["review"]["task_id"],"expected_version":closed["review"]["version"]}),
+    ));
+    let review = fixture.review(&opened["task"]["id"]);
+    assert_eq!(review["pull_request"]["status"], "closed", "{review}");
+}

@@ -272,3 +272,99 @@ fn harness_defaults_reload_at_every_scope_and_leave_numeric_maps_numeric() {
         );
     }
 }
+
+/// An emptied device map stays empty rather than being reseeded, and every
+/// explicit choice keeps its value and source, over two loads that each also
+/// save an unrelated setting.
+#[test]
+fn an_empty_device_map_and_explicit_overrides_survive_two_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = scope_app(dir.path());
+    let (project, _) = plain_project(&mut state, dir.path(), "source");
+    let workspace = named_workspace(&mut state, &project, "working");
+    let owner = workspace_owner(&mut state, &workspace);
+    set(
+        &mut state,
+        json!({"compaction_thresholds": all_cells(None)}),
+    );
+    call(
+        &mut state,
+        "project.set_compaction",
+        json!({"project_id": project, "compaction_thresholds": {"pi": "harness_default"}}),
+    );
+    call(
+        &mut state,
+        "workspace.set_compaction",
+        json!({"workspace_id": workspace, "compaction_thresholds": {"claude": 150_000}}),
+    );
+    let mut add = |provider, limit: Value| {
+        let agent = policy_agent(&mut state, &owner, provider);
+        call(
+            &mut state,
+            "conversation.settings",
+            json!({"entity_id": owner, "agent_id": agent, "max_context_tokens": limit}),
+        );
+        agent
+    };
+    let numeric = add(AgentProvider::Claude, json!(90_000));
+    let deferred = add(AgentProvider::Claude, json!("harness_default"));
+    let inheriting = add(AgentProvider::Claude, Value::Null);
+    let from_project = add(AgentProvider::Pi, Value::Null);
+    let built_in = add(AgentProvider::Codex, Value::Null);
+    drop(state);
+
+    let conversation = |agent: &str| CompactionSource::Conversation(agent.to_string());
+    for watching in [true, false] {
+        let mut state = scope_app(dir.path());
+        for _saved in [false, true] {
+            assert_eq!(device_policy(&mut state), json!({}));
+            assert_policy(&state, &owner, &numeric, 90_000, conversation(&numeric));
+            assert_harness_default(&state, &owner, &deferred, conversation(&deferred));
+            let source = CompactionSource::Workspace(workspace.clone());
+            assert_policy(&state, &owner, &inheriting, 150_000, source);
+            let source = CompactionSource::Project(project.clone());
+            assert_harness_default(&state, &owner, &from_project, source);
+            assert_harness_default(&state, &owner, &built_in, CompactionSource::Default);
+            set(&mut state, json!({"watch_agent_filed_tasks": watching}));
+        }
+    }
+}
+
+/// A digest whose conversation address does not resolve still answers from the
+/// agent's own choice first, then the device's.
+#[test]
+fn an_unresolved_digest_prefers_the_agents_override_to_the_device() {
+    use crate::compaction::CompactionThreshold::{HarnessDefault, Tokens};
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = scope_app(dir.path());
+    let mut agent = crate::agent::Agent::new(
+        "policy-agent",
+        "policy-owner",
+        ModelChoice::default(),
+        1,
+        "now",
+    );
+    for (device, inherited) in [
+        (json!(300_000), json!(300_000)),
+        (json!("harness_default"), Value::Null),
+        (Value::Null, Value::Null),
+    ] {
+        set(
+            &mut state,
+            json!({"compaction_thresholds": all_harnesses(device)}),
+        );
+        assert!(state
+            .resolve_compaction_policy("policy-owner", &agent.id)
+            .is_err());
+        for (choice, expected) in [
+            (None, inherited),
+            (Some(Tokens(90_000)), json!(90_000)),
+            (Some(HarnessDefault), Value::Null),
+        ] {
+            agent.set_compaction_override(choice);
+            let digest =
+                state.agent_digest("policy-owner", &agent, None, crate::app::DigestScope::List);
+            assert_eq!(digest["compact_at_tokens"], expected, "{choice:?}");
+        }
+    }
+}

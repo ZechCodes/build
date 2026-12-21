@@ -184,7 +184,7 @@ for (const scope of ["device", "project", "workspace"]) {
   }
 }
 
-it("offers no Harness default on a bridge that only knows numbers", async () => {
+it("offers no Harness default on a bridge that only knows numbers, and still saves numbers and inheritance there", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountHarnessDefaultEditor(page, basePath, "device");
     await page.evaluate(async () => {
@@ -195,6 +195,12 @@ it("offers no Harness default on a bridge that only knows numbers", async () => 
     const codex = harnessRow(page, "codex");
     expect(await codex.harness.isVisible()).toBe(false);
     expect(await codex.save.isEnabled()).toBe(true);
+    await codex.input.fill("175000");
+    await codex.save.click();
+    await expect.poll(() => codex.effective.innerText()).toContain("175k");
+    await codex.inherit.click();
+    await expect.poll(() => codex.effective.innerText()).not.toContain("175k");
+    expect(await page.evaluate(() => window.__writes)).toEqual([{ codex: 175000 }, { codex: null }]);
     await page.evaluate(() => window.__editor.dispose());
   }, { width: 360, height: 1100 });
 });

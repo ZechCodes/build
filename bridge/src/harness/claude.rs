@@ -563,6 +563,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn opus_and_sonnet_5_6_sit_above_their_5_5_siblings_from_claude_code_2_1_354() {
+        let rows = [
+            ("claude-opus-5-6", "Claude Opus 5.6", "claude-opus-5-5"),
+            ("claude-sonnet-5-6", "Claude Sonnet 5.6", "claude-sonnet-5-5"),
+        ];
+        for provider in [AgentProvider::Claude, AgentProvider::ClaudeAdk] {
+            let harness = crate::harness::harness_for(provider);
+            let catalog = harness.models();
+            let ids: Vec<_> = catalog.iter().map(|model| model.id).collect();
+            for (id, label, sibling) in rows {
+                let at = ids.iter().position(|row| *row == id).expect(id);
+                assert_eq!(ids[at + 1], sibling, "{provider:?}");
+                let model = &catalog[at];
+                assert_eq!(model.label, label);
+                assert!(model.supports_effort);
+                assert_eq!(model.efforts, &EFFORT_LEVELS);
+                assert_eq!(model.context_window, Some(1_000_000));
+                assert_eq!(model.min_cli, Some("2.1.354"));
+            }
+
+            let reading = |version: &str| installed::CliReading {
+                version: Some(version.parse().unwrap()),
+                ..Default::default()
+            };
+            let older = harness.offer(Some(&reading("2.1.353")));
+            let supported = harness.offer(Some(&reading("2.1.354")));
+            for (id, _, _) in rows {
+                assert!(!older.models.iter().any(|model| model.id == id));
+                assert!(older
+                    .unavailable
+                    .iter()
+                    .any(|model| model.id == id && model.requires_cli == "2.1.354"));
+                assert!(supported.models.iter().any(|model| model.id == id));
+                assert!(!supported.unavailable.iter().any(|model| model.id == id));
+            }
+        }
+    }
+
     /// Claude keeps workspace trust in a shared registry that also holds every
     /// other project's state, so the grant must be additive and idempotent.
     #[test]

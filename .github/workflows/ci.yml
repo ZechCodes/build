@@ -462,6 +462,8 @@ jobs:
         run: scripts/test-install.sh
       - name: Desktop installer behaviour
         run: scripts/test-install-desktop.sh
+      - name: Heavy-build gate behaviour
+        run: scripts/test-heavy-build.sh
   # The API tier's own gate, the mirror of `spa` above: ruff (correctness plus
   # the C901 complexity cap) and the pytest suite. The app image ships spa/ AND
   # skriftapp/ together, so both halves have to be green before it builds — the

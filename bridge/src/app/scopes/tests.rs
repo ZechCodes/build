@@ -160,7 +160,7 @@ fn reserving_under_a_sync_lock_panics_and_git_waits_outside_the_app_mutex() {
         panic!("reserved under a SyncLock");
     };
     assert_eq!(
-        refused.downcast_ref::<String>().map(String::as_str),
+        refused.downcast_ref::<&str>().copied(),
         Some("cannot reserve under a SyncLock"),
     );
     assert!(

@@ -580,7 +580,7 @@ fn project_source_mutation_serializes_with_base_sync() {
     let scope = source_scope(&project_id, "source-1", &code);
     let state = state.shared();
 
-    let (held, _) = SyncLock::acquire(&code, Duration::from_secs(1)).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&code, Duration::from_secs(1)).unwrap();
     let staging = frame_on_a_thread(
         &state,
         "stage",
@@ -649,7 +649,7 @@ fn legacy_workspace_source_mutation_serializes_with_base_sync() {
     std::fs::write(code.join("work.txt"), "mine\n").unwrap();
     let state = state.shared();
 
-    let (held, _) = SyncLock::acquire(&code, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&code, Duration::ZERO).unwrap();
     // No workspace.get first: ordinary staging lazily adopts the source alias.
     let staging = frame_on_a_thread(
         &state,
@@ -731,7 +731,7 @@ fn moved_source_mutation_refuses_after_sync_lock_wait() {
     std::fs::write(fixture.docs.join("work.txt"), "mine\n").unwrap();
     let scope = source_scope(&fixture.project_id, "source-2", &fixture.docs);
     let shared = fixture.state.shared();
-    let (held, _) = SyncLock::acquire(&fixture.docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.docs, Duration::ZERO).unwrap();
     let staging = frame_on_a_thread(
         &shared,
         "stage",
@@ -786,7 +786,7 @@ fn sync_source_captured_path_survives_queue_and_lock_wait() {
     .recv_timeout(ANSWERED_WITHIN)
     .unwrap();
     assert_eq!(asked["ok"], true, "{asked}");
-    let (held, _) = SyncLock::acquire(&fixture.docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.docs, Duration::ZERO).unwrap();
     let state = Arc::clone(&shared);
     let syncing =
         std::thread::spawn(move || AppState::sync_sources(&state, SyncPass::Requested, 1_000));
@@ -839,7 +839,7 @@ fn manual_sync_survives_sibling_source_move_during_git_wait() {
     .unwrap();
     assert_eq!(asked["ok"], true, "{asked}");
 
-    let (held, _) = SyncLock::acquire(&fixture.code, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.code, Duration::ZERO).unwrap();
     let state = Arc::clone(&shared);
     let syncing =
         std::thread::spawn(move || AppState::sync_sources(&state, SyncPass::Requested, 1_000));
@@ -885,7 +885,7 @@ fn manual_sync_survives_sibling_source_move_during_git_wait() {
 fn source_settings_wait_for_base_sync_without_holding_app_mutex() {
     let fixture = fixture();
     let shared = fixture.state.shared();
-    let (held, _) = SyncLock::acquire(&fixture.docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.docs, Duration::ZERO).unwrap();
     let update = frame_on_a_thread(
         &shared,
         "update",
@@ -926,7 +926,7 @@ fn workspace_cut_fetches_after_waiting_for_a_source_mutation() {
     let fixture = fixture();
     advance(&fixture.code_upstream, "incoming.txt");
     let shared = fixture.state.shared();
-    let (held, _) = SyncLock::acquire(&fixture.code, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.code, Duration::ZERO).unwrap();
     let cutting = frame_on_a_thread(
         &shared,
         "cut",
@@ -956,7 +956,7 @@ fn a_cut_refused_after_a_source_move_removes_its_unpublished_root() {
         .workspaces
         .root()
         .join(&fixture.project_id);
-    let (held, _) = SyncLock::acquire(&fixture.docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.docs, Duration::ZERO).unwrap();
     let cutting = frame_on_a_thread(
         &shared,
         "cut",

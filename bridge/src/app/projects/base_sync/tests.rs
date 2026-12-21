@@ -531,7 +531,7 @@ fn manual_sync_after_git_lock_timeout(newer_request: bool) {
     let state = fixture.state.shared();
     let inputs = state.lock().unwrap().capture_git_registrations();
     let registrations = inputs.observe();
-    let (held, _) = SyncLock::acquire(&subject.path, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&subject.path, Duration::ZERO).unwrap();
     let synced = std::thread::scope(|scope| {
         scope
             .spawn(|| sync_for_the_service(subject, &state, false, Duration::ZERO, &registrations))
@@ -577,7 +577,7 @@ fn a_cut_fetch_uses_only_the_budget_left_after_waiting() {
         .unwrap()
         .id()
         .to_string();
-    let (held, _) = SyncLock::acquire(&subject.path, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&subject.path, Duration::ZERO).unwrap();
     let path = subject.path.clone();
     let (ready, waiting) = std::sync::mpsc::channel();
     let waiter = std::thread::spawn(move || {

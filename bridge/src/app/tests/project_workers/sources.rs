@@ -491,7 +491,7 @@ fn source_move_keeps_worker_hold_and_releases_git_before_settlement() {
         let new = f.root.join("docs-moved");
         let replacement = init_repo_named(&f.root, "replacement");
         let shared = f.state.shared();
-        let (held, _) = SyncLock::acquire(&old, Duration::ZERO).unwrap();
+        let (held, _) = SyncLock::acquire_elsewhere(&old, Duration::ZERO).unwrap();
         let pending = {
             let mut app = shared.lock().unwrap();
             let reply = app.project_update_source_claimed(&params).unwrap();
@@ -561,7 +561,7 @@ fn a_worker_held_source_syncs_without_releasing_its_location_hold() {
     ));
     assert_eq!(asked["ok"], true, "{asked}");
     let shared = f.state.shared();
-    let (held, _) = SyncLock::acquire(&docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&docs, Duration::ZERO).unwrap();
     assert!(!shared.lock().unwrap().path_filesystem_busy(&docs));
     let syncing = Arc::clone(&shared);
     let (answered, answers) = std::sync::mpsc::channel();
@@ -648,7 +648,7 @@ async fn a_worker_held_syncing_source_accepts_a_terminal_and_keeps_both_holds() 
     let shared = f.state.shared();
     let handler = AppState::handler(Arc::clone(&shared));
     let scope = json!({"project_id": f.project_id, "source_id": "source-2", "source_path": docs});
-    let (held, _) = SyncLock::acquire(&docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&docs, Duration::ZERO).unwrap();
     let syncing = Arc::clone(&shared);
     let (answered, answers) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

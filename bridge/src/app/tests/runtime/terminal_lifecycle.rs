@@ -1432,7 +1432,7 @@ async fn an_admitted_source_terminal_create_cannot_cross_a_serialized_source_mov
     };
     paused.wait_for_arrival();
     state.lock().unwrap().terminal_create_admission_gate = None;
-    let (held, _) = SyncLock::acquire(&sourced.second, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&sourced.second, Duration::ZERO).unwrap();
     let pending = {
         let mut app = state.lock().unwrap();
         let reply = app.project_update_source_claimed(&params).unwrap();

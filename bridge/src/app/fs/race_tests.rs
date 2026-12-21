@@ -58,11 +58,8 @@ impl Drop for BlockedService {
 #[test]
 fn filesystem_write_does_not_wait_for_a_git_sync_lock() {
     let (_dir, app, project_id, repo, _plain) = project_files_fixture();
-    let held = crate::source_sync::SyncLock::acquire_many(
-        std::slice::from_ref(&repo),
-        Duration::from_secs(1),
-    )
-    .unwrap();
+    let (held, _) =
+        crate::source_sync::SyncLock::acquire_elsewhere(&repo, Duration::from_secs(1)).unwrap();
     let handler = AppState::handler(app.shared());
     let mut params = project_file_params(&project_id, "source-1", "notes.md");
     params["expected_revision"] = json!(sha256_hex(b"git source\n"));

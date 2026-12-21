@@ -318,7 +318,7 @@ pub(in crate::app) fn assert_git_free_at_app_wait<T: Send>(
     use std::sync::mpsc;
     use std::time::Duration;
 
-    let (initial_git, _) = SyncLock::acquire(path, Duration::ZERO).unwrap();
+    let (initial_git, _) = SyncLock::acquire_elsewhere(path, Duration::ZERO).unwrap();
     let (waiting_for_git, git_wait) = mpsc::channel();
     let (waiting_for_app, app_wait) = mpsc::channel();
     std::thread::scope(|scope| {

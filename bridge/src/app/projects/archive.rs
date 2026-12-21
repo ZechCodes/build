@@ -28,7 +28,7 @@ impl AppState {
             );
         }
         blockers.extend(self.archive_creation_blockers(&key)?);
-        if self.project_filesystem_busy(id) || self.deferred_work.is_some() {
+        if self.project_filesystem_busy(id) {
             blockers.push("wait for filesystem operations to finish".into());
         }
         blockers.sort();

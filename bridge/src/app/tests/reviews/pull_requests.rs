@@ -184,12 +184,13 @@ fn merge_progress_publishes_committed_workspace_review_summary_before_apply() {
     let shared = state.shared();
     let work = {
         let mut app = shared.lock().unwrap();
-        app.review_merge(
-            serde_json::from_value(params.clone()).unwrap(),
-            crate::tracker::Actor::User,
-        )
-        .unwrap();
-        app.take_deferred().unwrap()
+        let reply = app
+            .review_merge(
+                serde_json::from_value(params.clone()).unwrap(),
+                crate::tracker::Actor::User,
+            )
+            .unwrap();
+        app.claim_returned(reply)
     };
     let done = work.run();
     let mut app = shared.lock().unwrap();

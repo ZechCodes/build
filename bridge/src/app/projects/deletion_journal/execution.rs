@@ -16,6 +16,7 @@ pub(super) struct DeleteRecordedProject {
     sources: Vec<PathBuf>,
     failure: DeletionFailure,
     completed: Mutex<CompletedDeletion>,
+    handed_on: HandedOn,
     #[cfg(test)]
     cleanup_gate: Option<crate::app::OffLockGate>,
 }
@@ -32,6 +33,7 @@ impl DeleteRecordedProject {
             sources: app.deletion_sources(),
             failure: DeletionFailure::capture(app),
             completed: Mutex::new(CompletedDeletion::default()),
+            handed_on: HandedOn::default(),
             #[cfg(test)]
             cleanup_gate: app.deletion_cleanup_gate.clone(),
         })
@@ -124,7 +126,7 @@ impl DeferredGitWork for DeleteRecordedProject {
         // the registry off-lock before returning the original error.
         Ok(Value::Null)
     }
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         self.operation.check(app)?;
         let completed = self.completed.lock().unwrap();
         if self.deletion.phase != "prepared" {
@@ -138,8 +140,9 @@ impl DeferredGitWork for DeleteRecordedProject {
         }
         app.device_lifecycle_dirty.set(true);
         let result = completed.result.clone().ok_or("missing deletion outcome")?;
-        app.queue_deletion_reconciliation(self.store.clone(), self.operation.clone(), result)?;
-        Ok(Value::Null)
+        let reconciliation =
+            app.deletion_reconciliation(self.store.clone(), self.operation.clone(), result)?;
+        Ok(self.handed_on.hand_on(reconciliation))
     }
     fn invalidates_on_error(&self) -> bool {
         true
@@ -148,7 +151,7 @@ impl DeferredGitWork for DeleteRecordedProject {
         if self.operation.check(app).is_err() {
             return;
         }
-        if app.deferred_work.is_none() {
+        if !self.handed_on.get() {
             self.operation.finish(app);
         }
     }

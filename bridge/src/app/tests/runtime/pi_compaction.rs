@@ -199,7 +199,7 @@ fn launch(agent: &CompactingAgent, directory: &Path, outcome: &str) -> (EndingSe
         &agent.agent_id,
         DictatedSession::reporting(AgentStatus::Starting),
     );
-    let tab = app.session_registry.test_tab_mut(&key).unwrap();
+    let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
     tab.role = TabRole::Agent {
         owner: RUN.into(),
         agent_id: agent.agent_id.clone(),
@@ -207,6 +207,7 @@ fn launch(agent: &CompactingAgent, directory: &Path, outcome: &str) -> (EndingSe
     };
     tab.session = Arc::clone(&session);
     let instance = tab.session_instance.clone();
+    drop(tab);
     drop(app);
     spawn_status_pump(
         &agent.state,

@@ -379,12 +379,12 @@ async fn a_slow_workspace_operation_gives_its_turn_back_while_its_git_runs() {
         let started = started.clone();
         let job = {
             let mut app = state.lock().unwrap();
-            app.deferred_work = Some(crate::app::DeferredWork::External(Box::new(move || {
+            let work = crate::app::DeferredWork::External(Box::new(move || {
                 started.send(()).unwrap();
                 finished.recv().unwrap();
                 Ok(json!({ "slow": true }))
-            })));
-            app.take_deferred().expect("the operation was deferred")
+            }));
+            app.claim_deferred(work, None)
         };
         let (state, plane, clock) = (Arc::clone(&state), Arc::clone(&plane), Arc::clone(&clock));
         slow.push(tokio::spawn(async move {
@@ -447,7 +447,7 @@ fn off_lock_apply_logs_the_jobs_fixed_label() {
         );
     });
     assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 cpu_ms="));
+    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/250.0 cpu_ms="));
     assert!(lines[0].ends_with(" job_kind=run_stat settlement=apply"));
 }
 

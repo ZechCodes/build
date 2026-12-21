@@ -19,6 +19,7 @@ use super::{
     AssignTarget, StoredAnswer, TaskWrite,
 };
 use crate::app::mcp::McpConversationGeneration;
+use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredWork};
 use crate::mcp::BridgeAction;
 use crate::store::{
@@ -39,7 +40,7 @@ impl AppState {
         action: &BridgeAction,
         secret: Option<TaskSecretRequest>,
         task_admission: &TaskAdmission,
-    ) -> Option<Result<Value, String>> {
+    ) -> Option<Result<VerbReply, String>> {
         // Resolved once, before any arm runs: an agent whose owner is bound to
         // no project has no tasks to reach, and saying so once beats each arm
         // discovering it.
@@ -69,11 +70,15 @@ impl AppState {
                 .as_ref()
                 .filter(|request| request.project_id() == scope.project_id)
                 .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnauthorized));
-            return Some(request.and_then(|request| self.attach_task_secrets_as_agent(request)));
+            return Some(
+                request
+                    .and_then(|request| self.attach_task_secrets_as_agent(request))
+                    .map(VerbReply::from),
+            );
         }
         match self.replay_agent_task_write(&scope, action, secret.as_ref()) {
             Ok(None) => {}
-            Ok(Some(reply)) => return Some(Ok(reply)),
+            Ok(Some(reply)) => return Some(Ok(reply.into())),
             Err(error) => return Some(Err(error)),
         }
         let watch_baseline = match self.watch_baseline_for_action(&scope, action) {
@@ -138,7 +143,7 @@ impl AppState {
                 mention_user,
                 notify_user,
                 ..
-            } => self.comment_task_as_agent(
+            } => match split_deferred(self.comment_task_as_agent(
                 &scope,
                 task_id,
                 body,
@@ -151,7 +156,10 @@ impl AppState {
                     post: None,
                     secret,
                 },
-            ),
+            )) {
+                Ok(answered) => answered,
+                Err(deferred) => return Some(Ok(deferred)),
+            },
             BridgeAction::TrackerReviewCommentTask {
                 task_id,
                 body,
@@ -163,7 +171,7 @@ impl AppState {
                 mention_user,
                 notify_user,
                 ..
-            } => self.comment_task_as_agent(
+            } => match split_deferred(self.comment_task_as_agent(
                 &scope,
                 task_id,
                 body,
@@ -183,13 +191,30 @@ impl AppState {
                         }),
                     secret,
                 },
-            ),
+            )) {
+                Ok(answered) => answered,
+                Err(deferred) => return Some(Ok(deferred)),
+            },
             BridgeAction::TrackerAssignTask {
                 task_id,
                 assignee,
                 note,
                 ..
-            } => self.assign_task_as_agent(&scope, task_id, assignee, note.clone()),
+            } => match self.assign_task_as_agent(&scope, task_id, assignee, note.clone()) {
+                Ok(accepted) => match accepted.reply.into_work() {
+                    Ok(work) => {
+                        return Some(Ok(self.defer_assignment_tracking(
+                            &scope,
+                            action,
+                            watch_baseline.as_deref(),
+                            work,
+                            accepted.operation,
+                        )))
+                    }
+                    Err(answer) => Ok(answer),
+                },
+                Err(error) => Err(error),
+            },
             BridgeAction::TrackerRetryTaskDelivery {
                 task_id,
                 retry_deferred_id,
@@ -276,55 +301,58 @@ impl AppState {
             } => self.place_task_as_agent(&scope, task_id, placement, task_admission.footprint()),
             _ => return None,
         };
-        self.defer_assignment_tracking(&scope, action, watch_baseline.as_deref(), &answered);
         let answered = self.also_track(&scope, action, answered);
-        Some(self.also_watch(&scope, action, answered, watch_baseline.as_deref()))
+        Some(
+            self.also_watch(&scope, action, answered, watch_baseline.as_deref())
+                .map(VerbReply::from),
+        )
     }
 
+    /// The assignment's returned delivery, wrapped so that tracking and the
+    /// watch apply once it lands. Work it cannot follow up goes back as is.
     fn defer_assignment_tracking(
         &mut self,
         scope: &TaskScope,
         action: &BridgeAction,
         baseline: Option<&str>,
-        answered: &Result<Value, String>,
-    ) {
-        if !matches!(action, BridgeAction::TrackerAssignTask { .. })
-            || !(wants_tracking(action) || wants_the_user_told(action))
-            || !matches!(self.deferred_work, Some(DeferredWork::TaskDelivery(_)))
-        {
-            return;
-        }
-        let Some(operation) = answered
-            .as_ref()
-            .ok()
-            .and_then(|reply| reply["operation_id"].as_str())
-        else {
-            return;
+        work: DeferredWork,
+        operation: Option<String>,
+    ) -> VerbReply {
+        let DeferredWork::TaskDelivery(deliver) = work else {
+            return VerbReply::deferred(work);
         };
-        let Some(state) = self.self_handle.as_ref().and_then(std::sync::Weak::upgrade) else {
-            return;
-        };
-        let Some(agent) = scope.actor.agent_id() else {
-            return;
-        };
-        let Ok(sender) = self.mcp_conversation_generation(&scope.entity_id, agent) else {
-            return;
-        };
-        let Some(DeferredWork::TaskDelivery(deliver)) = self.deferred_work.take() else {
-            unreachable!("assignment work was checked under the app mutex");
-        };
-        let followup = AssignmentFollowup {
-            scope: scope.clone(),
-            sender,
-            action: action.clone(),
-            baseline: baseline.map(str::to_owned),
-            operation: operation.to_owned(),
+        let followup = (|| {
+            if !(wants_tracking(action) || wants_the_user_told(action)) {
+                return None;
+            }
+            let operation = operation?;
+            let state = self
+                .self_handle
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)?;
+            let agent = scope.actor.agent_id()?;
+            let sender = self
+                .mcp_conversation_generation(&scope.entity_id, agent)
+                .ok()?;
+            Some((
+                state,
+                AssignmentFollowup {
+                    scope: scope.clone(),
+                    sender,
+                    action: action.clone(),
+                    baseline: baseline.map(str::to_owned),
+                    operation,
+                },
+            ))
+        })();
+        let Some((state, followup)) = followup else {
+            return VerbReply::deferred(DeferredWork::TaskDelivery(deliver));
         };
         let clock = self.frame_clock.clone();
-        self.deferred_work = Some(DeferredWork::TaskDelivery(Box::new(move || {
+        VerbReply::deferred(DeferredWork::TaskDelivery(Box::new(move || {
             let answer = deliver()?;
             followup.apply(&state, &clock.frame("tasks.delivery.followup"), answer)
-        })));
+        })))
     }
 
     /// Honour `track` on a write that carried it (spec: Tasks → Tracking).
@@ -830,7 +858,7 @@ impl AppState {
         refs: &[crate::thread::ThreadLink],
         attachments: &[Value],
         asks: CommentAsks,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         task.require_commentable()?;
         let params = json!({ "body": body, "refs": refs });
@@ -886,6 +914,7 @@ impl AppState {
             None,
             attachments,
         )
+        .map(VerbReply::from)
     }
 
     fn assign_task_as_agent(
@@ -894,7 +923,7 @@ impl AppState {
         task_id: &str,
         assignee: &Value,
         note: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<super::delivery_acceptance::Accepted, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         // A TOOL spells the agent's choice `harness`; the daemon's parse reads
         // `provider`, which is what the wire and `agent.add` call it. Mapped
@@ -1222,6 +1251,17 @@ fn wants_tracking(action: &BridgeAction) -> bool {
         | BridgeAction::TrackerPlaceTask { track, .. }
         | BridgeAction::TrackerRetryTaskDelivery { track, .. } => track.unwrap_or(false),
         _ => false,
+    }
+}
+
+/// A deferred write has no answer yet, so the follow-ups that read one
+/// (tracking, watching, assignment delivery) have nothing to act on: the
+/// deferral goes straight back to the caller, as its null placeholder did.
+fn split_deferred(reply: Result<VerbReply, String>) -> Result<Result<Value, String>, VerbReply> {
+    match reply.map(VerbReply::into_work) {
+        Ok(Ok(work)) => Err(VerbReply::deferred(work)),
+        Ok(Err(answer)) => Ok(Ok(answer)),
+        Err(refusal) => Ok(Err(refusal)),
     }
 }
 

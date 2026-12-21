@@ -63,12 +63,14 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
         Err(crate::reclaim::BUSY.into())
     );
     assert_eq!(
-        app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User),
-        Err(crate::reclaim::BUSY.into())
+        app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User)
+            .err(),
+        Some(crate::reclaim::BUSY.into())
     );
     let source = app.projects.get(&project).unwrap().sources[0].path.clone();
     let (held, _) =
-        crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO).unwrap();
+        crate::source_sync::SyncLock::acquire_elsewhere(&source, std::time::Duration::ZERO)
+            .unwrap();
     let (sent, done) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         let result = work.git.as_ref().map(DeferredGit::run);
@@ -76,14 +78,16 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
     });
     let early = done.recv_timeout(std::time::Duration::from_millis(150));
     assert_eq!(app.filesystem_job_count(), 1);
-    let refusal = app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User);
+    let refusal = app
+        .workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User)
+        .err();
     drop(held);
     running.join().unwrap();
     assert!(
         early.is_err(),
         "provisioning must wait while the source is syncing"
     );
-    assert_eq!(refusal, Err(crate::reclaim::BUSY.into()));
+    assert_eq!(refusal, Some(crate::reclaim::BUSY.into()));
     let (work, result) = done.recv().unwrap();
     app.finish_prepared_task_delivery(work, result).unwrap();
     assert_eq!(app.filesystem_job_count(), 0);
@@ -150,7 +154,7 @@ fn deferred_workspace_pins_saved_git_inputs_while_source_is_held() {
             .unwrap()
             .prepare_deferred_workspace(&saved)
             .unwrap();
-        let (held, _) = SyncLock::acquire(source, Duration::ZERO).unwrap();
+        let (held, _) = SyncLock::acquire_elsewhere(source, Duration::ZERO).unwrap();
         let (sent, done) = mpsc::channel();
         let running = std::thread::spawn(move || sent.send(job.call.run(&job.params)).unwrap());
         let early = done.recv_timeout(Duration::from_millis(150));
@@ -469,6 +473,60 @@ mod discovery {
     }
 
     #[test]
+    fn idle_delivery_sweep_leaves_its_reconcile_to_a_device_settle() {
+        use crate::test_support::off_lock::OffLockGate;
+
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let sibling = filed(&mut app, &project, "independent task");
+        let sibling = sibling["id"].as_str().unwrap().to_owned();
+        queue_workspace_assignment(&mut app, &project);
+        let store = app.tracker_store().unwrap().clone();
+        let intent = store.delivery_intents_ready(1).unwrap().pop().unwrap();
+        let state = app.shared();
+        let (gate, parked) = OffLockGate::new();
+        state.lock().unwrap().off_lock_workspace_prepared_gate = Some(gate);
+        let registry_marked = || {
+            store
+                .writer()
+                .device_registry_markers()
+                .unwrap()
+                .iter()
+                .any(|(kind, key, _)| kind == "registry" && key == "lifecycle")
+        };
+
+        let weak = Arc::downgrade(&state);
+        let (sent, done) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sent.send(crate::app::tracker::delivery_step(&weak, 1))
+                .unwrap();
+        });
+        parked.wait_for_arrival();
+        let held = hold(&state, &project, &sibling);
+        parked.release();
+        let (delivery, result) = observe_delivery_while_held(&store, &intent, &done);
+        assert_eq!(delivery, "delivered", "{result:?}");
+        assert!(
+            registry_marked(),
+            "the device registry reconciled under the sweep's narrow grant"
+        );
+
+        // No verb or MCP frame follows: only the sweep's own settle can run.
+        drop(held);
+        let step = result.unwrap_or_else(|| done.recv().unwrap());
+        assert!(step.unwrap().unwrap());
+        worker.join().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while registry_marked() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the Device settle never reconciled after the sweep"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn delivery_recovers_an_intent_with_a_legacy_missing_parent() {
         let root = tempfile::tempdir().unwrap();
         let (_repo, mut app, project) = tracked(root.path());
@@ -504,6 +562,103 @@ mod discovery {
             .unwrap()
             .is_none());
         assert_eq!(status(store, &intent), "waiting");
+    }
+
+    /// A held attempt keeps every other sweeper off its intent. Work dropped
+    /// without settling, as a panicking settlement drops it, gives the intent
+    /// back to the next sweep instead of parking it until the bridge restarts.
+    #[test]
+    fn abandoned_delivery_work_frees_its_intent_for_the_next_sweep() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let intent = queue(&mut app, &project, &agent, "abandoned");
+        let work = app
+            .prepare_task_delivery()
+            .unwrap()
+            .expect("a queued intent has work");
+        assert_eq!(work.intent.id, intent.id);
+        assert!(
+            app.prepare_task_delivery().unwrap().is_none(),
+            "an intent in flight is delivered once"
+        );
+
+        drop(work);
+
+        let again = app
+            .prepare_task_delivery()
+            .unwrap()
+            .expect("abandoned work frees its intent");
+        assert_eq!(again.intent.id, intent.id);
+    }
+
+    /// The service sweep and the inline sweeper share one reservation: while
+    /// either holds an intent, the other neither claims nor delivers it.
+    #[test]
+    fn a_sweep_overlapping_an_attempt_in_flight_delivers_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let intent = queue(&mut app, &project, &agent, "duplicate");
+        let store = app.tracker_store().unwrap().clone();
+        let work = app
+            .prepare_task_delivery()
+            .unwrap()
+            .expect("a queued intent has work");
+        let state = app.shared();
+
+        let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 100);
+        assert!(!step.unwrap().unwrap(), "the overlapping sweep found work");
+        assert_eq!(status(&store, &intent), "provisioning");
+
+        state
+            .lock()
+            .unwrap()
+            .finish_prepared_task_delivery(work, None)
+            .unwrap();
+        assert_eq!(status(&store, &intent), "delivered");
+        let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 100);
+        assert!(
+            !step.unwrap().unwrap(),
+            "a delivered intent was swept again"
+        );
+    }
+
+    /// Overlapping sweepers: the service sweep parks inside its Git work with
+    /// the app lock released, and the inline sweeper runs meanwhile.
+    #[test]
+    fn an_inline_sweep_skips_the_intent_a_parked_service_sweep_holds() {
+        use crate::test_support::off_lock::OffLockGate;
+
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        queue_workspace_assignment(&mut app, &project);
+        let store = app.tracker_store().unwrap().clone();
+        let intent = store.delivery_intents_ready(1).unwrap().pop().unwrap();
+        let state = app.shared();
+        let (gate, parked) = OffLockGate::new();
+        state.lock().unwrap().off_lock_workspace_prepared_gate = Some(gate);
+
+        let weak = Arc::downgrade(&state);
+        let worker = std::thread::spawn(move || crate::app::tracker::delivery_step(&weak, 1));
+        parked.wait_for_arrival();
+        let overlapping = state.lock().unwrap().prepare_task_delivery().unwrap();
+        let overlapped = overlapping.as_ref().map(|work| work.intent.id.clone());
+        parked.release();
+        let step = worker.join().unwrap();
+
+        assert_eq!(overlapped, None, "both sweepers claimed {}", intent.id);
+        assert!(step.unwrap().unwrap());
+        assert_eq!(status(&store, &intent), "delivered");
+        let app = state.lock().unwrap();
+        let names: Vec<_> = app
+            .workspaces
+            .list(Some(&project))
+            .iter()
+            .map(|workspace| workspace.name.clone())
+            .collect();
+        let provisioned = names.iter().filter(|name| *name == "original name");
+        assert_eq!(provisioned.count(), 1, "{names:?}");
     }
 }
 

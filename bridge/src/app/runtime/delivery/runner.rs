@@ -41,7 +41,7 @@ impl DeliveryRunner {
     pub(in crate::app) fn drain(state: &Arc<AppMutex>, timer: &FrameTimer) {
         #[cfg(test)]
         timer.mark_request("delivery_admission_start");
-        let admission = state.update_admission_for(timer);
+        let admission = state.update_admission();
         let lease = match admission {
             Some(gate) => match gate.try_enter() {
                 Some(lease) => Some(lease),

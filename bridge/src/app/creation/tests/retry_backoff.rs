@@ -119,3 +119,64 @@ fn recover_existing_ignores_retry_backoff() {
     );
     assert_eq!(f.state.lock().unwrap().workspaces.list(None).len(), 1);
 }
+
+/// Run one sweep at `at` while another thread holds the app mutex, and
+/// report whether the sweep finished before the holder let go.
+fn sweeps_while_app_is_held(f: &Fixture, retries: RetryBackoff, at: Instant) -> bool {
+    let (held, hold) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn({
+        let state = f.state.clone();
+        move || {
+            let _app = state.lock().unwrap();
+            held.send(()).unwrap();
+            let _ = released.recv();
+        }
+    });
+    hold.recv().unwrap();
+    let (done, swept) = std::sync::mpsc::channel();
+    let sweep = std::thread::spawn({
+        let (state, writer) = (f.state.clone(), f.store.writer());
+        move || {
+            let mut retries = retries;
+            reconcile_pending(&state, &writer, &mut retries, at).unwrap();
+            let _ = done.send(());
+        }
+    });
+    let finished = swept.recv_timeout(Duration::from_millis(500)).is_ok();
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    sweep.join().unwrap();
+    finished
+}
+
+#[test]
+fn a_deferred_retry_sweeps_without_the_app_mutex() {
+    let f = Fixture::new();
+    let id = operation(213);
+    unknown_workspace(&f, &id);
+    let mut retries = RetryBackoff::default();
+    let now = Instant::now();
+    reconcile_pending(&f.state, &f.store.writer(), &mut retries, now).unwrap();
+    assert_eq!(f.record(&id).state, "unknown");
+    let revision = f.record(&id).revision;
+    assert!(
+        sweeps_while_app_is_held(&f, retries, now + Duration::from_secs(1)),
+        "a retry still backing off must not wait for the app mutex"
+    );
+    assert_eq!(f.record(&id).revision, revision);
+}
+
+#[test]
+fn a_due_retry_still_checks_the_archive_under_the_app_mutex() {
+    let f = Fixture::new();
+    let id = operation(214);
+    unknown_workspace(&f, &id);
+    let mut retries = RetryBackoff::default();
+    let now = Instant::now();
+    reconcile_pending(&f.state, &f.store.writer(), &mut retries, now).unwrap();
+    assert!(
+        !sweeps_while_app_is_held(&f, retries, now + Duration::from_secs(30)),
+        "a due retry reads the archive under the app mutex"
+    );
+}

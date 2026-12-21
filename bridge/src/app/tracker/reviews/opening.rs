@@ -2,6 +2,7 @@
 mod delivery;
 mod validation;
 
+use super::placement::PlacementRevision;
 use crate::api::v1::reviews::{
     errors, ReviewCancelOpeningParams, ReviewOpenParams, ReviewOpenResult, ReviewPushInstruction,
     ReviewReviewer,
@@ -10,16 +11,16 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::read_view::ReadViewSlot;
 use crate::app::snapshot_projection::WorkspaceReviewObservation;
-use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
+use crate::app::VerbReply;
+use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::{ReviewOpeningRequest, ReviewOpeningState};
 use crate::reviews::opening::{OpenReviewRequest, OpenedReview};
 use crate::tracker::{Actor, TaskEventKind, TimelineEntry};
+use crate::workspace::ManifestPublication;
 use crate::workspace::WorkspaceStatus;
 use delivery::SettlementHooks;
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::path::PathBuf;
-use std::sync::Weak;
 use validation::{selections, validate_actor};
 pub(super) use validation::{validate_live_workspace, validate_recorded_workspace};
 
@@ -28,6 +29,8 @@ struct OpeningJob {
     project_id: String,
     request: OpenReviewRequest,
     hooks: LiveOpeningHooks,
+    /// Off the app mutex; the synchronous test adapter runs jobs under it.
+    off_lock: bool,
     action: OpeningAction,
     read_view: ReadViewSlot,
     invalidation: RefCell<OpeningInvalidation>,
@@ -49,13 +52,14 @@ struct OpeningInvalidation {
 }
 
 struct LiveOpeningHooks {
-    shared: Option<Weak<AppMutex>>,
-    registry_root: PathBuf,
-    project_id: String,
-    project_path: String,
-    request_id: String,
+    /// Captured at admission; a refusal surfaces where the job checks.
+    placement: Result<PlacementRevision, String>,
+    registry_root: std::path::PathBuf,
     store: crate::store::Store,
+    /// The store's device generation seen by the latest workspace check.
     source_generation: std::cell::Cell<Option<i64>>,
+    /// Holds the workspace row until settlement installs this job's manifest.
+    _manifest_publication: ManifestPublication,
     /// The creator's admitted conversation, retained while Git runs off lock.
     sender: Option<McpConversationGeneration>,
 }
@@ -65,7 +69,7 @@ impl AppState {
         &mut self,
         params: ReviewOpenParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let workspace_id = params.workspace_id.clone();
         self.prepare_review_open(params, actor).map_err(|error| {
             let directories = self
@@ -88,7 +92,7 @@ impl AppState {
         &mut self,
         params: ReviewOpenParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let workspace = self
             .workspaces
@@ -169,7 +173,7 @@ impl AppState {
         &mut self,
         params: &ReviewCancelOpeningParams,
         agent_id: &str,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let workspace = self
             .workspaces
@@ -207,21 +211,22 @@ impl AppState {
         request: OpenReviewRequest,
         action: OpeningAction,
         sender: Option<McpConversationGeneration>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let project_id = request.workspace.project_id.clone();
         let hooks = LiveOpeningHooks {
-            shared: self.self_handle.clone(),
+            placement: PlacementRevision::opening(self, &request.workspace),
             registry_root: self.workspaces.root().into(),
-            project_id: project_id.clone(),
-            project_path: request.project_path.clone(),
-            request_id: request.request_id.clone(),
             store: store.clone(),
             source_generation: Default::default(),
+            _manifest_publication: self
+                .workspaces
+                .hold_manifest_publication(&request.workspace.id),
             sender,
         };
         let job = OpeningJob {
             store,
             project_id,
+            off_lock: self.self_handle.is_some(),
             hooks,
             action,
             read_view: self.read_view.clone(),
@@ -231,15 +236,15 @@ impl AppState {
             request,
         };
         self.mark_device_lifecycle_dirty()?;
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 
     fn settle_review_open_watch(
@@ -271,8 +276,9 @@ impl AppState {
 
 impl DeferredGitWork for OpeningJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
-        // The journal stays locked through workspace checks and reviewer delivery.
-        if self.hooks.shared.is_some() {
+        // The journal stays locked through workspace checks, which compare
+        // revisions captured at admission and never wait for the app.
+        if self.off_lock {
             crate::app::scopes::assert_no_reserved_wait("review opening journal");
         }
         let result = match self.action {
@@ -290,15 +296,16 @@ impl DeferredGitWork for OpeningJob {
         }
         result
     }
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         let OpeningAction::Publish { watch } = self.action else {
-            return Ok(result);
+            return Ok(result.into());
         };
         let task_id = result["task"]["id"]
             .as_str()
             .ok_or("published task has no identity")?
             .to_owned();
-        app.workspaces.reload().map_err(|error| self.error(error))?;
+        self.install_manifest(app)
+            .map_err(|error| self.error(error))?;
         app.settle_review_open_watch(
             &self.project_id,
             &task_id,
@@ -306,21 +313,18 @@ impl DeferredGitWork for OpeningJob {
             &self.request.request.creator,
         )
         .map_err(|error| self.error(error))?;
-        let mut result = if self.hooks.shared.is_none() {
-            let hooks = SettlementHooks {
-                app: RefCell::new(app),
-                job: self,
-            };
-            let opened = crate::reviews::opening::retry_reviewer_dispatch(
-                &self.store,
-                &self.request,
-                &hooks,
-            )
-            .map_err(|error| self.error(error))?;
-            opened_value(opened)?
-        } else {
-            result
+        // Reviewer delivery calls the app, so it waits for settlement,
+        // after the journal is released.
+        let hooks = SettlementHooks {
+            app: RefCell::new(app),
+            job: self,
         };
+        let dispatch =
+            crate::reviews::opening::settle_reviewer_dispatch(&self.store, &self.request, &hooks)
+                .map_err(|error| self.error(error))?;
+        let mut result = result;
+        result["reviewer_dispatch"] =
+            serde_json::to_value(dispatch).map_err(|error| self.error(error.to_string()))?;
         result["task"] = serde_json::to_value(
             self.store
                 .load_tracker_task(&task_id)
@@ -328,10 +332,10 @@ impl DeferredGitWork for OpeningJob {
                 .ok_or("published task disappeared")?,
         )
         .map_err(|error| self.error(error.to_string()))?;
-        Ok(result)
+        Ok(result.into())
     }
     fn invalidate(&self, app: &mut AppState) {
-        let _ = app.workspaces.reload();
+        let _ = self.install_manifest(app);
         let observed = self.invalidation.take();
         if let Some(review) = observed.review {
             app.install_workspace_review_observation(&self.request.workspace.id, review);
@@ -397,20 +401,15 @@ impl OpeningJob {
     }
 
     fn publish(&self) -> Result<OpenedReview, String> {
-        let retry_dispatch = self
-            .store
-            .load_review_opening(&self.request.project_path, &self.request.request_id)
-            .map_err(|error| error.to_string())?
-            .is_some_and(|opening| opening.state == ReviewOpeningState::Published);
-        let opened = crate::reviews::opening::open(&self.store, &self.request, &self.hooks)?;
-        if retry_dispatch {
-            return crate::reviews::opening::retry_reviewer_dispatch(
-                &self.store,
-                &self.request,
-                &self.hooks,
-            );
-        }
-        Ok(opened)
+        crate::reviews::opening::open(&self.store, &self.request, &self.hooks)
+    }
+
+    /// The manifest publication hold keeps reloads from installing the
+    /// manifest this job wrote; settlement installs only that one.
+    fn install_manifest(&self, app: &mut AppState) -> Result<(), String> {
+        let workspace = &self.request.workspace;
+        app.workspaces
+            .reload_workspace(&workspace.id, &workspace.root)
     }
 
     fn error(&self, message: String) -> String {

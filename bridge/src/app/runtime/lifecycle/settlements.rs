@@ -1,6 +1,6 @@
 use super::continuations::{ImplementationCaller, PlanSessionOpening};
 use super::runner::LifecycleSettlement;
-use crate::app::AppState;
+use crate::app::{AppState, VerbReply};
 use crate::lifecycle::{
     AdoptedImplementation, AdoptionPrepared, CreatedCheckout, DispatchReached,
     ImplementationPrepared, InitializedRepository, OpenedRepository, RemoteChanged,
@@ -9,7 +9,7 @@ use crate::lifecycle::{
 use crate::models::ModelChoice;
 use crate::orchestrator::ActiveRun;
 use crate::thread::ThreadDetail;
-use serde_json::{json, Value};
+use serde_json::json;
 
 pub struct CreateWorktreeSettlement {
     pub project_id: String,
@@ -21,7 +21,7 @@ impl LifecycleSettlement<CreatedCheckout> for CreateWorktreeSettlement {
         self,
         state: &mut AppState,
         result: Result<CreatedCheckout, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let made = result?;
         let note = made
             .downgrade
@@ -29,7 +29,8 @@ impl LifecycleSettlement<CreatedCheckout> for CreateWorktreeSettlement {
             .map(crate::app::announce_isolation_downgrade);
         state.validate_checkout_snapshot(&self.project_id, &self.checkouts)?;
         Ok(
-            json!({"project_id":self.project_id,"worktree_id":made.worktree_id,"pending_worktree_id":self.placeholder_id,"branch_was_cut":made.branch_was_cut,"branch":made.branch,"name":made.name,"path":made.path.display().to_string(),"isolation":made.isolation,"isolation_note":note}),
+            json!({"project_id":self.project_id,"worktree_id":made.worktree_id,"pending_worktree_id":self.placeholder_id,"branch_was_cut":made.branch_was_cut,"branch":made.branch,"name":made.name,"path":made.path.display().to_string(),"isolation":made.isolation,"isolation_note":note})
+                .into(),
         )
     }
 }
@@ -46,10 +47,10 @@ impl LifecycleSettlement<ImplementationPrepared> for OpenImplementationSettlemen
         self,
         state: &mut AppState,
         result: Result<ImplementationPrepared, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let prepared = match result {
             Ok(value) => value,
-            Err(error) => return self.caller.settle(state, Err(error)),
+            Err(error) => return self.caller.settle(state, Err(error)).map(VerbReply::from),
         };
         let run_id = self.run_id.clone();
         match state.open_prepared_implementation(
@@ -62,6 +63,7 @@ impl LifecycleSettlement<ImplementationPrepared> for OpenImplementationSettlemen
             Ok(()) => self.caller.settle(state, Ok(&run_id)),
             Err(error) => self.caller.settle(state, Err(error)),
         }
+        .map(VerbReply::from)
     }
 }
 
@@ -77,10 +79,10 @@ impl LifecycleSettlement<AdoptedImplementation> for AdoptImplementationSettlemen
         self,
         state: &mut AppState,
         result: Result<AdoptedImplementation, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let prepared = match result {
             Ok(value) => value,
-            Err(error) => return self.caller.settle(state, Err(error)),
+            Err(error) => return self.caller.settle(state, Err(error)).map(VerbReply::from),
         };
         let run_id = self.run_id.clone();
         match state.open_adopted_implementation(
@@ -93,6 +95,7 @@ impl LifecycleSettlement<AdoptedImplementation> for AdoptImplementationSettlemen
             Ok(()) => self.caller.settle(state, Ok(&run_id)),
             Err(error) => self.caller.settle(state, Err(error)),
         }
+        .map(VerbReply::from)
     }
 }
 
@@ -106,13 +109,14 @@ impl LifecycleSettlement<RestoredCheckout> for RestoreImplementationSettlement {
         self,
         state: &mut AppState,
         result: Result<RestoredCheckout, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         match result {
             Ok(restored) => {
                 state.settle_restored_checkout(self.task_id, self.run_id, restored, self.caller)
             }
             Err(error) => self.caller.settle(state, Err(error)),
         }
+        .map(VerbReply::from)
     }
 }
 
@@ -124,11 +128,12 @@ impl LifecycleSettlement<crate::orchestrator::PlanWorkspace> for PlanWorkspaceSe
         self,
         state: &mut AppState,
         result: Result<crate::orchestrator::PlanWorkspace, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         match result {
             Ok(workspace) => self.opening.open(state, workspace),
             Err(error) => self.opening.refused(state, error),
         }
+        .map(VerbReply::from)
     }
 }
 
@@ -140,13 +145,13 @@ impl LifecycleSettlement<AdoptionPrepared> for AdoptionSettlement {
         self,
         state: &mut AppState,
         result: Result<AdoptionPrepared, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let adopted = result?;
         let run_id = adopted.run_id.clone();
         let active = state.open_adoption(&adopted)?;
         let (view, persisted) = state.answer_adopted_run_mutation(run_id, active, self.detail);
         persisted?;
-        Ok(view)
+        Ok(view.into())
     }
 }
 
@@ -163,7 +168,7 @@ impl LifecycleSettlement<DispatchReached> for DispatchSettlement {
         self,
         state: &mut AppState,
         result: Result<DispatchReached, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let reached = result?;
         match reached {
             DispatchReached::Joined(joined) => {
@@ -190,6 +195,7 @@ impl LifecycleSettlement<DispatchReached> for DispatchSettlement {
                 state.open_dispatched_run(dispatched, self.instruction, self.routed, self.checkouts)
             }
         }
+        .map(VerbReply::from)
     }
 }
 
@@ -205,16 +211,18 @@ impl LifecycleSettlement<StagePublications> for AbandonSettlement {
         self,
         state: &mut AppState,
         result: Result<StagePublications, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         match result {
-            Ok(published) => state.settle_abandoned_run(
-                self.run_id,
-                self.project_id,
-                self.task_id,
-                self.detail,
-                published,
-                *self.active,
-            ),
+            Ok(published) => state
+                .settle_abandoned_run(
+                    self.run_id,
+                    self.project_id,
+                    self.task_id,
+                    self.detail,
+                    published,
+                    *self.active,
+                )
+                .map(VerbReply::from),
             Err(error) => {
                 state.runs.insert(self.run_id, *self.active);
                 Err(error)
@@ -229,8 +237,10 @@ impl LifecycleSettlement<OpenedRepository> for ProjectRegistrationSettlement {
         self,
         state: &mut AppState,
         result: Result<OpenedRepository, String>,
-    ) -> Result<Value, String> {
-        state.register_opened_repository(result?)
+    ) -> Result<VerbReply, String> {
+        state
+            .register_opened_repository(result?)
+            .map(VerbReply::from)
     }
 }
 pub struct InitializeRepositorySettlement;
@@ -239,7 +249,7 @@ impl LifecycleSettlement<InitializedRepository> for InitializeRepositorySettleme
         self,
         state: &mut AppState,
         result: Result<InitializedRepository, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let initialized = result?;
         let value = state.commit_project_configuration(&initialized.project_id, |projects| {
             if !projects.mark_git(&initialized.project_id) {
@@ -252,7 +262,7 @@ impl LifecycleSettlement<InitializedRepository> for InitializeRepositorySettleme
             .diff_mut()
             .register_project(initialized.project_id);
         state.note_board_lists_changed(crate::changes::BoardLists::PROJECTS);
-        Ok(value)
+        Ok(value.into())
     }
 }
 pub struct SetRemoteSettlement {
@@ -263,9 +273,11 @@ impl LifecycleSettlement<RemoteChanged> for SetRemoteSettlement {
         self,
         state: &mut AppState,
         result: Result<RemoteChanged, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         // The row reads the remote back from the checkout it was written to.
         result?;
-        state.settle_remote_change(&self.project_id)
+        state
+            .settle_remote_change(&self.project_id)
+            .map(VerbReply::from)
     }
 }

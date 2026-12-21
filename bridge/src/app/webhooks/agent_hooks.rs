@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{now_ms, reply};
 use crate::api::v1::webhooks::{refusal_message, RevokedState};
-use crate::app::{AppState, DeferredWork};
+use crate::app::{AppState, DeferredWork, VerbReply};
 use crate::mcp::BridgeAction;
 use crate::store::webhook_inbox::WebhookTarget;
 use crate::webhook_controls::{ControlError, CreatedHook, HookRequest, WebhookSettings};
@@ -39,7 +39,7 @@ impl AppState {
         entity_id: &str,
         agent_id: &str,
         action: &BridgeAction,
-    ) -> Option<Result<Value, String>> {
+    ) -> Option<Result<VerbReply, String>> {
         let work: AgentWork = match action {
             BridgeAction::CreateWebhook { label, script } => {
                 let (label, script) = (label.clone(), script.clone());
@@ -74,7 +74,7 @@ impl AppState {
         &mut self,
         target: WebhookTarget,
         work: AgentWork,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.webhooks
             .require()
             .map_err(|refused| refused.message().to_owned())?;
@@ -82,10 +82,9 @@ impl AppState {
             .webhook_settings
             .clone()
             .ok_or_else(|| refusal_message(ControlError::Unavailable))?;
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
-            work(settings.as_ref(), target)
-        })));
-        Ok(Value::Null)
+        Ok(VerbReply::deferred(DeferredWork::External(Box::new(
+            move || work(settings.as_ref(), target),
+        ))))
     }
 }
 

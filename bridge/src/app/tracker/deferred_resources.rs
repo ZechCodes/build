@@ -423,7 +423,6 @@ mod tests {
         live.base_branch = "new-base".into();
         let job = app.prepare_deferred_workspace(&saved).unwrap();
         assert!(job.params.is_null());
-        assert!(app.deferred_work.is_none());
         assert_eq!(
             app.workspaces.get(&workspace.id).unwrap().root,
             workspace.root

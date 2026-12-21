@@ -2,7 +2,7 @@
 use crate::app::projects::{ProjectConfiguration, ProjectRegistry};
 use crate::app::runtime::lifecycle::AppReservation;
 use crate::app::snapshot_projection::{ProjectSnapshotRefresh, RenderedProjectSnapshotRefresh};
-use crate::app::{AppState, DeferredWork};
+use crate::app::{AppState, DeferredWork, VerbReply};
 use crate::isolation::Isolation;
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
 use serde_json::Value;
@@ -146,7 +146,7 @@ impl AppState {
         &mut self,
         id: &str,
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.commit_environment_configuration_with(id, change, None, vec![], |_, result| result)
     }
     pub(in crate::app) fn commit_environment_configuration_with(
@@ -158,7 +158,7 @@ impl AppState {
         finish: impl FnOnce(&mut AppState, Result<Value, String>) -> Result<Value, String>
             + Send
             + 'static,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.commit_environment_configuration_checked(
             id,
             change,
@@ -178,7 +178,7 @@ impl AppState {
             + Send
             + 'static,
         validate: impl FnOnce(&AppState) -> Result<(), String> + Send + 'static,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.defer_environment_configuration(
             id,
             change,
@@ -203,7 +203,7 @@ impl AppState {
         validate: impl FnOnce(&AppState, &RenderedProjectSnapshotRefresh) -> Result<(), String>
             + Send
             + 'static,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.defer_environment_configuration(
             id,
             change,
@@ -227,15 +227,15 @@ impl AppState {
             + Send
             + 'static,
         checks: ConfigurationChecks,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let prepared = self.prepare_environment_configuration(id, change);
         let (previous, prospective, mut refresh, row) = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return finish(self, Err(error)),
+            Err(error) => return finish(self, Err(error)).map(VerbReply::from),
         };
         let reservation = match self.reserve_row(row) {
             Ok(row) => AppReservation::row_only(row),
-            Err(error) => return finish(self, Err(error)),
+            Err(error) => return finish(self, Err(error)).map(VerbReply::from),
         };
         if !checks.cloned_paths.is_empty() {
             refresh = refresh.include_source_claims(self.projects.registered_sources());
@@ -270,8 +270,7 @@ impl AppState {
         if let Some(paths) = filesystem_paths {
             job.set_filesystem_paths(paths);
         }
-        self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
-        Ok(Value::Null)
+        Ok(VerbReply::deferred(DeferredWork::Lifecycle(Box::new(job))))
     }
     fn prepare_environment_configuration(
         &mut self,

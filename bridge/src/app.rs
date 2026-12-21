@@ -20,6 +20,7 @@ mod creation;
 mod device_lifecycle;
 #[cfg(test)]
 mod device_lifecycle_tests;
+mod device_signals;
 mod environments;
 mod facts;
 mod fs;
@@ -51,6 +52,7 @@ mod secret_release;
 mod secret_storage;
 mod secret_wire;
 mod session_control;
+mod session_leaves;
 mod session_pushes;
 mod session_summaries;
 mod snapshot_projection;
@@ -123,6 +125,8 @@ pub(crate) use self::runtime::deferred::DeferredResultCheck;
 pub use self::runtime::deferred::OffLockGate;
 #[cfg(test)]
 pub(in crate::app) use self::runtime::deferred::OffLockGateHandle;
+/// What a verb gives back; see [`runtime::deferred::VerbReply`].
+pub(crate) use self::runtime::deferred::VerbReply;
 /// The `changes.*` verbs' off-lock half; see [`runtime::deferred::WatchAnswer`].
 pub(crate) use self::runtime::deferred::WatchAnswer;
 pub(in crate::app) use self::runtime::deferred::{
@@ -143,7 +147,9 @@ pub use self::runtime::lifecycle::{
     RunAdoptionSettled, WorktreeCreated,
 };
 pub(in crate::app) use self::runtime::off_the_workers::off_the_workers;
-pub(in crate::app) use self::runtime::pumps::{capture_conversation_names, spawn_tab_pumps};
+#[cfg(test)]
+pub(in crate::app) use self::runtime::pumps::capture_conversation_names;
+pub(in crate::app) use self::runtime::pumps::spawn_tab_pumps;
 #[cfg(test)]
 pub(in crate::app) use self::runtime::pumps::{
     end_of_session, spawn_activity_pump, spawn_status_pump,
@@ -249,7 +255,7 @@ use crate::lifecycle::BranchDispatchStep;
 #[cfg(test)]
 use crate::mcp::{BridgeAction, DoneReport, DoneStatus};
 use crate::models::{AgentProvider, ModelChoice};
-use crate::notify::{Notifier, NotifyThrottle};
+use crate::notify::Notifier;
 use crate::orchestrator::{ActivePlan, ActiveRun, Agent, ResumeIdProbe, SessionLocatorFactory};
 #[cfg(test)]
 use crate::orchestrator::{
@@ -312,9 +318,11 @@ pub struct AppState {
         std::collections::HashMap<String, crate::store::ProjectDeletionPlan>,
     project_deletion_retirements: std::collections::HashMap<String, Vec<crate::reaper::Retirement>>,
     deletion_config_write: bool,
-    /// Immutable task ownership for admission; seeded before sharing, published
-    /// with committed task observations. Never consult SQLite from a guard.
-    task_admission_keys: std::cell::RefCell<imbl::HashMap<String, String>>,
+    /// Task ownership from the Store at attach, kept current by every
+    /// committed task observation. It answers admission only while the read
+    /// overlay is cold; the overlay starts from it and is the only source once
+    /// it exists. Never consult SQLite from a guard.
+    task_admission_seed: arc_swap::ArcSwap<imbl::HashMap<String, String>>,
     read_context: read_context::ReadContextSlot,
     committed_entities: transactions::CommittedEntities,
     read_view: read_view::ReadViewSlot,
@@ -322,7 +330,7 @@ pub struct AppState {
     device_lifecycle_holds: usize,
     installing_maintenance: bool,
     maintenance_notice: std::cell::Cell<Option<(u64, crate::changes::BoardLists)>>,
-    device_lifecycle_dirty: std::cell::Cell<bool>,
+    device_lifecycle_dirty: device_lifecycle::DirtyFlag,
     device_lifecycle_revision: std::cell::Cell<u64>,
     deletion_reconciliation_failed: std::cell::Cell<bool>,
     secret_membership_dirty: std::cell::Cell<bool>,
@@ -330,6 +338,8 @@ pub struct AppState {
     /// Projects one of whose sources is moving; their workers wait (#533).
     source_moves: projects::SourceMoves,
     source_directory_claims: projects::SourceDirectoryClaims,
+    /// Revisions fenced review checks hold against new writer reservations.
+    writer_revisions: workspaces::writer_revisions::WriterRevisions,
     active_deferred_filesystem_jobs: workspaces::filesystem_claims::FilesystemClaims,
     /// Only jobs that can publish project/workspace registry changes fence sync.
     active_device_registry_jobs: usize,
@@ -461,6 +471,12 @@ pub struct AppState {
     /// test holds it through an Arc. Their source preflights cannot relock it.
     #[cfg(test)]
     inline_deferred: bool,
+    /// Test-only stand-in for work a verb, tool or stage returned: a test
+    /// that needs a dispatch to hand out a job it controls sets this, and the
+    /// next claim point that found no returned work takes it instead (see
+    /// [`AppState::returned_or_probe`]). Release builds have no such field.
+    #[cfg(test)]
+    returned_work_probe: Option<DeferredWork>,
     /// Project-list-only gate, kept separate so a lifecycle test's global git
     /// gate does not also stop the unrelated project.list probe it uses to
     /// prove the mutex is free.
@@ -476,35 +492,20 @@ pub struct AppState {
     #[cfg(test)]
     terminal_create_spawn_gate: Option<OffLockGate>,
     #[cfg(test)]
-    terminal_create_scope_probe_gate: Option<OffLockGate>,
-    #[cfg(test)]
     terminal_adoption_observer: Option<device_lifecycle::AdoptionObserver>,
     terminal_list_adoptions: std::collections::HashSet<String>,
     /// Human attention owners coalesced only inside one RPC thread.post guard.
     rpc_post_attention_owners: Option<std::collections::BTreeSet<String>>,
-    /// The git work a verb handed to the drain, to run with this mutex
-    /// released. Set by exactly one verb per dispatch and taken by the drain
-    /// in the same breath, so the `Ok` the verb returned meanwhile is a
-    /// placeholder no client ever sees.
-    ///
-    /// DELIBERATE, and the same split as [`AppState::delivery_queue`]:
-    /// under the lock a verb DECIDES (validates, claims the checkout,
-    /// snapshots the paths), and the drain — frame dispatcher, or
-    /// [`AppState::dispatch`] itself where there is no `Arc` to release
-    /// through — DOES the git with the lock free. A `git worktree remove` of a
-    /// six-gigabyte checkout takes minutes and a `git status` there takes
-    /// seconds; every other frame, every terminal pump and the relay's own
-    /// read loop need this mutex while they run.
-    deferred_work: Option<DeferredWork>,
     mutation_service: Option<mutations::MutationService>,
     creation_source_claims: std::collections::HashMap<String, Vec<projects::SourceDirectoryLease>>,
     creation_wakeup: Option<std::sync::mpsc::SyncSender<()>>,
+    /// Signals each creation sweep that queues for admission or finishes.
+    #[cfg(test)]
+    pub(in crate::app) creation_sweep_witness: Option<std::sync::mpsc::Sender<()>>,
+    /// Parks the next creation once its activity is claimed, off the lock.
+    #[cfg(test)]
+    pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
     creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
-    /// The result type `api/v1` declares for the verb that filled
-    /// [`AppState::deferred_work`], as a check the published value must pass.
-    /// Set by [`AppState::expect_deferred_result`] and taken with the work it
-    /// belongs to; a verb the facade does not serve leaves it `None`.
-    deferred_result_check: Option<DeferredResultCheck>,
     /// Rows a lifecycle verb has claimed and not yet settled: the board's
     /// carrier for a checkout being cut or discarded right now, and the claim
     /// that keeps a second verb off the same name, branch or checkout while its
@@ -545,8 +546,6 @@ pub struct AppState {
     /// queued it has answered. The queue's in-flight counters let the idle
     /// sweep distinguish an agent on its way from one that never arrived.
     delivery_queue: self::runtime::delivery::queue::DeliveryQueue,
-    /// Volatile fairness cursor for polling accepted verdict operations.
-    review_verdict_poll_after: i64,
     /// Whether a task an AGENT files goes into the user's inbox without
     /// being asked for (spec: Tasks → Watching).
     ///
@@ -563,7 +562,6 @@ pub struct AppState {
     /// Build sent and has not yet measured. See
     /// [`CompactionLedger`](self::runtime::delivery::compaction::CompactionLedger).
     compactions: self::runtime::delivery::compaction::CompactionLedger,
-    resetting_conversations: std::collections::HashSet<String>,
     /// The task each agent's CURRENT turn was dispatched under (spec: Tasks
     /// → Automatic activity).
     ///
@@ -581,7 +579,9 @@ pub struct AppState {
     spent_task_completion_operations: HashMap<String, std::collections::HashSet<String>>,
     pending_task_completion_authority:
         HashMap<String, self::tracker::PendingTaskCompletionAuthority>,
-    task_delivery_in_flight: std::collections::HashSet<String>,
+    /// Saved assignments with an attempt in flight. Shared with `AppMutex`,
+    /// whose sweep reserves without the app lock.
+    pub(in crate::app) task_deliveries: self::tracker::TaskDeliveryReservations,
     /// What each agent was last told it still holds (spec: Tasks → The
     /// Complete reminder), so the same list is not sent twice.
     ///
@@ -626,7 +626,9 @@ pub struct AppState {
     /// The size walks the Workspaces tab asked for (#273), which the size
     /// walker (`app/workspaces/sizes.rs`) takes one at a time.
     size_requests: std::sync::Arc<crate::reclaim::SizeRequests>,
-    stall_sweep_wakeup: std::sync::Arc<tokio::sync::Notify>,
+    /// The notify windows, the stall sweep's wakeup and the verdict poll
+    /// cursor. [`AppMutex`] holds a clone outside its lock.
+    device_signals: self::device_signals::DeviceSignals,
     /// The harnesses out of usage on this device, and the agents whose turns
     /// stopped at a limit (task #58). In memory: a restart resumes every live
     /// agent anyway, and one still limited says so again on its first turn.
@@ -664,8 +666,6 @@ pub struct AppState {
     notifier: Option<Notifier>,
     /// The `gh` that `github.repos` runs.
     github: crate::github::GithubCli,
-    /// At most one push per entity per debounce window.
-    notify_throttle: NotifyThrottle,
     /// Every notify [`spawn_notify`](Self::spawn_notify) was asked to send, as
     /// `(entity_id, kind)`: what the tests read instead of an api.
     #[cfg(test)]
@@ -894,7 +894,7 @@ impl AppState {
             project_deletion_provisional: Default::default(),
             project_deletion_retirements: Default::default(),
             deletion_config_write: false,
-            task_admission_keys: Default::default(),
+            task_admission_seed: Default::default(),
             read_context: Arc::new(arc_swap::ArcSwapOption::empty()),
             committed_entities: Default::default(),
             read_view: read_view::ReadViewSlot::default(),
@@ -902,13 +902,14 @@ impl AppState {
             device_lifecycle_holds: 0,
             installing_maintenance: false,
             maintenance_notice: Default::default(),
-            device_lifecycle_dirty: std::cell::Cell::new(false),
+            device_lifecycle_dirty: device_lifecycle::DirtyFlag::default(),
             device_lifecycle_revision: std::cell::Cell::new(0),
             deletion_reconciliation_failed: std::cell::Cell::new(false),
             secret_membership_dirty: std::cell::Cell::new(false),
             secret_membership_revision: Default::default(),
             source_moves: projects::SourceMoves::default(),
             source_directory_claims: projects::SourceDirectoryClaims::default(),
+            writer_revisions: Default::default(),
             active_deferred_filesystem_jobs: Default::default(),
             active_device_registry_jobs: 0,
             worktrees_root,
@@ -981,6 +982,8 @@ impl AppState {
             #[cfg(test)]
             inline_deferred: false,
             #[cfg(test)]
+            returned_work_probe: None,
+            #[cfg(test)]
             off_lock_project_list_gate: None,
             #[cfg(test)]
             off_lock_environment_probe_gate: None,
@@ -991,17 +994,17 @@ impl AppState {
             #[cfg(test)]
             terminal_create_spawn_gate: None,
             #[cfg(test)]
-            terminal_create_scope_probe_gate: None,
-            #[cfg(test)]
             terminal_adoption_observer: None,
             terminal_list_adoptions: Default::default(),
             rpc_post_attention_owners: None,
-            deferred_work: None,
             mutation_service: None,
             creation_source_claims: Default::default(),
             creation_wakeup: None,
+            #[cfg(test)]
+            creation_sweep_witness: None,
+            #[cfg(test)]
+            creation_activity_pause: None,
             creation_roots: Default::default(),
-            deferred_result_check: None,
             pending_rows: Vec::new(),
             live_roster: None,
             #[cfg(test)]
@@ -1013,18 +1016,16 @@ impl AppState {
             uploads: HashMap::new(),
             session_registry,
             delivery_queue: Default::default(),
-            review_verdict_poll_after: 0,
             watch_agent_filed_tasks: false,
             compact_above_tokens: crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS,
             compaction_policies: config::CompactionPolicies::default(),
             compactions: Default::default(),
-            resetting_conversations: Default::default(),
             dispatched_task: HashMap::new(),
             agent_failures: Default::default(),
             task_completion_authority: HashMap::new(),
             spent_task_completion_operations: HashMap::new(),
             pending_task_completion_authority: HashMap::new(),
-            task_delivery_in_flight: Default::default(),
+            task_deliveries: Default::default(),
             reminded_holdings: HashMap::new(),
             workspace_lifecycle: HashMap::new(),
             idle_digest_sent: Default::default(),
@@ -1038,7 +1039,7 @@ impl AppState {
             reclaim_settings: Default::default(),
             reclaim_stop: Default::default(),
             size_requests: Default::default(),
-            stall_sweep_wakeup: Default::default(),
+            device_signals: Default::default(),
             usage_limits: Default::default(),
             operation_ledger: Default::default(),
             board_notices: Default::default(),
@@ -1053,7 +1054,6 @@ impl AppState {
             github: crate::github::GithubCli::default(),
             #[cfg(test)]
             github: crate::github::GithubCli::absent(),
-            notify_throttle: NotifyThrottle::default(),
             #[cfg(test)]
             sent_notifies: Vec::new(),
             #[cfg(test)]
@@ -1143,7 +1143,7 @@ impl AppState {
         let config = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         let stored = load_stored_tasks(dir, self.config_loaded_from_disk.then_some(&config))?;
         self.restore_stored_tasks(stored)?;
-        self.task_admission_keys = std::cell::RefCell::new(
+        self.task_admission_seed = arc_swap::ArcSwap::from_pointee(
             self.store
                 .as_ref()
                 .expect("attached store")

@@ -212,7 +212,7 @@ impl AppState {
     }
 }
 
-fn workspace_uses_source(workspace: &Workspace, source: &Path) -> bool {
+pub(in crate::app) fn workspace_uses_source(workspace: &Workspace, source: &Path) -> bool {
     workspace.root == source
         || workspace
             .directories

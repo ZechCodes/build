@@ -412,7 +412,7 @@ impl AppState {
         Self::capture_identity_ids_with(task, ids, |id| self.resolved_task_identity(id, rosters));
     }
 
-    fn capture_identity_ids_with(
+    pub(super) fn capture_identity_ids_with(
         task: &mut Task,
         ids: BTreeSet<String>,
         mut resolve: impl FnMut(&str) -> Option<TaskAgentIdentity>,

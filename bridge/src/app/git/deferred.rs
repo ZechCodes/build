@@ -143,12 +143,12 @@ impl<S: GitCallScope> DeferredGitWork for ScopedGitCall<S> {
         result
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         if self.serialized {
             validate_topology(&self.topology)?;
             self.scope.validate(app)?;
         }
-        Ok(result)
+        Ok(result.into())
     }
 
     fn invalidate(&self, app: &mut AppState) {
@@ -234,6 +234,17 @@ pub(in crate::app) trait DeferredGitWork: Send {
         None
     }
 
+    /// Both reclaim probes settle under the reclaim grant: every workspace
+    /// overlapping the target, exclusively, under shared ancestors.
+    fn reclaim_probe(&self) -> Option<&str> {
+        None
+    }
+
+    /// A workspace removal settles under the rows it removes and notes.
+    fn removal_scope(&self) -> Option<crate::app::workspaces::removal_scope::RemovalScope<'_>> {
+        None
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String>;
 
     /// A refused settlement released a checkout that can receive queued turns.
@@ -242,8 +253,10 @@ pub(in crate::app) trait DeferredGitWork: Send {
     }
     fn invalidate(&self, app: &mut AppState);
 
-    fn settle(&self, _app: &mut AppState, result: Value) -> Result<Value, String> {
-        Ok(result)
+    /// Write the result back. A stage that hands a next stage on returns it
+    /// as the reply's work, for the drain to claim under this same guard.
+    fn settle(&self, _app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
+        Ok(result.into())
     }
 
     /// Provisioning can durably record partial progress before returning an
@@ -305,7 +318,7 @@ pub(in crate::app) fn assert_git_free_at_app_wait<T: Send>(
     use std::sync::mpsc;
     use std::time::Duration;
 
-    let (initial_git, _) = SyncLock::acquire(path, Duration::ZERO).unwrap();
+    let (initial_git, _) = SyncLock::acquire_elsewhere(path, Duration::ZERO).unwrap();
     let (waiting_for_git, git_wait) = mpsc::channel();
     let (waiting_for_app, app_wait) = mpsc::channel();
     std::thread::scope(|scope| {
@@ -360,9 +373,10 @@ fn git_lock_released_before_app_admission_for_stage() {
     std::fs::write(repo.join("added.txt"), "added\n").unwrap();
     let git = {
         let mut app = state.lock().unwrap();
-        app.git_stage(&json!({"project_id": project, "paths": ["added.txt"]}))
+        let reply = app
+            .git_stage(&json!({"project_id": project, "paths": ["added.txt"]}))
             .unwrap();
-        let Some(DeferredWork::Git(git)) = app.deferred_work.take() else {
+        let Ok(DeferredWork::Git(git)) = reply.into_work() else {
             panic!("stage must defer");
         };
         git

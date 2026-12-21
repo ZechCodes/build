@@ -210,3 +210,23 @@ fn candidate_validation_is_killed_at_final_check_deadline() {
     );
     assert!(checkout.join("0/node_modules").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn pinned_reading_runs_in_the_held_checkout_after_its_path_is_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("checkout");
+    std::fs::create_dir(&path).unwrap();
+    let held = std::fs::File::open(&path).unwrap();
+    let moved = temp.path().join("moved");
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let report = temp.path().join("cwd");
+    let script = format!("pwd -P > '{}'", report.display());
+    let _ = GitProbe::command("/bin/sh", &["-c", &script])
+        .read_pinned(held.as_raw_fd(), &budget(Duration::from_secs(5)));
+    assert_eq!(
+        std::fs::read_to_string(report).unwrap().trim(),
+        moved.canonicalize().unwrap().to_str().unwrap()
+    );
+}

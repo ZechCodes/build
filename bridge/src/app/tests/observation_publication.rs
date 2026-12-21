@@ -414,6 +414,7 @@ fn incremental_task_publication_without_input_changes_retains_observation_arc() 
             "project_id":project,"title":"real task with unchanged I/O inputs"
         }))
         .unwrap()
+        .expect_answered("tasks.create")
     });
     assert_eq!(count.workspace_details_full, 0);
     assert!(

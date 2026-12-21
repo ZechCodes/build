@@ -1,5 +1,7 @@
 //! Private immediate capability and runtime fences for independent MCP reads.
-//! Producers remain serialized by AppState; immutable readers take no app guard.
+//! Producers are serialized by a writer lock: most run under AppState, but a
+//! [`ResetFence`] can lift wherever its reset is dropped. Immutable readers
+//! take no guard.
 use super::registry::constant_time_token_eq;
 use crate::app::read_context::IssuedCodingAddress;
 use crate::app::AppState;
@@ -47,6 +49,31 @@ struct AuthorityRoot {
 #[derive(Clone)]
 pub(in crate::app) struct McpReadAuthority {
     root: Arc<ArcSwap<AuthorityRoot>>,
+    writer: Arc<std::sync::Mutex<()>>,
+}
+
+/// One reset's hold on its conversation: mutation guards, delivery and
+/// independent readers all consult it. Only the reset holding it can lift
+/// it, by settling or by being dropped unsettled.
+pub(in crate::app) struct ResetFence {
+    authority: McpReadAuthority,
+    conversation: String,
+}
+
+impl ResetFence {
+    pub(super) fn raise(authority: &McpReadAuthority, conversation: &str) -> Self {
+        authority.set_resetting(conversation, true);
+        Self {
+            authority: authority.clone(),
+            conversation: conversation.into(),
+        }
+    }
+}
+
+impl Drop for ResetFence {
+    fn drop(&mut self) {
+        self.authority.set_resetting(&self.conversation, false);
+    }
 }
 
 pub(in crate::app) struct McpAuthoritySnapshot(Arc<AuthorityRoot>);
@@ -55,6 +82,7 @@ impl McpReadAuthority {
     pub(super) fn new() -> Self {
         Self {
             root: Arc::new(ArcSwap::new(Arc::new(AuthorityRoot::default()))),
+            writer: Arc::default(),
         }
     }
 
@@ -62,8 +90,12 @@ impl McpReadAuthority {
         McpAuthoritySnapshot(self.root.load_full())
     }
 
-    // Only SessionRegistry's app-guarded producer methods call these writers.
+    // SessionRegistry's producer methods and a dropped ResetFence call these.
     fn update(&self, change: impl FnOnce(&mut AuthorityRoot)) {
+        let _writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut next = (*self.root.load_full()).clone();
         change(&mut next);
         self.root.store(Arc::new(next));

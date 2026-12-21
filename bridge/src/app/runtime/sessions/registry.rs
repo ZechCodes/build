@@ -18,7 +18,10 @@ use super::{LifecycleDiagnostic, MintedCallRow, Tab, TabKey, TabPumps, TabRole};
 use crate::app::runtime::terminals::{TabAttachment, TabFacts};
 
 mod tabs;
+#[cfg(test)]
+use tabs::TabMut;
 use tabs::Tabs;
+pub(in crate::app) use tabs::{PublishedTab, TabIndex, WireLookup};
 
 /// Compare an MCP token without making the compared byte position depend on
 /// either input's length. This is the exact body currently used by AppState.
@@ -923,6 +926,16 @@ impl SessionRegistry {
         self.mcp_read_authority.remove_router(capture, agent);
     }
 
+    /// Fence `conversation` for one reset, until the returned fence drops.
+    pub(in crate::app) fn fence_reset(&mut self, conversation: &str) -> super::ResetFence {
+        super::ResetFence::raise(&self.mcp_read_authority, conversation)
+    }
+
+    pub(in crate::app) fn reset_fenced(&self, conversation: &str) -> bool {
+        self.mcp_read_authority.load().is_resetting(conversation)
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn set_mcp_resetting(&mut self, conversation: &str, resetting: bool) {
         self.mcp_read_authority
             .set_resetting(conversation, resetting);
@@ -1127,10 +1140,22 @@ impl SessionRegistry {
         cols: u16,
         rows: u16,
     ) -> ScreenHandle {
-        self.waiting_screens
+        let screen = self
+            .waiting_screens
             .entry(key)
             .or_insert_with(|| ScreenHandle::new(term_id, cols, rows))
-            .clone()
+            .clone();
+        self.publish_waiting();
+        screen
+    }
+
+    /// The published tab index, read by terminal verbs without the app mutex.
+    pub(in crate::app) fn tab_index(&self) -> TabIndex {
+        self.tabs.index().clone()
+    }
+
+    fn publish_waiting(&self) {
+        self.tabs.index().publish_waiting(&self.waiting_screens);
     }
 
     pub(in crate::app) fn first_agent_id_at(&self, root: &Path) -> Option<String> {
@@ -1150,15 +1175,6 @@ impl SessionRegistry {
         let tab = self.tabs.get(key).ok_or("unknown term_id")?;
         let terminal = tab.terminal_handle()?;
         Ok((tab.session_is_live(), terminal))
-    }
-
-    pub(in crate::app) fn terminal_resize_access(
-        &self,
-        key: &TabKey,
-    ) -> Result<(bool, TerminalHandle), String> {
-        let tab = self.tabs.get(key).ok_or("unknown term_id")?;
-        let live = tab.session_is_live();
-        Ok((live, tab.terminal_handle()?))
     }
 
     pub(in crate::app) fn terminal_screen(&self, key: &TabKey) -> Result<ScreenHandle, String> {
@@ -1307,7 +1323,7 @@ impl SessionRegistry {
         status: AgentStatus,
         at: Instant,
     ) -> bool {
-        let Some(tab) = self.tabs.get_mut(key) else {
+        let Some(mut tab) = self.tabs.get_mut(key) else {
             return false;
         };
         if !tab.live
@@ -1332,7 +1348,7 @@ impl SessionRegistry {
         agent_id: &str,
         at: Instant,
     ) -> bool {
-        let Some(tab) = self.tabs.get_mut(key) else {
+        let Some(mut tab) = self.tabs.get_mut(key) else {
             return false;
         };
         if !crate::router::is_router_agent(agent_id)
@@ -1356,7 +1372,7 @@ impl SessionRegistry {
         call_id: String,
         sequence: u64,
     ) -> bool {
-        let Some(tab) = self.tabs.get_mut(key) else {
+        let Some(mut tab) = self.tabs.get_mut(key) else {
             return false;
         };
         tab.call_sequences.insert(
@@ -1374,7 +1390,8 @@ impl SessionRegistry {
         key: &TabKey,
         call_id: &str,
     ) -> Option<u64> {
-        let row = self.tabs.get_mut(key)?.call_sequences.get_mut(call_id)?;
+        let mut tab = self.tabs.get_mut(key)?;
+        let row = tab.call_sequences.get_mut(call_id)?;
         row.answered = true;
         Some(row.sequence)
     }
@@ -1388,7 +1405,7 @@ impl SessionRegistry {
         session: &Arc<dyn AgentSession>,
         instance: &SessionInstance,
     ) -> Option<Vec<u64>> {
-        let tab = self.tabs.get_mut(key)?;
+        let mut tab = self.tabs.get_mut(key)?;
         if !Arc::ptr_eq(&tab.session, session)
             || tab.session_instance.as_ref() != Some(instance)
             || tab.role.agent() != Some((instance.entity_id.as_str(), instance.agent_id.as_str()))
@@ -1437,7 +1454,7 @@ impl SessionRegistry {
         instance: &SessionInstance,
         diagnostic: LifecycleDiagnostic<'_>,
     ) -> bool {
-        let Some(tab) = self.tabs.get_mut(key) else {
+        let Some(mut tab) = self.tabs.get_mut(key) else {
             return false;
         };
         if !Arc::ptr_eq(&tab.session, session)
@@ -1469,7 +1486,9 @@ impl SessionRegistry {
             first_agent_at_root
                 .then(|| self.waiting_screens.remove(fallback_key))
                 .flatten()
-        })?;
+        });
+        self.publish_waiting();
+        let waiting = waiting?;
         match tab.terminal_handle() {
             Ok(terminal) => terminal
                 .screen()
@@ -1500,11 +1519,12 @@ impl SessionRegistry {
         instance: Option<SessionInstance>,
         output: SessionOutput,
     ) -> TabPumps {
-        let tab = self
+        let mut tab = self
             .tabs
             .get_mut(key)
             .expect("the published tab remains present during one app acquisition");
         tab.session_instance = instance;
+        drop(tab);
         let tab = &self.tabs[key];
         self.pumps_of(tab, output)
     }
@@ -1552,6 +1572,7 @@ impl SessionRegistry {
         reason: &str,
     ) -> Option<String> {
         let screen = self.waiting_screens.remove(key)?;
+        self.publish_waiting();
         screen.close(reason);
         Some(key.tab_id.clone())
     }
@@ -1567,7 +1588,7 @@ impl SessionRegistry {
     }
 
     #[cfg(test)]
-    pub(in crate::app) fn test_tab_mut(&mut self, key: &TabKey) -> Option<&mut Tab> {
+    pub(in crate::app) fn test_tab_mut(&mut self, key: &TabKey) -> Option<TabMut<'_>> {
         self.tabs.get_mut(key)
     }
 
@@ -1623,6 +1644,7 @@ impl SessionRegistry {
         screen: ScreenHandle,
     ) {
         self.waiting_screens.insert(key, screen);
+        self.publish_waiting();
     }
 
     #[cfg(test)]

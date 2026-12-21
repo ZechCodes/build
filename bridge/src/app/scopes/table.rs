@@ -160,6 +160,12 @@ impl ScopeTable {
         }
     }
 
+    /// Whether any grant holds `key`, ignoring queued requests.
+    #[cfg(test)]
+    pub(crate) fn is_held(&self, key: &ScopeKey) -> bool {
+        self.inner.state.lock().unwrap().held.contains_key(key)
+    }
+
     #[cfg(test)]
     pub(crate) fn wait_for_queue_len(&self, len: usize) {
         let state = self.inner.state.lock().unwrap();

@@ -17,13 +17,13 @@ fn deferred_diff_read_blocks_its_workspace_but_allows_sibling_delete() {
     let repository = app.workspaces.get(&reading).unwrap().directories[0]
         .path
         .clone();
-    app.defer_read(
+    let reply = app.defer_read(
         ReadSubject::Unpublished {
             repo_path: repository,
         },
         None,
     );
-    let read = app.take_deferred().expect("workspace diff was deferred");
+    let read = app.claim_returned(reply);
 
     let same = app.handle(req("workspace.delete", json!({"workspace_id": reading})));
     assert_eq!(same["error"], crate::reclaim::BUSY, "{same}");
@@ -82,7 +82,7 @@ fn sibling_record_admission_stays_uncontended_during_removal_and_sync() {
         .unwrap()
         .apply_deferred("workspace.delete", &params, done)
         .unwrap();
-    let (held, _) = SyncLock::acquire(&source_path, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&source_path, Duration::ZERO).unwrap();
     let (waiting, git_wait) = std::sync::mpsc::channel();
     std::thread::scope(|workers| {
         let syncing_state = state.clone();

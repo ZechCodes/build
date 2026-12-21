@@ -332,12 +332,14 @@ impl FrameHandler {
         else {
             return Err(arrived);
         };
-        let method = frame.payload["method"].as_str().unwrap_or("other");
-        let _timer = self
-            .clock
-            .queued_since(Priority::Foreground, arrived)
-            .start(method);
-        Ok(dispatch(frame.clone()))
+        Ok(crate::timing::synchronous(|| {
+            let method = frame.payload["method"].as_str().unwrap_or("other");
+            let _timer = self
+                .clock
+                .queued_since(Priority::Foreground, arrived)
+                .start(method);
+            dispatch(frame.clone())
+        }))
     }
 
     pub(crate) fn with_sql_reads(
@@ -414,11 +416,11 @@ impl FrameHandler {
         connection: Option<crate::store::ReadConnection>,
     ) -> Value {
         match &self.sql {
-            Some(sql) => {
+            Some(sql) => crate::timing::synchronous(move || {
                 let method = frame.payload["method"].as_str().unwrap_or("other");
                 let timer = queued.start(method);
                 (sql.dispatch)(sender, frame, timer, connection)
-            }
+            }),
             None => self.run(queued, sender, frame),
         }
     }
@@ -501,17 +503,22 @@ impl FrameHandler {
         let worker_started = std::time::Instant::now();
         #[cfg(test)]
         let observed = self.clock.request_frame(&frame);
-        let timer = queued.start(method);
-        #[cfg(test)]
-        let timer = {
-            let mut timer = timer;
-            timer.bind_request(&frame);
-            self.clock
-                .mark_request(&frame, "worker_start", worker_started);
-            timer
-        };
-        let answer =
-            FrameReply::capture(|after_reply| (self.dispatch)(sender, frame, timer, after_reply));
+        // One synchronous span: the frame's thread CPU pairs only inside it.
+        let answer = crate::timing::synchronous(move || {
+            let method = frame.payload["method"]
+                .as_str()
+                .unwrap_or(&frame.frame_type);
+            let timer = queued.start(method);
+            #[cfg(test)]
+            let timer = {
+                let mut timer = timer;
+                timer.bind_request(&frame);
+                self.clock
+                    .mark_request(&frame, "worker_start", worker_started);
+                timer
+            };
+            FrameReply::capture(|after_reply| (self.dispatch)(sender, frame, timer, after_reply))
+        });
         #[cfg(test)]
         self.clock
             .mark_observed(&observed, "handler_complete", std::time::Instant::now());

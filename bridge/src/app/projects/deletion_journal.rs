@@ -2,7 +2,7 @@
 //! the existing deferred lane. Every continuation checks its per-project claim.
 use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::store::{ProjectDeletion, ProjectDeletionPlan, Store};
 use crate::workspace::ManifestPublication;
 use serde_json::{json, Value};
@@ -129,24 +129,23 @@ impl AppState {
         self.publish_read_metadata();
         Ok(operation)
     }
-    fn defer_project_deletion(
-        &mut self,
+    fn project_deletion_work(
         call: impl crate::app::git::deferred::DeferredGitWork + 'static,
-    ) {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    ) -> DeferredWork {
+        DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(ScopedDeletion(call)),
             params: json!({}),
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
+        }))
     }
     pub(super) fn retry_recorded_project_delete(
         &mut self,
         id: &str,
         params: &Value,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<VerbReply>, String> {
         let Some(deletion) = self.deletion_record(id)? else {
             return Ok(None);
         };
@@ -170,13 +169,13 @@ impl AppState {
             let store = self.store.clone().ok_or("missing deletion store")?;
             let operation = self.claim_deletion_operation(id)?;
             let reply = json!({"project_id":id,"deleted":true});
-            if let Err(error) =
-                self.queue_deletion_reconciliation(store, operation.clone(), Ok(reply.clone()))
-            {
-                operation.finish(self);
-                return Err(error);
-            }
-            return Ok(Some(reply));
+            return match self.deletion_reconciliation(store, operation.clone(), Ok(reply)) {
+                Ok(work) => Ok(Some(VerbReply::deferred(work))),
+                Err(error) => {
+                    operation.finish(self);
+                    Err(error)
+                }
+            };
         }
         let operation = self.claim_deletion(
             &deletion.plan,
@@ -186,10 +185,8 @@ impl AppState {
                 .iter()
                 .map(|checkout| (checkout.source.as_path(), checkout.path.as_path())),
         )?;
-        self.defer_project_deletion(preparation::PrepareDeletion::resume(
-            self, deletion, operation,
-        )?);
-        Ok(Some(json!({"project_id":id,"deleted":true})))
+        let work = preparation::PrepareDeletion::resume(self, deletion, operation)?;
+        Ok(Some(VerbReply::deferred(Self::project_deletion_work(work))))
     }
     fn deletion_sources(&self) -> Vec<PathBuf> {
         self.projects
@@ -233,9 +230,7 @@ impl AppState {
     }
     fn apply_finished_project(&mut self, plan: &ProjectDeletionPlan) {
         if plan.delete_tasks {
-            self.task_admission_keys
-                .borrow_mut()
-                .retain(|_, key| key != &plan.project_key);
+            self.retire_task_admission_project(&plan.project_key);
         }
         for id in &plan.run_ids {
             self.runs.remove(id);
@@ -318,6 +313,21 @@ impl DeletionFailure {
     }
 }
 
+/// Whether a stage's settle handed a next stage on. Its `invalidate` runs
+/// after `settle` under the same guard, and ends the operation only when no
+/// stage follows: the stage that answers or refuses is the last.
+#[derive(Default)]
+struct HandedOn(std::sync::atomic::AtomicBool);
+impl HandedOn {
+    fn hand_on(&self, next: DeferredWork) -> VerbReply {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        VerbReply::deferred(next)
+    }
+    fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Each operation owns its planned filesystem footprint and retains its
 /// project fence. Individual stages need no additional generic lease.
 struct ScopedDeletion<T>(T);
@@ -327,7 +337,7 @@ impl<T: crate::app::git::deferred::DeferredGitWork> crate::app::git::deferred::D
     fn run(&self, params: &Value) -> Result<Value, String> {
         self.0.run(params)
     }
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<VerbReply, String> {
         self.0.settle(app, result)
     }
     fn invalidate(&self, app: &mut AppState) {

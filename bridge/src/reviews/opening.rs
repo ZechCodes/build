@@ -9,7 +9,7 @@ pub(crate) use preparation::before_source_lock_for_test;
 mod recovery;
 
 use delivery::{deliver_reviewer, initialize_dispatch};
-pub use delivery::{retry_reviewer_dispatch, reviewer_dispatch};
+pub use delivery::{retry_reviewer_dispatch, reviewer_dispatch, settle_reviewer_dispatch};
 pub use preparation::preview_branches;
 use preparation::{prepare, validate_request};
 pub use recovery::{cancel, interrupt_unfinished};
@@ -58,6 +58,11 @@ pub trait OpeningHooks {
         Ok(true)
     }
     fn workspace_changed(&self, workspace: &Workspace) -> Result<(), String>;
+    /// Adapters whose dispatch calls back into the app deliver after the
+    /// journal is released, through [`settle_reviewer_dispatch`].
+    fn delivers_at_settlement(&self) -> bool {
+        false
+    }
     fn dispatch_reviewer(&self, task: &Task, operation_id: &str) -> Result<(), String>;
     fn checkpoint(&self, _step: OpeningStep) -> Result<(), String> {
         Ok(())
@@ -113,7 +118,9 @@ pub fn open(
     match prepared {
         Ok(review) => {
             hooks.checkpoint(OpeningStep::Published)?;
-            deliver_reviewer(store, request, hooks, &review.task_id, false)?;
+            if !hooks.delivers_at_settlement() {
+                deliver_reviewer(store, request, hooks, &review.task_id, false)?;
+            }
             result(store, request, &review.task_id)
         }
         Err(error) => {

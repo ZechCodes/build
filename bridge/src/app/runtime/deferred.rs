@@ -1,5 +1,6 @@
 use crate::api::ApiError;
 use crate::app::runtime::lifecycle::{LifecycleOutcome, WorktreeLifecycleJob};
+use crate::app::scopes::ScopeSet;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
@@ -14,7 +15,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod board_timing;
+mod reply;
 pub(in crate::app) use board_timing::{BoardNoticePhase, BoardNoticeTiming};
+pub(crate) use reply::VerbReply;
 
 /// Bounded log labels, captured before the worker consumes the job.
 #[derive(Clone, Copy)]
@@ -89,6 +92,7 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
 pub use crate::test_support::off_lock::{OffLockGate, OffLockGateHandle};
 
 /// Work a verb handed to the drain, to run with the app mutex released.
+#[must_use = "deferred work dropped here never runs"]
 pub(in crate::app) enum DeferredWork {
     /// One lifecycle verb's git — `git worktree add`, a checkpoint, a scan —
     /// and the row reserved on the board until it returns.
@@ -127,10 +131,12 @@ pub(in crate::app) enum DeferredNext {
 /// The check rides ALONG with the work rather than being looked up when the
 /// reply lands: the app mutex is released while the work runs, and by then
 /// the state carries whatever the next frame put on it.
+#[must_use = "a deferred job dropped here never runs, and its verb never answers"]
 pub(in crate::app) struct DeferredJob {
     work: Result<DeferredWork, &'static str>,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+    dispatch_scope: Option<Arc<ScopeSet>>,
 }
 
 impl DeferredJob {
@@ -143,7 +149,31 @@ impl DeferredJob {
             ),
             check: self.check,
             filesystem: self.filesystem,
+            dispatch_scope: self.dispatch_scope,
         }
+    }
+
+    /// Settle under the grant entered on this thread, which an MCP tool was
+    /// dispatched with. A device grant leaves settlement on the device.
+    pub(in crate::app) fn under_entered_grant(self) -> Self {
+        let scope = crate::app::scopes::entered_set()
+            .filter(|set| !set.includes(&ScopeSet::legacy_exclusive()));
+        self.under(scope)
+    }
+
+    /// Carry a grant to the next stage of the same work. Work that changes
+    /// the device registry keeps none: settling it reconciles the registry
+    /// once the last such job ends, and that needs exclusive Device whatever
+    /// grant dispatched it. Checked per stage, since a later stage can be
+    /// registry work when the first was not.
+    pub(in crate::app) fn under(mut self, scope: Option<Arc<ScopeSet>>) -> Self {
+        let registry = matches!(&self.work, Ok(work) if work.changes_device_registry());
+        self.dispatch_scope = scope.filter(|_| !registry);
+        self
+    }
+
+    pub(in crate::app) fn dispatch_scope(&self) -> Option<Arc<ScopeSet>> {
+        self.dispatch_scope.clone()
     }
 }
 
@@ -153,6 +183,7 @@ pub(in crate::app) struct DeferredDone {
     outcome: DeferredOutcome,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+    dispatch_scope: Option<Arc<ScopeSet>>,
 }
 
 impl DeferredDone {
@@ -164,21 +195,54 @@ impl DeferredDone {
         if matches!(self.outcome, DeferredOutcome::TaskDelivery(_)) {
             return crate::app::runtime::agents::scoped::drain::discover(state, timer);
         }
-        if let DeferredOutcome::Git { git, .. } = &self.outcome {
-            if let Some((task_id, caller)) = git.call.tracker_comment() {
-                if let Ok(app) =
-                    state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
-                {
-                    return crate::app::tracker::scoped::mutation::Mutation::for_task(
-                        task_id, caller,
-                    )
-                    .claim(state, timer, app)
-                    .unwrap_or_else(|| timer.lock(state));
-                }
+        if let DeferredOutcome::Lifecycle(outcome) = &self.outcome {
+            if let Some(scope) = outcome.settlement_scope() {
+                return scope.lock_settlement(state, timer);
             }
         }
-        timer.lock(state)
+        if let DeferredOutcome::Git { git, .. } = &self.outcome {
+            return lock_git_settlement(git, state, timer);
+        }
+        self.lock_dispatch_scope(state, timer)
     }
+
+    /// Re-reserve the grant the work was dispatched with; with none, or when
+    /// it cannot be reserved, the device.
+    fn lock_dispatch_scope<'a>(
+        &self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+    ) -> crate::timing::LockedFor<'a, AppState> {
+        let Some(scope) = &self.dispatch_scope else {
+            return timer.lock(state);
+        };
+        state
+            .reserve_published(timer, |_| Some(ScopeSet::clone(scope)))
+            .unwrap_or_else(|_| timer.lock(state))
+    }
+}
+
+fn lock_git_settlement<'a>(
+    git: &DeferredGit,
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+) -> crate::timing::LockedFor<'a, AppState> {
+    if let Some(workspace_id) = git.call.reclaim_probe() {
+        return crate::app::workspaces::scoped::lock_reclaim_settlement(state, timer, workspace_id);
+    }
+    if let Some(removal) = git.call.removal_scope() {
+        return removal.lock_settlement(state, timer);
+    }
+    if let Some((task_id, caller)) = git.call.tracker_comment() {
+        if let Ok(app) =
+            state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
+        {
+            return crate::app::tracker::scoped::mutation::Mutation::for_task(task_id, caller)
+                .claim(state, timer, app)
+                .unwrap_or_else(|| timer.lock(state));
+        }
+    }
+    timer.lock(state)
 }
 
 #[cfg(test)]
@@ -830,10 +894,10 @@ impl AppState {
         }
     }
 
-    /// Dispatch without draining: a verb that handed its git work to
-    /// [`AppState::deferred_work`] hands it back out HERE, to a caller that
-    /// can release the app mutex before running it. The `Ok` returned
-    /// alongside a deferral is the placeholder that field documents.
+    /// Dispatch without draining: a verb that defers hands its work back
+    /// HERE, by return value, to a caller that can release the app mutex
+    /// before running it. The `Ok` returned alongside a deferral is the
+    /// placeholder [`VerbReply::into_parts`] documents.
     #[cfg(test)]
     pub(in crate::app) fn dispatch_deferring(
         &mut self,
@@ -862,12 +926,25 @@ impl AppState {
     ) -> (Result<Value, ApiError>, Option<DeferredJob>) {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
-        let outcome = self.route(method, params, context);
+        let routed = self.route(method, params, context);
         self.device_lifecycle_holds -= 1;
-        if outcome.is_err() {
+        if routed.is_err() {
             self.drop_turns_queued_since(queued_before);
         }
-        let deferred = self.take_deferred();
+        let (outcome, work) = match routed {
+            Ok(reply) => {
+                let (value, work) = reply.into_parts();
+                (Ok(value), work)
+            }
+            Err(error) => (Err(error), None),
+        };
+        // A verb that handed its git to the drain answered the placeholder,
+        // so the facade's check had nothing to look at. Send the declared
+        // type along with the work instead: it is checked when the real value
+        // lands.
+        let deferred = self
+            .returned_or_probe(work)
+            .map(|work| self.claim_deferred(work, crate::api::v1::result_check(method)));
         self.settle_device_lifecycle();
         match deferred {
             // Nothing is settled until the git work returns, so the stamp waits
@@ -885,22 +962,45 @@ impl AppState {
 
     /// Write back what the lock-free git work found, and stamp the verb that
     /// deferred it — the second half of [`AppState::dispatch_deferring`].
+    /// Every stage the write-back hands on runs here too, the way a drain
+    /// runs it, so the answer is the verb's final one.
     #[cfg(test)]
     pub(in crate::app) fn apply_deferred(
         &mut self,
         method: &str,
         params: &Value,
-        done: DeferredDone,
+        mut done: DeferredDone,
     ) -> Result<Value, String> {
-        self.apply_deferred_with_delivery(method, params, done).0
+        loop {
+            match self.apply_deferred_stage(method, params, done) {
+                DeferredNext::Answered(answer) => return answer,
+                DeferredNext::Again(next) => done = next.run(),
+            }
+        }
     }
 
+    /// The work a verb, tool or stage returned. A test build lets a test
+    /// stand in for that work with [`AppState::returned_work_probe`], taken
+    /// only where nothing was returned.
+    pub(in crate::app) fn returned_or_probe(
+        &mut self,
+        work: Option<DeferredWork>,
+    ) -> Option<DeferredWork> {
+        #[cfg(test)]
+        if work.is_none() {
+            return self.returned_work_probe.take();
+        }
+        work
+    }
+
+    /// Settle one stage, answering with the next stage's work when the
+    /// write-back handed some on.
     fn apply_deferred_with_delivery(
         &mut self,
         method: &str,
         params: &Value,
         done: DeferredDone,
-    ) -> (Result<Value, String>, bool) {
+    ) -> (Result<VerbReply, String>, Option<DeferredResultCheck>, bool) {
         drop(done.filesystem);
         if match &done.outcome {
             DeferredOutcome::Lifecycle(_) => true,
@@ -930,16 +1030,28 @@ impl AppState {
         };
         let queued_before = self.delivery_queue.checkpoint();
         let (applied, wake_delivery) = self.settle_deferred_outcome(done);
+        // A test's probe stands in for the next stage a settlement returned.
+        #[cfg(test)]
+        let applied = applied.map(|reply| {
+            if reply.is_deferred() {
+                return reply;
+            }
+            match self.returned_work_probe.take() {
+                Some(probe) => VerbReply::deferred(probe),
+                None => reply,
+            }
+        });
         match &applied {
-            Ok(result) => {
-                if self.deferred_work.is_none() {
+            Ok(reply) => {
+                if !reply.is_deferred() {
                     self.stamp_interaction_for(method, params);
                 }
                 // HERE, not before the drain: the decide half only claimed the
                 // checkout, and a browser told to refetch then would have read
                 // the state this write-back is about to replace.
                 if mutating {
-                    for entity_id in entity_ids_of(params, result) {
+                    let result = reply.answered().cloned().unwrap_or(Value::Null);
+                    for entity_id in entity_ids_of(params, &result) {
                         self.note_entity_changed(&entity_id);
                     }
                     self.note_board_changed();
@@ -948,20 +1060,23 @@ impl AppState {
             Err(_) => self.drop_turns_queued_since(queued_before),
         }
         self.device_lifecycle_holds -= 1;
-        self.settle_device_lifecycle();
-        // LAST, and deliberately after the write-back: the git ran and the
-        // state it moved is written down whatever shape the value took, so
-        // only the reply is refused. A mismatch is this bridge's own bug —
-        // an implementation that drifted from the type `api/v1` declares for
-        // its verb — and reads as `internal` to the client.
-        if applied.is_ok() && self.deferred_work.is_some() {
-            self.deferred_result_check = check;
-            return (applied, wake_delivery);
+        // A stage that hands registry work on leaves the reconcile to that
+        // work's own write-back. Reconciling here would lift the lease fence
+        // while the next stage, returned and not yet claimed, still has to
+        // change the registry off the lock.
+        if !applied
+            .as_ref()
+            .is_ok_and(VerbReply::hands_on_registry_work)
+        {
+            self.settle_device_lifecycle();
         }
-        (Self::checked_reply(method, check, applied), wake_delivery)
+        (applied, check, wake_delivery)
     }
 
-    fn settle_deferred_outcome(&mut self, done: DeferredOutcome) -> (Result<Value, String>, bool) {
+    fn settle_deferred_outcome(
+        &mut self,
+        done: DeferredOutcome,
+    ) -> (Result<VerbReply, String>, bool) {
         match done {
             DeferredOutcome::Lifecycle(outcome) => (self.apply_lifecycle(*outcome), false),
             DeferredOutcome::Git { git, result } => {
@@ -971,9 +1086,9 @@ impl AppState {
             }
             // A read writes nothing back: its answer is the whole result.
             DeferredOutcome::Read(result) | DeferredOutcome::TaskDelivery(result) => {
-                (result, false)
+                (result.map(VerbReply::from), false)
             }
-            DeferredOutcome::Watch(reply) => (Ok(reply), false),
+            DeferredOutcome::Watch(reply) => (Ok(reply.into()), false),
         }
     }
 
@@ -999,17 +1114,23 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> (DeferredNext, bool) {
-        let (applied, wake_delivery) = self.apply_deferred_with_delivery(method, params, done);
-        if applied.is_err() {
+        let (applied, check, wake_delivery) =
+            self.apply_deferred_with_delivery(method, params, done);
+        let next = match applied.map(VerbReply::into_parts) {
             // A refused write-back hands nothing on.
-            self.deferred_work = None;
-            self.deferred_result_check = None;
-            self.settle_device_lifecycle();
-            return (DeferredNext::Answered(applied), wake_delivery);
-        }
-        let next = match self.take_deferred() {
-            Some(next) => DeferredNext::Again(next),
-            None => DeferredNext::Answered(applied),
+            Err(refusal) => {
+                self.settle_device_lifecycle();
+                DeferredNext::Answered(Err(refusal))
+            }
+            Ok((_, Some(work))) => DeferredNext::Again(self.claim_deferred(work, check)),
+            // LAST, and deliberately after the write-back: the git ran and the
+            // state it moved is written down whatever shape the value took, so
+            // only the reply is refused. A mismatch is this bridge's own bug —
+            // an implementation that drifted from the type `api/v1` declares
+            // for its verb — and reads as `internal` to the client.
+            Ok((value, None)) => {
+                DeferredNext::Answered(Self::checked_reply(method, check, Ok(value)))
+            }
         };
         (next, wake_delivery)
     }
@@ -1034,13 +1155,14 @@ impl AppState {
         }
     }
 
-    /// Take the work a verb deferred, with the type check `api/v1` attached
-    /// to it. Any check left behind by a verb that did NOT defer goes with
-    /// it, so nothing can be checked against the wrong verb's type.
-    pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {
-        let check = self.deferred_result_check.take();
-        let work = self.deferred_work.take()?;
-        // Claim before either the relay or MCP drain releases the mutex.
+    /// Make a returned piece of work a job, with the type check `api/v1`
+    /// attaches to its verb. Claims the filesystem it touches before either
+    /// the relay or MCP drain releases the mutex.
+    pub(in crate::app) fn claim_deferred(
+        &mut self,
+        work: DeferredWork,
+        check: Option<DeferredResultCheck>,
+    ) -> DeferredJob {
         let (work, filesystem) = match work.claim_filesystem(self) {
             Ok(filesystem) => {
                 if work.changes_device_registry() {
@@ -1050,21 +1172,34 @@ impl AppState {
             }
             Err(refusal) => (Err(refusal), None),
         };
-        Some(DeferredJob {
+        DeferredJob {
             work,
             check,
             filesystem,
-        })
+            dispatch_scope: None,
+        }
     }
 
-    /// Name the result type the verb just dispatched declares, for the work
-    /// it deferred. Called by [`crate::api::v1::dispatch`] the moment the
-    /// handler returns, while `R` is still known; a verb that deferred
-    /// nothing has nothing to check.
-    pub(crate) fn expect_deferred_result(&mut self, check: DeferredResultCheck) {
-        if self.deferred_work.is_some() {
-            self.deferred_result_check = Some(check);
-        }
+    /// The job a test's verb returned, claimed the way a dispatch claims it.
+    #[cfg(test)]
+    pub(in crate::app) fn claim_returned(&mut self, reply: VerbReply) -> DeferredJob {
+        let Ok(work) = reply.into_work() else {
+            panic!("the verb answered without deferring");
+        };
+        self.claim_deferred(work, None)
+    }
+
+    /// Run one job and write it back, claiming what the stage handed on the
+    /// way a drain claims it. Unlike a drain, this stops after the one stage,
+    /// so a test sees exactly what the settlement returned.
+    #[cfg(test)]
+    pub(in crate::app) fn settle_stage(
+        &mut self,
+        job: DeferredJob,
+    ) -> Result<(Value, Option<DeferredJob>), String> {
+        let (applied, check, _) = self.apply_deferred_with_delivery("", &Value::Null, job.run());
+        let (value, work) = applied?.into_parts();
+        Ok((value, work.map(|work| self.claim_deferred(work, check))))
     }
 
     /// Forget what a failed request queued for an agent. A turn is not
@@ -1093,13 +1228,12 @@ impl AppState {
     }
 
     /// Hand a resolved diff to the drain, which renders it with the mutex
-    /// released. The `Value` returned is the placeholder
-    /// [`AppState::deferred_work`] documents.
+    /// released.
     pub(in crate::app) fn defer_read(
         &mut self,
         subject: ReadSubject,
         task_id: Option<String>,
-    ) -> Value {
+    ) -> VerbReply {
         self.defer_conditional_read(subject, task_id, None, true)
     }
 
@@ -1112,8 +1246,8 @@ impl AppState {
         if_diff_key: Option<&str>,
         paths: Vec<String>,
         range: Option<crate::body_page::BodyRange>,
-    ) -> Value {
-        self.deferred_work = Some(DeferredWork::Read(Box::new(DeferredRead {
+    ) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Read(Box::new(DeferredRead {
             subject,
             task_id: None,
             if_diff_key: if_diff_key.map(str::to_string),
@@ -1122,23 +1256,20 @@ impl AppState {
             range,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Value::Null
+        })))
     }
 
     /// Hand a changed subscription set to the drain, which reconciles the
     /// worktree watchers with the mutex released and answers from the result.
     /// The roots snapshot is refreshed here so the reconcile sees the board
-    /// as this verb saw it. The `Value` returned is the placeholder
-    /// [`AppState::deferred_work`] documents.
-    pub(crate) fn defer_watch(&mut self, answer: WatchAnswer) -> Value {
+    /// as this verb saw it.
+    pub(crate) fn defer_watch(&mut self, answer: WatchAnswer) -> VerbReply {
         self.watchers.set_roots(self.worktree_roots());
-        self.deferred_work = Some(DeferredWork::Watch(Box::new(DeferredWatch {
+        VerbReply::deferred(DeferredWork::Watch(Box::new(DeferredWatch {
             watchers: Arc::clone(&self.watchers),
             bus: Arc::clone(&self.changes),
             answer,
-        })));
-        Value::Null
+        })))
     }
 
     pub(in crate::app) fn defer_conditional_read(
@@ -1147,8 +1278,8 @@ impl AppState {
         task_id: Option<String>,
         if_diff_key: Option<&str>,
         with_patch: bool,
-    ) -> Value {
-        self.deferred_work = Some(DeferredWork::Read(Box::new(DeferredRead {
+    ) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Read(Box::new(DeferredRead {
             subject,
             task_id,
             if_diff_key: if_diff_key.map(str::to_string),
@@ -1157,8 +1288,7 @@ impl AppState {
             range: None,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Value::Null
+        })))
     }
 
     /// Put a placeholder on the board for a verb that is about to run git, and
@@ -1179,6 +1309,9 @@ impl AppState {
                 held.title,
                 held.state.as_str()
             ));
+        }
+        if row.project_id.is_none() {
+            self.writer_revisions.reserve_row(&row.entity_id);
         }
         let row = Arc::new(row);
         self.pending_rows.push(Arc::clone(&row));
@@ -1236,15 +1369,6 @@ impl AppState {
                 }))
             })
             .collect()
-    }
-
-    /// Hand one reserved job to the drain, which runs it with the app mutex
-    /// released. The `Value` is the placeholder [`AppState::deferred_work`]
-    /// documents: whichever drain runs the job replaces it with what
-    /// [`AppState::apply_lifecycle`] answers.
-    pub(in crate::app) fn defer_job(&mut self, job: WorktreeLifecycleJob) -> Value {
-        self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
-        Value::Null
     }
 
     /// Move what one mutation did to the checkouts on disk into the list the
@@ -1335,6 +1459,10 @@ impl AppState {
         &self,
         lists: crate::changes::BoardLists,
     ) {
+        #[cfg(test)]
+        if lists.workspaces {
+            WORKSPACE_LIST_NOTICES.with(|notices| notices.set(notices.get() + 1));
+        }
         if !self.defer_maintenance_notice(lists) {
             self.publish_read_metadata();
             self.changes.note_board_lists(lists);
@@ -1411,3 +1539,9 @@ impl AppState {
 
 #[cfg(test)]
 mod settlement_tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Board notices this thread sent that carry the workspace list.
+    pub(in crate::app) static WORKSPACE_LIST_NOTICES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

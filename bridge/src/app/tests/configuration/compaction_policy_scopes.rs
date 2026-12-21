@@ -869,7 +869,6 @@ fn compaction_policy_workspace_delete_preflight_preserves_files_when_config_is_u
             all_cells(Some(123_456))
         );
         assert_eq!(config_on_disk(dir.path()), disk_before);
-        assert!(state.deferred_work.is_none());
     }
     state.config_persist_failure = None;
     call(
@@ -899,10 +898,10 @@ fn compaction_policy_late_cleanup_failure_keeps_successful_delete_and_can_be_ret
             )
             .unwrap();
         let root = state.workspaces.get(&workspace).unwrap().root.clone();
-        state
+        let reply = state
             .workspace_delete(&json!({"workspace_id": workspace}))
             .unwrap();
-        let Some(DeferredWork::Git(git)) = state.deferred_work.take() else {
+        let Ok(DeferredWork::Git(git)) = reply.into_work() else {
             panic!("workspace deletion must prepare a filesystem job");
         };
         let result = git.call.run(&git.params);
@@ -911,7 +910,8 @@ fn compaction_policy_late_cleanup_failure_keeps_successful_delete_and_can_be_ret
         state.config_persist_failure = Some(failure);
         let deleted = state
             .apply_git(&git, result)
-            .expect("policy cleanup cannot undo a completed deletion");
+            .expect("policy cleanup cannot undo a completed deletion")
+            .expect_answered("workspace.delete");
         assert_eq!(deleted, json!({"workspace_id": workspace, "deleted": true}));
         assert!(state.workspaces.get(&workspace).is_none());
         assert_eq!(

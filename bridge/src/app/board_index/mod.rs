@@ -1,5 +1,6 @@
 mod attention;
 mod cache;
+mod displaced;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,9 @@ pub(in crate::app) use cache::{
     CacheEffect, CachePublication, DiffCache, DiffCacheEntry, DiffCacheKey, ExternalScanCache,
     RefreshClaim, ScanResult, ScanTotals,
 };
+#[cfg(test)]
+pub(in crate::app) use displaced::observe_displaced_drops_for_test;
+pub(in crate::app) use displaced::{Displaced, RefreshOutcome, StoredRefresh};
 
 /// Board-owned indexes and caches. Callers supply already-resolved domain facts;
 /// filesystem work, persistence, notifications, and ChangeBus publication stay

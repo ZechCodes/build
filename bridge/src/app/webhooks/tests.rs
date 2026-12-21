@@ -147,10 +147,10 @@ fn paired() -> CallContext {
     CallContext::detached("s").with_verified_relay_device(Some(Arc::from(DEVICE)))
 }
 
-fn drain(app: &mut AppState) -> Result<Value, ApiError> {
-    match app.deferred_work.take() {
-        Some(DeferredWork::External(work)) => work().map_err(ApiError::classify),
-        _ => panic!("the verb deferred no hosted work"),
+fn drain(answer: impl crate::api::v1::V1Reply) -> Result<Value, ApiError> {
+    match answer.into_reply().map(VerbReply::into_work) {
+        Ok(Ok(DeferredWork::External(work))) => work().map_err(ApiError::classify),
+        _ => panic!("the verb returned no hosted work"),
     }
 }
 
@@ -166,8 +166,7 @@ fn a_list_echoes_its_scope_and_pages_fifty_by_default() {
     let settings = Arc::new(FakeSettings::default());
     let (_dir, mut app) = app(settings.clone());
     let params = serde_json::from_value(json!({"project_id": "project-1"})).unwrap();
-    app.webhooks_list(&paired(), params).unwrap();
-    let page = drain(&mut app).unwrap();
+    let page = drain(app.webhooks_list(&paired(), params).unwrap()).unwrap();
     assert_eq!(page["scope"], json!({"project_id": "project-1"}));
     assert_eq!(page["next_cursor"], "next-hooks");
     assert!(page["server_now_ms"].as_u64().unwrap() > 1_700_000_000_000);
@@ -186,7 +185,6 @@ fn a_page_limit_outside_one_to_a_hundred_is_refused_before_any_work() {
         .err()
         .expect("refused");
     assert_eq!(refused.code(), "invalid_params");
-    assert!(app.deferred_work.is_none());
 }
 
 #[test]
@@ -204,7 +202,6 @@ fn only_the_paired_device_user_may_manage_hooks() {
             .expect("refused");
         assert_eq!(refused.code(), "unavailable");
     }
-    assert!(app.deferred_work.is_none());
     assert!(settings.asked.lock().unwrap().is_empty());
 }
 
@@ -217,7 +214,6 @@ fn the_verbs_refuse_as_unsupported_while_webhooks_are_off() {
         .err()
         .expect("refused");
     assert_eq!(refused.code(), "unsupported_feature");
-    assert!(app.deferred_work.is_none());
 }
 
 #[test]
@@ -235,8 +231,7 @@ fn a_bridge_without_webhook_settings_is_unavailable() {
 #[test]
 fn a_first_rotation_shows_the_credential_once() {
     let (_dir, mut app) = app(Arc::new(FakeSettings::default()));
-    app.webhooks_rotate(&paired(), rotate_params()).unwrap();
-    let shown = drain(&mut app).unwrap();
+    let shown = drain(app.webhooks_rotate(&paired(), rotate_params()).unwrap()).unwrap();
     assert_eq!(shown["credential_state"], "shown");
     assert_eq!(shown["credential"], "synthetic-one-time");
     assert_eq!(shown["header_name"], "X-Build-Webhook-Token");
@@ -258,8 +253,7 @@ fn a_retried_or_superseded_rotation_never_carries_the_credential() {
             ..FakeSettings::default()
         };
         let (_dir, mut app) = app(Arc::new(settings));
-        app.webhooks_rotate(&paired(), rotate_params()).unwrap();
-        let reply = drain(&mut app).unwrap();
+        let reply = drain(app.webhooks_rotate(&paired(), rotate_params()).unwrap()).unwrap();
         assert_eq!(reply["credential_state"], state);
         assert_eq!(reply["credential"], Value::Null, "{state}");
     }
@@ -272,9 +266,8 @@ fn a_deletion_reports_the_revocation() {
         "hook_id": "hook-1", "expected_pending": 2, "operation_id": "op-1"
     }))
     .unwrap();
-    app.webhooks_delete(&paired(), params).unwrap();
     assert_eq!(
-        drain(&mut app).unwrap(),
+        drain(app.webhooks_delete(&paired(), params).unwrap()).unwrap(),
         json!({
             "hook_id": "hook-1", "state": "revoked", "cancelled_pending": 2,
             "revoked_at_ms": 1_800_000_610_000u64, "revision": 8
@@ -295,8 +288,8 @@ fn a_hosted_refusal_reaches_the_client_as_its_code() {
             "hook_id": "hook-1", "expected_pending": 2, "operation_id": "op-1"
         }))
         .unwrap();
-        app.webhooks_delete(&paired(), params).unwrap();
-        assert_eq!(drain(&mut app).unwrap_err().code(), code, "{error:?}");
+        let refused = drain(app.webhooks_delete(&paired(), params).unwrap()).unwrap_err();
+        assert_eq!(refused.code(), code, "{error:?}");
     }
 }
 

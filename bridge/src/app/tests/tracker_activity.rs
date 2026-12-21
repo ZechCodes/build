@@ -65,7 +65,7 @@ fn complete_dispatched_task(state: &mut AppState, id: &str, workspace_id: &str) 
     let entity_id = dispatch["entity_id"].as_str().unwrap();
     let agent_id = dispatch["agent_id"].as_str().unwrap();
     consume_assignment_turns(state);
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         entity_id,
         agent_id,
         report(DoneStatus::Completed, "My part is finished."),
@@ -313,11 +313,7 @@ fn a_review_task_consumes_its_dispatch_marker_without_moving_on_report() {
         let entity_id = entity_id.to_string();
         let agent_id = agent_id.to_string();
         consume_assignment_turns(&mut state);
-        state.done_deferring_for_agent(
-            &entity_id,
-            &agent_id,
-            report(DoneStatus::Completed, "done"),
-        );
+        state.done_for_agent(&entity_id, &agent_id, report(DoneStatus::Completed, "done"));
         let read = state.handle(req("tasks.get", json!({ "task_id": id })));
         assert_eq!(read["result"]["task"]["status"], expected);
         assert!(!state.dispatched_task.contains_key(&agent_id));
@@ -396,7 +392,7 @@ fn a_complete_after_a_usage_limit_still_moves_the_task_the_turn_was_dispatched_u
         "through the resume turn"
     );
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "Fixed the drop handler race."),
@@ -428,7 +424,7 @@ fn a_blocked_report_leaves_the_card_where_it_is_and_says_nothing() {
     let agent_id = dispatch["agent_id"].as_str().unwrap().to_string();
     let before = event_kinds(&mut state, &id).len();
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Blocked, "The fixture will not build."),
@@ -468,7 +464,7 @@ fn an_agent_holding_no_task_writes_on_none() {
     let added = state.handle(req("agent.add", json!({ "entity_id": entity_id })));
     let agent_id = added["result"]["agent"]["id"].as_str().unwrap().to_string();
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "Did something unrelated."),
@@ -1139,7 +1135,6 @@ fn refuse_removal_if_identity_save_fails(
         .unwrap()
         .by_id(roster["agent_id"].as_str().unwrap())
         .is_some());
-    assert!(state.deferred_work.is_none());
     let store = state.tracker_store().unwrap();
     assert_eq!(
         store
@@ -1455,7 +1450,7 @@ fn nothing_an_agent_says_lands_on_the_task_as_a_comment() {
         .expect("an agent may write to a colleague");
 
     // 4. And its own end-of-turn report.
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "Fixed the drop handler race."),
@@ -1527,7 +1522,7 @@ fn a_complete_moves_only_the_task_the_turn_was_dispatched_under() {
     };
 
     consume_assignment_turns(&mut state);
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "Did the second one."),
@@ -1546,7 +1541,7 @@ fn a_complete_moves_only_the_task_the_turn_was_dispatched_under() {
 
     // A second Complete in the same turn moves nothing more: the marker
     // belonged to that turn and the report was the end of it.
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "Still done."),
@@ -1577,7 +1572,7 @@ fn a_report_on_a_turn_no_assignment_started_moves_nothing() {
 
     // The dispatch's own turn is reported and the card moves.
     consume_assignment_turns(&mut state);
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "Done."),
@@ -1595,7 +1590,7 @@ fn a_report_on_a_turn_no_assignment_started_moves_nothing() {
         "thread.post",
         json!({ "entity_id": entity_id, "agent_id": agent_id, "body": "and what about the rail?" }),
     ));
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         report(DoneStatus::Completed, "The rail is fine."),

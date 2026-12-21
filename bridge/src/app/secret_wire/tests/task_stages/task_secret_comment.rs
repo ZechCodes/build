@@ -203,8 +203,8 @@ fn review_anchor(f: &Fixture, task: &str) -> Value {
 }
 
 fn defer(f: &mut Fixture, params: &Value, caller: &CallContext) -> crate::app::DeferredGit {
-    f.app.route("tasks.comment", params, Some(caller)).unwrap();
-    let Some(crate::app::DeferredWork::Git(work)) = f.app.deferred_work.take() else {
+    let reply = f.app.route("tasks.comment", params, Some(caller)).unwrap();
+    let Ok(crate::app::DeferredWork::Git(work)) = reply.into_work() else {
         panic!("commit anchor should defer")
     };
     *work
@@ -224,7 +224,11 @@ fn task_secret_comment_deferred_commit_replays_even_after_anchor_removal() {
     let before = counts(&f);
     remove_anchor(&f);
 
-    let settled = duplicate.call.settle(&mut f.app, validated).unwrap();
+    let settled = duplicate
+        .call
+        .settle(&mut f.app, validated)
+        .unwrap()
+        .expect_answered("task.comment");
     assert_eq!(settled["comment"], accepted["comment"]);
     assert_eq!(
         submit(&mut f, &params).unwrap()["comment"],

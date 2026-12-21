@@ -414,8 +414,8 @@ fn conversation_reset_rechecks_dispatch_handoff_after_reserving() {
     let held = state.reserve_reset_turns(&address, &agents);
     assert!(held.is_err());
     assert!(!state
-        .resetting_conversations
-        .contains(&address.conversation_id));
+        .session_registry
+        .reset_fenced(&address.conversation_id));
     assert_eq!(*state.conversation_at(&address).unwrap(), old);
     state.delivery_queue.settle(ticket);
 }

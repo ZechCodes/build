@@ -563,6 +563,15 @@ fn local_base_commits(subject: &SyncSubject) -> usize {
 
 /// Sync independent repositories side by side. Aliases sharing refs are
 /// prepared together under one acquisition of their common Git directory.
+///
+/// A cut's app sections hold shared Device (#11 S9), never across Git. Every
+/// conflict they check lives in a device-wide registry that its writers
+/// change in one app-mutex hold and publish as a lease or revision: Git
+/// registrations (common-dir aliases), reclaim reservations, removal and
+/// source-sync leases (deletion registrations), project deletion fences, and
+/// source-move revisions of projects, environments and workspace sources.
+/// Shared Device admits narrow grants beside the cut and keeps out exclusive
+/// Device writers, such as publication, rewires and the periodic service.
 pub(in crate::app) fn sync_before_cut(
     subjects: &[SyncSubject],
     state: Option<&std::sync::Weak<AppMutex>>,
@@ -573,7 +582,8 @@ pub(in crate::app) fn sync_before_cut(
     let state = state.and_then(std::sync::Weak::upgrade);
     let state = state.as_deref();
     let registrations = state.map(|state| {
-        let mut inputs = state.lock().unwrap().capture_git_registrations();
+        let mut inputs =
+            cut_section(state, "project.cut.registrations").capture_git_registrations();
         for subject in subjects {
             inputs.include_saved_source(&subject.path);
         }
@@ -612,10 +622,11 @@ fn sync_cut_group(
 ) -> Result<Vec<Synced>, String> {
     let (moves, filesystem) = shared
         .map(|(state, registrations)| {
-            state
-                .lock()
-                .unwrap()
-                .claim_cut_sources(&group, &common_dir, registrations)
+            cut_section(state, "project.cut.claim").claim_cut_sources(
+                &group,
+                &common_dir,
+                registrations,
+            )
         })
         .transpose()?
         .unwrap_or_default();
@@ -627,7 +638,7 @@ fn sync_cut_group(
         "Another source operation is still running; try creating the workspace again.",
         || {
             if let Some(state) = state {
-                let app = state.lock().unwrap();
+                let app = cut_section(state, "project.cut.validate");
                 for subject in &group {
                     subject.validate(&app)?;
                 }
@@ -654,7 +665,7 @@ fn sync_cut_group(
     }
     if let Some(state) = state {
         let refresh = {
-            let app = state.lock().unwrap();
+            let app = cut_section(state, "project.cut.revalidate");
             validate_topology(&moves)?;
             for sync in &mut synced {
                 sync.subject.validate(&app)?;
@@ -670,6 +681,14 @@ fn sync_cut_group(
         }
     }
     Ok(synced)
+}
+
+/// One app section of a workspace cut: shared Device, see `sync_before_cut`.
+fn cut_section<'a>(
+    state: &'a AppMutex,
+    callsite: &'static str,
+) -> LoggedAppLock<'a, AppState, fn(&str)> {
+    LoggedAppLock::lock_device_read(state, callsite)
 }
 
 fn observe_cut_repositories(
@@ -1211,7 +1230,10 @@ impl AppState {
     /// `project.sync_source` — sync one source now, whatever the setting
     /// says: somebody asked. The service does it; the answer says it is on
     /// its way, and the source's row says how it went.
-    pub(crate) fn project_sync_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_sync_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         if let Some(reply) = self.defer_scoped_source_edit(SourceEditOperation::ProjectSync, params)
         {
             return Ok(reply);
@@ -1222,7 +1244,7 @@ impl AppState {
     pub(in crate::app) fn project_sync_source_claimed(
         &mut self,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let project_id = crate::app::require_str(params, "project_id")?;
         let source_id = crate::app::require_str(params, "source_id")?;
         self.check_project_source_edit(&project_id, &source_id, true)?;
@@ -1251,7 +1273,7 @@ impl AppState {
             ));
         }
         self.request_source_sync(project_id, source_id);
-        Ok(json!({ "pending": true }))
+        Ok(json!({ "pending": true }).into())
     }
 
     /// Ask the service to sync one source as soon as it can.

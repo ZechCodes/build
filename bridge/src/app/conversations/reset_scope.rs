@@ -5,8 +5,8 @@
 use super::{AppState, ConversationAddress};
 use crate::agent::Agent;
 use crate::app::read_context::ReadContext;
-use crate::app::runtime::agents::scoped::agent_set;
-use crate::app::scopes::ScopeSet;
+use crate::app::runtime::agents::scoped::{roster_set, spawn};
+use crate::app::scopes::OwnerChain;
 use crate::app::AppMutex;
 use crate::timing::{FrameTimer, LockedFor};
 use std::collections::BTreeSet;
@@ -31,23 +31,40 @@ impl ResetScope {
 
     /// The carried members wherever they are bound now, plus every live
     /// member. Unknown ownership falls back to the device.
-    fn settlement_set(&self, context: &ReadContext) -> Option<ScopeSet> {
+    fn settlement_chains(&self, context: &ReadContext) -> Option<Vec<OwnerChain>> {
         let mut chains =
             context.delivery_owners(&self.canonical_owner, Some(&self.conversation))?;
         for agent in &self.members {
             chains.push(context.resolve_scope_owner(None, Some(agent)).ok()?);
         }
-        agent_set(&chains)
+        Some(chains)
     }
 
+    /// The roster grant stands only while no plan in it is linked; a linked
+    /// plan settles under the device, like the claim did.
     pub(in crate::app) fn lock_settlement<'a>(
         &self,
         state: &'a AppMutex,
         timer: &'a FrameTimer,
     ) -> LockedFor<'a, AppState> {
-        state
-            .reserve_published(timer, |context| self.settlement_set(context))
-            .unwrap_or_else(|_| timer.lock(state))
+        let Ok(app) = state.reserve_published(timer, |context| {
+            roster_set(&self.settlement_chains(context)?)
+        }) else {
+            return timer.lock(state);
+        };
+        if spawn::device(&app) || self.unlinked_at_settlement(&app) {
+            return app;
+        }
+        drop(app);
+        timer.lock(state)
+    }
+
+    fn unlinked_at_settlement(&self, app: &AppState) -> bool {
+        let published = app.read_context.load();
+        published
+            .as_ref()
+            .and_then(|context| self.settlement_chains(context))
+            .is_some_and(|chains| app.unlinked_rosters(&chains))
     }
 }
 

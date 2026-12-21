@@ -405,6 +405,15 @@ pub trait Harness: Send + Sync {
         true
     }
 
+    /// The directories [`conversation_artifacts`](Harness::conversation_artifacts)
+    /// may stage in (an artifact is staged beside itself), named without
+    /// touching the disk. A conversation reset claims these, and its members'
+    /// homes, instead of the whole device.
+    fn conversation_artifact_roots(&self, home: &Path, state_root: &Path) -> Vec<PathBuf> {
+        let _ = (home, state_root);
+        Vec::new()
+    }
+
     /// Exact artifacts owned by a recorded provider session. An absent cwd or
     /// id never permits a provider to guess which native transcript to clear.
     /// Build-private providers may instead own a directory by agent identity.

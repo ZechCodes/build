@@ -389,7 +389,7 @@ fn unchanged_session_name_cannot_bypass_a_reset_reservation() {
         .into_iter()
         .find(|run| run.id == OWNER)
         .unwrap();
-    app.resetting_conversations.insert(fixture.agent.clone());
+    let _fence = app.session_registry.fence_reset(&fixture.agent);
     app.note_self_report(
         OWNER,
         &fixture.agent,

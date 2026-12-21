@@ -6,6 +6,7 @@ use super::runner::{AppReservation, LifecycleOutcome, LifecycleSettlement, Workt
 use crate::app::conversations::ResetScope;
 use crate::app::{AppState, DeferredWork, VerbReply};
 use crate::lifecycle::{PendingRow, WorktreeMutation};
+use std::path::PathBuf;
 
 impl AppState {
     pub(crate) fn reserve_lifecycle<T, S>(
@@ -62,11 +63,12 @@ impl AppState {
         Ok(self.lifecycle_job(AppReservation::row_only(row), task, settlement))
     }
     /// As [`Self::defer_lifecycle_holding`], settling under `scope` rather
-    /// than the device.
+    /// than the device and claiming only `paths` while it runs.
     pub(in crate::app) fn defer_scoped_lifecycle_holding<T, S>(
         &mut self,
         row: PendingRow,
         scope: ResetScope,
+        paths: Vec<PathBuf>,
         take: impl FnOnce(&mut AppState) -> (T, S),
     ) -> Result<VerbReply, String>
     where
@@ -75,6 +77,7 @@ impl AppState {
     {
         let mut job = self.lifecycle_job_holding(row, take)?;
         job.set_settlement_scope(scope);
+        job.set_filesystem_paths(paths);
         Ok(VerbReply::deferred(DeferredWork::Lifecycle(Box::new(job))))
     }
     pub(crate) fn apply_lifecycle(

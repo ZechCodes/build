@@ -331,6 +331,8 @@ pub struct AppState {
     /// Projects one of whose sources is moving; their workers wait (#533).
     source_moves: projects::SourceMoves,
     source_directory_claims: projects::SourceDirectoryClaims,
+    /// Revisions fenced review checks hold against new writer reservations.
+    writer_revisions: workspaces::writer_revisions::WriterRevisions,
     active_deferred_filesystem_jobs: workspaces::filesystem_claims::FilesystemClaims,
     /// Only jobs that can publish project/workspace registry changes fence sync.
     active_device_registry_jobs: usize,
@@ -553,7 +555,6 @@ pub struct AppState {
     /// Build sent and has not yet measured. See
     /// [`CompactionLedger`](self::runtime::delivery::compaction::CompactionLedger).
     compactions: self::runtime::delivery::compaction::CompactionLedger,
-    resetting_conversations: std::collections::HashSet<String>,
     /// The task each agent's CURRENT turn was dispatched under (spec: Tasks
     /// → Automatic activity).
     ///
@@ -899,6 +900,7 @@ impl AppState {
             secret_membership_revision: Default::default(),
             source_moves: projects::SourceMoves::default(),
             source_directory_claims: projects::SourceDirectoryClaims::default(),
+            writer_revisions: Default::default(),
             active_deferred_filesystem_jobs: Default::default(),
             active_device_registry_jobs: 0,
             worktrees_root,
@@ -1010,7 +1012,6 @@ impl AppState {
             compact_above_tokens: crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS,
             compaction_policies: config::CompactionPolicies::default(),
             compactions: Default::default(),
-            resetting_conversations: Default::default(),
             dispatched_task: HashMap::new(),
             agent_failures: Default::default(),
             task_completion_authority: HashMap::new(),

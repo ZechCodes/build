@@ -4119,6 +4119,18 @@ the branch records the same entry as `branch_deleted` or `branch_kept`, under
 whoever reclaimed and without waking its trackers. The verdicts persist in the store's `meta`
 table (`bridge/src/store/workspace_lifecycle.rs`).
 
+`workspace.delete` and `workspace.finish` admit under the claims reclaim's
+probe takes: the workspace and every alias overlapping its root, exclusively
+(#10, `app/workspaces/scoped.rs`). A merged Done completes the open tasks
+linking the workspace, so it widens once to its project exclusively; that wait
+releases the app mutex, so after relocking it refuses a request whose
+authorization has ended. Under the
+guard the claims are resolved again; a grant that no longer matches them is
+refused as busy. An unsettled registry, an unknown workspace or an MCP caller
+falls back to exclusive Device. The settlement keeps the narrow grant as
+described for removals above, and leaves the device lifecycle for a Device
+settle.
+
 Before explicit reclaim deletes the workspace, it moves the checkout tree
 aside, rechecks Git and the checkout identity, and then deletes immediately.
 A save at the original path is outside that tree. Reclaim cannot preserve
@@ -5307,21 +5319,41 @@ reads. Each harness's exact bytes for each scenario are pinned in
 ### Conversation resets
 
 Reset locks only the conversation's members. The claim reserves
-`agent_set(delivery_owners(entity, agent))`: the canonical record, the
-conversation and every member agent, aliases included. The deferred outcome
+`roster_set(delivery_owners(entity, agent))`: the canonical record, the
+conversation and every member agent, aliases included. A plan member reserves
+its roster like a run member. Under that grant, the `conversation.reset` route
+checks that no plan in the roster has a linked implementation (one that can
+move the plan's location); a linked plan gives the grant back, takes exclusive
+Device and runs the routed admission checks again. The deferred outcome
 carries a `ResetScope` (conversation, canonical owner, member IDs), and the
 claim is released before the retirement work. Settlement re-reserves, through
 `reserve_published`, the union of the live members and each carried member's
-current chain, so an alias that has moved since the claim is still covered. A
-plan member, unknown ownership or a set that does not settle within the retry
-budget falls back to exclusive Device. Before any mutation,
-`guard_reset_members` compares the live member IDs with the carried ones and
-refuses the reset if an agent joined or left the conversation in the unlocked
-interval; the held turns are then restored. An unrelated conversation proceeds
-throughout. Only the reset that owns the fence removes it. The existing
-conversation fence spans the unlocked retirement interval. The pending turn
-and in-flight ticket checks include aliases. A stale completion cannot install
-authority for the replacement generation.
+current chain, so an alias that has moved since the claim is still covered,
+and applies the same linked-plan check. Unknown ownership, a linked plan or a
+set that does not settle within the retry budget falls back to exclusive
+Device. Before any mutation, `guard_reset_members` compares the live member
+IDs with the carried ones and refuses the reset if an agent joined or left the
+conversation in the unlocked interval; the held turns are then restored. An
+unrelated conversation proceeds throughout.
+
+The retirement job claims a filesystem footprint of paths, not the device:
+the members' attachment homes, each harness's
+`conversation_artifact_roots` for the members' current and lineage providers
+(Claude `.claude/projects`, Codex `.codex/sessions`, Pi's sessions directory),
+and the parent directory of every artifact a retired tab names, because
+cleanup stages each artifact beside itself. An unrelated checkout removal
+proceeds while the reset holds those paths; an overlapping one waits. An empty
+footprint is correct only when the reset touches nothing outside the store.
+
+The conversation fence is a `ResetFence` held by the reset request. Taking it
+marks the conversation resetting in the MCP read authority, which admission
+(`guard_conversation_reservation`) and delivery read; dropping it clears the
+mark. The claim takes it after the scope and in-flight checks pass, a refused
+claim takes none and so cannot lift another reset's fence, and settlement
+drops it only after the complete commit or failure restoration. A job dropped
+without settling lifts its fence too. The pending turn and in-flight ticket
+checks include aliases. A stale completion cannot install authority for the
+replacement generation.
 
 An agent is a durable identity; its harness process and transcript are
 replaceable. `conversation.reset` keeps the agent ID, canonical conversation

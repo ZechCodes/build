@@ -150,10 +150,7 @@ impl AppState {
         &self,
         address: &ConversationAddress,
     ) -> Result<(), String> {
-        if self
-            .resetting_conversations
-            .contains(&address.conversation_id)
-        {
+        if self.session_registry.reset_fenced(&address.conversation_id) {
             return Err(
                 "conversation.reset: conversation is being cleared; try again shortly".into(),
             );

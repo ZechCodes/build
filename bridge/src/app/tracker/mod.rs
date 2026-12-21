@@ -37,6 +37,8 @@ mod deferred_resources;
 mod delivery_acceptance;
 pub(in crate::app) mod delivery_admission;
 mod delivery_notices;
+mod delivery_reservation;
+pub(in crate::app) use delivery_reservation::{TaskDeliveryReservation, TaskDeliveryReservations};
 mod delivery_service;
 mod delivery_settlement;
 #[cfg(test)]

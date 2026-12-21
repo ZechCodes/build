@@ -16,6 +16,8 @@ pub struct AppMutex {
     // Only the delivery sweep uses this queue. RPC delivery owns its
     // settlement separately and continues to wait for its result.
     pub(in crate::app) delivery_settlements: Mutex<VecDeque<tracker::DeliverySettlement>>,
+    // The same registry as `AppState::task_deliveries`, reached off-lock.
+    pub(in crate::app) task_deliveries: tracker::TaskDeliveryReservations,
     pub(in crate::app) lifecycle_dirty: crate::app::device_lifecycle::DirtyFlag,
     // Installed before the state is shared, so admission never needs a guard.
     update_admission: arc_swap::ArcSwapOption<crate::update::AdmissionGate>,
@@ -33,6 +35,7 @@ impl AppMutex {
             lifecycle_dirty: app.device_lifecycle_dirty.clone(),
             update_admission: arc_swap::ArcSwapOption::new(app.update_admission()),
             store: app.store.clone(),
+            task_deliveries: app.task_deliveries.clone(),
             state: ScopedMutex::new(app),
             delivery_settlements: Mutex::default(),
         }

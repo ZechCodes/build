@@ -3,6 +3,7 @@
 #
 #   scripts/heavy-build.sh <command> [args...]   e.g. scripts/heavy-build.sh cargo test
 #   scripts/heavy-build.sh --check               verify the policy, report, run nothing
+#   scripts/heavy-build.sh --rustc-guard <rustc> [args...]   (used by .cargo/config.toml)
 #
 # The policy file (BUILD_HEAVY_POLICY, default
 # ${XDG_CONFIG_HOME:-$HOME/.config}/build/heavy-build.conf) is per machine and
@@ -20,15 +21,20 @@
 # wrong or missing (fix the machine). 75: the drive is too full or another
 # heavy job held the lock for too long (retry later). The drive is checked
 # before the lock is taken (so the lock never lands on the wrong disk), and the
-# drive and free space are checked again once it is held, before any output
-# directory is created. One lock on the heavy root serializes heavy jobs across
-# every checkout and workspace on the machine. A gated job that runs the gate
-# again is already holding the lock and goes straight through.
+# drive, every output directory and free space are checked again once it is
+# held, before any output directory is created. One lock on the heavy root
+# serializes heavy jobs across every checkout and workspace on the machine.
+#
+# Whether a job holds the lock is never taken from the environment: a process
+# runs as "inside the gate" only when one of its ancestors is the flock holding
+# this machine's heavy.lock. A nested gate inside a gated job, and rustc under
+# a gated cargo, go straight through; an inherited variable proves nothing.
 #
 # The command runs under `nice -n 10` with Cargo output, temp files and the npm
 # cache on the heavy root: CARGO_TARGET_DIR is one directory per checkout
 # (cargo-target/<parent dir>/<checkout dir>), one job at a time, no incremental
-# cache, line-tables-only debug info.
+# cache, line-tables-only debug info. BUILD_HEAVY_CARGO_TARGET_DIR repeats the
+# target for scripts that otherwise pass their own --target-dir.
 set -eu
 
 EX_TEMPFAIL=75
@@ -75,15 +81,20 @@ load_policy() {
     require_whole_number HEAVY_LOCK_WAIT_SECONDS "$LOCK_WAIT"
 }
 
-# The drive is judged on the resolved root, so a symlinked root counts as the
-# filesystem it actually lands on, and an unmounted drive (an empty mount point
-# with no root inside, or a different filesystem) is never written to.
+# A path counts as on the policy drive only by the filesystem it resolves to,
+# so a symlink out of the heavy root, or an unmounted drive, is refused.
+require_on_policy_drive() {
+    rp_resolved=$(realpath -e -- "$1")
+    rp_uuid=$(findmnt -n -o UUID -T "$rp_resolved" 2>/dev/null || true)
+    [ "$rp_uuid" = "$HEAVY_FS_UUID" ] ||
+        refuse "$EX_CONFIG" "$rp_resolved is not on the policy drive (UUID '${rp_uuid}', want '$HEAVY_FS_UUID')"
+}
+
 verify_drive() {
     [ -d "$HEAVY_ROOT" ] || refuse "$EX_CONFIG" "HEAVY_ROOT $HEAVY_ROOT does not exist (is the drive mounted?)"
     RESOLVED_ROOT=$(realpath -e -- "$HEAVY_ROOT")
-    found_uuid=$(findmnt -n -o UUID -T "$RESOLVED_ROOT" 2>/dev/null || true)
-    [ "$found_uuid" = "$HEAVY_FS_UUID" ] ||
-        refuse "$EX_CONFIG" "$RESOLVED_ROOT is not on the policy drive (UUID '${found_uuid}', want '$HEAVY_FS_UUID')"
+    LOCK_FILE="$RESOLVED_ROOT/heavy.lock"
+    require_on_policy_drive "$RESOLVED_ROOT"
 }
 
 free_kib() {
@@ -112,34 +123,81 @@ checkout_key() {
     printf '%s/%s\n' "$(basename -- "$(dirname -- "$ck_top")")" "$(basename -- "$ck_top")"
 }
 
+output_paths() {
+    op_key=$(checkout_key)
+    OUT_TARGET="$RESOLVED_ROOT/cargo-target/$op_key"
+    OUT_TMP="$RESOLVED_ROOT/tmp"
+    OUT_NPM="$RESOLVED_ROOT/npm-cache"
+}
+
+# Every output level that may already exist, so a symlink anywhere on the way
+# out of the drive is caught before mkdir follows it.
+for_each_output() {
+    "$1" "$RESOLVED_ROOT/cargo-target"
+    "$1" "$(dirname -- "$OUT_TARGET")"
+    "$1" "$OUT_TARGET"
+    "$1" "$OUT_TMP"
+    "$1" "$OUT_NPM"
+}
+
+require_existing_on_policy_drive() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        [ -e "$1" ] || refuse "$EX_CONFIG" "$1 is a dangling link"
+        require_on_policy_drive "$1"
+    fi
+}
+
 describe_environment() {
-    printf 'CARGO_TARGET_DIR=%s\n' "$RESOLVED_ROOT/cargo-target/$(checkout_key)"
+    printf 'CARGO_TARGET_DIR=%s\n' "$OUT_TARGET"
     printf 'CARGO_BUILD_JOBS=1\n'
     printf 'CARGO_INCREMENTAL=0\n'
     printf 'CARGO_PROFILE_DEV_DEBUG=line-tables-only\n'
     printf 'CARGO_PROFILE_TEST_DEBUG=line-tables-only\n'
-    printf 'TMPDIR=%s\n' "$RESOLVED_ROOT/tmp"
-    printf 'npm_config_cache=%s\n' "$RESOLVED_ROOT/npm-cache"
+    printf 'TMPDIR=%s\n' "$OUT_TMP"
+    printf 'npm_config_cache=%s\n' "$OUT_NPM"
 }
 
 export_environment() {
-    CARGO_TARGET_DIR="$RESOLVED_ROOT/cargo-target/$(checkout_key)"
-    TMPDIR="$RESOLVED_ROOT/tmp"
-    npm_config_cache="$RESOLVED_ROOT/npm-cache"
-    mkdir -p -- "$CARGO_TARGET_DIR" "$TMPDIR" "$npm_config_cache"
+    mkdir -p -- "$OUT_TARGET" "$OUT_TMP" "$OUT_NPM"
+    for_each_output require_on_policy_drive
+    CARGO_TARGET_DIR=$OUT_TARGET
+    BUILD_HEAVY_CARGO_TARGET_DIR=$OUT_TARGET
+    TMPDIR=$OUT_TMP
+    npm_config_cache=$OUT_NPM
     CARGO_BUILD_JOBS=1
     CARGO_INCREMENTAL=0
     CARGO_PROFILE_DEV_DEBUG=line-tables-only
     CARGO_PROFILE_TEST_DEBUG=line-tables-only
-    BUILD_HEAVY_ACTIVE=1
-    export CARGO_TARGET_DIR TMPDIR npm_config_cache CARGO_BUILD_JOBS CARGO_INCREMENTAL \
-        CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG BUILD_HEAVY_ACTIVE
+    export CARGO_TARGET_DIR BUILD_HEAVY_CARGO_TARGET_DIR TMPDIR npm_config_cache \
+        CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG
+}
+
+process_parent() {
+    awk '/^PPid:/ { print $2 }' "/proc/$1/status" 2>/dev/null || echo 0
+}
+
+# True when an ancestor of this process is the flock holding LOCK_FILE: the
+# only proof that this process runs inside a job that holds the lock.
+inside_gate() {
+    ig_pid=$(process_parent $$)
+    while [ "${ig_pid:-0}" -gt 1 ]; do
+        ig_cmd=$(tr '\0' '\n' < "/proc/$ig_pid/cmdline" 2>/dev/null || true)
+        ig_first=$(printf '%s\n' "$ig_cmd" | head -n 1)
+        if [ "$(basename -- "${ig_first:-x}")" = flock ] &&
+            printf '%s\n' "$ig_cmd" | grep -qxF -- "$LOCK_FILE"; then
+            return 0
+        fi
+        ig_pid=$(process_parent "$ig_pid")
+    done
+    return 1
 }
 
 # Holding the lock: re-check what may have changed while waiting, then run.
 run_locked() {
     verify_drive
     verify_headroom
+    output_paths
+    for_each_output require_existing_on_policy_drive
     if [ "$1" = --check ]; then
         printf 'heavy-build: policy %s holds; a job here would run with:\n' "$POLICY"
         describe_environment
@@ -155,21 +213,58 @@ run_locked() {
 acquire_lock_and_rerun() {
     command -v flock >/dev/null 2>&1 || refuse "$EX_CONFIG" "flock (util-linux) is required"
     lock_status=0
-    BUILD_HEAVY_LOCKED=1 flock -o -w "$LOCK_WAIT" -E "$LOCK_TIMEOUT_STATUS" \
-        "$RESOLVED_ROOT/heavy.lock" sh "$0" "$@" || lock_status=$?
+    flock -o -w "$LOCK_WAIT" -E "$LOCK_TIMEOUT_STATUS" "$LOCK_FILE" sh "$0" "$@" || lock_status=$?
     [ "$lock_status" -ne "$LOCK_TIMEOUT_STATUS" ] ||
-        refuse "$EX_TEMPFAIL" "another heavy job held $RESOLVED_ROOT/heavy.lock for ${LOCK_WAIT}s"
+        refuse "$EX_TEMPFAIL" "another heavy job held $LOCK_FILE for ${LOCK_WAIT}s"
     exit "$lock_status"
+}
+
+# True for the questions cargo asks rustc before compiling anything (its
+# version, sysroot, target info). rustc answers those and writes nothing, so
+# cargo metadata and IDE project loading work ungated. The two print requests
+# that only come from a real link, and any --emit or -o, count as compiling.
+rustc_query_only() {
+    shift
+    rq_query=0
+    rq_print_next=0
+    for rq_arg do
+        if [ "$rq_print_next" = 1 ]; then
+            rq_print_next=0
+            rq_arg="--print=$rq_arg"
+        fi
+        case "$rq_arg" in
+            -vV | -V | --version) rq_query=1 ;;
+            --print) rq_print_next=1 ;;
+            --print=native-static-libs* | --print=link-args*) return 1 ;;
+            --print=*) rq_query=1 ;;
+            --emit | --emit=* | -o | -o?*) return 1 ;;
+        esac
+    done
+    [ "$rq_query" = 1 ]
+}
+
+# rustc-wrapper mode: without a policy this machine is not managed and rustc
+# runs untouched; with one, only a compile inside the gate may run.
+guard_rustc() {
+    [ -r "$(policy_path)" ] || exec "$@"
+    ! rustc_query_only "$@" || exec "$@"
+    load_policy
+    verify_drive
+    inside_gate && exec "$@"
+    refuse "$EX_CONFIG" "this machine has a heavy-build policy; run cargo through scripts/heavy-build.sh (docs/heavy-builds.md)"
 }
 
 main() {
     [ "$#" -gt 0 ] || { sed -n '2,6p' "$0" >&2; exit 64; }
+    if [ "$1" = --rustc-guard ]; then
+        shift
+        guard_rustc "$@"
+    fi
     load_policy
-    if [ "${BUILD_HEAVY_LOCKED-}" = 1 ] || [ "${BUILD_HEAVY_ACTIVE-}" = 1 ]; then
-        unset BUILD_HEAVY_LOCKED
+    verify_drive
+    if inside_gate; then
         run_locked "$@"
     fi
-    verify_drive
     acquire_lock_and_rerun "$@"
 }
 

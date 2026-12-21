@@ -29,15 +29,18 @@ fail() {
     FAILURES=$((FAILURES + 1))
 }
 
-# Shims. findmnt answers the UUID in $WORK/uuid for every path and logs the
-# path it was asked about; df answers the heavy or the source free space by
+# Shims. findmnt answers the UUID in $WORK/uuid for every path except those
+# under $WORK/elsewhere (another drive), and logs the path it was asked about; df answers the heavy or the source free space by
 # which tree the path is in.
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/findmnt" <<EOF
 #!/bin/sh
 for arg do last=\$arg; done
 printf '%s\n' "\$last" >> "$WORK/findmnt.log"
-cat "$WORK/uuid"
+case "\$last" in
+    "$WORK/elsewhere"*) printf '%s\n' "$OTHER_UUID" ;;
+    *) cat "$WORK/uuid" ;;
+esac
 EOF
 cat > "$WORK/bin/df" <<EOF
 #!/bin/sh
@@ -55,8 +58,8 @@ chmod +x "$WORK/bin/findmnt" "$WORK/bin/df"
 # gate must resolve it), a source checkout to run from, and a policy file.
 reset_machine() {
     rm -rf "$WORK/heavy-real" "$WORK/heavy" "$WORK/source" "$WORK/findmnt.log" \
-        "$WORK/ran" "$WORK/env.out"
-    mkdir -p "$WORK/heavy-real" "$WORK/source/checkout"
+        "$WORK/ran" "$WORK/env.out" "$WORK/elsewhere"
+    mkdir -p "$WORK/heavy-real" "$WORK/source/checkout" "$WORK/elsewhere"
     ln -s "$WORK/heavy-real" "$WORK/heavy"
     printf '%s\n' "$GOOD_UUID" > "$WORK/uuid"
     printf '%s\n' "$PLENTY_KIB" > "$WORK/heavy-avail"
@@ -86,7 +89,7 @@ run_gate() {
 }
 
 record_command() {
-    printf 'touch %s; env > %s' "$WORK/ran" "$WORK/env.out"
+    printf 'touch "%s"; env > "%s"' "$WORK/ran" "$WORK/env.out"
 }
 
 expect_refused() {
@@ -276,6 +279,159 @@ else
     fail "two gated jobs run one after the other" "order: $(cat "$WORK/order")"
 fi
 rm -f "$WORK/order"
+
+# --- inherited variables and redirected outputs -----------------------------------
+
+reset_machine
+: > "$WORK/heavy-real/heavy.lock"
+flock "$WORK/heavy-real/heavy.lock" sleep 3 &
+holder=$!
+sleep 0.3
+status=0
+BUILD_HEAVY_ACTIVE=1 BUILD_HEAVY_LOCKED=1 BUILD_HEAVY_LOCK_WAIT_SECONDS=0 \
+    run_gate sh -c "$(record_command)" || status=$?
+expect_refused "inherited nesting variables do not bypass a held lock" "$status" 75 "another heavy job"
+kill "$holder" 2>/dev/null || true
+wait "$holder" 2>/dev/null || true
+
+for redirected in cargo-target cargo-target/source tmp npm-cache; do
+    reset_machine
+    mkdir -p "$WORK/heavy-real/$(dirname -- "$redirected")"
+    ln -s "$WORK/elsewhere" "$WORK/heavy-real/$redirected"
+    status=0; run_gate sh -c "$(record_command)" || status=$?
+    expect_refused "$redirected linked off the drive fails closed" "$status" 78 "is not on the policy drive"
+    if [ -n "$(ls -A "$WORK/elsewhere")" ]; then
+        fail "$redirected linked off the drive writes nothing there" "$(ls -A "$WORK/elsewhere")"
+    fi
+done
+
+reset_machine
+mkdir -p "$WORK/heavy-real/cargo-target/source"
+ln -s "$WORK/elsewhere/missing" "$WORK/heavy-real/cargo-target/source/checkout"
+status=0; run_gate sh -c "$(record_command)" || status=$?
+expect_refused "a dangling output link fails closed" "$status" 78 "dangling link"
+
+reset_machine
+status=0; run_gate sh -c "$(record_command)" || status=$?
+if [ "$(env_value BUILD_HEAVY_CARGO_TARGET_DIR)" = "$WORK/heavy-real/cargo-target/source/checkout" ]; then
+    pass "scripts with their own --target-dir get the gated target"
+else
+    fail "scripts with their own --target-dir get the gated target" "got $(env_value BUILD_HEAVY_CARGO_TARGET_DIR)"
+fi
+
+# build-bridge.sh names its own --target-dir; under the gate it must be the
+# gated one. Stand-in toolchain: cargo records its arguments.
+mkdir -p "$WORK/toolchain"
+for tool in cc cmake pkg-config; do
+    printf '#!/bin/sh\n' > "$WORK/toolchain/$tool"
+done
+printf '#!/bin/sh\necho host: x86_64-test\n' > "$WORK/toolchain/rustc"
+cat > "$WORK/toolchain/cargo" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" > "$WORK/cargo.args"
+EOF
+chmod +x "$WORK/toolchain/"*
+build_bridge_target() {
+    rm -f "$WORK/cargo.args"
+    PATH="$WORK/toolchain:$PATH" "$@" "$SCRIPT_DIR/build-bridge.sh" > "$WORK/out" 2>&1 || true
+    sed -n '/^--target-dir$/{n;p;}' "$WORK/cargo.args" 2>/dev/null
+}
+
+reset_machine
+got=$(build_bridge_target run_gate)
+if [ "$got" = "$WORK/heavy-real/cargo-target/source/checkout" ]; then
+    pass "build-bridge.sh builds into the gated target"
+else
+    fail "build-bridge.sh builds into the gated target" "got '$got': $(cat "$WORK/out")"
+fi
+got=$(build_bridge_target env -u BUILD_HEAVY_CARGO_TARGET_DIR)
+if [ "$got" = "$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)/bridge/target" ]; then
+    pass "build-bridge.sh keeps bridge/target outside the gate"
+else
+    fail "build-bridge.sh keeps bridge/target outside the gate" "got '$got': $(cat "$WORK/out")"
+fi
+
+# --- direct cargo: the repo's rustc-wrapper guard ---------------------------------
+# .cargo/config.toml makes cargo run every rustc through rustc-guard.sh. It must
+# refuse an ungated compile on a machine with a policy, and stay out of the way
+# everywhere else.
+
+GUARD="$SCRIPT_DIR/rustc-guard.sh"
+run_guard() {
+    rm -f "$WORK/ran"
+    (
+        cd "$WORK/source/checkout"
+        PATH="$WORK/bin:$PATH" BUILD_HEAVY_POLICY="$WORK/policy.conf" \
+            "$GUARD" sh -c "touch '$WORK/ran'"
+    ) > "$WORK/out" 2>&1
+}
+
+reset_machine
+status=0; run_guard || status=$?
+expect_refused "direct cargo is refused where a policy exists" "$status" 78 "scripts/heavy-build.sh"
+
+reset_machine
+BUILD_HEAVY_ACTIVE=1 BUILD_HEAVY_LOCKED=1
+export BUILD_HEAVY_ACTIVE BUILD_HEAVY_LOCKED
+status=0; run_guard || status=$?
+unset BUILD_HEAVY_ACTIVE BUILD_HEAVY_LOCKED
+expect_refused "inherited gate variables do not open the rustc guard" "$status" 78 "scripts/heavy-build.sh"
+
+reset_machine
+status=0; run_gate "$GUARD" sh -c "touch '$WORK/ran'" || status=$?
+if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
+    pass "gated cargo passes the rustc guard"
+else
+    fail "gated cargo passes the rustc guard" "exit $status: $(cat "$WORK/out")"
+fi
+
+reset_machine
+write_policy "$OTHER_UUID"
+status=0; run_guard || status=$?
+expect_refused "the rustc guard fails closed on the wrong drive" "$status" 78 "is not on the policy drive"
+
+# Cargo asks rustc what it is and where its sysroot lives before it compiles
+# anything (cargo metadata, IDE project loading); those queries write nothing.
+probe_guard() {
+    (
+        cd "$WORK/source/checkout"
+        PATH="$WORK/bin:$PATH" BUILD_HEAVY_POLICY="$WORK/policy.conf" \
+            "$GUARD" sh -c "touch '$WORK/ran'" "$@"
+    ) > "$WORK/out" 2>&1
+}
+for query in -vV -V --version "--print=sysroot" "--print sysroot"; do
+    reset_machine
+    rm -f "$WORK/ran"
+    # shellcheck disable=SC2086 # "--print sysroot" is two arguments
+    status=0; probe_guard - --crate-name ___ $query || status=$?
+    if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
+        pass "the rustc guard lets cargo's '$query' query through"
+    else
+        fail "the rustc guard lets cargo's '$query' query through" "exit $status: $(cat "$WORK/out")"
+    fi
+done
+for compiling in "--print=native-static-libs" "--print=link-args" "--print=sysroot --emit=link"; do
+    reset_machine
+    rm -f "$WORK/ran"
+    # shellcheck disable=SC2086 # some cases are two arguments
+    status=0; probe_guard src/lib.rs $compiling || status=$?
+    expect_refused "the rustc guard refuses '$compiling', which compiles" "$status" 78 "scripts/heavy-build.sh"
+done
+
+reset_machine
+rm -f "$WORK/policy.conf"
+status=0; run_guard || status=$?
+if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
+    pass "the rustc guard is transparent without a policy"
+else
+    fail "the rustc guard is transparent without a policy" "exit $status: $(cat "$WORK/out")"
+fi
+
+if grep -qx 'rustc-wrapper = "scripts/rustc-guard.sh"' "$SCRIPT_DIR/../.cargo/config.toml" 2>/dev/null; then
+    pass "the repo's cargo config routes rustc through the guard"
+else
+    fail "the repo's cargo config routes rustc through the guard" ".cargo/config.toml lacks the rustc-wrapper line"
+fi
 
 if [ "$FAILURES" -ne 0 ]; then
     printf '%s case(s) failed\n' "$FAILURES"

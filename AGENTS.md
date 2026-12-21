@@ -336,8 +336,11 @@ and the npm cache on the policy drive, with one Cargo job, no incremental cache
 and reduced debug info. On such a machine the repo's `.cargo/config.toml`
 refuses any ungated `cargo` that would compile. Don't work around a refusal:
 exit 78 is a machine problem to report, and exit 75 means busy or full.
-Lint-only commands, `cargo fmt` and the scans don't need the gate. Without a
-policy (CI, other machines) nothing changes. See
+`cargo fmt`, eslint, ruff, shellcheck and the scans don't need the gate;
+`cargo clippy` compiles, so it does. Without a policy (CI, other machines)
+nothing changes. `buildctl bridge deploy` is not gated yet, and on a policy
+machine the guard refuses its build for refs that carry the guard; see the
+remaining gaps in the doc before deploying from such a machine. See
 [`docs/heavy-builds.md`](docs/heavy-builds.md) for the policy, how to install it
 and its limits.
 

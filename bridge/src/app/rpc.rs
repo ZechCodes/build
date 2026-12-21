@@ -645,6 +645,9 @@ fn routed(
         #[cfg(test)]
         timer.mark_request("drain_end");
     }
+    // Queued only once this request holds nothing and has no stage left, so
+    // no later stage or drain of its own waits behind the Device settle.
+    state.settle_deferred_device_lifecycle(timer);
     dispatched
 }
 

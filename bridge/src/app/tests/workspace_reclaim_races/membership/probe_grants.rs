@@ -11,7 +11,7 @@ const RECLAIM: &str = "workspace.reclaim";
 
 /// Builds the handler now, since that takes the legacy lock, and dispatches
 /// the reclaim when the returned closure runs.
-fn routed_reclaim(fixture: &Fixture) -> impl FnOnce() -> Receiver<Value> {
+pub(super) fn routed_reclaim(fixture: &Fixture) -> impl FnOnce() -> Receiver<Value> {
     let handler = scoped_tracker_handler(&fixture.state);
     let frame = req(RECLAIM, json!({"workspace_id": fixture.root}));
     move || {

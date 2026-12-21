@@ -469,6 +469,60 @@ mod discovery {
     }
 
     #[test]
+    fn idle_delivery_sweep_leaves_its_reconcile_to_a_device_settle() {
+        use crate::test_support::off_lock::OffLockGate;
+
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let sibling = filed(&mut app, &project, "independent task");
+        let sibling = sibling["id"].as_str().unwrap().to_owned();
+        queue_workspace_assignment(&mut app, &project);
+        let store = app.tracker_store().unwrap().clone();
+        let intent = store.delivery_intents_ready(1).unwrap().pop().unwrap();
+        let state = app.shared();
+        let (gate, parked) = OffLockGate::new();
+        state.lock().unwrap().off_lock_workspace_prepared_gate = Some(gate);
+        let registry_marked = || {
+            store
+                .writer()
+                .device_registry_markers()
+                .unwrap()
+                .iter()
+                .any(|(kind, key, _)| kind == "registry" && key == "lifecycle")
+        };
+
+        let weak = Arc::downgrade(&state);
+        let (sent, done) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sent.send(crate::app::tracker::delivery_step(&weak, 1))
+                .unwrap();
+        });
+        parked.wait_for_arrival();
+        let held = hold(&state, &project, &sibling);
+        parked.release();
+        let (delivery, result) = observe_delivery_while_held(&store, &intent, &done);
+        assert_eq!(delivery, "delivered", "{result:?}");
+        assert!(
+            registry_marked(),
+            "the device registry reconciled under the sweep's narrow grant"
+        );
+
+        // No verb or MCP frame follows: only the sweep's own settle can run.
+        drop(held);
+        let step = result.unwrap_or_else(|| done.recv().unwrap());
+        assert!(step.unwrap().unwrap());
+        worker.join().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while registry_marked() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the Device settle never reconciled after the sweep"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn delivery_recovers_an_intent_with_a_legacy_missing_parent() {
         let root = tempfile::tempdir().unwrap();
         let (_repo, mut app, project) = tracked(root.path());

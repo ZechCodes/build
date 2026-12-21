@@ -435,7 +435,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             .map(str::to_string)
             .and_then(|agent_id| app.addressed_session(agent_id))
     };
-    match addressed {
+    let reply = match addressed {
         Some(AddressedSession::Router { capture_id, .. }) => {
             handle_router_mcp_frame(state, frame, &capture_id, timer, turn).await
         }
@@ -443,7 +443,10 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             handle_coding_mcp_frame(state, frame, &generation, timer, turn).await
         }
         None => Some(json!({ "ok": false, "error": "unauthorized MCP session" })),
-    }
+    };
+    // Queued only once the frame holds nothing and has no stage or drain left.
+    state.settle_deferred_device_lifecycle(timer);
+    reply
 }
 
 pub(in crate::app) async fn handle_router_mcp_frame(

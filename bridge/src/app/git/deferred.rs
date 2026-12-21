@@ -240,6 +240,11 @@ pub(in crate::app) trait DeferredGitWork: Send {
         None
     }
 
+    /// A workspace removal settles under the rows it removes and notes.
+    fn removal_scope(&self) -> Option<crate::app::workspaces::removal_scope::RemovalScope<'_>> {
+        None
+    }
+
     fn run(&self, params: &Value) -> Result<Value, String>;
 
     /// A refused settlement released a checkout that can receive queued turns.

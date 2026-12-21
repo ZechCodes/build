@@ -101,6 +101,9 @@ pub(in crate::app) fn delivery_step(
     }
     .run(page_size, &excluded);
     DeliveryRunner::drain(&state, &timer);
+    // A settlement under a narrow grant leaves the lifecycle dirty; the
+    // sweep queues its Device settle once nothing is held, as `routed` does.
+    state.settle_deferred_device_lifecycle(&timer);
     Some(delivery.and_then(|delivered| notice.map(|notified| delivered || notified)))
 }
 

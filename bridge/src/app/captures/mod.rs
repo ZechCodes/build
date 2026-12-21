@@ -1,4 +1,4 @@
-use crate::app::{chosen_option_id, require_str, AppState};
+use crate::app::{chosen_option_id, require_str, AppState, VerbReply};
 use crate::store::now_rfc3339;
 use serde_json::{json, Value};
 
@@ -157,7 +157,7 @@ impl AppState {
     /// router's own tools use: one path to a destination, so a manual route and
     /// a routed one are the same kind of thing afterwards. With none it re-fires
     /// the router, which is what the one-tap retry on a failed route is.
-    pub(crate) fn capture_reroute(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn capture_reroute(&mut self, params: &Value) -> Result<VerbReply, String> {
         let capture_id = require_str(params, "capture_id")?;
         if !self.captures.contains_key(&capture_id) {
             return Err(format!("unknown capture_id: {capture_id}"));
@@ -169,7 +169,9 @@ impl AppState {
             .map(str::to_string)
         else {
             self.begin_routing(&capture_id)?;
-            return self.capture_get(&json!({ "capture_id": capture_id }));
+            return self
+                .capture_get(&json!({ "capture_id": capture_id }))
+                .map(Into::into);
         };
         // A branch is the one destination there is: the Task destination went
         // with the planning workflow, and names no destination here (#207).

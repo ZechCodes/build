@@ -838,10 +838,15 @@ impl AppState {
             Ok((answer, work)) => (Ok(answer), work),
             Err(refusal) => (Err(refusal), None),
         };
+        // A test's probe stands in for the work the tool returned.
         #[cfg(test)]
-        if let Some(work) = self.mcp_deferral_probe.take() {
-            self.deferred_work = Some(work);
-        }
+        let returned = match self.mcp_deferral_probe.take() {
+            Some(probe) => {
+                debug_assert!(returned.is_none(), "a tool returned work beside the probe");
+                Some(probe)
+            }
+            None => returned,
+        };
         // Work the tool returned is the job; the slot is only for the
         // families not yet returning theirs, and never holds a second job.
         let deferred = match returned {

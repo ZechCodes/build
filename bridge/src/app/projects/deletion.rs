@@ -73,9 +73,9 @@ impl DeferredGitWork for DeleteProjectFiles {
         app.publish_read_metadata();
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         app.complete_project_delete(&self.project_id)?;
-        Ok(result)
+        Ok(result.into())
     }
 }
 

@@ -16,10 +16,11 @@
 //! carries the task as prose in its body so a harness that never learns the
 //! field still reads the whole task.
 
+use super::delivery_acceptance::Accepted;
 use super::handoff::Handoff;
 use super::{edits, StoredAnswer, TaskWrite};
 use crate::app::rpc::missing_param;
-use crate::app::{AgentChoiceArgs, AppState};
+use crate::app::{AgentChoiceArgs, AppState, VerbReply};
 use crate::thread::TaskEnvelope;
 use crate::tracker::{
     Actor, Assignee, Task, TaskEventKind, DISPATCH_MOVES_FROM, IN_PROGRESS_STATUS,
@@ -224,7 +225,7 @@ impl Delivered {
 
 impl AppState {
     /// `tasks.assign` — hand a task to somebody, and start them on it.
-    pub(crate) fn tasks_assign(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn tasks_assign(&mut self, params: &Value) -> Result<VerbReply, String> {
         let task_id = crate::app::require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
         if let Some(id) = params.get("retry_deferred_id") {
@@ -241,7 +242,7 @@ impl AppState {
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .ok_or("retry_deferred_id must be a nonempty string")?;
-            return self.retry_task_delivery_as(&task_id, id);
+            return self.retry_task_delivery_as(&task_id, id).map(Into::into);
         }
         let target = AssignTarget::parse(params.get("assignee"))?;
         let handoff = Handoff {
@@ -250,6 +251,7 @@ impl AppState {
             allow_owned_deferred: true,
         };
         self.assign_task_to(&project_id, task, target, handoff, Actor::User, None)
+            .map(|accepted| accepted.reply)
     }
 
     /// The whole of assignment, for the wire verb and for the MCP tool alike.
@@ -269,7 +271,7 @@ impl AppState {
         handoff: Handoff,
         actor: Actor,
         sender: Option<crate::app::AgentSender<'_>>,
-    ) -> Result<Value, String> {
+    ) -> Result<Accepted, String> {
         if !matches!(target, AssignTarget::Nobody | AssignTarget::User) {
             return self.accept_task_delivery(project_id, task, target, handoff, actor, sender);
         }
@@ -286,7 +288,7 @@ impl AppState {
         let mut write = TaskWrite::by(actor.clone(), task);
         self.settle_assignment(&mut write, &target, &None, &actor, &now)?;
         let answered = self.commit_task_write(project_id, write, &now)?;
-        Ok(json!({"task": answered["task"], "dispatch": Value::Null}))
+        Ok(json!({"task": answered["task"], "dispatch": Value::Null}).into())
     }
 
     /// Write the assignment down: who holds it, where the work went, and the
@@ -461,7 +463,7 @@ impl AppState {
             entity_id: &sender.entity_id,
             agent_id: &sender.agent_id,
         });
-        self.accept_task_delivery(
+        let accepted = self.accept_task_delivery(
             project_id,
             task,
             target,
@@ -473,6 +475,9 @@ impl AppState {
             actor.clone(),
             sender,
         )?;
+        // An existing recipient needs no workspace, and an owned deferral is
+        // refused: this hand-off always answers in place.
+        accepted.reply.expect_answered("the reviewer hand-off");
         Ok(())
     }
 }

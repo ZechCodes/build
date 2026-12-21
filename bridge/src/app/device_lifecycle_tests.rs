@@ -334,7 +334,7 @@ impl crate::app::git::deferred::DeferredGitWork for RefusedRegistryHandoff {
         Ok(json!({}))
     }
     fn invalidate(&self, _: &mut AppState) {}
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         let reply = app
             .defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
             .unwrap();

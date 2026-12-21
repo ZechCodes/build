@@ -419,7 +419,12 @@ fn run_work(
         result => result,
     };
     let result = result.map_err(|_| "workspace worker panicked; outcome unknown".to_string())?;
-    let result = result.and_then(|value| work.call.settle(&mut app, value));
+    // A creation stage answers; it never hands a next stage on.
+    let result = result.and_then(|value| {
+        work.call
+            .settle(&mut app, value)
+            .map(|reply| reply.expect_answered("workspace.create"))
+    });
     work.call.invalidate(&mut app);
     app.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
     result

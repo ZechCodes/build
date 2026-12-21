@@ -86,6 +86,38 @@ fn a_reclaim_probe_returns_the_final_probe_and_then_the_removal() {
     assert_returned(&state, "the final reclaim probe", &removal);
 }
 
+/// The reclaim probe's old busy check read the slot, which no Git settle
+/// fills now. "Another verb's job is outstanding" is the filesystem claim that
+/// job holds: reclaim is refused as busy while a caller holds it, and once it
+/// is released the probes read the workspace idle with the slot empty.
+#[test]
+fn a_held_returned_job_keeps_reclaim_busy_by_its_claim() {
+    let (_tmp, shared, _project, ws, task) = linked_workspace();
+    finish(&shared, &task);
+    let mut state = shared.lock().unwrap();
+    let params = json!({ "workspace_id": ws });
+    // The router's project listing: a verb whose rows are read off-lock.
+    let listing = state.defer_router_project_list();
+    let held = state.claim_returned(listing);
+    let Err(refused) = state.route("workspace.reclaim", &params, None) else {
+        panic!("reclaim admitted while another verb's job was held");
+    };
+    assert!(
+        format!("{refused:?}").contains("another filesystem operation is still running"),
+        "{refused:?}"
+    );
+    drop(held);
+
+    let reply = state
+        .route("workspace.reclaim", &params, None)
+        .expect("reclaim reserves the workspace once the job is released");
+    let final_probe =
+        settle_stage(&mut state, work_of(reply)).expect("the initial probe finds nothing held");
+    let removal =
+        settle_stage(&mut state, work_of(final_probe)).expect("the final probe finds nothing held");
+    assert_returned(&state, "the final reclaim probe", &removal);
+}
+
 /// Every stage of a project deletion until it answers.
 fn delete_stage_by_stage(state: &mut AppState, project: &str) -> Result<VerbReply, String> {
     let reply = state
@@ -142,7 +174,10 @@ fn a_refused_config_removal_returns_its_reconciliation() {
     state.project_deletion_failure = Some("config");
 
     let refused = delete_stage_by_stage(&mut state, &project).expect_err("config removal fails");
-    assert!(refused.contains("injected project deletion config failure"), "{refused}");
+    assert!(
+        refused.contains("injected project deletion config failure"),
+        "{refused}"
+    );
     assert!(state.deferred_work.is_none());
     assert!(
         state.project_deletion_operations.is_empty(),

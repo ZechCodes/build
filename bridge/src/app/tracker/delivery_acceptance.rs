@@ -1,10 +1,32 @@
 use super::dispatch::{AssignTarget, Delivered};
 use super::{StoredAnswer, TaskWrite};
 use crate::app::git::deferred::DeferredGit;
-use crate::app::{AgentSender, AppState};
+use crate::app::{AgentSender, AppState, DeferredWork, VerbReply};
 use crate::store::DeliveryIntent;
 use crate::tracker::{Actor, Task};
 use serde_json::{json, Value};
+
+/// What an assignment answers. An owned delivery is the reply's work, and
+/// carries its operation id for a follow-up that wraps that work.
+pub(in crate::app) struct Accepted {
+    pub(in crate::app) reply: VerbReply,
+    pub(in crate::app) operation: Option<String>,
+}
+
+impl From<VerbReply> for Accepted {
+    fn from(reply: VerbReply) -> Self {
+        Self {
+            reply,
+            operation: None,
+        }
+    }
+}
+
+impl From<Value> for Accepted {
+    fn from(answer: Value) -> Self {
+        VerbReply::from(answer).into()
+    }
+}
 
 impl AssignTarget {
     pub(super) fn wire_target(&self) -> Value {
@@ -76,12 +98,12 @@ impl AppState {
         handoff: super::handoff::Handoff,
         actor: Actor,
         sender: Option<AgentSender<'_>>,
-    ) -> Result<Value, String> {
+    ) -> Result<Accepted, String> {
         let saved_sender = self.saved_delivery_sender(project, sender)?;
         if let Some(existing) =
             self.replayed_delivery(&task, &target, &handoff, &actor, &saved_sender)?
         {
-            return self.task_delivery_answer(&existing);
+            return self.task_delivery_answer(&existing).map(Into::into);
         }
         self.validate_task_delivery_target(project, &target)?;
         let now = crate::store::now_rfc3339();
@@ -138,7 +160,7 @@ impl AppState {
         write.events = additional;
         self.publish_observed_task_write(project, &write, &observation);
         if intent.state == "waiting" {
-            return self.task_delivery_answer(&intent);
+            return self.task_delivery_answer(&intent).map(Into::into);
         }
         self.start_immediate_task_delivery(intent, handoff.allow_owned_deferred)
     }
@@ -190,9 +212,9 @@ impl AppState {
         &mut self,
         intent: DeliveryIntent,
         allow_owned_deferred: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<Accepted, String> {
         let Some(mut claimed) = self.claim_task_delivery(&intent)? else {
-            return self.task_delivery_answer(&intent);
+            return self.task_delivery_answer(&intent).map(Into::into);
         };
         if let Some(state) = self.assignment_worker_state(allow_owned_deferred) {
             return self.defer_immediate_task_delivery(state, claimed);
@@ -206,8 +228,7 @@ impl AppState {
         };
         self.mark_task_delivery_in_flight(&claimed);
         if let Some(git) = git {
-            let pending = json!({"task_id":claimed.task_id,"workspace_id":claimed.reservation["workspace"]["id"],"pending":true});
-            self.deferred_work = Some(crate::app::DeferredWork::Git(Box::new(DeferredGit {
+            let work = DeferredWork::Git(Box::new(DeferredGit {
                 call: Box::new(ImmediateTaskDelivery {
                     git,
                     intent: claimed,
@@ -217,11 +238,12 @@ impl AppState {
                 registry_change: true,
                 #[cfg(test)]
                 gate: None,
-            })));
-            return Ok(pending);
+            }));
+            return Ok(VerbReply::deferred(work).into());
         }
         self.finish_task_delivery(claimed.clone(), None, None)?;
         self.completed_task_delivery_answer(&claimed.id)
+            .map(Into::into)
     }
 
     fn assignment_worker_state(
@@ -242,24 +264,23 @@ impl AppState {
         &mut self,
         state: std::sync::Arc<crate::app::AppMutex>,
         intent: DeliveryIntent,
-    ) -> Result<Value, String> {
+    ) -> Result<Accepted, String> {
         let id = intent.id.clone();
         let Some(work) = self.prepare_claimed_delivery(intent)? else {
-            return self.completed_task_delivery_answer(&id);
+            return self.completed_task_delivery_answer(&id).map(Into::into);
         };
-        let pending = json!({"task_id": work.intent.task_id,
-            "workspace_id": work.intent.reservation["workspace"]["id"], "pending": true,
-            "operation_id": work.intent.operation_id});
+        let operation = work.intent.operation_id.clone();
         let clock = self.frame_clock.clone();
-        self.deferred_work = Some(crate::app::DeferredWork::TaskDelivery(Box::new(
-            move || {
-                let timer = clock.frame("tasks.delivery.immediate");
-                super::delivery_settlement::run_delivery_work(&state, &timer, work)?;
-                let mut app = crate::app::runtime::agents::scoped::drain::discover(&state, &timer);
-                app.completed_task_delivery_answer(&id)
-            },
-        )));
-        Ok(pending)
+        let deliver = DeferredWork::TaskDelivery(Box::new(move || {
+            let timer = clock.frame("tasks.delivery.immediate");
+            super::delivery_settlement::run_delivery_work(&state, &timer, work)?;
+            let mut app = crate::app::runtime::agents::scoped::drain::discover(&state, &timer);
+            app.completed_task_delivery_answer(&id)
+        }));
+        Ok(Accepted {
+            reply: VerbReply::deferred(deliver),
+            operation: Some(operation),
+        })
     }
 
     fn completed_task_delivery_answer(&mut self, id: &str) -> Result<Value, String> {
@@ -326,13 +347,14 @@ impl crate::app::git::deferred::DeferredGitWork for ImmediateTaskDelivery {
         })
     }
     fn invalidate(&self, _app: &mut AppState) {}
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         let result = match result["error"].as_str() {
             Some(error) => Err(error.to_string()),
             None => Ok(result["value"].clone()),
         };
         app.finish_task_delivery(self.intent.clone(), Some(&self.git), Some(result))?;
         app.completed_task_delivery_answer(&self.intent.id)
+            .map(Into::into)
     }
     fn invalidates_on_error(&self) -> bool {
         true

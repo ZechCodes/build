@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 type Work<T> = Box<dyn FnOnce() -> T + Send>;
-type Apply<T> = Box<dyn FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send>;
+type Apply<T> = Box<dyn FnOnce(&mut AppState, T) -> Result<VerbReply, ApiError> + Send>;
 
 struct FileJob<T> {
     paths: Vec<PathBuf>,
@@ -32,7 +32,7 @@ impl<T: Send + 'static> DeferredGitWork for FileJob<T> {
 
     fn invalidate(&self, _app: &mut AppState) {}
 
-    fn settle(&self, app: &mut AppState, _answer: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _answer: Value) -> Result<crate::app::VerbReply, String> {
         let result = self.result.lock().unwrap().take().expect("file result");
         let apply = self
             .apply
@@ -49,18 +49,20 @@ pub(super) fn encode_error(error: ApiError) -> String {
 }
 
 impl AppState {
-    pub(super) fn defer_file<T: Send + 'static>(
+    /// A file stage: `apply` answers, or returns the verb's next stage.
+    pub(super) fn defer_file<T: Send + 'static, R: Into<VerbReply>>(
         &mut self,
         paths: Vec<PathBuf>,
         work: impl FnOnce() -> T + Send + 'static,
-        apply: impl FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send + 'static,
+        apply: impl FnOnce(&mut AppState, T) -> Result<R, ApiError> + Send + 'static,
     ) -> VerbReply {
+        let apply: Apply<T> = Box::new(move |app, result| apply(app, result).map(Into::into));
         VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(FileJob {
                 paths,
                 work: Mutex::new(Some(Box::new(work))),
                 result: Mutex::new(None),
-                apply: Mutex::new(Some(Box::new(apply))),
+                apply: Mutex::new(Some(apply)),
             }),
             params: Value::Null,
             invalidates: false,
@@ -68,18 +70,6 @@ impl AppState {
             #[cfg(test)]
             gate: None,
         })))
-    }
-
-    /// [`Self::defer_file`] from a settle stage, which hands the next stage
-    /// of its verb on by the slot.
-    pub(super) fn park_file<T: Send + 'static>(
-        &mut self,
-        paths: Vec<PathBuf>,
-        work: impl FnOnce() -> T + Send + 'static,
-        apply: impl FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send + 'static,
-    ) -> Value {
-        let reply = self.defer_file(paths, work, apply);
-        self.park_reply(reply)
     }
 }
 
@@ -184,14 +174,10 @@ pub(super) struct FileMutation {
 impl AppState {
     /// The first trip performs path and lock work. The timed apply guard only
     /// checks captured records before handing the service its held source lock.
-    pub(super) fn prepare_file(
+    pub(super) fn prepare_file<R: Into<VerbReply>>(
         &mut self,
         target: FileTarget,
-        apply: impl FnOnce(
-                &mut AppState,
-                FileTarget,
-                Result<PreparedFile, ApiError>,
-            ) -> Result<Value, ApiError>
+        apply: impl FnOnce(&mut AppState, FileTarget, Result<PreparedFile, ApiError>) -> Result<R, ApiError>
             + Send
             + 'static,
     ) -> VerbReply {
@@ -364,7 +350,7 @@ impl AppState {
             target.validate(app, &prepared.root)?;
             let reopened = app.file_reopen(&target)?;
             let root = prepared.root.clone();
-            Ok(app.park_file(
+            Ok(app.defer_file(
                 vec![root.clone()],
                 move || {
                     #[cfg(test)]

@@ -281,7 +281,8 @@ impl AppState {
         if git.invalidates || git.call.invalidates_on_error() {
             git.call.invalidate(self);
         }
-        let settled = settled?;
+        // Materializing the delivery's workspace answers; it hands nothing on.
+        let settled = settled?.expect_answered("tasks.delivery");
         if let Some(warnings) = settled.get("warnings") {
             intent.reservation["warnings"] = warnings.clone();
         }

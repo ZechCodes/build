@@ -2,7 +2,9 @@ use super::capture_json;
 use crate::agent_message::{BuildTool, TurnAttachments};
 #[cfg(test)]
 use crate::app::MCP_CONTROL_METHOD;
-use crate::app::{task_session, AppState, DeferredJob, PendingAgentTurn, TabKey, TurnText};
+use crate::app::{
+    task_session, AppState, DeferredJob, PendingAgentTurn, TabKey, TurnText, VerbReply,
+};
 use crate::mcp::{BridgeAction, DoneReport, DoneStatus};
 use crate::plan::PlanState;
 use crate::store::now_rfc3339;
@@ -95,7 +97,18 @@ impl AppState {
         if answered.is_err() {
             self.drop_turns_queued_since(queued_before);
         }
-        (answered, self.take_deferred())
+        let (answered, work) = match answered {
+            Ok(reply) => {
+                let (value, work) = reply.into_parts();
+                (Ok(value), work)
+            }
+            Err(error) => (Err(error), None),
+        };
+        let deferred = match work {
+            Some(work) => Some(self.claim_deferred(work, None)),
+            None => self.take_deferred(),
+        };
+        (answered, deferred)
     }
 
     /// Put the router on a capture: a session in a scratch directory of its
@@ -200,7 +213,7 @@ impl AppState {
         &mut self,
         capture_id: &str,
         action: BridgeAction,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         if !action.allowed_on(crate::mcp::McpSurface::Router) {
             return Err(format!(
                 "{} is a {} tool; this session routes captures",
@@ -216,17 +229,15 @@ impl AppState {
             self.require_undecided(capture_id)?;
         }
         match action {
-            BridgeAction::ListProjects => {
-                // The router's actions still hand their work on by the slot.
-                let reply = self.defer_router_project_list();
-                Ok(self.park_reply(reply))
-            }
-            BridgeAction::ListWork => Ok(self.router_work_digest()),
+            BridgeAction::ListProjects => Ok(self.defer_router_project_list()),
+            BridgeAction::ListWork => Ok(self.router_work_digest().into()),
             BridgeAction::ReadConversation {
                 entity_id,
                 agent_id,
                 limit,
-            } => self.router_read_conversation(&entity_id, agent_id.as_deref(), limit),
+            } => self
+                .router_read_conversation(&entity_id, agent_id.as_deref(), limit)
+                .map(Into::into),
             BridgeAction::DispatchBranch {
                 project_id,
                 branch,
@@ -245,12 +256,12 @@ impl AppState {
                 branch.as_deref(),
                 &instruction,
             ),
-            BridgeAction::AskUser { question, options } => {
-                self.router_ask_user(capture_id, &question, &options)
-            }
+            BridgeAction::AskUser { question, options } => self
+                .router_ask_user(capture_id, &question, &options)
+                .map(Into::into),
             BridgeAction::RouterMessage { body, waiting } => {
                 if waiting {
-                    return self.router_ask_user(capture_id, &body, &[]);
+                    return self.router_ask_user(capture_id, &body, &[]).map(Into::into);
                 }
                 let capture = self
                     .captures
@@ -258,7 +269,7 @@ impl AppState {
                     .ok_or_else(|| format!("unknown capture_id: {capture_id}"))?;
                 let working = capture.working(body.trim());
                 self.save_capture(working)?;
-                Ok(json!({ "capture_id": capture_id, "working": true }))
+                Ok(json!({ "capture_id": capture_id, "working": true }).into())
             }
             coding_tool => Err(format!(
                 "{} is a coding agent's tool; this session routes captures",
@@ -326,17 +337,15 @@ impl AppState {
         project_id: &str,
         branch: Option<&str>,
         instruction: &str,
-    ) -> Result<Value, String> {
-        let reply = self.dispatch_branch(
+    ) -> Result<VerbReply, String> {
+        self.dispatch_branch(
             &json!({
                 "project_id": project_id,
                 "branch": branch,
                 "instruction": instruction,
             }),
             Some(routed),
-        )?;
-        // The router's actions still hand their work on by the slot.
-        Ok(self.park_reply(reply))
+        )
     }
 
     /// The router deciding one capture, as a sender to put on the words it

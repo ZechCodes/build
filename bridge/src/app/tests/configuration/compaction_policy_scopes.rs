@@ -911,7 +911,8 @@ fn compaction_policy_late_cleanup_failure_keeps_successful_delete_and_can_be_ret
         state.config_persist_failure = Some(failure);
         let deleted = state
             .apply_git(&git, result)
-            .expect("policy cleanup cannot undo a completed deletion");
+            .expect("policy cleanup cannot undo a completed deletion")
+            .expect_answered("workspace.delete");
         assert_eq!(deleted, json!({"workspace_id": workspace, "deleted": true}));
         assert!(state.workspaces.get(&workspace).is_none());
         assert_eq!(

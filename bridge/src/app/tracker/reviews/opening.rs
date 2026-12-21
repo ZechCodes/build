@@ -291,9 +291,9 @@ impl DeferredGitWork for OpeningJob {
         }
         result
     }
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         let OpeningAction::Publish { watch } = self.action else {
-            return Ok(result);
+            return Ok(result.into());
         };
         let task_id = result["task"]["id"]
             .as_str()
@@ -329,7 +329,7 @@ impl DeferredGitWork for OpeningJob {
                 .ok_or("published task disappeared")?,
         )
         .map_err(|error| self.error(error.to_string()))?;
-        Ok(result)
+        Ok(result.into())
     }
     fn invalidate(&self, app: &mut AppState) {
         let _ = app.workspaces.reload();

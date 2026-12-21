@@ -664,12 +664,12 @@ impl AppState {
         &mut self,
         git: &DeferredGit,
         result: Result<Value, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let result = result.and_then(|value| git.call.settle(self, value));
         if !git.invalidates || (result.is_err() && !git.call.invalidates_on_error()) {
             return result;
         }
-        if let Ok(status) = &result {
+        if let Some(status) = result.as_ref().ok().and_then(VerbReply::answered) {
             self.record_git_snapshot_branches(status);
         }
         git.call.invalidate(self);

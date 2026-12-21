@@ -200,7 +200,21 @@ impl AppState {
                 assignee,
                 note,
                 ..
-            } => self.assign_task_as_agent(&scope, task_id, assignee, note.clone()),
+            } => match self.assign_task_as_agent(&scope, task_id, assignee, note.clone()) {
+                Ok(accepted) => match accepted.reply.into_work() {
+                    Ok(work) => {
+                        return Some(Ok(self.defer_assignment_tracking(
+                            &scope,
+                            action,
+                            watch_baseline.as_deref(),
+                            work,
+                            accepted.operation,
+                        )))
+                    }
+                    Err(answer) => Ok(answer),
+                },
+                Err(error) => Err(error),
+            },
             BridgeAction::TrackerRetryTaskDelivery {
                 task_id,
                 retry_deferred_id,
@@ -287,7 +301,6 @@ impl AppState {
             } => self.place_task_as_agent(&scope, task_id, placement, task_admission.footprint()),
             _ => return None,
         };
-        self.defer_assignment_tracking(&scope, action, watch_baseline.as_deref(), &answered);
         let answered = self.also_track(&scope, action, answered);
         Some(
             self.also_watch(&scope, action, answered, watch_baseline.as_deref())
@@ -295,50 +308,51 @@ impl AppState {
         )
     }
 
+    /// The assignment's returned delivery, wrapped so that tracking and the
+    /// watch apply once it lands. Work it cannot follow up goes back as is.
     fn defer_assignment_tracking(
         &mut self,
         scope: &TaskScope,
         action: &BridgeAction,
         baseline: Option<&str>,
-        answered: &Result<Value, String>,
-    ) {
-        if !matches!(action, BridgeAction::TrackerAssignTask { .. })
-            || !(wants_tracking(action) || wants_the_user_told(action))
-            || !matches!(self.deferred_work, Some(DeferredWork::TaskDelivery(_)))
-        {
-            return;
-        }
-        let Some(operation) = answered
-            .as_ref()
-            .ok()
-            .and_then(|reply| reply["operation_id"].as_str())
-        else {
-            return;
+        work: DeferredWork,
+        operation: Option<String>,
+    ) -> VerbReply {
+        let DeferredWork::TaskDelivery(deliver) = work else {
+            return VerbReply::deferred(work);
         };
-        let Some(state) = self.self_handle.as_ref().and_then(std::sync::Weak::upgrade) else {
-            return;
-        };
-        let Some(agent) = scope.actor.agent_id() else {
-            return;
-        };
-        let Ok(sender) = self.mcp_conversation_generation(&scope.entity_id, agent) else {
-            return;
-        };
-        let Some(DeferredWork::TaskDelivery(deliver)) = self.deferred_work.take() else {
-            unreachable!("assignment work was checked under the app mutex");
-        };
-        let followup = AssignmentFollowup {
-            scope: scope.clone(),
-            sender,
-            action: action.clone(),
-            baseline: baseline.map(str::to_owned),
-            operation: operation.to_owned(),
+        let followup = (|| {
+            if !(wants_tracking(action) || wants_the_user_told(action)) {
+                return None;
+            }
+            let operation = operation?;
+            let state = self
+                .self_handle
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)?;
+            let agent = scope.actor.agent_id()?;
+            let sender = self
+                .mcp_conversation_generation(&scope.entity_id, agent)
+                .ok()?;
+            Some((
+                state,
+                AssignmentFollowup {
+                    scope: scope.clone(),
+                    sender,
+                    action: action.clone(),
+                    baseline: baseline.map(str::to_owned),
+                    operation,
+                },
+            ))
+        })();
+        let Some((state, followup)) = followup else {
+            return VerbReply::deferred(DeferredWork::TaskDelivery(deliver));
         };
         let clock = self.frame_clock.clone();
-        self.deferred_work = Some(DeferredWork::TaskDelivery(Box::new(move || {
+        VerbReply::deferred(DeferredWork::TaskDelivery(Box::new(move || {
             let answer = deliver()?;
             followup.apply(&state, &clock.frame("tasks.delivery.followup"), answer)
-        })));
+        })))
     }
 
     /// Honour `track` on a write that carried it (spec: Tasks → Tracking).
@@ -909,7 +923,7 @@ impl AppState {
         task_id: &str,
         assignee: &Value,
         note: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<super::delivery_acceptance::Accepted, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
         // A TOOL spells the agent's choice `harness`; the daemon's parse reads
         // `provider`, which is what the wire and `agent.add` call it. Mapped

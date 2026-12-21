@@ -7,7 +7,7 @@ use crate::app::{AppMutex, VerbReply};
 use crate::carrier::{Opening, SessionSender};
 use crate::scoped_upload::{Destination, StagedFile};
 use crate::staging_ledger::StagingLedger;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -269,7 +269,7 @@ impl AppState {
                         upload.dispose();
                     }
                 },
-                |_app, ()| Err(ApiError::not_found("client session has ended")),
+                |_app, ()| Err::<VerbReply, _>(ApiError::not_found("client session has ended")),
             ));
         }
         let owned = self
@@ -286,7 +286,7 @@ impl AppState {
                     }
                 },
                 |_app, ()| {
-                    Err(ApiError::busy(
+                    Err::<VerbReply, _>(ApiError::busy(
                         "too many open uploads; finish or abort an upload first",
                     ))
                 },
@@ -301,7 +301,7 @@ impl AppState {
                     }
                 },
                 |_app, ()| {
-                    Err(ApiError::invalid_params(
+                    Err::<VerbReply, _>(ApiError::invalid_params(
                         "upload size exceeds the 268435456-byte limit",
                     ))
                 },
@@ -348,7 +348,7 @@ impl AppState {
         ))
     }
 
-    fn discard_upload(&mut self, id: String, upload: Upload, error: ApiError) -> Value {
+    fn discard_upload(&mut self, id: String, upload: Upload, error: ApiError) -> VerbReply {
         if self
             .uploads
             .get(&id)
@@ -357,10 +357,10 @@ impl AppState {
             self.uploads.remove(&id);
         }
         upload.cancel();
-        self.park_file(
+        self.defer_file(
             vec![upload.root.clone()],
             move || upload.dispose(),
-            |_app, ()| Err(error),
+            |_app, ()| Err::<VerbReply, _>(error),
         )
     }
 
@@ -370,7 +370,7 @@ impl AppState {
         mut upload: Upload,
         params: FsUploadBeginParams,
         prepared: Result<PreparedFile, ApiError>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let prepared = prepared?;
         self.upload_is_current(&id, &upload)?;
         upload.target.validate(self, &prepared.root)?;
@@ -378,7 +378,7 @@ impl AppState {
         self.uploads.get_mut(&id).expect("admitted upload").root = prepared.root.clone();
         let work = upload.clone();
         let ledger = StagingLedger::for_process(&self.state_root);
-        Ok(self.park_file(
+        Ok(self.defer_file(
             vec![prepared.root.clone()],
             move || {
                 #[cfg(test)]
@@ -404,7 +404,7 @@ impl AppState {
                     if let Err(error) = checked {
                         return Ok(app.discard_upload(id, work, error));
                     }
-                    Ok(json!({"upload_id":id,"path":path,"chunk_bytes":UPLOAD_CHUNK_BYTES}))
+                    Ok(json!({"upload_id":id,"path":path,"chunk_bytes":UPLOAD_CHUNK_BYTES}).into())
                 }
                 Err(error) => {
                     app.uploads.retain(|_, current| !current.same(&upload));
@@ -426,7 +426,7 @@ impl AppState {
             app.upload_is_current(&params.upload_id, &upload)?;
             upload.validate_scope(app, &prepared.root)?;
             let work = upload.clone();
-            Ok(app.park_file(
+            Ok(app.defer_file(
                 vec![prepared.root.clone()],
                 move || {
                     let result = write_upload_chunk(&work, &params, &prepared.root);
@@ -445,7 +445,7 @@ impl AppState {
                                 .get_mut(&id)
                                 .expect("owned upload")
                                 .last_chunk_at = Instant::now();
-                            Ok(json!({"received":received}))
+                            Ok(json!({"received":received}).into())
                         }
                         Err((error, fatal)) => {
                             if fatal {
@@ -480,7 +480,7 @@ impl AppState {
             let reopened = app.file_reopen(&target)?;
             let work = upload.clone();
             let root = prepared.root.clone();
-            Ok(app.park_file(
+            Ok(app.defer_file(
                 vec![root.clone()],
                 move || {
                     let result = finish_upload(&work, &root, reopened);
@@ -503,14 +503,14 @@ impl AppState {
         upload: Upload,
         target: &FileTarget,
         root: &Path,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         match result {
             Ok((path, reopened)) => {
                 // The publication claim already ordered finish before cancellation.
                 // Removing an absent entry cannot resurrect an ended opening.
                 self.uploads.remove(&id);
                 self.publish_file_mutation(target, root, reopened)?;
-                Ok(json!({"path":path,"size":upload.size}))
+                Ok(json!({"path":path,"size":upload.size}).into())
             }
             Err((error, true)) => {
                 self.uploads.remove(&id);

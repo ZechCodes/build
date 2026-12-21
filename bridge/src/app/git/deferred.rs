@@ -143,12 +143,12 @@ impl<S: GitCallScope> DeferredGitWork for ScopedGitCall<S> {
         result
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         if self.serialized {
             validate_topology(&self.topology)?;
             self.scope.validate(app)?;
         }
-        Ok(result)
+        Ok(result.into())
     }
 
     fn invalidate(&self, app: &mut AppState) {
@@ -253,8 +253,10 @@ pub(in crate::app) trait DeferredGitWork: Send {
     }
     fn invalidate(&self, app: &mut AppState);
 
-    fn settle(&self, _app: &mut AppState, result: Value) -> Result<Value, String> {
-        Ok(result)
+    /// Write the result back. A stage that hands a next stage on returns it
+    /// as the reply's work, for the drain to claim under this same guard.
+    fn settle(&self, _app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
+        Ok(result.into())
     }
 
     /// Provisioning can durably record partial progress before returning an

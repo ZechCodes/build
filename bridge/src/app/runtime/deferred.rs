@@ -1059,7 +1059,7 @@ impl AppState {
                 (self.apply_lifecycle(*outcome).map(VerbReply::from), false)
             }
             DeferredOutcome::Git { git, result } => {
-                let answer = self.apply_git(&git, result).map(VerbReply::from);
+                let answer = self.apply_git(&git, result);
                 let wake = answer.is_err() && git.call.wake_delivery_after_refusal(self);
                 (answer, wake)
             }

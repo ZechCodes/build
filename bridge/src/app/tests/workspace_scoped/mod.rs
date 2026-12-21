@@ -17,13 +17,13 @@ fn deferred_diff_read_blocks_its_workspace_but_allows_sibling_delete() {
     let repository = app.workspaces.get(&reading).unwrap().directories[0]
         .path
         .clone();
-    app.defer_read(
+    let reply = app.defer_read(
         ReadSubject::Unpublished {
             repo_path: repository,
         },
         None,
     );
-    let read = app.take_deferred().expect("workspace diff was deferred");
+    let read = app.claim_returned(reply);
 
     let same = app.handle(req("workspace.delete", json!({"workspace_id": reading})));
     assert_eq!(same["error"], crate::reclaim::BUSY, "{same}");

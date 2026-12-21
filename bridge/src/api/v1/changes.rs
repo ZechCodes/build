@@ -17,7 +17,7 @@
 //! is refused by name — every one of them, in `details.kinds` — and a client
 //! can drop exactly those and ask again (announced as `changes.refusedKinds`).
 
-use super::Handler;
+use super::{answer, Answer, Handler};
 use crate::api::ApiError;
 use crate::app::{AppState, WatchAnswer};
 use crate::changes::{
@@ -77,7 +77,7 @@ fn changes_subscribe(
     app: &mut AppState,
     session: &SessionSender,
     params: SubscriptionSpec<KindNames>,
-) -> Result<Subscribed, ApiError> {
+) -> Result<Answer<Subscribed>, ApiError> {
     if !session.events_are_live() {
         return Err(refused(
             "event_binding_ended",
@@ -87,19 +87,12 @@ fn changes_subscribe(
     let params = prepare_subscription(params)?;
     app.check_source_subscription(&params.scope, &params.kinds)
         .map_err(source_refused)?;
-    let subscription_id = params.id.clone();
-    let outcome = app
-        .changes()
+    app.changes()
         .try_subscribe(session, params.clone())
         .map_err(|error| refused("registration", error))?;
     // The watchers are reconciled with the lock released, and the reply's
-    // `watch` is read after that — this typed value is the placeholder the
-    // drain replaces (see `AppState::defer_watch`).
-    app.defer_watch(WatchAnswer::Subscribed(params));
-    Ok(Subscribed {
-        subscription_id,
-        watch: outcome.watch,
-    })
+    // `watch` is read after that, so the answer is the drain's.
+    answer(Ok(app.defer_watch(WatchAnswer::Subscribed(params))))
 }
 
 /// Drop one of this session's subscriptions. Idempotent: unsubscribing one
@@ -109,14 +102,13 @@ fn changes_unsubscribe(
     app: &mut AppState,
     session: &SessionSender,
     params: UnsubscribeParams,
-) -> Result<Unsubscribed, ApiError> {
+) -> Result<Answer<Unsubscribed>, ApiError> {
     if !session.events_are_live() {
         return Err(ApiError::unavailable("application event binding has ended"));
     }
     app.changes()
         .unsubscribe_one_scoped(session, &params.subscription_id);
-    app.defer_watch(WatchAnswer::Unsubscribed);
-    Ok(Unsubscribed { ok: true })
+    answer(Ok(app.defer_watch(WatchAnswer::Unsubscribed)))
 }
 
 /// The spec as subscribe applies it: its kinds read and the rules the bus

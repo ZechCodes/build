@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{AppState, DeferredWork};
+use super::{AppState, DeferredWork, VerbReply};
 use crate::api::v1::webhooks::{
     refusal_message, CallsParams, CallsResult, CredentialState, DeleteParams, DeleteResult,
     ListParams, ListResult, ListScope, RevokedState, RotateParams, RotateResult,
@@ -161,13 +161,13 @@ impl AppState {
             return Err(ApiError::unavailable("unauthorized"));
         }
         let caller = caller.clone();
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             if !caller.execution_is_live() {
                 return Err("unauthorized".into());
             }
             work(settings.as_ref())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
 
     /// Every agent a hook may target now.

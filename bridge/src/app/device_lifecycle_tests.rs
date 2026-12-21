@@ -307,8 +307,8 @@ fn lifecycle_observation_unrelated_git_job_does_not_hold_an_existing_marker() {
     app.apply_deferred("fs.fixture", &json!({}), job.run())
         .unwrap();
     assert_eq!(app.filesystem_job_count(), 0);
-    app.defer_watch(crate::app::runtime::deferred::WatchAnswer::Unsubscribed);
-    let watch = app.take_deferred().unwrap();
+    let reply = app.defer_watch(crate::app::runtime::deferred::WatchAnswer::Unsubscribed);
+    let watch = app.claim_returned(reply);
     app.mark_device_lifecycle_dirty().unwrap();
     app.settle_device_lifecycle();
     assert_registry_ready(&store);

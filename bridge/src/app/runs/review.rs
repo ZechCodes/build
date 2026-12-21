@@ -1,6 +1,6 @@
 use crate::app::{
     append_user_thread_messages, dispatchable_next_run_stage, err, parse_thread_inputs,
-    require_str, thread_detail, AppState, PendingAgentTurn, ReadSubject,
+    require_str, thread_detail, AppState, PendingAgentTurn, ReadSubject, VerbReply,
 };
 use crate::orchestrator::new_thread_messages_prompt;
 use crate::run::{PublicationAttempt, RunState, StagePublication};
@@ -49,7 +49,7 @@ pub(in crate::app) fn merge_cleanup_from(
 }
 
 impl AppState {
-    pub(crate) fn run_diff(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn run_diff(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.plan_run_diff(params, None)
     }
 
@@ -58,7 +58,7 @@ impl AppState {
         &mut self,
         params: &Value,
         task_id: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let run_id = require_str(params, "run_id")?;
         self.project_of(&run_id)?;
         let active = self.runs.get(&run_id).ok_or("unknown run_id")?;
@@ -81,7 +81,7 @@ impl AppState {
         &mut self,
         params: &Value,
         task_id: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let run_id = require_str(params, "run_id")?;
         let stage_id = require_str(params, "stage_id")?;
         let active = self.runs.get(&run_id).ok_or("unknown run_id")?;
@@ -109,7 +109,7 @@ impl AppState {
                     .expect("built as an object")
                     .insert("task_id".to_string(), json!(task_id));
             }
-            return Ok(unavailable);
+            return Ok(unavailable.into());
         };
         let worktree_path = active.worktree.path.clone();
         let object_database = if worktree_path.exists() {

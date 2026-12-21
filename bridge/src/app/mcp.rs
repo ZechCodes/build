@@ -1123,6 +1123,11 @@ impl AgentWrite<'_> {
         {
             return answered;
         }
+        // A hook's work comes back with its reply. No table before it names
+        // a hook tool, so answering it here keeps the order.
+        if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
         self.on_agent_tool_action(entity_id, agent_id, action)
             .map(VerbReply::from)
     }
@@ -1135,9 +1140,6 @@ impl AgentWrite<'_> {
         mut action: BridgeAction,
     ) -> Result<Value, String> {
         if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {
-            return answered;
-        }
-        if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
             return answered;
         }
         let sender = crate::app::AgentSender {

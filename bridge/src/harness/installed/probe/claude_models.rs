@@ -188,31 +188,46 @@ struct ModelInfo<'a> {
     supported_effort_levels: Option<Vec<String>>,
 }
 
+impl ModelInfo<'_> {
+    fn efforts(&self) -> &[String] {
+        if self.supports_effort == Some(false) {
+            &[]
+        } else {
+            self.supported_effort_levels.as_deref().unwrap_or_default()
+        }
+    }
+}
+
 fn listed_models(models: &[Value]) -> Option<Vec<ListedModel>> {
+    let advertised: Vec<_> = models
+        .iter()
+        .take(200)
+        .filter_map(|model| ModelInfo::deserialize(model).ok())
+        .collect();
     let mut listed = Vec::new();
-    for model in models.iter().take(200) {
-        let Ok(info) = ModelInfo::deserialize(model) else {
-            continue;
-        };
+    for info in &advertised {
         let Some(id) = concrete_model(info.value, info.resolved_model) else {
             continue;
         };
         let label = concrete_label(id);
-        let efforts = if info.supports_effort == Some(false) {
-            Vec::new()
-        } else {
-            info.supported_effort_levels.unwrap_or_default()
-        };
         if info.value == "opus" && id.starts_with("claude-opus-") {
             add_model(
                 &mut listed,
                 "opus",
                 Some(id),
                 format!("Latest Opus ({label})"),
-                &efforts,
+                info.efforts(),
             );
         }
-        add_model(&mut listed, id, None, label, &efforts);
+        // When the CLI also advertises the concrete ID, the capabilities of
+        // that entry govern the pin. The alias keeps its own capabilities.
+        let pinned = advertised
+            .iter()
+            .find(|entry| {
+                entry.value == id && concrete_model(entry.value, entry.resolved_model) == Some(id)
+            })
+            .unwrap_or(info);
+        add_model(&mut listed, id, None, label, pinned.efforts());
     }
     (!listed.is_empty()).then_some(listed)
 }
@@ -224,10 +239,7 @@ fn add_model(
     label: String,
     efforts: &[String],
 ) {
-    if let Some(previous) = listed.iter_mut().find(|previous| previous.id == id) {
-        if previous.efforts.is_empty() {
-            previous.efforts = efforts.to_vec();
-        }
+    if listed.iter().any(|model| model.id == id) {
         return;
     }
     listed.push(ListedModel {
@@ -245,7 +257,7 @@ fn concrete_model<'a>(value: &'a str, resolved: Option<&'a str>) -> Option<&'a s
     }
     // Other aliases (including [1m] and provider-specific variants) can
     // have different launch semantics from the plain resolved model.
-    if matches!(value, "opus" | "sonnet" | "haiku" | "fable" | "default") {
+    if matches!(value, "opus" | "sonnet" | "haiku" | "fable") {
         return resolved.filter(|id| is_concrete(id));
     }
     None

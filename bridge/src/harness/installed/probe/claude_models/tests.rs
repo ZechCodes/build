@@ -49,9 +49,28 @@ fn initialization_writes_one_control_frame_and_closes_the_prompt_stream() {
     let reading = initialize(&mut child).unwrap();
     let models = reading.listed.unwrap();
     assert_eq!(models.len(), 2);
-    assert_eq!(models[0].id, "claude-opus-99-1");
-    assert_eq!(models[0].efforts, ["high", "max"]);
-    assert_eq!(models[1].label, "Latest Opus (Claude Opus 99.1)");
+    assert_eq!(models[0].label, "Latest Opus (Claude Opus 99.1)");
+    assert_eq!(models[1].id, "claude-opus-99-1");
+    assert_eq!(models[1].efforts, ["high", "max"]);
+}
+
+#[test]
+fn a_concrete_advertisement_controls_pin_capabilities_and_cannot_report_a_fallback() {
+    let reply = catalog(&json!({
+        "claude_code_version": "2.1.354",
+        "account": { "apiProvider": "firstParty", "subscriptionType": "test" },
+        "models": [
+            { "value": "opus", "resolvedModel": "claude-opus-99-1", "supportedEffortLevels": ["high"] },
+            { "value": "claude-opus-99-1", "supportsEffort": false },
+            { "value": "claude-opus-99-2", "resolvedModel": "claude-opus-99-1" },
+        ],
+    }));
+    let models = reply.listed.unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].id, "opus");
+    assert_eq!(models[0].efforts, ["high"]);
+    assert_eq!(models[1].id, "claude-opus-99-1");
+    assert!(models[1].efforts.is_empty());
 }
 
 #[test]

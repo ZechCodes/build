@@ -192,8 +192,10 @@ impl ConfigFileCommit {
         let reconciled = store.map_or(Ok(()), |store| {
             store.writer().secrets_reconcile_config(config)
         });
-        slot.commit_settings(config);
+        // Close the revision before freeing the slot: a writer waiting on the
+        // slot begins its own revision as soon as it wakes.
         revision.finish();
+        slot.commit_settings(config);
         match reconciled {
             Ok(()) => Outcome::Committed,
             Err(error) => Outcome::Unreconciled(error.to_string()),

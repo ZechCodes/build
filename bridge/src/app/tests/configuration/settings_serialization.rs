@@ -3,6 +3,7 @@
 //! device while its file write runs, so unrelated work keeps moving.
 use super::super::tracker::{filed, tracked};
 use super::*;
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::{AppMutex, OffLockGate};
 use crate::carrier::SessionSender;
 use crate::timing::FrameClock;
@@ -41,6 +42,7 @@ struct ConfiguredBoard {
     shared: Arc<AppMutex>,
     peers: Arc<crate::app::rtc::PeersSlot>,
     config_path: std::path::PathBuf,
+    project: String,
     task_id: String,
 }
 
@@ -70,6 +72,7 @@ impl ConfiguredBoard {
                 shared,
                 peers,
                 config_path,
+                project,
                 task_id,
             },
             paused,
@@ -189,4 +192,85 @@ fn a_failed_settings_write_installs_nothing() {
     assert_eq!(retried["ok"], true, "{retried}");
     assert_eq!(board.saved()["watch_agent_filed_tasks"], false);
     assert_eq!(board.saved()["compact_above_tokens"], 77_000);
+}
+
+/// Another config writer that holds only its project, so it runs beside a
+/// settings write's Device-shared grant. It composes config from memory, which
+/// does not have the settings yet, while the settings file write is paused.
+fn project_writer_on_a_thread(
+    board: &ConfiguredBoard,
+    window_days: u64,
+) -> (Receiver<()>, Receiver<Result<(), String>>) {
+    let state = Arc::clone(&board.shared);
+    let project = board.project.clone();
+    let (locked, holding) = std::sync::mpsc::channel();
+    let (wrote, written) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let timer = FrameClock::new().frame("test.project.config");
+        let scope = ScopeSet::builder()
+            .exclusive(&OwnerChain::project(project), ScopeLevel::Project)
+            .build();
+        let grant = state.scopes().reserve(timer.family(), scope, None).unwrap();
+        let mut app = timer.lock_reserved(&state, grant);
+        locked.send(()).unwrap();
+        app.retention.window_days = window_days;
+        let config = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+        let _ = wrote.send(app.persist_config(&config));
+    });
+    (holding, written)
+}
+
+/// The writer's result, releasing its file write at the gate if it gets
+/// there. A writer refused before its file write never arrives.
+fn written_past_the_gate(
+    written: &Receiver<Result<(), String>>,
+    paused: &crate::test_support::off_lock::OffLockGateHandle,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(result) = written.recv_timeout(Duration::from_millis(10)) {
+            return result;
+        }
+        if paused.has_pending_arrival() {
+            paused.release();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the config writer never finished"
+        );
+    }
+}
+
+#[test]
+fn a_config_writer_waiting_on_a_settings_write_keeps_both_changes() {
+    let (board, paused) = ConfiguredBoard::paused_at_the_config_write();
+    let writing = routed_on_a_thread(
+        &board,
+        "settings",
+        "settings.set",
+        json!({"watch_agent_filed_tasks": true}),
+    );
+    paused.wait_for_arrival();
+    let (holding, written) = project_writer_on_a_thread(&board, 9);
+    let beside = holding.recv_timeout(Duration::from_secs(10));
+    paused.release();
+    let other = written_past_the_gate(&written, &paused);
+    let settings = writing.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(
+        beside.is_ok(),
+        "the project writer waited on the settings write's grant"
+    );
+    assert_eq!(other, Ok(()), "the waiting config writer was refused");
+    assert_eq!(settings["ok"], true, "{settings}");
+    let saved = board.saved();
+    assert_eq!(saved["watch_agent_filed_tasks"], true, "{saved}");
+    assert_eq!(saved["retention"]["window_days"], 9, "{saved}");
+    let app = board.shared.lock().unwrap();
+    assert!(app.watch_agent_filed_tasks);
+    assert_eq!(app.retention.window_days, 9);
+    let in_memory = app.config_value(&app.projects_dir, app.default_harness, app.isolation);
+    assert_eq!(
+        in_memory, saved,
+        "memory does not match the file after install"
+    );
 }

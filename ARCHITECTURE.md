@@ -840,9 +840,9 @@ The guard unlocks state before returning its reservation, including on unwind.
 Direct callers retain poison recovery and immediate try-lock behavior.
 
 Small device-wide values live outside the mutex in `app/device_signals.rs`.
-Its `DeviceSignals` holds the notification throttle, the stall-sweep wakeup and
-the review-verdict poll deadline. `AppMutex::signals()` reaches it without a
-reservation. The creation worker holds the startup store writer and takes the
+Its `DeviceSignals` holds the notification throttle, the stall-sweep wakeup,
+the review-verdict poll deadline and `ConfigWrites`. `AppMutex::signals()`
+reaches it without a reservation. The creation worker holds the startup store writer and takes the
 app mutex only for the archive check of a retry whose backoff has elapsed.
 Applying committed thread items edits only the plan or run that hosts the
 conversation, under that record's scope.
@@ -885,6 +885,22 @@ record stays visible during the write. A roster save uses the last observed
 checkout branch. A physical change reaches this field after a fresh checkout
 observation and a subsequent save. The shared SQL writer can still serialize
 saves. Publication and live roster replacement run under the app mutex.
+
+`ConfigWrites` (`app/config/writes.rs`) is config's own serialization
+service, a leaf below the app mutex: it never takes the mutex or a scope, so
+the lock order is app → leaf. Its *settings turn* orders `settings.set`
+operations end to end and is taken before any reservation. Its *slot* orders
+every config file write: `persist_config` claims it under the app mutex, and
+a settings write holds it through its file write and membership reconcile.
+Settings that reached the disk but are not installed yet stay *committed* in
+the slot, and a writer composing config from memory in that window overlays
+them so it never writes them back. `settings.set` is an `UnlockedRoute`. Under
+a Device-shared grant it validates and claims the slot, writes the file with
+the app mutex released, then relocks to install and publish. Settings never
+change which projects exist, so the write leaves the device lifecycle clean
+and board moves keep their unlocked route. The settings write closes its
+membership revision before it frees the slot, so a waiting writer's own
+revision begins cleanly.
 
 The tracker publishes task-to-project ownership after a committed task write.
 Ask dismissal takes the affected Task exclusively. An ordinary board move

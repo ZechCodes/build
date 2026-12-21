@@ -65,7 +65,7 @@ pub(super) fn current() -> Option<Account> {
             }
             ((!pin.as_os_str().is_empty()).then_some(pin), Some(registry))
         }
-        (None, true, None) if registry.exists() => {
+        (None, true, None) if registry.try_exists().ok()? => {
             (active_profile(&registry, &home)?, Some(registry))
         }
         (None, _, _) => (None, None),
@@ -209,6 +209,38 @@ pub(super) mod tests {
             profile(root.path(), Some(&alice), None, false)
         );
         assert!(profile(root.path(), None, None, false).is_none());
+    }
+
+    #[test]
+    fn omarchy_selection_watches_the_profile_the_launcher_uses() {
+        use serde_json::json;
+
+        let state = tempfile::tempdir().unwrap();
+        let registry = state.path().join("claude.json");
+        let alternate = state.path().join("alternate");
+        let accounts = json!([
+            { "id": "main", "primary": true },
+            { "id": "alternate", "home": alternate },
+        ]);
+        let write = |active: &str, seated: &str| {
+            std::fs::write(
+                &registry,
+                json!({ "accounts": accounts, "active": active, "seated": seated }).to_string(),
+            )
+            .unwrap();
+        };
+        write("alternate", "main");
+        assert_eq!(
+            active_profile(&registry, state.path()),
+            Some(Some(alternate))
+        );
+        write("alternate", "alternate");
+        assert_eq!(active_profile(&registry, state.path()), Some(None));
+        write("main", "alternate");
+        assert_eq!(
+            active_profile(&registry, state.path()),
+            Some(Some(state.path().join("claude/.primary")))
+        );
     }
 
     pub(in crate::harness::installed) fn fixture_account(path: &Path) -> Option<Account> {

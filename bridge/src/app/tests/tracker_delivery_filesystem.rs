@@ -562,6 +562,100 @@ mod discovery {
             .is_none());
         assert_eq!(status(store, &intent), "waiting");
     }
+
+    /// A held attempt keeps every other sweeper off its intent. Work dropped
+    /// without settling, as a panicking settlement drops it, gives the intent
+    /// back to the next sweep instead of parking it until the bridge restarts.
+    #[test]
+    fn abandoned_delivery_work_frees_its_intent_for_the_next_sweep() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let intent = queue(&mut app, &project, &agent, "abandoned");
+        let work = app
+            .prepare_task_delivery()
+            .unwrap()
+            .expect("a queued intent has work");
+        assert_eq!(work.intent.id, intent.id);
+        assert!(
+            app.prepare_task_delivery().unwrap().is_none(),
+            "an intent in flight is delivered once"
+        );
+
+        drop(work);
+
+        let again = app
+            .prepare_task_delivery()
+            .unwrap()
+            .expect("abandoned work frees its intent");
+        assert_eq!(again.intent.id, intent.id);
+    }
+
+    /// The service sweep and the inline sweeper share one reservation: while
+    /// either holds an intent, the other neither claims nor delivers it.
+    #[test]
+    fn a_sweep_overlapping_an_attempt_in_flight_delivers_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        let (_, agent) = super::super::project_agent::project_agent(&mut app, &project);
+        let intent = queue(&mut app, &project, &agent, "duplicate");
+        let store = app.tracker_store().unwrap().clone();
+        let work = app
+            .prepare_task_delivery()
+            .unwrap()
+            .expect("a queued intent has work");
+        let state = app.shared();
+
+        let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 100);
+        assert!(!step.unwrap().unwrap(), "the overlapping sweep found work");
+        assert_eq!(status(&store, &intent), "provisioning");
+
+        state
+            .lock()
+            .unwrap()
+            .finish_prepared_task_delivery(work, None)
+            .unwrap();
+        assert_eq!(status(&store, &intent), "delivered");
+        let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 100);
+        assert!(!step.unwrap().unwrap(), "a delivered intent was swept again");
+    }
+
+    /// Overlapping sweepers: the service sweep parks inside its Git work with
+    /// the app lock released, and the inline sweeper runs meanwhile.
+    #[test]
+    fn an_inline_sweep_skips_the_intent_a_parked_service_sweep_holds() {
+        use crate::test_support::off_lock::OffLockGate;
+
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        queue_workspace_assignment(&mut app, &project);
+        let store = app.tracker_store().unwrap().clone();
+        let intent = store.delivery_intents_ready(1).unwrap().pop().unwrap();
+        let state = app.shared();
+        let (gate, parked) = OffLockGate::new();
+        state.lock().unwrap().off_lock_workspace_prepared_gate = Some(gate);
+
+        let weak = Arc::downgrade(&state);
+        let worker = std::thread::spawn(move || crate::app::tracker::delivery_step(&weak, 1));
+        parked.wait_for_arrival();
+        let overlapping = state.lock().unwrap().prepare_task_delivery().unwrap();
+        let overlapped = overlapping.as_ref().map(|work| work.intent.id.clone());
+        parked.release();
+        let step = worker.join().unwrap();
+
+        assert_eq!(overlapped, None, "both sweepers claimed {}", intent.id);
+        assert!(step.unwrap().unwrap());
+        assert_eq!(status(&store, &intent), "delivered");
+        let app = state.lock().unwrap();
+        let names: Vec<_> = app
+            .workspaces
+            .list(Some(&project))
+            .iter()
+            .map(|workspace| workspace.name.clone())
+            .collect();
+        let provisioned = names.iter().filter(|name| *name == "original name");
+        assert_eq!(provisioned.count(), 1, "{names:?}");
+    }
 }
 
 #[test]

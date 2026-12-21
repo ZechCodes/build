@@ -218,6 +218,19 @@ mkdir "$run"
 hold "$run"
 STUB_HELD=2 SHARED_GATE_SLOTS=2 "$gate" bridge-test > actual
 diff -u <(printf '%s\n' 'bridge cargo test' 'jobs=4 threads=4') actual
+# With it held, two slots run one gate at a time.
+touch "$run/events"
+pids=()
+for _ in 1 2; do
+  SHARED_GATE_SLOTS=2 STUB_WAIT="$run" "$gate" bridge-test & pids+=($!)
+done
+wait_lines "$run/events" 1 start
+sleep 1.5
+test "$(grep -c start "$run/events")" -eq 1
+touch "$run/go"
+for pid in "${pids[@]}"; do wait "$pid"; done
+test "$(grep -c end "$run/events")" -eq 2
+test "$(max_running "$run/events")" -eq 1
 # One slot behaves as before: the gate waits for that lock.
 SHARED_GATE_SLOTS=1 "$gate" bridge-test > actual & gated=$!
 sleep 1.5

@@ -171,6 +171,42 @@ fn reclaim_final_settlement_uses_device_for_an_unpublished_alias() {
     assert!(checkout.is_dir());
 }
 
+/// Admission grants the published probe claims, but an alias the guard can see
+/// and the owner index has not published yet means that grant no longer
+/// covers the boundary, so the reclaim is refused before it captures any work.
+#[test]
+fn reclaim_admission_refuses_a_grant_that_misses_an_unpublished_alias() {
+    let fixture = Fixture::new();
+    let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let timer = fixture.clock.frame(RECLAIM);
+    let params = json!({"workspace_id": fixture.root});
+    let mut app = crate::app::rpc::route_guard(&fixture.state, &timer, RECLAIM, &params).unwrap();
+    assert!(!app
+        .reservation()
+        .covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    install_alias(
+        &mut app,
+        &fixture.root,
+        "unpublished-alias",
+        &fixture.project,
+    );
+    assert!(app.current_reclaim_probe_claims(&fixture.root).is_none());
+
+    let route = crate::app::workspaces::scoped::route(RECLAIM).unwrap();
+    let context = crate::execution::CallContext::detached("reclaim-admission");
+    let (result, deferred) = route(&fixture.state, &timer, app, RECLAIM, &params, &context);
+    assert!(deferred.is_none());
+    let refusal = result.unwrap_err();
+    assert!(
+        refusal
+            .message()
+            .contains("workspace ownership changed during admission"),
+        "{}",
+        refusal.message()
+    );
+    assert!(checkout.is_dir());
+}
+
 /// Publishes an observation of the target root that points elsewhere, then
 /// puts the real directory back, so only the cached observation is stale.
 fn observe_target_elsewhere(fixture: &Fixture) {

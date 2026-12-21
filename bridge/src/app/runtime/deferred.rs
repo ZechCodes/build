@@ -157,9 +157,14 @@ impl DeferredJob {
         self.under(scope)
     }
 
-    /// Carry a grant to the next stage of the same work.
+    /// Carry a grant to the next stage of the same work. Work that changes
+    /// the device registry keeps none: settling it reconciles the registry
+    /// once the last such job ends, and that needs exclusive Device whatever
+    /// grant dispatched it. Checked per stage, since a later stage can be
+    /// registry work when the first was not.
     pub(in crate::app) fn under(mut self, scope: Option<Arc<ScopeSet>>) -> Self {
-        self.dispatch_scope = scope;
+        let registry = matches!(&self.work, Ok(work) if work.changes_device_registry());
+        self.dispatch_scope = scope.filter(|_| !registry);
         self
     }
 

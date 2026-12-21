@@ -57,3 +57,74 @@ fn a_lifecycle_verb_returns_its_worktree_work() {
         .expect("branch.dispatch reserves its checkout");
     assert_returned(&state, "branch.dispatch", reply);
 }
+
+/// What `route` hands the dispatcher for `method`: the work and an empty slot.
+fn assert_routed(
+    state: &mut AppState,
+    method: &str,
+    params: Value,
+    context: Option<&crate::execution::CallContext>,
+) {
+    let reply = state
+        .route(method, &params, context)
+        .unwrap_or_else(|error| panic!("{method} was refused: {error:?}"));
+    assert_returned(state, method, reply);
+}
+
+#[test]
+fn github_repos_returns_its_gh_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    assert_routed(&mut state, "github.repos", json!({}), None);
+}
+
+#[test]
+fn a_diff_read_returns_its_read_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project_id = project_id_of(&mut state);
+    std::fs::write(repo.join("dirty.txt"), "one line\n").unwrap();
+    assert_routed(
+        &mut state,
+        "git.changeset_diff",
+        json!({ "project_id": project_id, "paths": ["dirty.txt"] }),
+        None,
+    );
+}
+
+#[test]
+fn a_subscription_change_returns_its_watch_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let session = crate::execution::CallContext::legacy(
+        "returned-watch",
+        crate::execution::session::Opening::new(),
+        std::sync::Arc::new(|_| true),
+    );
+    assert_routed(
+        &mut state,
+        "changes.unsubscribe",
+        json!({ "subscription_id": "never-made" }),
+        Some(&session),
+    );
+}
+
+#[test]
+fn a_hook_verb_returns_its_settings_work() {
+    const ISSUER: &str = "https://build.example";
+    const DEVICE: &str = "6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f";
+    let mut identity = crate::identity::generate("returned work test");
+    identity.device_id = DEVICE.into();
+    identity.approved = true;
+    identity.approved_by = Some(ISSUER.into());
+    let (_tmp, root) = super::project_coordinator::a_state_root();
+    let (mut state, _runner) = super::project_coordinator::booted(&root).with_device_webhooks(
+        Some(&identity),
+        ISSUER,
+        &root,
+    );
+    state.set_webhooks_for_test(true);
+    let caller = crate::execution::CallContext::detached("returned-hooks")
+        .with_verified_relay_device(Some(DEVICE.into()));
+    assert_routed(&mut state, "webhooks.list", json!({}), Some(&caller));
+}

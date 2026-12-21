@@ -331,7 +331,7 @@ impl AppState {
 
     /// Read-only browse of one external worktree's dirty diff (spec §5.4) —
     /// never adopts.
-    pub(crate) fn worktree_diff(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn worktree_diff(&mut self, params: &Value) -> Result<VerbReply, String> {
         let project_id = require_str(params, "project_id")?;
         let worktree_id = require_str(params, "worktree_id")?;
         let external = self.resolve_external_worktree(&project_id, &worktree_id)?;
@@ -359,7 +359,7 @@ impl AppState {
     /// The key it answers with is the WHOLE changeset's: that is what says
     /// whether a held body still stands, and a caller passing `if_diff_key`
     /// is told `unchanged` on exactly the same terms as the whole-patch verb.
-    pub(crate) fn changeset_diff(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn changeset_diff(&mut self, params: &Value) -> Result<VerbReply, String> {
         let paths = require_changeset_paths(params)?;
         let range = crate::body_page::BodyRange::from_params(params)?;
         if range.is_some() && paths.len() != 1 {

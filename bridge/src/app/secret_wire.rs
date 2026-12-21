@@ -1,5 +1,5 @@
 //! User-only sealed upload admission. Value and file work runs off the app lock.
-use super::{AppState, DeferredWork};
+use super::{AppState, DeferredWork, VerbReply};
 use crate::api::v1::secrets::{
     CreateParams, ManagementRevokeParams, RevokeParams, RevokeReply, SecretMetadata, SecretScope,
     WireStageContext,
@@ -154,8 +154,7 @@ impl AppState {
                 self.prepare_task_upload(caller.clone(), service, expected, sealed)?
             }
         };
-        self.deferred_work = Some(work);
-        answer(Ok(Value::Null))
+        answer(Ok(VerbReply::deferred(work)))
     }
 
     fn prepare_thread_upload(
@@ -242,7 +241,7 @@ impl AppState {
             .ok_or_else(|| ApiError::unavailable("secret_unavailable"))?;
         let caller = caller.clone();
         let changes = Arc::clone(&self.changes);
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             if !caller.execution_is_live() {
                 return Err("unauthorized".into());
             }
@@ -256,8 +255,8 @@ impl AppState {
                 })
                 .map_err(|error| error.to_string())?;
             serde_json::to_value(metadata).map_err(|_| "secret_unavailable".into())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
 
     pub(crate) fn secret_management_revoke(
@@ -274,7 +273,7 @@ impl AppState {
         canonical_uuid(&params.operation_id)?;
         let service = self.secret_service.clone().ok_or_else(secret_unavailable)?;
         let caller = caller.clone();
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             let receipt = service
                 .revoke_management(&creator, &params, || caller.execution_is_live())
                 .map_err(management_revoke_error)?;
@@ -282,8 +281,8 @@ impl AppState {
                 return Err("unauthorized".into());
             }
             serde_json::to_value(receipt).map_err(|_| "secret_unavailable".into())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
 }
 

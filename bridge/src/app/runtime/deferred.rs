@@ -1159,9 +1159,6 @@ impl AppState {
         }
     }
 
-    /// Take the work a verb parked in the slot, with the type check `api/v1`
-    /// attached to it. Any check left behind by a verb that did NOT defer goes
-    /// with it, so nothing can be checked against the wrong verb's type.
     /// The job a test's verb returned, claimed the way a dispatch claims it.
     #[cfg(test)]
     pub(in crate::app) fn claim_returned(&mut self, reply: VerbReply) -> DeferredJob {
@@ -1183,6 +1180,9 @@ impl AppState {
         value
     }
 
+    /// Take the work a verb parked in the slot, with the type check `api/v1`
+    /// attached to it. Any check left behind by a verb that did NOT defer goes
+    /// with it, so nothing can be checked against the wrong verb's type.
     pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {
         let check = self.deferred_result_check.take();
         let work = self.deferred_work.take()?;
@@ -1225,13 +1225,12 @@ impl AppState {
     }
 
     /// Hand a resolved diff to the drain, which renders it with the mutex
-    /// released. The `Value` returned is the placeholder
-    /// [`AppState::deferred_work`] documents.
+    /// released.
     pub(in crate::app) fn defer_read(
         &mut self,
         subject: ReadSubject,
         task_id: Option<String>,
-    ) -> Value {
+    ) -> VerbReply {
         self.defer_conditional_read(subject, task_id, None, true)
     }
 
@@ -1244,8 +1243,8 @@ impl AppState {
         if_diff_key: Option<&str>,
         paths: Vec<String>,
         range: Option<crate::body_page::BodyRange>,
-    ) -> Value {
-        self.deferred_work = Some(DeferredWork::Read(Box::new(DeferredRead {
+    ) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Read(Box::new(DeferredRead {
             subject,
             task_id: None,
             if_diff_key: if_diff_key.map(str::to_string),
@@ -1254,23 +1253,20 @@ impl AppState {
             range,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Value::Null
+        })))
     }
 
     /// Hand a changed subscription set to the drain, which reconciles the
     /// worktree watchers with the mutex released and answers from the result.
     /// The roots snapshot is refreshed here so the reconcile sees the board
-    /// as this verb saw it. The `Value` returned is the placeholder
-    /// [`AppState::deferred_work`] documents.
-    pub(crate) fn defer_watch(&mut self, answer: WatchAnswer) -> Value {
+    /// as this verb saw it.
+    pub(crate) fn defer_watch(&mut self, answer: WatchAnswer) -> VerbReply {
         self.watchers.set_roots(self.worktree_roots());
-        self.deferred_work = Some(DeferredWork::Watch(Box::new(DeferredWatch {
+        VerbReply::deferred(DeferredWork::Watch(Box::new(DeferredWatch {
             watchers: Arc::clone(&self.watchers),
             bus: Arc::clone(&self.changes),
             answer,
-        })));
-        Value::Null
+        })))
     }
 
     pub(in crate::app) fn defer_conditional_read(
@@ -1279,8 +1275,8 @@ impl AppState {
         task_id: Option<String>,
         if_diff_key: Option<&str>,
         with_patch: bool,
-    ) -> Value {
-        self.deferred_work = Some(DeferredWork::Read(Box::new(DeferredRead {
+    ) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Read(Box::new(DeferredRead {
             subject,
             task_id,
             if_diff_key: if_diff_key.map(str::to_string),
@@ -1289,8 +1285,7 @@ impl AppState {
             range: None,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Value::Null
+        })))
     }
 
     /// Put a placeholder on the board for a verb that is about to run git, and

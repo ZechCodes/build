@@ -32,13 +32,13 @@ fn conversation_scratch(app: &mut AppState, project: &str) -> PathBuf {
 }
 
 fn defer_checkout_read(app: &mut AppState, root: &Path) -> DeferredJob {
-    app.defer_read(
+    let reply = app.defer_read(
         ReadSubject::Unpublished {
             repo_path: root.to_owned(),
         },
         None,
     );
-    app.take_deferred().unwrap()
+    app.claim_returned(reply)
 }
 
 fn assert_read_refused(app: &mut AppState, path: &Path) {

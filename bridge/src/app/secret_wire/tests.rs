@@ -753,3 +753,22 @@ fn upload_archive_after_admission_reports_archive_at_deferred_boundary() {
 }
 
 mod task_stages;
+
+/// #127: the upload's work comes back with the reply, not through the slot.
+#[test]
+fn a_secret_upload_returns_its_work() {
+    let mut f = fixture();
+    let reply = f
+        .app
+        .route(
+            "secrets.create",
+            &f.params,
+            Some(&CallContext::detached("synthetic-owner")),
+        )
+        .expect("secrets.create is admitted");
+    assert!(
+        f.app.deferred_work.is_none(),
+        "secrets.create parked its work instead of returning it"
+    );
+    assert!(reply.is_deferred(), "secrets.create returned no work");
+}

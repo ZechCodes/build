@@ -18,6 +18,9 @@ use jiff::civil::Date;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+/// A project still owed today's digest, with the quiet workspaces it lists.
+pub(super) type OwedDigest = (String, Vec<Quiet>);
+
 impl AppState {
     /// Send today's digest to every project that has not had it, once the
     /// scan time has come. A project with nothing quiet has had it. A digest
@@ -49,7 +52,7 @@ impl AppState {
         &self,
         now_ms: i64,
         policy: &ReclaimPolicy,
-    ) -> Option<(Date, Vec<(String, Vec<Quiet>)>)> {
+    ) -> Option<(Date, Vec<OwedDigest>)> {
         let day = policy.digest.due_day(now_ms)?;
         let owed: Vec<String> = self
             .projects

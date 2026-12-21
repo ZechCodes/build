@@ -366,8 +366,8 @@ fn added_source_repoint_settlement_refuses_concurrent_added_duplicate() {
     let target = init_repo_named(f.root.path(), "late-added-target");
     assert_eq!(f.add("proj-2", &original)["ok"], true);
     let params = json!({"project_id":"proj-2","source_id":"source-2","path":target});
-    f.app.project_update_source(&params).unwrap();
-    let work = f.app.take_deferred().unwrap();
+    let reply = f.app.project_update_source(&params).unwrap();
+    let work = f.app.claim_returned(reply);
     let prepared = work.run();
     assert_eq!(f.add("proj-2", &target)["ok"], true);
     let before = std::fs::read(&f.config).unwrap();
@@ -390,8 +390,8 @@ fn inherited_source_repoint_settlement_names_sibling_added_source() {
     f.app.persist();
     let target = init_repo_named(f.root.path(), "sibling-target");
     let params = json!({"project_id":"proj-1","source_id":"source-2","path":target});
-    f.app.project_update_source(&params).unwrap();
-    let work = f.app.take_deferred().unwrap();
+    let reply = f.app.project_update_source(&params).unwrap();
+    let work = f.app.claim_returned(reply);
     let prepared = work.run();
     assert_eq!(f.add(&sibling, &target)["ok"], true);
     let before = std::fs::read(&f.config).unwrap();

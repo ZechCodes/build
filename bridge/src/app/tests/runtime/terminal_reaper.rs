@@ -176,7 +176,9 @@ async fn a_removed_checkout_receipt_does_not_close_replacement_tabs() {
             waiting_key.clone(),
             ScreenHandle::new(&waiting_key.tab_id, 100, 30),
         );
-        app.apply_lifecycle(outcome).unwrap();
+        app.apply_lifecycle(outcome)
+            .unwrap()
+            .expect_answered("run.abandon");
         assert!(Arc::ptr_eq(
             &app.session_registry
                 .test_tab(&shell_key)

@@ -205,10 +205,11 @@ fn secrets_safe_project_admission_remains_available() {
     let mut app = protected_app(root.path());
     let safe = root.path().join("synthetic-safe");
     std::fs::create_dir(&safe).unwrap();
-    assert!(app
+    let reply = app
         .project_create(&json!({"name":"synthetic-project","sources":[{"path":safe}]}))
-        .is_ok());
-    assert!(app.deferred_work.is_some());
+        .unwrap();
+    assert!(reply.is_deferred());
+    assert!(app.deferred_work.is_none());
 }
 
 fn attached_synthetic_secret(app: &AppState) -> crate::secrets::SecretRecord {
@@ -482,10 +483,11 @@ fn secrets_degraded_startup_keeps_admission_fence_and_allows_disjoint_sources() 
         .project_create(&json!({"name":"synthetic-blocked","parent":root.path().join("secrets")}))
         .is_err());
     assert!(loaded.deferred_work.is_none());
-    assert!(loaded
+    let reply = loaded
         .project_create(&json!({"name":"synthetic-safe","parent":root.path()}))
-        .is_ok());
-    assert!(loaded.deferred_work.is_some());
+        .unwrap();
+    assert!(reply.is_deferred());
+    assert!(loaded.deferred_work.is_none());
     assert!(!root.path().join("secrets").exists());
 }
 

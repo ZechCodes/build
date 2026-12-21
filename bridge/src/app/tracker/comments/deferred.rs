@@ -49,7 +49,7 @@ impl DeferredGitWork for DeferredCommentWrite {
 
     fn invalidate(&self, _: &mut AppState) {}
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         if let Some(caller) = &self.caller {
             caller.guard(app)?;
             app.refuse_archived_entity(&caller.entity_id)?;
@@ -61,7 +61,7 @@ impl DeferredGitWork for DeferredCommentWrite {
         if let Some(request) = &self.secret_request {
             app.recheck_task_secret_caller(request)?;
             if let Some(reply) = app.replay_secret_comment(request)? {
-                return Ok(reply);
+                return Ok(reply.into());
             }
         }
         let now = crate::store::now_rfc3339();
@@ -75,8 +75,10 @@ impl DeferredGitWork for DeferredCommentWrite {
             &self.agent_files,
         )?;
         match &self.post {
-            Some(post) => app.finish_deferred_comment_post(post, answer),
-            None => Ok(answer),
+            Some(post) => app
+                .finish_deferred_comment_post(post, answer)
+                .map(Into::into),
+            None => Ok(answer.into()),
         }
     }
 }

@@ -12,22 +12,11 @@ struct ReconcileDeletion {
     store: Store,
     operation: DeletionOperation,
     result: Result<Value, String>,
+    handed_on: HandedOn,
     #[cfg(test)]
     gate: Option<crate::app::OffLockGate>,
 }
 impl AppState {
-    /// A settle stage hands the reconciliation on by the slot.
-    pub(super) fn queue_deletion_reconciliation(
-        &mut self,
-        store: Store,
-        operation: DeletionOperation,
-        result: Result<Value, String>,
-    ) -> Result<(), String> {
-        let work = self.deletion_reconciliation(store, operation, result)?;
-        self.deferred_work = Some(work);
-        Ok(())
-    }
-
     /// The reconciliation job, for the caller to return or hand on.
     pub(super) fn deletion_reconciliation(
         &self,
@@ -44,6 +33,7 @@ impl AppState {
             store,
             operation,
             result,
+            handed_on: HandedOn::default(),
             #[cfg(test)]
             gate: self.deletion_reconciliation_gate.clone(),
         }))
@@ -81,7 +71,7 @@ impl DeferredGitWork for ReconcileDeletion {
         *self.outcome.lock().unwrap() = Some(self.reconcile());
         Ok(Value::Null)
     }
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         self.operation.check(app)?;
         let outcome = self
             .outcome
@@ -100,12 +90,12 @@ impl DeferredGitWork for ReconcileDeletion {
                 ))
             }
             Ok(reconciled) if !reconciled || !self.still_current(app)? => {
-                app.queue_deletion_reconciliation(
+                let again = app.deletion_reconciliation(
                     self.store.clone(),
                     self.operation.clone(),
                     self.result.clone(),
                 )?;
-                Ok(Value::Null)
+                Ok(self.handed_on.hand_on(again))
             }
             Ok(_) => {
                 app.secret_membership_dirty.set(false);
@@ -113,7 +103,7 @@ impl DeferredGitWork for ReconcileDeletion {
                 app.deletion_reconciliation_failed.set(false);
                 app.publish_secret_project_routes(&self.config);
                 self.operation.finish(app);
-                self.result.clone()
+                self.result.clone().map(VerbReply::from)
             }
         }
     }
@@ -121,7 +111,7 @@ impl DeferredGitWork for ReconcileDeletion {
         true
     }
     fn invalidate(&self, app: &mut AppState) {
-        if app.deferred_work.is_none() {
+        if !self.handed_on.get() {
             self.operation.finish(app);
         }
     }

@@ -6,7 +6,6 @@ use super::runner::{AppReservation, LifecycleOutcome, LifecycleSettlement, Workt
 use crate::app::conversations::ResetScope;
 use crate::app::{AppState, DeferredWork, VerbReply};
 use crate::lifecycle::{PendingRow, WorktreeMutation};
-use serde_json::Value;
 
 impl AppState {
     pub(crate) fn reserve_lifecycle<T, S>(
@@ -78,7 +77,10 @@ impl AppState {
         job.set_settlement_scope(scope);
         Ok(VerbReply::deferred(DeferredWork::Lifecycle(Box::new(job))))
     }
-    pub(crate) fn apply_lifecycle(&mut self, outcome: LifecycleOutcome) -> Result<Value, String> {
+    pub(crate) fn apply_lifecycle(
+        &mut self,
+        outcome: LifecycleOutcome,
+    ) -> Result<VerbReply, String> {
         outcome.apply(self)
     }
     pub(in crate::app) fn lifecycle_job<T, S>(

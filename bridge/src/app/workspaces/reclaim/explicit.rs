@@ -124,7 +124,7 @@ impl DeferredGitWork for MeasureBeforeReclaim {
         self.claim.reservation(app).is_none()
     }
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         let mut measured = self
             .measured
             .lock()
@@ -138,16 +138,16 @@ impl DeferredGitWork for MeasureBeforeReclaim {
             self.claim.release(app);
         }
         let (workspace, tasks) = result?;
+        // The drain claims the returned stage under this same app guard.
         if self.phase == ProbePhase::Final {
             let removal = app.remove_reclaimed_workspace(&workspace, tasks, &self.claim);
-            // The deferred drain claims the removal under this same app guard.
             self.claim.release(app);
-            // A settle stage still hands its next stage on by the slot.
-            app.deferred_work = Some(removal?);
+            Ok(VerbReply::deferred(removal?))
         } else {
-            app.deferred_work = Some(self.claim.probe(app, ProbePhase::Final));
+            Ok(VerbReply::deferred(
+                self.claim.probe(app, ProbePhase::Final),
+            ))
         }
-        Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
     }
 }
 
@@ -196,7 +196,6 @@ impl ReclaimClaim {
         if !self
             .reservation(app)
             .is_some_and(super::ReclaimReservation::live)
-            || app.deferred_work.is_some()
             || app.workspace_removal_busy(&workspace.id)
             || app.workspace_has_moving_source(workspace)
             || app.workspace_contains_pending_shell(&workspace.id)

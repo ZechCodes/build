@@ -181,7 +181,7 @@ impl AppState {
         &mut self,
         owner_id: &str,
         source: ProjectSourceArgs<'_>,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let project_id = self.project_agent_project(owner_id)?;
         let mut params = source.params();
         params["project_id"] = json!(project_id);
@@ -194,12 +194,13 @@ impl AppState {
         &mut self,
         owner_id: &str,
         source_id: &str,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let project_id = self.project_agent_project(owner_id)?;
         self.project_remove_source(&json!({
             "project_id": project_id,
             "source_id": source_id,
         }))
+        .map(Into::into)
     }
 
     /// The environment source tools share the client verbs' validation,
@@ -208,7 +209,7 @@ impl AppState {
         &mut self,
         owner_id: &str,
         source: ProjectSourceArgs<'_>,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let project_id = self.project_agent_project(owner_id)?;
         let environment_id = self.project_for(&project_id)?.environment_id.clone();
         let mut params = source.params();
@@ -220,7 +221,7 @@ impl AppState {
         &mut self,
         owner_id: &str,
         source_id: &str,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let project_id = self.project_agent_project(owner_id)?;
         let environment_id = &self.project_for(&project_id)?.environment_id;
         self.environment_remove_source_claimed(&json!({

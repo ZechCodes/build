@@ -159,7 +159,11 @@ impl DeferredGitWork for WorkspaceCreateWork {
 
     /// Write what the base syncs concluded, and tell whoever asked for the
     /// workspace which bases it may have been cut from behind their remote.
-    fn settle(&self, app: &mut AppState, mut result: Value) -> Result<Value, String> {
+    fn settle(
+        &self,
+        app: &mut AppState,
+        mut result: Value,
+    ) -> Result<crate::app::VerbReply, String> {
         let synced = std::mem::take(
             &mut *self
                 .synced
@@ -171,7 +175,7 @@ impl DeferredGitWork for WorkspaceCreateWork {
         if !warnings.is_empty() {
             result["warnings"] = json!(warnings);
         }
-        Ok(result)
+        Ok(result.into())
     }
 
     fn invalidate(&self, app: &mut AppState) {

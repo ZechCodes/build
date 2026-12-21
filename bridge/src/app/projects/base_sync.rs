@@ -1211,7 +1211,10 @@ impl AppState {
     /// `project.sync_source` — sync one source now, whatever the setting
     /// says: somebody asked. The service does it; the answer says it is on
     /// its way, and the source's row says how it went.
-    pub(crate) fn project_sync_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_sync_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         if let Some(reply) = self.defer_scoped_source_edit(SourceEditOperation::ProjectSync, params)
         {
             return Ok(reply);
@@ -1222,7 +1225,7 @@ impl AppState {
     pub(in crate::app) fn project_sync_source_claimed(
         &mut self,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let project_id = crate::app::require_str(params, "project_id")?;
         let source_id = crate::app::require_str(params, "source_id")?;
         self.check_project_source_edit(&project_id, &source_id, true)?;
@@ -1251,7 +1254,7 @@ impl AppState {
             ));
         }
         self.request_source_sync(project_id, source_id);
-        Ok(json!({ "pending": true }))
+        Ok(json!({ "pending": true }).into())
     }
 
     /// Ask the service to sync one source as soon as it can.

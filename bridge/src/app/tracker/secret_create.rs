@@ -86,7 +86,7 @@ impl SecretTaskCreate {
         Ok(json!({"task":row, "dispatch":null}))
     }
 
-    fn file(&self, app: &mut AppState) -> Result<Value, String> {
+    fn file(&self, app: &mut AppState) -> Result<VerbReply, String> {
         let project = self.project();
         let PreparedTaskCreate {
             draft,
@@ -110,12 +110,12 @@ impl SecretTaskCreate {
             acceptance,
         } = result
         else {
-            return self.replay();
+            return self.replay().map(Into::into);
         };
         let acceptance = acceptance.expect("secret-bearing create has a receipt");
         app.publish_task_secret_claims(project, records);
         let reply = app.finish_task_create(project, observed, target, note)?;
-        Ok(with_create_secrets(app, reply, acceptance.secrets))
+        Ok(with_create_secrets(reply, acceptance.secrets))
     }
 }
 
@@ -130,33 +130,33 @@ impl DeferredGitWork for SecretTaskCreate {
 
     fn invalidate(&self, _app: &mut AppState) {}
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         self.request
             .check_caller()
             .map_err(task_secret_store_message)?;
         if result.is_null() {
             return self.file(app);
         }
-        Ok(result)
+        Ok(result.into())
     }
 }
 
-fn with_create_secrets(app: &mut AppState, mut reply: Value, secrets: Vec<MessageSecret>) -> Value {
-    match app.deferred_work.take() {
-        Some(DeferredWork::Git(mut git)) => {
+fn with_create_secrets(reply: VerbReply, secrets: Vec<MessageSecret>) -> VerbReply {
+    match reply.into_work() {
+        Ok(DeferredWork::Git(mut git)) => {
             // Preserve the ordinary assignment job and extend only its reply.
             git.call = Box::new(SecretCreateDelivery {
                 call: git.call,
                 secrets,
             });
-            app.deferred_work = Some(DeferredWork::Git(git));
+            VerbReply::deferred(DeferredWork::Git(git))
         }
-        other => {
-            app.deferred_work = other;
-            reply["task"]["secrets"] = json!(secrets);
+        Ok(other) => VerbReply::deferred(other),
+        Err(mut answer) => {
+            answer["task"]["secrets"] = json!(secrets);
+            answer.into()
         }
     }
-    reply
 }
 
 struct SecretCreateDelivery {
@@ -177,10 +177,12 @@ impl DeferredGitWork for SecretCreateDelivery {
         self.call.invalidate(app);
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
-        let mut reply = self.call.settle(app, result)?;
-        reply["task"]["secrets"] = json!(self.secrets);
-        Ok(reply)
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
+        let reply = self.call.settle(app, result)?;
+        Ok(reply.map_answer(|mut answer| {
+            answer["task"]["secrets"] = json!(self.secrets);
+            answer
+        }))
     }
 
     fn invalidates_on_error(&self) -> bool {

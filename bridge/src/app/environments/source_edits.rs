@@ -42,7 +42,10 @@ impl EnvironmentSourceMove {
 }
 
 impl AppState {
-    pub(crate) fn environment_update_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn environment_update_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         if let Some(reply) =
             self.defer_scoped_source_edit(SourceEditOperation::EnvironmentUpdate, params)
         {
@@ -54,7 +57,7 @@ impl AppState {
     pub(in crate::app) fn environment_update_source_claimed(
         &mut self,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let id = require_str(params, "environment_id")?;
         let source_id = require_str(params, "source_id")?;
@@ -136,17 +139,21 @@ impl AppState {
             repositories,
         };
         let held = claim.clone();
-        let deferred = self.defer_project(
-            source.path,
-            title,
-            PendingState::Updating,
-            mutation,
-            move |app: &mut AppState, result: Result<ObservedSourceUpdate, String>| match result {
-                Ok(updated) => app.settle_environment_source_edit(address, updated.updated, held),
-                Err(error) => app.observe_failed_environment_edit(address, error, held),
-            },
-        )?;
-        self.set_source_edit_filesystem_paths(filesystem_paths);
+        let deferred = self
+            .defer_project(
+                source.path,
+                title,
+                PendingState::Updating,
+                mutation,
+                move |app: &mut AppState, result: Result<ObservedSourceUpdate, String>| match result
+                {
+                    Ok(updated) => {
+                        app.settle_environment_source_edit(address, updated.updated, held)
+                    }
+                    Err(error) => app.observe_failed_environment_edit(address, error, held),
+                },
+            )?
+            .with_filesystem_paths(filesystem_paths);
         claim.begin(self);
         Ok(deferred)
     }
@@ -199,7 +206,7 @@ impl AppState {
         address: SourceAddress,
         updated: SourceUpdated,
         held: EnvironmentSourceMove,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let validation = (|| {
             self.validate_environment_source_path(
                 &address.environment,
@@ -290,7 +297,7 @@ impl AppState {
         address: SourceAddress,
         error: String,
         held: EnvironmentSourceMove,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         self.commit_environment_configuration_with(
             &address.environment,
             |_| Ok(()),
@@ -302,7 +309,10 @@ impl AppState {
             },
         )
     }
-    pub(crate) fn environment_sync_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn environment_sync_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         if let Some(reply) =
             self.defer_scoped_source_edit(SourceEditOperation::EnvironmentSync, params)
         {
@@ -314,7 +324,7 @@ impl AppState {
     pub(in crate::app) fn environment_sync_source_claimed(
         &mut self,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let id = require_str(params, "environment_id")?;
         let source_id = require_str(params, "source_id")?;
         let source = self.environment_source(&id, &source_id)?;
@@ -332,6 +342,6 @@ impl AppState {
             return Err(crate::app::projects::MOVED_GIT_SOURCE.into());
         }
         self.request_environment_source_sync(&id, &source_id);
-        Ok(json!({"pending":true}))
+        Ok(json!({"pending":true}).into())
     }
 }

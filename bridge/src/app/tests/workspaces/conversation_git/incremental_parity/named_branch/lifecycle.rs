@@ -57,7 +57,8 @@ fn named_nodes_survive_real_receipts_then_unrelated_publications_and_retained_ro
     assert_eq!(image(&next, &requests), image(&primed, &requests));
     let project = app.projects.project_id_of("run-00").unwrap().to_owned();
     app.tasks_create(&json!({"project_id":project,"title":"task after named receipt"}))
-        .unwrap();
+        .unwrap()
+        .expect_answered("tasks.create");
     let task_root = app.read_view.load();
     assert_receipt(
         &image(&task_root, &requests),

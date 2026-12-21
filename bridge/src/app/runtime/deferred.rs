@@ -1046,7 +1046,16 @@ impl AppState {
             Err(_) => self.drop_turns_queued_since(queued_before),
         }
         self.device_lifecycle_holds -= 1;
-        self.settle_device_lifecycle();
+        // A stage that hands registry work on leaves the reconcile to that
+        // work's own write-back. Reconciling here would lift the lease fence
+        // while the next stage, returned and not yet claimed, still has to
+        // change the registry off the lock.
+        if !applied
+            .as_ref()
+            .is_ok_and(VerbReply::hands_on_registry_work)
+        {
+            self.settle_device_lifecycle();
+        }
         (applied, check, wake_delivery)
     }
 
@@ -1055,11 +1064,9 @@ impl AppState {
         done: DeferredOutcome,
     ) -> (Result<VerbReply, String>, bool) {
         match done {
-            DeferredOutcome::Lifecycle(outcome) => {
-                (self.apply_lifecycle(*outcome).map(VerbReply::from), false)
-            }
+            DeferredOutcome::Lifecycle(outcome) => (self.apply_lifecycle(*outcome), false),
             DeferredOutcome::Git { git, result } => {
-                let answer = self.apply_git(&git, result).map(VerbReply::from);
+                let answer = self.apply_git(&git, result);
                 let wake = answer.is_err() && git.call.wake_delivery_after_refusal(self);
                 (answer, wake)
             }
@@ -1174,10 +1181,19 @@ impl AppState {
         self.claim_deferred(work, None)
     }
 
+    /// Run one job and write it back, answering what the stage handed on.
+    /// Unlike a drain, this does not go looking for a next stage anywhere
+    /// else, so a test sees exactly what the settlement returned.
+    #[cfg(test)]
+    pub(in crate::app) fn settle_stage(&mut self, job: DeferredJob) -> Result<VerbReply, String> {
+        self.apply_deferred_with_delivery("", &Value::Null, job.run())
+            .0
+    }
+
     /// Park a stage's returned work in the slot and give back its
-    /// placeholder. For a settle stage, which answers a `Value` and so still
-    /// hands the next stage of its verb on by the slot; it goes with the
-    /// slot.
+    /// placeholder. With E1 and E2 every bridge stage returns its work, so
+    /// only a test still parks; it goes with the slot.
+    #[cfg(test)]
     pub(in crate::app) fn park_reply(&mut self, reply: VerbReply) -> Value {
         let (value, work) = reply.into_parts();
         if let Some(work) = work {
@@ -1369,15 +1385,6 @@ impl AppState {
                 }))
             })
             .collect()
-    }
-
-    /// Hand one reserved job to the drain, which runs it with the app mutex
-    /// released. The `Value` is the placeholder [`AppState::deferred_work`]
-    /// documents: whichever drain runs the job replaces it with what
-    /// [`AppState::apply_lifecycle`] answers.
-    pub(in crate::app) fn defer_job(&mut self, job: WorktreeLifecycleJob) -> Value {
-        self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
-        Value::Null
     }
 
     /// Move what one mutation did to the checkouts on disk into the list the

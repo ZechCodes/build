@@ -838,10 +838,15 @@ impl AppState {
             Ok((answer, work)) => (Ok(answer), work),
             Err(refusal) => (Err(refusal), None),
         };
+        // A test's probe stands in for the work the tool returned.
         #[cfg(test)]
-        if let Some(work) = self.mcp_deferral_probe.take() {
-            self.deferred_work = Some(work);
-        }
+        let returned = match self.mcp_deferral_probe.take() {
+            Some(probe) => {
+                debug_assert!(returned.is_none(), "a tool returned work beside the probe");
+                Some(probe)
+            }
+            None => returned,
+        };
         // Work the tool returned is the job; the slot is only for the
         // families not yet returning theirs, and never holds a second job.
         let deferred = match returned {
@@ -985,6 +990,18 @@ impl AppState {
                 },
                 body,
             ),
+            _ => return None,
+        })
+    }
+
+    /// The source tools, whose verbs hand back the git or configuration probe
+    /// they defer; `None` for any other tool.
+    fn source_tool_action(
+        &mut self,
+        entity_id: &str,
+        action: &BridgeAction,
+    ) -> Option<Result<VerbReply, String>> {
+        Some(match action {
             BridgeAction::AddProjectSource {
                 path,
                 remote,
@@ -1147,6 +1164,9 @@ impl AgentWrite<'_> {
         // A workspace tool's work comes back with its reply too. It was the
         // first table `on_agent_tool_action` read, so the order holds.
         if let Some(answered) = self.workspace_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
+        if let Some(answered) = self.source_tool_action(entity_id, &action) {
             return answered;
         }
         self.on_agent_tool_action(entity_id, agent_id, action)

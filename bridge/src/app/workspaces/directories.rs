@@ -103,13 +103,14 @@ impl DeferredGitWork for AddWorkspaceDirectory {
         );
     }
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         self.validate_topology()?;
         if let Some(source) = &self.captured_source {
             app.validate_source_location(source)?;
         }
         reload(app, &self.workspace_id, &self.workspace_root)?;
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
+            .map(Into::into)
     }
 }
 
@@ -270,10 +271,11 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
         );
     }
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         validate_topology(std::slice::from_ref(&self.workspace_revision))?;
         reload(app, &self.workspace_id, &self.workspace_root)?;
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
+            .map(Into::into)
     }
 }
 

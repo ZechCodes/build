@@ -129,13 +129,6 @@ impl AppState {
         self.publish_read_metadata();
         Ok(operation)
     }
-    /// A settle stage hands its next deletion stage on by the slot.
-    fn defer_project_deletion(
-        &mut self,
-        call: impl crate::app::git::deferred::DeferredGitWork + 'static,
-    ) {
-        self.deferred_work = Some(Self::project_deletion_work(call));
-    }
     fn project_deletion_work(
         call: impl crate::app::git::deferred::DeferredGitWork + 'static,
     ) -> DeferredWork {
@@ -322,6 +315,21 @@ impl DeletionFailure {
     }
 }
 
+/// Whether a stage's settle handed a next stage on. Its `invalidate` runs
+/// after `settle` under the same guard, and ends the operation only when no
+/// stage follows: the stage that answers or refuses is the last.
+#[derive(Default)]
+struct HandedOn(std::sync::atomic::AtomicBool);
+impl HandedOn {
+    fn hand_on(&self, next: DeferredWork) -> VerbReply {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        VerbReply::deferred(next)
+    }
+    fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Each operation owns its planned filesystem footprint and retains its
 /// project fence. Individual stages need no additional generic lease.
 struct ScopedDeletion<T>(T);
@@ -331,7 +339,7 @@ impl<T: crate::app::git::deferred::DeferredGitWork> crate::app::git::deferred::D
     fn run(&self, params: &Value) -> Result<Value, String> {
         self.0.run(params)
     }
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<VerbReply, String> {
         self.0.settle(app, result)
     }
     fn invalidate(&self, app: &mut AppState) {

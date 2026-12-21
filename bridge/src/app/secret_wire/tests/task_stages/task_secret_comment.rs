@@ -224,7 +224,11 @@ fn task_secret_comment_deferred_commit_replays_even_after_anchor_removal() {
     let before = counts(&f);
     remove_anchor(&f);
 
-    let settled = duplicate.call.settle(&mut f.app, validated).unwrap();
+    let settled = duplicate
+        .call
+        .settle(&mut f.app, validated)
+        .unwrap()
+        .expect_answered("task.comment");
     assert_eq!(settled["comment"], accepted["comment"]);
     assert_eq!(
         submit(&mut f, &params).unwrap()["comment"],

@@ -222,7 +222,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         app.publish_read_metadata();
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         for candidate in &self.terminal_cleanup {
             app.reap_terminal_candidate(candidate);
         }
@@ -256,7 +256,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             }
             Removal::Finish(_) | Removal::Delete => {}
         }
-        Ok(result)
+        Ok(result.into())
     }
 }
 

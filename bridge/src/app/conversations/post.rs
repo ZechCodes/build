@@ -444,7 +444,9 @@ impl AppState {
                     receipt: receipt.clone(),
                 }),
             ) {
-                Ok(Some(job)) => return Ok(self.defer_job(job)),
+                // `prepare_post` refuses every plan before this, so no
+                // drafting job reaches here; one that did would have no drain.
+                Ok(Some(_)) => return Err(crate::app::tasks::TASKS_RETIRED_ERROR.to_string()),
                 Ok(None) => {}
                 Err(error) => {
                     if let Some(receipt) = receipt.as_ref() {

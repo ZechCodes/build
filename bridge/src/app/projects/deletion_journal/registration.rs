@@ -14,12 +14,14 @@ struct RemoveRegistration {
     failure: DeletionFailure,
     revision: crate::app::secret_storage::MembershipWrite,
     outcome: std::sync::Mutex<Option<RegistrationOutcome>>,
+    handed_on: HandedOn,
 }
-pub(super) fn queue_config_removal(
+/// Reserve the config write; the returned stage commits it.
+pub(super) fn config_removal(
     app: &mut AppState,
     deletion: ProjectDeletion,
     operation: DeletionOperation,
-) -> Result<(), String> {
+) -> Result<DeferredWork, String> {
     if app.deletion_config_write {
         return Err("configuration write in progress; retry project deletion".into());
     }
@@ -44,18 +46,18 @@ pub(super) fn queue_config_removal(
         failure: DeletionFailure::capture(app),
         revision: app.secret_membership_revision.begin()?,
         outcome: std::sync::Mutex::new(None),
+        handed_on: HandedOn::default(),
     };
     app.deletion_config_write = true;
     app.secret_membership_dirty.set(true);
-    app.defer_project_deletion(work);
-    Ok(())
+    Ok(AppState::project_deletion_work(work))
 }
 impl DeferredGitWork for RemoveRegistration {
     fn run(&self, _: &Value) -> Result<Value, String> {
         *self.outcome.lock().unwrap() = Some(self.commit_config());
         Ok(Value::Null)
     }
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         // This stage has finished its config IO even if its claim was lost.
         // Release the global reservation before refusing stale publication.
         app.deletion_config_write = false;
@@ -78,19 +80,21 @@ impl DeferredGitWork for RemoveRegistration {
         });
         self.revision.finish();
         if let Err(error) = outcome.result {
-            app.queue_deletion_reconciliation(
+            let reconciliation = app.deletion_reconciliation(
                 self.store.clone(),
                 self.operation.clone(),
                 Err(error),
             )?;
-            return Ok(Value::Null);
+            return Ok(self.handed_on.hand_on(reconciliation));
         }
-        app.defer_project_deletion(super::execution::DeleteRecordedProject::capture(
+        let cleanup = super::execution::DeleteRecordedProject::capture(
             app,
             self.deletion.clone(),
             self.operation.clone(),
-        )?);
-        Ok(Value::Null)
+        )?;
+        Ok(self
+            .handed_on
+            .hand_on(AppState::project_deletion_work(cleanup)))
     }
     fn invalidates_on_error(&self) -> bool {
         true
@@ -99,7 +103,7 @@ impl DeferredGitWork for RemoveRegistration {
         if self.operation.check(app).is_ok() {
             self.revision.finish();
             app.deletion_config_write = false;
-            if app.deferred_work.is_none() {
+            if !self.handed_on.get() {
                 self.operation.finish(app);
             }
         }

@@ -55,9 +55,9 @@ impl DeferredGitWork for CloseJob {
         result
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         self.publish_completion(app);
-        Ok(result)
+        Ok(result.into())
     }
 
     fn invalidate(&self, app: &mut AppState) {

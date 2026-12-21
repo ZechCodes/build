@@ -100,7 +100,11 @@ impl DeferredGitWork for WorkspaceGitInitWork {
 
     fn invalidate(&self, _app: &mut AppState) {}
 
-    fn settle(&self, app: &mut AppState, mut result: Value) -> Result<Value, String> {
+    fn settle(
+        &self,
+        app: &mut AppState,
+        mut result: Value,
+    ) -> Result<crate::app::VerbReply, String> {
         let outcomes = result["results"]
             .as_array_mut()
             .ok_or_else(|| "git initialization returned invalid outcomes".to_string())?;
@@ -116,7 +120,7 @@ impl DeferredGitWork for WorkspaceGitInitWork {
         result["source"] = app
             .project_source_json(&self.workspace.project_id, &self.directory.source_id)
             .unwrap_or(Value::Null);
-        Ok(result)
+        Ok(result.into())
     }
 
     fn invalidates_on_error(&self) -> bool {

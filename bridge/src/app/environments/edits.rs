@@ -21,7 +21,10 @@ pub(super) fn display_name(name: &str) -> Result<String, String> {
 }
 
 impl AppState {
-    pub(crate) fn project_rename(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_rename(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         let id = require_str(params, "project_id")?;
         self.refuse_archived_project(&id)
             .map_err(crate::app::projects::archive_error_string)?;
@@ -39,7 +42,10 @@ impl AppState {
             },
         )
     }
-    pub(crate) fn environment_rename(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn environment_rename(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         let id = require_str(params, "environment_id")?;
         let name = display_name(&require_str(params, "name")?)?;
         self.commit_environment_configuration(&id, |projects| {
@@ -130,7 +136,10 @@ impl AppState {
         }
         Ok(())
     }
-    pub(crate) fn environment_remove_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn environment_remove_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         if let Some(reply) =
             self.defer_scoped_source_edit(SourceEditOperation::EnvironmentRemove, params)
         {
@@ -142,7 +151,7 @@ impl AppState {
     pub(in crate::app) fn environment_remove_source_claimed(
         &mut self,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let id = require_str(params, "environment_id")?;
         let source_id = require_str(params, "source_id")?;
         let source = self.environment_source(&id, &source_id)?;
@@ -192,7 +201,10 @@ impl AppState {
         )
     }
 
-    pub(crate) fn environment_set_isolation(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn environment_set_isolation(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         let id = require_str(params, "environment_id")?;
         self.projects
             .environment(&id)

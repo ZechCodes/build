@@ -58,7 +58,10 @@ struct SourceAddress {
 }
 
 impl AppState {
-    pub(crate) fn project_update_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_update_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         if let Some(reply) =
             self.defer_scoped_source_edit(SourceEditOperation::ProjectUpdate, params)
         {
@@ -70,7 +73,7 @@ impl AppState {
     pub(in crate::app) fn project_update_source_claimed(
         &mut self,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let project_id = require_str(params, "project_id")?;
         let source_id = require_str(params, "source_id")?;
@@ -93,7 +96,9 @@ impl AppState {
             self.refuse_source_shells_at(&source.path)?;
         }
         if !edit.needs_git() && edit.name.is_none() {
-            return self.set_source_sync(&project_id, &source_id, edit.sync_base);
+            return self
+                .set_source_sync(&project_id, &source_id, edit.sync_base)
+                .map(Into::into);
         }
         let moves = edit.path.as_ref().is_some_and(|path| *path != source.path);
         if moves {
@@ -180,26 +185,27 @@ impl AppState {
             origin_clock,
         };
         let project_id = address.project_id.clone();
-        let deferred = self.defer_project(
-            source.path,
-            title,
-            PendingState::Updating,
-            mutation,
-            move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
-                if let Some(environments) = environments {
-                    environments.install(state);
-                }
-                if moves {
-                    state.source_moves.end(&address.project_id);
-                }
-                let ObservedSourceUpdate {
-                    updated,
-                    configuration_observed,
-                } = result?;
-                state.settle_source_update(address, updated, configuration_observed)
-            },
-        )?;
-        self.set_source_edit_filesystem_paths(filesystem_paths);
+        let deferred = self
+            .defer_project(
+                source.path,
+                title,
+                PendingState::Updating,
+                mutation,
+                move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
+                    if let Some(environments) = environments {
+                        environments.install(state);
+                    }
+                    if moves {
+                        state.source_moves.end(&address.project_id);
+                    }
+                    let ObservedSourceUpdate {
+                        updated,
+                        configuration_observed,
+                    } = result?;
+                    state.settle_source_update(address, updated, configuration_observed)
+                },
+            )?
+            .with_filesystem_paths(filesystem_paths);
         // Admission and this hold are acquired under the same app mutex.
         // A rejected request owns no hold; only this move's settlement ends it.
         if moves {

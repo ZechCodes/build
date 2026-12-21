@@ -187,7 +187,10 @@ fn source_edits_reserve_every_member_of_an_inherited_source_through_a_project() 
 
     let root = tempfile::tempdir().unwrap();
     let state = Arc::new(AppMutex::new(fixture(root.path())));
-    for operation in [SourceEditOperation::ProjectUpdate, SourceEditOperation::ProjectSync] {
+    for operation in [
+        SourceEditOperation::ProjectUpdate,
+        SourceEditOperation::ProjectSync,
+    ] {
         let params = json!({"project_id":"proj-1","source_id":"source-2","name":"New"});
         let lease = reserve_source_edit_for_test(&state, operation, &params);
         assert!(!lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));

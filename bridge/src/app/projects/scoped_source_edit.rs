@@ -81,7 +81,10 @@ fn project_source_reach(
     source_id: &str,
 ) -> Option<(BTreeSet<String>, PathBuf)> {
     let project = app.projects.get(project_id)?;
-    let source = project.sources.iter().find(|source| source.id == source_id)?;
+    let source = project
+        .sources
+        .iter()
+        .find(|source| source.id == source_id)?;
     if app.projects.owns_added_source(project_id, source_id) {
         return Some((BTreeSet::from([project.id.clone()]), source.path.clone()));
     }

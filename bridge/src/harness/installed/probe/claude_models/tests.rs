@@ -83,7 +83,8 @@ fn missing_or_denied_sandbox_never_launches_claude() {
         &format!("#!/bin/sh\ntouch '{}'\n", started.display()),
     );
     let binary = fixture.to_str().unwrap();
-    assert_eq!(read(binary, None, false), CliReading::default());
+    let cold = read(binary, None, false);
+    assert_eq!(cold, CliReading::default());
 
     let denied = dir.path().join("bwrap");
     crate::isolation::test_fixture::write_executable(&denied, "#!/bin/sh\nexit 1\n");
@@ -93,7 +94,7 @@ fn missing_or_denied_sandbox_never_launches_claude() {
         crate::models::AgentProvider::Claude,
         crate::models::AgentProvider::ClaudeAdk,
     ] {
-        let offer = crate::harness::harness_for(provider).offer(None);
+        let offer = crate::harness::harness_for(provider).offer(Some(&cold));
         assert!(offer.cli_version.is_none());
         assert!(!offer.models.iter().any(|model| model.id == "opus"));
         assert!(offer.refusal("claude-opus-5-6", "Claude").is_none());

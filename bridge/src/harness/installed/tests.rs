@@ -1100,14 +1100,31 @@ fn claude_discards_a_delayed_old_account_reply_and_forgets_an_unknown_account() 
     let observed = Arc::clone(&account);
     state.claude_account = Some(Arc::new(move || observed.lock().unwrap().clone()));
 
+    let cached_a = "claude-opus-99-1";
+    let late_a = "claude-opus-99-2";
+    probe.set(claude_listing(cached_a));
     readings.reading("claude", &CLAUDE_MODELS);
+    jobs.try_recv().unwrap()();
+    let before = *readings.changes().borrow();
+    assert!(readings
+        .catalog_snapshot()
+        .iter()
+        .any(|row| { row.models.iter().any(|model| model.id == cached_a) }));
+
+    clock.advance(READING_TTL);
+    readings.refresh();
     let delayed_a = jobs.try_recv().unwrap();
     *account.lock().unwrap() = fixture_account(&account_b);
-    readings.refresh();
-    probe.set(claude_listing("claude-opus-99-1"));
+    // The old result arrives before the next polling sweep sees account B.
+    probe.set(claude_listing(late_a));
     delayed_a();
-    assert!(readings.held("claude").is_none());
-    assert_eq!(*readings.changes().borrow(), 0);
+    assert!(readings.held("claude").unwrap().listed.is_none());
+    assert_eq!(*readings.changes().borrow(), before + 1);
+    assert!(!readings.catalog_snapshot().iter().any(|row| {
+        row.models
+            .iter()
+            .any(|model| model.id == cached_a || model.id == late_a)
+    }));
 
     readings.refresh();
     probe.set(claude_listing("claude-opus-5-6"));

@@ -22,15 +22,15 @@ pub(super) fn observed(
     previous
         .iter()
         .map(|prior| {
-            let entry = entries
-                .get(prior.binary)
-                .filter(|entry| entry.read_at.is_some());
+            let entry = entries.get(prior.binary);
             row(
                 prior.id,
                 entry.and_then(|entry| entry.reading.as_deref()),
-                entry.map_or(prior.installed, |entry| {
-                    entry.attempted_executable.is_some()
-                }),
+                entry
+                    .filter(|entry| entry.read_at.is_some())
+                    .map_or(prior.installed, |entry| {
+                        entry.attempted_executable.is_some()
+                    }),
             )
         })
         .collect()

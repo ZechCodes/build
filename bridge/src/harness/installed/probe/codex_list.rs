@@ -200,6 +200,7 @@ impl ListedModel {
         }
         Some(ListedModel {
             label: clipped(entry.display_name.as_deref().unwrap_or(&id), MAX_LABEL),
+            resolved_id: None,
             id,
             hidden: entry.hidden,
             efforts: entry

@@ -3,15 +3,53 @@
 # timeout or interruption. No git checkout/stash and no installed daemon.
 set -euo pipefail
 
+# Usage: no argument runs every control; --one MECHANISM runs one (the loop
+# calls this); --cargo-env prints the cargo settings and changes nothing.
+# Anything else is refused here, before any file, scratch or cargo is touched.
+MECHANISMS=(rtc_admission family_admission memory_pool cancellation drop_order revocation drain rtc_drain idle_wake reap_lock transport_overlap push_order push_duplicate)
+usage() {
+  printf 'usage: %s [--cargo-env | --one MECHANISM]\nmechanisms: %s\n' "$0" "${MECHANISMS[*]}" >&2
+  exit 2
+}
+known_mechanism() {
+  local known
+  for known in "${MECHANISMS[@]}"; do
+    [[ $known == "$1" ]] && return 0
+  done
+  return 1
+}
+mode=all
+case $# in
+  0) ;;
+  1) [[ $1 == --cargo-env ]] || usage; mode=cargo-env ;;
+  2) [[ $1 == --one ]] && known_mechanism "$2" || usage; mode=one ;;
+  *) usage ;;
+esac
+
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-scratch=/home/zech/Projects/.agent-scratch/977
-export CARGO_BUILD_JOBS=8
-export CARGO_TARGET_DIR="$scratch/target"
+# BUILD_CONTROLS_SCRATCH lets the offline test use a private scratch.
+scratch=${BUILD_CONTROLS_SCRATCH:-/home/zech/Projects/.agent-scratch/977}
+if [[ -n ${BUILD_HEAVY_CARGO_TARGET_DIR:-} ]]; then
+  # Under scripts/heavy-build.sh: keep the gated target and its job cap.
+  export CARGO_TARGET_DIR=$BUILD_HEAVY_CARGO_TARGET_DIR
+else
+  export CARGO_BUILD_JOBS=8
+  export CARGO_TARGET_DIR="$scratch/target"
+fi
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+if [[ $mode == cargo-env ]]; then
+  # Only these build settings, never the whole CARGO_* environment: inherited
+  # ones can hold registry credentials (CARGO_REGISTRY_TOKEN and the like).
+  for setting in CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG \
+    CARGO_PROFILE_TEST_DEBUG CARGO_TARGET_DIR; do
+    [[ -v $setting ]] && printf '%s=%s\n' "$setting" "${!setting}"
+  done
+  exit 0
+fi
 mkdir -p "$scratch/evidence/controls"
 
-if [[ ${1:-} != --one ]]; then
-  for mechanism in rtc_admission family_admission memory_pool cancellation drop_order revocation drain rtc_drain idle_wake reap_lock transport_overlap push_order push_duplicate; do
+if [[ $mode == all ]]; then
+  for mechanism in "${MECHANISMS[@]}"; do
     nice -n 10 timeout --signal=TERM --kill-after=15 900 bash "$0" --one "$mechanism"
   done
   exit 0

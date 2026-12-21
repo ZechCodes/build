@@ -196,7 +196,7 @@ impl AppState {
     /// The scope gate is here rather than only in the tool inventory the router
     /// is shown: the surface a session is on is a property of the session, and
     /// a harness that writes its own frames must not reach past it.
-    fn on_router_mcp_action(
+    pub(in crate::app) fn on_router_mcp_action(
         &mut self,
         capture_id: &str,
         action: BridgeAction,

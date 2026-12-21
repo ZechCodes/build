@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::ffi::{OsStr, OsString};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
 
@@ -31,6 +32,19 @@ pub(crate) fn spawn_connector<T>(spawn: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 pub(super) fn test_restore_needed() -> bool {
     !INHERITED.load(Ordering::Acquire).is_null()
+}
+
+/// The shim arguments that run `program` with the launcher's policy restored,
+/// or `None` before the policy is installed or when `program` must fork.
+pub(super) fn restore_arguments(program: &OsStr) -> Option<[OsString; 6]> {
+    let inherited = INHERITED.load(Ordering::Acquire);
+    // SAFETY: once published the pointer stays valid and immutable forever.
+    let inherited = unsafe { inherited.as_ref() }?;
+    super::restore_shim::arguments(
+        program,
+        &inherited.limit,
+        &inherited.filter[..inherited.filter_len],
+    )
 }
 
 pub(super) fn install() -> Result<(), ()> {
@@ -109,7 +123,7 @@ extern "C" fn restore_child() {
     }
 }
 
-fn restore_limit(original: &libc::rlimit) -> bool {
+pub(super) fn restore_limit(original: &libc::rlimit) -> bool {
     let mut current = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -147,7 +161,7 @@ fn set_filter(bytes: &[u8]) -> bool {
     fd >= 0 && write_filter(fd, bytes)
 }
 
-fn open_filter() -> libc::c_int {
+pub(super) fn open_filter() -> libc::c_int {
     // SAFETY: the path is static and terminated; open writes no Rust memory.
     unsafe {
         libc::open(
@@ -157,7 +171,7 @@ fn open_filter() -> libc::c_int {
     }
 }
 
-fn write_filter(fd: libc::c_int, bytes: &[u8]) -> bool {
+pub(super) fn write_filter(fd: libc::c_int, bytes: &[u8]) -> bool {
     // SAFETY: fd was opened by this process; the byte slice stays valid through write.
     unsafe {
         let written = libc::write(fd, bytes.as_ptr().cast(), bytes.len());

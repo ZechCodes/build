@@ -134,7 +134,7 @@ impl PrivateRuntime {
 }
 
 fn tunnel_command(binary: &Path) -> Command {
-    let mut command = Command::from(crate::core_dump::command(binary));
+    let mut command = Command::from(crate::core_dump::forked_command(binary));
     command.args([
         "tunnel",
         "--no-autoupdate",

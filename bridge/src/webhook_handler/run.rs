@@ -95,7 +95,7 @@ pub(super) fn execute(invocation: &Invocation<'_>) -> Result<Vec<u8>, HandlerFai
 impl Invocation<'_> {
     fn command(&self, scratch: &Path) -> std::process::Command {
         let request = self.request;
-        let mut command = crate::core_dump::command(self.script);
+        let mut command = crate::core_dump::forked_command(self.script);
         command
             .env_clear()
             .env("PATH", self.search_path)

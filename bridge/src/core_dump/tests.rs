@@ -27,6 +27,75 @@ fn hosted_core_dump_policy_times_each_fork_of_an_ordinary_child() {
 }
 
 #[test]
+fn hosted_core_dump_policy_spawns_ordinary_children_without_forking_the_bridge() {
+    run_fixture("no-fork");
+}
+
+#[test]
+fn hosted_core_dump_policy_keeps_not_found_for_missing_programs() {
+    run_fixture("not-found");
+}
+
+#[test]
+fn restore_shim_refuses_malformed_arguments_without_starting() {
+    for args in [
+        &["__core-restore"][..],
+        &["__core-restore", "1", "2", "0x13", "--"],
+        &["__core-restore", "x", "2", "0x13", "--", "/bin/true"],
+        &["__core-restore", "1", "2", "13", "--", "/bin/true"],
+        &["__core-restore", "1", "2", "0x13", "/bin/true"],
+    ] {
+        let output = this_test_binary(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(125), "{args:?}");
+        assert_eq!(
+            output.stderr, b"build-bridge: malformed core-restore arguments\n",
+            "{args:?}"
+        );
+        assert!(output.stdout.is_empty(), "never starts the test harness");
+    }
+}
+
+#[test]
+fn restore_shim_reports_a_program_it_cannot_run() {
+    let output = this_test_binary(&[
+        "__core-restore",
+        "0",
+        "0",
+        "0x0",
+        "--",
+        "/nonexistent/program",
+    ])
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(127));
+    assert_eq!(
+        output.stderr,
+        b"build-bridge: cannot run the requested program\n"
+    );
+}
+
+#[test]
+fn restore_shim_waits_out_a_program_still_open_for_writing() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let script = scratch.path().join("script");
+    let mut writer = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o755)
+        .open(&script)
+        .unwrap();
+    writer.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+    let mut shim = this_test_binary(&["__core-restore", "0", "0", "0x0", "--"]);
+    let shim = shim.arg(&script).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    drop(writer);
+    let output = shim.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
 fn hosted_core_dump_policy_clamps_children_to_a_lowered_hard_limit() {
     run_fixture("lowered-hard");
     run_fixture("lowered-zero");
@@ -34,24 +103,29 @@ fn hosted_core_dump_policy_clamps_children_to_a_lowered_hard_limit() {
 
 fn run_fixture(mode: &str) -> std::process::Output {
     let scratch = tempfile::tempdir().unwrap();
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "core_dump::tests::core_dump_policy_fixture",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env("CORE_POLICY_FIXTURE", scratch.path())
-        .env("CORE_POLICY_MODE", mode)
-        .env("XDG_RUNTIME_DIR", scratch.path())
-        .output()
-        .unwrap();
+    let output = this_test_binary(&[
+        "--exact",
+        "core_dump::tests::core_dump_policy_fixture",
+        "--ignored",
+        "--nocapture",
+    ])
+    .env("CORE_POLICY_FIXTURE", scratch.path())
+    .env("CORE_POLICY_MODE", mode)
+    .env("XDG_RUNTIME_DIR", scratch.path())
+    .output()
+    .unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     output
+}
+
+fn this_test_binary(args: &[&str]) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(args);
+    command
 }
 
 #[test]
@@ -64,6 +138,8 @@ fn core_dump_policy_fixture() {
         "lowered-hard" => return verify_lowered_hard_policy(scratch, SOFT / 2),
         "lowered-zero" => return verify_lowered_hard_policy(scratch, 0),
         "fork-timing" => return verify_fork_timing(),
+        "no-fork" => return verify_spawn_without_fork(scratch),
+        "not-found" => return verify_not_found(),
         _ => {}
     }
     verify_bridge_policy();
@@ -207,14 +283,73 @@ fn verify_fork_timing() {
     protect_credentials().unwrap();
     let before = super::fork_timing::drain();
     assert!(before.is_empty(), "nothing forked through the hook yet");
-    assert!(command("/bin/true").status().unwrap().success());
+    assert!(forked_command("/bin/true").status().unwrap().success());
     let forks = super::fork_timing::drain();
-    assert_eq!(forks.len(), 1, "one fork through core_dump::command");
+    assert_eq!(forks.len(), 1, "one fork through core_dump::forked_command");
     // SAFETY: gettid has no arguments and touches no memory.
     let tid = unsafe { libc::gettid() };
     assert_eq!(forks[0].tid, tid, "recorded on the forking thread");
     assert!(forks[0].parent_ns > forks[0].prepare_ns);
     assert!(super::fork_timing::drain().is_empty(), "drained once");
+}
+
+fn verify_spawn_without_fork(scratch: &Path) {
+    verify_bridge_policy();
+    assert!(super::fork_timing::drain().is_empty());
+    for program in ["/bin/sh", "sh"] {
+        let report = scratch.join(format!("spawned-{}", program.replace('/', "-")));
+        let mut spawned = command(program);
+        assert_eq!(
+            super::program(&spawned),
+            program,
+            "callers still see the program"
+        );
+        let output = spawned
+            .args(["-c", &format!("echo $$; {REPORT}"), "fixture"])
+            .arg(&report)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = output.id();
+        let output = output.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            pid.to_string(),
+            "the program replaces the shim in the spawned process"
+        );
+        assert_report(&report);
+    }
+    let held = fs::File::open(scratch).unwrap();
+    let pinned = scratch.join("pinned");
+    let script = format!("{REPORT}; pwd -P > \"$1.cwd\"");
+    let budget =
+        crate::reclaim::Budget::new(1_000, Duration::from_secs(5), std::sync::Arc::default());
+    let _ = crate::reclaim::GitProbe::command(
+        "/bin/sh",
+        &["-c", &script, "fixture", pinned.to_str().unwrap()],
+    )
+    .read_pinned(std::os::fd::AsRawFd::as_raw_fd(&held), &budget);
+    assert_report(&pinned);
+    assert_eq!(
+        fs::read_to_string(scratch.join("pinned.cwd"))
+            .unwrap()
+            .trim(),
+        scratch.canonicalize().unwrap().to_str().unwrap(),
+        "the reading runs in the held directory"
+    );
+    assert!(
+        super::fork_timing::drain().is_empty(),
+        "core_dump::command and pinned reclaim readings spawn without fork"
+    );
+}
+
+fn verify_not_found() {
+    verify_bridge_policy();
+    for program in ["build-bridge-missing-program", "/nonexistent/program"] {
+        let error = command(program).spawn().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{program}");
+    }
 }
 
 fn verify_zero_hard_policy(scratch: &Path) {

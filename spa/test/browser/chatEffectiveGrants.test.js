@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
-import { expectCenteredHeaderIcon } from "./headerIconGeometry.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { clearFlowPage, flowTerminalShim, mountProjectFlow, openFlowOverview, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
@@ -100,7 +99,19 @@ async function greetWithHeldInventory(page) {
   });
 }
 
-const trigger = page => page.locator(".rail-head").getByRole("button", { name: grantsLabel });
+// #203: Secrets is an item in the chat's ⋮ menu, and the ⋮ is where focus
+// comes back to when the grants close.
+const menuCaret = page => page.locator(".rail-head .rail-surface-menu .caret");
+const secretsItem = page => page.locator('.rail-head .rail-surface-menu .mi[data-action="conversation:secrets"]');
+const trigger = page => ({
+  click: async () => {
+    await menuCaret(page).click();
+    await secretsItem(page).click();
+  },
+  waitFor: () => secretsItem(page).waitFor({ state: "attached" }),
+  count: () => secretsItem(page).count(),
+  evaluate: fn => menuCaret(page).evaluate(fn),
+});
 const panel = page => page.getByRole("region", { name: grantsLabel });
 const byId = (page, id) => panel(page).locator(`[data-secret-row][data-patch-key="${id}"]`);
 
@@ -412,35 +423,31 @@ it("keeps a closed grant subview out of the project tab URL after an agent switc
   }, { width: 1280, height: 800 });
 }, 30_000);
 
-it("focuses the grants heading and restores the lock from project settings", async () => {
+it("opens grants from the ⋮ menu by keyboard and restores focus to the ⋮ from project settings", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, {
       hash: "#/device/flow-device/project/p/settings/general?agent=project-pin", snapshots: [[scope(pin), [pinGrant]]],
     });
     await page.getByRole("heading", { name: "General", level: 1 }).waitFor();
-    const lock = trigger(page);
-    await lock.hover();
-    await captureLayout(page, "header-icons-lock-hover.png");
-    await expectCenteredHeaderIcon(lock);
-    const style = await lock.evaluate(node => ({
-      border: getComputedStyle(node).borderTopWidth,
-      radius: getComputedStyle(node).borderRadius,
-    }));
-    expect.soft(style).toEqual({ border: "0px", radius: "8px" });
-    await lock.focus();
-    await page.keyboard.press("Space");
+    // From the keyboard: the ⋮ opens on Enter, the arrows walk to Secrets.
+    await menuCaret(page).focus();
+    await page.keyboard.press("Enter");
+    const item = secretsItem(page);
+    await item.waitFor();
+    expect(await item.getAttribute("role")).toBe("menuitem");
+    expect(await item.textContent()).toContain(grantsLabel);
+    await captureLayout(page, "header-menu-secrets.png");
+    for (let step = 0; step < 20 && !(await item.evaluate(node => node === document.activeElement)); step += 1) {
+      await page.keyboard.press("ArrowDown");
+    }
+    await page.keyboard.press("Enter");
     await byId(page, pinGrant.secret_id).waitFor();
     await captureLayout(page, "header-icons-secrets-open.png");
     expect(await panel(page).getByRole("heading", { name: grantsLabel })
       .evaluate(node => node === document.activeElement)).toBe(true);
     await panel(page).getByRole("button", { name: "Back to chat" }).click();
-    await lock.waitFor();
-    expect(await lock.evaluate(node => node === document.activeElement)).toBe(true);
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    expect.soft(await lock.evaluate(node => node.matches(":focus-visible") &&
-      getComputedStyle(node).outlineWidth === "2px")).toBe(true);
-    await captureLayout(page, "header-icons-lock-focus.png");
+    await trigger(page).waitFor();
+    expect(await menuCaret(page).evaluate(node => node === document.activeElement)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
 
@@ -567,8 +574,6 @@ it("keeps grants closed when returning to Settings sections on a phone", async (
     });
     const lock = trigger(page);
     await lock.waitFor();
-    await expectCenteredHeaderIcon(lock);
-    await captureLayout(page, "header-icons-lock-phone.png");
     await lock.click();
     await byId(page, pinGrant.secret_id).waitFor();
     await panel(page).getByRole("button", { name: "Back to chat" }).click();

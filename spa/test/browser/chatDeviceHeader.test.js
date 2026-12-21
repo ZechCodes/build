@@ -14,7 +14,9 @@ it("updates the open project chat from the full cached device inventory", async 
     const header = panel.locator(".rail-head");
     const device = header.locator(".chat-head-device");
     const composer = panel.locator("#railinput");
-    await header.getByText("Project scope").waitFor();
+    // #203: a project agent's scope is its project's own name, a link to it.
+    const scope = header.locator('.rail-who a.chat-head-scope[data-scope="project"]');
+    await scope.getByText("Build", { exact: true }).waitFor();
     expect(await device.isVisible()).toBe(false);
     await header.evaluate((node) => { window.__projectChatHeader = node; });
     await composer.fill("Draft for this project");
@@ -34,9 +36,14 @@ it("updates the open project chat from the full cached device inventory", async 
     }, other.id);
     await replaceDevices("Workshop <Mac>");
     await device.getByText("Workshop <Mac>", { exact: true }).waitFor();
-    expect(await device.getAttribute("title")).toBe("Workshop <Mac>");
+    expect(await device.getAttribute("title")).toBe("Device: Workshop <Mac>");
     expect(await header.locator("[data-harness-icon]").count()).toBe(1);
-    expect(await header.getByText("Project scope").isVisible()).toBe(true);
+    expect(await scope.isVisible()).toBe(true);
+    // The chip follows the project's name in the bar; the line under the
+    // topic names no device.
+    expect(await device.evaluate((node) => node.previousElementSibling?.matches(".chat-head-project"))).toBe(true);
+    expect(await header.locator(".rail-who .chat-head-device").count()).toBe(0);
+    expect(await header.locator("[data-chat-open-project]").count()).toBe(0);
     expect(await header.evaluate((node) => node === window.__projectChatHeader)).toBe(true);
     expect(await composer.inputValue()).toBe("Draft for this project");
     await composer.evaluate((node) => node.blur());

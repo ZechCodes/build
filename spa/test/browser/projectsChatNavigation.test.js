@@ -267,29 +267,33 @@ it("keeps project and task identity while hiding redundant controls as the layou
       await head.getByText(title, { exact: true }).waitFor();
       const back = head.getByRole("button", { name: "Back to Inbox" });
       const layout = head.getByRole("button", { name: "Inbox layout" });
-      const open = head.getByRole("link", { name: "Open in project" })
-        .or(head.getByRole("button", { name: "Open in project" }));
+      // #203: an agent's head names its project as a link in place of Open in
+      // project; the scope link under the topic is the head's last stop.
+      const open = kind === "agent" ? head.locator("a.chat-head-project")
+        : head.getByRole("button", { name: "Open in project" });
+      const last = kind === "agent" ? head.locator("a.chat-head-scope") : open;
       await open.waitFor();
       const split = async () => {
         expect.soft(await back.isVisible()).toBe(false);
         expect.soft(await layout.isVisible()).toBe(false);
         expect.soft(await inboxLayout.isVisible()).toBe(true);
-        expect.soft(await head.getByText("Build", { exact: true }).isVisible()).toBe(true);
+        // An agent names Build twice: the project link and its project scope.
+        expect.soft(await head.getByText("Build", { exact: true }).first().isVisible()).toBe(true);
         if (kind === "task") {
           expect.soft(await head.getByText("#13", { exact: true }).isVisible()).toBe(true);
           expect.soft(await head.locator("[data-task-chat-header-slot]").isVisible()).toBe(false);
         } else {
           expect(await head.locator(".chat-head-device").innerText()).toBe("Goblin");
-          expect(await head.getByRole("button", { name: "Secrets this agent can use" }).isVisible()).toBe(true);
+          expect(await head.getByRole("button", { name: "Secrets this agent can use" }).count()).toBe(0);
         }
-        await open.focus();
+        await last.focus();
         await page.keyboard.press("Tab");
         expect.soft(await head.evaluate(node => !node.contains(document.activeElement))).toBe(true);
       };
       await captureLayout(page, `three-column-${kind}.png`);
       await split();
 
-      await open.focus();
+      await last.focus();
       await page.setViewportSize({ width: 1279, height: 760 });
       await page.locator('body[data-layout="one"][data-layout-pref="two"]').waitFor();
       await back.waitFor();
@@ -371,7 +375,9 @@ it.each([
       await row.click();
       const host = page.locator(`#conversation-host[data-conversation="${kind}"]`);
       const head = host.locator(`${header}:visible`);
-      const open = head.getByRole("link", { name: "Open in project" }).or(head.getByRole("button", { name: "Open in project" }));
+      const open = kind === "agent" ? head.locator("a.chat-head-project")
+        : head.getByRole("button", { name: "Open in project" });
+      const last = kind === "agent" ? head.getByRole("button", { name: "Conversation menu" }) : open;
       await open.waitFor();
       const loadedTitle = kind === "agent" ? `Chat on ${fixture[0].name}` : `Task on ${fixture[0].name}`;
       await head.getByText(loadedTitle, { exact: true }).waitFor();
@@ -386,7 +392,9 @@ it.each([
       await captureLayout(page, `${capturePrefix}-${kind}.png`);
       const measured = await head.evaluate((el, title) => {
         const box = (node) => node.getBoundingClientRect().toJSON();
-        const controls = [...el.querySelectorAll("button, a[href]")].filter((node) => node.getClientRects().length);
+        // The bar's controls; the scope link under the topic is the title's own.
+        const controls = [...el.querySelectorAll("button, a[href]")]
+          .filter((node) => node.getClientRects().length && !el.querySelector(title).contains(node));
         return { header: box(el), title: box(el.querySelector(title)), endPadding: parseFloat(getComputedStyle(el).paddingRight),
           controls: controls.map((node) => {
             const bounds = box(node);
@@ -402,11 +410,11 @@ it.each([
         expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
       }
       const labels = measured.controls.map(({ label }) => label);
-      expect(labels.at(-1)).toBe(split ? "Open in project" : endLabel);
+      expect(labels.at(-1)).toBe(split ? (kind === "agent" ? "Conversation menu" : "Open in project") : endLabel);
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
-        ...(split ? [] : [backLabel]), "Secrets this agent can use", "TUI", expect.stringContaining("Remove "),
-        "Watching", "Conversation menu", "Open in project", ...(split ? [] : [endLabel]),
+        ...(split ? [] : [backLabel]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
+        "Conversation menu", ...(split ? [] : [endLabel]),
       ]);
       for (const [index, control] of measured.controls.entries()) {
         expect(control.hit, control.label).toBe(true);
@@ -430,11 +438,11 @@ it.each([
         expect((await firstMessage.boundingBox()).y).toBeGreaterThanOrEqual(measured.header.bottom);
         await back.focus();
         await page.keyboard.press("Tab");
-        const next = kind === "agent" ? head.getByRole("button", { name: "Secrets this agent can use" }) : open;
+        const next = open;
         expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
       }
       if (split) continue;
-      await open.focus();
+      await last.focus();
       await page.keyboard.press("Tab");
       expect(await end.evaluate((node) => node === document.activeElement)).toBe(true);
       if (!phone) {

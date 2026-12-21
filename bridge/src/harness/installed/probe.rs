@@ -103,12 +103,14 @@ pub(crate) mod child;
 pub(crate) fn command_for_test(binary: &str, args: &[&str]) -> std::process::Command {
     child::command(binary, args, false)
 }
+mod claude_models;
 mod codex_list;
 mod codex_policy;
 pub(crate) use codex_policy::{read as codex_shell_policy, PolicyFailure};
 
 use child::ProbeChild;
 
+pub use claude_models::CLAUDE_MODELS;
 pub use codex_list::CODEX_MODEL_LIST;
 
 #[cfg(test)]

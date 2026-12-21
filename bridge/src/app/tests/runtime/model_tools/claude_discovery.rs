@@ -1,0 +1,173 @@
+use super::*;
+
+use crate::harness::installed::READING_TTL;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+const PIN: &str = "claude-opus-5-6";
+const PREVIOUS: &str = "claude-opus-5-5";
+
+struct ClaudeRollout(AtomicBool);
+
+impl CliProbe for ClaudeRollout {
+    fn read(&self, binary: &str) -> CliReading {
+        if binary != "claude" {
+            return CliReading::default();
+        }
+        let id = if self.0.load(Ordering::Relaxed) {
+            PIN
+        } else {
+            PREVIOUS
+        };
+        CliReading {
+            version: Some(semver::Version::parse("2.1.354").unwrap()),
+            listed: Some(vec![
+                ListedModel {
+                    id: "opus".into(),
+                    resolved_id: Some(id.into()),
+                    label: format!("Latest Opus ({id})"),
+                    hidden: false,
+                    efforts: vec!["high".into()],
+                },
+                ListedModel {
+                    id: id.into(),
+                    resolved_id: None,
+                    label: id.into(),
+                    hidden: false,
+                    efforts: vec!["high".into()],
+                },
+            ]),
+        }
+    }
+}
+
+#[tokio::test]
+async fn discovered_claude_offer_pushes_and_a_pin_survives_alias_rollback_through_launch() {
+    for provider in [AgentProvider::Claude, AgentProvider::ClaudeAdk] {
+        let fixture = ModelTool::new(choice(provider, PIN, Some("high")));
+        let rollout = Box::leak(Box::new(ClaudeRollout(AtomicBool::new(false))));
+        let clock = Arc::new(Mutex::new(Instant::now()));
+        let source = Arc::clone(&clock);
+        let readings =
+            Readings::answering_inline_at(rollout, Arc::new(move || *source.lock().unwrap()));
+        let launches = Arc::new(Mutex::new(Vec::new()));
+        setup_launch(&fixture, &readings, &launches);
+
+        let handler = AppState::handler(Arc::clone(&fixture.app));
+        let (session, mut rx, key) = SessionSender::observable("discovery");
+        assert_eq!(
+            handler.call(session.clone(), req("session.hello", json!({})))["ok"],
+            true
+        );
+        assert_eq!(
+            catalog_alias(&fixture, provider),
+            ("2.1.354".into(), format!("Latest Opus ({PREVIOUS})"))
+        );
+        assert!(!catalog_has_pin(&fixture, provider));
+
+        let before = *readings.changes().borrow();
+        *clock.lock().unwrap() += READING_TTL;
+        readings.warm();
+        assert_eq!(*readings.changes().borrow(), before);
+
+        rollout.0.store(true, Ordering::Relaxed);
+        *clock.lock().unwrap() += READING_TTL;
+        readings.warm();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let outbound = rx.recv().await.unwrap();
+                if SessionSender::decrypt_push(&key, &outbound)["type"] == "models.changed" {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("a greeted session saw the same-version catalog change");
+        assert_eq!(
+            catalog_alias(&fixture, provider),
+            ("2.1.354".into(), format!("Latest Opus ({PIN})"))
+        );
+        assert!(catalog_has_pin(&fixture, provider));
+
+        rollout.0.store(false, Ordering::Relaxed);
+        *clock.lock().unwrap() += READING_TTL;
+        readings.warm();
+        assert!(!catalog_has_pin(&fixture, provider));
+        assert_eq!(
+            fixture.choice_digest(&fixture.app.lock().unwrap())["model"],
+            PIN
+        );
+        fixture.queue_next_turn();
+        fixture.drain();
+        let launches = launches.lock().unwrap();
+        assert_eq!(launches.len(), 1);
+        assert!(launches[0].windows(2).any(|pair| pair == ["--model", PIN]));
+        assert!(launches[0]
+            .windows(2)
+            .any(|pair| pair == ["--effort", "high"]));
+    }
+}
+
+fn catalog_row(fixture: &ModelTool, provider: AgentProvider) -> Value {
+    let reply = fixture
+        .app
+        .lock()
+        .unwrap()
+        .handle(req("models.list", json!({})));
+    reply["result"]["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == provider.wire_id())
+        .unwrap()
+        .clone()
+}
+
+fn catalog_alias(fixture: &ModelTool, provider: AgentProvider) -> (String, String) {
+    let row = catalog_row(fixture, provider);
+    let models = row["models"].as_array().unwrap();
+    let alias = models.iter().find(|entry| entry["id"] == "opus").unwrap();
+    (
+        row["cli_version"].as_str().unwrap().into(),
+        alias["label"].as_str().unwrap().into(),
+    )
+}
+
+fn catalog_has_pin(fixture: &ModelTool, provider: AgentProvider) -> bool {
+    catalog_row(fixture, provider)["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["id"] == PIN)
+}
+
+fn setup_launch(
+    fixture: &ModelTool,
+    readings: &Arc<Readings>,
+    launches: &Arc<Mutex<Vec<Vec<String>>>>,
+) {
+    let mut app = fixture.app.lock().unwrap();
+    app.cli_readings = Arc::clone(readings);
+    app.cli_readings.warm();
+    let context = crate::harness::HarnessContext {
+        state_root: fixture.state_root.path().to_path_buf(),
+        mcp_socket: fixture.state_root.path().join("mcp.sock"),
+        bridge_exe: test_bridge_exe(),
+        channel: crate::config::Channel::Dev,
+    };
+    let recorded = Arc::clone(launches);
+    let repo = app.project_base(&fixture.project_id).unwrap();
+    let worktrees = app.worktrees_root.clone();
+    app.project_at_mut(0).orch = Orchestrator::new(
+        repo,
+        worktrees,
+        Agent::WarmBuilder(Arc::new(move |_prompt, choice, options| {
+            let spec =
+                crate::harness::harness_for(choice.provider).spec(choice, options, &context)?;
+            recorded.lock().unwrap().push(spec.args);
+            Ok(HarnessSpec::new("/nonexistent/claude-discovery-fixture"))
+        })),
+        Templates::default(),
+        test_bridge_exe(),
+    );
+}

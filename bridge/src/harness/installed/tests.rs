@@ -321,6 +321,7 @@ fn a_model_codex_does_not_list_is_refused() {
     let reading = CliReading {
         version: Some(version("0.155.1")),
         listed: Some(vec![ListedModel {
+            resolved_id: None,
             id: "gpt-6-sol".into(),
             label: "GPT-6-Sol".into(),
             hidden: false,
@@ -759,6 +760,7 @@ fn codex_listing(model: &str) -> CliReading {
     CliReading {
         version: Some(version("0.160.0")),
         listed: Some(vec![ListedModel {
+            resolved_id: None,
             id: model.into(),
             label: model.into(),
             hidden: false,
@@ -1019,4 +1021,106 @@ fn compaction_version_is_passive_and_a_failed_refresh_removes_its_authority() {
         Some(version("2.1.280"))
     );
     assert_eq!(cli.asked(), 2, "policy reads never start an extra probe");
+}
+
+fn claude_listing(model: &str) -> CliReading {
+    CliReading {
+        version: Some(version("2.1.354")),
+        listed: Some(vec![ListedModel {
+            resolved_id: None,
+            id: model.into(),
+            label: model.into(),
+            hidden: false,
+            efforts: vec!["high".into()],
+        }]),
+    }
+}
+
+#[test]
+fn claude_refreshes_the_shared_picker_without_a_version_change() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let readings = inline_standing_in(clock, cli);
+    cli.set(claude_listing("claude-opus-5-5"));
+    let providers = [AgentProvider::Claude, AgentProvider::ClaudeAdk];
+    for provider in providers {
+        assert_eq!(
+            model_offer_from(&readings, provider).models[0].id,
+            "claude-opus-5-5"
+        );
+    }
+    assert_eq!(cli.asked(), 1);
+    let changes = readings.changes();
+    let before = *changes.borrow();
+
+    for response in [claude_listing("claude-opus-5-5"), CliReading::default()] {
+        cli.set(response);
+        clock.advance(READING_TTL);
+        readings.refresh();
+        assert_eq!(*changes.borrow(), before);
+        assert_eq!(
+            model_offer_from(&readings, providers[0]).models[0].id,
+            "claude-opus-5-5"
+        );
+    }
+    cli.set(claude_listing("claude-opus-5-6"));
+    clock.advance(RETRY_BACKOFF);
+    readings.refresh();
+    assert_eq!(*changes.borrow(), before + 1);
+    for provider in providers {
+        assert_eq!(
+            model_offer_from(&readings, provider).models[0].id,
+            "claude-opus-5-6"
+        );
+    }
+}
+
+#[test]
+fn claude_discards_a_delayed_old_account_reply_and_forgets_an_unknown_account() {
+    use super::claude_account::tests::fixture_account;
+
+    let profiles = tempfile::tempdir().unwrap();
+    let account_a = profiles.path().join("a");
+    let account_b = profiles.path().join("b");
+    for directory in [&account_a, &account_b] {
+        std::fs::create_dir(directory).unwrap();
+        std::fs::write(directory.join(".credentials.json"), "fake credentials").unwrap();
+    }
+    let account = Arc::new(Mutex::new(fixture_account(&account_a)));
+    let probe = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let (schedule, jobs) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+    let mut readings = Readings::with(
+        Some(Arc::new(move |job| schedule.send(job).unwrap())),
+        Arc::new(move || clock.now()),
+        READING_TTL,
+    );
+    let state = Arc::get_mut(&mut readings).unwrap();
+    state.stand_in = Some(probe);
+    let observed = Arc::clone(&account);
+    state.claude_account = Some(Arc::new(move || observed.lock().unwrap().clone()));
+
+    readings.reading("claude", &CLAUDE_MODELS);
+    let delayed_a = jobs.try_recv().unwrap();
+    *account.lock().unwrap() = fixture_account(&account_b);
+    readings.refresh();
+    probe.set(claude_listing("claude-opus-99-1"));
+    delayed_a();
+    assert!(readings.held("claude").is_none());
+    assert_eq!(*readings.changes().borrow(), 0);
+
+    readings.refresh();
+    probe.set(claude_listing("claude-opus-5-6"));
+    jobs.try_recv().unwrap()();
+    assert_eq!(
+        readings.held("claude").unwrap().listed.as_ref().unwrap()[0].id,
+        "claude-opus-5-6"
+    );
+
+    *account.lock().unwrap() = None;
+    readings.refresh();
+    assert!(readings.held("claude").unwrap().listed.is_none());
+    probe.set(claude_listing("claude-opus-99-1"));
+    jobs.try_recv().unwrap()();
+    assert!(readings.held("claude").unwrap().listed.is_none());
 }

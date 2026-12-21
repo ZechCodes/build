@@ -5130,14 +5130,14 @@ harness's `models()` is Build's curated catalog; `Harness::offer` is that
 catalog seen through what its installed CLI said, and that is what
 `models.list`, `list_harnesses` and the spawn gate use:
 
-- Claude Code (`claude`, `claude_adk`) is asked `claude --version`, and every
-  catalog row carries `min_cli`, the version whose changelog says "Added
-  Claude <model>", or, when the changelog is silent, the earliest version
-  observed offering the model. The source or dated observation is cited
-  beside it. Older CLIs risk API refusal or a fallback to a 200k window, so
-  the model is hidden below `min_cli` and listed under `unavailable`. For
-  observed versions this gate is conservative: earlier versions' behavior
-  is unverified.
+- Claude Code (`claude`, `claude_adk`) shares one model reading for the
+  device's selected first-party account. Its stream-JSON initialization is
+  the Agent SDK's model source. The probe sends only an initialize control
+  frame and closes stdin. It offers advertised concrete IDs and, when Claude
+  resolves `opus`, a separate Latest Opus entry labelled with that version.
+  Advertised efforts are intersected with the harness's accepted efforts.
+  Known CLI minimums still gate offerings and launch. Context limits are
+  filled from the curated rows where known.
 - Codex (`codex`, `codex_app_server`) is asked its own list over a short-lived
   `codex app-server` (`initialize`, then `model/list` with hidden models),
   because only the CLI knows the account's list. The picker gets the unhidden
@@ -5173,8 +5173,33 @@ drained concurrently, keeping a 4 KiB tail of the last nonempty line and
 logging at most 512 sanitized characters with a failure. Up to 50 ms of the
 same deadline is reserved for the final stderr drain. Probes run with
 `MISE_OFFLINE=1` (and `PI_OFFLINE=1`), so a mise wrapper never starts an install that the deadline
-would cut off halfway (`probe/child.rs`; `planning/v2/Installed CLI Probe Security Checklist.md`). A
-changed answer is pushed as `models.changed` (`bridge/src/app/model_catalog.rs`).
+would cut off halfway (`probe/child.rs`; `planning/v2/Installed CLI Probe Security Checklist.md`).
+Claude discovery requires Linux Bubblewrap with an operational read-only mount
+namespace. It runs the normal launcher with the real profile inaccessible for
+writes and a disposable, size-limited `/tmp`. It copies no credentials, disables
+session persistence, and excludes hooks, tools, configured MCP servers, and
+user/project settings from initialization. The CLI can make its normal
+account metadata requests. An unknown account, a managed or custom backend,
+or unusable initialization falls back to the version catalog. Without
+Bubblewrap, Claude is never started by discovery, and the fallback uses a
+session version hint when available. An unchanged known account keeps its
+last successful reading across transient failures. The periodic sweep watches
+selected profile and credential metadata and the Omarchy account selector.
+A changed or unknown account drops its old discovery and invalidates in-flight
+results. Custom selectors and OS-keychain-only accounts without an observable
+profile are outside discovery coverage. A changed answer is pushed as
+`models.changed` (`bridge/src/app/model_catalog.rs`).
+
+An explicit Claude model ID remains a pin, including when it leaves the
+picker. The launch still receives that ID, subject to the existing CLI
+minimum gate, and lets Claude report account-level availability. Latest Opus
+passes the alias so Claude can resolve it on launch. Discovery never writes
+agent settings or migrates explicit pins. Any future automatic migration of
+pins needs its own policy for opting in, session continuity, and effort.
+The model menu does not verify account quota, access on a paid turn, or
+worktree-specific overrides. Codex already uses `model/list` for both
+carriers. Pi still exposes the installed version without discovering its
+configured providers' models.
 A spawn is refused on a model the CLI cannot run, before anything is written
 or started: `AgentSpawnPlan::probe_and_scaffold` (`bridge/src/delivery.rs`)
 asks `refuse_unrunnable` with the `AppState`'s readings, which asks the CLI

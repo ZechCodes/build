@@ -147,11 +147,11 @@ impl Harness for ClaudeHarness {
     }
 
     fn cli_probe(&self) -> &'static dyn installed::CliProbe {
-        &installed::VERSION_FLAG
+        &installed::CLAUDE_MODELS
     }
 
     fn offer(&self, reading: Option<&installed::CliReading>) -> installed::ModelOffer {
-        installed::ModelOffer::by_version(&self.models(), reading)
+        installed::ModelOffer::claude(&self.models(), reading, &EFFORT_LEVELS)
     }
 
     fn effort_levels(&self) -> &'static [&'static str] {

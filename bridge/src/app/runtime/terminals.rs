@@ -1158,6 +1158,18 @@ mod greeting_tests {
 mod idle_monitor_tests {
     use super::*;
 
+    /// A tick that would queue behind a device writer is skipped instead;
+    /// the next tick demotes what this one did not.
+    #[test]
+    fn idle_sweep_returns_while_a_device_writer_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+        let sweeping = Arc::clone(&state);
+        crate::app::scopes::legacy_waiter::with_device_waiter_behind_narrow(&state, move || {
+            AppState::sweep_idle(&sweeping, Duration::from_secs(600));
+        });
+    }
+
     #[test]
     fn idle_monitor_logs_its_appstate_hold() {
         let home = tempfile::tempdir().unwrap();

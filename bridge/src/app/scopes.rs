@@ -7,6 +7,8 @@ mod keys;
 pub(super) mod owners;
 mod table;
 #[cfg(test)]
+pub(in crate::app) mod legacy_waiter;
+#[cfg(test)]
 mod tests;
 
 use std::cell::{Cell, RefCell};

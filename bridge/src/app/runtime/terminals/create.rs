@@ -296,6 +296,46 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
+    /// A registered workspace is captured from the published observation,
+    /// so terminal creation does not queue its capture behind a device writer.
+    #[test]
+    fn registered_capture_answers_while_a_device_writer_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let mut app = AppState::new(
+            home.path(),
+            home.path().join("trees"),
+            "main",
+            true,
+            "unused",
+        );
+        let checkout = home.path().join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        app.workspaces.adopt_root(
+            "proj-1",
+            "workspace".into(),
+            "workspace".into(),
+            checkout.clone(),
+            "root".into(),
+            false,
+        );
+        app.warm_snapshot_observations_for_test();
+        let clock = Arc::clone(&app.frame_clock);
+        let state = Arc::new(AppMutex::new(app));
+        let capturing = Arc::clone(&state);
+        let captured = crate::app::scopes::legacy_waiter::with_device_waiter_behind_narrow(
+            &state,
+            move || {
+                let timer = clock.frame("term.create");
+                let selector = Selector::Workspace("workspace".into());
+                capture_scope(&capturing, None, &selector, &timer)
+                    .map(|captured| (captured.scope.known_root().map(std::path::Path::to_path_buf), captured.claim))
+            },
+        )
+        .unwrap();
+        assert_eq!(captured.0.as_deref(), Some(checkout.as_path()));
+        assert!(captured.1.is_some(), "a registered workspace keeps its narrow claim");
+    }
+
     #[test]
     fn registered_shell_claim_blocks_only_matching_workspace_aliases() {
         let home = tempfile::tempdir().unwrap();

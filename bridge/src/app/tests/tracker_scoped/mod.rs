@@ -6,6 +6,7 @@ mod edits;
 mod linked;
 mod notices;
 mod off_lock_moves;
+mod off_lock_source_edits;
 mod placement;
 mod publication;
 mod unlink;

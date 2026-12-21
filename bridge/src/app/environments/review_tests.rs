@@ -666,3 +666,182 @@ fn git_environment_observation_leaves_the_app_lock_free() {
     app.apply_deferred("git.fetch", &params, done).unwrap();
     assert_eq!(pushed_orphan_remote(&app), json!(upstream));
 }
+
+/// A project of its own environment that `join_env_1` can move into env-1.
+fn spare_project(app: &mut AppState, root: &std::path::Path, name: &str) -> String {
+    let home = root.join(name);
+    std::fs::create_dir(&home).unwrap();
+    app.add_project(home, "main".into())
+}
+
+fn join_env_1(app: &mut AppState, project: &str) {
+    let index = (0..app.projects.len())
+        .find(|index| app.projects.at(*index).id == project)
+        .unwrap();
+    app.projects.at_mut(index).environment_id = "env-1".into();
+}
+
+/// Reserve an inherited edit of env-1 while `joining` projects enter env-1,
+/// one under each guard the section takes.
+fn reserve_while_members_join(joining: &[&str]) -> (crate::app::scopes::Reservation, Vec<String>) {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_observed_for_test, SourceEditOperation,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let joiners: Vec<String> = joining
+        .iter()
+        .map(|name| spare_project(&mut app, root.path(), name))
+        .collect();
+    let state = Arc::new(AppMutex::new(app));
+    let mut pending = joiners.iter();
+    let params = json!({"environment_id":"env-1","source_id":"source-2","name":"New"});
+    let lease = reserve_source_edit_observed_for_test(
+        &state,
+        SourceEditOperation::EnvironmentUpdate,
+        &params,
+        |app| {
+            if let Some(joiner) = pending.next() {
+                join_env_1(app, joiner);
+            }
+        },
+    );
+    (lease, joiners)
+}
+
+#[test]
+fn source_edit_widens_to_members_that_join_under_its_guard() {
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    for joining in [&["joiner-1"][..], &["joiner-1", "joiner-2"][..]] {
+        let (lease, joiners) = reserve_while_members_join(joining);
+        assert!(
+            !lease.covers(&ScopeKey::Device, ScopeMode::Exclusive),
+            "{joining:?}"
+        );
+        for project in ["proj-1", "proj-2"]
+            .into_iter()
+            .chain(joiners.iter().map(String::as_str))
+        {
+            assert!(
+                lease.covers(&ScopeKey::Project(project.into()), ScopeMode::Exclusive),
+                "{joining:?} must cover {project}"
+            );
+        }
+    }
+}
+
+#[test]
+fn source_edit_keeps_device_when_its_reach_moves_under_every_attempt() {
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let (lease, _) = reserve_while_members_join(&["joiner-1", "joiner-2", "joiner-3"]);
+    assert!(lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+}
+
+#[test]
+fn source_edit_keeps_device_for_an_environment_with_no_members() {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_for_test, SourceEditOperation,
+    };
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let leaving = spare_project(&mut app, root.path(), "leaving");
+    let emptied = app.projects.get(&leaving).unwrap().environment_id.clone();
+    let source = app.projects.environment(&emptied).unwrap().sources[0]
+        .id
+        .clone();
+    let state = Arc::new(AppMutex::new(app));
+    let params = json!({"environment_id":emptied,"source_id":source,"name":"New"});
+    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::EnvironmentSync, &params);
+    assert!(
+        !lease.covers(&ScopeKey::Device, ScopeMode::Exclusive),
+        "control: a member is reserved, not Device"
+    );
+    drop(lease);
+    join_env_1(&mut state.lock().unwrap(), &leaving);
+    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::EnvironmentSync, &params);
+    assert!(lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+}
+
+/// `~/` followed by enough `..` to climb from `$HOME` to `/`, then `path`.
+fn through_home(path: &std::path::Path) -> Option<String> {
+    let home = std::fs::canonicalize(std::env::var_os("HOME")?).ok()?;
+    let climb = "../".repeat(home.components().count() - 1);
+    Some(format!(
+        "~/{climb}{}",
+        path.strip_prefix("/").unwrap().display()
+    ))
+}
+
+#[test]
+fn source_edits_keep_device_when_they_move_onto_an_outsider_workspace() {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_for_test, SourceEditOperation,
+    };
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let outsider = spare_project(&mut app, root.path(), "outsider");
+    let target = std::fs::canonicalize(root.path().join("target")).unwrap();
+    let free = root.path().join("free");
+    std::fs::create_dir(&free).unwrap();
+    let linked = root.path().join("linked");
+    std::os::unix::fs::symlink(&target, &linked).unwrap();
+    app.workspaces.adopt_root(
+        &outsider,
+        "outsider-workspace".into(),
+        "outsider".into(),
+        target.clone(),
+        "source-1".into(),
+        false,
+    );
+    let state = Arc::new(AppMutex::new(app));
+    let mut spellings = vec![
+        target.display().to_string(),
+        format!("  {}\n", target.display()),
+        linked.display().to_string(),
+    ];
+    spellings.extend(through_home(&target));
+    assert_eq!(spellings.len(), 4, "HOME must be set for the ~ case");
+    let edits = |path: &str| {
+        [
+            (
+                SourceEditOperation::EnvironmentUpdate,
+                json!({"environment_id":"env-1","source_id":"source-2","path":path}),
+            ),
+            (
+                SourceEditOperation::ProjectUpdate,
+                json!({"project_id":"proj-2","source_id":"source-3","path":path}),
+            ),
+        ]
+    };
+    for path in &spellings {
+        for (operation, params) in edits(path) {
+            let lease = reserve_source_edit_for_test(&state, operation, &params);
+            assert!(
+                lease.covers(&ScopeKey::Device, ScopeMode::Exclusive),
+                "{params}"
+            );
+        }
+    }
+    // Control: a free folder keeps the members' grant, and a folder that
+    // does not resolve has no reach to check.
+    for (path, device) in [
+        (free.display().to_string(), false),
+        (root.path().join("absent").display().to_string(), true),
+    ] {
+        for (operation, params) in edits(&path) {
+            let lease = reserve_source_edit_for_test(&state, operation, &params);
+            assert_eq!(
+                lease.covers(&ScopeKey::Device, ScopeMode::Exclusive),
+                device,
+                "{params}"
+            );
+        }
+    }
+}

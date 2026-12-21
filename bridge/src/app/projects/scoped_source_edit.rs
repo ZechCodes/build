@@ -10,7 +10,7 @@ use crate::app::{AppMutex, AppState, DeferredWork};
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Attempts to cover a reach that keeps moving before falling back to Device.
@@ -62,11 +62,16 @@ impl SourceEditOperation {
                 environment_source_reach(app, params["environment_id"].as_str()?, source_id)?
             }
         };
-        let moved_to = params["path"].as_str().map(Path::new);
+        // The folder the apply will move to; one it cannot resolve has no
+        // reach to check.
+        let moved_to = match params["path"].as_str() {
+            Some(path) => Some(super::resolve_source_move(path).ok()?),
+            None => None,
+        };
         let reached_elsewhere = app.workspaces.iter().any(|workspace| {
             !projects.contains(&workspace.project_id)
                 && std::iter::once(source.as_path())
-                    .chain(moved_to)
+                    .chain(moved_to.as_deref())
                     .any(|path| super::source_holds::workspace_uses_source(workspace, path))
         });
         (!reached_elsewhere).then_some(projects)
@@ -150,6 +155,17 @@ impl DeferredSourceEdit {
     /// queued turns of those projects only; a reconcile the settlement runs
     /// waits for every device registry job, as it does under Device.
     fn lock<'a>(&mut self, state: &'a AppMutex, timer: &'a FrameTimer) -> LockedFor<'a, AppState> {
+        self.lock_observed(state, timer, |_| {})
+    }
+
+    /// `under_guard` sees each guard before the reach is resolved under it,
+    /// so tests can move membership between attempts.
+    fn lock_observed<'a>(
+        &mut self,
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        mut under_guard: impl FnMut(&mut AppState),
+    ) -> LockedFor<'a, AppState> {
         let Some(mut reach) = self.reach.take() else {
             return timer.lock(state);
         };
@@ -158,7 +174,8 @@ impl DeferredSourceEdit {
             .reserve(timer.family(), project_scope(&reach), None)
             .expect("unbounded source edit reservation");
         for attempt in 1..=REACH_ATTEMPTS {
-            let guard = timer.lock_reserved(state, grant);
+            let mut guard = timer.lock_reserved(state, grant);
+            under_guard(&mut guard);
             let Some(live) = self.operation.reach(&guard, &self.params) else {
                 break;
             };
@@ -247,6 +264,18 @@ pub(in crate::app) fn reserve_source_edit_for_test(
     operation: SourceEditOperation,
     params: &Value,
 ) -> Reservation {
+    reserve_source_edit_observed_for_test(state, operation, params, |_| {})
+}
+
+/// Reserve as a section does, running `under_guard` under each guard before
+/// the reach is resolved again.
+#[cfg(test)]
+pub(in crate::app) fn reserve_source_edit_observed_for_test(
+    state: &AppMutex,
+    operation: SourceEditOperation,
+    params: &Value,
+    under_guard: impl FnMut(&mut AppState),
+) -> Reservation {
     let mut edit = DeferredSourceEdit {
         operation,
         params: params.clone(),
@@ -254,5 +283,5 @@ pub(in crate::app) fn reserve_source_edit_for_test(
     };
     let clock = crate::timing::FrameClock::new();
     let timer = clock.frame(operation.method());
-    Reservation::from(edit.lock(state, &timer))
+    Reservation::from(edit.lock_observed(state, &timer, under_guard))
 }

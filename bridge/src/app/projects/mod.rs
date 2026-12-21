@@ -221,6 +221,12 @@ pub(in crate::app) fn safe_mount_name(name: &str) -> String {
     }
 }
 
+/// The folder a source edit's `path` names: trimmed, `~` expanded and
+/// canonicalized. Applying the move and resolving its reach both use it.
+pub(in crate::app) fn resolve_source_move(path: &str) -> Result<std::path::PathBuf, String> {
+    canonical_source_path(&crate::app::expand_tilde(path.trim()))
+}
+
 /// Resolve the exact directory selected as a source. Git classification is
 /// intentionally left to the repository opener, which recognizes a `.git`
 /// directory or indirection file at this path. A plain directory nested inside

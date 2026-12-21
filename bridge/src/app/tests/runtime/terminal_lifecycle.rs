@@ -1380,9 +1380,9 @@ async fn an_admitted_source_terminal_create_cannot_outlive_project_deletion() {
     let cleanup = {
         let mut app = state.lock().unwrap();
         assert_eq!(app.shell_tab_count(), 0);
-        app.project_delete(&deletion).unwrap();
+        let reply = app.project_delete(&deletion).unwrap();
         assert!(app.project_deletion_in_progress);
-        app.take_deferred().unwrap()
+        app.claim_returned(reply)
     };
     paused.release();
     let created = creating.join().unwrap();

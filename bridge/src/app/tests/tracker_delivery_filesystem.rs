@@ -63,8 +63,9 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
         Err(crate::reclaim::BUSY.into())
     );
     assert_eq!(
-        app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User),
-        Err(crate::reclaim::BUSY.into())
+        app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User)
+            .err(),
+        Some(crate::reclaim::BUSY.into())
     );
     let source = app.projects.get(&project).unwrap().sources[0].path.clone();
     let (held, _) =
@@ -76,14 +77,16 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
     });
     let early = done.recv_timeout(std::time::Duration::from_millis(150));
     assert_eq!(app.filesystem_job_count(), 1);
-    let refusal = app.workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User);
+    let refusal = app
+        .workspace_reclaim(&json!({"workspace_id":workspace}), &Actor::User)
+        .err();
     drop(held);
     running.join().unwrap();
     assert!(
         early.is_err(),
         "provisioning must wait while the source is syncing"
     );
-    assert_eq!(refusal, Err(crate::reclaim::BUSY.into()));
+    assert_eq!(refusal, Some(crate::reclaim::BUSY.into()));
     let (work, result) = done.recv().unwrap();
     app.finish_prepared_task_delivery(work, result).unwrap();
     assert_eq!(app.filesystem_job_count(), 0);

@@ -128,3 +128,80 @@ fn a_hook_verb_returns_its_settings_work() {
         .with_verified_relay_device(Some(DEVICE.into()));
     assert_routed(&mut state, "webhooks.list", json!({}), Some(&caller));
 }
+
+/// A workspace made through the full dispatcher, so its job has run.
+fn made_workspace(state: &mut AppState, project_id: &str) -> String {
+    let created = state.handle(req(
+        "workspace.create",
+        json!({ "project_id": project_id, "name": "returned", "isolation": "worktree" }),
+    ));
+    assert_eq!(created["ok"], true, "{created}");
+    created["result"]["workspace_id"]
+        .as_str()
+        .expect("a workspace id")
+        .to_string()
+}
+
+#[test]
+fn a_project_listing_returns_its_row_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    // `route("project.list")` is answered from the read view once the
+    // snapshot is up, so call the lister api/v1 falls back to directly.
+    let reply = state.defer_project_list();
+    assert_returned(&state, "project.list", reply);
+}
+
+#[test]
+fn a_workspace_creation_returns_its_filesystem_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project_id = project_id_of(&mut state);
+    assert_routed(
+        &mut state,
+        "workspace.create",
+        json!({ "project_id": project_id, "name": "returned", "isolation": "worktree" }),
+        None,
+    );
+}
+
+#[test]
+fn a_workspace_deletion_returns_its_removal_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project_id = project_id_of(&mut state);
+    let workspace = made_workspace(&mut state, &project_id);
+    assert_routed(
+        &mut state,
+        "workspace.delete",
+        json!({ "workspace_id": workspace }),
+        None,
+    );
+}
+
+#[test]
+fn a_workspace_reclaim_returns_its_probe_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project_id = project_id_of(&mut state);
+    let workspace = made_workspace(&mut state, &project_id);
+    assert_routed(
+        &mut state,
+        "workspace.reclaim",
+        json!({ "workspace_id": workspace }),
+        None,
+    );
+}
+
+#[test]
+fn a_project_deletion_returns_its_cleanup_work() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project_id = project_id_of(&mut state);
+    assert_routed(
+        &mut state,
+        "project.delete",
+        json!({ "project_id": project_id, "confirm": true }),
+        None,
+    );
+}

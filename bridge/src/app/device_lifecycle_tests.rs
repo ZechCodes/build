@@ -215,8 +215,8 @@ fn lifecycle_observation_read_job_does_not_fence_or_write_an_unchanged_registry(
     let (root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
     let before = dirty_generation(root.path());
-    app.defer_project_list();
-    let read = app.take_deferred().unwrap();
+    let reply = app.defer_project_list();
+    let read = app.claim_returned(reply);
     assert_eq!(app.filesystem_job_count(), 1);
     app.refresh_workspace_snapshot_observations();
     assert_registry_ready(&store);
@@ -370,8 +370,8 @@ fn device_fix_round_refused_registry_handoff_does_not_strand_its_fence() {
 fn lifecycle_observation_registry_job_settles_while_unrelated_read_remains_taken() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
-    app.defer_project_list();
-    let read = app.take_deferred().unwrap();
+    let reply = app.defer_project_list();
+    let read = app.claim_returned(reply);
     let params = json!({"project_id":"proj-1","name":"registry-job"});
     let (answer, job) = app.dispatch_deferring("workspace.create", &params);
     answer.unwrap();

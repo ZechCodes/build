@@ -799,7 +799,6 @@ impl AppState {
     ) -> Option<(Vec<&'static str>, Vec<LinkedTask>)> {
         let workspace = self.workspaces.get(workspace_id)?;
         let busy = self.refuse_archived_project(&workspace.project_id).is_err()
-            || self.deferred_work.is_some()
             || self.workspace_removal_busy(workspace_id)
             || self.workspace_has_moving_source(workspace)
             || self.workspace_contains_pending_shell(workspace_id)

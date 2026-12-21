@@ -2,6 +2,7 @@
 //! explicitly so the competing operation runs with its own grant.
 mod footprint;
 mod narrow;
+mod plan_member;
 mod retarget;
 
 use super::super::super::*;

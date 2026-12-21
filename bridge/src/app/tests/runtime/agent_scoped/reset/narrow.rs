@@ -256,3 +256,29 @@ fn reset_refuses_when_a_member_joins_during_the_unlocked_interval() {
         .unwrap();
     assert_eq!(joined.resume_session_id.as_deref(), Some("joined-history"));
 }
+
+/// The fence belongs to the reset that took it. A reset whose deferred work
+/// is dropped unsettled cannot leave the conversation refusing forever.
+#[test]
+fn an_abandoned_reset_releases_its_conversation_fence() {
+    let fixture = Shared::new(None);
+    let fenced = |app: &AppState| {
+        let address = app
+            .resolve_conversation_address(&fixture.owner, Some(&fixture.canonical))
+            .unwrap();
+        let guarded = app.guard_conversation_reservation(&address).is_err();
+        let published = app
+            .session_registry
+            .mcp_read_authority()
+            .load()
+            .is_resetting(&fixture.canonical);
+        assert_eq!(guarded, published, "one fence answers both readers");
+        guarded
+    };
+    let job = begin_reset(&fixture.state, &fixture.params).unwrap();
+    assert!(fenced(&fixture.state.lock().unwrap()));
+    drop(job);
+    assert!(!fenced(&fixture.state.lock().unwrap()));
+    let posted = fixture.post(&fixture.alias_owner, &fixture.alias, "after-abandon");
+    assert_eq!(posted["ok"], true, "{posted}");
+}

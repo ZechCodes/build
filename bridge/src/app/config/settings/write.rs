@@ -15,7 +15,7 @@ use std::path::PathBuf;
 pub(in crate::app) enum SettingsStep {
     /// Nothing to write; the current settings answer the request.
     Unchanged(Value),
-    Write(SettingsWrite),
+    Write(Box<SettingsWrite>),
 }
 
 pub(in crate::app) struct SettingsWrite {
@@ -90,12 +90,12 @@ impl AppState {
             reclaim_changed: values.reclaim_changed(self),
         };
         let config = values.config(self);
-        Ok(SettingsStep::Write(SettingsWrite {
+        Ok(SettingsStep::Write(Box::new(SettingsWrite {
             file: ConfigFileCommit::claim(self)?,
             values,
             staged,
             config,
-        }))
+        })))
     }
 
     /// Install committed settings. Infallible past a refused file write: the
@@ -143,13 +143,13 @@ impl AppState {
 
 impl SettingsWrite {
     /// Reads no application state; run it with the app mutex released.
-    pub(in crate::app) fn write(self) -> WrittenSettings {
+    pub(in crate::app) fn write(self: Box<Self>) -> WrittenSettings {
         let Self {
             values,
             staged,
             config,
             file,
-        } = self;
+        } = *self;
         WrittenSettings {
             values,
             staged,

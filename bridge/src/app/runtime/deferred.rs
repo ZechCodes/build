@@ -1055,9 +1055,7 @@ impl AppState {
         done: DeferredOutcome,
     ) -> (Result<VerbReply, String>, bool) {
         match done {
-            DeferredOutcome::Lifecycle(outcome) => {
-                (self.apply_lifecycle(*outcome).map(VerbReply::from), false)
-            }
+            DeferredOutcome::Lifecycle(outcome) => (self.apply_lifecycle(*outcome), false),
             DeferredOutcome::Git { git, result } => {
                 let answer = self.apply_git(&git, result).map(VerbReply::from);
                 let wake = answer.is_err() && git.call.wake_delivery_after_refusal(self);
@@ -1378,15 +1376,6 @@ impl AppState {
                 }))
             })
             .collect()
-    }
-
-    /// Hand one reserved job to the drain, which runs it with the app mutex
-    /// released. The `Value` is the placeholder [`AppState::deferred_work`]
-    /// documents: whichever drain runs the job replaces it with what
-    /// [`AppState::apply_lifecycle`] answers.
-    pub(in crate::app) fn defer_job(&mut self, job: WorktreeLifecycleJob) -> Value {
-        self.deferred_work = Some(DeferredWork::Lifecycle(Box::new(job)));
-        Value::Null
     }
 
     /// Move what one mutation did to the checkouts on disk into the list the

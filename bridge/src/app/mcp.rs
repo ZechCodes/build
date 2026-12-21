@@ -985,6 +985,18 @@ impl AppState {
                 },
                 body,
             ),
+            _ => return None,
+        })
+    }
+
+    /// The source tools, whose verbs hand back the git or configuration probe
+    /// they defer; `None` for any other tool.
+    fn source_tool_action(
+        &mut self,
+        entity_id: &str,
+        action: &BridgeAction,
+    ) -> Option<Result<VerbReply, String>> {
+        Some(match action {
             BridgeAction::AddProjectSource {
                 path,
                 remote,
@@ -1147,6 +1159,9 @@ impl AgentWrite<'_> {
         // A workspace tool's work comes back with its reply too. It was the
         // first table `on_agent_tool_action` read, so the order holds.
         if let Some(answered) = self.workspace_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
+        if let Some(answered) = self.source_tool_action(entity_id, &action) {
             return answered;
         }
         self.on_agent_tool_action(entity_id, agent_id, action)

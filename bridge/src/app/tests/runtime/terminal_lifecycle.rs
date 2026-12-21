@@ -1435,8 +1435,8 @@ async fn an_admitted_source_terminal_create_cannot_cross_a_serialized_source_mov
     let (held, _) = SyncLock::acquire(&sourced.second, Duration::ZERO).unwrap();
     let pending = {
         let mut app = state.lock().unwrap();
-        app.project_update_source_claimed(&params).unwrap();
-        app.take_deferred().unwrap()
+        let reply = app.project_update_source_claimed(&params).unwrap();
+        app.claim_returned(reply)
     };
     let (answered, answers) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

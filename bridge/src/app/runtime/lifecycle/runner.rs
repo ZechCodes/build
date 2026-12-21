@@ -1,21 +1,27 @@
 use crate::app::conversations::ResetScope;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::AppState;
+use crate::app::VerbReply;
 use crate::lifecycle::{PendingRow, Performed, WorktreeMutation};
-use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Write one lifecycle job's result down. The reply is the verb's answer, or
+/// the next stage's work when settling starts another lifecycle job: that
+/// stage goes back up to the drain by return value, like a verb's first one.
 pub trait LifecycleSettlement<O>: Send + 'static {
-    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<Value, String>;
+    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<VerbReply, String>;
 }
 
-impl<O, F> LifecycleSettlement<O> for F
+/// A closure settles with an answer (`Value`) or with whatever reply the
+/// verb it calls gives back (`VerbReply`).
+impl<O, F, R> LifecycleSettlement<O> for F
 where
-    F: FnOnce(&mut AppState, Result<O, String>) -> Result<Value, String> + Send + 'static,
+    F: FnOnce(&mut AppState, Result<O, String>) -> Result<R, String> + Send + 'static,
+    R: Into<VerbReply>,
 {
-    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<Value, String> {
-        self(state, result)
+    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<VerbReply, String> {
+        self(state, result).map(Into::into)
     }
 }
 
@@ -51,7 +57,7 @@ trait DeferredLifecycle: Send {
     fn run(self: Box<Self>) -> Box<dyn ApplyLifecycle>;
 }
 trait ApplyLifecycle: Send {
-    fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String>;
+    fn apply(self: Box<Self>, state: &mut AppState) -> Result<VerbReply, String>;
 }
 
 pub struct WorktreeLifecycleJob {
@@ -89,7 +95,7 @@ where
     O: Send + 'static,
     S: LifecycleSettlement<O>,
 {
-    fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    fn apply(self: Box<Self>, state: &mut AppState) -> Result<VerbReply, String> {
         let CompletedLifecycle {
             reservation,
             result,
@@ -142,7 +148,7 @@ impl WorktreeLifecycleJob {
     }
 }
 impl LifecycleOutcome {
-    pub fn apply(self, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self, state: &mut AppState) -> Result<VerbReply, String> {
         self.settlement.apply(state)
     }
 

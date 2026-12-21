@@ -7,6 +7,7 @@
 //! the same request cannot overwrite one.
 use super::DeferredWork;
 use serde_json::Value;
+use std::path::PathBuf;
 
 /// A verb's reply. Opaque outside `crate::app`: the `api/v1` facade only wraps
 /// answers into it and passes it on.
@@ -69,6 +70,15 @@ impl VerbReply {
             Reply::Answered(value) => value,
             Reply::Deferred(_) => panic!("{method} deferred work it has no drain for"),
         }
+    }
+
+    /// Name the paths a deferred lifecycle job will touch on disk. An answer,
+    /// or any other work, passes through unchanged.
+    pub(in crate::app) fn with_filesystem_paths(mut self, paths: Vec<PathBuf>) -> Self {
+        if let Reply::Deferred(DeferredWork::Lifecycle(job)) = &mut self.0 {
+            job.set_filesystem_paths(paths);
+        }
+        self
     }
 
     pub(in crate::app) fn into_work(self) -> Result<DeferredWork, Value> {

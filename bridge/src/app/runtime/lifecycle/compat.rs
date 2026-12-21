@@ -29,7 +29,7 @@ pub struct WorktreeCreated {
     pub downgrade: Option<String>,
 }
 impl WorktreeCreated {
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             project_id,
             placeholder_id,
@@ -72,7 +72,7 @@ pub struct ImplementationOpened {
     pub downgrade: Option<String>,
 }
 impl ImplementationOpened {
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             project_id,
             task_id,
@@ -140,7 +140,7 @@ pub struct ImplementationAdopted {
     pub caller: Box<dyn ImplementationCaller>,
 }
 impl ImplementationAdopted {
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             project_id,
             task_id,
@@ -173,8 +173,8 @@ pub struct ImplementationRefused {
 }
 impl ImplementationRefused {
     #[allow(clippy::boxed_local)] // preserves the former object-safe epilogue call shape
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
-        self.caller.settle(state, Err(self.error))
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
+        self.caller.settle(state, Err(self.error)).map(Into::into)
     }
 }
 
@@ -183,7 +183,7 @@ pub struct RunAdoptionSettled {
     pub detail: ThreadDetail,
 }
 impl RunAdoptionSettled {
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         AdoptionSettlement {
             detail: self.detail,
         }
@@ -201,7 +201,7 @@ pub struct RestoredCheckout {
 }
 impl RestoredCheckout {
     #[allow(clippy::boxed_local)] // preserves the former object-safe epilogue call shape
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             task_id,
             run_id,
@@ -234,7 +234,7 @@ pub struct BranchDispatched {
     pub downgrade: Option<String>,
 }
 impl BranchDispatched {
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             adopted,
             instruction,
@@ -242,15 +242,17 @@ impl BranchDispatched {
             checkouts,
             downgrade,
         } = *self;
-        state.open_dispatched_run(
-            DispatchedCheckout {
-                adoption: adopted.into_prepared(),
-                downgrade,
-            },
-            instruction,
-            routed,
-            checkouts,
-        )
+        state
+            .open_dispatched_run(
+                DispatchedCheckout {
+                    adoption: adopted.into_prepared(),
+                    downgrade,
+                },
+                instruction,
+                routed,
+                checkouts,
+            )
+            .map(Into::into)
     }
 }
 
@@ -266,7 +268,7 @@ pub struct BranchJoined {
     pub checkouts: crate::lifecycle::holders::ProjectCheckouts,
 }
 impl BranchJoined {
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             project_id,
             run_id,
@@ -303,7 +305,7 @@ pub struct PlanWorkspaceOpened {
 }
 impl PlanWorkspaceOpened {
     #[allow(clippy::boxed_local)] // preserves the former object-safe epilogue call shape
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         PlanWorkspaceSettlement {
             opening: self.opening,
         }
@@ -316,7 +318,7 @@ pub struct PlanWorkspaceRefused {
 }
 impl PlanWorkspaceRefused {
     #[allow(clippy::boxed_local)] // preserves the former object-safe epilogue call shape
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         PlanWorkspaceSettlement {
             opening: self.opening,
         }
@@ -332,7 +334,7 @@ pub struct ProjectAdded {
 }
 impl ProjectAdded {
     #[allow(clippy::boxed_local)] // preserves the former object-safe epilogue call shape
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self {
             path,
             base,
@@ -357,7 +359,7 @@ pub struct ProjectRemoteSet {
 }
 impl ProjectRemoteSet {
     #[allow(clippy::boxed_local)] // preserves the former object-safe epilogue call shape
-    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    pub fn apply(self: Box<Self>, state: &mut AppState) -> Result<crate::app::VerbReply, String> {
         let Self { project_id, remote } = *self;
         SetRemoteSettlement { project_id }.settle(state, Ok(RemoteChanged { remote }))
     }

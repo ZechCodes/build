@@ -6,7 +6,7 @@ use crate::api::ApiError;
 use crate::app::rpc::{allowed_during_project_deletion, PROJECT_DELETION_IN_PROGRESS};
 use crate::app::runtime::deferred::DeferredNext;
 use crate::app::scopes::{OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
-use crate::app::{AppMutex, AppState, DeferredWork};
+use crate::app::{AppMutex, AppState, DeferredWork, VerbReply};
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -36,7 +36,7 @@ impl SourceEditOperation {
         }
     }
 
-    fn apply(self, app: &mut AppState, params: &Value) -> Result<Value, String> {
+    fn apply(self, app: &mut AppState, params: &Value) -> Result<VerbReply, String> {
         match self {
             Self::ProjectUpdate => app.project_update_source_claimed(params),
             Self::ProjectSync => app.project_sync_source_claimed(params),
@@ -206,11 +206,13 @@ impl DeferredSourceEdit {
             app.guard_archived_rpc(method, &self.params)
                 .map_err(super::archive_error_string)?;
             app.device_lifecycle_holds += 1;
-            let result = self
-                .operation
-                .apply(&mut app, &self.params)
-                .map_err(source_admission_error);
-            let next = app.take_deferred();
+            let (result, next) = match self.operation.apply(&mut app, &self.params) {
+                Ok(reply) => {
+                    let (answer, next) = reply.into_parts();
+                    (Ok(answer), next.map(|work| app.claim_deferred(work, None)))
+                }
+                Err(error) => (Err(source_admission_error(error)), None),
+            };
             app.device_lifecycle_holds -= 1;
             app.settle_device_lifecycle();
             (result, next)
@@ -235,7 +237,7 @@ impl AppState {
         &mut self,
         operation: SourceEditOperation,
         params: &Value,
-    ) -> Option<Value> {
+    ) -> Option<VerbReply> {
         let state = self.source_validation_handle()?;
         let clock = Arc::clone(&self.frame_clock);
         let edit = DeferredSourceEdit {
@@ -243,18 +245,13 @@ impl AppState {
             params: params.clone(),
             reach: operation.reach(self, params),
         };
-        self.deferred_work = Some(DeferredWork::SourceEdit(Box::new(move || {
-            let state = state.upgrade().ok_or("bridge is shutting down")?;
-            let timer = clock.frame("project.source_edit");
-            edit.run(&state, &timer)
-        })));
-        Some(Value::Null)
-    }
-
-    pub(in crate::app) fn set_source_edit_filesystem_paths(&mut self, paths: Vec<PathBuf>) {
-        if let Some(DeferredWork::Lifecycle(job)) = &mut self.deferred_work {
-            job.set_filesystem_paths(paths);
-        }
+        Some(VerbReply::deferred(DeferredWork::SourceEdit(Box::new(
+            move || {
+                let state = state.upgrade().ok_or("bridge is shutting down")?;
+                let timer = clock.frame("project.source_edit");
+                edit.run(&state, &timer)
+            },
+        ))))
     }
 }
 

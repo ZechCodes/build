@@ -71,7 +71,7 @@ fn published_source(app: &AppState, project: &str, source: &Value) -> Value {
 }
 
 #[test]
-fn inherited_source_move_keeps_device_for_subscription_misses() {
+fn inherited_source_move_reserves_members_for_subscription_misses() {
     use crate::app::projects::scoped_source_edit::{
         reserve_source_edit_for_test, SourceEditOperation,
     };
@@ -118,8 +118,15 @@ fn inherited_source_move_keeps_device_for_subscription_misses() {
     for project in ["proj-1", "proj-2"] {
         assert_ne!(subscribe(project, "missing")["error_code"], "busy");
     }
-    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::EnvironmentUpdate);
-    assert!(lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    let lease = reserve_source_edit_for_test(
+        &state,
+        SourceEditOperation::EnvironmentUpdate,
+        &json!({"environment_id":"env-1","source_id":"source-2","name":"New"}),
+    );
+    assert!(!lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    for project in ["proj-1", "proj-2"] {
+        assert!(lease.covers(&ScopeKey::Project(project.into()), ScopeMode::Exclusive));
+    }
     for project in ["proj-1", "proj-2"] {
         let miss = subscribe(project, "missing");
         assert_eq!(miss["error_code"], "busy", "member {project}: {miss}");
@@ -127,7 +134,7 @@ fn inherited_source_move_keeps_device_for_subscription_misses() {
         assert_eq!(hit["ok"], true, "listed source {project}: {hit}");
     }
     let unrelated = subscribe(&nonmember, "missing");
-    assert_eq!(unrelated["error_code"], "busy", "nonmember: {unrelated}");
+    assert_ne!(unrelated["error_code"], "busy", "nonmember: {unrelated}");
     drop(lease);
     for project in ["proj-1", "proj-2"] {
         assert_ne!(subscribe(project, "missing")["error_code"], "busy");
@@ -135,7 +142,7 @@ fn inherited_source_move_keeps_device_for_subscription_misses() {
 }
 
 #[test]
-fn project_owned_source_edit_keeps_device_and_preserves_sibling_configuration() {
+fn project_owned_source_edit_reserves_its_project_and_preserves_sibling_configuration() {
     use crate::app::projects::scoped_source_edit::{
         reserve_source_edit_for_test, SourceEditOperation,
     };
@@ -150,8 +157,10 @@ fn project_owned_source_edit_keeps_device_and_preserves_sibling_configuration() 
     let state = Arc::new(AppMutex::new(app));
     let params =
         json!({"project_id":"proj-2","source_id":"source-3","path":root.path().join("target")});
-    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::ProjectUpdate);
-    assert!(lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::ProjectUpdate, &params);
+    assert!(!lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    assert!(lease.covers(&ScopeKey::Project("proj-2".into()), ScopeMode::Exclusive));
+    assert!(!lease.covers(&ScopeKey::Project("proj-1".into()), ScopeMode::Shared));
     drop(lease);
 
     let mut app = Arc::try_unwrap(state).ok().unwrap().into_state();
@@ -170,67 +179,204 @@ fn project_owned_source_edit_keeps_device_and_preserves_sibling_configuration() 
 }
 
 #[test]
-fn inherited_source_edit_admission_and_settlement_wait_for_a_disjoint_project() {
+fn source_edits_reserve_every_member_of_an_inherited_source_through_a_project() {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_for_test, SourceEditOperation,
+    };
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let root = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppMutex::new(fixture(root.path())));
+    for operation in [SourceEditOperation::ProjectUpdate, SourceEditOperation::ProjectSync] {
+        let params = json!({"project_id":"proj-1","source_id":"source-2","name":"New"});
+        let lease = reserve_source_edit_for_test(&state, operation, &params);
+        assert!(!lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+        for project in ["proj-1", "proj-2"] {
+            assert!(lease.covers(&ScopeKey::Project(project.into()), ScopeMode::Exclusive));
+        }
+    }
+}
+
+#[test]
+fn source_edits_keep_device_when_their_reach_is_unresolved() {
+    use crate::app::projects::scoped_source_edit::{
+        reserve_source_edit_for_test, SourceEditOperation,
+    };
+    use crate::app::scopes::{ScopeKey, ScopeMode};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let outsider_home = root.path().join("outsider");
+    std::fs::create_dir(&outsider_home).unwrap();
+    let outsider = app.add_project(outsider_home, "main".into());
+    let shared = app
+        .projects
+        .environment("env-1")
+        .unwrap()
+        .sources
+        .iter()
+        .find(|source| source.id == "source-2")
+        .unwrap()
+        .path
+        .clone();
+    let state = Arc::new(AppMutex::new(app));
+    let cases = [
+        // A remote change can rewire repositories reached from other projects.
+        (
+            SourceEditOperation::EnvironmentUpdate,
+            json!({"environment_id":"env-1","source_id":"source-2","remote":"https://example.invalid/r.git"}),
+        ),
+        (
+            SourceEditOperation::ProjectUpdate,
+            json!({"project_id":"proj-2","source_id":"source-3","remote":"https://example.invalid/r.git"}),
+        ),
+        // Nothing to resolve the members from.
+        (
+            SourceEditOperation::EnvironmentUpdate,
+            json!({"environment_id":"env-missing","source_id":"source-2","name":"New"}),
+        ),
+        (
+            SourceEditOperation::ProjectSync,
+            json!({"project_id":"proj-missing","source_id":"source-2"}),
+        ),
+        (
+            SourceEditOperation::ProjectUpdate,
+            json!({"project_id":"proj-1","source_id":"source-missing","name":"New"}),
+        ),
+    ];
+    for (operation, params) in cases {
+        let lease = reserve_source_edit_for_test(&state, operation, &params);
+        assert!(
+            lease.covers(&ScopeKey::Device, ScopeMode::Exclusive),
+            "{params}"
+        );
+    }
+    // A workspace outside the members that reaches the source keeps Device.
+    {
+        let mut app = state.lock().unwrap();
+        app.workspaces.adopt_root(
+            &outsider,
+            "outsider-workspace".into(),
+            "outsider".into(),
+            shared,
+            "source-1".into(),
+            false,
+        );
+    }
+    let params = json!({"environment_id":"env-1","source_id":"source-2","name":"New"});
+    let lease = reserve_source_edit_for_test(&state, SourceEditOperation::EnvironmentSync, &params);
+    assert!(lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
+}
+
+/// Which section of a deferred inherited edit runs while another request
+/// holds an exclusive project grant.
+#[derive(Clone, Copy, Debug)]
+enum HeldThrough {
+    Admission,
+    Settlement,
+}
+
+/// Run `environment.update_source` on env-1 (members proj-1 and proj-2) while
+/// `blocker` holds an exclusive project grant through one section. Answers
+/// whether that section waited for the grant.
+fn inherited_edit_waits_for(blocker: &'static str, section: HeldThrough) -> bool {
     use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     let method = "environment.update_source";
-    for check_settlement in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let state = fixture(root.path()).shared();
-        let (gate, paused) = OffLockGate::new();
-        let params = json!({"environment_id":"env-1","source_id":"source-2","name":"New"});
-        let (admitted, work) = {
-            let mut app = state.lock().unwrap();
-            app.off_lock_environment_probe_gate = Some(gate);
-            app.dispatch_deferring(method, &params)
-        };
-        assert!(admitted.is_ok(), "{admitted:?}");
-        let work = work.unwrap();
-        let reserve_disjoint = || {
-            state
-                .scopes()
-                .reserve(
-                    "test.unrelated_project",
-                    ScopeSet::builder()
-                        .exclusive(&OwnerChain::project("unrelated"), ScopeLevel::Project)
-                        .build(),
-                    Some(Instant::now() + Duration::from_secs(5)),
-                )
-                .unwrap()
-        };
-        let (witness, waits) = mpsc::channel();
-        let (waited, done) = std::thread::scope(|scope| {
-            let paused = paused;
-            let admission_blocker = (!check_settlement).then(&reserve_disjoint);
-            let worker = scope.spawn(move || {
-                crate::timing::install_test_lock_witness(witness);
-                work.run()
-            });
-            let waited = if check_settlement {
-                paused.wait_for_arrival();
-                let _settlement_blocker = reserve_disjoint();
-                paused.release();
-                waits.recv_timeout(Duration::from_secs(5))
-            } else {
-                let waited = waits.recv_timeout(Duration::from_secs(5));
-                drop(admission_blocker);
-                paused.wait_for_arrival();
-                paused.release();
-                waited
-            };
-            (waited, worker.join().unwrap())
-        });
-        assert!(
-            waited.is_ok(),
-            "expected Device contention, settlement={check_settlement}: {waited:?}"
-        );
-        let next = state
-            .lock()
+    let root = tempfile::tempdir().unwrap();
+    let state = fixture(root.path()).shared();
+    let (gate, paused) = OffLockGate::new();
+    let params = json!({"environment_id":"env-1","source_id":"source-2","name":"New"});
+    let (admitted, work) = {
+        let mut app = state.lock().unwrap();
+        app.off_lock_environment_probe_gate = Some(gate);
+        app.dispatch_deferring(method, &params)
+    };
+    assert!(admitted.is_ok(), "{admitted:?}");
+    let work = work.unwrap();
+    let reserve = || {
+        state
+            .scopes()
+            .reserve(
+                "test.held_project",
+                ScopeSet::builder()
+                    .exclusive(&OwnerChain::project(blocker), ScopeLevel::Project)
+                    .build(),
+                Some(Instant::now() + Duration::from_secs(5)),
+            )
             .unwrap()
-            .apply_deferred_stage(method, &params, done);
-        assert!(matches!(next, DeferredNext::Answered(Ok(_))));
+    };
+    let (witness, waits) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    let (waited, outcome) = std::thread::scope(|scope| {
+        let held = matches!(section, HeldThrough::Admission).then(&reserve);
+        let worker = scope.spawn(move || {
+            crate::timing::install_test_lock_witness(witness);
+            let outcome = work.run();
+            let _ = finished.send(());
+            outcome
+        });
+        let held = match section {
+            HeldThrough::Admission => {
+                // Arrival at the off-lock probe means admission completed.
+                let arrived = waits.recv_timeout(Duration::from_millis(500)).is_ok();
+                drop(held);
+                paused.wait_for_arrival();
+                paused.release();
+                if arrived {
+                    return (true, worker.join().unwrap());
+                }
+                None
+            }
+            HeldThrough::Settlement => {
+                paused.wait_for_arrival();
+                let held = reserve();
+                paused.release();
+                Some(held)
+            }
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let waited = loop {
+            if waits.try_recv().is_ok() {
+                break true;
+            }
+            if done.try_recv().is_ok() || Instant::now() > deadline {
+                break waits.try_recv().is_ok() || Instant::now() > deadline;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        drop(held);
+        (waited, worker.join().unwrap())
+    });
+    let next = state
+        .lock()
+        .unwrap()
+        .apply_deferred_stage(method, &params, outcome);
+    assert!(matches!(next, DeferredNext::Answered(Ok(_))));
+    waited
+}
+
+#[test]
+fn inherited_source_edit_admission_and_settlement_run_beside_a_disjoint_project() {
+    for section in [HeldThrough::Admission, HeldThrough::Settlement] {
+        assert!(
+            !inherited_edit_waits_for("unrelated", section),
+            "{section:?} must not wait for an unrelated project's grant"
+        );
+    }
+}
+
+#[test]
+fn inherited_source_edit_admission_and_settlement_wait_for_every_member_project() {
+    for member in ["proj-1", "proj-2"] {
+        for section in [HeldThrough::Admission, HeldThrough::Settlement] {
+            assert!(
+                inherited_edit_waits_for(member, section),
+                "{section:?} must wait for member {member}"
+            );
+        }
     }
 }
 

@@ -3624,10 +3624,18 @@ checkout placements and locks, retrying the probe if a relevant placement
 changes while it runs. The deletion lease takes over
 writer exclusion after the final reclaim check and keeps it through settlement.
 Work with unresolved ownership keeps its device-wide lease. Source edit
-admission checks worker and queue state, and settlement
-can reconcile the device registry. Both sections take exclusive Device while
-the Git and configuration probes run outside the reservation. An inherited
-edit keeps the source-move fences for every member through the off-lock work.
+admission and settlement each reserve every project the source reaches: the
+owner of a project's own source, or every member of the environment that
+shares an inherited one. Each section resolves the reach again under its
+guard and widens the grant until it covers it, and settlement keeps the
+projects admission reserved. A remote change, an unknown project, environment
+or source, an environment with no members, or a workspace outside the reach
+that uses the source path keeps exclusive Device, as does a reach that keeps
+moving after three attempts. A registry reconcile at settlement still waits
+for every registry job, as under Device. The Git and configuration probes run
+outside the reservation, and an inherited edit keeps the source-move fences
+for every member through that off-lock work. The routed dispatch and its
+final settlement around these sections still take Device.
 
 Deferred workspace writers publish their own manifests at settlement. While a
 writer is in flight, a registry reload preserves the previously published row

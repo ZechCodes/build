@@ -219,6 +219,7 @@ fn settle_task_stall_project(
         .get(project_id)
         .is_some_and(|project| project.archived_at.is_none() && project.project_key == project_key)
     {
+        // The marks are stored; archive and rekey publish their own snapshot.
         return Ok(());
     }
     app.publish_stall_changes(project_id, &decision.changes);
@@ -245,9 +246,16 @@ fn report_lock<'a>(
     timer.lock(state)
 }
 
+/// Narrow only when the owner planned here is the one delivery will write:
+/// `project_ensure_conversation` binds an unbound owner and creates a missing
+/// one, both device writes, so either takes the whole device.
 fn report_claims(app: &AppState, project_id: &str) -> ScopeSet {
     let chains = app
         .project_snapshot_conversation_run(project_id)
+        .filter(|owner| {
+            app.project_conversation_run(project_id).as_ref() == Some(owner)
+                && app.projects.project_id_of(owner) == Some(project_id)
+        })
         .and_then(|owner| {
             let agent = app.project_pin(&owner)?;
             app.task_notice_owners(&owner, agent)

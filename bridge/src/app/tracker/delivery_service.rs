@@ -144,6 +144,7 @@ pub(in crate::app) fn review_delivery_step(
             return Ok(());
         }
         {
+            // Legacy Device: review outboxes write device state; review fences stay out of scope until S9.
             let mut app = timer.lock(&state);
             app.drain_review_verdict_deliveries()?;
             app.drain_review_revision_dispatches()?;

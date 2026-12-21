@@ -786,17 +786,17 @@ impl AppState {
     }
 
     fn note_task_admission_keys<'a>(&self, entries: impl IntoIterator<Item = (&'a str, &'a str)>) {
-        let mut keys = self.task_admission_keys.borrow_mut();
-        let mut changed = false;
-        for (task, project) in entries {
-            if keys.get(task).map(String::as_str) != Some(project) {
+        let published = self.task_admission_keys();
+        let changed: Vec<(String, String)> = entries
+            .into_iter()
+            .filter(|(task, project)| published.get(*task).map(String::as_str) != Some(*project))
+            .map(|(task, project)| {
                 self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(task.to_owned()));
-                keys.insert(task.to_owned(), project.to_owned());
-                changed = true;
-            }
-        }
-        if changed {
-            self.publish_task_admission_keys(&keys);
+                (task.to_owned(), project.to_owned())
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.publish_task_admission(&changed);
         }
     }
 

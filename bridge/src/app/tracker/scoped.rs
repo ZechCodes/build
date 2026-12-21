@@ -287,9 +287,8 @@ pub(super) fn task_project_identity(
     task_id: &str,
 ) -> Result<(String, String), ApiError> {
     let changed = || ApiError::busy("task ownership changed during admission");
-    let keys = app.task_admission_keys.borrow();
-    let project_key = keys.get(task_id).ok_or_else(changed)?;
-    let project = app.project_by_key(project_key).ok_or_else(changed)?;
+    let project_key = app.task_admission_key(task_id).ok_or_else(changed)?;
+    let project = app.project_by_key(&project_key).ok_or_else(changed)?;
     app.refuse_archived_project(&project.id)?;
-    Ok((project.id.clone(), project_key.clone()))
+    Ok((project.id.clone(), project_key))
 }

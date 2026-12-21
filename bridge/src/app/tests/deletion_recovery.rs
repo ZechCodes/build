@@ -217,6 +217,28 @@ fn restart(root: &Path) -> AppState {
 }
 
 #[test]
+fn finished_task_deletion_retires_task_ownership_from_the_overlay() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project, task, _workspace) = pending(root.path(), "checkout");
+    app.project_deletion_failure = None;
+    app.initialize_read_context();
+    let task = task["id"].as_str().unwrap();
+    let owner = |app: &AppState| {
+        app.read_context
+            .load()
+            .as_deref()
+            .and_then(|context| context.tasks().admission_keys.get(task).cloned())
+    };
+    assert!(owner(&app).is_some());
+    call(
+        &mut app,
+        "project.delete",
+        json!({"project_id":project,"confirm":true,"tasks":"delete"}),
+    );
+    assert_eq!(owner(&app), None, "a deleted task keeps no admission key");
+}
+
+#[test]
 fn project_deletion_fences_rpc_mcp_and_registration_after_config_removal() {
     let root = tempfile::tempdir().unwrap();
     let (repo, mut app, project, task, workspace) = pending(root.path(), "checkout");

@@ -104,10 +104,9 @@ impl AppState {
             }
             Err(error) => (Err(error), None),
         };
-        let deferred = match work {
-            Some(work) => Some(self.claim_deferred(work, None)),
-            None => self.take_deferred(),
-        };
+        let deferred = self
+            .returned_or_probe(work)
+            .map(|work| self.claim_deferred(work, None));
         (answered, deferred)
     }
 

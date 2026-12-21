@@ -460,11 +460,12 @@ pub struct AppState {
     /// test holds it through an Arc. Their source preflights cannot relock it.
     #[cfg(test)]
     inline_deferred: bool,
-    /// Test-only work a narrow MCP tool parks after it answers, so the
-    /// settlement path runs for a deferral no live narrow tool makes yet.
-    /// #127 replaces it with a real narrow tool's deferral once setters return jobs.
+    /// Test-only stand-in for work a verb, tool or stage returned: a test
+    /// that needs a dispatch to hand out a job it controls sets this, and the
+    /// next claim point that found no returned work takes it instead (see
+    /// [`AppState::returned_or_probe`]). Release builds have no such field.
     #[cfg(test)]
-    mcp_deferral_probe: Option<DeferredWork>,
+    returned_work_probe: Option<DeferredWork>,
     /// Project-list-only gate, kept separate so a lifecycle test's global git
     /// gate does not also stop the unrelated project.list probe it uses to
     /// prove the mutex is free.
@@ -486,20 +487,6 @@ pub struct AppState {
     terminal_list_adoptions: std::collections::HashSet<String>,
     /// Human attention owners coalesced only inside one RPC thread.post guard.
     rpc_post_attention_owners: Option<std::collections::BTreeSet<String>>,
-    /// The git work a verb handed to the drain, to run with this mutex
-    /// released. Set by exactly one verb per dispatch and taken by the drain
-    /// in the same breath, so the `Ok` the verb returned meanwhile is a
-    /// placeholder no client ever sees.
-    ///
-    /// DELIBERATE, and the same split as [`AppState::delivery_queue`]:
-    /// under the lock a verb DECIDES (validates, claims the checkout,
-    /// snapshots the paths), and the drain — frame dispatcher, or
-    /// [`AppState::dispatch`] itself where there is no `Arc` to release
-    /// through — DOES the git with the lock free. A `git worktree remove` of a
-    /// six-gigabyte checkout takes minutes and a `git status` there takes
-    /// seconds; every other frame, every terminal pump and the relay's own
-    /// read loop need this mutex while they run.
-    deferred_work: Option<DeferredWork>,
     mutation_service: Option<mutations::MutationService>,
     creation_source_claims: std::collections::HashMap<String, Vec<projects::SourceDirectoryLease>>,
     creation_wakeup: Option<std::sync::mpsc::SyncSender<()>>,
@@ -507,11 +494,6 @@ pub struct AppState {
     #[cfg(test)]
     pub(in crate::app) creation_sweep_witness: Option<std::sync::mpsc::Sender<()>>,
     creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
-    /// The result type `api/v1` declares for the verb that filled
-    /// [`AppState::deferred_work`], as a check the published value must pass.
-    /// Set by [`AppState::expect_deferred_result`] and taken with the work it
-    /// belongs to; a verb the facade does not serve leaves it `None`.
-    deferred_result_check: Option<DeferredResultCheck>,
     /// Rows a lifecycle verb has claimed and not yet settled: the board's
     /// carrier for a checkout being cut or discarded right now, and the claim
     /// that keeps a second verb off the same name, branch or checkout while its
@@ -985,7 +967,7 @@ impl AppState {
             #[cfg(test)]
             inline_deferred: false,
             #[cfg(test)]
-            mcp_deferral_probe: None,
+            returned_work_probe: None,
             #[cfg(test)]
             off_lock_project_list_gate: None,
             #[cfg(test)]
@@ -1002,14 +984,12 @@ impl AppState {
             terminal_adoption_observer: None,
             terminal_list_adoptions: Default::default(),
             rpc_post_attention_owners: None,
-            deferred_work: None,
             mutation_service: None,
             creation_source_claims: Default::default(),
             creation_wakeup: None,
             #[cfg(test)]
             creation_sweep_witness: None,
             creation_roots: Default::default(),
-            deferred_result_check: None,
             pending_rows: Vec::new(),
             live_roster: None,
             #[cfg(test)]

@@ -7,12 +7,8 @@ use super::*;
 use crate::app::VerbReply;
 use crate::git_fixture::init_repo_named;
 
-/// The reply carries the work and the slot stays empty.
-fn assert_returned(state: &AppState, verb: &str, reply: VerbReply) {
-    assert!(
-        state.deferred_work.is_none(),
-        "{verb} parked its work instead of returning it"
-    );
+/// The reply carries the work.
+fn assert_returned(verb: &str, reply: VerbReply) {
     assert!(reply.is_deferred(), "{verb} returned no work");
 }
 
@@ -41,7 +37,7 @@ fn an_environment_isolation_change_returns_its_configuration_probe() {
         "environment.set_isolation",
         json!({ "environment_id": environment_id, "isolation": "worktree" }),
     );
-    assert_returned(&state, "environment.set_isolation", reply);
+    assert_returned("environment.set_isolation", reply);
 }
 
 /// Tasks are retired: a post to one is refused before anything is reserved,
@@ -62,7 +58,6 @@ fn a_post_to_a_retired_task_is_refused_without_work() {
         format!("{refused:?}").contains(crate::app::tasks::TASKS_RETIRED_ERROR),
         "{refused:?}"
     );
-    assert!(state.deferred_work.is_none(), "the refusal parked work");
 }
 
 #[test]
@@ -77,11 +72,12 @@ fn an_environment_source_add_returns_its_source_opening() {
         "environment.add_source",
         json!({ "environment_id": environment_id, "path": docs }),
     );
-    assert_returned(&state, "environment.add_source", reply);
+    assert_returned("environment.add_source", reply);
 }
 
 /// Opening the source settles into the configuration probe, a second
-/// lifecycle stage: it comes back from the settle, not through the slot.
+/// lifecycle stage: it comes back from the settle, claimed as a drain claims
+/// it.
 #[test]
 fn an_environment_source_add_settles_into_its_configuration_probe() {
     let (dir, repo) = init_repo();
@@ -94,16 +90,14 @@ fn an_environment_source_add_settles_into_its_configuration_probe() {
         "environment.add_source",
         json!({ "environment_id": environment_id, "path": docs }),
     );
-    // However the first stage travels, run it the way a drain does.
-    let opening = if reply.is_deferred() {
-        state.claim_returned(reply)
-    } else {
-        state.take_deferred().expect("the add deferred its opening")
-    };
-    let next = state
+    let opening = state.claim_returned(reply);
+    let (_, next) = state
         .settle_stage(opening)
         .expect("the source opening settles");
-    assert_returned(&state, "environment.add_source's opening", next);
+    assert!(
+        next.is_some(),
+        "environment.add_source's opening returned no work"
+    );
 }
 
 /// With the app shared, a source edit leaves the app lock to reserve its
@@ -124,7 +118,7 @@ fn a_shared_source_edit_returns_its_scoped_edit() {
         "environment.update_source",
         json!({ "environment_id": environment_id, "source_id": source_id, "name": "Renamed" }),
     );
-    assert_returned(&app, "environment.update_source", reply);
+    assert_returned("environment.update_source", reply);
 }
 
 /// A `project.*` verb built on `defer_project` hands its git back through the
@@ -149,10 +143,6 @@ fn a_project_git_init_returns_its_work_through_the_dispatch() {
     let (answered, job) =
         state.dispatch_deferring("project.init_git", &json!({ "project_id": project_id }));
     answered.expect("project.init_git is admitted");
-    assert!(
-        state.deferred_work.is_none(),
-        "project.init_git parked its work"
-    );
     let job = job.expect("the dispatch claimed the init's returned work");
     state
         .apply_deferred("project.init_git", &Value::Null, job.run())
@@ -171,7 +161,7 @@ fn a_project_source_add_returns_its_opening() {
         "project.add_source",
         json!({ "project_id": project_id, "path": docs, "name": "docs" }),
     );
-    assert_returned(&state, "project.add_source", reply);
+    assert_returned("project.add_source", reply);
 }
 
 /// A project agent's folder tool is the same `defer_project` git: the MCP
@@ -200,10 +190,6 @@ fn a_project_agent_source_add_returns_its_work_through_the_mcp_dispatch() {
         },
     );
     answered.expect("a project agent adds a folder to its own project");
-    assert!(
-        state.deferred_work.is_none(),
-        "the source tool parked its work"
-    );
     assert!(job.is_some(), "the MCP dispatch claimed the tool's work");
 }
 
@@ -219,6 +205,9 @@ fn no_source_names_the_retired_deferral_slot() {
         concat!("park", "_reply"),
         concat!("expect", "_deferred_result"),
     ];
+    // The WebRTC fixture's connection queues its own deferred events and
+    // takes them by this name; it never touched the app's slot.
+    let unrelated = ("rtc/superseded_tests.rs", concat!("take", "_deferred"));
     let mut files = 0;
     let mut found = Vec::new();
     let mut pending = vec![root.clone()];
@@ -234,7 +223,11 @@ fn no_source_names_the_retired_deferral_slot() {
             }
             files += 1;
             let source = std::fs::read_to_string(&path).unwrap();
+            let relative = path.strip_prefix(&root).unwrap().display().to_string();
             for name in forbidden {
+                if (relative.as_str(), name) == unrelated {
+                    continue;
+                }
                 for (at, _) in source.match_indices(name) {
                     let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
                     let before = source[..at].chars().next_back();
@@ -243,10 +236,7 @@ fn no_source_names_the_retired_deferral_slot() {
                         continue;
                     }
                     let line = source[..at].matches('\n').count() + 1;
-                    found.push(format!(
-                        "{}:{line}: {name}",
-                        path.strip_prefix(&root).unwrap().display()
-                    ));
+                    found.push(format!("{relative}:{line}: {name}"));
                 }
             }
         }

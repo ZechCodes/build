@@ -13,12 +13,8 @@ fn project_id_of(state: &mut AppState) -> String {
         .to_string()
 }
 
-/// The reply carries the work and the slot stays empty.
-fn assert_returned(state: &AppState, verb: &str, reply: VerbReply) {
-    assert!(
-        state.deferred_work.is_none(),
-        "{verb} parked its work instead of returning it"
-    );
+/// The reply carries the work.
+fn assert_returned(verb: &str, reply: VerbReply) {
     assert!(reply.is_deferred(), "{verb} returned no work");
 }
 
@@ -30,7 +26,7 @@ fn a_git_verb_returns_its_git() {
     let reply = state
         .git_status(&json!({ "project_id": project_id }))
         .expect("git.status resolves its checkout");
-    assert_returned(&state, "git.status", reply);
+    assert_returned("git.status", reply);
 }
 
 #[test]
@@ -41,7 +37,7 @@ fn a_file_verb_returns_its_file_work() {
     let reply = state
         .fs_mkdir(&json!({ "parent": parent.path(), "name": "made" }))
         .expect("fs.mkdir captures its host folder");
-    assert_returned(&state, "fs.mkdir", reply);
+    assert_returned("fs.mkdir", reply);
 }
 
 #[test]
@@ -55,7 +51,7 @@ fn a_lifecycle_verb_returns_its_worktree_work() {
             "instruction": "returned work",
         }))
         .expect("branch.dispatch reserves its checkout");
-    assert_returned(&state, "branch.dispatch", reply);
+    assert_returned("branch.dispatch", reply);
 }
 
 /// What `route` hands the dispatcher for `method`: the work and an empty slot.
@@ -68,7 +64,7 @@ fn assert_routed(
     let reply = state
         .route(method, &params, context)
         .unwrap_or_else(|error| panic!("{method} was refused: {error:?}"));
-    assert_returned(state, method, reply);
+    assert_returned(method, reply);
 }
 
 #[test]
@@ -149,7 +145,7 @@ fn a_project_listing_returns_its_row_work() {
     // `route("project.list")` is answered from the read view once the
     // snapshot is up, so call the lister api/v1 falls back to directly.
     let reply = state.defer_project_list();
-    assert_returned(&state, "project.list", reply);
+    assert_returned("project.list", reply);
 }
 
 #[test]

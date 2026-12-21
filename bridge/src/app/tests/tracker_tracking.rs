@@ -745,7 +745,7 @@ fn reported(
         ));
     }
     super::tracker_activity::consume_assignment_turns(state);
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         DoneReport {
@@ -888,7 +888,7 @@ fn complete_holding_nothing_open_delivers_no_reminder() {
     let added = state.handle(req("agent.add", json!({ "entity_id": entity_id })));
     let agent_id = added["result"]["agent"]["id"].as_str().unwrap().to_string();
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         DoneReport {
@@ -957,7 +957,7 @@ fn a_second_complete_holding_the_same_tasks_says_nothing() {
     );
     assert_eq!(reminders(&mut state, &entity_id, &agent_id).len(), 1);
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         DoneReport {
@@ -1008,7 +1008,7 @@ fn a_complete_holding_a_different_set_reminds_again() {
         json!({ "task_id": done, "status": "done" }),
     ));
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &entity_id,
         &agent_id,
         DoneReport {

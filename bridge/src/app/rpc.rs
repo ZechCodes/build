@@ -575,7 +575,7 @@ fn routed(
 ) -> Result<Value, ApiError> {
     // A verb whose git work must not run under the lock hands that work back
     // rather than doing it here; the drain below runs it with the mutex
-    // released. See `AppState::deferred_work`.
+    // released. See `VerbReply`.
     #[cfg(test)]
     timer.mark_request("dispatch_start");
     let unlocked =

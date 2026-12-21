@@ -231,12 +231,12 @@ impl Handler {
 /// - the contract test holds every fixture to it;
 /// - in test builds [`answer`] checks the value the implementation produced
 ///   against it, here, where the handler answered directly;
-/// - a [`Value::Null`] is the deferral placeholder `AppState::deferred_work`
-///   documents — the handler resolved the request under the lock and queued
-///   the work, and the real value only exists after the mutex is released.
-///   There is nothing to check HERE, so [`dispatch`] hands the check
-///   ([`Handler::check_result`]) to the drain with the job, and
-///   `AppState::apply_deferred` runs it on the value it is about to publish.
+/// - a [`Value::Null`] is the placeholder a verb answers when it returns its
+///   work in a [`VerbReply`] — the handler resolved the request under the lock
+///   and handed the work back, and the real value only exists after the mutex
+///   is released. There is nothing to check HERE, so the dispatch hands the
+///   check (`result_check`) to the drain with the job, and the drain runs it
+///   on the value it is about to publish.
 ///   That is every `git.*` verb and every diff read, in release builds as
 ///   well as test ones; a mismatch is `internal`, naming the method and what
 ///   serde refused.
@@ -544,11 +544,10 @@ pub fn dispatch_with_context(
         HandlerCall::State(call) => call(app, params),
         HandlerCall::Context(call) => call(app, context, params),
     };
-    // A verb that parked its git in the slot answered `Value::Null` here, so
-    // the check in `answer` had nothing to look at. Send the declared type
-    // along with the work instead: it is checked when the real value lands.
-    // A verb that returns its work gets the same check from `result_check`.
-    app.expect_deferred_result(handler.check_result);
+    // A verb that returns its work answered a placeholder here, so the check
+    // in `answer` had nothing to look at; the dispatch sends the declared
+    // type along with the work instead (`result_check`), checked when the
+    // real value lands.
     Some(answered)
 }
 

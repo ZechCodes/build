@@ -338,7 +338,8 @@ impl crate::app::git::deferred::DeferredGitWork for RefusedRegistryHandoff {
         let reply = app
             .defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
             .unwrap();
-        app.park_reply(reply);
+        // A refusal cannot hand work on: the stage it built goes with it.
+        drop(reply);
         Err("synthetic refused registry handoff".into())
     }
 }
@@ -348,19 +349,18 @@ fn device_fix_round_refused_registry_handoff_does_not_strand_its_fence() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
     app.mark_device_lifecycle_dirty().unwrap();
-    app.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    let work = DeferredWork::Git(Box::new(DeferredGit {
         call: Box::new(RefusedRegistryHandoff),
         params: Value::Null,
         invalidates: false,
         registry_change: true,
         gate: None,
-    })));
-    let job = app.take_deferred().unwrap();
+    }));
+    let job = app.claim_deferred(work, None);
     assert!(matches!(
         app.apply_deferred_stage("registry.fixture", &json!({}), job.run()),
         DeferredNext::Answered(Err(_))
     ));
-    assert!(app.deferred_work.is_none());
     assert_eq!(app.active_device_registry_jobs, 0);
     assert_eq!(app.filesystem_job_count(), 0);
     assert_registry_ready(&store);

@@ -185,7 +185,6 @@ fn a_page_limit_outside_one_to_a_hundred_is_refused_before_any_work() {
         .err()
         .expect("refused");
     assert_eq!(refused.code(), "invalid_params");
-    assert!(app.deferred_work.is_none());
 }
 
 #[test]
@@ -203,7 +202,6 @@ fn only_the_paired_device_user_may_manage_hooks() {
             .expect("refused");
         assert_eq!(refused.code(), "unavailable");
     }
-    assert!(app.deferred_work.is_none());
     assert!(settings.asked.lock().unwrap().is_empty());
 }
 
@@ -216,7 +214,6 @@ fn the_verbs_refuse_as_unsupported_while_webhooks_are_off() {
         .err()
         .expect("refused");
     assert_eq!(refused.code(), "unsupported_feature");
-    assert!(app.deferred_work.is_none());
 }
 
 #[test]

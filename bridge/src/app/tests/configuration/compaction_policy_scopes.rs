@@ -869,7 +869,6 @@ fn compaction_policy_workspace_delete_preflight_preserves_files_when_config_is_u
             all_cells(Some(123_456))
         );
         assert_eq!(config_on_disk(dir.path()), disk_before);
-        assert!(state.deferred_work.is_none());
     }
     state.config_persist_failure = None;
     call(

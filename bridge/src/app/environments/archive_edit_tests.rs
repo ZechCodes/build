@@ -45,7 +45,6 @@ fn archived_project_rename_is_refused_on_every_path() {
     );
     let error = app.project_rename(&params).unwrap_err();
     assert_eq!(ApiError::classify(error).code(), "project_archived");
-    assert!(app.deferred_work.is_none());
     assert_eq!(app.projects.get("proj-1").unwrap().name, "First");
     assert_eq!(
         std::fs::read(root.path().join("config.json")).unwrap(),

@@ -148,7 +148,7 @@ fn a_project_listing_returns_its_row_work() {
     let mut state = qa_state(&repo, dir.path());
     // `route("project.list")` is answered from the read view once the
     // snapshot is up, so call the lister api/v1 falls back to directly.
-    let reply = VerbReply::from(state.defer_project_list());
+    let reply = state.defer_project_list();
     assert_returned(&state, "project.list", reply);
 }
 

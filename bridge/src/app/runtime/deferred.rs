@@ -1182,9 +1182,9 @@ impl AppState {
     }
 
     /// Park a stage's returned work in the slot and give back its
-    /// placeholder. For a settle stage, which answers a `Value` and so still
-    /// hands the next stage of its verb on by the slot; it goes with the
-    /// slot.
+    /// placeholder. With E1 and E2 every bridge stage returns its work, so
+    /// only a test still parks; it goes with the slot.
+    #[cfg(test)]
     pub(in crate::app) fn park_reply(&mut self, reply: VerbReply) -> Value {
         let (value, work) = reply.into_parts();
         if let Some(work) = work {

@@ -13,8 +13,9 @@ from .migrate import Migrator
 from .service import service_manager
 from .registry import load_registry
 from .runtime import BuildctlError, Runner, public_data, redact
+from .workspace_location import set_workspace_location
 
-MUTATIONS = {"deploy", "rollback", "pair", "prune"}
+MUTATIONS = {"deploy", "rollback", "pair", "prune", "workspace-location"}
 PROD_KUBE_CONTEXT = "do-nyc1-production-hosting"
 
 
@@ -60,6 +61,13 @@ def parser():
     bridge.add_parser("pair")
     bridge.add_parser("prune").add_argument("--keep", type=nonnegative, default=3)
     bridge.add_parser("logs").add_argument("-f", "--follow", action="store_true")
+    location = bridge.add_parser(
+        "workspace-location", help="choose where a project's new workspaces are stored"
+    )
+    location.add_argument("project_id")
+    target = location.add_mutually_exclusive_group(required=True)
+    target.add_argument("path", nargs="?", type=Path)
+    target.add_argument("--default", action="store_true", help="use the standard directory")
     app = groups.add_parser("app").add_subparsers(dest="command", required=True)
     deploy = app.add_parser("deploy")
     deploy.add_argument("ref")
@@ -135,6 +143,9 @@ def bridge_command(args, bridge):
         "pair": bridge.pair,
         "prune": lambda: bridge.prune(args.keep),
         "logs": lambda: bridge.logs(args.follow),
+        "workspace-location": lambda: set_workspace_location(
+            bridge.env, args.project_id, args.path
+        ),
     }
     return actions[args.command]()
 

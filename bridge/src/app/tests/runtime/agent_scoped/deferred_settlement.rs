@@ -1,6 +1,7 @@
 //! Work an MCP tool defers settles under the grant its tool was dispatched
 //! with, not the device. Drive the real socket path through the unlocked run.
 use super::*;
+use crate::app::git::deferred::{DeferredGit, DeferredGitWork};
 use crate::app::mcp::{
     authenticated_mcp_owner, handle_coding_mcp_frame, AddressedSession, ControlPlane,
     McpConversationGeneration, Turn as ControlTurn, MCP_CONTROL_METHOD,
@@ -37,6 +38,30 @@ impl Settling {
     /// A coding agent labels a task of its project, beside an unrelated
     /// agent. The tool parks external work that waits for `release`.
     fn new() -> Self {
+        Self::deferring(|arrived, released| {
+            DeferredWork::External(Box::new(move || {
+                arrived.send(()).unwrap();
+                released.recv().unwrap();
+                Ok(json!({ "deferred": "settled" }))
+            }))
+        })
+    }
+
+    /// The same, parking registry work: settling it reconciles the device
+    /// registry, which only Device covers.
+    fn registry() -> Self {
+        Self::deferring(|arrived, released| {
+            DeferredWork::Git(Box::new(DeferredGit {
+                call: Box::new(RegistryProbe { arrived, released }),
+                params: Value::Null,
+                invalidates: false,
+                registry_change: true,
+                gate: None,
+            }))
+        })
+    }
+
+    fn deferring(probe: impl FnOnce(Sender<()>, Receiver<()>) -> DeferredWork) -> Self {
         let root = tempfile::tempdir().unwrap();
         let state_root = std::fs::canonicalize(root.path()).unwrap();
         let (home, mut app, project_id) = tracked(&state_root);
@@ -62,11 +87,7 @@ impl Settling {
         };
         let (arrived, arrival) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel::<()>();
-        app.mcp_deferral_probe = Some(DeferredWork::External(Box::new(move || {
-            arrived.send(()).unwrap();
-            released.recv().unwrap();
-            Ok(json!({ "deferred": "settled" }))
-        })));
+        app.mcp_deferral_probe = Some(probe(arrived, released));
         app.initialize_read_context();
         let (caller, unrelated) = (agent_grant(&app, &caller), agent_grant(&app, &unrelated));
         let (clock, plane) = (Arc::clone(&app.frame_clock), ControlPlane::new(&app));
@@ -119,6 +140,22 @@ impl Settling {
     }
 }
 
+/// Registry git work that waits for the test before it answers.
+struct RegistryProbe {
+    arrived: Sender<()>,
+    released: Receiver<()>,
+}
+
+impl DeferredGitWork for RegistryProbe {
+    fn run(&self, _: &Value) -> Result<Value, String> {
+        self.arrived.send(()).unwrap();
+        self.released.recv().unwrap();
+        Ok(json!({ "deferred": "settled" }))
+    }
+
+    fn invalidate(&self, _: &mut AppState) {}
+}
+
 fn agent_grant(app: &AppState, (owner, agent): &(String, String)) -> ScopeSet {
     let context = app.read_context.load();
     agent_set(
@@ -158,6 +195,21 @@ fn deferred_mcp_settlement_waits_for_a_grant_on_its_own_agent() {
     assert!(
         answers.recv_timeout(Duration::from_millis(300)).is_err(),
         "settlement ran beside a grant on the calling agent"
+    );
+    drop(held);
+    settled(answers.recv_timeout(ANSWER).unwrap());
+}
+
+#[test]
+fn deferred_mcp_registry_work_settles_under_the_device() {
+    let fixture = Settling::registry();
+    // Held from before dispatch: only Device waits for an unrelated agent.
+    let held = fixture.hold(&fixture.unrelated);
+    let answers = fixture.dispatch();
+    fixture.release.send(()).unwrap();
+    assert!(
+        answers.recv_timeout(Duration::from_millis(300)).is_err(),
+        "registry work settled under the narrow grant it was dispatched with"
     );
     drop(held);
     settled(answers.recv_timeout(ANSWER).unwrap());

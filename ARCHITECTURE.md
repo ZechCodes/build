@@ -3275,7 +3275,8 @@ ignores harness defaults and inherits the nearest number or its built-in
 conversation's agent record drops that conversation's flag. After upgrading
 again the device still resolves to the harness default, but project, workspace
 and conversation choices inherit. Back up the config file and conversation store
-before rolling back. This is from inspecting the older code; no older bridge was
+before rolling back, then set missing choices again individually so later
+changes are kept. This is from inspecting the older code; no older bridge was
 run against these files.
 
 Under the harness default every count Build would report is null: the

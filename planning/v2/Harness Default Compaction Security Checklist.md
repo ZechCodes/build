@@ -38,4 +38,7 @@ Everything here about an older bridge comes from inspecting its code at
   conversation choices inherit, including from a numeric parent. Explicit
   numbers stay, as does any number a client saved through the older bridge.
 - **Before rolling back:** back up the bridge config file and the conversation
-  store. Without them, set the narrower harness defaults again after upgrading.
+  store.
+- **Restoring choices:** after upgrading again, set any missing harness defaults
+  individually, using the backup as a reference. Restoring the whole backup
+  would undo later config and conversation changes.

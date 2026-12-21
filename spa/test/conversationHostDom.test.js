@@ -9,7 +9,10 @@ import { DESKTOP, EMPTY_FEED, MEDIUM, PHONE, adoptDevice, resetShellPage, widthI
 
 const mountAgentRail = vi.fn((host) => {
   host.innerHTML = `<header class="rail-head"><button data-chat-back>Inbox</button>
-    <a data-chat-open-project href="#/elsewhere">Open in project</a></header><textarea></textarea>`;
+    <a data-chat-open-project href="#/elsewhere">Open in project</a>
+    <a data-chat-head-link class="to-project" href="${hashFromRoute({ name: "project", deviceId: "dev-1", projectId: "p-1" })}">Project</a>
+    <a data-chat-head-link class="to-scope" href="${hashFromRoute(workspace("w-2", { agent: "agent-2" }))}">Workspace</a>
+    </header><textarea></textarea>`;
   return { dispose: vi.fn(() => { host.innerHTML = ""; }), setAgentView: vi.fn(() => true), hostChanged: vi.fn() };
 });
 vi.mock("../src/core/agentRail.js", () => ({ mountAgentRail: (...args) => mountAgentRail(...args) }));
@@ -476,6 +479,39 @@ describe("Open in project", () => {
 
   it("does nothing with nothing chosen", () => {
     expect(host.openConversationInProject()).toBe(false);
+    expect(App.route).toMatchObject({ workspaceId: "w-1" });
+  });
+});
+
+describe("the chat head's project and scope links", () => {
+  const press = (selector, init = {}) => {
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init });
+    hostEl().querySelector(selector).dispatchEvent(click);
+    return click;
+  };
+
+  it("moves the page to the project the link names", async () => {
+    host.openConversation(chatRow("w-2", "agent-2"));
+    const click = press(".to-project");
+    await frames(1);
+    expect(click.defaultPrevented).toBe(true);
+    expect(App.route).toMatchObject({ name: "project", projectId: "p-1" });
+    expect(host.selectedConversationKey()).toBe(chatRowKey("dev-1/p-1", "agent-2"));
+  });
+
+  it("moves the page to the agent's workspace and puts the floating panel away", async () => {
+    widthIs(PHONE);
+    host.openConversation(chatRow("w-2", "agent-2"));
+    press(".to-scope");
+    await frames(1);
+    expect(App.route).toMatchObject({ name: "workspace", workspaceId: "w-2", agent: "agent-2" });
+    expect(document.body.classList.contains("panel-open")).toBe(false);
+  });
+
+  it("leaves a modified press to the browser", () => {
+    host.openConversation(chatRow("w-2", "agent-2"));
+    const click = press(".to-project", { metaKey: true });
+    expect(click.defaultPrevented).toBe(false);
     expect(App.route).toMatchObject({ workspaceId: "w-1" });
   });
 });

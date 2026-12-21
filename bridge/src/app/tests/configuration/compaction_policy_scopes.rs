@@ -529,7 +529,8 @@ fn compaction_policy_restart_and_workspace_rename_keep_policy_and_source_files()
         restarted
             .compaction_thresholds(&CompactionScope::Project(project))
             .unwrap()
-            .stored_values(),
+            .stored_values()
+            .0,
         all_cells(Some(123_456))
     );
     assert_policy(

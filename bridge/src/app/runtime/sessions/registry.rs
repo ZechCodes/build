@@ -726,6 +726,13 @@ impl SessionRegistry {
         self.agent_tabs().map(|tab| tab.root.clone())
     }
 
+    /// Where an agent's session is up, in whatever state its turn is.
+    pub(in crate::app) fn live_agent_roots(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.agent_tabs()
+            .filter(|tab| tab.live)
+            .map(|tab| tab.root.as_path())
+    }
+
     pub(in crate::app) fn agent_working_roots(&self) -> Vec<(std::path::PathBuf, bool)> {
         self.agent_tabs()
             .map(|tab| {

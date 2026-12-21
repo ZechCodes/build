@@ -70,6 +70,7 @@ fn app_lock_job_labels_are_fixed_and_distinguish_refresh_inputs() {
             ),
             refresh,
             observer: None,
+            answers: Default::default(),
         };
         let lines = crate::timing::capture_raw_holds_for_test(|| {
             settle_job::<DiffRefreshJob>(&state, job.kind(), job.claim(), Ok(None));

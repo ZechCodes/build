@@ -4039,6 +4039,19 @@ other projects. Reclaim and prune give any sync already running on one of the
 workspace's Git sources time to finish. The sync service retains a request
 when a live reclaim or prune already holds that source.
 
+The sweep's sections take scope grants, not exclusive Device (#131,
+`app/workspaces/reclaim/scopes.rs`). Capture reads under shared Device. Each
+prune section claims what explicit reclaim's probe claims: every workspace
+overlapping the pruned one, exclusively. Settlement shares each measured
+workspace and takes each task a prune is noted on. Digest publication takes
+the project agent's roster and conversation owners, shares each quiet
+workspace it lists and takes each task it notes first. Each section plans its
+claims under shared Device, then reserves them and replans until the grant
+matches, three times at most (`LoggedAppLock::lock_planned`). An unsettled
+registry, an unresolved owner, or a project agent that would have to be made
+or bound falls back to exclusive Device, where the digest provisions the
+agent as before. A digest whose agent changed after planning waits a sweep.
+
 The bridge never removes a workspace on its own. `workspace.reclaim` (the
 project agent's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
 refuses at once on the holds the app state knows, then reserves the workspace

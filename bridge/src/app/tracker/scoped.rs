@@ -39,7 +39,11 @@ pub(in crate::app) fn pause_before_ask_publication(
 
 impl AppState {
     /// Resolve both sides of a bound conversation before claiming its roster.
-    pub(super) fn task_notice_owners(&self, owner: &str, agent: &str) -> Option<Vec<OwnerChain>> {
+    pub(in crate::app) fn task_notice_owners(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<Vec<OwnerChain>> {
         let current = self.read_context.load();
         let members = current.as_deref()?.delivery_owners(owner, Some(agent))?;
         for member in &members {

@@ -48,10 +48,7 @@ impl Sweep {
     }
 
     fn hold(&self, set: ScopeSet) -> Reservation {
-        self.state
-            .scopes()
-            .reserve("test.hold", set, None)
-            .unwrap()
+        self.state.scopes().reserve("test.hold", set, None).unwrap()
     }
 
     fn hold_agent(&self, agent: &str) -> Reservation {
@@ -133,6 +130,9 @@ fn a_grant_on_the_project_agent_holds_only_the_digest() {
     assert!(finished.try_recv().is_err(), "digest under a foreign grant");
     drop(held);
     finished.recv_timeout(SWEEP_TIMEOUT).unwrap();
-    assert!(pruned_first, "the prune waited for the project agent's grant");
+    assert!(
+        pruned_first,
+        "the prune waited for the project agent's grant"
+    );
     assert_eq!(sweep.digests(), 1);
 }

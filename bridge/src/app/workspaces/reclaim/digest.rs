@@ -21,11 +21,36 @@ use std::collections::BTreeMap;
 impl AppState {
     /// Send today's digest to every project that has not had it, once the
     /// scan time has come. A project with nothing quiet has had it. A digest
-    /// that failed to land is tried again next sweep.
-    pub(super) fn send_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) {
-        let Some(day) = policy.digest.due_day(now_ms) else {
-            return;
+    /// that failed to land is tried again next sweep. True when one landed.
+    pub(super) fn send_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) -> bool {
+        let Some((day, owed)) = self.owed_idle_digests(now_ms, policy) else {
+            return false;
         };
+        let mut landed = false;
+        for (project_id, workspaces) in owed {
+            let sent = !workspaces.is_empty()
+                && self.send_idle_digest(&project_id, &workspaces, now_ms, policy);
+            if workspaces.is_empty() || sent {
+                self.idle_digest_sent.insert(project_id, day.to_string());
+            }
+            landed |= sent;
+        }
+        let projects = &self.projects;
+        self.idle_digest_sent
+            .retain(|project_id, _| projects.iter().any(|project| &project.id == project_id));
+        self.persist_idle_digests_sent();
+        landed
+    }
+
+    /// The day due, and each project still owed its digest with the quiet
+    /// workspaces it would list. None before the scan time, or when every
+    /// project has had the day.
+    pub(super) fn owed_idle_digests(
+        &self,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+    ) -> Option<(Date, Vec<(String, Vec<Quiet>)>)> {
+        let day = policy.digest.due_day(now_ms)?;
         let owed: Vec<String> = self
             .projects
             .iter()
@@ -38,21 +63,17 @@ impl AppState {
             })
             .collect();
         if owed.is_empty() {
-            return;
+            return None;
         }
         let mut quiet = self.quiet_workspaces_by_project();
-        for project_id in owed {
-            let workspaces = quiet.remove(&project_id).unwrap_or_default();
-            if workspaces.is_empty()
-                || self.send_idle_digest(&project_id, &workspaces, now_ms, policy)
-            {
-                self.idle_digest_sent.insert(project_id, day.to_string());
-            }
-        }
-        let projects = &self.projects;
-        self.idle_digest_sent
-            .retain(|project_id, _| projects.iter().any(|project| &project.id == project_id));
-        self.persist_idle_digests_sent();
+        let owed = owed
+            .into_iter()
+            .map(|project_id| {
+                let workspaces = quiet.remove(&project_id).unwrap_or_default();
+                (project_id, workspaces)
+            })
+            .collect();
+        Some((day, owed))
     }
 
     /// Every quiet workspace the service measures, by project, as its last
@@ -121,13 +142,7 @@ impl AppState {
     }
 
     fn tell_project_agent(&mut self, project_id: &str, body: String) -> Result<(), String> {
-        let conversation =
-            self.project_ensure_conversation(&json!({ "project_id": project_id }))?;
-        let entity_id = conversation["run_id"]
-            .as_str()
-            .ok_or("the project conversation has no owner")?
-            .to_string();
-        let agent_id = self.ensure_primary_agent(&entity_id)?;
+        let (entity_id, agent_id) = self.digest_recipient(project_id)?;
         self.post_from_build_and_wake_as(
             &entity_id,
             &agent_id,
@@ -136,6 +151,25 @@ impl AppState {
                 thread.post_user_from_build(body, now);
             },
         )
+    }
+
+    /// The project agent a digest goes to. Under exclusive Device it is made
+    /// or bound when it has to be. A section scoped to the project agent it
+    /// planned for posts only to that one: anything else waits a sweep.
+    fn digest_recipient(&mut self, project_id: &str) -> Result<(String, String), String> {
+        if !super::scopes::holds_device() {
+            return self
+                .ready_project_agent(project_id)
+                .ok_or_else(|| "the project agent changed during the digest".to_string());
+        }
+        let conversation =
+            self.project_ensure_conversation(&json!({ "project_id": project_id }))?;
+        let entity_id = conversation["run_id"]
+            .as_str()
+            .ok_or("the project conversation has no owner")?
+            .to_string();
+        let agent_id = self.ensure_primary_agent(&entity_id)?;
+        Ok((entity_id, agent_id))
     }
 
     pub(in crate::app) fn restore_idle_digests_sent(&mut self) -> Result<(), String> {

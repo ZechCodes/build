@@ -1,6 +1,7 @@
 use super::scoped_mutex::{ReservedGuard, ScopedMutex};
 use super::usage::Hold;
 use super::{ClockSample, Elapsed};
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -8,6 +9,10 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex, Weak,
 };
+
+/// How many times a planned section reserves what it read before it falls
+/// back to exclusive Device.
+const PLANNED_ATTEMPTS: usize = 3;
 
 /// A single AppState acquisition held past the read latency budget.
 pub(super) const LONG_APP_HOLD: Duration = Duration::from_millis(100);
@@ -61,6 +66,46 @@ impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
             say_raw_hold(&line);
         })
     }
+}
+
+impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
+    /// Hold the mutex for a device-wide read: exclusive Device writers wait,
+    /// grants below Device do not.
+    pub(crate) fn lock_device_read(state: &'a ScopedMutex<T>, callsite: &'static str) -> Self {
+        Self::lock_planned(state, callsite, |_| Some(device_read()))
+    }
+
+    /// Hold the mutex under the scopes `plan` reads off the state, or under
+    /// exclusive Device when it answers none. The plan is read under shared
+    /// Device, then again under the grant it asked for; a plan that keeps
+    /// changing falls back to Device.
+    pub(crate) fn lock_planned(
+        state: &'a ScopedMutex<T>,
+        callsite: &'static str,
+        plan: impl Fn(&T) -> Option<ScopeSet>,
+    ) -> Self {
+        let mut grant = state.scopes().reserve(callsite, device_read(), None);
+        for _ in 0..PLANNED_ATTEMPTS {
+            let guard = state
+                .lock_reserved(grant.expect("unbounded planned reservation"))
+                .unwrap();
+            let required = plan(&guard).unwrap_or_else(ScopeSet::legacy_exclusive);
+            if guard.reservation().set() == &required {
+                return Self::acquired(guard, callsite, say_raw_hold);
+            }
+            grant = guard
+                .into_reservation()
+                .recompute(state.scopes(), required, None);
+        }
+        drop(grant);
+        Self::lock(state, callsite)
+    }
+}
+
+fn device_read() -> ScopeSet {
+    ScopeSet::builder()
+        .shared(&OwnerChain::default(), ScopeLevel::Device)
+        .build()
 }
 
 pub(super) fn say_raw_hold(line: &str) {

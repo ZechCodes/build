@@ -4,6 +4,7 @@
 
 use super::super::workspace_reclaim::{project_agent_notices, pruning};
 use super::*;
+use crate::app::device_lifecycle::NARROW_REGISTRY_RECONCILES;
 use crate::app::scopes::{OwnerChain, Reservation, ScopeLevel, ScopeSet};
 use crate::app::tests::project_agent;
 use std::sync::mpsc::{self, Receiver};
@@ -77,12 +78,14 @@ impl Sweep {
         )
     }
 
-    fn sweep_on_a_thread(&self) -> Receiver<()> {
+    /// Runs the sweep and sends how many registry reconciles it ran under a
+    /// grant narrower than exclusive Device.
+    fn sweep_on_a_thread(&self) -> Receiver<usize> {
         let state = Arc::clone(&self.state);
         let (done, finished) = mpsc::channel();
         std::thread::spawn(move || {
             AppState::sweep_workspaces(&state, &pruning(), now_ms());
-            let _ = done.send(());
+            let _ = done.send(NARROW_REGISTRY_RECONCILES.with(|calls| calls.get()));
         });
         finished
     }
@@ -104,6 +107,23 @@ fn an_unrelated_agent_grant_held_across_the_sweep_stalls_neither_prune_nor_diges
     assert!(outcome.is_ok(), "the sweep waited for an unrelated grant");
     assert!(!sweep.output.exists(), "build output was pruned");
     assert_eq!(sweep.digests(), 1, "the digest landed");
+}
+
+/// The narrow sections publish the workspace list without reconciling the
+/// device registry, which needs exclusive Device (#125).
+#[test]
+fn the_narrow_sweep_sections_never_reconcile_the_registry() {
+    let sweep = Sweep::new();
+    let unrelated = sweep.hold_agent(&sweep.elsewhere);
+    let narrow_reconciles = sweep.sweep_on_a_thread().recv_timeout(SWEEP_TIMEOUT);
+    drop(unrelated);
+
+    assert_eq!(sweep.digests(), 1, "the digest landed");
+    assert_eq!(
+        narrow_reconciles,
+        Ok(0),
+        "the registry was reconciled under a narrow grant"
+    );
 }
 
 #[test]

@@ -60,6 +60,8 @@ impl AppState {
             return Ok(());
         };
         started();
+        #[cfg(test)]
+        note_registry_reconcile_grant();
         let markers = writer
             .device_registry_markers()
             .map_err(|error| error.to_string())?;
@@ -128,6 +130,18 @@ impl AppState {
 #[cfg(test)]
 thread_local! {
     pub(in crate::app) static REGISTRY_OBSERVER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Registry reconciles this thread ran under a grant narrower than
+    /// exclusive Device.
+    pub(in crate::app) static NARROW_REGISTRY_RECONCILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn note_registry_reconcile_grant() {
+    let narrow = crate::app::scopes::entered_set()
+        .is_some_and(|set| !set.includes(&crate::app::scopes::ScopeSet::legacy_exclusive()));
+    if narrow {
+        NARROW_REGISTRY_RECONCILES.with(|calls| calls.set(calls.get() + 1));
+    }
 }
 
 type RegistryRows = (BTreeMap<Entity, Value>, BTreeMap<String, String>);

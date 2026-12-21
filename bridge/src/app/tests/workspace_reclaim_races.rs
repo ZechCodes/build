@@ -30,6 +30,7 @@ mod membership;
 mod physical_aliases;
 mod removal_writes;
 mod reviews;
+mod scoped_sweep;
 mod source_moves;
 mod source_sync;
 mod topology;

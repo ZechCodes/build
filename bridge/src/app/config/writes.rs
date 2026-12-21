@@ -10,6 +10,7 @@
 //! - A settings write that reached the disk but is not yet installed in
 //!   memory is *committed*. Any other writer that composes config from memory
 //!   in that window gets those keys from here, so it never writes them back.
+use crate::app::secret_storage::MembershipWrite;
 use serde_json::{Map, Value};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -38,6 +39,8 @@ struct Service {
     settings: Mutex<()>,
     slot: Mutex<Slot>,
     idle: Condvar,
+    #[cfg(test)]
+    after_release: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Default)]
@@ -100,8 +103,12 @@ impl ConfigWrites {
 }
 
 impl ConfigSlot {
-    /// The settings in `config` are on disk; free the slot.
-    pub(in crate::app) fn commit_settings(self, config: &Value) {
+    /// The settings in `config` are on disk; close the membership revision,
+    /// then free the slot. Taking the revision here fixes that order: a
+    /// writer waiting in [`ConfigWrites::claim`] begins its own revision as
+    /// soon as it wakes, and would be refused while this one is still open.
+    pub(in crate::app) fn commit_settings(self, config: &Value, revision: MembershipWrite) {
+        revision.finish();
         let committed = SETTINGS_KEYS
             .iter()
             .filter_map(|key| Some(((*key).to_owned(), config.get(*key)?.clone())))
@@ -114,13 +121,32 @@ impl Drop for ConfigSlot {
     fn drop(&mut self) {
         self.0.slot().writing = false;
         self.0 .0.idle.notify_all();
+        #[cfg(test)]
+        self.0.run_after_release();
+    }
+}
+
+#[cfg(test)]
+impl ConfigWrites {
+    /// Run `hook` on the releasing thread once the next slot is freed.
+    fn after_next_release(&self, hook: impl FnOnce() + Send + 'static) {
+        *self.0.after_release.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    fn run_after_release(&self) {
+        let hook = self.0.after_release.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::secret_storage::MembershipRevision;
     use serde_json::json;
+    use std::sync::mpsc;
     use std::time::Duration;
 
     #[test]
@@ -142,10 +168,14 @@ mod tests {
     #[test]
     fn committed_settings_replace_only_settings_keys_until_installed() {
         let writes = ConfigWrites::default();
-        writes.claim().commit_settings(&json!({
-            "watch_agent_filed_tasks": true,
-            "projects": ["from the settings write"],
-        }));
+        let revision = MembershipRevision::default();
+        writes.claim().commit_settings(
+            &json!({
+                "watch_agent_filed_tasks": true,
+                "projects": ["from the settings write"],
+            }),
+            revision.begin().unwrap(),
+        );
         let mut composed = json!({"watch_agent_filed_tasks": false, "projects": []});
         writes.with_committed_settings(&mut composed);
         assert_eq!(
@@ -156,5 +186,32 @@ mod tests {
         let mut later = json!({"watch_agent_filed_tasks": false});
         writes.with_committed_settings(&mut later);
         assert_eq!(later, json!({"watch_agent_filed_tasks": false}));
+    }
+
+    #[test]
+    fn a_writer_waiting_on_a_settings_commit_wakes_to_a_closed_revision() {
+        let writes = ConfigWrites::default();
+        let revision = MembershipRevision::default();
+        let settings = writes.claim();
+        let settings_revision = revision.begin().unwrap();
+        let (began, begins) = mpsc::channel();
+        let waiting = (writes.clone(), revision.clone());
+        let writer = std::thread::spawn(move || {
+            let (writes, revision) = waiting;
+            let _slot = writes.claim();
+            began.send(revision.begin().map(drop)).unwrap();
+        });
+        // Hold the settings thread just past the release until the woken
+        // writer has begun its own revision, so the window is never missed.
+        let (observed, observations) = mpsc::channel();
+        writes.after_next_release(move || {
+            let began = begins
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the waiting writer never woke");
+            observed.send(began).unwrap();
+        });
+        settings.commit_settings(&json!({}), settings_revision);
+        writer.join().unwrap();
+        assert_eq!(observations.recv().unwrap(), Ok(()));
     }
 }

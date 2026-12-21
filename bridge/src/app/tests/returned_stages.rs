@@ -27,7 +27,7 @@ fn settle_stage(state: &mut AppState, work: DeferredWork) -> Result<VerbReply, S
         panic!("a git stage");
     };
     let result = git.run();
-    state.apply_git(&git, result).map(VerbReply::from)
+    state.apply_git(&git, result)
 }
 
 fn work_of(reply: VerbReply) -> DeferredWork {
@@ -261,7 +261,6 @@ fn a_router_project_listing_returns_its_row_work() {
     let (capture_id, _) = captured(&mut state, "which project is this for");
     let reply = state
         .on_router_mcp_action(&capture_id, crate::mcp::BridgeAction::ListProjects)
-        .map(VerbReply::from)
         .expect("the router may list projects");
     assert_returned(&state, "the router's list_projects", &reply);
 }

@@ -4,6 +4,7 @@ mod lineage;
 mod physical;
 mod reset;
 mod sent;
+mod tracker_settlement;
 use super::*;
 use crate::app::runtime::pumps::activity_probe::ActivityProbe;
 use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;

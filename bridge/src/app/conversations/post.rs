@@ -1023,7 +1023,7 @@ impl AgentWrite<'_> {
             app.settle_device_lifecycle();
             let answer = v1::answer::<PostReceipt>(outcome).map_err(refine)?;
             app.stamp_interaction_for(THREAD_POST_METHOD, params);
-            serde_json::to_value(answer).map_err(|e| crate::api::ApiError::internal(e.to_string()))
+            Ok(v1::V1Reply::into_reply(answer)?.expect_answered(THREAD_POST_METHOD))
         })
     }
 }

@@ -122,6 +122,8 @@ pub(crate) use self::runtime::deferred::DeferredResultCheck;
 pub use self::runtime::deferred::OffLockGate;
 #[cfg(test)]
 pub(in crate::app) use self::runtime::deferred::OffLockGateHandle;
+/// What a verb gives back; see [`runtime::deferred::VerbReply`].
+pub(crate) use self::runtime::deferred::VerbReply;
 /// The `changes.*` verbs' off-lock half; see [`runtime::deferred::WatchAnswer`].
 pub(crate) use self::runtime::deferred::WatchAnswer;
 pub(in crate::app) use self::runtime::deferred::{

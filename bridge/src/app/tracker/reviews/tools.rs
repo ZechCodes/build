@@ -1,9 +1,9 @@
 use crate::api::v1::reviews::ReviewDiffParams;
 use crate::app::AppState;
+use crate::app::VerbReply;
 use crate::mcp::BridgeAction;
 use crate::reviews::read::ReviewReadRequest;
 use crate::tracker::Actor;
-use serde_json::Value;
 
 impl AppState {
     pub(in crate::app) fn review_surface_action(
@@ -11,7 +11,7 @@ impl AppState {
         entity_id: &str,
         agent_id: &str,
         action: &BridgeAction,
-    ) -> Option<Result<Value, String>> {
+    ) -> Option<Result<VerbReply, String>> {
         if let BridgeAction::TrackerOpenReview { params } = action {
             return Some(self.scoped_review_open(entity_id, agent_id, params));
         }
@@ -30,7 +30,7 @@ impl AppState {
         entity_id: &str,
         agent_id: &str,
         params: &crate::api::v1::reviews::ReviewOpenParams,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.review_workspace_scope(entity_id, &params.workspace_id)?;
         self.review_open(
             params.clone(),
@@ -55,7 +55,7 @@ impl AppState {
         agent_id: &str,
         task_id: &str,
         action: &BridgeAction,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let caller_project = self
             .projects
             .project_id_of(entity_id)
@@ -108,9 +108,9 @@ impl AppState {
             BridgeAction::TrackerReopenReview { params } => {
                 self.review_reopen(params.clone(), actor)
             }
-            BridgeAction::TrackerRetryReviewDelivery { params } => {
-                self.review_retry_verdict_delivery(params.clone(), actor)
-            }
+            BridgeAction::TrackerRetryReviewDelivery { params } => self
+                .review_retry_verdict_delivery(params.clone(), actor)
+                .map(VerbReply::from),
             BridgeAction::TrackerRefreshReview { params } => {
                 self.review_refresh(params.clone(), actor)
             }

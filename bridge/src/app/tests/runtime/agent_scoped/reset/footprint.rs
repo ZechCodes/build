@@ -64,7 +64,13 @@ impl Footprint {
 #[test]
 fn reset_cleanup_blocks_only_its_member_paths() {
     let mut fixture = Footprint::new();
-    let member_root = fixture.app.workspaces.get(&fixture.member).unwrap().root.clone();
+    let member_root = fixture
+        .app
+        .workspaces
+        .get(&fixture.member)
+        .unwrap()
+        .root
+        .clone();
     let unrelated_root = fixture
         .app
         .workspaces
@@ -79,7 +85,10 @@ fn reset_cleanup_blocks_only_its_member_paths() {
         "the member checkout's attachments are being cleared"
     );
     let refused = fixture.delete(&fixture.member.clone());
-    assert!(refused.is_err(), "member checkout removed under a reset: {refused:?}");
+    assert!(
+        refused.is_err(),
+        "member checkout removed under a reset: {refused:?}"
+    );
     assert!(member_root.is_dir());
 
     let unrelated = fixture.unrelated.clone();

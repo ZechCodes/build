@@ -297,6 +297,10 @@ impl Harness for CodexHarness {
         held
     }
 
+    fn conversation_artifact_roots(&self, home: &Path, _: &Path) -> Vec<PathBuf> {
+        vec![home.join(".codex/sessions")]
+    }
+
     fn conversation_artifacts(
         &self,
         home: &Path,

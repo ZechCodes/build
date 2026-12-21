@@ -3,9 +3,9 @@ use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
 use crate::app::scopes::{self, ScopeKey};
 use crate::app::{model_choice_from, require_str, DigestScope, TabKey, VerbReply};
-use crate::harness::{AgentSession, HarnessConversationCleanup};
+use crate::harness::{harness_for, AgentSession, HarnessConversationCleanup};
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
-use crate::models::ModelChoice;
+use crate::models::{AgentProvider, ModelChoice};
 use crate::thread::{SessionInstance, SessionLineage, Thread};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -50,7 +50,8 @@ impl AppState {
             .map(PathBuf::from)
             .ok_or("conversation.reset: HOME is unavailable")?;
         let scope = ResetScope::new(&address, &agents);
-        self.defer_scoped_lifecycle_holding(row, scope, move |state| {
+        let footprint = reset_footprint(&home, &state_root, &native, &homes);
+        self.defer_scoped_lifecycle_holding(row, scope, footprint, move |state| {
             // The claim and this recheck share the app lock. A dispatch that
             // drained after initial validation cannot spawn from old resume data.
             let held = state.reserve_reset_turns(&address, &agents);
@@ -752,6 +753,38 @@ impl WorktreeMutation for ResetConversationWork {
             },
         })
     }
+}
+
+/// Every directory the reset stages in: the members' attachment homes and
+/// the native histories their harnesses keep. An empty footprint is correct
+/// when nothing outside the store would be touched; it blocks nothing.
+fn reset_footprint(
+    home: &std::path::Path,
+    state_root: &std::path::Path,
+    native: &[ResetNativeAgent],
+    homes: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = homes.to_vec();
+    for input in native {
+        let providers = std::iter::once(input.agent.choice.provider).chain(
+            input
+                .lineages
+                .iter()
+                .filter_map(|lineage| AgentProvider::from_wire(&lineage.provider)),
+        );
+        for provider in providers {
+            paths.extend(harness_for(provider).conversation_artifact_roots(home, state_root));
+        }
+        // A session's own artifact is staged beside it.
+        let artifacts = input
+            .sessions
+            .iter()
+            .flat_map(|tab| tab.session.conversation_artifacts());
+        paths.extend(artifacts.filter_map(|path| path.parent().map(PathBuf::from)));
+    }
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 fn native_lineages_share(one: &SessionLineage, other: &SessionLineage) -> bool {

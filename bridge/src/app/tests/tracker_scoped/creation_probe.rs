@@ -16,8 +16,11 @@
 //!   of C's repository, is in flight: the narrowed cut still sees it and
 //!   refuses. (A pending workspace deletion keeps A's ask save on Device, so
 //!   this case releases A before the creation runs.)
+//! - **Cut first.** The reverse order: while a cut of C's repository holds
+//!   its source-sync leases, deleting the workspace in project D refuses.
 
 use super::super::project_agent::added_project;
+use super::super::workflow::lifecycle_offlock::frame_on_a_thread as frame;
 use super::super::{req, tracker, SessionSender};
 use super::{add_pending_ask, ask_pending, scoped_tracker_handler, start_creation_worker};
 use crate::api::writes::WriteMetadata;
@@ -121,6 +124,55 @@ fn creation_beside_a_removal_of_its_shared_repository_refuses() {
     );
     assert_eq!(move_reply["ok"], true, "{move_reply}");
     assert_eq!(dismissal["ok"], true, "{dismissal}");
+}
+
+/// Cut first: a workspace cut of C's repository holds its source-sync
+/// leases, so deleting a workspace on a linked checkout of that repository
+/// (project D) refuses until the creation has finished.
+#[test]
+fn removal_beside_a_cut_of_its_shared_repository_refuses() {
+    let home = tempfile::tempdir().unwrap();
+    let (repo, mut app, _project) = tracker::tracked(home.path());
+    let other = crate::git_fixture::init_repo_named(repo.path(), "other");
+    let other = std::fs::canonicalize(other).unwrap();
+    let removed = workspace_on_a_linked_checkout(&mut app, &other, home.path());
+    let project_c = added_project(&mut app, &other);
+    let state = app.shared();
+    let (gate, cut) = OffLockGate::new();
+    state.lock().unwrap().off_lock_workspace_prepared_gate = Some(gate);
+    let created = frame(
+        &state,
+        "probe-cut",
+        "workspace.create",
+        json!({"project_id": project_c, "name": "Cut first", "isolation": "worktree"}),
+    );
+    cut.wait_for_arrival();
+    let refused = frame(
+        &state,
+        "probe-refused-removal",
+        "workspace.delete",
+        json!({"workspace_id": removed}),
+    )
+    .recv_timeout(WAIT)
+    .expect("the deletion answers while the cut is parked");
+    cut.release();
+    let created = created.recv_timeout(WAIT).expect("the creation answers");
+    let deleted = frame(
+        &state,
+        "probe-removal",
+        "workspace.delete",
+        json!({"workspace_id": removed}),
+    )
+    .recv_timeout(WAIT)
+    .expect("the deletion answers");
+
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused.to_string().contains(crate::reclaim::BUSY),
+        "the removal must see the cut's lease on its repository: {refused}"
+    );
+    assert_eq!(created["ok"], true, "{created}");
+    assert_eq!(deleted["ok"], true, "{deleted}");
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -383,7 +435,7 @@ struct ParkedRemoval {
 fn start_removal(state: &Arc<AppMutex>, workspace: &str) -> ParkedRemoval {
     let (gate, handle) = OffLockGate::new();
     state.lock().unwrap().off_lock_gate = Some(gate);
-    let reply = super::super::workflow::lifecycle_offlock::frame_on_a_thread(
+    let reply = frame(
         state,
         "probe-removal",
         "workspace.delete",

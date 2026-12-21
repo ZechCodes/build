@@ -223,11 +223,11 @@ fn listed_models(models: &[Value]) -> Option<Vec<ListedModel>> {
         // that entry govern the pin. The alias keeps its own capabilities.
         let pinned = advertised
             .iter()
-            .find(|entry| {
-                entry.value == id && concrete_model(entry.value, entry.resolved_model) == Some(id)
-            })
+            .find(|entry| entry.value == id)
             .unwrap_or(info);
-        add_model(&mut listed, id, None, label, pinned.efforts());
+        if concrete_model(pinned.value, pinned.resolved_model) == Some(id) {
+            add_model(&mut listed, id, None, label, pinned.efforts());
+        }
     }
     (!listed.is_empty()).then_some(listed)
 }
@@ -257,10 +257,16 @@ fn concrete_model<'a>(value: &'a str, resolved: Option<&'a str>) -> Option<&'a s
     }
     // Other aliases (including [1m] and provider-specific variants) can
     // have different launch semantics from the plain resolved model.
-    if matches!(value, "opus" | "sonnet" | "haiku" | "fable") {
-        return resolved.filter(|id| is_concrete(id));
+    if !matches!(value, "opus" | "sonnet" | "haiku" | "fable") {
+        return None;
     }
-    None
+    resolved.filter(|id| {
+        is_concrete(id)
+            && id
+                .strip_prefix("claude-")
+                .and_then(|id| id.strip_prefix(value))
+                .is_some_and(|version| version.starts_with('-'))
+    })
 }
 
 fn is_concrete(id: &str) -> bool {

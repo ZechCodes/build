@@ -154,6 +154,10 @@ for (const scope of ["device", "project", "workspace"]) {
         expect(await codex.effective.innerText()).not.toMatch(/\d/);
         if (scope !== "device") expect(await codex.inherit.innerText()).toContain("150k tokens");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        const outline = (row) => row.harness.evaluate((button) => getComputedStyle(button).boxShadow);
+        await page.mouse.move(0, 0);
+        await page.waitForFunction(() => document.getAnimations().length === 0);
+        expect(await outline(codex)).not.toBe(await outline(harnessRow(page, "pi")));
         await captureLayout(page, `harness-default-${scope}-${size}.png`);
 
         await page.evaluate(() => window.__standEditor());

@@ -21,7 +21,8 @@ async function savedMenuOpen(page) {
     const last = window.__menuSettingsAsked.at(-1);
     if (!last) return true;
     const limit = last.max_context_tokens;
-    const id = limit === null ? "compact:default" : `compact:${limit}`;
+    const names = { null: "default", harness_default: "harness" };
+    const id = `compact:${names[limit] ?? limit}`;
     return document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === id;
   });
   await settled(page);
@@ -287,8 +288,8 @@ it.each([["phone", 320], ["desktop", 1180]])("chooses Harness default under a nu
     await page.keyboard.press("ArrowRight");
     expect(await word(page)).toBe("Harness default");
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === "compact:harness");
-    await settled(page);
+    await page.waitForFunction(() => window.__menuSettingsAnswered.length === 1);
+    await savedMenuOpen(page);
     expect(await asked()).toEqual(["harness_default"]);
     expect(await page.locator('[data-group="compact"] .mt').textContent()).toBe("Harness default");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -302,8 +303,8 @@ it.each([["phone", 320], ["desktop", 1180]])("chooses Harness default under a nu
     await slider.focus();
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === "compact:150000");
-    await settled(page);
+    await page.waitForFunction(() => window.__menuSettingsAnswered.length === 2);
+    await savedMenuOpen(page);
     expect(await asked()).toEqual(["harness_default", 150000]);
   }, { width, height: 840 });
 });

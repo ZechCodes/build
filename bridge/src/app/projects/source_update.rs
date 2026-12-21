@@ -9,8 +9,8 @@
 //! a remote change when it still named the source's old `origin`.
 
 use super::scoped_source_edit::SourceEditOperation;
-use super::{canonical_source_path, ProjectSource, ResolvedProjectSource};
-use crate::app::{expand_tilde, require_str, AppMutex, AppState};
+use super::{canonical_source_path, resolve_source_move, ProjectSource, ResolvedProjectSource};
+use crate::app::{require_str, AppMutex, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::remote_url::usable_remote_url;
 use crate::workspace::TopologyRevision;
@@ -231,7 +231,7 @@ impl AppState {
         index: usize,
         path: &str,
     ) -> Result<PathBuf, String> {
-        let candidate = canonical_source_path(&expand_tilde(path.trim()))?;
+        let candidate = resolve_source_move(path)?;
         self.validate_secret_source(&candidate)?;
         self.refuse_source_directory_claim(&candidate)?;
         if candidate == source.path {

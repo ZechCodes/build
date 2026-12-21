@@ -255,9 +255,12 @@ struct EditRound {
 }
 
 impl EditRound {
-    /// Device writers that archive, delete or mark the lifecycle dirty exclude
-    /// this grant and publish before they release it, so the latest context
-    /// read under the grant is current for these checks.
+    /// Writers that archive, delete or move task ownership exclude this grant
+    /// and publish before they release it, so the latest context read under
+    /// the grant is current for these checks. A source edit may mark the
+    /// lifecycle dirty holding only its member projects: it excludes moves in
+    /// those projects and changes none of these facts for any other, and a
+    /// move admitted after its mark takes the locked route.
     fn admit(
         state: &AppMutex,
         grant: &Reservation,

@@ -4,8 +4,8 @@ use crate::app::projects::source_update::{
     checked_source_edit, remote_mutation_paths, source_update_paths, ObservedSourceUpdate,
     SerializedSourceUpdate, SourceEdit, SourceUpdateScope,
 };
-use crate::app::projects::{canonical_source_path, ProjectSource};
-use crate::app::{expand_tilde, require_str, AppState};
+use crate::app::projects::{resolve_source_move, ProjectSource};
+use crate::app::{require_str, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::workspace::TopologyRevision;
 use serde_json::{json, Value};
@@ -156,7 +156,7 @@ impl AppState {
         source: &ProjectSource,
         path: &str,
     ) -> Result<std::path::PathBuf, String> {
-        let candidate = canonical_source_path(&expand_tilde(path.trim()))?;
+        let candidate = resolve_source_move(path)?;
         self.validate_environment_source_path(id, Some(&source.id), &candidate)?;
         if candidate == source.path {
             return Ok(candidate);

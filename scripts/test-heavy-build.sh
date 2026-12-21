@@ -461,7 +461,8 @@ for query in -vV -V --version "--print=sysroot" "--print sysroot"; do
         fail "the rustc guard lets cargo's '$query' query through" "exit $status: $(cat "$WORK/out")"
     fi
 done
-for compiling in "--print=native-static-libs" "--print=link-args" "--print=sysroot --emit=link"; do
+for compiling in "--print=native-static-libs" "--print=link-args" "--print=sysroot --emit=link" \
+    "--print=sysroot=out.txt" "--print sysroot=out.txt"; do
     reset_machine
     rm -f "$WORK/ran"
     # shellcheck disable=SC2086 # some cases are two arguments
@@ -477,13 +478,21 @@ gated_rustc() {
     status=0
     run_gate "$GUARD" sh -c "touch '$WORK/ran'" "$@" || status=$?
 }
+# Each case is one or two rustc arguments, split on '|' so paths may hold spaces.
+gated_rustc_case() {
+    gc_ifs=$IFS; IFS='|'
+    # shellcheck disable=SC2086 # split on '|' only
+    set -- $1
+    IFS=$gc_ifs
+    gated_rustc src/lib.rs --crate-name demo "$@"
+}
 off="$WORK/elsewhere"
-for redirect in "--out-dir $off/deps" "--out-dir=$off/deps" "-o $off/bin" "-o$off/bin" \
-    "-C incremental=$off/inc" "-Cincremental=$off/inc" "--codegen=incremental=$off/inc" \
-    "--emit=dep-info,link=$off/bin" "--emit metadata=$WORK/heavy-real/m,link=$off/bin"; do
+for redirect in "--out-dir|$off/deps" "--out-dir=$off/deps" "-o|$off/bin" "-o$off/bin" \
+    "-C|incremental=$off/inc" "-Cincremental=$off/inc" "--codegen=incremental=$off/inc" \
+    "--emit=dep-info,link=$off/bin" "--emit|metadata=$WORK/heavy-real/m,link=$off/bin" \
+    "--print|sysroot=$off/sysroot.txt"; do
     reset_machine
-    # shellcheck disable=SC2086 # each case is one or two arguments
-    gated_rustc src/lib.rs $redirect
+    gated_rustc_case "$redirect"
     expect_refused "gated rustc refuses off-drive output '$redirect'" "$status" 78 "is not on the policy drive"
 done
 
@@ -493,11 +502,10 @@ gated_rustc src/lib.rs @args.txt
 expect_refused "gated rustc reads @argfiles for off-drive output" "$status" 78 "is not on the policy drive"
 
 on="$WORK/heavy-real/cargo-target/source/checkout"
-for redirect in "--out-dir $on/debug/deps" "-o $on/debug/demo" "-C incremental=$on/debug/incremental" \
-    "--emit=dep-info,metadata,link" "--emit=link=$on/debug/demo" "-C opt-level=0"; do
+for redirect in "--out-dir|$on/debug/deps" "-o|$on/debug/demo" "-C|incremental=$on/debug/incremental" \
+    "--emit=dep-info,metadata,link" "--emit=link=$on/debug/demo" "-C|opt-level=0"; do
     reset_machine
-    # shellcheck disable=SC2086 # each case is one or two arguments
-    gated_rustc src/lib.rs --crate-name demo $redirect
+    gated_rustc_case "$redirect"
     if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
         pass "gated rustc writes to the policy drive: '$redirect'"
     else

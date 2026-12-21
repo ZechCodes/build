@@ -247,7 +247,8 @@ acquire_lock_and_rerun() {
 # True for the questions cargo asks rustc before compiling anything (its
 # version, sysroot, target info). rustc answers those and writes nothing, so
 # cargo metadata and IDE project loading work ungated. The two print requests
-# that only come from a real link, and any --emit or -o, count as compiling.
+# that only come from a real link, a print to a file (KIND=PATH), and any
+# --emit or -o count as compiling.
 rustc_query_only() {
     shift
     rq_query=0
@@ -260,7 +261,7 @@ rustc_query_only() {
         case "$rq_arg" in
             -vV | -V | --version) rq_query=1 ;;
             --print) rq_print_next=1 ;;
-            --print=native-static-libs* | --print=link-args*) return 1 ;;
+            --print=native-static-libs* | --print=link-args* | --print=*=*) return 1 ;;
             --print=*) rq_query=1 ;;
             --emit | --emit=* | -o | -o?*) return 1 ;;
         esac

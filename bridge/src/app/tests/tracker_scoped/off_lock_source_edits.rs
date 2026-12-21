@@ -135,11 +135,16 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
     assert_eq!(applied, Ok(()));
     assert!(dirty, "the edit marks the device lifecycle dirty");
 
-    // Admitted after the mark: the locked route waits for the edit.
+    // Admitted after the mark: the locked route parks behind the edit's
+    // grant. Nothing waits on the scope table until the late move arrives,
+    // and an off-lock move leaves no waiter, so two queued waiters show the
+    // late move parked before it could commit.
     let late_move = spawn_move(&handler, &late);
     leave.send(()).unwrap();
-    assert!(
-        !eventually(Duration::from_millis(300), || late_status() == "done"),
+    state.scopes().wait_for_queue_len(2);
+    assert_ne!(
+        late_status(),
+        "done",
         "a move admitted on a dirty lifecycle ran beside the edit"
     );
     // The early move's notices see the dirty lifecycle and wait for the

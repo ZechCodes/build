@@ -902,12 +902,12 @@ exclude the grant and publish before releasing it. A manual source edit can
 mark the lifecycle dirty while it holds only its member projects. It excludes
 moves in those projects, changes none of the facts a move elsewhere reads, and
 any move admitted after its mark takes the locked route. The affected set
-comes from the published workspace-to-project map and task owners. Identities are captured from the
-edit's own SQL snapshot plus the published live overlay, as reads derive
-them. A roster change whose save failed therefore reaches neither. Anything
-the context cannot clear, including a move naming another guarded address,
-takes the locked route, which checks under exclusive Device. The task row
-version advances on every SQLite update, including dependency and
+comes from the published workspace-to-project map and task owners. Identities
+are captured from the edit's own SQL snapshot plus the published live overlay,
+as reads derive them. A roster change whose save failed therefore reaches
+neither. Anything the context cannot clear, including a move naming another
+guarded address, takes the locked route, which checks under exclusive Device.
+The task row version advances on every SQLite update, including dependency and
 reconciliation writes. A whole-row writer checks that version in its
 transaction before saving.
 
@@ -3629,16 +3629,17 @@ writer exclusion after the final reclaim check and keeps it through settlement.
 Work with unresolved ownership keeps its device-wide lease. Source edit
 admission and settlement each reserve every project the source reaches: the
 owner of a project's own source, or every member of the environment that
-shares an inherited one. Each section resolves the reach again under its
-guard and widens the grant until it covers it, and settlement keeps the
-projects admission reserved. A remote change, an unknown project, environment
-or source, an environment with no members, or a workspace outside the reach
-that uses the source path or the resolved folder it moves to keeps exclusive
-Device, as does a reach that keeps moving after three attempts. A registry reconcile at settlement still waits
-for every registry job, as under Device. The Git and configuration probes run
-outside the reservation, and an inherited edit keeps the source-move fences
-for every member through that off-lock work. The routed dispatch and its
-final settlement around these sections still take Device.
+shares an inherited one. Each section resolves the reach again under its guard
+and widens the grant until it covers it, and settlement keeps the projects
+admission reserved. A remote change, an unknown project, environment or
+source, an environment with no members, or a workspace outside the reach that
+uses the source path or the resolved folder it moves to keeps exclusive
+Device, as does a reach that keeps moving after three attempts. A registry
+reconcile at settlement still waits for every registry job, as under Device.
+The Git and configuration probes run outside the reservation, and an inherited
+edit keeps the source-move fences for every member through that off-lock work.
+The routed dispatch and its final settlement around these sections still take
+Device.
 
 Deferred workspace writers publish their own manifests at settlement. While a
 writer is in flight, a registry reload preserves the previously published row

@@ -450,7 +450,11 @@ impl Readings {
             .entry(binary)
             .or_default()
             .probe = Some(probe);
-        let mut reading = reader.read(binary);
+        let mut reading = if ends_ask {
+            reader.read(binary)
+        } else {
+            reader.read_for_refusal(binary)
+        };
         self.update_claude_account(binary);
         if binary == "claude" && self.claude_account.is_some() {
             let entries = self.entries.lock().unwrap();

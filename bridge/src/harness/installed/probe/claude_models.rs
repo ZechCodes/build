@@ -37,26 +37,39 @@ pub static CLAUDE_MODELS: ClaudeModels = ClaudeModels;
 
 impl CliProbe for ClaudeModels {
     fn read(&self, binary: &str) -> CliReading {
-        if !cfg!(target_os = "linux") {
-            return CliReading::default();
-        }
-        let Some(cli) = executable::identify(binary) else {
-            return CliReading::default();
-        };
-        let Some(binary) = cli.path().to_str() else {
-            return CliReading::default();
-        };
-        let sandbox = executable::identify("/usr/bin/bwrap");
-        read(
+        read_isolated(
             binary,
-            sandbox.as_ref().and_then(|sandbox| sandbox.path().to_str()),
             crate::harness::installed::claude_account::current().is_some(),
         )
+    }
+
+    fn read_for_refusal(&self, binary: &str) -> CliReading {
+        // The spawn gate only needs the curated minimum. An already-running
+        // background initialization remains the sole model-list probe.
+        read_isolated(binary, false)
     }
 
     fn needs_retry(&self, reading: &CliReading) -> bool {
         reading.listed.as_ref().is_none_or(Vec::is_empty)
     }
+}
+
+fn read_isolated(binary: &str, discover: bool) -> CliReading {
+    if !cfg!(target_os = "linux") {
+        return CliReading::default();
+    }
+    let Some(cli) = executable::identify(binary) else {
+        return CliReading::default();
+    };
+    let Some(binary) = cli.path().to_str() else {
+        return CliReading::default();
+    };
+    let sandbox = executable::identify("/usr/bin/bwrap");
+    read(
+        binary,
+        sandbox.as_ref().and_then(|sandbox| sandbox.path().to_str()),
+        discover,
+    )
 }
 
 fn read(binary: &str, sandbox: Option<&str>, discover: bool) -> CliReading {

@@ -21,6 +21,12 @@ pub trait CliProbe: Send + Sync {
     /// answers in words Build cannot read, reads as knowing nothing.
     fn read(&self, binary: &str) -> CliReading;
 
+    /// Evidence for the off-RPC spawn refusal. Model discovery and the
+    /// version check may have different costs for the same harness.
+    fn read_for_refusal(&self, binary: &str) -> CliReading {
+        self.read(binary)
+    }
+
     /// Whether this answer failed to learn what the probe asks for and
     /// should be asked again sooner than a successful answer.
     fn needs_retry(&self, reading: &CliReading) -> bool {

@@ -4,7 +4,7 @@
 //! clone sits on [`AppMutex`](super::AppMutex) outside its lock, so a caller
 //! can reach any of them without queueing for the device.
 use crate::notify::NotifyThrottle;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
@@ -15,6 +15,7 @@ struct Signals {
     notify_throttle: Mutex<NotifyThrottle>,
     stall_sweep_wakeup: Arc<tokio::sync::Notify>,
     review_verdict_poll_after: AtomicI64,
+    lifecycle_settle_deferred: AtomicBool,
 }
 
 impl DeviceSignals {
@@ -44,6 +45,19 @@ impl DeviceSignals {
         self.0
             .review_verdict_poll_after
             .store(next, Ordering::Release);
+    }
+
+    /// A narrow grant left the device lifecycle dirty for a Device settle.
+    pub(crate) fn defer_lifecycle_settle(&self) {
+        self.0
+            .lifecycle_settle_deferred
+            .store(true, Ordering::Release);
+    }
+
+    pub(crate) fn take_deferred_lifecycle_settle(&self) -> bool {
+        self.0
+            .lifecycle_settle_deferred
+            .swap(false, Ordering::AcqRel)
     }
 }
 

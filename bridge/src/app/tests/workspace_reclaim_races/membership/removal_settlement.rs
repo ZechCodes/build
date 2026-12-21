@@ -373,3 +373,93 @@ fn merged_finish_admission_waits_for_a_grant_on_a_task_it_completes() {
     let done = fixture.store.load_tracker_task(&task).unwrap().unwrap();
     assert!(done.is_finished(), "{done:?}");
 }
+
+struct QuietSink;
+impl crate::execution::session::ReplySink for QuietSink {
+    fn try_send(
+        &self,
+        _: crate::execution::session::EncodedEvent,
+    ) -> Result<(), crate::execution::session::DeliveryError> {
+        Ok(())
+    }
+}
+
+/// A merged Done releases the app mutex while it waits for its project. A
+/// request cancelled in that wait is refused after the relock and removes
+/// nothing.
+#[test]
+fn merged_finish_admission_refuses_a_request_cancelled_while_it_widens() {
+    use crate::execution::session::{ClientSessions, Opening, VerifiedCaller};
+    let fixture = Fixture::new();
+    let (root, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let project = {
+        let mut app = fixture.state.lock().unwrap();
+        let project = app
+            .workspaces
+            .get(&fixture.root)
+            .unwrap()
+            .project_id
+            .clone();
+        let run = app.handle(req(
+            "workspace.ensure_conversation",
+            json!({"workspace_id": fixture.root}),
+        ))["result"]["run_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        app.runs.get_mut(&run).unwrap().run.state = crate::run::RunState::Merged;
+        project
+    };
+    let sessions = ClientSessions::new("removal-liveness");
+    let session = sessions
+        .open(VerifiedCaller::verified_relay("device", Opening::new()))
+        .unwrap();
+    let request = sessions
+        .request(&session, Arc::new(QuietSink), None)
+        .unwrap();
+    let sender = SessionSender::from_request(&request);
+    let method = "workspace.finish";
+    assert!(sender.method_is_live(method));
+    let timer = fixture.clock.frame(method);
+    let params = json!({"workspace_id": fixture.root});
+    let app = crate::app::rpc::route_guard(&fixture.state, &timer, method, &params).unwrap();
+    assert!(!app
+        .reservation()
+        .covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    let state = fixture.state.clone();
+    let cancel = request.cancellation().clone();
+    let holder = std::thread::spawn(move || {
+        let held = state
+            .scopes()
+            .reserve(
+                "test.project",
+                ScopeSet::builder()
+                    .exclusive(&OwnerChain::project(&project), ScopeLevel::Project)
+                    .build(),
+                None,
+            )
+            .unwrap();
+        cancel.cancel();
+        drop(held);
+    });
+    fixture.state.scopes().wait_for_queue_len(1);
+
+    let route = crate::app::workspaces::scoped::route(method).unwrap();
+    let (result, deferred) = route(&fixture.state, &timer, app, method, &params, &sender);
+    holder.join().unwrap();
+    assert!(
+        deferred.is_none(),
+        "removal job claimed for a cancelled request"
+    );
+    let refusal = result.unwrap_err();
+    assert!(
+        refusal
+            .message()
+            .contains("request authorization has ended"),
+        "{}",
+        refusal.message()
+    );
+    assert!(root.exists() && checkout.is_dir());
+    let app = fixture.state.lock().unwrap();
+    assert!(app.workspaces.get(&fixture.root).is_some());
+}

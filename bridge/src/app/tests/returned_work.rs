@@ -30,7 +30,7 @@ fn a_git_verb_returns_its_git() {
     let reply = state
         .git_status(&json!({ "project_id": project_id }))
         .expect("git.status resolves its checkout");
-    assert_returned(&state, "git.status", reply.into());
+    assert_returned(&state, "git.status", reply);
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn a_file_verb_returns_its_file_work() {
     let reply = state
         .fs_mkdir(&json!({ "parent": parent.path(), "name": "made" }))
         .expect("fs.mkdir captures its host folder");
-    assert_returned(&state, "fs.mkdir", reply.into());
+    assert_returned(&state, "fs.mkdir", reply);
 }
 
 #[test]
@@ -55,5 +55,5 @@ fn a_lifecycle_verb_returns_its_worktree_work() {
             "instruction": "returned work",
         }))
         .expect("branch.dispatch reserves its checkout");
-    assert_returned(&state, "branch.dispatch", reply.into());
+    assert_returned(&state, "branch.dispatch", reply);
 }

@@ -937,7 +937,13 @@ impl AppState {
         // type along with the work instead: it is checked when the real value
         // lands. A verb not yet returning its work parks it in the slot.
         let deferred = match work {
-            Some(work) => Some(self.claim_deferred(work, crate::api::v1::result_check(method))),
+            Some(work) => {
+                debug_assert!(
+                    self.deferred_work.is_none(),
+                    "a verb returned work and parked more"
+                );
+                Some(self.claim_deferred(work, crate::api::v1::result_check(method)))
+            }
             None => self.take_deferred(),
         };
         self.settle_device_lifecycle();

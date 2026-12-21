@@ -125,8 +125,25 @@ verify_headroom() {
 # human-readable path. Two checkouts that share both names share a target,
 # which is safe because the lock serializes them.
 checkout_key() {
+    if [ -n "${BUILD_HEAVY_CHECKOUT_KEY+set}" ]; then
+        printf '%s\n' "$BUILD_HEAVY_CHECKOUT_KEY"
+        return
+    fi
     ck_top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
     printf '%s/%s\n' "$(basename -- "$(dirname -- "$ck_top")")" "$(basename -- "$ck_top")"
+}
+
+# A caller without a checkout of its own (buildctl's temporary worktree) names
+# its target as <group>/<name>. It must stay one level below cargo-target.
+require_valid_checkout_key() {
+    [ -n "${BUILD_HEAVY_CHECKOUT_KEY+set}" ] || return 0
+    case "$BUILD_HEAVY_CHECKOUT_KEY" in
+        . | .. | ./* | ../* | */. | */..) rk_valid=no ;;
+        *) rk_valid=yes ;;
+    esac
+    [ "$rk_valid" = yes ] &&
+        printf '%s\n' "$BUILD_HEAVY_CHECKOUT_KEY" | grep -qxE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+' ||
+        refuse "$EX_CONFIG" "BUILD_HEAVY_CHECKOUT_KEY '$BUILD_HEAVY_CHECKOUT_KEY' must be <group>/<name> of letters, digits, '.', '_' or '-'"
 }
 
 output_paths() {
@@ -176,6 +193,8 @@ export_environment() {
     CARGO_PROFILE_TEST_DEBUG=line-tables-only
     export CARGO_TARGET_DIR BUILD_HEAVY_CARGO_TARGET_DIR TMPDIR npm_config_cache \
         CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG
+    # These outrank CARGO_TARGET_DIR's defaults for intermediate output.
+    unset CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
 }
 
 process_parent() {
@@ -249,6 +268,77 @@ rustc_query_only() {
     [ "$rq_query" = 1 ]
 }
 
+# A path rustc would write need not exist yet; its nearest existing ancestor
+# decides the filesystem.
+require_destination_on_policy_drive() {
+    rd_path=$1
+    case "$rd_path" in
+        /*) ;;
+        *) rd_path="$PWD/$rd_path" ;;
+    esac
+    while [ ! -e "$rd_path" ] && [ ! -L "$rd_path" ]; do
+        rd_path=$(dirname -- "$rd_path")
+    done
+    require_existing_on_policy_drive "$rd_path"
+}
+
+require_codegen_output() {
+    case "$1" in
+        incremental=*) require_destination_on_policy_drive "${1#incremental=}" ;;
+    esac
+}
+
+# --emit kinds may each carry =PATH; --print KIND=PATH writes a file too.
+require_emit_outputs() {
+    re_rest="$1,"
+    while [ -n "$re_rest" ]; do
+        re_item=${re_rest%%,*}
+        re_rest=${re_rest#*,}
+        case "$re_item" in
+            *=*) require_destination_on_policy_drive "${re_item#*=}" ;;
+        esac
+    done
+}
+
+# One rustc argument. RO_NEXT carries a flag whose value is the next argument.
+require_rustc_arg_on_drive() {
+    ra_next=${RO_NEXT:-}
+    RO_NEXT=
+    case "$ra_next" in
+        path) require_destination_on_policy_drive "$1"; return ;;
+        codegen) require_codegen_output "$1"; return ;;
+        emit) require_emit_outputs "$1"; return ;;
+    esac
+    case "$1" in
+        --out-dir | -o) RO_NEXT=path ;;
+        -C | --codegen) RO_NEXT=codegen ;;
+        --emit | --print) RO_NEXT=emit ;;
+        --out-dir=*) require_destination_on_policy_drive "${1#--out-dir=}" ;;
+        -o?*) require_destination_on_policy_drive "${1#-o}" ;;
+        --codegen=*) require_codegen_output "${1#--codegen=}" ;;
+        -C?*) require_codegen_output "${1#-C}" ;;
+        --emit=* | --print=*) require_emit_outputs "${1#*=}" ;;
+        @?*) require_rustc_argfile_on_drive "${1#@}" ;;
+    esac
+}
+
+require_rustc_argfile_on_drive() {
+    [ -r "$1" ] || refuse "$EX_CONFIG" "cannot read rustc argument file $1"
+    while IFS= read -r rf_arg || [ -n "$rf_arg" ]; do
+        require_rustc_arg_on_drive "$rf_arg"
+    done < "$1"
+}
+
+# Holding the lock does not place output: cargo --target-dir, a build-dir in
+# a cargo config, or a script's own flags reach rustc as these paths.
+require_rustc_outputs_on_drive() {
+    shift
+    RO_NEXT=
+    for ro_arg do
+        require_rustc_arg_on_drive "$ro_arg"
+    done
+}
+
 # rustc-wrapper mode: without a policy this machine is not managed and rustc
 # runs untouched; with one, only a compile inside the gate may run.
 guard_rustc() {
@@ -256,7 +346,10 @@ guard_rustc() {
     ! rustc_query_only "$@" || exec "$@"
     load_policy
     verify_drive
-    inside_gate && exec "$@"
+    if inside_gate; then
+        require_rustc_outputs_on_drive "$@"
+        exec "$@"
+    fi
     refuse "$EX_CONFIG" "this machine has a heavy-build policy; run cargo through scripts/heavy-build.sh (docs/heavy-builds.md)"
 }
 
@@ -267,6 +360,7 @@ main() {
         guard_rustc "$@"
     fi
     load_policy
+    require_valid_checkout_key
     verify_drive
     if inside_gate; then
         run_locked "$@"

@@ -373,6 +373,35 @@ else
     fail "build-bridge.sh keeps bridge/target outside the gate" "got '$got': $(cat "$WORK/out")"
 fi
 
+# Cargo's own build-directory settings would move intermediate output off the
+# gated target; the gate drops them so build-dir follows the target.
+reset_machine
+status=0
+CARGO_BUILD_TARGET_DIR="$WORK/elsewhere/t" CARGO_BUILD_BUILD_DIR="$WORK/elsewhere/b" \
+    run_gate sh -c "$(record_command)" || status=$?
+if [ "$status" -eq 0 ] && ! grep -q '^CARGO_BUILD_TARGET_DIR=\|^CARGO_BUILD_BUILD_DIR=' "$WORK/env.out"; then
+    pass "inherited cargo target and build-dir overrides are dropped"
+else
+    fail "inherited cargo target and build-dir overrides are dropped" "exit $status: $(grep '^CARGO_BUILD_' "$WORK/env.out" 2>/dev/null)"
+fi
+
+# A caller with no git checkout of its own (buildctl's temporary worktree)
+# names a stable target instead.
+reset_machine
+status=0
+BUILD_HEAVY_CHECKOUT_KEY=buildctl/dev run_gate sh -c "$(record_command)" || status=$?
+if [ "$status" -eq 0 ] && [ "$(env_value CARGO_TARGET_DIR)" = "$WORK/heavy-real/cargo-target/buildctl/dev" ]; then
+    pass "BUILD_HEAVY_CHECKOUT_KEY names the gated target"
+else
+    fail "BUILD_HEAVY_CHECKOUT_KEY names the gated target" "exit $status: $(env_value CARGO_TARGET_DIR)"
+fi
+for bad_key in ../escape a/../b a/b/c . a/. "a b/c" "/abs/x" ""; do
+    reset_machine
+    status=0
+    BUILD_HEAVY_CHECKOUT_KEY=$bad_key run_gate sh -c "$(record_command)" || status=$?
+    expect_refused "BUILD_HEAVY_CHECKOUT_KEY '$bad_key' is refused" "$status" 78 "BUILD_HEAVY_CHECKOUT_KEY"
+done
+
 # --- direct cargo: the repo's rustc-wrapper guard ---------------------------------
 # .cargo/config.toml makes cargo run every rustc through rustc-guard.sh. It must
 # refuse an ungated compile on a machine with a policy, and stay out of the way
@@ -439,6 +468,55 @@ for compiling in "--print=native-static-libs" "--print=link-args" "--print=sysro
     status=0; probe_guard src/lib.rs $compiling || status=$?
     expect_refused "the rustc guard refuses '$compiling', which compiles" "$status" 78 "scripts/heavy-build.sh"
 done
+
+# Inside the gate, holding the lock is not enough: every path rustc would
+# write (cargo's --target-dir and build-dir land in --out-dir, -o,
+# -C incremental and --emit kind=path) must be on the policy drive too.
+gated_rustc() {
+    rm -f "$WORK/ran"
+    status=0
+    run_gate "$GUARD" sh -c "touch '$WORK/ran'" "$@" || status=$?
+}
+off="$WORK/elsewhere"
+for redirect in "--out-dir $off/deps" "--out-dir=$off/deps" "-o $off/bin" "-o$off/bin" \
+    "-C incremental=$off/inc" "-Cincremental=$off/inc" "--codegen=incremental=$off/inc" \
+    "--emit=dep-info,link=$off/bin" "--emit metadata=$WORK/heavy-real/m,link=$off/bin"; do
+    reset_machine
+    # shellcheck disable=SC2086 # each case is one or two arguments
+    gated_rustc src/lib.rs $redirect
+    expect_refused "gated rustc refuses off-drive output '$redirect'" "$status" 78 "is not on the policy drive"
+done
+
+reset_machine
+printf '%s\n' --crate-name demo --out-dir "$off/deps" > "$WORK/source/checkout/args.txt"
+gated_rustc src/lib.rs @args.txt
+expect_refused "gated rustc reads @argfiles for off-drive output" "$status" 78 "is not on the policy drive"
+
+on="$WORK/heavy-real/cargo-target/source/checkout"
+for redirect in "--out-dir $on/debug/deps" "-o $on/debug/demo" "-C incremental=$on/debug/incremental" \
+    "--emit=dep-info,metadata,link" "--emit=link=$on/debug/demo" "-C opt-level=0"; do
+    reset_machine
+    # shellcheck disable=SC2086 # each case is one or two arguments
+    gated_rustc src/lib.rs --crate-name demo $redirect
+    if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
+        pass "gated rustc writes to the policy drive: '$redirect'"
+    else
+        fail "gated rustc writes to the policy drive: '$redirect'" "exit $status: $(cat "$WORK/out")"
+    fi
+done
+
+reset_machine
+printf '%s\n' --out-dir "$on/debug/deps" > "$WORK/source/checkout/args.txt"
+gated_rustc src/lib.rs @args.txt
+if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
+    pass "gated rustc accepts an @argfile that stays on the drive"
+else
+    fail "gated rustc accepts an @argfile that stays on the drive" "exit $status: $(cat "$WORK/out")"
+fi
+
+reset_machine
+gated_rustc src/lib.rs @missing-args.txt
+expect_refused "gated rustc refuses an unreadable @argfile" "$status" 78 "cannot read"
 
 reset_machine
 rm -f "$WORK/policy.conf"

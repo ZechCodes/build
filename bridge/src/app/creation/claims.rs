@@ -3,9 +3,14 @@
 //! A section whose saved project key names a live project holds that project
 //! exclusively, so requests on other projects run beside it and a request on
 //! the same project queues behind it. Exclusive Device stays the fallback for
-//! a key that names no live project yet (project and environment creation
-//! before publication) or one that is parked or being deleted, and for the
-//! sections that publish projects and sources, which keep their Device locks.
+//! a key that names no live project (project and environment creation before
+//! publication, or a parked project), and for the sections that publish
+//! projects and sources, which keep their Device locks.
+//!
+//! A project being deleted stays in `projects` until its fence clears, so it
+//! still gets the Project claim. That is safe: deletion takes exclusive
+//! Device, which waits for the claim, and every section re-checks the
+//! deletion and archive fences under its guard.
 //!
 //! Each section reserves on its own. A reservation never spans the Git work
 //! between sections.

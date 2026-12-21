@@ -68,7 +68,11 @@ fn creation_in_the_parked_asks_project_waits_and_later_requests_queue_behind_it(
     let reached_early = probe.creation_gate.has_pending_arrival();
     let committed_early = probe.task_b_status() == "done";
     probe.ask_gate.release();
-    probe.creation_gate.wait_for_arrival();
+    // An early arrival was consumed above; wait only when there was none, so
+    // an over-narrowed claim fails the assertion below, not this wait.
+    if !reached_early {
+        probe.creation_gate.wait_for_arrival();
+    }
     probe.creation_gate.release();
     let finished = probe.creation_finishes();
     let (dismissal, move_reply) = probe.finish(moved);

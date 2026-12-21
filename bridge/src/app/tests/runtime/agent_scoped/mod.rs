@@ -1,5 +1,6 @@
 //! Interleaving tests for scoped agent operations.
 mod deferred_settlement;
+mod tracker_settlement;
 mod lineage;
 mod physical;
 mod reset;

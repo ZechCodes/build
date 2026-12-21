@@ -70,11 +70,14 @@ it("walks with the arrows, takes Enter, and gives focus back on Escape", () => {
   expect(chosen).toHaveBeenCalledWith({ action: "workspaces", projectKey: "dev-1/p1" });
 });
 
-it("shuts on an outside press, a scroll, a repaint that drops the project, and a hidden pane", () => {
+it("shuts on an outside press, a scroll that moves the ⋯, a repaint that drops the project, and a hidden pane", () => {
   tools().click();
   document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   expect(menu()).toBeNull();
   tools().click();
+  list.dispatchEvent(new Event("scroll"));
+  expect(menu()).not.toBeNull();
+  tools().getBoundingClientRect = () => new DOMRect(0, -40, 30, 30);
   list.dispatchEvent(new Event("scroll"));
   expect(menu()).toBeNull();
   tools().click();

@@ -180,6 +180,52 @@ it.each([1280, 390, 320])("opens a project's actions as a menu over the list at 
   }, { width, height: mobile ? 640 : 720, hasTouch: mobile });
 }, 30_000);
 
+// Focusing an off-screen ⋯ scrolls it into view, and that scroll's event lands
+// after a prompt Enter has opened the menu (#206).
+it.each([1280, 390])("keeps a menu opened as its button scrolls into view at %ipx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile, Array.from({ length: 16 }, (_, index) => `Extra ${index}`));
+    await groupInboxBy(page, "projects");
+    const scroller = page.locator("#inbox-list .inbox-scroll");
+    const tools = projectGroup(page, "device/Extra 15").locator("[data-project-tools]");
+    const menu = page.locator(".inbox-project-menu");
+    await tools.waitFor({ state: "attached" });
+    await scroller.evaluate(node => { node.scrollTop = 0; });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+    const late = await tools.evaluate(async (button) => {
+      const list = button.closest(".inbox-scroll");
+      const from = list.scrollTop;
+      let openAtScroll = null;
+      const seen = new Promise(done => list.addEventListener("scroll", () => {
+        openAtScroll = Boolean(document.querySelector(".inbox-project-menu"));
+        done();
+      }, { once: true }));
+      button.focus();
+      button.click();
+      const opened = Boolean(document.querySelector(".inbox-project-menu"));
+      await seen;
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return { scrolled: list.scrollTop !== from, opened, openAtScroll };
+    });
+    expect(late).toEqual({ scrolled: true, opened: true, openAtScroll: true });
+    expect(await menu.count()).toBe(1);
+    expect(await tools.getAttribute("aria-expanded")).toBe("true");
+
+    await page.keyboard.press("ArrowDown");
+    expect(await page.evaluate(() => document.activeElement.dataset.action)).toBe("chat");
+    await page.keyboard.press("Escape");
+    expect(await menu.count()).toBe(0);
+    expect(await tools.evaluate(button => button === document.activeElement)).toBe(true);
+
+    await page.keyboard.press("Enter");
+    await menu.waitFor();
+    await scroller.evaluate(node => { node.scrollTop -= 40; });
+    await expect.poll(() => menu.count()).toBe(0);
+  }, { width, height: mobile ? 640 : 720, hasTouch: mobile });
+}, 30_000);
+
 async function chooseProject(page, key) {
   await page.locator("[data-inbox-filter-open]").click();
   await page.locator('[data-inbox-filter=project]').selectOption(key);

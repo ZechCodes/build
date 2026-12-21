@@ -8580,7 +8580,13 @@ name, unread count and time; its second holds where it lives. In both modes an
 open watched task row ends its second line with a menu button, whose checked
 Watch switch (`inboxRowMenu.js`) turns off through the same optimistic task
 watch update and rollback. That menu and the file context menu share
-`popupMenu.js`, which stands on the body so a cache redraw cannot replace it. Compose keeps queued captures and expires its settled capture
+`popupMenu.js`, which stands on the body so a cache redraw cannot replace it.
+Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
+workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
+menus hang from their button through `anchoredMenu.js`. Because the menu is
+outside the list, the choice comes back to the list as an
+`inbox-project-action` event, which `inboxView.js` routes to the project's
+handlers. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page

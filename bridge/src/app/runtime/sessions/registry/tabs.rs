@@ -1,14 +1,207 @@
 //! Shell churn must not rehash the agent registry. Native agent iteration
 //! order breaks ties in legacy checkout views and is part of projection layout;
 //! changing that order would invalidate the next unrelated owner publication.
-use super::{Tab, TabKey};
+//!
+//! Every write also republishes the written entry into [`TabIndex`], in the
+//! same app-mutex critical section, so terminal verbs can read a tab's
+//! handles without joining the scope table's queue.
+use super::{Tab, TabKey, TerminalCleanupCandidate};
+use crate::app::runtime::sessions::TabRole;
+use crate::app::runtime::terminals::{TabAttachment, TabFacts};
+use crate::harness::AgentSession;
+use crate::screen::{ScreenHandle, TerminalHandle};
+use crate::thread::SessionInstance;
+use arc_swap::ArcSwap;
 use std::collections::HashMap;
-use std::ops::Index;
+use std::ops::{Deref, DerefMut, Index};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Tabs {
     agents: HashMap<TabKey, Tab>,
     shells: HashMap<TabKey, Tab>,
+    index: TabIndex,
+}
+
+/// What a terminal verb needs from one registered tab, published so it can
+/// be read without the app mutex. The session and screen are shared handles;
+/// liveness is read from the session itself, as [`Tab::session_is_live`] does.
+pub(in crate::app) struct PublishedTab {
+    pub(in crate::app) wire_id: String,
+    pub(in crate::app) role: TabRole,
+    pub(in crate::app) session: Arc<dyn AgentSession>,
+    pub(in crate::app) session_instance: Option<SessionInstance>,
+    pub(in crate::app) screen: Option<ScreenHandle>,
+    pub(in crate::app) live: bool,
+}
+
+impl PublishedTab {
+    fn of(tab: &Tab) -> Self {
+        Self {
+            wire_id: tab.wire_id(),
+            role: tab.role.clone(),
+            session: Arc::clone(&tab.session),
+            session_instance: tab.session_instance.clone(),
+            screen: tab.screen.clone(),
+            live: tab.live,
+        }
+    }
+
+    /// The same two conjuncts as [`Tab::session_is_live`].
+    pub(in crate::app) fn session_is_live(&self) -> bool {
+        self.live
+            && !matches!(
+                self.session.status(),
+                crate::harness::AgentStatus::Ended { .. }
+            )
+    }
+
+    /// The same capability as [`Tab::terminal_handle`].
+    pub(in crate::app) fn terminal_handle(&self) -> Result<TerminalHandle, String> {
+        TerminalHandle::of(&self.session, &self.screen)
+            .ok_or_else(|| crate::app::no_terminal_here(&self.wire_id))
+    }
+
+    /// The same surface as `SessionRegistry::attachment`.
+    pub(in crate::app) fn attachment(&self) -> Result<TabAttachment, String> {
+        Ok(TabAttachment {
+            facts: TabFacts {
+                term_id: self.wire_id.clone(),
+                live: self.live,
+                provider: match self.role {
+                    TabRole::Agent { provider, .. } => Some(provider),
+                    TabRole::Shell => None,
+                },
+            },
+            terminal: self.terminal_handle()?,
+        })
+    }
+}
+
+/// One publication of every registered tab and waiting screen.
+#[derive(Clone, Default)]
+pub(in crate::app) struct TabSnapshot {
+    tabs: imbl::HashMap<TabKey, Arc<PublishedTab>>,
+    waiting: imbl::HashMap<TabKey, ScreenHandle>,
+}
+
+/// The result of resolving a wire id against one publication.
+pub(in crate::app) enum WireLookup {
+    Unknown,
+    One(Arc<PublishedTab>),
+    /// More than one tab answers to the id; the registry's own first match
+    /// is iteration-order dependent, so the caller takes its locked path.
+    Ambiguous,
+}
+
+impl TabSnapshot {
+    pub(in crate::app) fn by_wire_id(&self, wire_id: &str) -> WireLookup {
+        let mut found = self.tabs.values().filter(|tab| tab.wire_id == wire_id);
+        match (found.next(), found.next()) {
+            (None, _) => WireLookup::Unknown,
+            (Some(tab), None) => WireLookup::One(Arc::clone(tab)),
+            (Some(_), Some(_)) => WireLookup::Ambiguous,
+        }
+    }
+
+    /// Every live and waiting screen, as `SessionRegistry::screen_handles`.
+    pub(in crate::app) fn screen_handles(&self) -> Vec<ScreenHandle> {
+        self.tabs
+            .values()
+            .filter_map(|tab| tab.screen.clone())
+            .chain(self.waiting.values().cloned())
+            .collect()
+    }
+
+    /// As `SessionRegistry::terminal_cleanup_candidates`; each candidate is
+    /// fenced again under the guard before anything is reaped.
+    pub(in crate::app) fn cleanup_candidates(&self) -> Vec<TerminalCleanupCandidate> {
+        self.tabs
+            .iter()
+            .map(|(key, tab)| TerminalCleanupCandidate::Tab {
+                key: key.clone(),
+                role: tab.role.clone(),
+                session: Arc::clone(&tab.session),
+                instance: tab.session_instance.clone(),
+            })
+            .chain(self.waiting.iter().map(|(key, screen)| {
+                TerminalCleanupCandidate::WaitingScreen {
+                    key: key.clone(),
+                    screen: screen.clone(),
+                }
+            }))
+            .collect()
+    }
+}
+
+/// The published tab index. Writers hold the app mutex, so a load-modify-
+/// store needs no compare-and-swap: there is never a second writer.
+#[derive(Clone)]
+pub(in crate::app) struct TabIndex(Arc<ArcSwap<TabSnapshot>>);
+
+impl Default for TabIndex {
+    fn default() -> Self {
+        Self(Arc::new(ArcSwap::from_pointee(TabSnapshot::default())))
+    }
+}
+
+impl TabIndex {
+    pub(in crate::app) fn load(&self) -> Arc<TabSnapshot> {
+        self.0.load_full()
+    }
+
+    fn update(&self, change: impl FnOnce(&mut TabSnapshot)) {
+        let mut next = TabSnapshot::clone(&self.0.load());
+        change(&mut next);
+        self.0.store(Arc::new(next));
+    }
+
+    fn put(&self, key: &TabKey, tab: &Tab) {
+        let published = Arc::new(PublishedTab::of(tab));
+        self.update(|snapshot| {
+            snapshot.tabs.insert(key.clone(), published);
+        });
+    }
+
+    fn forget(&self, key: &TabKey) {
+        self.update(|snapshot| {
+            snapshot.tabs.remove(key);
+        });
+    }
+
+    pub(super) fn publish_waiting(&self, waiting: &HashMap<TabKey, ScreenHandle>) {
+        let waiting = waiting
+            .iter()
+            .map(|(key, screen)| (key.clone(), screen.clone()))
+            .collect();
+        self.update(|snapshot| snapshot.waiting = waiting);
+    }
+}
+
+/// A registered tab borrowed for writing. Dropping it republishes the entry.
+pub(in crate::app) struct TabMut<'a> {
+    key: TabKey,
+    tab: &'a mut Tab,
+    index: &'a TabIndex,
+}
+
+impl Deref for TabMut<'_> {
+    type Target = Tab;
+    fn deref(&self) -> &Tab {
+        self.tab
+    }
+}
+
+impl DerefMut for TabMut<'_> {
+    fn deref_mut(&mut self) -> &mut Tab {
+        self.tab
+    }
+}
+
+impl Drop for TabMut<'_> {
+    fn drop(&mut self) {
+        self.index.put(&self.key, self.tab);
+    }
 }
 
 impl Tabs {
@@ -32,20 +225,37 @@ impl Tabs {
         }
     }
 
+    pub(super) fn index(&self) -> &TabIndex {
+        &self.index
+    }
+
     pub(super) fn insert(&mut self, key: TabKey, tab: Tab) -> Option<Tab> {
+        self.index.put(&key, &tab);
         self.map_mut(&key).insert(key, tab)
     }
 
     pub(super) fn remove(&mut self, key: &TabKey) -> Option<Tab> {
-        self.map_mut(key).remove(key)
+        let removed = self.map_mut(key).remove(key)?;
+        self.index.forget(key);
+        Some(removed)
     }
 
     pub(super) fn get(&self, key: &TabKey) -> Option<&Tab> {
         self.map(key).get(key)
     }
 
-    pub(super) fn get_mut(&mut self, key: &TabKey) -> Option<&mut Tab> {
-        self.map_mut(key).get_mut(key)
+    pub(super) fn get_mut(&mut self, key: &TabKey) -> Option<TabMut<'_>> {
+        let map = if key.is_agent() {
+            &mut self.agents
+        } else {
+            &mut self.shells
+        };
+        let tab = map.get_mut(key)?;
+        Some(TabMut {
+            key: key.clone(),
+            tab,
+            index: &self.index,
+        })
     }
 
     pub(super) fn contains_key(&self, key: &TabKey) -> bool {

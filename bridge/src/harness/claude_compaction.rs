@@ -107,6 +107,7 @@ fn prepare_observed<H: Harness + ?Sized>(
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let mut policy = fallback_policy(harness, requested, choice, version, identity)?;
     if policy.defers_to_harness() {
+        policy.capabilities.between_turn_compact &= !managed.disables_command;
         return Ok(policy);
     }
     let tokens = policy.requested.tokens().unwrap_or_default();

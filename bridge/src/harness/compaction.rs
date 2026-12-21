@@ -95,6 +95,7 @@ pub(super) fn fallback_policy<H: Harness + ?Sized>(
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let Some(tokens) = requested.tokens() else {
         return Ok(harness_default_policy(
+            harness.compacts_on_command(),
             requested,
             choice,
             version,
@@ -148,8 +149,10 @@ pub(super) fn fallback_policy<H: Harness + ?Sized>(
 
 /// No Build threshold, window, environment or between-turn scheduler: the
 /// harness compacts exactly as its own (user, project or managed) settings say.
+/// Compacting by hand stays available wherever the harness has the command.
 /// Native here names the owner, not an observed trigger.
 fn harness_default_policy(
+    compacts_on_command: bool,
     requested: ResolvedCompactionPolicy,
     choice: ModelChoice,
     version: Option<String>,
@@ -163,7 +166,7 @@ fn harness_default_policy(
         reason: Some(HARNESS_DEFAULT_REASON.into()),
         capabilities: CompactionCapabilities {
             native_threshold: false,
-            between_turn_compact: false,
+            between_turn_compact: compacts_on_command,
             native_unit: None,
             native_range: None,
             qualification: CompactionQualification {

@@ -28,11 +28,11 @@ pub(super) fn prepare<H: Harness + ?Sized>(
     identity: CompactionLaunchIdentity,
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let mut policy = fallback_policy(harness, requested, choice, version, identity)?;
+    let qualified = policy.capabilities.qualification.version.as_deref() == Some(VERSION);
+    policy.capabilities.between_turn_compact = qualified;
     if policy.defers_to_harness() {
         return Ok(policy);
     }
-    let qualified = policy.capabilities.qualification.version.as_deref() == Some(VERSION);
-    policy.capabilities.between_turn_compact = qualified;
     policy.capabilities.qualification.evidence =
         "Pi 0.86.1 extension hooks and agent_settled contract; native per-launch threshold injection unqualified".into();
     if policy.enforcement == CompactionEnforcement::Unsupported {
@@ -113,6 +113,10 @@ pub(super) fn apply(spec: HarnessSpec, options: &SpawnOptions, session_dir: &Pat
     });
     if let Some(tokens) = tokens.filter(|tokens| *tokens > MAX_SAFE_TOKENS) {
         encoded["tokens_decimal"] = json!(tokens.to_string());
+    }
+    // The extension refuses a policy without a number unless Build says why.
+    if policy.defers_to_harness() {
+        encoded["harness_default"] = json!(true);
     }
     let path = session_dir.join(format!("telemetry-{}.jsonl", uuid::Uuid::new_v4()));
     spec = spec

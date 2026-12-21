@@ -208,11 +208,7 @@ impl AppState {
         let max_context_tokens = self
             .canonical_compaction_override(entity_id, &agent.id)
             .unwrap_or(None);
-        // The configured Build threshold; none under the harness default.
-        let compact_at_tokens = self
-            .resolve_compaction_policy(entity_id, &agent.id)
-            .ok()
-            .and_then(|policy| policy.tokens());
+        let compact_at_tokens = self.configured_compact_at_tokens(entity_id, agent);
         let working = tab.as_ref().is_some_and(|tab| tab.working);
         let compaction = self.capture_agent_compaction(
             entity_id,

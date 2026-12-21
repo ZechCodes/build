@@ -317,8 +317,11 @@ cmd > /tmp/gate.log 2>&1; echo "exit=$?"
 On a busy Linux bridge host, agents can queue the heaviest gates across
 workspaces with `scripts/shared-gate.sh bridge-test`, `scripts/shared-gate.sh
 bridge-clippy` or `scripts/shared-gate.sh spa-test` from the repo root after
-the usual dependency setup. These run the corresponding niced commands below
-with up to four Cargo jobs, Rust test threads or Vitest workers. `spa-test` runs
+the usual dependency setup. Up to three gates run at once
+(`SHARED_GATE_SLOTS`, 1–9, sets how many; 1 is a strict one-at-a-time queue).
+Each runs the corresponding niced command below with up to four Cargo jobs,
+Rust test threads or Vitest workers, and never more than its share of the CPUs
+(`nproc` divided by the slots). `spa-test` runs
 on the Node `spa/.nvmrc` pins: the one on `PATH` when it is that version,
 otherwise the copy mise or nvm installed, and it stops if there is none. Only
 invocations of this helper sharing the same home directory queue behind each

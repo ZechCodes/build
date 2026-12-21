@@ -379,12 +379,12 @@ async fn a_slow_workspace_operation_gives_its_turn_back_while_its_git_runs() {
         let started = started.clone();
         let job = {
             let mut app = state.lock().unwrap();
-            app.deferred_work = Some(crate::app::DeferredWork::External(Box::new(move || {
+            let work = crate::app::DeferredWork::External(Box::new(move || {
                 started.send(()).unwrap();
                 finished.recv().unwrap();
                 Ok(json!({ "slow": true }))
-            })));
-            app.take_deferred().expect("the operation was deferred")
+            }));
+            app.claim_deferred(work, None)
         };
         let (state, plane, clock) = (Arc::clone(&state), Arc::clone(&plane), Arc::clone(&clock));
         slow.push(tokio::spawn(async move {

@@ -252,7 +252,7 @@ fn waiting_notices_and_reminders() {
         .as_str()
         .unwrap()
         .contains("informational"));
-    app.done_deferring_for_agent(
+    app.done_for_agent(
         &owner,
         &agent,
         DoneReport {

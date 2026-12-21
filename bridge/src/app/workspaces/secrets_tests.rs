@@ -95,7 +95,6 @@ fn secrets_workspace_create_refuses_existing_ancestor_source_before_reservation(
         &json!({"project_id":fixture.project,"name":"unsafe","isolation":"worktree"}),
     );
     assert!(result.is_err());
-    assert!(fixture.app.deferred_work.is_none());
     assert!(!fixture
         .copies
         .join("workspaces")
@@ -147,7 +146,6 @@ fn secrets_workspace_local_directory_admission_refuses_source_id_and_raw_vault_p
         let mut params = selector;
         params["workspace_id"] = json!(workspace_id);
         assert!(fixture.app.workspace_add_directory(&params).is_err());
-        assert!(fixture.app.deferred_work.is_none());
         assert_eq!(fs::read(&manifest).unwrap(), before);
     }
     assert!(no_copied_key(&fixture.copies));
@@ -177,7 +175,6 @@ fn secrets_saved_workspace_retry_and_deferred_claim_refuse_before_manifest_chang
         .app
         .workspace_retry(&json!({"workspace_id":workspace.id}))
         .is_err());
-    assert!(fixture.app.deferred_work.is_none());
     assert_eq!(
         fixture.app.workspaces.get(&workspace.id).unwrap().status,
         WorkspaceStatus::Failed

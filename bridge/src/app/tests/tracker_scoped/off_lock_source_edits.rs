@@ -101,9 +101,6 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
                     // settlement, so the flag stays set past this section.
                     app.device_lifecycle_holds += 1;
                     let applied = app.environment_update_source_claimed(&params);
-                    // Admission takes its settlement work with it; no later
-                    // dispatcher may answer with it.
-                    drop(app.take_deferred());
                     app.device_lifecycle_holds -= 1;
                     marked
                         .send((applied.map(|_| ()), app.device_lifecycle_dirty.get()))

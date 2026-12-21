@@ -488,7 +488,7 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
     if let Ok(report) =
         serde_json::from_value::<DoneReport>(frame.get("report").cloned().unwrap_or(Value::Null))
     {
-        let deferred = {
+        {
             let mut app = match crate::app::runtime::agents::scoped::completion::lock_done(
                 state,
                 timer,
@@ -507,12 +507,7 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
             {
                 return Some(mcp_action_response(Err(error)));
             }
-            app.done_deferring_for_agent(&generation.entity_id, &generation.agent_id, report)
-        };
-        if let Some(deferred) = deferred {
-            if let Err(error) = apply_off_the_socket(state, timer, turn, deferred).await {
-                eprintln!("done report {}: {error}", generation.entity_id);
-            }
+            app.done_for_agent(&generation.entity_id, &generation.agent_id, report);
         }
         DeliveryRunner::drain(state, timer);
         return None;
@@ -643,25 +638,21 @@ impl AppState {
     /// can release the guard before running it. The
     /// `done` twin of [`AppState::dispatch_deferring`].
     #[cfg(test)]
-    pub(in crate::app) fn done_deferring(
-        &mut self,
-        entity_id: &str,
-        report: DoneReport,
-    ) -> Option<DeferredJob> {
+    pub(in crate::app) fn done_for_entity(&mut self, entity_id: &str, report: DoneReport) {
         let agent_id = self
             .entity_agents(entity_id)
             .ok()
             .and_then(|agents| agents.primary())
             .map(|agent| agent.id.clone());
-        self.done_deferring_for_resolved_agent(entity_id, agent_id.as_deref(), report)
+        self.done_for_resolved_agent(entity_id, agent_id.as_deref(), report);
     }
 
-    fn done_deferring_for_resolved_agent(
+    fn done_for_resolved_agent(
         &mut self,
         entity_id: &str,
         agent_id: Option<&str>,
         report: DoneReport,
-    ) -> Option<DeferredJob> {
+    ) {
         if self.plans.contains_key(entity_id) {
             self.on_plan_agent_done(entity_id, agent_id, report);
         } else if self.runs.contains_key(entity_id) {
@@ -669,7 +660,6 @@ impl AppState {
         } else {
             eprintln!("on_agent_done: unknown entity {entity_id}");
         }
-        self.take_deferred().map(DeferredJob::under_entered_grant)
     }
 
     /// Route a report while retaining the authenticated actor long enough to
@@ -678,12 +668,12 @@ impl AppState {
     /// The report is the user's to read, whoever started the turn. An agent
     /// that was asked for something by another agent answers it with
     /// `message_agent`; nothing here carries these words to anybody else.
-    pub(in crate::app) fn done_deferring_for_agent(
+    pub(in crate::app) fn done_for_agent(
         &mut self,
         entity_id: &str,
         agent_id: &str,
         report: DoneReport,
-    ) -> Option<DeferredJob> {
+    ) {
         self.record_agent_working_since(entity_id, agent_id, None);
         // A Complete hands the task the agent holds on to In review (spec:
         // Tasks → Automatic activity), and then says what it still holds
@@ -698,7 +688,7 @@ impl AppState {
             self.move_held_task_on_complete(entity_id, agent_id);
             self.remind_of_open_tasks(entity_id, agent_id);
         }
-        self.done_deferring_for_resolved_agent(entity_id, Some(agent_id), report)
+        self.done_for_resolved_agent(entity_id, Some(agent_id), report);
     }
 
     /// Execute an MCP thread request against the conversation owner resolved
@@ -838,28 +828,10 @@ impl AppState {
             Ok((answer, work)) => (Ok(answer), work),
             Err(refusal) => (Err(refusal), None),
         };
-        // A test's probe stands in for the work the tool returned.
-        #[cfg(test)]
-        let returned = match self.mcp_deferral_probe.take() {
-            Some(probe) => {
-                debug_assert!(returned.is_none(), "a tool returned work beside the probe");
-                Some(probe)
-            }
-            None => returned,
-        };
-        // Work the tool returned is the job; the slot is only for the
-        // families not yet returning theirs, and never holds a second job.
-        let deferred = match returned {
-            Some(work) => {
-                debug_assert!(
-                    self.deferred_work.is_none(),
-                    "a tool returned work and parked more"
-                );
-                Some(self.claim_deferred(work, None))
-            }
-            None => self.take_deferred(),
-        };
-        let deferred = deferred.map(DeferredJob::under_entered_grant);
+        // Work the tool returned is the job.
+        let deferred = self
+            .returned_or_probe(returned)
+            .map(|work| self.claim_deferred(work, None).under_entered_grant());
         self.settle_device_lifecycle();
         (answered, deferred)
     }
@@ -1097,12 +1069,14 @@ impl AppState {
             action,
             &TaskAdmission::Unscoped,
         )?;
-        // These tests drain the slot themselves: park returned work there.
+        // Run what the tool returned the way the socket would, so the answer
+        // is the tool's final one.
         let (answer, work) = reply.into_parts();
-        if work.is_some() {
-            self.deferred_work = work;
-        }
-        Ok(answer)
+        let Some(work) = work else {
+            return Ok(answer);
+        };
+        let job = self.claim_deferred(work, None);
+        self.apply_deferred(MCP_CONTROL_METHOD, &Value::Null, job.run())
     }
 }
 
@@ -1255,29 +1229,19 @@ impl AppState {
         })
     }
 
-    /// One agent's `done`, drained — the synchronous twin of
-    /// [`AppState::done_deferring`], for the tests that own the state directly
-    /// and have no guard to release. Running it is what the MCP control socket
-    /// does with the guard released.
+    /// One agent's `done`, for the tests that own the state directly: the
+    /// synchronous twin of what the MCP control socket does with a report.
     #[cfg(test)]
     pub(in crate::app) fn on_agent_done(&mut self, entity_id: &str, report: DoneReport) {
-        self.with_inline_deferred(|app| {
-            let agent_id = app
-                .entity_agents(entity_id)
-                .ok()
-                .and_then(|agents| agents.primary())
-                .map(|agent| agent.id.clone());
-            let deferred = match agent_id {
-                Some(agent_id) => app.done_deferring_for_agent(entity_id, &agent_id, report),
-                None => app.done_deferring(entity_id, report),
-            };
-            if let Some(deferred) = deferred {
-                let done = deferred.run();
-                if let Err(error) = app.apply_deferred(MCP_CONTROL_METHOD, &Value::Null, done) {
-                    eprintln!("on_agent_done {entity_id}: {error}");
-                }
-            }
-        })
+        let agent_id = self
+            .entity_agents(entity_id)
+            .ok()
+            .and_then(|agents| agents.primary())
+            .map(|agent| agent.id.clone());
+        match agent_id {
+            Some(agent_id) => self.done_for_agent(entity_id, &agent_id, report),
+            None => self.done_for_entity(entity_id, report),
+        }
     }
 }
 

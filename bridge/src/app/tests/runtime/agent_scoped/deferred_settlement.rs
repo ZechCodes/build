@@ -90,7 +90,7 @@ impl Settling {
         };
         let (arrived, arrival) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel::<()>();
-        app.mcp_deferral_probe = Some(probe(arrived, released));
+        app.returned_work_probe = Some(probe(arrived, released));
         app.initialize_read_context();
         let (caller, unrelated) = (agent_grant(&app, &caller), agent_grant(&app, &unrelated));
         let (clock, plane) = (Arc::clone(&app.frame_clock), ControlPlane::new(&app));

@@ -941,17 +941,10 @@ impl AppState {
         // A verb that handed its git to the drain answered the placeholder,
         // so the facade's check had nothing to look at. Send the declared
         // type along with the work instead: it is checked when the real value
-        // lands. A verb not yet returning its work parks it in the slot.
-        let deferred = match work {
-            Some(work) => {
-                debug_assert!(
-                    self.deferred_work.is_none(),
-                    "a verb returned work and parked more"
-                );
-                Some(self.claim_deferred(work, crate::api::v1::result_check(method)))
-            }
-            None => self.take_deferred(),
-        };
+        // lands.
+        let deferred = self
+            .returned_or_probe(work)
+            .map(|work| self.claim_deferred(work, crate::api::v1::result_check(method)));
         self.settle_device_lifecycle();
         match deferred {
             // Nothing is settled until the git work returns, so the stamp waits
@@ -969,25 +962,35 @@ impl AppState {
 
     /// Write back what the lock-free git work found, and stamp the verb that
     /// deferred it — the second half of [`AppState::dispatch_deferring`].
+    /// Every stage the write-back hands on runs here too, the way a drain
+    /// runs it, so the answer is the verb's final one.
     #[cfg(test)]
     pub(in crate::app) fn apply_deferred(
         &mut self,
         method: &str,
         params: &Value,
-        done: DeferredDone,
+        mut done: DeferredDone,
     ) -> Result<Value, String> {
-        let (applied, check, _) = self.apply_deferred_with_delivery(method, params, done);
-        let (value, next) = applied?.into_parts();
-        // A second stage waits in the slot for the test to take, as it did
-        // while every verb parked its work there.
-        if let Some(next) = next {
-            self.deferred_work = Some(next);
+        loop {
+            match self.apply_deferred_stage(method, params, done) {
+                DeferredNext::Answered(answer) => return answer,
+                DeferredNext::Again(next) => done = next.run(),
+            }
         }
-        if self.deferred_work.is_some() {
-            self.deferred_result_check = check;
-            return Ok(value);
+    }
+
+    /// The work a verb, tool or stage returned. A test build lets a test
+    /// stand in for that work with [`AppState::returned_work_probe`], taken
+    /// only where nothing was returned.
+    pub(in crate::app) fn returned_or_probe(
+        &mut self,
+        work: Option<DeferredWork>,
+    ) -> Option<DeferredWork> {
+        #[cfg(test)]
+        if work.is_none() {
+            return self.returned_work_probe.take();
         }
-        Self::checked_reply(method, check, Ok(value))
+        work
     }
 
     /// Settle one stage, answering with the next stage's work when the
@@ -1027,9 +1030,20 @@ impl AppState {
         };
         let queued_before = self.delivery_queue.checkpoint();
         let (applied, wake_delivery) = self.settle_deferred_outcome(done);
+        // A test's probe stands in for the next stage a settlement returned.
+        #[cfg(test)]
+        let applied = applied.map(|reply| {
+            if reply.is_deferred() {
+                return reply;
+            }
+            match self.returned_work_probe.take() {
+                Some(probe) => VerbReply::deferred(probe),
+                None => reply,
+            }
+        });
         match &applied {
             Ok(reply) => {
-                if !reply.is_deferred() && self.deferred_work.is_none() {
+                if !reply.is_deferred() {
                     self.stamp_interaction_for(method, params);
                 }
                 // HERE, not before the drain: the decide half only claimed the
@@ -1105,16 +1119,10 @@ impl AppState {
         let next = match applied.map(VerbReply::into_parts) {
             // A refused write-back hands nothing on.
             Err(refusal) => {
-                self.deferred_work = None;
-                self.deferred_result_check = None;
                 self.settle_device_lifecycle();
                 DeferredNext::Answered(Err(refusal))
             }
             Ok((_, Some(work))) => DeferredNext::Again(self.claim_deferred(work, check)),
-            Ok((_, None)) if self.deferred_work.is_some() => {
-                self.deferred_result_check = check;
-                DeferredNext::Again(self.take_deferred().expect("the slot holds work"))
-            }
             // LAST, and deliberately after the write-back: the git ran and the
             // state it moved is written down whatever shape the value took, so
             // only the reply is refused. A mismatch is this bridge's own bug —
@@ -1181,44 +1189,17 @@ impl AppState {
         self.claim_deferred(work, None)
     }
 
-    /// Run one job and write it back, answering what the stage handed on.
-    /// Unlike a drain, this does not go looking for a next stage anywhere
-    /// else, so a test sees exactly what the settlement returned.
+    /// Run one job and write it back, claiming what the stage handed on the
+    /// way a drain claims it. Unlike a drain, this stops after the one stage,
+    /// so a test sees exactly what the settlement returned.
     #[cfg(test)]
-    pub(in crate::app) fn settle_stage(&mut self, job: DeferredJob) -> Result<VerbReply, String> {
-        self.apply_deferred_with_delivery("", &Value::Null, job.run())
-            .0
-    }
-
-    /// Park a stage's returned work in the slot and give back its
-    /// placeholder. With E1 and E2 every bridge stage returns its work, so
-    /// only a test still parks; it goes with the slot.
-    #[cfg(test)]
-    pub(in crate::app) fn park_reply(&mut self, reply: VerbReply) -> Value {
-        let (value, work) = reply.into_parts();
-        if let Some(work) = work {
-            self.deferred_work = Some(work);
-        }
-        value
-    }
-
-    /// Take the work a verb parked in the slot, with the type check `api/v1`
-    /// attached to it. Any check left behind by a verb that did NOT defer goes
-    /// with it, so nothing can be checked against the wrong verb's type.
-    pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {
-        let check = self.deferred_result_check.take();
-        let work = self.deferred_work.take()?;
-        Some(self.claim_deferred(work, check))
-    }
-
-    /// Name the result type the verb just dispatched declares, for the work
-    /// it parked in the slot. Called by [`crate::api::v1::dispatch`] the
-    /// moment the handler returns; a verb that parked nothing has nothing to
-    /// check.
-    pub(crate) fn expect_deferred_result(&mut self, check: DeferredResultCheck) {
-        if self.deferred_work.is_some() {
-            self.deferred_result_check = Some(check);
-        }
+    pub(in crate::app) fn settle_stage(
+        &mut self,
+        job: DeferredJob,
+    ) -> Result<(Value, Option<DeferredJob>), String> {
+        let (applied, check, _) = self.apply_deferred_with_delivery("", &Value::Null, job.run());
+        let (value, work) = applied?.into_parts();
+        Ok((value, work.map(|work| self.claim_deferred(work, check))))
     }
 
     /// Forget what a failed request queued for an agent. A turn is not

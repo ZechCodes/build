@@ -50,10 +50,6 @@ impl AppState {
         self.device_lifecycle_dirty.get()
             && !self.deletion_reconciliation_failed.get()
             && self.device_lifecycle_holds == 0
-            && !self
-                .deferred_work
-                .as_ref()
-                .is_some_and(super::DeferredWork::changes_device_registry)
             && self.active_device_registry_jobs == own_jobs
             && !self.project_deletion_in_progress
             && self.project_deletion_operations.is_empty()

@@ -766,9 +766,5 @@ fn a_secret_upload_returns_its_work() {
             Some(&CallContext::detached("synthetic-owner")),
         )
         .expect("secrets.create is admitted");
-    assert!(
-        f.app.deferred_work.is_none(),
-        "secrets.create parked its work instead of returning it"
-    );
     assert!(reply.is_deferred(), "secrets.create returned no work");
 }

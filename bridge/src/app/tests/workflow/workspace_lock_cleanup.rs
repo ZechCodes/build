@@ -68,7 +68,6 @@ fn project_delete_preserves_locked_workspaces_and_their_project() {
     assert!(workspace.directories[0].path.exists());
     assert!(state.projects.get(&project_id).is_some());
     assert!(state.runs.contains_key(&owner));
-    assert!(state.deferred_work.is_none());
 
     let unlocked = state.handle(req(
         "workspace.set_locked",

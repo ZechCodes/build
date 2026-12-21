@@ -68,7 +68,6 @@ fn waiting_assignment_defers_every_target() {
         );
         assert_eq!(app.workspaces.list(Some(&project)).len(), before_workspaces);
         assert_eq!(app.runs.len(), before_runs);
-        assert!(app.deferred_work.is_none());
         let timeline = app
             .tracker_store()
             .unwrap()

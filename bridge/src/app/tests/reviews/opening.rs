@@ -178,7 +178,6 @@ fn foreign_reviewer_is_refused_before_reserving_a_task_or_mutating_git() {
     assert!(!error.message().contains(&other));
     let tasks = state.handle(req("tasks.list", json!({"project_id": project})));
     assert_eq!(tasks["result"]["tasks"], json!([]));
-    assert!(state.deferred_work.is_none());
 }
 
 #[test]
@@ -190,7 +189,6 @@ fn excluded_directory_selection_must_name_an_included_git_directory() {
     asked.excluded_git_directory_ids = vec!["unknown-directory".into()];
     let error = crate::api::ApiError::classify(state.review_open(asked, Actor::User).unwrap_err());
     assert_eq!(error.code(), "invalid_params");
-    assert!(state.deferred_work.is_none());
 }
 
 #[test]
@@ -533,7 +531,6 @@ fn work_task_refusals_have_structured_details_before_scheduling_git_work() {
     assert_eq!(error.details().unwrap()["for_task_id"], "missing-task");
     assert_eq!(error.details().unwrap()["reason"], "for_task_scope");
     assert!(error.details().unwrap()["recovery"].as_str().is_some());
-    assert!(state.deferred_work.is_none());
 }
 
 #[test]
@@ -756,5 +753,4 @@ fn a_review_under_a_too_deep_chain_is_refused_before_reserving() {
         .review_open(serde_json::from_value(value).unwrap(), Actor::User)
         .unwrap_err();
     assert!(error.contains("too deep"), "{error}");
-    assert!(state.deferred_work.is_none());
 }

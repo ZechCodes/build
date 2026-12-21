@@ -11,23 +11,16 @@ use super::*;
 use crate::app::tracker::scoped::mutation::TaskAdmission;
 use crate::app::VerbReply;
 
-/// The reply carries the work and the slot stays empty.
-fn assert_returned(state: &AppState, what: &str, reply: &VerbReply) {
-    assert!(
-        state.deferred_work.is_none(),
-        "{what} parked its work instead of returning it"
-    );
+/// The reply carries the work.
+fn assert_returned(what: &str, reply: &VerbReply) {
     assert!(reply.is_deferred(), "{what} returned no work");
 }
 
-/// Run one git stage off the guard and write it back, as the drain does,
-/// without the drain's own claiming of whatever the stage leaves behind.
-fn settle_stage(state: &mut AppState, work: DeferredWork) -> Result<VerbReply, String> {
-    let DeferredWork::Git(git) = work else {
-        panic!("a git stage");
-    };
-    let result = git.run();
-    state.apply_git(&git, result)
+/// The job a settled stage handed on, claimed the way a drain claims it.
+fn next_of(what: &str, settled: (Value, Option<DeferredJob>)) -> DeferredJob {
+    settled
+        .1
+        .unwrap_or_else(|| panic!("{what} returned no work, answered {}", settled.0))
 }
 
 fn work_of(reply: VerbReply) -> DeferredWork {
@@ -56,12 +49,12 @@ fn a_file_preparation_returns_its_mutation_stage() {
     let reply = state
         .fs_mkdir(&json!({ "parent": parent.path(), "name": "made" }))
         .expect("fs.mkdir captures its host folder");
-    let prepared = settle_stage(&mut state, work_of(reply)).expect("the folder is prepared");
-    assert_returned(&state, "fs.mkdir preparation", &prepared);
+    let job = state.claim_returned(reply);
+    let prepared = state.settle_stage(job).expect("the folder is prepared");
+    let mutation = next_of("fs.mkdir preparation", prepared);
 
-    let made = settle_stage(&mut state, work_of(prepared)).expect("the folder is made");
-    assert!(!made.is_deferred(), "the mutation stage is the last");
-    assert!(state.deferred_work.is_none());
+    let (_, after) = state.settle_stage(mutation).expect("the folder is made");
+    assert!(after.is_none(), "the mutation stage is the last");
     assert!(parent.path().join("made").is_dir());
 }
 
@@ -75,21 +68,23 @@ fn a_reclaim_probe_returns_the_final_probe_and_then_the_removal() {
         .route("workspace.reclaim", &params, None)
         .expect("reclaim reserves the workspace");
 
-    let final_probe =
-        settle_stage(&mut state, work_of(reply)).expect("the initial probe finds nothing held");
-    assert_returned(&state, "the initial reclaim probe", &final_probe);
+    let job = state.claim_returned(reply);
+    let settled = state
+        .settle_stage(job)
+        .expect("the initial probe finds nothing held");
+    let final_probe = next_of("the initial reclaim probe", settled);
 
-    // With the slot empty the final probe still reads the workspace idle:
-    // nothing else is waiting on the guard.
-    let removal =
-        settle_stage(&mut state, work_of(final_probe)).expect("the final probe finds nothing held");
-    assert_returned(&state, "the final reclaim probe", &removal);
+    // The final probe still reads the workspace idle: the only job out is
+    // its own, and nothing else is waiting on the guard.
+    let settled = state
+        .settle_stage(final_probe)
+        .expect("the final probe finds nothing held");
+    let _removal = next_of("the final reclaim probe", settled);
 }
 
-/// The reclaim probe's old busy check read the slot, which no Git settle
-/// fills now. "Another verb's job is outstanding" is the filesystem claim that
-/// job holds: reclaim is refused as busy while a caller holds it, and once it
-/// is released the probes read the workspace idle with the slot empty.
+/// "Another verb's job is outstanding" is the filesystem claim that job
+/// holds: reclaim is refused as busy while a caller holds it, and once it is
+/// released the probes read the workspace idle.
 #[test]
 fn a_held_returned_job_keeps_reclaim_busy_by_its_claim() {
     let (_tmp, shared, _project, ws, task) = linked_workspace();
@@ -111,15 +106,19 @@ fn a_held_returned_job_keeps_reclaim_busy_by_its_claim() {
     let reply = state
         .route("workspace.reclaim", &params, None)
         .expect("reclaim reserves the workspace once the job is released");
-    let final_probe =
-        settle_stage(&mut state, work_of(reply)).expect("the initial probe finds nothing held");
-    let removal =
-        settle_stage(&mut state, work_of(final_probe)).expect("the final probe finds nothing held");
-    assert_returned(&state, "the final reclaim probe", &removal);
+    let job = state.claim_returned(reply);
+    let settled = state
+        .settle_stage(job)
+        .expect("the initial probe finds nothing held");
+    let final_probe = next_of("the initial reclaim probe", settled);
+    let settled = state
+        .settle_stage(final_probe)
+        .expect("the final probe finds nothing held");
+    let _removal = next_of("the final reclaim probe", settled);
 }
 
 /// Every stage of a project deletion until it answers.
-fn delete_stage_by_stage(state: &mut AppState, project: &str) -> Result<VerbReply, String> {
+fn delete_stage_by_stage(state: &mut AppState, project: &str) -> Result<Value, String> {
     let reply = state
         .route(
             "project.delete",
@@ -127,22 +126,17 @@ fn delete_stage_by_stage(state: &mut AppState, project: &str) -> Result<VerbRepl
             None,
         )
         .expect("project.delete admits the deletion");
-    let mut work = work_of(reply);
+    let mut job = state.claim_returned(reply);
     for _ in 0..16 {
-        let settled = settle_stage(state, work)?;
-        assert!(
-            state.deferred_work.is_none(),
-            "a project deletion stage parked its next stage instead of returning it"
-        );
-        if !settled.is_deferred() {
-            return Ok(settled);
-        }
-        assert_returned(state, "a project deletion stage", &settled);
+        let (value, next) = state.settle_stage(job)?;
+        let Some(next) = next else {
+            return Ok(value);
+        };
         assert!(
             !state.project_deletion_operations.is_empty(),
             "a stage that hands on keeps the deletion's operation"
         );
-        work = work_of(settled);
+        job = next;
     }
     panic!("project deletion never answered");
 }
@@ -154,12 +148,7 @@ fn a_project_deletion_stage_returns_the_next_stage() {
     filed(&mut state, &project, "Goes with it");
 
     let answered = delete_stage_by_stage(&mut state, &project).expect("the project is deleted");
-    assert_eq!(
-        answered.answered().map(|answer| answer["deleted"].clone()),
-        Some(json!(true)),
-        "{answered:?}"
-    );
-    assert!(state.deferred_work.is_none());
+    assert_eq!(answered["deleted"], json!(true), "{answered:?}");
     assert!(
         state.project_deletion_operations.is_empty(),
         "the last stage ends the deletion"
@@ -178,7 +167,6 @@ fn a_refused_config_removal_returns_its_reconciliation() {
         refused.contains("injected project deletion config failure"),
         "{refused}"
     );
-    assert!(state.deferred_work.is_none());
     assert!(
         state.project_deletion_operations.is_empty(),
         "the reconciliation ends the refused deletion"
@@ -199,7 +187,7 @@ fn an_assignment_to_a_new_workspace_returns_its_delivery() {
             None,
         )
         .expect("tasks.assign admits the delivery");
-    assert_returned(&state, "tasks.assign", &reply);
+    assert_returned("tasks.assign", &reply);
 }
 
 #[test]
@@ -218,7 +206,7 @@ fn a_task_filed_with_an_assignee_returns_its_delivery() {
             None,
         )
         .expect("tasks.create admits the delivery");
-    assert_returned(&state, "tasks.create", &reply);
+    assert_returned("tasks.create", &reply);
 }
 
 #[test]
@@ -247,7 +235,7 @@ fn an_agent_assignment_with_tracking_returns_its_delivery() {
         )
         .expect("a tracker tool")
         .expect("an agent may assign");
-    assert_returned(&state, "assign_task with track", &reply);
+    assert_returned("assign_task with track", &reply);
     assert!(
         matches!(work_of(reply), DeferredWork::TaskDelivery(_)),
         "the delivery, with its tracking follow-up"
@@ -262,7 +250,7 @@ fn a_router_project_listing_returns_its_row_work() {
     let reply = state
         .on_router_mcp_action(&capture_id, crate::mcp::BridgeAction::ListProjects)
         .expect("the router may list projects");
-    assert_returned(&state, "the router's list_projects", &reply);
+    assert_returned("the router's list_projects", &reply);
 }
 
 #[test]
@@ -283,5 +271,5 @@ fn a_reroute_to_a_branch_returns_its_dispatch() {
             None,
         )
         .expect("the reroute is admitted");
-    assert_returned(&state, "capture.reroute", &reply);
+    assert_returned("capture.reroute", &reply);
 }

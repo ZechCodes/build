@@ -11,13 +11,13 @@ export const GROUP_LABELS = Object.freeze({ unread: "Unread", working: "Working"
 
 const numbered = (number) => (Number.isSafeInteger(number) ? `#${number}` : null);
 const taskNumbers = (row) => [numbered(row.parent?.number), numbered(row.number)].filter(Boolean).join(" › ");
+/** A task's facts, less one its column already says: a task in review is
+ *  also "In review" among its facts (#202). Every other label stays verbatim. */
+const taskFacts = (row) => row.factList ? row.factList.filter((fact) => fact !== row.statusLabel) : [row.facts];
 /** A task says its numbers, then its board column, then what is happening to
  *  it (#201): the column survives where a narrow row cuts the line short. */
-const taskPlace = (row) => [taskNumbers(row), row.statusLabel, row.facts];
+const taskPlace = (row, heldStatus) => [taskNumbers(row), row.statusLabel !== heldStatus && row.statusLabel, ...taskFacts(row)];
 const chatPlace = (row) => [row.detail || "Project", row.facts];
-
-/** Each word once, in its first place: a task in review also says so in its facts. */
-const distinctParts = (parts) => [...new Set(parts.flatMap((part) => String(part || "").split(" · ")).filter(Boolean))];
 
 const KINDS = Object.freeze({
   task: { noun: "Task", icon: () => ICON_SQUARE_CHECK, name: (row) => row.title || row.name, place: taskPlace },
@@ -32,11 +32,12 @@ function statusOf(row) {
   return row.working ? "Working" : "Idle";
 }
 
-/** Where the row lives. A row held in a group its status no longer names says so first. */
+/** Where the row lives. A row held in a group its status no longer names says
+ *  so first, and a task's column does not repeat that status. */
 function contextOf(row, group, status, showProject) {
   const kind = kindOf(row.kind);
   const held = showProject && row.unreadCount === 0 && status !== GROUP_LABELS[group];
-  return distinctParts([held && status, showProject && row.project, showProject && row.deviceName, ...kind.place(row)]).join(" · ");
+  return [held && status, showProject && row.project, showProject && row.deviceName, ...kind.place(row, held && status)].filter(Boolean).join(" · ");
 }
 
 function markHtml(unread, working) {

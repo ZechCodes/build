@@ -104,7 +104,8 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
   const working = taskAgentIsRunning(task, runningAgentIds, projectAgentId);
   const group = taskIsHeld(task) ? taskActivityGroup(task, working) : "backlog";
   const activity = taskActivityWord(task, group);
-  const facts = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean).join(" · ");
+  const factList = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean);
+  const facts = factList.join(" · ");
   const unreadCount = unreadOf(task, detail);
   const status = taskStatus(task);
   return {
@@ -135,6 +136,8 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     quiet: reasons.length === 0,
     reason: facts,
     facts,
+    // The same facts, one per entry, so the row can drop one its column already says (#202).
+    factList,
     unreadCount,
     // Watch confirmation follows record updates, independently of row order.
     updatedMs: ms(task.updated_at),

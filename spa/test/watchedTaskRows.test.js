@@ -315,6 +315,7 @@ describe("waiting-on watched rows (#563)", () => {
     const one = watched({ assignee: { kind: "agent", agent_id: "busy" }, dependencies: blocked });
     const row = list(one);
     expect(row).toMatchObject({ working: false, taskGroup: "blocked", facts: "Blocked · Waiting on #12" });
+    expect(row.factList).toEqual(["Blocked", "Waiting on #12"]);
     const html = inboxRowHtml(row);
     expect(html).toContain("Waiting on");
     expect(html).toContain('title="&lt;script&gt;evil()&lt;/script&gt;"');

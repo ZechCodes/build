@@ -916,12 +916,6 @@ impl AppState {
             BridgeAction::ListWorkspaceAgents { workspace_id } => {
                 self.project_agent_workspace_agents(entity_id, workspace_id)
             }
-            BridgeAction::CreateWorkspace { name, isolation } => {
-                self.project_agent_create_workspace(entity_id, name, isolation.as_deref())
-            }
-            BridgeAction::DeleteWorkspace { workspace_id } => {
-                self.project_agent_delete_workspace(entity_id, workspace_id)
-            }
             BridgeAction::AddWorkspaceAgent {
                 workspace_id,
                 notify_user,
@@ -1021,6 +1015,25 @@ impl AppState {
             ),
             BridgeAction::RemoveEnvironmentSource { source_id } => {
                 self.project_agent_remove_environment_source(entity_id, source_id)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The workspace tools, whose verbs hand back the filesystem work they
+    /// defer; `None` for any other tool.
+    fn workspace_tool_action(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        action: &BridgeAction,
+    ) -> Option<Result<VerbReply, String>> {
+        Some(match action {
+            BridgeAction::CreateWorkspace { name, isolation } => {
+                self.project_agent_create_workspace(entity_id, name, isolation.as_deref())
+            }
+            BridgeAction::DeleteWorkspace { workspace_id } => {
+                self.project_agent_delete_workspace(entity_id, workspace_id)
             }
             BridgeAction::ReclaimWorkspace { workspace_id } => {
                 self.project_agent_reclaim_workspace(entity_id, agent_id, workspace_id)
@@ -1126,6 +1139,11 @@ impl AgentWrite<'_> {
         // A hook's work comes back with its reply. No table before it names
         // a hook tool, so answering it here keeps the order.
         if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
+        // A workspace tool's work comes back with its reply too. It was the
+        // first table `on_agent_tool_action` read, so the order holds.
+        if let Some(answered) = self.workspace_tool_action(entity_id, agent_id, &action) {
             return answered;
         }
         self.on_agent_tool_action(entity_id, agent_id, action)

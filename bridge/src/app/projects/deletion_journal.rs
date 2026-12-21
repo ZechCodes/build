@@ -2,7 +2,7 @@
 //! the existing deferred lane. Every continuation checks its per-project claim.
 use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::store::{ProjectDeletion, ProjectDeletionPlan, Store};
 use crate::workspace::ManifestPublication;
 use serde_json::{json, Value};
@@ -129,24 +129,30 @@ impl AppState {
         self.publish_read_metadata();
         Ok(operation)
     }
+    /// A settle stage hands its next deletion stage on by the slot.
     fn defer_project_deletion(
         &mut self,
         call: impl crate::app::git::deferred::DeferredGitWork + 'static,
     ) {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        self.deferred_work = Some(Self::project_deletion_work(call));
+    }
+    fn project_deletion_work(
+        call: impl crate::app::git::deferred::DeferredGitWork + 'static,
+    ) -> DeferredWork {
+        DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(ScopedDeletion(call)),
             params: json!({}),
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
+        }))
     }
     pub(super) fn retry_recorded_project_delete(
         &mut self,
         id: &str,
         params: &Value,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<VerbReply>, String> {
         let Some(deletion) = self.deletion_record(id)? else {
             return Ok(None);
         };
@@ -170,13 +176,13 @@ impl AppState {
             let store = self.store.clone().ok_or("missing deletion store")?;
             let operation = self.claim_deletion_operation(id)?;
             let reply = json!({"project_id":id,"deleted":true});
-            if let Err(error) =
-                self.queue_deletion_reconciliation(store, operation.clone(), Ok(reply.clone()))
-            {
-                operation.finish(self);
-                return Err(error);
-            }
-            return Ok(Some(reply));
+            return match self.deletion_reconciliation(store, operation.clone(), Ok(reply)) {
+                Ok(work) => Ok(Some(VerbReply::deferred(work))),
+                Err(error) => {
+                    operation.finish(self);
+                    Err(error)
+                }
+            };
         }
         let operation = self.claim_deletion(
             &deletion.plan,
@@ -186,10 +192,8 @@ impl AppState {
                 .iter()
                 .map(|checkout| (checkout.source.as_path(), checkout.path.as_path())),
         )?;
-        self.defer_project_deletion(preparation::PrepareDeletion::resume(
-            self, deletion, operation,
-        )?);
-        Ok(Some(json!({"project_id":id,"deleted":true})))
+        let work = preparation::PrepareDeletion::resume(self, deletion, operation)?;
+        Ok(Some(VerbReply::deferred(Self::project_deletion_work(work))))
     }
     fn deletion_sources(&self) -> Vec<PathBuf> {
         self.projects

@@ -14,7 +14,7 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::workspaces::branch_delete::BranchDeletion;
 use crate::app::workspaces::deletion::Removal;
 use crate::app::workspaces::removal_aliases::RemovalAliases;
-use crate::app::{AppState, DeferredGit, DeferredWork};
+use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
 use crate::reclaim::{Budget, LinkedTask, ReclaimPolicy};
 use crate::tracker::{Actor, TaskEventKind};
@@ -138,17 +138,18 @@ impl DeferredGitWork for MeasureBeforeReclaim {
             let removal = app.remove_reclaimed_workspace(&workspace, tasks, &self.claim);
             // The deferred drain claims the removal under this same app guard.
             self.claim.release(app);
-            removal?;
+            // A settle stage still hands its next stage on by the slot.
+            app.deferred_work = Some(removal?);
         } else {
-            self.claim.defer_probe(app, ProbePhase::Final);
+            app.deferred_work = Some(self.claim.probe(app, ProbePhase::Final));
         }
         Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
     }
 }
 
 impl ReclaimClaim {
-    fn defer_probe(self: &Arc<Self>, app: &mut AppState, phase: ProbePhase) {
-        app.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    fn probe(self: &Arc<Self>, app: &AppState, phase: ProbePhase) -> DeferredWork {
+        DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(MeasureBeforeReclaim {
                 claim: Arc::clone(self),
                 phase,
@@ -164,7 +165,7 @@ impl ReclaimClaim {
             registry_change: false,
             #[cfg(test)]
             gate: app.reclaim_probe_gate.clone(),
-        })));
+        }))
     }
 
     fn reservation<'a>(&self, app: &'a AppState) -> Option<&'a super::ReclaimReservation> {
@@ -230,7 +231,7 @@ impl AppState {
         &mut self,
         params: &Value,
         actor: &Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let workspace = self.workspace_to_remove(params)?;
         if self.workspace_has_moving_source(&workspace) {
             return Err(crate::reclaim::BUSY.into());
@@ -246,7 +247,6 @@ impl AppState {
             .topology_revision(&workspace.id)
             .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
         self.reserve_workspace(&workspace.id);
-        let answer = json!({ "workspace_id": workspace.id, "deleted": true });
         let claim = Arc::new(ReclaimClaim {
             reserved_since: self.reclaim_reserved[&workspace.id].since,
             workspace,
@@ -257,8 +257,7 @@ impl AppState {
             policy: self.reclaim_policy.clone(),
             stop: Arc::clone(&self.reclaim_stop),
         });
-        claim.defer_probe(self, ProbePhase::Initial);
-        Ok(answer)
+        Ok(VerbReply::deferred(claim.probe(self, ProbePhase::Initial)))
     }
 
     fn remove_reclaimed_workspace(
@@ -266,7 +265,7 @@ impl AppState {
         workspace: &Workspace,
         tasks: Vec<LinkedTask>,
         claim: &ReclaimClaim,
-    ) -> Result<(), String> {
+    ) -> Result<DeferredWork, String> {
         self.mark_device_lifecycle_dirty()?;
         let reclaiming = Reclaiming {
             actor: claim.actor.clone(),

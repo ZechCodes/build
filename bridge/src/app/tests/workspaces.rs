@@ -1762,17 +1762,17 @@ fn project_delete_blocks_mutations_until_filesystem_cleanup_settles() {
     let repo = init_repo_named(dir.path(), "source");
     let mut state = app(dir.path());
     let project_id = state.add_project(repo, "main".into());
-    state
+    let reply = state
         .project_delete(&json!({"project_id": project_id, "confirm": true}))
         .unwrap();
     assert!(state.project_deletion_in_progress);
-    // The runtime normally takes this work immediately before releasing its lock.
-    let pending = state.deferred_work.take();
+    // The runtime holds this work, off the lock, until it settles.
+    let pending = state.claim_returned(reply);
     let refused = state.handle(req("settings.set", json!({"default_harness": "pi"})));
     assert_eq!(refused["ok"], false, "{refused}");
     let read = state.handle(req("settings.get", json!({})));
     assert_eq!(read["ok"], true, "{read}");
-    state.deferred_work = pending;
+    drop(pending);
 }
 
 #[test]

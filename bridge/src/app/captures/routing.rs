@@ -216,7 +216,11 @@ impl AppState {
             self.require_undecided(capture_id)?;
         }
         match action {
-            BridgeAction::ListProjects => Ok(self.defer_router_project_list()),
+            BridgeAction::ListProjects => {
+                // The router's actions still hand their work on by the slot.
+                let reply = self.defer_router_project_list();
+                Ok(self.park_reply(reply))
+            }
             BridgeAction::ListWork => Ok(self.router_work_digest()),
             BridgeAction::ReadConversation {
                 entity_id,

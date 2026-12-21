@@ -1,6 +1,6 @@
 use super::workspace_json;
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
+use crate::app::{require_str, AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::workspace::{DirectoryStatus, Workspace, WorkspaceDirectory, WorkspaceStatus};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -140,7 +140,7 @@ impl AppState {
         ))
     }
 
-    pub(crate) fn workspace_init_git(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_init_git(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let workspace_id = require_str(params, "workspace_id")?;
         let source_id = require_str(params, "source_id")?;
@@ -165,19 +165,20 @@ impl AppState {
             locations.push((target, location));
         }
 
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(WorkspaceGitInitWork {
-                workspace,
-                directory,
-                locations,
-            }),
-            params: json!({"workspace_id": workspace_id}),
-            invalidates: true,
-            registry_change: true,
-            #[cfg(test)]
-            gate: self.off_lock_gate.clone(),
-        })));
-        Ok(Value::Null)
+        Ok(VerbReply::deferred(DeferredWork::Git(Box::new(
+            DeferredGit {
+                call: Box::new(WorkspaceGitInitWork {
+                    workspace,
+                    directory,
+                    locations,
+                }),
+                params: json!({"workspace_id": workspace_id}),
+                invalidates: true,
+                registry_change: true,
+                #[cfg(test)]
+                gate: self.off_lock_gate.clone(),
+            },
+        ))))
     }
 
     fn workspace_init_source<'a>(

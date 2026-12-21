@@ -53,8 +53,8 @@ fn saved_source(fixture: &Fixture) -> WorkspaceSource {
     }
 }
 
-fn run_pending(app: &mut AppState) -> Result<Value, String> {
-    let Some(DeferredWork::Git(work)) = app.deferred_work.take() else {
+fn run_pending(app: &mut AppState, reply: VerbReply) -> Result<Value, String> {
+    let Ok(DeferredWork::Git(work)) = reply.into_work() else {
         panic!("pending filesystem work");
     };
     let result = work.call.run(&work.params);
@@ -200,13 +200,13 @@ fn secrets_saved_workspace_retry_and_deferred_claim_refuse_before_manifest_chang
 fn secrets_offlock_workspace_copy_rechecks_redirected_source() {
     let mut fixture = fixture();
     let (project, safe) = safe_project(&mut fixture);
-    fixture
+    let reply = fixture
         .app
         .workspace_create(&json!({"project_id":project,"name":"redirected","isolation":"worktree"}))
         .unwrap();
     fs::rename(&safe, safe.with_extension("original")).unwrap();
     std::os::unix::fs::symlink(&fixture.source, &safe).unwrap();
-    assert!(run_pending(&mut fixture.app).is_err());
+    assert!(run_pending(&mut fixture.app, reply).is_err());
     assert!(no_copied_key(&fixture.copies));
     assert_eq!(
         fs::read(fixture.state_root.join("secrets/vault.key")).unwrap(),
@@ -228,13 +228,13 @@ fn secrets_offlock_added_directory_rechecks_redirected_local_path() {
     let extra = fixture._dir.path().join("synthetic-extra-source");
     fs::create_dir(&extra).unwrap();
     fs::write(extra.join("kept.txt"), b"synthetic extra content").unwrap();
-    fixture
+    let reply = fixture
         .app
         .workspace_add_directory(&json!({"workspace_id":workspace_id,"path":extra}))
         .unwrap();
     fs::rename(&extra, extra.with_extension("original")).unwrap();
     std::os::unix::fs::symlink(&fixture.source, &extra).unwrap();
-    assert!(run_pending(&mut fixture.app).is_err());
+    assert!(run_pending(&mut fixture.app, reply).is_err());
     assert!(no_copied_key(&fixture.copies));
     assert_eq!(
         fs::read(fixture.state_root.join("secrets/vault.key")).unwrap(),

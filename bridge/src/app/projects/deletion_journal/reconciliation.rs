@@ -16,13 +16,26 @@ struct ReconcileDeletion {
     gate: Option<crate::app::OffLockGate>,
 }
 impl AppState {
+    /// A settle stage hands the reconciliation on by the slot.
     pub(super) fn queue_deletion_reconciliation(
         &mut self,
         store: Store,
         operation: DeletionOperation,
         result: Result<Value, String>,
     ) -> Result<(), String> {
-        self.defer_project_deletion(ReconcileDeletion {
+        let work = self.deletion_reconciliation(store, operation, result)?;
+        self.deferred_work = Some(work);
+        Ok(())
+    }
+
+    /// The reconciliation job, for the caller to return or hand on.
+    pub(super) fn deletion_reconciliation(
+        &self,
+        store: Store,
+        operation: DeletionOperation,
+        result: Result<Value, String>,
+    ) -> Result<DeferredWork, String> {
+        Ok(Self::project_deletion_work(ReconcileDeletion {
             snapshot: self.capture_device_lifecycle()?,
             config: self.config_value(&self.projects_dir, self.default_harness, self.isolation),
             revision: self.secret_membership_revision.clone(),
@@ -33,8 +46,7 @@ impl AppState {
             result,
             #[cfg(test)]
             gate: self.deletion_reconciliation_gate.clone(),
-        });
-        Ok(())
+        }))
     }
 }
 impl ReconcileDeletion {

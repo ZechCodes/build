@@ -301,7 +301,7 @@ mod tests {
             "mode": "realtime"
         });
         for sender in [&first, &second] {
-            crate::api::v1::dispatch_with_context(
+            let reply = crate::api::v1::dispatch_with_context(
                 &mut app,
                 "changes.subscribe",
                 &params,
@@ -309,12 +309,13 @@ mod tests {
             )
             .unwrap()
             .unwrap();
+            assert!(!reply.is_deferred());
         }
         let absent = crate::api::v1::dispatch(&mut app, "changes.subscribe", &params)
             .unwrap()
             .unwrap_err();
         assert_eq!(absent.code(), "unavailable");
-        crate::api::v1::dispatch_with_context(
+        let reply = crate::api::v1::dispatch_with_context(
             &mut app,
             "changes.unsubscribe",
             &json!({"subscription_id": "shared-id"}),
@@ -322,6 +323,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        assert!(!reply.is_deferred());
         assert!(app.changes().list(first.session_id()).is_empty());
         assert_eq!(app.changes().list(second.session_id()).len(), 1);
     }

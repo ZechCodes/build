@@ -10,6 +10,7 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::read_view::ReadViewSlot;
 use crate::app::snapshot_projection::WorkspaceReviewObservation;
+use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::{ReviewOpeningRequest, ReviewOpeningState};
 use crate::reviews::opening::{OpenReviewRequest, OpenedReview};
@@ -65,7 +66,7 @@ impl AppState {
         &mut self,
         params: ReviewOpenParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let workspace_id = params.workspace_id.clone();
         self.prepare_review_open(params, actor).map_err(|error| {
             let directories = self
@@ -88,7 +89,7 @@ impl AppState {
         &mut self,
         params: ReviewOpenParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let workspace = self
             .workspaces
@@ -169,7 +170,7 @@ impl AppState {
         &mut self,
         params: &ReviewCancelOpeningParams,
         agent_id: &str,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let workspace = self
             .workspaces
@@ -207,7 +208,7 @@ impl AppState {
         request: OpenReviewRequest,
         action: OpeningAction,
         sender: Option<McpConversationGeneration>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let project_id = request.workspace.project_id.clone();
         let hooks = LiveOpeningHooks {
             shared: self.self_handle.clone(),
@@ -231,15 +232,15 @@ impl AppState {
             request,
         };
         self.mark_device_lifecycle_dirty()?;
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 
     fn settle_review_open_watch(

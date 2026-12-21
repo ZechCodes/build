@@ -4,6 +4,7 @@ use crate::api::v1::reviews::{errors, ReviewCloseParams};
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::tracker::reviews::observation::ReviewInvalidation;
 use crate::app::tracker::{StoredAnswer, TaskWrite};
+use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::records::Review;
 use crate::store::Store;
@@ -76,7 +77,7 @@ impl AppState {
         &mut self,
         params: ReviewCloseParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let (project_id, task, review) = self.pull_request(&params.task_id)?;
         version(&review, params.expected_version)?;
@@ -101,14 +102,14 @@ impl AppState {
             completion: RefCell::default(),
             observation: ReviewInvalidation::new(self, &review, &task),
         };
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 }

@@ -6,6 +6,7 @@ use super::{
     views,
 };
 use crate::api::ApiError;
+use crate::app::VerbReply;
 use crate::app::{git::deferred::DeferredGitWork, AppState, DeferredGit, DeferredWork};
 use crate::execution::CallContext;
 use crate::store::{
@@ -20,14 +21,14 @@ impl AppState {
         &mut self,
         context: Option<&CallContext>,
         params: Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let caller = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
         let request =
             self.prepare_task_secret_write(caller, TaskSecretMethod::Create, params.clone())?;
         let store = self.tracker_store().map_err(ApiError::classify)?.clone();
         // The shared carrier guard withholds this path from shipping openings.
         // Run the receipt read off-lock before preparing the filing.
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(SecretTaskCreate {
                 store,
                 request,
@@ -38,8 +39,8 @@ impl AppState {
             registry_change: false,
             #[cfg(test)]
             gate: None,
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 }
 

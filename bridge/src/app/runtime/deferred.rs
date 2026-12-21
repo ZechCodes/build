@@ -15,7 +15,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod board_timing;
+mod reply;
 pub(in crate::app) use board_timing::{BoardNoticePhase, BoardNoticeTiming};
+pub(crate) use reply::VerbReply;
 
 /// Bounded log labels, captured before the worker consumes the job.
 #[derive(Clone, Copy)]
@@ -90,6 +92,7 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
 pub use crate::test_support::off_lock::{OffLockGate, OffLockGateHandle};
 
 /// Work a verb handed to the drain, to run with the app mutex released.
+#[must_use = "deferred work dropped here never runs"]
 pub(in crate::app) enum DeferredWork {
     /// One lifecycle verb's git — `git worktree add`, a checkpoint, a scan —
     /// and the row reserved on the board until it returns.
@@ -128,6 +131,7 @@ pub(in crate::app) enum DeferredNext {
 /// The check rides ALONG with the work rather than being looked up when the
 /// reply lands: the app mutex is released while the work runs, and by then
 /// the state carries whatever the next frame put on it.
+#[must_use = "a deferred job dropped here never runs, and its verb never answers"]
 pub(in crate::app) struct DeferredJob {
     work: Result<DeferredWork, &'static str>,
     check: Option<DeferredResultCheck>,
@@ -884,10 +888,10 @@ impl AppState {
         }
     }
 
-    /// Dispatch without draining: a verb that handed its git work to
-    /// [`AppState::deferred_work`] hands it back out HERE, to a caller that
-    /// can release the app mutex before running it. The `Ok` returned
-    /// alongside a deferral is the placeholder that field documents.
+    /// Dispatch without draining: a verb that defers hands its work back
+    /// HERE, by return value, to a caller that can release the app mutex
+    /// before running it. The `Ok` returned alongside a deferral is the
+    /// placeholder [`VerbReply::into_parts`] documents.
     #[cfg(test)]
     pub(in crate::app) fn dispatch_deferring(
         &mut self,
@@ -916,12 +920,26 @@ impl AppState {
     ) -> (Result<Value, ApiError>, Option<DeferredJob>) {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
-        let outcome = self.route(method, params, context);
+        let routed = self.route(method, params, context);
         self.device_lifecycle_holds -= 1;
-        if outcome.is_err() {
+        if routed.is_err() {
             self.drop_turns_queued_since(queued_before);
         }
-        let deferred = self.take_deferred();
+        let (outcome, work) = match routed {
+            Ok(reply) => {
+                let (value, work) = reply.into_parts();
+                (Ok(value), work)
+            }
+            Err(error) => (Err(error), None),
+        };
+        // A verb that handed its git to the drain answered the placeholder,
+        // so the facade's check had nothing to look at. Send the declared
+        // type along with the work instead: it is checked when the real value
+        // lands. A verb not yet returning its work parks it in the slot.
+        let deferred = match work {
+            Some(work) => Some(self.claim_deferred(work, crate::api::v1::result_check(method))),
+            None => self.take_deferred(),
+        };
         self.settle_device_lifecycle();
         match deferred {
             // Nothing is settled until the git work returns, so the stamp waits
@@ -946,15 +964,28 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> Result<Value, String> {
-        self.apply_deferred_with_delivery(method, params, done).0
+        let (applied, check, _) = self.apply_deferred_with_delivery(method, params, done);
+        let (value, next) = applied?.into_parts();
+        // A second stage waits in the slot for the test to take, as it did
+        // while every verb parked its work there.
+        if let Some(next) = next {
+            self.deferred_work = Some(next);
+        }
+        if self.deferred_work.is_some() {
+            self.deferred_result_check = check;
+            return Ok(value);
+        }
+        Self::checked_reply(method, check, Ok(value))
     }
 
+    /// Settle one stage, answering with the next stage's work when the
+    /// write-back handed some on.
     fn apply_deferred_with_delivery(
         &mut self,
         method: &str,
         params: &Value,
         done: DeferredDone,
-    ) -> (Result<Value, String>, bool) {
+    ) -> (Result<VerbReply, String>, Option<DeferredResultCheck>, bool) {
         drop(done.filesystem);
         if match &done.outcome {
             DeferredOutcome::Lifecycle(_) => true,
@@ -985,15 +1016,16 @@ impl AppState {
         let queued_before = self.delivery_queue.checkpoint();
         let (applied, wake_delivery) = self.settle_deferred_outcome(done);
         match &applied {
-            Ok(result) => {
-                if self.deferred_work.is_none() {
+            Ok(reply) => {
+                if !reply.is_deferred() && self.deferred_work.is_none() {
                     self.stamp_interaction_for(method, params);
                 }
                 // HERE, not before the drain: the decide half only claimed the
                 // checkout, and a browser told to refetch then would have read
                 // the state this write-back is about to replace.
                 if mutating {
-                    for entity_id in entity_ids_of(params, result) {
+                    let result = reply.answered().cloned().unwrap_or(Value::Null);
+                    for entity_id in entity_ids_of(params, &result) {
                         self.note_entity_changed(&entity_id);
                     }
                     self.note_board_changed();
@@ -1003,31 +1035,27 @@ impl AppState {
         }
         self.device_lifecycle_holds -= 1;
         self.settle_device_lifecycle();
-        // LAST, and deliberately after the write-back: the git ran and the
-        // state it moved is written down whatever shape the value took, so
-        // only the reply is refused. A mismatch is this bridge's own bug —
-        // an implementation that drifted from the type `api/v1` declares for
-        // its verb — and reads as `internal` to the client.
-        if applied.is_ok() && self.deferred_work.is_some() {
-            self.deferred_result_check = check;
-            return (applied, wake_delivery);
-        }
-        (Self::checked_reply(method, check, applied), wake_delivery)
+        (applied, check, wake_delivery)
     }
 
-    fn settle_deferred_outcome(&mut self, done: DeferredOutcome) -> (Result<Value, String>, bool) {
+    fn settle_deferred_outcome(
+        &mut self,
+        done: DeferredOutcome,
+    ) -> (Result<VerbReply, String>, bool) {
         match done {
-            DeferredOutcome::Lifecycle(outcome) => (self.apply_lifecycle(*outcome), false),
+            DeferredOutcome::Lifecycle(outcome) => {
+                (self.apply_lifecycle(*outcome).map(VerbReply::from), false)
+            }
             DeferredOutcome::Git { git, result } => {
-                let answer = self.apply_git(&git, result);
+                let answer = self.apply_git(&git, result).map(VerbReply::from);
                 let wake = answer.is_err() && git.call.wake_delivery_after_refusal(self);
                 (answer, wake)
             }
             // A read writes nothing back: its answer is the whole result.
             DeferredOutcome::Read(result) | DeferredOutcome::TaskDelivery(result) => {
-                (result, false)
+                (result.map(VerbReply::from), false)
             }
-            DeferredOutcome::Watch(reply) => (Ok(reply), false),
+            DeferredOutcome::Watch(reply) => (Ok(reply.into()), false),
         }
     }
 
@@ -1053,17 +1081,29 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> (DeferredNext, bool) {
-        let (applied, wake_delivery) = self.apply_deferred_with_delivery(method, params, done);
-        if applied.is_err() {
+        let (applied, check, wake_delivery) =
+            self.apply_deferred_with_delivery(method, params, done);
+        let next = match applied.map(VerbReply::into_parts) {
             // A refused write-back hands nothing on.
-            self.deferred_work = None;
-            self.deferred_result_check = None;
-            self.settle_device_lifecycle();
-            return (DeferredNext::Answered(applied), wake_delivery);
-        }
-        let next = match self.take_deferred() {
-            Some(next) => DeferredNext::Again(next),
-            None => DeferredNext::Answered(applied),
+            Err(refusal) => {
+                self.deferred_work = None;
+                self.deferred_result_check = None;
+                self.settle_device_lifecycle();
+                DeferredNext::Answered(Err(refusal))
+            }
+            Ok((_, Some(work))) => DeferredNext::Again(self.claim_deferred(work, check)),
+            Ok((_, None)) if self.deferred_work.is_some() => {
+                self.deferred_result_check = check;
+                DeferredNext::Again(self.take_deferred().expect("the slot holds work"))
+            }
+            // LAST, and deliberately after the write-back: the git ran and the
+            // state it moved is written down whatever shape the value took, so
+            // only the reply is refused. A mismatch is this bridge's own bug —
+            // an implementation that drifted from the type `api/v1` declares
+            // for its verb — and reads as `internal` to the client.
+            Ok((value, None)) => {
+                DeferredNext::Answered(Self::checked_reply(method, check, Ok(value)))
+            }
         };
         (next, wake_delivery)
     }
@@ -1088,13 +1128,14 @@ impl AppState {
         }
     }
 
-    /// Take the work a verb deferred, with the type check `api/v1` attached
-    /// to it. Any check left behind by a verb that did NOT defer goes with
-    /// it, so nothing can be checked against the wrong verb's type.
-    pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {
-        let check = self.deferred_result_check.take();
-        let work = self.deferred_work.take()?;
-        // Claim before either the relay or MCP drain releases the mutex.
+    /// Make a returned piece of work a job, with the type check `api/v1`
+    /// attaches to its verb. Claims the filesystem it touches before either
+    /// the relay or MCP drain releases the mutex.
+    pub(in crate::app) fn claim_deferred(
+        &mut self,
+        work: DeferredWork,
+        check: Option<DeferredResultCheck>,
+    ) -> DeferredJob {
         let (work, filesystem) = match work.claim_filesystem(self) {
             Ok(filesystem) => {
                 if work.changes_device_registry() {
@@ -1104,18 +1145,36 @@ impl AppState {
             }
             Err(refusal) => (Err(refusal), None),
         };
-        Some(DeferredJob {
+        DeferredJob {
             work,
             check,
             filesystem,
             dispatch_scope: None,
-        })
+        }
+    }
+
+    /// Take the work a verb parked in the slot, with the type check `api/v1`
+    /// attached to it. Any check left behind by a verb that did NOT defer goes
+    /// with it, so nothing can be checked against the wrong verb's type.
+    /// The job a test's verb returned, claimed the way a dispatch claims it.
+    #[cfg(test)]
+    pub(in crate::app) fn claim_returned(&mut self, reply: VerbReply) -> DeferredJob {
+        let Ok(work) = reply.into_work() else {
+            panic!("the verb answered without deferring");
+        };
+        self.claim_deferred(work, None)
+    }
+
+    pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {
+        let check = self.deferred_result_check.take();
+        let work = self.deferred_work.take()?;
+        Some(self.claim_deferred(work, check))
     }
 
     /// Name the result type the verb just dispatched declares, for the work
-    /// it deferred. Called by [`crate::api::v1::dispatch`] the moment the
-    /// handler returns, while `R` is still known; a verb that deferred
-    /// nothing has nothing to check.
+    /// it parked in the slot. Called by [`crate::api::v1::dispatch`] the
+    /// moment the handler returns; a verb that parked nothing has nothing to
+    /// check.
     pub(crate) fn expect_deferred_result(&mut self, check: DeferredResultCheck) {
         if self.deferred_work.is_some() {
             self.deferred_result_check = Some(check);

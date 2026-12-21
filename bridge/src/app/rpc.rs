@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
+use crate::app::VerbReply;
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
     stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppMutex, AppState,
@@ -1028,7 +1029,7 @@ impl AppState {
         method: &str,
         params: &Value,
         context: Option<&SessionSender>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("routing.handler");
         if self.project_deletion_in_progress && !allowed_during_project_deletion(method) {
@@ -1040,9 +1041,9 @@ impl AppState {
             return answered;
         }
         match self.route_legacy(method, params) {
-            Some(outcome) => {
-                outcome.map_err(|error| terminal_session_refusal(method, params, error))
-            }
+            Some(outcome) => outcome
+                .map(VerbReply::from)
+                .map_err(|error| terminal_session_refusal(method, params, error)),
             None => Err(ApiError::unknown_method(method)),
         }
     }

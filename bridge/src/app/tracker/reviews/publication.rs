@@ -2,6 +2,7 @@ use super::super::StoredAnswer;
 use super::observation::ReviewInvalidation;
 use crate::api::v1::reviews::{errors, ReviewPushParams, ReviewUpdateParams};
 use crate::app::git::deferred::DeferredGitWork;
+use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::ReviewBranchBinding;
 use crate::reviews::publication::explicit::{
@@ -100,7 +101,7 @@ impl AppState {
         &mut self,
         params: ReviewPushParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let refusal = |message| {
             errors::service(
                 message,
@@ -127,7 +128,7 @@ impl AppState {
                 })
                 .collect(),
         };
-        self.defer_publication(PublicationJob {
+        Ok(self.defer_publication(PublicationJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
             project_id,
@@ -138,15 +139,14 @@ impl AppState {
             shared: self.self_handle.clone(),
             registry_root: self.workspaces.root().into(),
             request: PublicationRequest::Push(request),
-        });
-        Ok(Value::Null)
+        }))
     }
 
     pub(crate) fn review_update(
         &mut self,
         params: ReviewUpdateParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let refusal = |message| {
             errors::service(
                 message,
@@ -171,7 +171,7 @@ impl AppState {
                 })
                 .collect(),
         };
-        self.defer_publication(PublicationJob {
+        Ok(self.defer_publication(PublicationJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
             project_id,
@@ -182,19 +182,18 @@ impl AppState {
             shared: self.self_handle.clone(),
             registry_root: self.workspaces.root().into(),
             request: PublicationRequest::Update(request),
-        });
-        Ok(Value::Null)
+        }))
     }
 
-    fn defer_publication(&mut self, job: PublicationJob) {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    fn defer_publication(&mut self, job: PublicationJob) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
+        })))
     }
 
     fn review_publication_context(

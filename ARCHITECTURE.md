@@ -3195,10 +3195,15 @@ Opening that copy initializes its schema; it never starts the daemon or prunes.
 
 #### Compaction policy configuration
 
-`bridge/src/compaction.rs` defines sparse per-harness token maps, and
+`bridge/src/compaction.rs` defines sparse per-harness threshold maps, and
 `bridge/src/app/config/compaction.rs` owns their persistence and resolution.
 The independent keys are `claude`, `claude_adk`, `codex`, `codex_app_server`,
-and `pi`. New values must be positive safe integers (at most 9007199254740991).
+and `pi`. A value (`CompactionThreshold`) is a positive safe integer (at most
+9007199254740991) or, since 3.58.0, the word `"harness_default"`: Build sets
+no threshold and the harness compacts as its own configuration says.
+Absence from a map is inheritance, which stays distinct from an explicit
+harness default, so a narrower scope can choose the harness default under a
+numeric parent.
 An omitted patch key is unchanged; a provider's `null` removes its override.
 An empty patch does nothing. Unknown providers, invalid numbers and mixed
 scopes are refused before persistence. Each mutation has one typed scope and
@@ -3206,7 +3211,14 @@ writes a prospective config atomically before changing memory.
 
 Device `compaction_thresholds` lives at the config root, project
 `compaction_thresholds` on the project entry, and
-`workspace_compaction_thresholds[workspace_id]` at the root. Workspace maps
+`workspace_compaction_thresholds[workspace_id]` at the root. Those maps hold
+numbers only, so an older bridge still loads the file. Harness-default entries
+live in sibling provider lists: root and project-entry
+`compaction_harness_defaults`, and root
+`workspace_compaction_harness_defaults[workspace_id]`. A conversation's
+harness default is the agent JSON bool `harness_default_compaction` beside a
+null `max_context_tokens`; an older bridge reads that conversation as
+inheriting. Workspace maps
 never enter checkout manifests or adopted source directories. Stable owner
 IDs preserve policy across rename, restart and parked projects. Only confirmed
 owner deletion removes its maps; an unavailable project or checkout is not a
@@ -3220,8 +3232,8 @@ on disk; re-adopting the same external checkout path can reuse its deterministic
 ID and retained policy. Startup adoption and identity rules are unchanged.
 
 The internal `AppState::resolve_compaction_policy` resolves
-conversation override → workspace → project → device → 200000, including the
-winning source. The addressed agent's launch choice selects the harness key.
+conversation override → workspace → project → device → harness default,
+including the winning source (`default` for the built-in). The addressed agent's launch choice selects the harness key.
 The canonical conversation owns `max_context_tokens` and the workspace/project
 scopes: alias reads and writes share that override, while aliases launching
 different harnesses select different entries from the same scopes. Project
@@ -3230,7 +3242,10 @@ and session ownership remain addressed-agent behavior. This resolver reports
 configured intent; it does not apply or report an active harness policy.
 
 Loading a config without a device map seeds all five entries from the legacy
-`compact_above_tokens`, substituting 200000 for zero or an absent value.
+`compact_above_tokens`: a positive value is broadcast, zero becomes 200000,
+and an absent value (a fresh installation) becomes the harness default, so a
+new device injects no Build threshold into any harness. Existing configs
+always persisted the scalar and the map, so their numbers are kept.
 An explicitly empty map is never reseeded. Agent JSON loading clears a legacy
 `max_context_tokens` zero to inheritance. The legacy device scalar is retained,
 with an absent or zero value normalized to 200000 on load, including runtime
@@ -3247,6 +3262,12 @@ resolved observations use `tokens: null` with that exact decimal and an
 `unsupported_representation` reason. Those representations cannot be submitted
 as mutations. Older bridge binaries can discard the new maps when rewriting
 config; downgrade preservation is unsupported.
+
+Under the harness default every count Build would report is null: the
+resolved observation is `{tokens: null, harness_default: true, source}`, the
+digest's and `conversation.settings`' `compact_at_tokens` is null, and a
+sender's context reading carries no `compact_at`. Build never estimates the
+harness's own trigger.
 
 Wire 3.22.0 exposes these maps through `settings.get/set`, project records and
 workspace records. `project.set_compaction` takes `project_id` and
@@ -3284,6 +3305,15 @@ version/evidence/reason and optional native settings. A requested value is
 configuration intent, not an observed exact compaction trigger. Wire observations
 keep configured/inherited policy separate from the active session snapshot;
 saving settings does not replace the active policy before reopening.
+
+**Harness default (#205).** A policy whose requested threshold is the harness
+default is Native with reason `harness_default` and no native settings,
+translated trigger or between-turn scheduling, on every provider. Claude
+leaves its spec untouched (no `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, settings
+merge or `--autocompact`), even when managed policy disables auto-compaction:
+the user's own Claude configuration then decides, and Build adds no fallback.
+Codex sets no `model_auto_compact_token_limit` override. Pi receives no
+threshold. Explicit `/compact` is unchanged.
 
 **Native-first compaction (#884): every wrapper lets the harness compact itself.**
 Build's automatic between-turn scheduler is reserved for a harness without an

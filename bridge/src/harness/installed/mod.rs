@@ -27,6 +27,7 @@ use crate::harness::{harness_for, Harness};
 use crate::models::{AgentProvider, ModelChoice};
 
 mod catalog;
+mod claude_account;
 pub mod executable;
 pub(crate) mod offer;
 pub(crate) mod probe;
@@ -34,7 +35,7 @@ pub(crate) mod probe;
 use executable::Executable;
 
 pub use offer::{ModelOffer, OfferedModel, UnavailableModel};
-pub use probe::{CliProbe, CODEX_MODEL_LIST, NO_PROBE, VERSION_FLAG};
+pub use probe::{CliProbe, CLAUDE_MODELS, CODEX_MODEL_LIST, NO_PROBE, VERSION_FLAG};
 
 /// How long an answer stands before the next ask for it asks the CLI again.
 pub const READING_TTL: Duration = Duration::from_secs(10 * 60);
@@ -55,7 +56,8 @@ pub struct CliReading {
     pub version: Option<Version>,
     /// The models it lists as its own, where it can list them. Every one,
     /// hidden included: what a picker offers and what a session may be started
-    /// on are two different questions.
+    /// on are two different questions. Claude uses an empty list for an
+    /// explicit revocation, and `None` for an incomplete response.
     pub listed: Option<Vec<ListedModel>>,
 }
 
@@ -63,6 +65,8 @@ pub struct CliReading {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedModel {
     pub id: String,
+    /// Canonical target of a selectable alias, when the CLI resolved it.
+    pub resolved_id: Option<String>,
     pub label: String,
     /// Kept out of the CLI's own picker, and so out of Build's.
     pub hidden: bool,
@@ -71,6 +75,7 @@ pub struct ListedModel {
 
 /// Where a background ask runs.
 type Scheduler = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+type ClaudeAccount = Arc<dyn Fn() -> Option<claude_account::Account> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 #[derive(Default)]
@@ -91,10 +96,47 @@ struct Entry {
     /// A repeated session hint must not bypass a failed probe's backoff just
     /// because the retained usable reading still has an older version.
     observed_version: Option<Version>,
+    claude_account: Option<claude_account::Account>,
+    /// The last Claude attempt can verify the version without a model list.
+    claude_version_verified: bool,
     probe: Option<&'static dyn CliProbe>,
 }
 
 impl Entry {
+    fn current_for(&self, binary: &str, executable: &Option<Executable>) -> bool {
+        if binary == "claude" {
+            self.claude_version_verified && &self.attempted_executable == executable
+        } else {
+            !self.retry && &self.executable == executable
+        }
+    }
+
+    fn claude_catalog_reading(
+        &mut self,
+        mut reading: Arc<CliReading>,
+        scoped: bool,
+    ) -> Arc<CliReading> {
+        self.claude_version_verified = reading.version.is_some();
+        if scoped && self.claude_account.is_none() && reading.listed.is_some() {
+            Arc::make_mut(&mut reading).listed = None;
+        }
+        let held = self.reading.as_ref().and_then(|held| held.version.as_ref());
+        if reading
+            .version
+            .as_ref()
+            .is_some_and(|version| Some(version) != held)
+            || reading.listed.as_ref().is_some_and(Vec::is_empty)
+        {
+            self.reading_usable = false;
+        }
+        if scoped && reading.version.is_none() {
+            if let Some(version) = held.or(self.observed_version.as_ref()) {
+                Arc::make_mut(&mut reading).version = Some(version.clone());
+            }
+        }
+        reading
+    }
+
     fn record_attempt(
         &mut self,
         reading: Arc<CliReading>,
@@ -178,6 +220,7 @@ pub struct Readings {
     ttl: Duration,
     schedule: Option<Scheduler>,
     now: Clock,
+    claude_account: Option<ClaudeAccount>,
     changed: watch::Sender<u64>,
     /// Asked in place of every CLI's own probe, in a test.
     #[cfg(test)]
@@ -187,7 +230,7 @@ pub struct Readings {
 impl Readings {
     /// Readings that ask on a thread of their own.
     fn background() -> Arc<Self> {
-        Self::with(
+        let mut readings = Self::with(
             Some(Arc::new(|ask: Box<dyn FnOnce() + Send>| {
                 let spawned = std::thread::Builder::new()
                     .name("cli-probe".to_string())
@@ -198,7 +241,11 @@ impl Readings {
             })),
             Arc::new(Instant::now),
             READING_TTL,
-        )
+        );
+        Arc::get_mut(&mut readings)
+            .expect("just made")
+            .claude_account = Some(Arc::new(claude_account::current));
+        readings
     }
 
     /// Readings that never ask, so every catalog is served whole. What the
@@ -213,9 +260,14 @@ impl Readings {
     /// is meant: an app test's stand-in for every installed CLI.
     #[cfg(test)]
     pub(crate) fn answering_inline(probe: &'static dyn CliProbe) -> Arc<Self> {
+        Self::answering_inline_at(probe, Arc::new(Instant::now))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn answering_inline_at(probe: &'static dyn CliProbe, now: Clock) -> Arc<Self> {
         let mut readings = Self::with(
             Some(Arc::new(|ask: Box<dyn FnOnce() + Send>| ask())),
-            Arc::new(Instant::now),
+            now,
             READING_TTL,
         );
         Arc::get_mut(&mut readings).expect("just made").stand_in = Some(probe);
@@ -229,6 +281,7 @@ impl Readings {
             ttl,
             schedule,
             now,
+            claude_account: None,
             changed: watch::channel(0).0,
             #[cfg(test)]
             stand_in: None,
@@ -252,6 +305,7 @@ impl Readings {
         binary: &'static str,
         probe: &'static dyn CliProbe,
     ) -> (Option<Arc<CliReading>>, Option<Duration>) {
+        self.update_claude_account(binary);
         let executable = executable::identify(binary);
         let stale = {
             let mut entries = self.entries.lock().unwrap();
@@ -276,7 +330,7 @@ impl Readings {
         };
         let age = entry
             .read_at
-            .filter(|_| !entry.retry && entry.executable == executable)
+            .filter(|_| entry.current_for(binary, &executable))
             .map(|read_at| (self.now)().duration_since(read_at));
         (entry.reading.clone(), age)
     }
@@ -292,13 +346,14 @@ impl Readings {
         probe: &'static dyn CliProbe,
         fresh: Duration,
     ) -> Option<Arc<CliReading>> {
+        self.update_claude_account(binary);
         let executable = executable::identify(binary);
         let generation = {
             let mut entries = self.entries.lock().unwrap();
             let entry = entries.entry(binary).or_default();
             let young = entry
                 .read_at
-                .filter(|_| !entry.retry && entry.executable == executable)
+                .filter(|_| entry.current_for(binary, &executable))
                 .is_some_and(|read_at| (self.now)().duration_since(read_at) < fresh);
             if young || self.schedule.is_none() {
                 return entry.reading.clone();
@@ -319,6 +374,7 @@ impl Readings {
         probe: &'static dyn CliProbe,
         version: &Version,
     ) {
+        self.update_claude_account(binary);
         let differs = {
             let mut entries = self.entries.lock().unwrap();
             let entry = entries.entry(binary).or_default();
@@ -370,7 +426,9 @@ impl Readings {
     pub(crate) fn compaction_version(&self, binary: &str) -> Option<String> {
         let entries = self.entries.lock().unwrap();
         let entry = entries.get(binary)?;
-        if entry.retry {
+        if (binary == "claude" && !entry.claude_version_verified)
+            || (binary != "claude" && entry.retry)
+        {
             return None;
         }
         entry
@@ -430,7 +488,12 @@ impl Readings {
             .entry(binary)
             .or_default()
             .probe = Some(probe);
-        let reading = Arc::new(reader.read(binary));
+        let reading = Arc::new(if ends_ask {
+            reader.read(binary)
+        } else {
+            reader.read_for_refusal(binary)
+        });
+        self.update_claude_account(binary);
         let retry = probe.needs_retry(&reading);
         self.record(
             binary,
@@ -441,6 +504,37 @@ impl Readings {
             ends_ask,
         );
         reading
+    }
+
+    fn update_claude_account(&self, binary: &'static str) {
+        if binary != "claude" {
+            return;
+        }
+        let Some(current) = &self.claude_account else {
+            return;
+        };
+        // Read the selector under the entry lock so concurrent callers
+        // cannot apply an older observation after a newer one.
+        let mut entries = self.entries.lock().unwrap();
+        let entry = entries.entry(binary).or_default();
+        let identity = current();
+        if entry.claude_account == identity {
+            return;
+        }
+        entry.claude_account = identity;
+        entry.generation += 1;
+        entry.read_at = None;
+        entry.reading_usable = false;
+        entry.retry = false;
+        let Some(reading) = entry.reading.as_mut() else {
+            return;
+        };
+        if Arc::make_mut(reading).listed.take().is_some() {
+            let previous = self.catalog.load();
+            self.catalog
+                .store(Arc::new(catalog::observed(&entries, &previous)));
+            self.changed.send_modify(|count| *count += 1);
+        }
     }
 
     /// Revisit previously requested CLIs even when every client uses its
@@ -495,7 +589,18 @@ impl Readings {
             if entry.generation != generation {
                 return false;
             }
+            let reading = if binary == "claude" {
+                entry.claude_catalog_reading(reading, self.claude_account.is_some())
+            } else {
+                reading
+            };
+            let revoked = binary == "claude" && reading.listed.as_ref().is_some_and(Vec::is_empty);
+            let retry = retry
+                || binary == "claude" && self.claude_account.is_some() && reading.listed.is_none();
             let changed = entry.record_attempt(reading, retry, executable, (self.now)(), self.ttl);
+            // An explicit sign-out is useful evidence for the fallback even
+            // though discovery still retries it to detect the next sign-in.
+            entry.reading_usable |= revoked;
             let previous = self.catalog.load();
             let installation_changed = previous.iter().any(|row| {
                 entries

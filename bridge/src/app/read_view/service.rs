@@ -443,6 +443,7 @@ mod tests {
             crate::harness::installed::CliReading {
                 version: Some(semver::Version::parse("0.155.1").unwrap()),
                 listed: Some(vec![crate::harness::installed::ListedModel {
+                    resolved_id: None,
                     id: id.into(),
                     label: id.into(),
                     hidden: false,

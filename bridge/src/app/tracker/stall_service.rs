@@ -69,6 +69,11 @@ impl AppState {
         sweep(state, &store, now_ms);
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn stall_report_claims_for_test(&self, project_id: &str) -> ScopeSet {
+        report_claims(self, project_id)
+    }
+
     fn publish_stall_changes(&self, project_id: &str, changes: &[crate::store::TaskStallChange]) {
         if changes.is_empty() {
             return;

@@ -75,6 +75,28 @@ fn waiting_on_reconciliation_runs_while_an_ask_save_is_parked() {
     assert_eq!(dismissal["ok"], true, "{dismissal}");
 }
 
+/// The report's narrow claims stand only for the owner its delivery will
+/// write. An owner the project has not bound would be bound (a device write)
+/// by `project_ensure_conversation`, so it takes the whole device instead.
+#[test]
+fn stall_report_claims_take_the_device_for_an_owner_the_project_has_not_bound() {
+    let home = tempfile::tempdir().unwrap();
+    let (repo, mut app, _) = tracker::tracked(home.path());
+    let other = crate::git_fixture::init_repo_named(repo.path(), "other");
+    let other = added_project(&mut app, &std::fs::canonicalize(other).unwrap());
+    let (owner, _) = project_agent(&mut app, &other);
+    app.initialize_read_context();
+    let legacy = crate::app::scopes::ScopeSet::legacy_exclusive();
+    assert_ne!(
+        app.stall_report_claims_for_test(&other),
+        legacy,
+        "a bound coordinator takes narrow claims"
+    );
+    app.projects.unbind_entity(&owner);
+    assert_eq!(app.project_conversation_run(&other), Some(owner));
+    assert_eq!(app.stall_report_claims_for_test(&other), legacy);
+}
+
 struct Probe {
     _home: tempfile::TempDir,
     _repo: tempfile::TempDir,

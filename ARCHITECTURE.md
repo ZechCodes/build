@@ -975,9 +975,10 @@ Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,
-settles and cleanup each enter separately. Git and review fences with live
-app callbacks must precede reservations until the order audit in step 5b of
-`planning/v2/Bridge Concurrency Plan.md`. A transferable `Reservation` enters
+settles and cleanup each enter separately. Lock classes, outermost first:
+reservation, review fences, Git common directory, state guards, SQLite. A
+thread holding a `SyncLock` may not reserve, and a Git wait under the app
+mutex is refused (`bridge/src/app/scopes.rs`). A transferable `Reservation` enters
 a synchronous `ActiveReservation` on the worker doing the work. Converting
 a timed guard back to a reservation unlocks the mutex while preserving the
 keys through a save and publication. App guards and activation cannot cross

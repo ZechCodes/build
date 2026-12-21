@@ -60,9 +60,11 @@ pub(crate) fn is_entered() -> bool {
     ENTERED.with_borrow(|entered| entered.current.is_some())
 }
 
-/// Lock classes, outermost first: reservation, Git common directory, review
-/// fences, state guards, SQLite (#11 S9). A reserved section may wait for Git;
-/// a thread holding the app mutex may not, and a Git holder may not reserve.
+/// Lock classes, outermost first: reservation, review fences, Git common
+/// directory, state guards, SQLite (#11 S9). Review fences (the merge lease,
+/// the opening journal) are taken outside Git. A reserved section may wait
+/// for Git; a thread holding the app mutex may not, and a Git holder may not
+/// reserve.
 pub(crate) fn assert_git_order() {
     if CHECK_ORDER {
         assert_eq!(

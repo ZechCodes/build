@@ -478,7 +478,10 @@ impl Agent {
     /// the one running now, else the one chosen — and its resolved Build
     /// compaction threshold, absent when the harness owns it. `None` without a
     /// recorded reading, which includes one cleared by a compaction.
-    pub fn context_reading(&self, compact_at: Option<u64>) -> Option<crate::thread::ContextReading> {
+    pub fn context_reading(
+        &self,
+        compact_at: Option<u64>,
+    ) -> Option<crate::thread::ContextReading> {
         let tokens = self.last_context_tokens?;
         let at = self.last_context_at.clone()?;
         let window = self
@@ -1549,7 +1552,9 @@ mod context_tests {
         );
         agent.active_model = None;
         assert_eq!(
-            agent.context_reading(None).and_then(|reading| reading.window),
+            agent
+                .context_reading(None)
+                .and_then(|reading| reading.window),
             None,
             "a default model is no model whose window Build knows"
         );

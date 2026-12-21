@@ -26,10 +26,9 @@ impl Default for CompactionPolicies {
 impl CompactionPolicies {
     pub(in crate::app) fn from_config(config: &Value) -> Result<Self, String> {
         let device = match config.get("compaction_thresholds") {
-            Some(value) => CompactionThresholds::from_config(
-                value,
-                config.get("compaction_harness_defaults"),
-            )?,
+            Some(value) => {
+                CompactionThresholds::from_config(value, config.get("compaction_harness_defaults"))?
+            }
             None => CompactionThresholds::broadcast(legacy_device_threshold(config)),
         };
         let mut policies = Self {
@@ -43,7 +42,11 @@ impl CompactionPolicies {
             .into_iter()
             .flatten()
         {
-            if let Some(map) = stored_scope(project, "compaction_thresholds", "compaction_harness_defaults")? {
+            if let Some(map) = stored_scope(
+                project,
+                "compaction_thresholds",
+                "compaction_harness_defaults",
+            )? {
                 if let Some(id) = project["id"].as_str() {
                     policies.projects.insert(id.into(), map);
                 }

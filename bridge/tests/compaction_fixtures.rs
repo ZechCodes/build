@@ -70,16 +70,16 @@ fn compaction_fixture_scope_maps_match_their_effective_observations() {
             if raw[name].is_null() {
                 assert_eq!(effective, &record["compaction"]["inherited"][name]);
             } else {
-                let expected = ResolvedCompactionPolicy {
-                    tokens: tokens(&raw[name]),
-                    source: if let Some(id) = record["workspace_id"].as_str() {
+                let expected = ResolvedCompactionPolicy::at(
+                    tokens(&raw[name]),
+                    if let Some(id) = record["workspace_id"].as_str() {
                         CompactionSource::Workspace(id.into())
                     } else if let Some(id) = record["project_id"].as_str() {
                         CompactionSource::Project(id.into())
                     } else {
                         CompactionSource::Device
                     },
-                };
+                );
                 assert_eq!(*effective, expected.observation());
             }
         }
@@ -97,12 +97,10 @@ fn compaction_fixture_agents_match_configured_inheritance() {
             return;
         };
         if let Some(tokens) = agent["max_context_tokens"].as_u64() {
-            let expected = ResolvedCompactionPolicy {
+            let expected = ResolvedCompactionPolicy::at(
                 tokens,
-                source: CompactionSource::Conversation(
-                    agent["conversation_id"].as_str().unwrap().into(),
-                ),
-            };
+                CompactionSource::Conversation(agent["conversation_id"].as_str().unwrap().into()),
+            );
             assert_eq!(compaction["configured"], expected.observation());
         } else {
             assert_eq!(
@@ -142,10 +140,10 @@ fn compaction_fixture_agents_match_production_preparation() {
 fn check_applied(agent: &Value, compaction: &Value) {
     let active = &compaction["active"];
     let provider = AgentProvider::from_wire(active["provider"].as_str().unwrap()).unwrap();
-    let requested = ResolvedCompactionPolicy {
-        tokens: active["tokens"].as_u64().unwrap_or_else(|| tokens(active)),
-        source: source(&active["source"]),
-    };
+    let requested = ResolvedCompactionPolicy::at(
+        active["tokens"].as_u64().unwrap_or_else(|| tokens(active)),
+        source(&active["source"]),
+    );
     let policy = harness_for(provider)
         .prepare_compaction_policy(
             requested,

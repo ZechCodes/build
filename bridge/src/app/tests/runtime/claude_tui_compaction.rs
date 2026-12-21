@@ -94,7 +94,7 @@ fn native_tui(agent: &CompactingAgent, directory: &Path) -> (EndingSession, TabK
     // Exercise qualified lifecycle without promoting any production model.
     let translated = crate::harness::claude_compaction::translate(
         "2.1.284",
-        policy.requested.tokens,
+        policy.requested.tokens().unwrap(),
         1_000_000,
         20_000,
     )

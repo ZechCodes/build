@@ -105,7 +105,11 @@ async fn failed_conversation_compaction_save_is_refused_without_publication_or_p
             .clone();
         let before = app.read_view.load();
         app.store.as_ref().unwrap().fail_next_write();
-        let response = app.set_conversation_context_limit(&owner, &agent, Some(123_456));
+        let response = app.set_conversation_context_limit(
+            &owner,
+            &agent,
+            Some(crate::compaction::CompactionThreshold::Tokens(123_456)),
+        );
         assert!(
             response.is_err(),
             "a failed save was acknowledged: {response:?}"

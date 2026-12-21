@@ -97,13 +97,6 @@ impl CompactionThresholds {
         )
     }
 
-    /// True when every harness defers to its own behavior at this scope.
-    pub(crate) fn all_harness_default(&self) -> bool {
-        AgentProvider::ALL
-            .into_iter()
-            .all(|provider| self.get(provider) == Some(CompactionThreshold::HarnessDefault))
-    }
-
     /// The numeric map and the sibling harness-default provider list, as
     /// [`Self::stored_values`] writes them.
     pub(crate) fn from_config(value: &Value, harness: Option<&Value>) -> Result<Self, String> {
@@ -153,7 +146,9 @@ impl CompactionThresholds {
         let numeric = self
             .0
             .iter()
-            .filter_map(|(provider, threshold)| Some((provider.clone(), json!(threshold.tokens()?))))
+            .filter_map(|(provider, threshold)| {
+                Some((provider.clone(), json!(threshold.tokens()?)))
+            })
             .collect();
         let harness = self
             .0
@@ -239,6 +234,13 @@ impl ResolvedCompactionPolicy {
     pub fn at(tokens: u64, source: CompactionSource) -> Self {
         Self {
             threshold: CompactionThreshold::Tokens(tokens),
+            source,
+        }
+    }
+
+    pub fn harness_default(source: CompactionSource) -> Self {
+        Self {
+            threshold: CompactionThreshold::HarnessDefault,
             source,
         }
     }

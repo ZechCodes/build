@@ -94,7 +94,12 @@ pub(super) fn fallback_policy<H: Harness + ?Sized>(
     launch_identity: CompactionLaunchIdentity,
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let Some(tokens) = requested.tokens() else {
-        return Ok(harness_default_policy(requested, choice, version, launch_identity));
+        return Ok(harness_default_policy(
+            requested,
+            choice,
+            version,
+            launch_identity,
+        ));
     };
     if tokens == 0 {
         return Err(HarnessError::Setup(

@@ -36,10 +36,10 @@ for index,line in enumerate(sys.stdin):
         let choice = adk_choice();
         let policy = AdkHarness
             .prepare_compaction_policy(
-                ResolvedCompactionPolicy {
-                    tokens: 200_000,
-                    source: CompactionSource::Conversation("reactive".into()),
-                },
+                ResolvedCompactionPolicy::at(
+                    200_000,
+                    CompactionSource::Conversation("reactive".into()),
+                ),
                 choice.clone(),
                 Some("2.1.284".into()),
                 CompactionLaunchIdentity::new("reactive"),

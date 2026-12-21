@@ -710,3 +710,34 @@ fn compact_agent_on_codex_sends_a_bare_compact() {
 
     assert_eq!(project.log.turns(), vec!["/compact".to_string()]);
 }
+
+/// The harness decides when it compacts on its own, not whether an agent may
+/// ask: `compact_self` works on the default policy, and nothing else does it.
+#[tokio::test]
+async fn compact_self_works_when_the_harness_owns_automatic_compaction() {
+    let agent = CompactingAgent::without_background_services().with_context(900_000);
+    agent
+        .state
+        .lock()
+        .unwrap()
+        .patch_compaction_thresholds(
+            crate::compaction::CompactionScope::Device,
+            &json!({"codex_app_server": "harness_default"}),
+        )
+        .unwrap();
+    let agent = agent.with_captured_policy(None);
+    agent.pump();
+    agent.becomes(AgentStatus::Working).await;
+    agent.becomes(AgentStatus::Waiting).await;
+    drain(&agent.state);
+    assert!(agent.log.turns().is_empty(), "{:?}", agent.log.turns());
+
+    agent.becomes(AgentStatus::Working).await;
+    let answered = agent.compact_self("keep the rail notes").unwrap();
+    assert_eq!(
+        answered["message"],
+        "Build will compact your session when this turn ends."
+    );
+    agent.becomes(AgentStatus::Waiting).await;
+    assert_eq!(agent.heard(1).await, vec!["/compact".to_string()]);
+}

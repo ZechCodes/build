@@ -2,6 +2,7 @@ use super::*;
 
 mod compaction_policy;
 mod compaction_policy_scopes;
+mod harness_default_compaction;
 mod isolation;
 mod project_snapshot_persistence;
 mod projects;

@@ -662,8 +662,9 @@ fn the_project_agent_choice_round_trips_field_by_field_and_outlives_a_restart() 
 }
 
 /// How big an agent's context may grow before its next turn is preceded by a
-/// compaction: 200k until the device says otherwise, positive overrides, and what it
-/// says outlives a restart.
+/// compaction, as clients without per-harness thresholds read it: 200k until the
+/// device says otherwise, although a fresh device leaves compaction to each
+/// harness. Positive overrides, and what it says outlives a restart.
 #[test]
 fn compact_above_tokens_defaults_sets_and_survives_a_reload() {
     let tmp = tempfile::tempdir().unwrap();
@@ -684,6 +685,12 @@ fn compact_above_tokens_defaults_sets_and_survives_a_reload() {
         let mut state = open();
         let settings = state.handle(req("settings.get", json!({})))["result"].clone();
         assert_eq!(settings["compact_above_tokens"], 200_000, "{settings:?}");
+        for provider in AgentProvider::ALL {
+            assert_eq!(
+                settings["compaction_thresholds"][provider.wire_id()],
+                "harness_default"
+            );
+        }
 
         let refused = state.handle(req(
             "settings.set",

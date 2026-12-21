@@ -126,9 +126,7 @@ fn prepare_observed<H: Harness + ?Sized>(
         policy.capabilities.unsupported_reason = policy.reason.clone();
         return Ok(policy);
     }
-    let window = (100_000..=1_000_000)
-        .contains(&tokens)
-        .then_some(tokens);
+    let window = (100_000..=1_000_000).contains(&tokens).then_some(tokens);
     policy.enforcement = CompactionEnforcement::Native;
     policy.native_settings = Some(NativeCompactionSettings::ClaudeWindow(window));
     policy.capabilities.native_threshold = true;

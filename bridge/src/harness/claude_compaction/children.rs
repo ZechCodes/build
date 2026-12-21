@@ -63,10 +63,7 @@ fn check_child(
     let policy = tokens.map(|tokens| {
         harness
             .prepare_compaction_policy(
-                ResolvedCompactionPolicy {
-                    tokens,
-                    source: CompactionSource::Device,
-                },
+                ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
                 choice.clone(),
                 Some("2.1.284".into()),
                 CompactionLaunchIdentity::new("thread"),

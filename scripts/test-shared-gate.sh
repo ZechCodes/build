@@ -120,7 +120,7 @@ heavy="$scratch/heavy"
 mkdir -p "$heavy"
 cat > findmnt <<'STUB'
 #!/usr/bin/env bash
-echo 11111111-2222-3333-4444-555555555555
+echo 'UUID="11111111-2222-3333-4444-555555555555"'
 STUB
 chmod +x findmnt
 cat > "$scratch/heavy.conf" <<CONF

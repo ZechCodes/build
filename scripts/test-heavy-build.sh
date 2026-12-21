@@ -29,17 +29,20 @@ fail() {
     FAILURES=$((FAILURES + 1))
 }
 
-# Shims. findmnt answers the UUID in $WORK/uuid for every path except those
-# under $WORK/elsewhere (another drive), and logs the path it was asked about; df answers the heavy or the source free space by
-# which tree the path is in.
+# Shims. findmnt answers in its -P pair format, one line per filesystem
+# mounted at the path, lowest first, as real findmnt -T does for stacked
+# mounts. Each line of $WORK/uuid is one layer (an empty line is a layer with
+# no UUID, such as a tmpfs). Paths under $WORK/elsewhere are another drive.
+# It logs the path it was asked about. df answers the heavy or the source free
+# space by which tree the path is in.
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/findmnt" <<EOF
 #!/bin/sh
 for arg do last=\$arg; done
 printf '%s\n' "\$last" >> "$WORK/findmnt.log"
 case "\$last" in
-    "$WORK/elsewhere"*) printf '%s\n' "$OTHER_UUID" ;;
-    *) cat "$WORK/uuid" ;;
+    "$WORK/elsewhere"*) printf 'UUID="%s"\n' "$OTHER_UUID" ;;
+    *) while IFS= read -r layer; do printf 'UUID="%s"\n' "\$layer"; done < "$WORK/uuid" ;;
 esac
 EOF
 cat > "$WORK/bin/df" <<EOF
@@ -139,6 +142,25 @@ reset_machine
 : > "$WORK/uuid"
 status=0; run_gate sh -c "$(record_command)" || status=$?
 expect_refused "unmounted drive (no UUID) fails closed" "$status" 78 "is not on the policy drive"
+
+reset_machine
+printf '%s\n\n' "$GOOD_UUID" > "$WORK/uuid"
+status=0; run_gate sh -c "$(record_command)" || status=$?
+expect_refused "a stale lower mount does not vouch for a tmpfs stacked on it" "$status" 78 "is not on the policy drive"
+
+reset_machine
+printf '%s\n%s\n' "$GOOD_UUID" "$OTHER_UUID" > "$WORK/uuid"
+status=0; run_gate sh -c "$(record_command)" || status=$?
+expect_refused "a stale lower mount does not vouch for another drive stacked on it" "$status" 78 "is not on the policy drive"
+
+reset_machine
+printf '%s\n%s\n' "$GOOD_UUID" "$GOOD_UUID" > "$WORK/uuid"
+status=0; run_gate sh -c "$(record_command)" || status=$?
+if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
+    pass "the policy drive mounted twice at the same place still passes"
+else
+    fail "the policy drive mounted twice at the same place still passes" "exit $status: $(cat "$WORK/out")"
+fi
 
 reset_machine
 rm "$WORK/heavy"

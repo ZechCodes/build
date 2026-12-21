@@ -83,11 +83,17 @@ load_policy() {
 
 # A path counts as on the policy drive only by the filesystem it resolves to,
 # so a symlink out of the heavy root, or an unmounted drive, is refused.
+# findmnt -T lists every filesystem stacked at the mount point, lowest first,
+# and only the top one is what the path shows. Every layer must be the policy
+# drive, so a stale lower mount never vouches for a tmpfs or another drive
+# mounted over it. Pair output (-P) keeps a layer with no UUID as UUID="",
+# where plain output's empty last line would vanish in $(...).
 require_on_policy_drive() {
     rp_resolved=$(realpath -e -- "$1")
-    rp_uuid=$(findmnt -n -o UUID -T "$rp_resolved" 2>/dev/null || true)
-    [ "$rp_uuid" = "$HEAVY_FS_UUID" ] ||
-        refuse "$EX_CONFIG" "$rp_resolved is not on the policy drive (UUID '${rp_uuid}', want '$HEAVY_FS_UUID')"
+    rp_layers=$(findmnt -n -P -o UUID -T "$rp_resolved" 2>/dev/null || true)
+    rp_foreign=$(printf '%s\n' "$rp_layers" | grep -vxF "UUID=\"$HEAVY_FS_UUID\"" || true)
+    [ -n "$rp_layers" ] && [ -z "$rp_foreign" ] ||
+        refuse "$EX_CONFIG" "$rp_resolved is not on the policy drive (mounted there: $(printf '%s' "$rp_layers" | tr '\n' ' '); want UUID \"$HEAVY_FS_UUID\")"
 }
 
 verify_drive() {

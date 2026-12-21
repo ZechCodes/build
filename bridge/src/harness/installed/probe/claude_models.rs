@@ -55,7 +55,7 @@ impl CliProbe for ClaudeModels {
     }
 
     fn needs_retry(&self, reading: &CliReading) -> bool {
-        reading.listed.is_none()
+        reading.listed.as_ref().is_none_or(Vec::is_empty)
     }
 }
 
@@ -139,10 +139,19 @@ fn initialize(child: &mut ProbeChild) -> io::Result<CliReading> {
 
 fn catalog(reply: &Value) -> CliReading {
     let version = reply["claude_code_version"].as_str().and_then(version_in);
-    let listed = authenticated_first_party(&reply["account"])
-        .then(|| reply["models"].as_array())
-        .flatten()
-        .and_then(|models| listed_models(models));
+    let account = &reply["account"];
+    let listed = match (
+        account["apiProvider"].as_str(),
+        authenticated_first_party(account),
+    ) {
+        (_, true) => reply["models"]
+            .as_array()
+            .and_then(|models| listed_models(models)),
+        // A successful reply can explicitly identify a signed-out context
+        // or a different backend. That revokes previous first-party results.
+        (Some(_), false) => Some(Vec::new()),
+        (None, false) => None,
+    };
     CliReading { version, listed }
 }
 

@@ -5133,7 +5133,8 @@ catalog seen through what its installed CLI said, and that is what
 - Claude Code (`claude`, `claude_adk`) shares one model reading for the
   device's selected first-party account. Its stream-JSON initialization is
   the Agent SDK's model source. The probe sends only an initialize control
-  frame and closes stdin. It offers advertised concrete IDs and, when Claude
+  frame and closes stdin. The reply supplies `ModelInfo`.
+  It offers advertised concrete IDs and, when Claude
   resolves `opus`, a separate Latest Opus entry labelled with that version.
   Advertised efforts are intersected with the harness's accepted efforts.
   Known CLI minimums still gate offerings and launch. Context limits are
@@ -5183,7 +5184,8 @@ account metadata requests. An unknown account, a managed or custom backend,
 or unusable initialization falls back to the version catalog. Without
 Bubblewrap, Claude is never started by discovery, and the fallback uses a
 session version hint when available. An unchanged known account keeps its
-last successful reading across transient failures. The periodic sweep watches
+last successful reading across transient failures. An explicit signed-out or
+non-first-party response revokes the resolved catalog. The periodic sweep watches
 selected profile and credential metadata and the Omarchy account selector.
 A changed or unknown account drops its old discovery and invalidates in-flight
 results. Custom selectors and OS-keychain-only accounts without an observable

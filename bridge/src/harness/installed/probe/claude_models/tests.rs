@@ -89,7 +89,7 @@ fn another_backend_cannot_contribute_first_party_aliases() {
         "models": [{ "value": "opus", "resolvedModel": "claude-opus-5-6" }],
     }));
     assert!(reply.version.is_some());
-    assert!(reply.listed.is_none());
+    assert_eq!(reply.listed, Some(vec![]));
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn unauthenticated_initialization_does_not_publish_the_builtin_menu() {
         "models": [{ "value": "opus", "resolvedModel": "claude-opus-5-6" }],
     }));
     assert!(reply.version.is_some());
-    assert!(reply.listed.is_none());
+    assert_eq!(reply.listed, Some(vec![]));
 }
 
 #[cfg(target_os = "linux")]

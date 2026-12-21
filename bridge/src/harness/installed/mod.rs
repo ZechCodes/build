@@ -56,7 +56,8 @@ pub struct CliReading {
     pub version: Option<Version>,
     /// The models it lists as its own, where it can list them. Every one,
     /// hidden included: what a picker offers and what a session may be started
-    /// on are two different questions.
+    /// on are two different questions. Claude uses an empty list for an
+    /// explicit revocation, and `None` for an incomplete response.
     pub listed: Option<Vec<ListedModel>>,
 }
 
@@ -567,7 +568,8 @@ impl Readings {
                     .reading
                     .as_ref()
                     .and_then(|held| held.version.as_ref());
-                if version.is_some() && version != held {
+                let revoked = reading.listed.as_ref().is_some_and(Vec::is_empty);
+                if revoked || version.is_some() && version != held {
                     entry.reading_usable = false;
                 }
             }

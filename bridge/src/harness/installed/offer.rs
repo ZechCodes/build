@@ -109,7 +109,10 @@ impl ModelOffer {
         efforts: &'static [&'static str],
     ) -> Self {
         let mut offer = Self::by_version(catalog, reading);
-        if let Some(listed) = reading.and_then(|reading| reading.listed.as_ref()) {
+        if let Some(listed) = reading
+            .and_then(|reading| reading.listed.as_ref())
+            .filter(|listed| !listed.is_empty())
+        {
             offer.models = listed
                 .iter()
                 .filter_map(|model| {

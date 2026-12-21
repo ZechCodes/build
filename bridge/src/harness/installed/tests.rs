@@ -1124,3 +1124,48 @@ fn claude_discards_a_delayed_old_account_reply_and_forgets_an_unknown_account() 
     jobs.try_recv().unwrap()();
     assert!(readings.held("claude").unwrap().listed.is_none());
 }
+
+#[test]
+fn sign_out_revokes_the_claude_alias_without_changing_a_pin() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let readings = inline_standing_in(clock, cli);
+    let mut signed_in = claude_listing("claude-opus-5-6");
+    signed_in.listed.as_mut().unwrap().push(ListedModel {
+        id: "opus".into(),
+        resolved_id: Some("claude-opus-5-6".into()),
+        label: "Latest Opus (Claude Opus 5.6)".into(),
+        hidden: false,
+        efforts: vec!["high".into()],
+    });
+    cli.set(signed_in);
+    let provider = AgentProvider::ClaudeAdk;
+    let pin = ModelChoice {
+        provider,
+        model: Some("claude-opus-5-6".into()),
+        effort: Some("high".into()),
+    };
+    assert!(model_offer_from(&readings, provider)
+        .models
+        .iter()
+        .any(|model| model.id == "opus"));
+    let before = *readings.changes().borrow();
+
+    cli.set(CliReading {
+        version: Some(version("2.1.354")),
+        listed: Some(Vec::new()),
+    });
+    clock.advance(READING_TTL);
+    readings.refresh();
+
+    assert_eq!(*readings.changes().borrow(), before + 1);
+    assert!(!model_offer_from(&readings, provider)
+        .models
+        .iter()
+        .any(|model| model.id == "opus"));
+    assert!(refuse_unrunnable(&readings, &pin).is_ok());
+    assert_eq!(
+        harness_for(provider).model_args(&pin),
+        ["--model", "claude-opus-5-6", "--effort", "high"]
+    );
+}

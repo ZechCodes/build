@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::AppMutex;
-use crate::changes::ChangeBus;
 use crate::carrier::OutboundEnvelope;
+use crate::changes::ChangeBus;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// How long the drain waits for the secrets push. Generous on purpose: the

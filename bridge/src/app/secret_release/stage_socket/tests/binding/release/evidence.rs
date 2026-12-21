@@ -4,14 +4,31 @@ use crate::changes::ChangeBus;
 use crate::carrier::OutboundEnvelope;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+/// How long the drain waits for the secrets push. Generous on purpose: the
+/// test asserts that the push arrives, never how fast, so the deadline only
+/// has to outlast a loaded machine.
+const SECRETS_PUSH_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The pushes a session has received once the secrets change reached it.
+///
+/// One flush is not enough: the realtime window can still hold the change,
+/// or the background flusher can have taken it and still be gathering facts.
+/// Either way the flusher sends it later, so wait for it, bounded.
 pub(super) async fn pushes_through_secrets(
     changes: &ChangeBus,
     pushes: &mut UnboundedReceiver<OutboundEnvelope>,
     key: &str,
 ) -> Vec<Value> {
     changes.flush();
+    let deadline = tokio::time::Instant::now() + SECRETS_PUSH_PATIENCE;
     let mut delivered = Vec::new();
+    while !delivered.iter().any(carries_secrets) {
+        let frame = tokio::time::timeout_at(deadline, pushes.recv())
+            .await
+            .expect("a secrets push arrives within the deadline")
+            .expect("the session channel is open");
+        delivered.push(SessionSender::decrypt_push(key, &frame));
+    }
     while let Ok(frame) = pushes.try_recv() {
         delivered.push(SessionSender::decrypt_push(key, &frame));
     }

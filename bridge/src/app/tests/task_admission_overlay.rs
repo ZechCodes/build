@@ -61,3 +61,27 @@ fn committed_task_move_reaches_guards_only_through_the_overlay() {
         "the deletion fence must read the overlay: {fenced:?}"
     );
 }
+
+#[test]
+fn scoped_claims_resolve_the_task_project_only_through_the_overlay() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let elsewhere = added_project(&mut app, &init_repo_named(home.path(), "elsewhere"));
+    let task = filed(&mut app, &project, "Claimed");
+    app.initialize_read_context();
+    let task = task["id"].as_str().unwrap();
+    let key = app.project(&project).unwrap().project_key.clone();
+    assert_eq!(
+        app.task_project_identity_for_test(task).unwrap(),
+        (project.clone(), key)
+    );
+
+    // The overlay alone now names the other project as the owner.
+    let elsewhere_key = app.project(&elsewhere).unwrap().project_key.clone();
+    app.publish_task_admission_for_test(task, &elsewhere_key);
+    assert_eq!(
+        app.task_project_identity_for_test(task).unwrap(),
+        (elsewhere, elsewhere_key),
+        "scoped claims must resolve the task's project from the overlay"
+    );
+}

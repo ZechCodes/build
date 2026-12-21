@@ -292,3 +292,14 @@ pub(super) fn task_project_identity(
     app.refuse_archived_project(&project.id)?;
     Ok((project.id.clone(), project_key))
 }
+
+#[cfg(test)]
+impl AppState {
+    /// The scoped claims' task-to-project resolution, for ownership tests.
+    pub(in crate::app) fn task_project_identity_for_test(
+        &self,
+        task_id: &str,
+    ) -> Result<(String, String), ApiError> {
+        task_project_identity(self, task_id)
+    }
+}

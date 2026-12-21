@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { comment, event } from "./trackerWireFixture.js";
 import { taskChatItems, taskChatTimeline } from "../src/core/taskChatModel.js";
-import { taskChatFrameHtml, taskChatIdentityHtml, taskChatItemHtml } from "../src/core/taskChatRender.js";
+import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatItemHtml } from "../src/core/taskChatRender.js";
 
 const TASK = "task-A";
 const agent = { kind: "agent", agent_id: "agent-1" };
@@ -185,5 +185,27 @@ describe("the lines between", () => {
     expect(line.classList.contains("task-chat-event")).toBe(true);
     expect(line.textContent).toContain("You");
     expect(line.dataset.taskChatRows).toBe("te-01B");
+  });
+});
+
+describe("the task chat's crumb", () => {
+  const crumb = (context) => {
+    const root = document.createElement("div");
+    root.innerHTML = taskChatCrumbHtml({ number: 42 }, context);
+    return root;
+  };
+
+  it("follows the project name with the device it is on, as the chat bar does", () => {
+    const root = crumb({ projectName: "Build", deviceName: "Studio <Mac>" });
+    const chip = root.querySelector(".chat-head-device");
+    expect(root.querySelector(".task-chat-crumb-project").nextElementSibling).toBe(chip);
+    expect(chip.textContent).toBe("Studio <Mac>");
+    expect(chip.title).toBe("Device: Studio <Mac>");
+    expect(root.textContent).toContain("#42");
+  });
+
+  it("has no chip with one device, or before the project is known", () => {
+    expect(crumb({ projectName: "Build", deviceName: "" }).querySelector(".chat-head-device")).toBeNull();
+    expect(crumb({ deviceName: "Studio" }).querySelector(".chat-head-device")).toBeNull();
   });
 });

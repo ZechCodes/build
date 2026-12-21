@@ -32,6 +32,8 @@
 // first thing on screen that draws them.
 import "../styles/tasks.css";
 import "../styles/taskChat.css";
+import { App } from "../app.js";
+import { shownDeviceName } from "./devicePolicy.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { onBridgeGreeted } from "./changeEvents.js";
@@ -127,6 +129,7 @@ export function mountTaskChat(host, options) {
     return {
       deviceId: state.deviceId, projectId: state.projectId, domId,
       projectName: projectName(feed, state.projectKey),
+      deviceName: shownDeviceName(App.devices, state.deviceId),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
     };

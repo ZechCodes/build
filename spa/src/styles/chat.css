@@ -35,15 +35,15 @@
 .chat-head-meta { display:flex; align-items:center; gap:6px; min-width:0;
   color:var(--secondary, var(--ink2)); font-size:12px; line-height:16px; }
 .rail-head[data-chat-header="single"] .chat-head-meta { font-size:13px; }
-.chat-head-identity, .chat-head-scope, .chat-head-device:not([hidden]) {
-  display:inline-flex; align-items:center; gap:5px; min-width:0; }
+.chat-head-identity, .chat-head-scope { display:inline-flex; align-items:center; gap:5px; min-width:0; }
 .chat-head-identity { flex:0 1 auto; }
-.chat-head-scope { flex:0 2 auto; }
-.chat-head-device { flex:none; max-inline-size:min(28%, 14rem); }
-:is(.chat-head-scope, .chat-head-device) > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* The scope is the way to the conversation's page: a link that reads as the
+   line it sits in until it is hovered or focused. */
+.chat-head-scope { flex:0 2 auto; color:inherit; text-decoration:none; border-radius:4px; }
+.chat-head-scope > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-head-scope svg { flex:none; display:block; width:13px; height:13px; }
-.chat-head-identity:has(.rail-who-name) + .chat-head-scope::before, .chat-head-device::before {
-  content:"·"; flex:none; margin-right:1px; }
+.chat-head-scope:hover > span { color:var(--accent); text-decoration:underline; }
+.chat-head-identity:has(.rail-who-name) + .chat-head-scope::before { content:"·"; flex:none; margin-right:1px; }
 .rail-head .chat-head-meta .rail-who-name { color:inherit; font-size:inherit; font-weight:500; line-height:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon { width:14px; height:14px; color:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }
@@ -63,9 +63,6 @@
 /* Keep the action buttons compact in narrow headers. */
 @container chat-header (width < 360px) {
   .chat-head-bar, .chat-head-actions { gap:2px; }
-  .chat-head-actions > .rail-watch {
-    display:grid; place-items:center; width:28px; padding-inline:0;
-  }
   .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:5px; }
 }
 /* Reserve the first 44px for navigation when window controls leave too
@@ -81,20 +78,17 @@
 .chat-head-crumbs { flex:1 1 auto; display:flex; align-items:baseline; gap:6px; min-width:0;
   overflow:hidden; white-space:nowrap; font-size:14px; line-height:20px; }
 .chat-head-crumb { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--secondary, var(--ink2)); }
-.chat-head-crumb:first-child { flex:0 1 auto; color:var(--text, var(--ink)); font-weight:650; }
-.chat-head-crumb-sep { flex:none; color:var(--secondary, var(--ink2)); }
-.chat-head-icon { flex:none; display:grid; place-items:center; width:28px; height:28px;
-  padding:0; border:0; border-radius:8px; background:none; color:var(--accent); cursor:pointer;
-  -webkit-tap-highlight-color:transparent; }
-.chat-head-icon svg { display:block; width:17px; height:17px; }
-/* Keep the lock's existing hit width in the regular header. */
-.chat-head-icon.chat-secret-grants-trigger { width:36px; }
-@container chat-header (width < 360px) {
-  .chat-head-actions > .chat-head-icon.chat-secret-grants-trigger { width:28px; }
-}
-.chat-head-icon[hidden] { display:none; }
-:is(.chat-head-back, .chat-head-icon):hover { background:var(--hover, var(--row-hover)); }
-:is(.chat-head-back, .chat-head-icon):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.chat-head-project { flex:0 1 auto; color:var(--text, var(--ink)); font-weight:650; text-decoration:none;
+  border-radius:4px; }
+.chat-head-project:hover { color:var(--accent); text-decoration:underline; }
+/* The machine the conversation runs on, as a compact chip after the project. */
+.chat-head-device { flex:0 1 auto; max-inline-size:min(40%, 10rem); overflow:hidden; text-overflow:ellipsis;
+  align-self:center; padding:1px 7px; border:1px solid var(--line); border-radius:999px;
+  color:var(--secondary, var(--ink2)); font-size:12px; font-weight:500; line-height:16px; }
+.chat-head-device[hidden] { display:none; }
+:is(.chat-head-project, .chat-head-scope):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.chat-head-back:hover { background:var(--hover, var(--row-hover)); }
+.chat-head-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 
 /* The composer's fill. The glass is shared with task comments and declared
    once (styles.css, `.composer-glass::before`); the conversation lays the

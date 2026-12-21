@@ -4,6 +4,7 @@ import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { shellHtml, SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
 import { expectNewHeadroom } from "./chatLandingAssertions.mjs";
 import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
+import { expectHeadNames, nameTakesPress } from "./headNames.mjs";
 
 async function seedWorkspaceLanding({ delayB = false, readB = false, deviceName } = {}) {
   const { App } = window.__layoutModules.app;
@@ -94,7 +95,15 @@ it("fits a long cached workspace device name on a 320px phone", async () => {
     await header.getByText(deviceName, { exact: true }).waitFor();
     expect(await header.locator(".chat-head-scope > span").textContent()).toBe("Workspace a");
     expect(await header.locator(".chat-head-device").getAttribute("title")).toBe(`Device: ${deviceName}`);
+    // One chip, in the bar: the line under the topic names no device.
+    expect(await header.locator(".chat-head-device").count()).toBe(1);
+    expect(await header.locator(".rail-who").getByText(deviceName).count()).toBe(0);
     await captureLayout(page, "chat-device-workspace-phone.png");
+    await expectHeadNames(header, { whole: ["project", "agent", "scope"], cut: ["device"] });
+    const chip = await label.boundingBox();
+    expect(chip.x).toBeGreaterThanOrEqual(0);
+    expect(chip.x + chip.width).toBeLessThanOrEqual(320);
+    expect(await nameTakesPress(header.locator("a.chat-head-project"))).toBe(true);
     expect(await label.evaluate((node) => {
       const crumbs = node.closest(".chat-head-crumbs");
       const project = crumbs.querySelector(".chat-head-project");
@@ -109,6 +118,11 @@ it("fits a long cached workspace device name on a 320px phone", async () => {
         namesFit: [project, scope, agent].every((part) => part.scrollWidth <= part.clientWidth),
       };
     })).toEqual({ clipped: true, readable: true, fits: true, followsProject: true, namesFit: true });
+    const project = header.locator("a.chat-head-project");
+    const href = await project.getAttribute("href");
+    expect(href).toMatch(/\/project\/landing-project$/);
+    await project.click();
+    await page.waitForFunction((wanted) => location.hash === wanted, href);
     await page.evaluate(() => window.__layoutModules.shell.stopShell());
   }, { width: 320, height: 740 });
 }, 30_000);

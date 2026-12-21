@@ -571,7 +571,9 @@ pub struct AppState {
     spent_task_completion_operations: HashMap<String, std::collections::HashSet<String>>,
     pending_task_completion_authority:
         HashMap<String, self::tracker::PendingTaskCompletionAuthority>,
-    task_delivery_in_flight: std::collections::HashSet<String>,
+    /// Saved assignments with an attempt in flight. Shared with `AppMutex`,
+    /// whose sweep reserves without the app lock.
+    pub(in crate::app) task_deliveries: self::tracker::TaskDeliveryReservations,
     /// What each agent was last told it still holds (spec: Tasks → The
     /// Complete reminder), so the same list is not sent twice.
     ///
@@ -1014,7 +1016,7 @@ impl AppState {
             task_completion_authority: HashMap::new(),
             spent_task_completion_operations: HashMap::new(),
             pending_task_completion_authority: HashMap::new(),
-            task_delivery_in_flight: Default::default(),
+            task_deliveries: Default::default(),
             reminded_holdings: HashMap::new(),
             workspace_lifecycle: HashMap::new(),
             idle_digest_sent: Default::default(),

@@ -1,4 +1,5 @@
 pub(in crate::app) mod agents;
+pub(in crate::app) mod busy_ticks;
 pub(in crate::app) mod deferred;
 pub(in crate::app) mod delivery;
 pub(in crate::app) mod lifecycle;

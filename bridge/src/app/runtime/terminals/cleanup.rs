@@ -1,38 +1,49 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::app::runtime::busy_ticks::tick_lock;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{AppMutex, AppState, LifecycleDiagnostic, TabRole};
-use crate::timing::LoggedAppLock;
 
 impl AppState {
     /// Capture registration identities briefly, then probe roots without the
     /// app guard. Each disappearance is a separate, generation-checked command.
+    #[cfg(test)]
     pub(in crate::app) fn reap_orphaned_terminals(state: &Arc<AppMutex>) -> Vec<String> {
         Self::reap_orphaned_terminals_with_probe(state, Path::exists)
     }
 
+    /// One reaper pass that skips a busy device, reaping nothing.
+    #[cfg(test)]
     pub(in crate::app) fn reap_orphaned_terminals_with_probe(
         state: &Arc<AppMutex>,
-        mut root_exists: impl FnMut(&Path) -> bool,
+        root_exists: impl FnMut(&Path) -> bool,
     ) -> Vec<String> {
-        let candidates = state
-            .lock()
-            .unwrap()
-            .session_registry
-            .terminal_cleanup_candidates();
+        Self::reap_orphaned_terminals_within(state, root_exists, false).unwrap_or_default()
+    }
+
+    /// The candidates are read from the published tab index, so finding them
+    /// takes no guard; each one is fenced again under the guard before it is
+    /// reaped. Unless `wait`, a reap whose guard would queue behind a waiting
+    /// writer ends the pass with `None` ([`super::super::busy_ticks`]): the
+    /// next tick finds the same vanished roots.
+    pub(in crate::app) fn reap_orphaned_terminals_within(
+        state: &Arc<AppMutex>,
+        mut root_exists: impl FnMut(&Path) -> bool,
+        wait: bool,
+    ) -> Option<Vec<String>> {
+        let candidates = state.tabs().load().cleanup_candidates();
         let vanished = candidates
             .into_iter()
             .filter(|candidate| !root_exists(&candidate.key().root));
         let mut reaped = Vec::new();
         for candidate in vanished {
-            if let Some(wire_id) = LoggedAppLock::lock(state, "terminal.cleanup.reap")
-                .reap_terminal_candidate(&candidate)
-            {
+            let mut app = tick_lock(state, "terminal.cleanup.reap", wait)?;
+            if let Some(wire_id) = app.reap_terminal_candidate(&candidate) {
                 reaped.push(wire_id);
             }
         }
-        reaped
+        Some(reaped)
     }
 
     /// The root's disappearance was observed by the caller. Never probe disk

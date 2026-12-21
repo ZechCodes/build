@@ -1020,7 +1020,15 @@ async fn next_pump_wake(
 /// The one call that may touch the filesystem — a locator listing the harness's
 /// transcript tree — is made between the two, with the lock released, the way a
 /// turn is handed over.
+#[cfg(test)]
 pub(in crate::app) fn capture_conversation_names(state: &Arc<AppMutex>) {
+    capture_conversation_names_within(state, true);
+}
+
+/// As [`capture_conversation_names`]; unless `wait`, a guard that would
+/// queue behind a waiting writer skips the rest of the capture
+/// ([`super::busy_ticks`]). A skipped name is asked for again next tick.
+pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, wait: bool) {
     /// One live agent, taken out of the registry so the name can be asked for
     /// with the lock released, and put back by `key` once it is known.
     struct LiveAgent {
@@ -1033,7 +1041,9 @@ pub(in crate::app) fn capture_conversation_names(state: &Arc<AppMutex>) {
     }
 
     let live: Vec<LiveAgent> = {
-        let s = LoggedAppLock::lock(state, "agent.self_report.capture");
+        let Some(s) = super::busy_ticks::tick_lock(state, "agent.self_report.capture", wait) else {
+            return;
+        };
         s.session_registry
             .live_agent_snapshots()
             .into_iter()
@@ -1070,7 +1080,9 @@ pub(in crate::app) fn capture_conversation_names(state: &Arc<AppMutex>) {
     if moved.is_empty() {
         return;
     }
-    let mut s = LoggedAppLock::lock(state, "agent.self_report.persist");
+    let Some(mut s) = super::busy_ticks::tick_lock(state, "agent.self_report.persist", wait) else {
+        return;
+    };
     for (key, instance, session, said) in moved {
         if still_pumping_instance(&s, &key, &session, &instance) {
             s.note_self_report(&instance.entity_id, &instance.agent_id, &instance, said);

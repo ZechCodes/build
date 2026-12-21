@@ -2,7 +2,7 @@ use crate::app::scopes::ScopeKey;
 use crate::app::{
     abandoned_branch_summary, close_abandoned_run_conversations, err, model_choice_from,
     parse_viewing_context, reconcile_missing_run_worktree, record_current_stage_started,
-    require_str, thread_detail, AppState, DigestScope, PendingAgentTurn,
+    require_str, thread_detail, AppState, DigestScope, PendingAgentTurn, VerbReply,
 };
 use crate::lifecycle::{
     AdoptCheckout, AdoptionTarget, DiscardCheckout, DiscardedCheckout, PendingRow, RemovedCheckout,
@@ -313,7 +313,7 @@ impl AppState {
     /// drain runs is git that cannot fail the verb: the stage publications the
     /// removal is about to make unreadable, the wait for the agents to die, and
     /// the removal itself.
-    pub(crate) fn run_abandon(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn run_abandon(&mut self, params: &Value) -> Result<VerbReply, String> {
         let run_id = require_str(params, "run_id")?;
         // A project's conversation owner holds the project's pinned agent,
         // which only deleting the project retires — asked first, so the
@@ -382,7 +382,7 @@ impl AppState {
         checkout: impl FnOnce(&crate::worktree::Worktree) -> DiscardedCheckout,
         before_removal: J,
         settlement: impl FnOnce(Box<ActiveRun>) -> S,
-    ) -> Result<Value, String>
+    ) -> Result<VerbReply, String>
     where
         J: crate::lifecycle::BeforeRemoval,
         S: crate::app::runtime::lifecycle::LifecycleSettlement<J::Output>,
@@ -524,7 +524,7 @@ impl AppState {
     /// cut from, and work happens in a workspace. A card is adoptable from more
     /// than one surface, so the one-owner rule is enforced here rather than by
     /// a client-side latch.
-    pub(crate) fn run_adopt(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn run_adopt(&mut self, params: &Value) -> Result<VerbReply, String> {
         let project_id = require_str(params, "project_id")?;
         let model_choice = model_choice_from(params, self.default_harness)?;
         let base = self.base_for(&project_id)?;
@@ -541,7 +541,7 @@ impl AppState {
         }
         let worktree_id = require_str(params, "worktree_id")?;
         if let Some(run_id) = self.run_owning_worktree_id(&project_id, &worktree_id) {
-            return Ok(self.owning_run_view(&run_id, params));
+            return Ok(self.owning_run_view(&run_id, params).into());
         }
         let target = AdoptionTarget {
             worktree_id,
@@ -562,7 +562,7 @@ impl AppState {
             self.checkout_title(&project_id, &checkout_id),
         );
         if self.row_claiming(&row).is_some() {
-            return Ok(json!({ "adopting": true }));
+            return Ok(json!({ "adopting": true }).into());
         }
         let project = self.orch_for(&project_id)?.clone();
         self.defer_lifecycle(

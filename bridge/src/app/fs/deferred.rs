@@ -3,7 +3,7 @@ use super::path_lock::{DestinationLock, RootLock, SourceUse};
 use super::{AppState, FileScope, MOVED_SOURCE};
 use crate::api::ApiError;
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{DeferredGit, DeferredWork, TermScope};
+use crate::app::{DeferredGit, DeferredWork, TermScope, VerbReply};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -54,8 +54,8 @@ impl AppState {
         paths: Vec<PathBuf>,
         work: impl FnOnce() -> T + Send + 'static,
         apply: impl FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send + 'static,
-    ) -> Value {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    ) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(FileJob {
                 paths,
                 work: Mutex::new(Some(Box::new(work))),
@@ -67,8 +67,19 @@ impl AppState {
             registry_change: false,
             #[cfg(test)]
             gate: None,
-        })));
-        Value::Null
+        })))
+    }
+
+    /// [`Self::defer_file`] from a settle stage, which hands the next stage
+    /// of its verb on by the slot.
+    pub(super) fn park_file<T: Send + 'static>(
+        &mut self,
+        paths: Vec<PathBuf>,
+        work: impl FnOnce() -> T + Send + 'static,
+        apply: impl FnOnce(&mut AppState, T) -> Result<Value, ApiError> + Send + 'static,
+    ) -> Value {
+        let reply = self.defer_file(paths, work, apply);
+        self.park_reply(reply)
     }
 }
 
@@ -183,7 +194,7 @@ impl AppState {
             ) -> Result<Value, ApiError>
             + Send
             + 'static,
-    ) -> Value {
+    ) -> VerbReply {
         let captured = target.clone();
         self.defer_file(
             vec![target.recorded_root.clone()],
@@ -335,7 +346,7 @@ impl AppState {
         &mut self,
         target: FileTarget,
         work: impl FnOnce(&Path) -> Result<Value, ApiError> + Send + 'static,
-    ) -> Value {
+    ) -> VerbReply {
         self.file_mutation_result(target, move |root| {
             let answer = work(root);
             let changed = answer.is_ok();
@@ -347,13 +358,13 @@ impl AppState {
         &mut self,
         target: FileTarget,
         work: impl FnOnce(&Path) -> FileMutation + Send + 'static,
-    ) -> Value {
+    ) -> VerbReply {
         self.prepare_file(target, move |app, target, prepared| {
             let prepared = prepared?;
             target.validate(app, &prepared.root)?;
             let reopened = app.file_reopen(&target)?;
             let root = prepared.root.clone();
-            Ok(app.defer_file(
+            Ok(app.park_file(
                 vec![root.clone()],
                 move || {
                     #[cfg(test)]

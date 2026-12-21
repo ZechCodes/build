@@ -153,10 +153,10 @@ async fn a_removed_checkout_receipt_does_not_close_replacement_tabs() {
             waiting_key.clone(),
             ScreenHandle::new(&waiting_key.tab_id, 80, 24),
         );
-        app.run_abandon(&json!({"run_id": owner})).unwrap();
         match app
-            .deferred_work
-            .take()
+            .run_abandon(&json!({"run_id": owner}))
+            .unwrap()
+            .into_work()
             .expect("abandon defers checkout removal")
         {
             DeferredWork::Lifecycle(job) => job,

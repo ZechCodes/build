@@ -323,14 +323,16 @@ impl AppState {
         branch: Option<&str>,
         instruction: &str,
     ) -> Result<Value, String> {
-        self.dispatch_branch(
+        let reply = self.dispatch_branch(
             &json!({
                 "project_id": project_id,
                 "branch": branch,
                 "instruction": instruction,
             }),
             Some(routed),
-        )
+        )?;
+        // The router's actions still hand their work on by the slot.
+        Ok(self.park_reply(reply))
     }
 
     /// The router deciding one capture, as a sender to put on the words it

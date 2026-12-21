@@ -1,4 +1,4 @@
-use crate::app::{DeferredGit, DeferredWork, GitCallScope, ScopedGitCall};
+use crate::app::{DeferredGit, DeferredWork, GitCallScope, ScopedGitCall, VerbReply};
 use crate::store::now_rfc3339;
 pub(in crate::app) mod deferred;
 mod observations;
@@ -613,7 +613,7 @@ impl AppState {
         params: &Value,
         invalidates: bool,
         work: fn(&GitScope, &Value) -> Result<Value, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let scope = self.resolve_git_scope(params)?;
         if invalidates {
             self.refuse_writers_while_reserved(&scope.repo_path)?;
@@ -627,7 +627,7 @@ impl AppState {
         work: fn(&S, &Value) -> Result<Value, String>,
         params: &Value,
         invalidates: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let registry_change = invalidates && scope.changes_device_registry();
         let scope_has_repository = scope.mutation_path().is_some();
         let topology = if invalidates {
@@ -635,23 +635,24 @@ impl AppState {
         } else {
             Vec::new()
         };
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(ScopedGitCall {
-                scope,
-                work,
-                serialized: invalidates,
-                state: self.source_validation_handle(),
-                topology,
-                environments: (invalidates && scope_has_repository)
-                    .then(|| self.capture_repository_refresh()),
-            }),
-            params: params.clone(),
-            invalidates,
-            registry_change,
-            #[cfg(test)]
-            gate: self.off_lock_gate.clone(),
-        })));
-        Ok(Value::Null)
+        Ok(VerbReply::deferred(DeferredWork::Git(Box::new(
+            DeferredGit {
+                call: Box::new(ScopedGitCall {
+                    scope,
+                    work,
+                    serialized: invalidates,
+                    state: self.source_validation_handle(),
+                    topology,
+                    environments: (invalidates && scope_has_repository)
+                        .then(|| self.capture_repository_refresh()),
+                }),
+                params: params.clone(),
+                invalidates,
+                registry_change,
+                #[cfg(test)]
+                gate: self.off_lock_gate.clone(),
+            },
+        ))))
     }
 
     /// Write back a git verb that ran with the mutex released: drop the cached
@@ -695,14 +696,14 @@ impl AppState {
     /// `git.refs` — every exact local branch, cached remote branch, and tag offered
     /// by a workspace directory, including its current branch or detached commit.
     /// The shared resolver keeps this available to the legacy scopes too.
-    pub(crate) fn git_refs(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_refs(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, false, |scope, params| scope.read_refs(params))
     }
 
     /// `git.checkout_ref` — check out one exact listed branch or tag. Git's
     /// overwrite refusal is returned unchanged, leaving the checkout and its
     /// local changes in place.
-    pub(crate) fn git_checkout_ref(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_checkout_ref(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, params| {
             let full_ref = require_str(params, "full_ref")?;
             crate::gitgui::checkout_ref(&scope.repo_path, &full_ref)?;
@@ -713,13 +714,13 @@ impl AppState {
     /// `git.log` — one page of commit history for the scoped checkout. Task
     /// scope additionally marks each commit as ahead of (unreachable from)
     /// the base branch.
-    pub(crate) fn git_log(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_log(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, false, |scope, params| scope.read_log(params))
     }
 
     /// `git.show` — one commit's metadata, stat, and capped patch. The hash
     /// param is a strict object-id prefix, never a general revspec.
-    pub(crate) fn git_show(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_show(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, false, |scope, params| scope.read_show(params))
     }
 
@@ -729,24 +730,24 @@ impl AppState {
     ///
     /// `if_status_key` is what the browser is already painting; when it still
     /// names the working tree the answer is `{"unchanged": true}` and its key.
-    pub(crate) fn git_status(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_status(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, false, |scope, params| scope.read_status(params))
     }
 
     /// Every local change not represented by the checkout's push destination.
-    pub(crate) fn git_unpushed(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_unpushed(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, false, |scope, params| scope.read_unpushed(params))
     }
 
     /// `git.diff` — the uncommitted patch of the named paths, one entry each,
     /// keyed by content so a browser caches a body until that file moves.
-    pub(crate) fn git_diff(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_diff(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, false, |scope, params| scope.read_diff(params))
     }
 
     /// `git.stage` — stage the given repo-relative paths, answering with the
     /// fresh status payload so the UI repaints without waiting for a poll.
-    pub(crate) fn git_stage(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_stage(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, params| {
             let paths = require_path_list(params)?;
             crate::gitgui::stage_paths(&scope.repo_path, &paths)?;
@@ -759,7 +760,7 @@ impl AppState {
     /// the cached diffstat is dropped and the task's updated-at stamped; the
     /// task record itself is untouched (no lifecycle transition — a commit
     /// never advances a task past any gate).
-    pub(crate) fn git_commit(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_commit(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, params| {
             let message = require_str(params, "message")?;
             let commit = crate::gitgui::commit_staged(&scope.repo_path, &message)?;
@@ -792,7 +793,7 @@ impl AppState {
     }
 
     /// `git.fetch` — `git fetch --prune`, then the fresh status payload.
-    pub(crate) fn git_fetch(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_fetch(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, _| {
             crate::gitgui::fetch(&scope.repo_path)?;
             scope.status_payload()
@@ -801,7 +802,7 @@ impl AppState {
 
     /// `git.pull` — integrate the upstream in the requested mode (ff/merge/
     /// rebase), then the fresh status payload. Git's own errors pass through.
-    pub(crate) fn git_pull(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_pull(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, params| {
             let mode = params.get("mode").and_then(Value::as_str).unwrap_or("ff");
             crate::gitgui::pull(&scope.repo_path, mode)?;
@@ -811,7 +812,7 @@ impl AppState {
 
     /// `git.push` — push the current branch (setting the upstream on first
     /// push), then the fresh status payload. `force` uses `--force-with-lease`.
-    pub(crate) fn git_push(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_push(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, params| {
             let force = params
                 .get("force")
@@ -823,7 +824,7 @@ impl AppState {
     }
 
     /// `git.stash` — `git stash push -u`, then the fresh status payload.
-    pub(crate) fn git_stash(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_stash(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, _| {
             crate::gitgui::stash_push(&scope.repo_path)?;
             scope.status_payload()
@@ -831,7 +832,7 @@ impl AppState {
     }
 
     /// `git.stash_pop` — `git stash pop`, then the fresh status payload.
-    pub(crate) fn git_stash_pop(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_stash_pop(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, _| {
             crate::gitgui::stash_pop(&scope.repo_path)?;
             scope.status_payload()
@@ -840,7 +841,7 @@ impl AppState {
 
     /// `git.discard` (**destructive**) — revert the given paths to HEAD
     /// (untracked ones are deleted), then the fresh status payload.
-    pub(crate) fn git_discard(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_discard(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, params| {
             let paths = require_path_list(params)?;
             crate::gitgui::discard_paths(&scope.repo_path, &paths)?;
@@ -850,7 +851,7 @@ impl AppState {
 
     /// `git.merge_abort` — abort whatever operation is in progress (merge,
     /// rebase, cherry-pick, revert, or bisect), then the fresh status payload.
-    pub(crate) fn git_merge_abort(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn git_merge_abort(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.defer_git(params, true, |scope, _| {
             crate::gitgui::merge_abort(&scope.repo_path)?;
             scope.status_payload()

@@ -937,7 +937,13 @@ impl AppState {
         // type along with the work instead: it is checked when the real value
         // lands. A verb not yet returning its work parks it in the slot.
         let deferred = match work {
-            Some(work) => Some(self.claim_deferred(work, crate::api::v1::result_check(method))),
+            Some(work) => {
+                debug_assert!(
+                    self.deferred_work.is_none(),
+                    "a verb returned work and parked more"
+                );
+                Some(self.claim_deferred(work, crate::api::v1::result_check(method)))
+            }
             None => self.take_deferred(),
         };
         self.settle_device_lifecycle();
@@ -1163,6 +1169,18 @@ impl AppState {
             panic!("the verb answered without deferring");
         };
         self.claim_deferred(work, None)
+    }
+
+    /// Park a stage's returned work in the slot and give back its
+    /// placeholder. For a settle stage, which answers a `Value` and so still
+    /// hands the next stage of its verb on by the slot; it goes with the
+    /// slot.
+    pub(in crate::app) fn park_reply(&mut self, reply: VerbReply) -> Value {
+        let (value, work) = reply.into_parts();
+        if let Some(work) = work {
+            self.deferred_work = Some(work);
+        }
+        value
     }
 
     pub(in crate::app) fn take_deferred(&mut self) -> Option<DeferredJob> {

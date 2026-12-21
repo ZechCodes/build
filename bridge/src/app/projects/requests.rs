@@ -451,7 +451,9 @@ impl AppState {
             title,
             state,
         );
-        self.defer_lifecycle(row, mutation, settlement)
+        // Project verbs still hand their work on by the slot.
+        let reply = self.defer_lifecycle(row, mutation, settlement)?;
+        Ok(self.park_reply(reply))
     }
 
     /// Create a brand-new git repo (with an initial commit so its base branch

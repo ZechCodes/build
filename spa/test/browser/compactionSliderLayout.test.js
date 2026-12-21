@@ -274,3 +274,36 @@ it("scrolls the slider's heading and selected value into view with the focused t
     expect(visible).toEqual({ heading: true, value: true });
   }, { width: 320, height: 480 });
 });
+
+it.each([["phone", 320], ["desktop", 1180]])("chooses Harness default under a numeric parent and switches back at %s width", async (size, width) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await openMenuOn(page, basePath, size === "phone" ? "narrow" : "desktop", { theme: "dark", bigCounts: false, harnessDefaultCapable: true });
+    const slider = page.locator(SLIDER);
+    const asked = () => page.evaluate(() => window.__menuSettingsAsked.map((params) => params.max_context_tokens));
+    expect(await word(page)).toBe("Use inherited setting — 200k tokens from device");
+    expect(await page.locator('[data-group="compact"] .menu-slider-stops span').count()).toBe(5);
+
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    expect(await word(page)).toBe("Harness default");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === "compact:harness");
+    await settled(page);
+    expect(await asked()).toEqual(["harness_default"]);
+    expect(await page.locator('[data-group="compact"] .mt').textContent()).toBe("Harness default");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await captureLayout(page, `harness-default-conversation-${size}.png`);
+
+    await page.keyboard.press("Escape");
+    await settled(page);
+    await reopen(page);
+    expect(await word(page)).toBe("Harness default");
+
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === "compact:150000");
+    await settled(page);
+    expect(await asked()).toEqual(["harness_default", 150000]);
+  }, { width, height: 840 });
+});

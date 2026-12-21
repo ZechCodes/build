@@ -227,10 +227,10 @@ impl AppState {
                     .ok_or("reset agent disappeared")?
                     .clone();
                 reset_process_fields(&mut current);
-                current.thread = desired.thread;
                 if current.id == address.conversation_id && selected_limit {
-                    current.max_context_tokens = desired.max_context_tokens;
+                    current.set_compaction_override(desired.compaction_override());
                 }
+                current.thread = desired.thread;
                 if current.id == address.agent_id {
                     current.choose(desired.choice);
                 } else {
@@ -291,7 +291,7 @@ impl AppState {
                 if value.is_null() {
                     Ok(None)
                 } else {
-                    crate::compaction::parse_tokens(value)
+                    crate::compaction::CompactionThreshold::parse(value)
                         .map(Some)
                         .map_err(|why| format!("invalid max_context_tokens: {why}"))
                 }
@@ -312,7 +312,7 @@ impl AppState {
                     agent.thread.generation_revision =
                         old.thread.generation_revision.saturating_add(1);
                     if let Some(limit) = limit {
-                        agent.max_context_tokens = limit;
+                        agent.set_compaction_override(limit);
                     }
                 }
                 if agent.id == address.agent_id {

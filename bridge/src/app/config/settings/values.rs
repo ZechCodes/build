@@ -122,7 +122,9 @@ fn compaction_policies(
 ) -> Result<CompactionPolicies, String> {
     let mut policies = app.compaction_policies.clone();
     if let Some(tokens) = patch.compact_above_tokens {
-        policies.device = crate::compaction::CompactionThresholds::broadcast(tokens);
+        policies.device = crate::compaction::CompactionThresholds::broadcast(
+            crate::compaction::CompactionThreshold::Tokens(tokens),
+        );
     }
     if let Some(map) = &patch.compaction_thresholds {
         policies.device = policies.device.patched(map)?;

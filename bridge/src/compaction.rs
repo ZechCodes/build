@@ -24,39 +24,111 @@ pub fn parse_tokens(value: &Value) -> Result<u64, String> {
     )
 }
 
+pub const HARNESS_DEFAULT: &str = "harness_default";
+
+/// One scope's choice for one harness: a Build token threshold, or an
+/// explicit deferral to the harness's own automatic compaction. Absence from
+/// a map means inherit; that is not a value of this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactionThreshold {
+    Tokens(u64),
+    HarnessDefault,
+}
+
+impl CompactionThreshold {
+    /// A mutation value: a positive safe integer or `"harness_default"`.
+    pub fn parse(value: &Value) -> Result<Self, String> {
+        if value.as_str() == Some(HARNESS_DEFAULT) {
+            return Ok(Self::HarnessDefault);
+        }
+        parse_tokens(value)
+            .map(Self::Tokens)
+            .map_err(|_| "compaction threshold must be a positive safe integer of tokens or \"harness_default\"".into())
+    }
+
+    /// Build's token count, never invented for the harness default.
+    pub fn tokens(self) -> Option<u64> {
+        match self {
+            Self::Tokens(tokens) => Some(tokens),
+            Self::HarnessDefault => None,
+        }
+    }
+
+    /// A safe read representation, including exact legacy values that cannot
+    /// be represented by a JavaScript number. It is not a mutation shape.
+    pub fn read_value(self) -> Value {
+        match self {
+            Self::Tokens(tokens) if tokens <= MAX_SAFE_TOKENS => json!(tokens),
+            Self::Tokens(tokens) => json!({"tokens_decimal": tokens.to_string()}),
+            Self::HarnessDefault => json!(HARNESS_DEFAULT),
+        }
+    }
+}
+
+impl Serialize for CompactionThreshold {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.read_value().serialize(serializer)
+    }
+}
+
+/// The wire mutation shape: validated exactly as [`CompactionThreshold::parse`].
+impl<'de> Deserialize<'de> for CompactionThreshold {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(&Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
 /// A sparse map. Only config loading can retain an integer outside the safe
 /// wire range; mutations cannot create one. Disk values remain exact u64s.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CompactionThresholds(BTreeMap<String, u64>);
+pub struct CompactionThresholds(BTreeMap<String, CompactionThreshold>);
 
 impl CompactionThresholds {
-    pub fn get(&self, provider: AgentProvider) -> Option<u64> {
+    pub fn get(&self, provider: AgentProvider) -> Option<CompactionThreshold> {
         self.0.get(provider.wire_id()).copied()
     }
 
-    pub(crate) fn broadcast(tokens: u64) -> Self {
+    pub(crate) fn broadcast(threshold: CompactionThreshold) -> Self {
         Self(
             AgentProvider::ALL
                 .into_iter()
-                .map(|p| (p.wire_id().into(), tokens))
+                .map(|p| (p.wire_id().into(), threshold))
                 .collect(),
         )
     }
 
-    pub(crate) fn from_config(value: &Value) -> Result<Self, String> {
+    /// True when every harness defers to its own behavior at this scope.
+    pub(crate) fn all_harness_default(&self) -> bool {
+        AgentProvider::ALL
+            .into_iter()
+            .all(|provider| self.get(provider) == Some(CompactionThreshold::HarnessDefault))
+    }
+
+    /// The numeric map and the sibling harness-default provider list, as
+    /// [`Self::stored_values`] writes them.
+    pub(crate) fn from_config(value: &Value, harness: Option<&Value>) -> Result<Self, String> {
         let mut thresholds = Self::default();
-        if value.is_null() {
-            return Ok(thresholds);
-        }
-        for (provider, value) in provider_object(value)? {
-            if value.is_null() {
-                continue;
+        if !value.is_null() {
+            for (provider, value) in provider_object(value)? {
+                if value.is_null() {
+                    continue;
+                }
+                let tokens = value
+                    .as_u64()
+                    .filter(|tokens| *tokens > 0)
+                    .ok_or("stored compaction threshold must be a positive integer")?;
+                thresholds
+                    .0
+                    .insert(provider.clone(), CompactionThreshold::Tokens(tokens));
             }
-            let tokens = value
-                .as_u64()
-                .filter(|tokens| *tokens > 0)
-                .ok_or("stored compaction threshold must be a positive integer")?;
-            thresholds.0.insert(provider.clone(), tokens);
+        }
+        if let Some(harness) = harness {
+            for provider in harness_providers(harness)? {
+                thresholds.0.insert(
+                    provider.as_str().unwrap_or_default().to_owned(),
+                    CompactionThreshold::HarnessDefault,
+                );
+            }
         }
         Ok(thresholds)
     }
@@ -67,34 +139,55 @@ impl CompactionThresholds {
             if value.is_null() {
                 next.0.remove(provider);
             } else {
-                next.0.insert(provider.clone(), parse_tokens(value)?);
+                next.0
+                    .insert(provider.clone(), CompactionThreshold::parse(value)?);
             }
         }
         Ok(next)
     }
 
-    /// For the bridge-owned config only, never a new client read field.
-    pub fn stored_value(&self) -> Value {
-        json!(self.0)
+    /// For the bridge-owned config only, never a new client read field. The
+    /// numeric map keeps the shape older bridges load; the harness default
+    /// travels beside it so a downgrade inherits instead of refusing to start.
+    pub fn stored_values(&self) -> (Value, Value) {
+        let numeric = self
+            .0
+            .iter()
+            .filter_map(|(provider, threshold)| Some((provider.clone(), json!(threshold.tokens()?))))
+            .collect();
+        let harness = self
+            .0
+            .iter()
+            .filter(|(_, threshold)| **threshold == CompactionThreshold::HarnessDefault)
+            .map(|(provider, _)| json!(provider))
+            .collect();
+        (Value::Object(numeric), Value::Array(harness))
     }
 
-    /// A safe read representation, including exact legacy values that cannot
-    /// be represented by a JavaScript number. It is not a mutation shape.
     pub fn read_value(&self) -> Value {
         Value::Object(
             self.0
                 .iter()
-                .map(|(provider, tokens)| {
-                    let value = if *tokens <= MAX_SAFE_TOKENS {
-                        json!(tokens)
-                    } else {
-                        json!({"tokens_decimal": tokens.to_string()})
-                    };
-                    (provider.clone(), value)
-                })
+                .map(|(provider, threshold)| (provider.clone(), threshold.read_value()))
                 .collect(),
         )
     }
+}
+
+fn harness_providers(value: &Value) -> Result<&Vec<Value>, String> {
+    let providers = value
+        .as_array()
+        .ok_or("stored harness-default compaction must be a provider list")?;
+    for provider in providers {
+        if provider
+            .as_str()
+            .and_then(AgentProvider::from_wire)
+            .is_none()
+        {
+            return Err(format!("unknown compaction provider: {provider}"));
+        }
+    }
+    Ok(providers)
 }
 
 fn provider_object(value: &Value) -> Result<&serde_json::Map<String, Value>, String> {
@@ -138,17 +231,39 @@ pub enum CompactionSource {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedCompactionPolicy {
-    pub tokens: u64,
+    pub threshold: CompactionThreshold,
     pub source: CompactionSource,
 }
 
 impl ResolvedCompactionPolicy {
+    pub fn at(tokens: u64, source: CompactionSource) -> Self {
+        Self {
+            threshold: CompactionThreshold::Tokens(tokens),
+            source,
+        }
+    }
+
+    /// Build's requested token count; `None` defers to the harness.
+    pub fn tokens(&self) -> Option<u64> {
+        self.threshold.tokens()
+    }
+
+    pub fn is_harness_default(&self) -> bool {
+        self.threshold == CompactionThreshold::HarnessDefault
+    }
+
     pub fn observation(&self) -> Value {
-        if self.tokens <= MAX_SAFE_TOKENS {
-            json!({"tokens": self.tokens, "source": self.source})
-        } else {
-            json!({"tokens": null, "tokens_decimal": self.tokens.to_string(),
-                "source": self.source, "reason": "unsupported_representation"})
+        match self.threshold {
+            CompactionThreshold::HarnessDefault => {
+                json!({"tokens": null, "harness_default": true, "source": self.source})
+            }
+            CompactionThreshold::Tokens(tokens) if tokens <= MAX_SAFE_TOKENS => {
+                json!({"tokens": tokens, "source": self.source})
+            }
+            CompactionThreshold::Tokens(tokens) => {
+                json!({"tokens": null, "tokens_decimal": tokens.to_string(),
+                    "source": self.source, "reason": "unsupported_representation"})
+            }
         }
     }
 }
@@ -177,3 +292,6 @@ impl CompactionScope {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

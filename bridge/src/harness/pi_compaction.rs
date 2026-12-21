@@ -28,6 +28,9 @@ pub(super) fn prepare<H: Harness + ?Sized>(
     identity: CompactionLaunchIdentity,
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let mut policy = fallback_policy(harness, requested, choice, version, identity)?;
+    if policy.defers_to_harness() {
+        return Ok(policy);
+    }
     let qualified = policy.capabilities.qualification.version.as_deref() == Some(VERSION);
     policy.capabilities.between_turn_compact = qualified;
     policy.capabilities.qualification.evidence =
@@ -100,15 +103,16 @@ pub(super) fn apply(spec: HarnessSpec, options: &SpawnOptions, session_dir: &Pat
     if policy.capabilities.qualification.version.as_deref() != Some(VERSION) {
         return spec;
     }
+    let tokens = policy.requested.tokens();
     let mut encoded = json!({
-        "tokens": (policy.requested.tokens <= MAX_SAFE_TOKENS).then_some(policy.requested.tokens),
+        "tokens": tokens.filter(|tokens| *tokens <= MAX_SAFE_TOKENS),
         "owner": options.owner_id,
         "thread_id": policy.launch_identity.thread_id,
         "launch_id": policy.launch_identity.id,
         "enabled": policy.enforcement == CompactionEnforcement::BetweenTurn,
     });
-    if policy.requested.tokens > MAX_SAFE_TOKENS {
-        encoded["tokens_decimal"] = json!(policy.requested.tokens.to_string());
+    if let Some(tokens) = tokens.filter(|tokens| *tokens > MAX_SAFE_TOKENS) {
+        encoded["tokens_decimal"] = json!(tokens.to_string());
     }
     let path = session_dir.join(format!("telemetry-{}.jsonl", uuid::Uuid::new_v4()));
     spec = spec

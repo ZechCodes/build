@@ -106,6 +106,10 @@ fn prepare_observed<H: Harness + ?Sized>(
     managed: managed::Observation,
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let mut policy = fallback_policy(harness, requested, choice, version, identity)?;
+    if policy.defers_to_harness() {
+        return Ok(policy);
+    }
+    let tokens = policy.requested.tokens().unwrap_or_default();
     if managed.disables_auto {
         policy.enforcement = CompactionEnforcement::BetweenTurn;
         policy.capabilities.between_turn_compact = !managed.disables_command;
@@ -123,8 +127,8 @@ fn prepare_observed<H: Harness + ?Sized>(
         return Ok(policy);
     }
     let window = (100_000..=1_000_000)
-        .contains(&policy.requested.tokens)
-        .then_some(policy.requested.tokens);
+        .contains(&tokens)
+        .then_some(tokens);
     policy.enforcement = CompactionEnforcement::Native;
     policy.native_settings = Some(NativeCompactionSettings::ClaudeWindow(window));
     policy.capabilities.native_threshold = true;
@@ -156,6 +160,11 @@ pub(super) fn apply(
         return Err(HarnessError::Setup(
             "Claude compaction policy belongs to another launch choice".into(),
         ));
+    }
+    // The harness default leaves Claude's own settings, environment and
+    // `--autocompact` exactly as the user's configuration has them.
+    if policy.is_some_and(AppliedCompactionPolicy::defers_to_harness) {
+        return Ok(spec);
     }
     let (window, percentage) = native_window(policy)?;
     let values = [
@@ -196,9 +205,10 @@ fn native_window(
         return Ok((None, None));
     };
     if let Some(NativeCompactionSettings::ClaudeWindow(window)) = policy.native_settings {
-        let expected = (100_000..=1_000_000)
-            .contains(&policy.requested.tokens)
-            .then_some(policy.requested.tokens);
+        let expected = policy
+            .requested
+            .tokens()
+            .filter(|tokens| (100_000..=1_000_000).contains(tokens));
         if policy.enforcement != CompactionEnforcement::Native || window != expected {
             return Err(HarnessError::Setup(
                 "Claude native window does not match its policy".into(),
@@ -226,7 +236,7 @@ fn native_translation(
     };
     if policy.capabilities.qualification.version.as_deref() != Some(VERSION)
         || policy.translated_trigger != Some(translation.trigger)
-        || translation.trigger != policy.requested.tokens
+        || Some(translation.trigger) != policy.requested.tokens()
         || !(100_000..=1_000_000).contains(&translation.window)
     {
         return Err(HarnessError::Setup(

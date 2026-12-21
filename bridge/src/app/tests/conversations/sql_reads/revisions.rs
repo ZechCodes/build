@@ -172,9 +172,9 @@ fn store_free_thread_revision_publishes_only_successful_rosters() {
     let expected = state.thread_revision(&params).unwrap();
     let read = || service.call(req("thread.revision", params.clone()), None);
     assert_eq!(read()["result"], expected);
-    state
-        .resetting_conversations
-        .insert(record.agents[0].id.clone());
+    let _fence = state
+        .session_registry
+        .fence_reset(&record.agents[0].id.clone());
     state.publish_read_metadata();
     assert_eq!(
         read()["result"],

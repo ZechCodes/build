@@ -3,7 +3,7 @@ mod registry;
 mod secret_authority;
 mod secret_release_authority;
 pub(in crate::app) use capabilities::{
-    McpAuthoritySnapshot, McpIssuer, McpReadAuthority, RouterAuthority,
+    McpAuthoritySnapshot, McpIssuer, McpReadAuthority, ResetFence, RouterAuthority,
 };
 pub(in crate::app) use secret_authority::SecretSessionAuthority;
 pub(crate) use secret_release_authority::SecretReleaseAuthority;

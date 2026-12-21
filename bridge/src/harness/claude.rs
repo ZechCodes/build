@@ -326,6 +326,10 @@ impl Harness for ClaudeHarness {
             .collect())
     }
 
+    fn conversation_artifact_roots(&self, home: &Path, _: &Path) -> Vec<PathBuf> {
+        vec![home.join(".claude/projects")]
+    }
+
     fn native_history_cwd(&self, cwd: &Path) -> PathBuf {
         PathBuf::from(encode_project_dir(cwd))
     }

@@ -12,6 +12,13 @@ pub(in crate::app) mod mcp;
 pub(in crate::app) mod spawn;
 
 const PUMP: &str = "internal.agent_record";
+const RESET: &str = "conversation.reset";
+
+fn reset_owners(context: &ReadContext, params: &Value) -> Option<Vec<OwnerChain>> {
+    let owner = params.get("entity_id")?.as_str()?;
+    let agent = params.get("agent_id")?.as_str()?;
+    context.delivery_owners(owner, Some(agent))
+}
 
 pub(in crate::app) fn scope(
     context: &ReadContext,
@@ -38,12 +45,10 @@ pub(in crate::app) fn scope(
             let agent = params.get("agent_id").and_then(Value::as_str);
             agent_set(&context.delivery_owners(owner, agent)?)
         }
-        // Settlement reserves again from what the claim carried.
-        "conversation.reset" => {
-            let owner = params.get("entity_id")?.as_str()?;
-            let agent = params.get("agent_id")?.as_str()?;
-            agent_set(&context.delivery_owners(owner, Some(agent))?)
-        }
+        // A plan member reserves its roster; `reset` checks under the guard
+        // that no plan is linked. Settlement reserves again from what the
+        // claim carried.
+        RESET => roster_set(&reset_owners(context, params)?),
         _ => None,
     }
 }
@@ -60,7 +65,7 @@ pub(in crate::app) fn agent_set(chains: &[OwnerChain]) -> Option<ScopeSet> {
     roster_set(chains)
 }
 
-fn roster_set(chains: &[OwnerChain]) -> Option<ScopeSet> {
+pub(in crate::app) fn roster_set(chains: &[OwnerChain]) -> Option<ScopeSet> {
     let mut builder = ScopeSet::builder();
     for chain in chains {
         chain.record.as_ref()?;
@@ -103,7 +108,17 @@ impl AppState {
             .and_then(|ctx| ctx.delivery_owners(owner, Some(agent)))
             .is_some_and(|chains| self.unlinked_rosters(&chains))
     }
-    fn unlinked_rosters(&self, chains: &[OwnerChain]) -> bool {
+    fn unlinked_reset_rosters(&self, params: &Value) -> bool {
+        let published = self.read_context.load();
+        published
+            .as_ref()
+            .and_then(|ctx| reset_owners(ctx, params))
+            .is_some_and(|chains| self.unlinked_rosters(&chains))
+    }
+
+    /// A linked plan derives its location from its implementation, so only a
+    /// roster of runs and unlinked plans may stay off the device.
+    pub(in crate::app) fn unlinked_rosters(&self, chains: &[OwnerChain]) -> bool {
         chains.iter().all(|chain| match &chain.record {
             Some(ScopeKey::Plan(id)) => self.current_task_implementation(id).is_none(),
             Some(ScopeKey::Run(_)) => true,
@@ -113,7 +128,37 @@ impl AppState {
 }
 
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
-    (method == crate::operation::THREAD_POST_METHOD).then_some(post)
+    match method {
+        crate::operation::THREAD_POST_METHOD => Some(post),
+        RESET => Some(reset),
+        _ => None,
+    }
+}
+
+/// A reset admitted on its roster keeps that grant only while every plan in
+/// it is unlinked. Otherwise it takes the device and is admitted again.
+fn reset<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    app: LockedFor<'a, AppState>,
+    method: &str,
+    params: &Value,
+    context: &crate::execution::CallContext,
+) -> (
+    Result<Value, crate::api::ApiError>,
+    Option<crate::app::DeferredJob>,
+) {
+    let mut app = if spawn::device(&app) || app.unlinked_reset_rosters(params) {
+        app
+    } else {
+        drop(app);
+        let app = timer.lock(state);
+        if let Err(refusal) = app.admit_routed(method, params, context) {
+            return (Err(refusal), None);
+        }
+        app
+    };
+    app.dispatch_deferring_with_context(method, params, Some(context))
 }
 
 fn post<'a>(

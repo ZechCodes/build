@@ -563,6 +563,29 @@ pub(super) fn route_guard<'a>(
     Ok(app)
 }
 
+impl AppState {
+    /// The checks every routed verb passes under its dispatch guard. A route
+    /// that gives its grant back and takes a wider one runs them again.
+    pub(in crate::app) fn admit_routed(
+        &self,
+        method: &str,
+        params: &Value,
+        context: &SessionSender,
+    ) -> Result<(), ApiError> {
+        if !context.method_is_live(method) {
+            return Err(ApiError::unavailable("request authorization has ended"));
+        }
+        // Refuse before dispatch_deferring can take an existing deferred job
+        // or checkpoint queued work, just as the session precheck did.
+        if !allowed_during_project_deletion(method) && self.project_deletion_in_progress {
+            return Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS));
+        }
+        // Archive admission precedes deferred-work/queue capture, under the
+        // dispatch guard already held by this route rather than a new entry.
+        self.guard_archived_rpc(method, params)
+    }
+}
+
 /// Everything else: `route` (v1 first, legacy second) under a short-held lock,
 /// with the git work it defers run with the mutex released.
 fn routed(
@@ -584,17 +607,7 @@ fn routed(
         unlocked
     } else {
         let mut app = route_guard(state, timer, method, params)?;
-        if !context.method_is_live(method) {
-            return Err(ApiError::unavailable("request authorization has ended"));
-        }
-        // Refuse before dispatch_deferring can take an existing deferred job
-        // or checkpoint queued work, just as the session precheck did.
-        if !allowed_during_project_deletion(method) && app.project_deletion_in_progress {
-            return Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS));
-        }
-        // Archive admission precedes deferred-work/queue capture, under the
-        // dispatch guard already held by this route rather than a new entry.
-        app.guard_archived_rpc(method, params)?;
+        app.admit_routed(method, params, context)?;
         match reserved_route(method) {
             Some(route) => route(state, timer, app, method, params, context),
             None => app.dispatch_deferring_with_context(method, params, Some(context)),

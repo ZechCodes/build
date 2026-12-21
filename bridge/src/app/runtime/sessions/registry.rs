@@ -916,6 +916,16 @@ impl SessionRegistry {
         self.mcp_read_authority.remove_router(capture, agent);
     }
 
+    /// Fence `conversation` for one reset, until the returned fence drops.
+    pub(in crate::app) fn fence_reset(&mut self, conversation: &str) -> super::ResetFence {
+        super::ResetFence::raise(&self.mcp_read_authority, conversation)
+    }
+
+    pub(in crate::app) fn reset_fenced(&self, conversation: &str) -> bool {
+        self.mcp_read_authority.load().is_resetting(conversation)
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn set_mcp_resetting(&mut self, conversation: &str, resetting: bool) {
         self.mcp_read_authority
             .set_resetting(conversation, resetting);

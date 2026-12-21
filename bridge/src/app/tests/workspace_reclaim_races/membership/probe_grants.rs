@@ -150,7 +150,12 @@ fn reclaim_final_settlement_uses_device_for_an_unpublished_alias() {
     probe.wait_for_arrival();
     {
         let mut app = fixture.state.lock().unwrap();
-        install_alias(&mut app, &fixture.root, "unpublished-alias", &fixture.project);
+        install_alias(
+            &mut app,
+            &fixture.root,
+            "unpublished-alias",
+            &fixture.project,
+        );
         assert!(app.current_reclaim_probe_claims(&fixture.root).is_none());
     }
     let sibling = hold_workspace(&fixture, &fixture.independent);

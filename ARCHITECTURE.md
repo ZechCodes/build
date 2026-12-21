@@ -1708,7 +1708,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.57.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.58.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.58.0 adds the `compaction.harnessDefault` capability: device, project and
+  workspace compaction maps and `conversation.settings` /
+  `conversation.reset` `max_context_tokens` accept `"harness_default"`
+  (Build sets no threshold; the harness's own configuration decides), and
+  `compact_at_tokens` may be null. Clients refuse that word locally on an
+  older bridge (#205).
   3.57.0 adds `bridge.rift_install_status`, `bridge.install_rift` and the
   `rift.install` capability (#179); the opening lists all 184 operations.
   Clients gate on `rift.install` and keep both operations optional, because

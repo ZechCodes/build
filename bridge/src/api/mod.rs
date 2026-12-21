@@ -95,7 +95,8 @@ use std::collections::BTreeSet;
 /// 3.55.0 advertises `webhooks.v1` and the webhook settings verbs (#1520).
 /// 3.56.0 adds inbox message and completion facts (#1611).
 /// 3.57.0 adds the confirmed Rift install for Work isolation.
-pub const API_VERSION: &str = "3.57.0";
+/// 3.58.0 adds the explicit `"harness_default"` compaction choice (#205).
+pub const API_VERSION: &str = "3.58.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -219,6 +220,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "messages.fromAgent",
     "messages.taskNotices",
     "compaction.harnessThresholds", // Since 3.22.0: scoped policies and observations.
+    "compaction.harnessDefault", // Since 3.58.0: "harness_default" as a scope or conversation choice.
     "models.installedCli", // Since 2.2.0: models.list offers what the installed CLI runs, with cli_version/unavailable; models.changed push.
     "params.strict",
     "requests.priority",

@@ -16442,7 +16442,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.57.0",
+                        "api_version": "3.58.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -16487,6 +16487,7 @@
                           "changes.subscribe",
                           "changes.subscriptions",
                           "changes.unsubscribe",
+                          "compaction.harnessDefault",
                           "compaction.harnessThresholds",
                           "conversation.reset",
                           "conversation.settings",

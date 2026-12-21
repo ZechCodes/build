@@ -4,6 +4,7 @@ import {
   homeDeviceId,
   listingCouldBeLagging,
   onlineStickyDeviceId,
+  shownDeviceName,
 } from "../src/core/devicePolicy.js";
 
 // The sticky device choice is only honored when that device is actually online.
@@ -147,5 +148,20 @@ describe("creationDeviceId", () => {
 
   it("names nobody when the account has neither a pick nor an online device", () => {
     expect(creationDeviceId([], null)).toBeNull();
+  });
+});
+
+describe("shownDeviceName", () => {
+  const two = [{ id: "a", name: " Goblin " }, { id: "b", name: "Workshop" }];
+
+  it("names the conversation's device when there are devices to tell apart", () => {
+    expect(shownDeviceName(two, "a")).toBe("Goblin");
+    expect(shownDeviceName(two, "b")).toBe("Workshop");
+  });
+
+  it("shows nothing for a single device, an unknown device or no list", () => {
+    expect(shownDeviceName([{ id: "a", name: "Goblin" }], "a")).toBe("");
+    expect(shownDeviceName(two, "missing")).toBe("");
+    expect(shownDeviceName(undefined, "a")).toBe("");
   });
 });

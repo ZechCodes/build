@@ -69,7 +69,8 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
     );
     let source = app.projects.get(&project).unwrap().sources[0].path.clone();
     let (held, _) =
-        crate::source_sync::SyncLock::acquire(&source, std::time::Duration::ZERO).unwrap();
+        crate::source_sync::SyncLock::acquire_elsewhere(&source, std::time::Duration::ZERO)
+            .unwrap();
     let (sent, done) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         let result = work.git.as_ref().map(DeferredGit::run);
@@ -153,7 +154,7 @@ fn deferred_workspace_pins_saved_git_inputs_while_source_is_held() {
             .unwrap()
             .prepare_deferred_workspace(&saved)
             .unwrap();
-        let (held, _) = SyncLock::acquire(source, Duration::ZERO).unwrap();
+        let (held, _) = SyncLock::acquire_elsewhere(source, Duration::ZERO).unwrap();
         let (sent, done) = mpsc::channel();
         let running = std::thread::spawn(move || sent.send(job.call.run(&job.params)).unwrap());
         let early = done.recv_timeout(Duration::from_millis(150));

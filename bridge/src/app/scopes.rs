@@ -43,12 +43,14 @@ thread_local! {
         RefCell::new(EnteredScopes { current: None, outer: Vec::new() })
     };
     static STATE_GUARDS: Cell<usize> = const { Cell::new(0) };
+    static GIT_HOLDS: Cell<usize> = const { Cell::new(0) };
 }
 
 const CHECK_ORDER: bool = cfg!(any(debug_assertions, test));
 
 fn assert_can_reserve() {
     if CHECK_ORDER {
+        assert!(GIT_HOLDS.get() == 0, "cannot reserve under a SyncLock");
         assert_eq!(STATE_GUARDS.get(), 0, "cannot reserve under a state guard");
         assert!(!is_entered(), "one reservation per operation");
     }
@@ -58,10 +60,40 @@ pub(crate) fn is_entered() -> bool {
     ENTERED.with_borrow(|entered| entered.current.is_some())
 }
 
-/// Git can still call back into the app in both tracker and workspace code.
-/// Until all those paths are gone, waiting in the opposite direction can wedge.
+/// Lock classes, outermost first: reservation, review fences, Git common
+/// directory, state guards, SQLite (#11 S9). Review fences (the merge lease,
+/// the opening journal) are taken outside Git. A reserved section may wait
+/// for Git; a thread holding the app mutex may not, and a Git holder may not
+/// reserve.
 pub(crate) fn assert_git_order() {
-    assert_no_reserved_wait("Git common directory");
+    if CHECK_ORDER {
+        assert_eq!(
+            STATE_GUARDS.get(),
+            0,
+            "cannot wait for Git under a state guard"
+        );
+    }
+}
+
+/// Marks a held common Git directory lock on this thread. The lock is not
+/// `Send`, so its release always runs on the thread that counted it.
+pub(crate) struct GitHold(PhantomData<Rc<()>>);
+
+impl GitHold {
+    pub(crate) fn enter() -> Self {
+        if CHECK_ORDER {
+            GIT_HOLDS.set(GIT_HOLDS.get() + 1);
+        }
+        Self(PhantomData)
+    }
+}
+
+impl Drop for GitHold {
+    fn drop(&mut self) {
+        if CHECK_ORDER {
+            GIT_HOLDS.set(GIT_HOLDS.get() - 1);
+        }
+    }
 }
 
 pub(crate) fn assert_no_reserved_wait(fence: &'static str) {

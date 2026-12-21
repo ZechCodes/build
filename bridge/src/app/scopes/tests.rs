@@ -111,10 +111,10 @@ fn reservation_contexts_leave_no_thread_state_on_unwind() {
         std::panic::catch_unwind(reserve).is_err(),
         "nested reservation"
     );
-    assert!(
-        std::panic::catch_unwind(assert_git_order).is_err(),
-        "Git under reservation"
-    );
+    let git = tempfile::tempdir().unwrap();
+    let (held, _) = crate::source_sync::SyncLock::acquire(git.path(), Duration::ZERO)
+        .expect("Git may be taken under a reservation");
+    drop(held);
     let guard = StateGuard::enter();
     assert!(
         std::panic::catch_unwind(reserve).is_err(),
@@ -137,6 +137,56 @@ fn reservation_contexts_leave_no_thread_state_on_unwind() {
         "agent-only reservation cannot change a run"
     );
     assert_git_order();
+    drop(reserve());
+}
+
+/// Reservation before Git (#11 S9): any thread holding a common Git
+/// directory lock is refused a reservation, so no Git holder ever waits for
+/// a scope that a reserved Git waiter holds.
+#[test]
+fn reserving_under_a_sync_lock_panics_and_git_waits_outside_the_app_mutex() {
+    use crate::source_sync::SyncLock;
+    let table = ScopeTable::default();
+    let git = tempfile::tempdir().unwrap();
+    let reserve = || {
+        table
+            .reserve("test", ScopeSet::legacy_exclusive(), None)
+            .unwrap()
+    };
+    let try_reserve = || table.try_reserve("test", ScopeSet::legacy_exclusive());
+
+    let (held, _) = SyncLock::acquire(git.path(), Duration::ZERO).unwrap();
+    let Err(refused) = std::panic::catch_unwind(reserve) else {
+        panic!("reserved under a SyncLock");
+    };
+    assert_eq!(
+        refused.downcast_ref::<&str>().copied(),
+        Some("cannot reserve under a SyncLock"),
+    );
+    assert!(
+        std::panic::catch_unwind(try_reserve).is_err(),
+        "try_reserve under Git"
+    );
+    let many = SyncLock::acquire_many(&[git.path().join("missing")], Duration::ZERO).unwrap();
+    drop(held);
+    assert!(
+        std::panic::catch_unwind(reserve).is_err(),
+        "every held Git lock counts"
+    );
+    drop(many);
+    drop(reserve());
+
+    let operation = ActiveReservation::enter(reserve());
+    let guard = StateGuard::enter();
+    assert!(
+        std::panic::catch_unwind(|| SyncLock::acquire(git.path(), Duration::ZERO)).is_err(),
+        "Git wait under the app mutex"
+    );
+    drop(guard);
+    let (held, _) = SyncLock::acquire(git.path(), Duration::ZERO)
+        .expect("reservation before Git is the allowed order");
+    drop(held);
+    drop(operation);
     drop(reserve());
 }
 

@@ -82,7 +82,7 @@ fn sibling_record_admission_stays_uncontended_during_removal_and_sync() {
         .unwrap()
         .apply_deferred("workspace.delete", &params, done)
         .unwrap();
-    let (held, _) = SyncLock::acquire(&source_path, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&source_path, Duration::ZERO).unwrap();
     let (waiting, git_wait) = std::sync::mpsc::channel();
     std::thread::scope(|workers| {
         let syncing_state = state.clone();

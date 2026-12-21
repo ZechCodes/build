@@ -162,6 +162,18 @@ impl AppState {
         self.assert_presence_projects(&initial);
         self.read_context
             .compare_and_swap(&None::<Arc<ReadContext>>, Some(initial));
+        self.adopt_cold_task_admission();
+    }
+
+    /// A commit that saw the overlay cold recorded its keys only in the seed,
+    /// possibly after the overlay's first capture. Take the seed again now that
+    /// every later commit also reaches the overlay.
+    fn adopt_cold_task_admission(&self) {
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks.admission_keys = (**self.task_admission_seed.load()).clone();
+            next
+        });
     }
 
     /// Only this owner's durable save can add identities to read admission.
@@ -310,7 +322,7 @@ impl AppState {
     /// attach-time seed answers only until the overlay first exists.
     pub(in crate::app) fn task_admission_keys(&self) -> imbl::HashMap<String, String> {
         self.read_context.load().as_deref().map_or_else(
-            || self.task_admission_seed.clone(),
+            || (**self.task_admission_seed.load()).clone(),
             |context| context.tasks.admission_keys.clone(),
         )
     }
@@ -318,32 +330,42 @@ impl AppState {
     pub(in crate::app) fn task_admission_key(&self, task: &str) -> Option<String> {
         match self.read_context.load().as_deref() {
             Some(context) => context.tasks.admission_keys.get(task).cloned(),
-            None => self.task_admission_seed.get(task).cloned(),
+            None => self.task_admission_seed.load().get(task).cloned(),
         }
     }
 
     /// Task commits can add an admission key without publishing any new agent
-    /// or project observations. The overlay is the only record, so a commit
-    /// made before any handler starts it starts it here rather than drop it.
+    /// or project observations. A commit never starts the overlay: a cold
+    /// overlay keeps admission on the whole-device fallback, and the seed
+    /// carries the key until the overlay adopts it.
     pub(in crate::app) fn publish_task_admission(&self, entries: &[(String, String)]) {
-        self.initialize_read_context();
-        self.update_read_overlay(|previous| {
-            let mut next = previous.clone();
+        let insert = |keys: &mut imbl::HashMap<String, String>| {
             for (task, key) in entries {
-                next.tasks.admission_keys.insert(task.clone(), key.clone());
+                keys.insert(task.clone(), key.clone());
             }
-            next
-        });
+        };
+        self.publish_task_admission_change(insert);
     }
 
     /// A finished task deletion retires every key of the deleted project.
     pub(in crate::app) fn retire_task_admission_project(&self, project_key: &str) {
-        self.initialize_read_context();
+        let retire = |keys: &mut imbl::HashMap<String, String>| {
+            keys.retain(|_, key| key.as_str() != project_key);
+        };
+        self.publish_task_admission_change(retire);
+    }
+
+    /// The seed changes first, so an overlay started after this commit read
+    /// the seed either already holds the change or receives it here.
+    fn publish_task_admission_change(&self, change: impl Fn(&mut imbl::HashMap<String, String>)) {
+        self.task_admission_seed.rcu(|current| {
+            let mut next = (**current).clone();
+            change(&mut next);
+            next
+        });
         self.update_read_overlay(|previous| {
             let mut next = previous.clone();
-            next.tasks
-                .admission_keys
-                .retain(|_, key| key.as_str() != project_key);
+            change(&mut next.tasks.admission_keys);
             next
         });
     }

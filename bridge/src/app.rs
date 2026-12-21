@@ -313,11 +313,11 @@ pub struct AppState {
         std::collections::HashMap<String, crate::store::ProjectDeletionPlan>,
     project_deletion_retirements: std::collections::HashMap<String, Vec<crate::reaper::Retirement>>,
     deletion_config_write: bool,
-    /// Task ownership the Store held when it was attached, before sharing.
-    /// The read overlay starts from it and is the only source afterwards;
-    /// committed task observations publish there. Never consult SQLite from
-    /// a guard.
-    task_admission_seed: imbl::HashMap<String, String>,
+    /// Task ownership from the Store at attach, kept current by every
+    /// committed task observation. It answers admission only while the read
+    /// overlay is cold; the overlay starts from it and is the only source once
+    /// it exists. Never consult SQLite from a guard.
+    task_admission_seed: arc_swap::ArcSwap<imbl::HashMap<String, String>>,
     read_context: read_context::ReadContextSlot,
     committed_entities: transactions::CommittedEntities,
     read_view: read_view::ReadViewSlot,
@@ -1131,12 +1131,13 @@ impl AppState {
         let config = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
         let stored = load_stored_tasks(dir, self.config_loaded_from_disk.then_some(&config))?;
         self.restore_stored_tasks(stored)?;
-        self.task_admission_seed = self
-            .store
-            .as_ref()
-            .expect("attached store")
-            .task_admission_snapshot()
-            .map_err(|e| e.to_string())?;
+        self.task_admission_seed = arc_swap::ArcSwap::from_pointee(
+            self.store
+                .as_ref()
+                .expect("attached store")
+                .task_admission_snapshot()
+                .map_err(|e| e.to_string())?,
+        );
         Ok(self)
     }
 

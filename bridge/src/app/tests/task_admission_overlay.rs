@@ -27,6 +27,8 @@ fn committed_task_move_reaches_guards_only_through_the_overlay() {
     let (_repo, mut app, project) = tracked(home.path());
     let elsewhere = added_project(&mut app, &init_repo_named(home.path(), "elsewhere"));
     let task = filed(&mut app, &project, "Moved");
+    // A commit never starts the overlay; the handler does.
+    app.initialize_read_context();
     let moved = app.handle(req(
         "tasks.update",
         json!({"task_id":task["id"],"status":"in_progress"}),

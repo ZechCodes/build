@@ -1,9 +1,11 @@
 //! Shell admission holds its checkout and one capacity slot while the process
 //! opens outside the application mutex. Only a revalidated shell is registered.
-use super::scope_resolution::{self, CapturedScope, ResolvedScope, ScopeUse, Selector};
+use super::scope_resolution::{
+    self, CapturedScope, ResolvedScope, ScopeInputs, ScopeUse, Selector,
+};
 use super::{require_shell_kind, shell_harness_spec, terminal_size};
 use super::{MAX_USER_TERMINALS, MOVED_TERMINAL_SOURCE, SHELL_TAB_KIND};
-use crate::app::scopes::{ScopeKey, ScopeMode, ScopeSet};
+use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeMode, ScopeSet};
 use crate::app::{spawn_tab_pumps, AppMutex, AppState, SpawnClaimToken, Tab, TabKey};
 use crate::execution::AfterReply;
 use crate::harness::SessionOutput;
@@ -104,31 +106,77 @@ fn capture_scope(
     selector: &Selector,
     timer: &FrameTimer,
 ) -> Result<ScopeCapture, String> {
-    let captured = {
-        let app = timer.lock(state);
-        if sender.is_some_and(|sender| !sender.execution_is_live()) {
-            return Err("request authorization has ended".into());
-        }
-        #[cfg(test)]
-        let mut app = app;
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("term.create.capture");
-        refuse_project_deletion(&app)?;
-        let scope = selector.capture(&app, ScopeUse::Create)?;
-        #[cfg(test)]
-        let gate = app.terminal_create_scope_probe_gate.take();
-        ScopeCapture {
-            scope,
-            claim: app.shell_claim_scope(selector),
-            #[cfg(test)]
-            gate,
-        }
+    let captured = match published_capture(state, sender, selector) {
+        Some(captured) => captured?,
+        None => locked_capture(state, sender, selector, timer)?,
     };
     #[cfg(test)]
     if let Some(gate) = &captured.gate {
         gate.arrive();
     }
     Ok(captured)
+}
+
+/// A registered workspace is captured from the published observation. The
+/// claim is a first guess: `lock_shell_claim` recomputes it under the guard
+/// and `validate_identity` recaptures the scope there, so a stale
+/// publication costs a requeue or a refusal, never a wrong shell. Anything
+/// else, or a cold publication, keeps the locked capture.
+fn published_capture(
+    state: &AppMutex,
+    sender: Option<&crate::execution::CallContext>,
+    selector: &Selector,
+) -> Option<Result<ScopeCapture, String>> {
+    let Selector::Workspace(id) = selector else {
+        return None;
+    };
+    let view = state.read_view().load();
+    let observations = view.observations.as_ref()?;
+    let inputs = &observations.scopes;
+    let workspace = inputs.terminal_workspace(id)?;
+    let scope = selector.capture_registered(inputs).ok()?;
+    if sender.is_some_and(|sender| !sender.execution_is_live()) {
+        return Some(Err("request authorization has ended".into()));
+    }
+    if observations.deleting_project() {
+        return Some(Err(crate::app::rpc::PROJECT_DELETION_IN_PROGRESS.into()));
+    }
+    let owner = OwnerChain {
+        workspaces: vec![id.clone()],
+        ..OwnerChain::project(&workspace.project_id)
+    };
+    Some(Ok(ScopeCapture {
+        scope,
+        claim: Some(
+            ScopeSet::builder()
+                .shared(&owner, ScopeLevel::Workspace)
+                .build(),
+        ),
+        #[cfg(test)]
+        gate: state.take_terminal_create_scope_probe_gate(),
+    }))
+}
+
+fn locked_capture(
+    state: &Arc<AppMutex>,
+    sender: Option<&crate::execution::CallContext>,
+    selector: &Selector,
+    timer: &FrameTimer,
+) -> Result<ScopeCapture, String> {
+    let app = timer.lock(state);
+    if sender.is_some_and(|sender| !sender.execution_is_live()) {
+        return Err("request authorization has ended".into());
+    }
+    #[cfg(test)]
+    let _phase = crate::timing::phase_samples::phase("term.create.capture");
+    refuse_project_deletion(&app)?;
+    let scope = selector.capture(&app, ScopeUse::Create)?;
+    Ok(ScopeCapture {
+        scope,
+        claim: app.shell_claim_scope(selector),
+        #[cfg(test)]
+        gate: state.take_terminal_create_scope_probe_gate(),
+    })
 }
 
 struct ScopeCapture {
@@ -292,7 +340,6 @@ impl Drop for UnpublishedShell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::scopes::{OwnerChain, ScopeLevel};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -319,6 +366,12 @@ mod tests {
             false,
         );
         app.warm_snapshot_observations_for_test();
+        app.read_view.publish_delta(
+            crate::app::read_view::SnapshotDelta::new(app.read_view.next_version())
+                .set_observations(Arc::new(
+                    crate::app::observation_reads::ObservationContext::capture(&app),
+                )),
+        );
         let clock = Arc::clone(&app.frame_clock);
         let state = Arc::new(AppMutex::new(app));
         let capturing = Arc::clone(&state);
@@ -327,13 +380,23 @@ mod tests {
             move || {
                 let timer = clock.frame("term.create");
                 let selector = Selector::Workspace("workspace".into());
-                capture_scope(&capturing, None, &selector, &timer)
-                    .map(|captured| (captured.scope.known_root().map(std::path::Path::to_path_buf), captured.claim))
+                capture_scope(&capturing, None, &selector, &timer).map(|captured| {
+                    (
+                        captured
+                            .scope
+                            .known_root()
+                            .map(std::path::Path::to_path_buf),
+                        captured.claim,
+                    )
+                })
             },
         )
         .unwrap();
         assert_eq!(captured.0.as_deref(), Some(checkout.as_path()));
-        assert!(captured.1.is_some(), "a registered workspace keeps its narrow claim");
+        assert!(
+            captured.1.is_some(),
+            "a registered workspace keeps its narrow claim"
+        );
     }
 
     #[test]

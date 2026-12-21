@@ -2,9 +2,9 @@
 //! while a legacy whole-device writer waits behind a narrow holder (#158 S7).
 use super::*;
 use crate::app::rpc::dispatch_frame_for_test;
-use crate::app::PeersSlot;
 use crate::app::scopes::legacy_waiter::with_device_waiter_behind_narrow;
 use crate::app::AppMutex;
+use crate::app::PeersSlot;
 use crate::transport::Frame;
 
 struct Fixture {

@@ -4,10 +4,10 @@
 
 pub(super) mod gate;
 mod keys;
-pub(super) mod owners;
-mod table;
 #[cfg(test)]
 pub(in crate::app) mod legacy_waiter;
+pub(super) mod owners;
+mod table;
 #[cfg(test)]
 mod tests;
 

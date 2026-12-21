@@ -189,15 +189,7 @@ fn dispatch_frame(
     // browser disconnect): release its attachments so the bridge stops encrypting
     // terminal output into a session nobody will ever read.
     if frame.frame_type == transport::CLOSE_FRAME_TYPE {
-        let (changes, watchers) = {
-            let mut app = timer.lock(state);
-            app.drop_session(sender.session_id());
-            app.session_pushes.unsubscribe(sender.session_id());
-            (app.changes(), app.watchers())
-        };
-        changes.unsubscribe(sender.session_id());
-        // Its subscriptions went with it; the watchers they covered follow.
-        watchers.wake();
+        close_session(state, peers, sender.session_id(), &timer);
         timer.clock().clients().forget(sender.session_id());
         return json!({ "ok": true });
     }
@@ -326,6 +318,29 @@ pub(in crate::app) fn terminal_session_refusal(
     }
 }
 
+/// Release what an ended session held. With the handler's leaves installed
+/// this never waits for the app mutex: its uploads are dropped only if the
+/// guard is free now. A session's end drops them first
+/// (`FrameHandler::on_session_end`), and the output sweep drops any an
+/// opening left behind, so a skipped drop here is not a leak.
+fn close_session(state: &Arc<AppMutex>, peers: &PeersSlot, session_id: &str, timer: &FrameTimer) {
+    let Some(leaves) = state.session_leaves() else {
+        let (changes, watchers) = {
+            let mut app = timer.lock(state);
+            app.drop_session(session_id);
+            app.session_pushes.unsubscribe(session_id);
+            (app.changes(), app.watchers())
+        };
+        changes.unsubscribe(session_id);
+        watchers.wake();
+        return;
+    };
+    if let Ok(mut app) = state.try_lock() {
+        app.drop_ended_session_uploads(session_id);
+    }
+    leaves.close(state, peers, session_id);
+}
+
 /// Resume, Stop and a new terminal are answered by [`session_scoped`] and
 /// never reach `dispatch`, whose stamp is the only other one; so a
 /// successful one is noted here. A refusal is not the user being here.
@@ -337,6 +352,14 @@ fn noted_as_user_activity<E>(
 ) -> Result<Value, E> {
     if outcome.is_ok() && USER_ACTIVITY_VERBS.contains(&method) {
         let now = i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX);
+        // Off the lock when the published project list allows; the store
+        // wait never extends an application guard either way.
+        let noted = state
+            .session_leaves()
+            .is_some_and(|leaves| leaves.note_activity(state, now));
+        if noted {
+            return outcome;
+        }
         if method == "term.create" {
             note_terminal_activity(state, now, timer);
         } else {
@@ -405,11 +428,43 @@ fn session_mutation_preflight(
     if deletion_allowed && !super::projects::archive_guard_required(method) {
         return Ok(());
     }
+    if let Some(admitted) = published_preflight(state, method, params, deletion_allowed) {
+        return admitted;
+    }
     let app = timer.lock(state);
     if !deletion_allowed && app.project_deletion_in_progress {
         return Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS));
     }
     app.guard_archived_rpc(method, params)
+}
+
+/// Params [`AppState::guard_archived_rpc`] and the deletion fence check.
+/// A request naming none of them, and not a secret edit, is refused only
+/// while a project deletion is in progress, which the read context
+/// publishes; `None` sends everything else to the locked check.
+fn published_preflight(
+    state: &AppMutex,
+    method: &str,
+    params: &Value,
+    deletion_allowed: bool,
+) -> Option<Result<(), ApiError>> {
+    const ADDRESSES: [&str; 7] = [
+        "project_id",
+        "workspace_id",
+        "entity_id",
+        "run_id",
+        "plan_id",
+        "id",
+        "task_id",
+    ];
+    if method == "secrets.edit" || ADDRESSES.iter().any(|field| params.get(*field).is_some()) {
+        return None;
+    }
+    let context = state.read_context()?;
+    if !deletion_allowed && context.deleting_project() {
+        return Some(Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS)));
+    }
+    Some(Ok(()))
 }
 
 /// The verbs that cannot go through [`AppState::route`]: each needs the
@@ -459,7 +514,7 @@ fn session_scoped(
         // that asks what is wedging the daemon must not queue behind the wedge.
         "bridge.stats" => Ok(timer.clock().stats()),
         // QA-only (`BRIDGE_QA_AGENT=1`); unknown to everyone else.
-        "stream.start" if timer.lock(state).qa_agent => stream_start(state, params, timer),
+        "stream.start" if state.qa_agent() => stream_start(state, params, timer),
         "term.create" => {
             #[cfg(test)]
             pause_terminal_create_after_admission(state, timer);
@@ -830,6 +885,7 @@ impl AppState {
             inventory,
             management,
             control,
+            leaves,
         ) = {
             let mut app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
             app.initialize_snapshot_projection();
@@ -847,8 +903,10 @@ impl AppState {
                 app.secret_inventory_reader(),
                 app.secret_management,
                 app.session_control_services(&state),
+                app.session_leaves(),
             )
         };
+        state.install_session_leaves(leaves);
         let control = super::session_control::SessionControl::start(control);
         super::creation::start(&state);
         let ending = Arc::clone(&state);

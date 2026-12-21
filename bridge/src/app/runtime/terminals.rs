@@ -1,9 +1,11 @@
-use super::sessions::ShellTabFact;
+use super::busy_ticks::{tick_lock, BusySkips};
+use super::pumps::capture_conversation_names_within;
+use super::sessions::{PublishedTab, ShellTabFact, WireLookup};
 use crate::api::clients::DeclaredClient;
 use crate::api::API_VERSION;
 use crate::app::{
-    capture_conversation_names, err, off_the_workers, record_idle_in_thread, require_str, AppMutex,
-    AppState, HarnessExit, IdleObservation, TabKey,
+    err, off_the_workers, record_idle_in_thread, require_str, AppMutex, AppState, HarnessExit,
+    IdleObservation, TabKey,
 };
 use crate::changes::{Kind, ANNOUNCED_EVENTS, MAX_BATCH_MS, MIN_BATCH_MS};
 use crate::encoding::b64decode;
@@ -11,7 +13,7 @@ use crate::execution::{AfterReply, CallContext as SessionSender};
 use crate::models::AgentProvider;
 use crate::pty::HarnessSpec;
 use crate::screen::{AttachSnapshot, SnapshotTooLarge, TerminalHandle};
-use crate::timing::{FrameTimer, LoggedAppLock};
+use crate::timing::FrameTimer;
 use portable_pty::PtySize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -175,11 +177,19 @@ pub(in crate::app) fn session_hello(
 ) -> Result<Value, String> {
     // The client record happens with the app mutex released — it takes its
     // own leaf lock, and nothing in this daemon may nest one lock inside
-    // another it did not have to.
-    let greeting = timer.lock(state).session_greeting(sender.bridge_epoch());
-    if sender.has_events() {
-        timer.lock(state).subscribe_session_pushes(sender);
-    }
+    // another it did not have to. The greeting and the pushes come from the
+    // handler's capture when it has one, so a greeting never queues behind
+    // a device writer.
+    let greeting = match state.session_leaves() {
+        Some(leaves) => leaves.greet(sender),
+        None => {
+            let greeting = timer.lock(state).session_greeting(sender.bridge_epoch());
+            if sender.has_events() {
+                timer.lock(state).subscribe_session_pushes(sender);
+            }
+            greeting
+        }
+    };
     timer.clock().clients().record(
         sender.session_id(),
         DeclaredClient::from_hello_params(params),
@@ -311,10 +321,10 @@ pub(in crate::app) fn term_attach(
 /// ([`no_terminal_here`]) before its state is consulted: that is a property of
 /// the session, not of whether it happens to be running.
 ///
-/// The handle is taken under the lock and written to with it RELEASED. A child
-/// that has stopped draining its pty blocks the write for as long as it likes;
-/// under the mutex that one child wedges the whole daemon, and off it, one
-/// worker.
+/// The handle is read from the published tab index, so the write never waits
+/// for the app mutex, and is written to with no lock held. A child that has
+/// stopped draining its pty blocks the write for as long as it likes; under
+/// the mutex that one child wedges the whole daemon, and off it, one worker.
 pub(in crate::app) fn term_input(
     state: &Arc<AppMutex>,
     sender: &SessionSender,
@@ -323,18 +333,10 @@ pub(in crate::app) fn term_input(
 ) -> Result<Value, String> {
     let term_id = require_str(params, "term_id")?;
     let data = b64decode(&require_str(params, "data")?)?;
-    let terminal = {
-        let s = timer.lock(state);
-        if !sender.execution_is_live() {
-            return Err("request authorization has ended".into());
-        }
-        let key = s.tab_key_of_wire_id(&term_id)?;
-        let (live, terminal) = s.session_registry.terminal_access(&key)?;
-        if !live {
-            return Err("no active agent session".to_string());
-        }
-        terminal
-    };
+    let (live, terminal) = terminal_access(state, sender, &term_id, timer)?;
+    if !live {
+        return Err("no active agent session".to_string());
+    }
     if !sender.execution_is_live() {
         return Err("request authorization has ended".into());
     }
@@ -361,14 +363,7 @@ pub(in crate::app) fn term_resize(
     let term_id = require_str(params, "term_id")?;
     let cols = params.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
     let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
-    let (live, terminal) = {
-        let s = timer.lock(state);
-        if !sender.execution_is_live() {
-            return Err("request authorization has ended".into());
-        }
-        let key = s.tab_key_of_wire_id(&term_id)?;
-        s.session_registry.terminal_resize_access(&key)?
-    };
+    let (live, terminal) = terminal_access(state, sender, &term_id, timer)?;
     if live {
         if !sender.execution_is_live() {
             return Err("request authorization has ended".into());
@@ -396,13 +391,16 @@ pub(in crate::app) fn term_ack(
         .get("cursor")
         .and_then(Value::as_u64)
         .ok_or("missing cursor")?;
-    let screen = {
-        let s = timer.lock(state);
-        let key = s.tab_key_of_wire_id(&term_id)?;
-        // A client that was never allowed to attach has nothing to acknowledge,
-        // so it hears the same refusal rather than acking into a screen that is
-        // not there.
-        s.session_registry.terminal_screen(&key)?
+    // A client that was never allowed to attach has nothing to acknowledge,
+    // so it hears the same refusal rather than acking into a screen that is
+    // not there.
+    let screen = match published_tab(state, &term_id) {
+        Some(tab) => tab?.terminal_handle()?.screen().clone(),
+        None => {
+            let s = timer.lock(state);
+            let key = s.tab_key_of_wire_id(&term_id)?;
+            s.session_registry.terminal_screen(&key)?
+        }
     };
     // The ack may push one resync snapshot to the caller, so it happens with the
     // app mutex released like every other write to a screen.
@@ -411,6 +409,41 @@ pub(in crate::app) fn term_ack(
     }
     screen.ack(sender.terminal_client_id(), cursor);
     Ok(json!({ "ok": true }))
+}
+
+/// One tab by wire id from the published index, which every registry write
+/// republishes before it releases the app mutex. `None` when several tabs
+/// answer to the id: the registry's own pick among them follows its map
+/// order, so the caller asks it under the lock.
+fn published_tab(state: &AppMutex, term_id: &str) -> Option<Result<Arc<PublishedTab>, String>> {
+    match state.tabs().load().by_wire_id(term_id) {
+        WireLookup::Unknown => Some(Err("unknown term_id".into())),
+        WireLookup::One(tab) => Some(Ok(tab)),
+        WireLookup::Ambiguous => None,
+    }
+}
+
+/// Whether a tab's session is live, and its terminal, for input and resize.
+fn terminal_access(
+    state: &AppMutex,
+    sender: &SessionSender,
+    term_id: &str,
+    timer: &FrameTimer,
+) -> Result<(bool, TerminalHandle), String> {
+    let Some(tab) = published_tab(state, term_id) else {
+        let s = timer.lock(state);
+        if !sender.execution_is_live() {
+            return Err("request authorization has ended".into());
+        }
+        let key = s.tab_key_of_wire_id(term_id)?;
+        return s.session_registry.terminal_access(&key);
+    };
+    if !sender.execution_is_live() {
+        return Err("request authorization has ended".into());
+    }
+    let tab = tab?;
+    let terminal = tab.terminal_handle()?;
+    Ok((tab.session_is_live(), terminal))
 }
 
 /// The attach reply, written in one place so both verbs answer in one shape.
@@ -516,11 +549,17 @@ impl AppState {
     /// hand). Runs beside `spawn_idle_monitor`.
     pub fn spawn_terminal_reaper(state: Arc<AppMutex>, interval: Duration) {
         tokio::spawn(async move {
+            let mut skips = BusySkips::default();
             loop {
                 tokio::time::sleep(interval).await;
                 let reaping = Arc::clone(&state);
-                let reaped = off_the_workers(move || Self::reap_orphaned_terminals(&reaping)).await;
-                for term_id in reaped {
+                let wait = skips.wait();
+                let reaped = off_the_workers(move || {
+                    Self::reap_orphaned_terminals_within(&reaping, std::path::Path::exists, wait)
+                })
+                .await;
+                skips.record(reaped.is_some());
+                for term_id in reaped.unwrap_or_default() {
                     eprintln!("terminal reaper: closed {term_id} (worktree gone)");
                 }
             }
@@ -694,19 +733,35 @@ impl AppState {
         poll_interval: Duration,
     ) {
         tokio::spawn(async move {
+            let mut skips = BusySkips::default();
             loop {
                 tokio::time::sleep(poll_interval).await;
                 let sweeping = Arc::clone(&state);
-                off_the_workers(move || AppState::sweep_idle(&sweeping, quiet_threshold)).await;
+                let wait = skips.wait();
+                let ran = off_the_workers(move || {
+                    AppState::sweep_idle_within(&sweeping, quiet_threshold, wait)
+                })
+                .await;
+                skips.record(ran);
             }
         });
     }
 
+    /// One tick of the idle monitor that skips a busy device.
+    #[cfg(test)]
+    fn sweep_idle(state: &Arc<AppMutex>, quiet_threshold: Duration) -> bool {
+        Self::sweep_idle_within(state, quiet_threshold, false)
+    }
+
     /// One tick of the idle monitor: demote, reap finished routers, then ask
-    /// the live agents their conversations' names.
-    fn sweep_idle(state: &Arc<AppMutex>, quiet_threshold: Duration) {
+    /// the live agents their conversations' names. Unless `wait`, a tick
+    /// whose guard would queue is skipped and answers `false`
+    /// ([`super::busy_ticks`]).
+    fn sweep_idle_within(state: &Arc<AppMutex>, quiet_threshold: Duration, wait: bool) -> bool {
         let (demoted, routers) = {
-            let mut app = LoggedAppLock::lock(state, "agent.idle_monitor.sweep");
+            let Some(mut app) = tick_lock(state, "agent.idle_monitor.sweep", wait) else {
+                return false;
+            };
             // A router process that died mid-decision told nobody, and its
             // capture would otherwise read as being routed forever.
             let demoted = app.mark_idle_tasks(quiet_threshold);
@@ -726,8 +781,10 @@ impl AppState {
             eprintln!("idle monitor: the router on {capture_id} stopped");
         }
         // Asked with the lock RELEASED: a terminal answers this off its
-        // harness's transcript tree, which is a filesystem read.
-        capture_conversation_names(state);
+        // harness's transcript tree, which is a filesystem read. A busy
+        // device skips it; the next tick asks again.
+        capture_conversation_names_within(state, wait);
+        true
     }
 }
 

@@ -50,6 +50,7 @@ mod secret_release;
 mod secret_storage;
 mod secret_wire;
 mod session_control;
+mod session_leaves;
 mod session_pushes;
 mod session_summaries;
 mod snapshot_projection;
@@ -144,7 +145,9 @@ pub use self::runtime::lifecycle::{
     RunAdoptionSettled, WorktreeCreated,
 };
 pub(in crate::app) use self::runtime::off_the_workers::off_the_workers;
-pub(in crate::app) use self::runtime::pumps::{capture_conversation_names, spawn_tab_pumps};
+#[cfg(test)]
+pub(in crate::app) use self::runtime::pumps::capture_conversation_names;
+pub(in crate::app) use self::runtime::pumps::spawn_tab_pumps;
 #[cfg(test)]
 pub(in crate::app) use self::runtime::pumps::{
     end_of_session, spawn_activity_pump, spawn_status_pump,
@@ -484,8 +487,6 @@ pub struct AppState {
     terminal_create_admission_gate: Option<OffLockGate>,
     #[cfg(test)]
     terminal_create_spawn_gate: Option<OffLockGate>,
-    #[cfg(test)]
-    terminal_create_scope_probe_gate: Option<OffLockGate>,
     #[cfg(test)]
     terminal_adoption_observer: Option<device_lifecycle::AdoptionObserver>,
     terminal_list_adoptions: std::collections::HashSet<String>,
@@ -987,8 +988,6 @@ impl AppState {
             terminal_create_admission_gate: None,
             #[cfg(test)]
             terminal_create_spawn_gate: None,
-            #[cfg(test)]
-            terminal_create_scope_probe_gate: None,
             #[cfg(test)]
             terminal_adoption_observer: None,
             terminal_list_adoptions: Default::default(),

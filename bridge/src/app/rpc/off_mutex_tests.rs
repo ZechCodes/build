@@ -13,7 +13,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
-        let state = AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+        let state = AppState::new_unrooted(home.path(), "main", false, "unused").shared();
         let handler = AppState::handler(Arc::clone(&state));
         Self {
             _home: home,

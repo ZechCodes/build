@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::AppMutex;
 use crate::execution::CallContext;
+use crate::timing::LoggedAppLock;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Weak};
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ pub(in crate::app) fn dispatch(
     if !sender.execution_is_live() {
         return ApiError::unavailable("request authorization has ended").into_reply(id);
     }
-    if state.lock().unwrap().creation_wakeup.is_none() {
+    if !worker_running(state) {
         return ApiError::unavailable("creation executor could not start").into_reply(id);
     }
     let result = serde_json::from_value::<WriteMetadata>(metadata)
@@ -27,7 +28,7 @@ pub(in crate::app) fn dispatch(
         Err(error) => error.into_reply(id),
         Ok(record) => {
             let wakeup = {
-                let mut app = state.lock().unwrap();
+                let mut app = super::claims::lock(state, "creation.dispatch", &record.execution);
                 if !matches!(record.state.as_str(), "succeeded" | "failed") {
                     app.track_creation_workspace(&record.execution);
                     if let Err(error) = app.hold_creation_sources(&record.execution) {
@@ -44,7 +45,17 @@ pub(in crate::app) fn dispatch(
         }
     }
 }
+/// Read under shared Device, so a running worker costs a request no wait
+/// behind work elsewhere on the device.
+fn worker_running(state: &AppMutex) -> bool {
+    LoggedAppLock::lock_device_read(state, "creation.worker_running")
+        .creation_wakeup
+        .is_some()
+}
 pub(in crate::app) fn start(state: &Arc<AppMutex>) {
+    if worker_running(state) {
+        return;
+    }
     let mut app = state.lock().unwrap();
     if app.creation_wakeup.is_some() || app.store.is_none() {
         return;
@@ -159,7 +170,11 @@ pub(super) fn reconcile_pending(
     for record in records {
         // Backoff first: only eligible work pays for the archive check's lock.
         if !retries.ready(&record, now)
-            || guard_archived_creation_record(&app.lock().unwrap(), &record).is_err()
+            || guard_archived_creation_record(
+                &super::claims::lock(app, "creation.sweep", &record.execution),
+                &record,
+            )
+            .is_err()
         {
             continue;
         }

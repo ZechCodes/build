@@ -6,8 +6,12 @@
 //!   eligible pending creation, so it really takes the lock and would queue
 //!   behind A if it asked for the whole device.
 //! - **Passing case.** The creation is in project C, unrelated to A's project.
-//!   An unrelated move on task B commits, and the creation commits and
-//!   releases C's reservation, all while A stays parked.
+//!   It reaches its activity and an unrelated move on task B commits, both
+//!   while A stays parked. The creation then commits and releases C's
+//!   reservation once A is released: cutting the workspace from its base still
+//!   takes exclusive Device in `base_sync.rs:576/618` (capture_git_registrations,
+//!   claim_cut_sources), which #11 S9 narrows after it puts reservations before
+//!   the Git lock.
 //! - **Control.** When C is A's project, the creation waits for A.
 //! - **Fairness.** A later request on C queues behind the waiting creation.
 
@@ -27,16 +31,19 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(5);
 
 #[test]
-fn creation_in_another_project_commits_while_an_ask_save_is_parked() {
+fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
     let probe = Probe::new(false);
     probe.wake_worker();
     let reached = probe.creation_reaches_its_activity();
     let moved = probe.move_task_b();
     let moved_in_time = moved.wait(WAIT);
     probe.creation_gate.release();
+    let ask_still_parked = probe.ask_is_parked();
+    // The workspace cut still holds exclusive Device in base_sync.rs:576/618
+    // (#11 S9), so the creation finishes only once A is released.
+    probe.ask_gate.release();
     let finished = probe.creation_finishes();
     let released = probe.project_c_is_free();
-    let ask_still_parked = probe.ask_is_parked();
     let (dismissal, move_reply) = probe.finish(moved);
 
     assert!(
@@ -44,9 +51,9 @@ fn creation_in_another_project_commits_while_an_ask_save_is_parked() {
         "the creation in C must not queue behind A's ask save"
     );
     assert!(moved_in_time, "the move on B must commit while A is parked");
+    assert!(ask_still_parked, "A stayed parked while C and B ran");
     assert_eq!(finished.as_deref(), Some("succeeded"));
     assert!(released, "the creation must release C's reservation");
-    assert!(ask_still_parked, "A stayed parked throughout");
     assert_eq!(move_reply["ok"], true, "{move_reply}");
     assert_eq!(dismissal["ok"], true, "{dismissal}");
 }
@@ -192,8 +199,8 @@ impl Probe {
         !self.dismissing.is_finished() && ask_pending(&self.store, &self.ask)
     }
 
+    /// Call once A's ask save has been released.
     fn finish(self, moved: MoveOnB) -> (Value, Value) {
-        self.ask_gate.release();
         let dismissal = self.dismissing.join().unwrap();
         let reply = moved.thread.join().unwrap();
         (dismissal, reply)

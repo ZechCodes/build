@@ -193,7 +193,7 @@ async fn agent_start_restarts_an_agent_that_exited() {
     // the human can still read the last screen.
     {
         let mut s = state.lock().unwrap();
-        let tab = s.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = s.session_registry.test_tab_mut(&key).unwrap();
         tab.session.end();
         tab.live = false;
     }
@@ -246,7 +246,7 @@ async fn a_message_to_an_agent_whose_harness_exited_revives_it() {
     // the human can still read the last screen.
     {
         let mut s = state.lock().unwrap();
-        let tab = s.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = s.session_registry.test_tab_mut(&key).unwrap();
         tab.session.end();
         tab.live = false;
     }
@@ -1075,7 +1075,7 @@ async fn agent_attach_on_a_merged_run_answers_live_false() {
             .expect("the recovered run retains its checkout");
         let agent_id = primary_agent_id(&state, &run_id);
         let key = TabKey::agent(&root, &agent_id);
-        let tab = state
+        let mut tab = state
             .session_registry
             .test_tab_mut(&key)
             .expect("the recovered run retains its agent screen");

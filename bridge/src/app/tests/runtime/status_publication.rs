@@ -457,7 +457,7 @@ fn status_context_reset_and_exact_registration_fences_survive_attention_batching
         .clone();
     {
         let mut app = fixture.state.lock().unwrap();
-        let tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
         assert!(Arc::ptr_eq(&tab.session, &fixture.session));
         let mut replaced = tab.session_instance.clone().unwrap();
         replaced.agent_id = "replacement-lineage".into();
@@ -471,7 +471,7 @@ fn status_context_reset_and_exact_registration_fences_survive_attention_batching
     assert_eq!(fixture.pump.recorded_context(), (None, 1));
     {
         let mut app = fixture.state.lock().unwrap();
-        let tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
         tab.session_instance = original_instance;
         tab.session = Arc::new(DictatedSession::reporting(AgentStatus::Working));
     }

@@ -25,6 +25,19 @@ pub struct AppMutex {
     // off-lock take their locked route instead. A copy taken at
     // construction: later changes to `AppState::store` do not reach it.
     store: Option<crate::store::Store>,
+    // Published by the session registry on every tab write, so terminal
+    // RPCs read the tab set without the app mutex.
+    tabs: crate::app::runtime::sessions::TabIndex,
+    // The read-view slot itself; refreshes store into it in place.
+    read_view: crate::app::read_view::ReadViewSlot,
+    // Fixed at construction.
+    qa_agent: bool,
+    // Installed when the frame handler is built. Without it, the legacy
+    // greeting, close and activity stamp take their locked routes.
+    session_leaves: arc_swap::ArcSwapOption<crate::app::session_leaves::SessionLeaves>,
+    // Held outside the state so an off-lock capture can still arrive at it.
+    #[cfg(test)]
+    terminal_create_scope_probe_gate: Mutex<Option<crate::app::OffLockGate>>,
 }
 
 impl AppMutex {
@@ -36,6 +49,12 @@ impl AppMutex {
             update_admission: arc_swap::ArcSwapOption::new(app.update_admission()),
             store: app.store.clone(),
             task_deliveries: app.task_deliveries.clone(),
+            tabs: app.session_registry.tab_index(),
+            read_view: app.read_view.clone(),
+            qa_agent: app.qa_agent,
+            session_leaves: arc_swap::ArcSwapOption::empty(),
+            #[cfg(test)]
+            terminal_create_scope_probe_gate: Mutex::default(),
             state: ScopedMutex::new(app),
             delivery_settlements: Mutex::default(),
         }
@@ -58,7 +77,52 @@ impl AppMutex {
         updates: Arc<crate::update::UpdateService>,
     ) {
         self.update_admission.store(Some(updates.admission()));
-        self.lock().unwrap().updates = Some(updates);
+        let mut app = self.lock().unwrap();
+        app.updates = Some(updates);
+        // The greeting's pushes follow the update service once it exists.
+        if self.session_leaves.load().is_some() {
+            self.install_session_leaves(app.session_leaves());
+        }
+    }
+
+    pub(in crate::app) fn session_leaves(
+        &self,
+    ) -> Option<Arc<crate::app::session_leaves::SessionLeaves>> {
+        self.session_leaves.load_full()
+    }
+
+    pub(in crate::app) fn install_session_leaves(
+        &self,
+        leaves: crate::app::session_leaves::SessionLeaves,
+    ) {
+        self.session_leaves.store(Some(Arc::new(leaves)));
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_terminal_create_scope_probe_gate(
+        &self,
+        gate: crate::app::OffLockGate,
+    ) {
+        *self.terminal_create_scope_probe_gate.lock().unwrap() = Some(gate);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn take_terminal_create_scope_probe_gate(
+        &self,
+    ) -> Option<crate::app::OffLockGate> {
+        self.terminal_create_scope_probe_gate.lock().unwrap().take()
+    }
+
+    pub(in crate::app) fn tabs(&self) -> &crate::app::runtime::sessions::TabIndex {
+        &self.tabs
+    }
+
+    pub(in crate::app) fn read_view(&self) -> &crate::app::read_view::ReadViewSlot {
+        &self.read_view
+    }
+
+    pub(in crate::app) fn qa_agent(&self) -> bool {
+        self.qa_agent
     }
 
     pub(in crate::app) fn store(&self) -> Option<crate::store::Store> {

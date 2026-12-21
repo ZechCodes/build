@@ -146,7 +146,7 @@ async fn terminal_creation_holds_only_its_workspace_and_project() {
 async fn terminal_creation_physical_scope_probe_releases_the_app_lock() {
     let f = Fixture::new();
     let (gate, held) = OffLockGate::new();
-    f.state.lock().unwrap().terminal_create_scope_probe_gate = Some(gate);
+    f.state.set_terminal_create_scope_probe_gate(gate);
     let creating = f.create();
     held.wait_for_arrival();
     let (sent, received) = std::sync::mpsc::channel();
@@ -191,7 +191,7 @@ async fn terminal_creation_discovers_unregistered_external_workspace_offlock() {
         .get(&workspace_id)
         .is_none());
     let (gate, held) = OffLockGate::new();
-    f.state.lock().unwrap().terminal_create_scope_probe_gate = Some(gate);
+    f.state.set_terminal_create_scope_probe_gate(gate);
     let creating = {
         let handler = f.handler.clone();
         let workspace_id = workspace_id.clone();
@@ -271,8 +271,8 @@ async fn terminal_creation_revalidates_prepared_legacy_source_identity() {
     {
         let mut app = f.state.lock().unwrap();
         app.workspaces.remove_staged_adoption(&workspace_id);
-        app.terminal_create_scope_probe_gate = Some(gate);
     }
+    f.state.set_terminal_create_scope_probe_gate(gate);
     let creating = {
         let handler = f.handler.clone();
         let workspace_id = workspace_id.clone();

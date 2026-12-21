@@ -738,9 +738,10 @@ fn cold_agent_wire_reports_admitted_fallback_without_promoting_an_unopened_nativ
             &fixture.agent,
             DictatedSession::reporting(AgentStatus::Starting),
         );
-        let tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
         tab.session = PolicySession::attach(Arc::clone(&tab.session), policy);
         assert!(tab.session.compaction_policy().is_none());
+        drop(tab);
         let wire = app.agent_list(&json!({"entity_id": OWNER})).unwrap();
         let observation = &wire["agents"][0]["compaction"];
         assert_eq!(observation["active"], Value::Null);

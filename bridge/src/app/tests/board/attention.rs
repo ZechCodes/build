@@ -765,9 +765,9 @@ async fn only_a_recently_painting_agent_counts_as_working() {
     // A dead agent's retained screen is not a heartbeat: the tab still holds
     // the last thing it painted, and that is a corpse, not progress.
     let dead = {
-        let agent = s.session_registry.test_tab_mut(&key).unwrap();
+        let mut agent = s.session_registry.test_tab_mut(&key).unwrap();
         agent.live = false;
-        let dead = agent_is_working(agent);
+        let dead = agent_is_working(&agent);
         agent.live = true; // restore: the next case is about a LIVE agent
         dead
     };
@@ -779,7 +779,7 @@ async fn only_a_recently_painting_agent_counts_as_working() {
     let parked = {
         let agent = s.session_registry.test_tab_mut(&key).unwrap();
         assert!(
-            agent_is_working(agent),
+            agent_is_working(&agent),
             "still working right up until it falls silent"
         );
         agent
@@ -790,7 +790,7 @@ async fn only_a_recently_painting_agent_counts_as_working() {
             !matches!(agent.session.status(), AgentStatus::Ended { .. }),
             "and its process still running"
         );
-        agent_is_working(agent)
+        agent_is_working(&agent)
     };
     assert!(
         !parked,

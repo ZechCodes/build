@@ -189,9 +189,10 @@ fn launch(
         &agent.agent_id,
         DictatedSession::reporting(AgentStatus::Working),
     );
-    let tab = app.session_registry.test_tab_mut(&key).unwrap();
+    let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
     tab.session = Arc::clone(&session);
     let instance = tab.session_instance.clone();
+    drop(tab);
     drop(app);
     spawn_status_pump(
         &agent.state,

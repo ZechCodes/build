@@ -8,7 +8,7 @@ use super::StoredAnswer;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{DeliveryClaim, DeliveryIntent, Store};
-use crate::timing::{FrameClock, FrameTimer};
+use crate::timing::{FrameClock, FrameTimer, LoggedAppLock};
 use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -22,7 +22,7 @@ impl AppState {
             return;
         };
         let (store, clock) = {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(state, "tasks.delivery.start");
             let Some(store) = app.store.clone() else {
                 return;
             };

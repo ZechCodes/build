@@ -265,6 +265,9 @@ impl DeliverySweep<'_> {
         candidate: &DeliveryIntent,
         grant: Reservation,
     ) -> Result<Preparation, String> {
+        let Some(reservation) = self.state.task_deliveries.try_reserve(&candidate.id) else {
+            return Ok(Preparation::Skipped);
+        };
         let Some(actual) = DeliveryTask::load(self.store, candidate)? else {
             return Ok(Preparation::Skipped);
         };
@@ -273,7 +276,6 @@ impl DeliverySweep<'_> {
             .claims(&app, candidate, DeliveryPhase::Resources)
             .unwrap_or_else(ScopeSet::legacy_exclusive);
         if !covers(app.reservation(), &required)
-            || app.task_delivery_in_flight.contains(&candidate.id)
             || app
                 .archived_project_keys()
                 .contains(&candidate.project_path)
@@ -300,7 +302,7 @@ impl DeliverySweep<'_> {
                 if !covers(app.reservation(), &required) {
                     return Ok(Preparation::Skipped);
                 }
-                Ok(match app.prepare_claimed_delivery(intent)? {
+                Ok(match app.prepare_claimed_delivery(intent, reservation)? {
                     Some(work) => Preparation::Work(Box::new(work)),
                     None => Preparation::Changed,
                 })

@@ -617,7 +617,10 @@ mod discovery {
             .unwrap();
         assert_eq!(status(&store, &intent), "delivered");
         let step = crate::app::tracker::delivery_step(&Arc::downgrade(&state), 100);
-        assert!(!step.unwrap().unwrap(), "a delivered intent was swept again");
+        assert!(
+            !step.unwrap().unwrap(),
+            "a delivered intent was swept again"
+        );
     }
 
     /// Overlapping sweepers: the service sweep parks inside its Git work with

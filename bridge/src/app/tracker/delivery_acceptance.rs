@@ -213,11 +213,14 @@ impl AppState {
         intent: DeliveryIntent,
         allow_owned_deferred: bool,
     ) -> Result<Accepted, String> {
+        let Some(reservation) = self.task_deliveries.try_reserve(&intent.id) else {
+            return self.task_delivery_answer(&intent).map(Into::into);
+        };
         let Some(mut claimed) = self.claim_task_delivery(&intent)? else {
             return self.task_delivery_answer(&intent).map(Into::into);
         };
         if let Some(state) = self.assignment_worker_state(allow_owned_deferred) {
-            return self.defer_immediate_task_delivery(state, claimed);
+            return self.defer_immediate_task_delivery(state, claimed, reservation);
         }
         let git = match self.prepare_delivery_resource(&mut claimed) {
             Ok(git) => git,
@@ -226,12 +229,12 @@ impl AppState {
                 return Err(error);
             }
         };
-        self.mark_task_delivery_in_flight(&claimed);
         if let Some(git) = git {
             let work = DeferredWork::Git(Box::new(DeferredGit {
                 call: Box::new(ImmediateTaskDelivery {
                     git,
                     intent: claimed,
+                    _reservation: reservation,
                 }),
                 params: Value::Null,
                 invalidates: false,
@@ -264,9 +267,10 @@ impl AppState {
         &mut self,
         state: std::sync::Arc<crate::app::AppMutex>,
         intent: DeliveryIntent,
+        reservation: super::TaskDeliveryReservation,
     ) -> Result<Accepted, String> {
         let id = intent.id.clone();
-        let Some(work) = self.prepare_claimed_delivery(intent)? else {
+        let Some(work) = self.prepare_claimed_delivery(intent, reservation)? else {
             return self.completed_task_delivery_answer(&id).map(Into::into);
         };
         let operation = work.intent.operation_id.clone();
@@ -337,6 +341,7 @@ impl AppState {
 struct ImmediateTaskDelivery {
     git: DeferredGit,
     intent: DeliveryIntent,
+    _reservation: super::TaskDeliveryReservation,
 }
 
 impl crate::app::git::deferred::DeferredGitWork for ImmediateTaskDelivery {

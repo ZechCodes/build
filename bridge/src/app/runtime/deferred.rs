@@ -1174,6 +1174,15 @@ impl AppState {
         self.claim_deferred(work, None)
     }
 
+    /// Run one job and write it back, answering what the stage handed on.
+    /// Unlike a drain, this does not go looking for a next stage anywhere
+    /// else, so a test sees exactly what the settlement returned.
+    #[cfg(test)]
+    pub(in crate::app) fn settle_stage(&mut self, job: DeferredJob) -> Result<VerbReply, String> {
+        self.apply_deferred_with_delivery("", &Value::Null, job.run())
+            .0
+    }
+
     /// Park a stage's returned work in the slot and give back its
     /// placeholder. For a settle stage, which answers a `Value` and so still
     /// hands the next stage of its verb on by the slot; it goes with the

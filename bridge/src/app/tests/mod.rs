@@ -274,6 +274,7 @@ mod push_project_sources;
 mod reconnect_storm;
 mod renamed_ids;
 mod resume;
+mod returned_lifecycle_work;
 mod returned_work;
 mod review_done;
 mod reviews;

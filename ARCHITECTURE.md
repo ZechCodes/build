@@ -4052,7 +4052,10 @@ registry, an unresolved owner, or a project agent that would have to be made
 or bound falls back to exclusive Device, where the digest provisions the
 agent as before. So does a section that would reconcile device-wide state:
 settlement dropping the lifecycle record of a removed workspace, or a due
-digest forgetting the sent day of a removed project. A digest whose agent changed after planning waits a sweep.
+digest forgetting the sent day of a removed project. A digest whose agent
+changed after planning waits a sweep. Both sections publish the workspace list
+without marking the device registry: it holds no lifecycle row, and its
+reconcile needs exclusive Device.
 
 The bridge never removes a workspace on its own. `workspace.reclaim` (the
 project agent's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)

@@ -1079,7 +1079,14 @@ impl AppState {
                 .insert(subject.workspace_id, record);
         }
         self.persist_workspace_lifecycle();
-        self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
+        self.publish_workspace_lifecycle();
+    }
+
+    /// Clients' workspace list carries the lifecycle. The device registry
+    /// holds no lifecycle row, so the notice skips its reconcile, which needs
+    /// exclusive Device and these sections may hold only their scopes.
+    fn publish_workspace_lifecycle(&self) {
+        self.note_board_lists_while_reconciling(crate::changes::BoardLists::WORKSPACES);
     }
 
     /// Send each project agent its daily digest once it is due, keeping when
@@ -1087,7 +1094,7 @@ impl AppState {
     fn publish_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) {
         if self.send_idle_digests(now_ms, policy) {
             self.persist_workspace_lifecycle();
-            self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
+            self.publish_workspace_lifecycle();
         }
     }
 

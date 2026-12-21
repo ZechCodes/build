@@ -1347,6 +1347,10 @@ impl AppState {
         &self,
         lists: crate::changes::BoardLists,
     ) {
+        #[cfg(test)]
+        if lists.workspaces {
+            WORKSPACE_LIST_NOTICES.with(|notices| notices.set(notices.get() + 1));
+        }
         if !self.defer_maintenance_notice(lists) {
             self.publish_read_metadata();
             self.changes.note_board_lists(lists);
@@ -1423,3 +1427,9 @@ impl AppState {
 
 #[cfg(test)]
 mod settlement_tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Board notices this thread sent that carry the workspace list.
+    pub(in crate::app) static WORKSPACE_LIST_NOTICES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

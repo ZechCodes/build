@@ -146,7 +146,10 @@ fn made_workspace(state: &mut AppState, project_id: &str) -> String {
 fn a_project_listing_returns_its_row_work() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());
-    assert_routed(&mut state, "project.list", json!({}), None);
+    // `route("project.list")` is answered from the read view once the
+    // snapshot is up, so call the lister api/v1 falls back to directly.
+    let reply = VerbReply::from(state.defer_project_list());
+    assert_returned(&state, "project.list", reply);
 }
 
 #[test]

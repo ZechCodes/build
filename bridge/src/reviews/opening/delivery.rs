@@ -50,6 +50,29 @@ pub fn retry_reviewer_dispatch(
     hooks: &dyn OpeningHooks,
 ) -> Result<OpenedReview, String> {
     let _lock = journal::lock(request)?;
+    let task_id = published_task(store, request)?;
+    deliver_reviewer(store, request, hooks, &task_id, true)?;
+    result(store, request, &task_id)
+}
+
+/// Deliver a published opening's pending reviewer from settlement, which
+/// holds the app and so never waits for the journal. A busy journal belongs
+/// to another job for the same opening; that job delivers when it settles.
+/// Returns the delivery state; the job's own result stands otherwise, so
+/// settlement never rereads the review.
+pub fn settle_reviewer_dispatch(
+    store: &Store,
+    request: &OpenReviewRequest,
+    hooks: &dyn OpeningHooks,
+) -> Result<ReviewerDispatch, String> {
+    let task_id = published_task(store, request)?;
+    if let Some(_lock) = journal::try_lock(request)? {
+        deliver_reviewer(store, request, hooks, &task_id, true)?;
+    }
+    journal::dispatch(&request.receiver_root, &task_id)
+}
+
+fn published_task(store: &Store, request: &OpenReviewRequest) -> Result<String, String> {
     let opening = store
         .load_review_opening(&request.project_path, &request.request_id)
         .map_err(|error| error.to_string())?
@@ -57,8 +80,7 @@ pub fn retry_reviewer_dispatch(
     if opening.state != ReviewOpeningState::Published {
         return Err("review must be published before dispatch".into());
     }
-    deliver_reviewer(store, request, hooks, &opening.task.id, true)?;
-    result(store, request, &opening.task.id)
+    Ok(opening.task.id)
 }
 
 pub fn reviewer_dispatch(

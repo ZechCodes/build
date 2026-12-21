@@ -5,6 +5,7 @@ mod lifecycle;
 mod merge;
 mod observation;
 mod opening;
+mod placement;
 mod projection;
 mod publication;
 mod revision_dispatch;

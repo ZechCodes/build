@@ -8,6 +8,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(super) fn lock(request: &OpenReviewRequest) -> Result<FileLock, String> {
+    lock_within(request, Duration::from_secs(60))?
+        .ok_or_else(|| "busy: review opening lock is held".into())
+}
+
+/// The journal if no other job holds it now.
+pub(super) fn try_lock(request: &OpenReviewRequest) -> Result<Option<FileLock>, String> {
+    lock_within(request, Duration::ZERO)
+}
+
+fn lock_within(request: &OpenReviewRequest, wait: Duration) -> Result<Option<FileLock>, String> {
     let root = crate::worktree::canonical_planned_path(&request.receiver_root);
     let workspace = crate::worktree::canonical_planned_path(&request.workspace.root);
     if root.starts_with(&workspace) {
@@ -21,13 +31,14 @@ pub(super) fn lock(request: &OpenReviewRequest) -> Result<FileLock, String> {
         .truncate(false)
         .open(root.join("operations").join("opening.lock"))
         .map_err(|error| error.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(FileLock::from_locked(file)),
+            Ok(()) => return Ok(Some(FileLock::from_locked(file))),
             Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(10));
             }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(error) => return Err(format!("busy: review opening lock: {error}")),
         }
     }

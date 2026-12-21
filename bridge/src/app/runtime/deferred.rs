@@ -1310,6 +1310,9 @@ impl AppState {
                 held.state.as_str()
             ));
         }
+        if row.project_id.is_none() {
+            self.writer_revisions.reserve_row(&row.entity_id);
+        }
         let row = Arc::new(row);
         self.pending_rows.push(Arc::clone(&row));
         self.note_board_changed();

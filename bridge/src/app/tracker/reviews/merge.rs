@@ -14,7 +14,6 @@ use crate::reviews::model::{
 };
 use crate::reviews::records::Review;
 use crate::store::Store;
-use crate::timing::LoggedAppLock;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -57,21 +56,23 @@ impl DeferredGitWork for MergeWork {
 }
 
 impl MergeWork {
+    /// Runs under the merge lease, so it never waits for the app: when
+    /// another reservation holds it, only the change notes go out, and the
+    /// settled observation is installed by `invalidate` after the lease.
     fn publish_progress(&self) {
-        if let Some(state) = self.state.as_ref().and_then(Weak::upgrade) {
-            let observed = self.observation.load();
-            let mut app = LoggedAppLock::lock(&state, "review.merge.progress");
-            app.publish_review_observation(
+        let state = self.state.as_ref().and_then(Weak::upgrade);
+        let observed = state.as_ref().and_then(|_| self.observation.load());
+        match state.as_deref().map(|state| state.try_lock()) {
+            Some(Ok(mut app)) => app.publish_review_observation(
                 &self.project_id,
                 &self.job.request.task_id,
                 &self.workspace_id,
                 observed,
-            );
-        } else {
-            self.changes.note_tasks(
+            ),
+            _ => self.changes.note_tasks(
                 &self.project_id,
                 std::slice::from_ref(&self.job.request.task_id),
-            );
+            ),
         }
         self.observation
             .invalidate_parent(&self.changes, &self.project_id);

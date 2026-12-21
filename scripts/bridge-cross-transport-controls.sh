@@ -38,7 +38,12 @@ else
 fi
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 if [[ $mode == cargo-env ]]; then
-  env | grep '^CARGO_' | sort
+  # Only these build settings, never the whole CARGO_* environment: inherited
+  # ones can hold registry credentials (CARGO_REGISTRY_TOKEN and the like).
+  for setting in CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG \
+    CARGO_PROFILE_TEST_DEBUG CARGO_TARGET_DIR; do
+    [[ -v $setting ]] && printf '%s=%s\n' "$setting" "${!setting}"
+  done
   exit 0
 fi
 mkdir -p "$scratch/evidence/controls"

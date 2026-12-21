@@ -160,22 +160,34 @@ rtc_admission
 --cargo-env --one rtc_admission
 CASES
 
+# --cargo-env prints only an allowlist of build settings. Synthetic,
+# credential-shaped inherited values (never real ones) must not appear.
+SENTINEL=fixture-sentinel-not-a-secret
+SENTINEL_ENV=(CARGO_REGISTRY_TOKEN="$SENTINEL" CARGO_REGISTRIES_FIXTURE_TOKEN="$SENTINEL"
+    CARGO_HTTP_PROXY="$SENTINEL" CARGO_FIXTURE_UNRELATED="$SENTINEL")
+EXPECTED_KEYS='CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG CARGO_TARGET_DIR'
+printed_keys() { sed 's/=.*//' "$WORK/out" | sort | tr '\n' ' ' | sed 's/ $//'; }
+only_allowlisted() { [ "$(printed_keys)" = "$EXPECTED_KEYS" ] && ! grep -qF "$SENTINEL" "$WORK/out"; }
+
 # --cargo-env, ungated: the scratch target and eight jobs, and nothing else.
-run_controls bash "$CONTROLS" --cargo-env
+run_controls "${SENTINEL_ENV[@]}" bash "$CONTROLS" --cargo-env
 if [ "$status" -eq 0 ] && grep -qx "CARGO_TARGET_DIR=$SCRATCH/target" "$WORK/out" &&
-    grep -qx 'CARGO_BUILD_JOBS=8' "$WORK/out" && untouched; then
-    pass "--cargo-env ungated prints the scratch target and changes nothing"
+    grep -qx 'CARGO_BUILD_JOBS=8' "$WORK/out" && only_allowlisted && untouched; then
+    pass "--cargo-env ungated prints only allowlisted settings (scratch target, eight jobs), changes nothing"
 else
-    fail "--cargo-env ungated prints the scratch target and changes nothing" "exit $status; calls: $(calls); out: $(cat "$WORK/out")"
+    fail "--cargo-env ungated prints only allowlisted settings, changes nothing" \
+        "exit $status; keys: $(printed_keys); sentinel printed: $(grep -cF "$SENTINEL" "$WORK/out"); calls: $(calls)"
 fi
 
 # --cargo-env under the gate: the gated target and the gate's single job.
-run_controls BUILD_HEAVY_CARGO_TARGET_DIR="$WORK/gated" CARGO_BUILD_JOBS=1 bash "$CONTROLS" --cargo-env
+run_controls "${SENTINEL_ENV[@]}" BUILD_HEAVY_CARGO_TARGET_DIR="$WORK/gated" CARGO_BUILD_JOBS=1 \
+    bash "$CONTROLS" --cargo-env
 if [ "$status" -eq 0 ] && grep -qx "CARGO_TARGET_DIR=$WORK/gated" "$WORK/out" &&
-    grep -qx 'CARGO_BUILD_JOBS=1' "$WORK/out" && untouched; then
-    pass "--cargo-env gated keeps the gated target and one job, changes nothing"
+    grep -qx 'CARGO_BUILD_JOBS=1' "$WORK/out" && only_allowlisted && untouched; then
+    pass "--cargo-env gated prints only allowlisted settings (gated target, one job), changes nothing"
 else
-    fail "--cargo-env gated keeps the gated target and one job, changes nothing" "exit $status; calls: $(calls); out: $(cat "$WORK/out")"
+    fail "--cargo-env gated prints only allowlisted settings, changes nothing" \
+        "exit $status; keys: $(printed_keys); sentinel printed: $(grep -cF "$SENTINEL" "$WORK/out"); calls: $(calls)"
 fi
 
 # Documented invocations still work, against fakes: one control, then all.

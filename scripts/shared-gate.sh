@@ -31,6 +31,7 @@ use_pinned_node() {
 
 [[ $# == 1 ]] || usage
 cd "$(dirname "$0")/.."
+root=$PWD
 cpus=$(nproc)
 case "$1" in
   bridge-test) cd bridge; set -- cargo test ;;
@@ -52,6 +53,13 @@ if [[ $1 == cargo ]]; then
   if ((cpus > 4)); then cpus=4; fi
   [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-$cpus]$ ]] || export CARGO_BUILD_JOBS="$cpus"
   [[ ${RUST_TEST_THREADS:-} =~ ^[1-$cpus]$ ]] || export RUST_TEST_THREADS="$cpus"
+fi
+
+# A machine with a heavy-build policy queues every heavy job, from every
+# entry point, on the policy drive's lock instead, with its output there.
+heavy_policy=${BUILD_HEAVY_POLICY:-${XDG_CONFIG_HOME:-$HOME/.config}/build/heavy-build.conf}
+if [[ -e $heavy_policy ]]; then
+  exec sh "$root/scripts/heavy-build.sh" "$@"
 fi
 
 # Lock a stable directory outside any checkout. Only flock keeps the descriptor

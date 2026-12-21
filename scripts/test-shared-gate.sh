@@ -6,6 +6,8 @@ gate="$root/scripts/shared-gate.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch" PATH="$scratch:$PATH"
+# Ordinary runs have no heavy-build policy; the delegation cases add one.
+unset BUILD_HEAVY_POLICY XDG_CONFIG_HOME
 cd "$scratch"
 # At priority 19 the process can't be niced any further. Verify the
 # adjustment was requested as well as the resulting priority.
@@ -33,9 +35,10 @@ unset TEST_NODE MISE_DATA_DIR XDG_DATA_HOME NVM_DIR
 cat > cargo <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-# Every command must hold the same per-user lock for its entire run.
+# Every command must hold the same lock for its entire run: the per-user
+# queue, or the heavy-build lock when a policy routes the gate there.
 status=0
-flock -n -E 77 "$HOME/.cache/build/shared-gate" true || status=$?
+flock -n -E 77 "${TEST_LOCK:-$HOME/.cache/build/shared-gate}" true || status=$?
 if [[ $status != 77 ]]; then
   echo "gate was not locked" >&2
   exit 1
@@ -46,6 +49,7 @@ echo "${PWD##*/} ${0##*/} $*"
 if [[ ${0##*/} == cargo ]]; then
   echo "jobs=$CARGO_BUILD_JOBS threads=$RUST_TEST_THREADS"
 fi
+if [[ -n ${TEST_LOCK:-} ]]; then echo "target=$CARGO_TARGET_DIR"; fi
 exit "${STUB_EXIT:-0}"
 STUB
 chmod +x cargo
@@ -109,4 +113,34 @@ if "$gate" unknown 2>/dev/null || "$gate" bridge-test unexpected 2>/dev/null; th
   echo "unexpected gate or arguments accepted" >&2
   exit 1
 fi
+
+# With a heavy-build policy the gate hands its command to heavy-build.sh: one
+# machine-wide lock on the policy drive, its output there, one Cargo job.
+heavy="$scratch/heavy"
+mkdir -p "$heavy"
+cat > findmnt <<'STUB'
+#!/usr/bin/env bash
+echo 'UUID="11111111-2222-3333-4444-555555555555"'
+STUB
+chmod +x findmnt
+cat > "$scratch/heavy.conf" <<CONF
+HEAVY_ROOT=$heavy
+HEAVY_FS_UUID=11111111-2222-3333-4444-555555555555
+HEAVY_MIN_FREE_GIB=0
+SOURCE_MIN_FREE_GIB=0
+HEAVY_LOCK_WAIT_SECONDS=10
+CONF
+checkout=$(git -C "$root" rev-parse --show-toplevel)
+heavy_target="$heavy/cargo-target/$(basename "$(dirname "$checkout")")/$(basename "$checkout")"
+BUILD_HEAVY_POLICY="$scratch/heavy.conf" TEST_LOCK="$heavy/heavy.lock" "$gate" bridge-test > actual
+diff -u <(printf '%s\n' 'bridge cargo test' 'jobs=1 threads=4' "target=$heavy_target") actual
+BUILD_HEAVY_POLICY="$scratch/heavy.conf" TEST_LOCK="$heavy/heavy.lock" "$gate" spa-test > actual
+diff -u <(printf '%s\n' 'spa npm test -- --maxWorkers=4' "target=$heavy_target") actual
+# A policy whose drive is missing refuses before anything runs.
+sed -i "s|^HEAVY_ROOT=.*|HEAVY_ROOT=$scratch/unmounted|" "$scratch/heavy.conf"
+status=0
+BUILD_HEAVY_POLICY="$scratch/heavy.conf" "$gate" bridge-test > actual 2> refusal || status=$?
+test "$status" -eq 78
+test ! -s actual
+grep -q 'does not exist' refusal
 echo "shared gate checks passed"

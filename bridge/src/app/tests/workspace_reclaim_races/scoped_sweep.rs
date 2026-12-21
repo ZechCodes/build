@@ -136,3 +136,50 @@ fn a_grant_on_the_project_agent_holds_only_the_digest() {
     );
     assert_eq!(sweep.digests(), 1);
 }
+
+/// A settlement that would drop another workspace's record, or a digest that
+/// would forget another project's day, reconciles device-wide state: each
+/// still waits for every grant on the device, as #125's registry work does.
+fn assert_reconcile_waits_for_the_device(sweep: &Sweep, reconciled: impl Fn(&AppState) -> bool) {
+    let unrelated = sweep.hold_agent(&sweep.elsewhere);
+    let finished = sweep.sweep_on_a_thread();
+
+    sweep.state.scopes().wait_for_queue_len(1);
+    assert!(
+        finished.try_recv().is_err(),
+        "reconciled under a narrow grant"
+    );
+    drop(unrelated);
+    finished.recv_timeout(SWEEP_TIMEOUT).unwrap();
+    assert!(reconciled(&sweep.state.lock().unwrap()));
+}
+
+#[test]
+fn settlement_that_drops_a_removed_workspace_record_waits_for_the_device() {
+    let sweep = Sweep::new();
+    sweep
+        .state
+        .lock()
+        .unwrap()
+        .workspace_lifecycle
+        .insert("removed-workspace".into(), Default::default());
+
+    assert_reconcile_waits_for_the_device(&sweep, |app| {
+        !app.workspace_lifecycle.contains_key("removed-workspace")
+    });
+}
+
+#[test]
+fn a_digest_that_forgets_a_removed_project_waits_for_the_device() {
+    let sweep = Sweep::new();
+    sweep
+        .state
+        .lock()
+        .unwrap()
+        .idle_digest_sent
+        .insert("removed-project".into(), "2026-01-01".into());
+
+    assert_reconcile_waits_for_the_device(&sweep, |app| {
+        !app.idle_digest_sent.contains_key("removed-project")
+    });
+}

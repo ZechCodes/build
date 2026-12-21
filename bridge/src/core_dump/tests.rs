@@ -22,6 +22,11 @@ fn hosted_core_dump_policy_accepts_zero_launch_hard_limit_and_warns() {
 }
 
 #[test]
+fn hosted_core_dump_policy_times_each_fork_of_an_ordinary_child() {
+    run_fixture("fork-timing");
+}
+
+#[test]
 fn hosted_core_dump_policy_clamps_children_to_a_lowered_hard_limit() {
     run_fixture("lowered-hard");
     run_fixture("lowered-zero");
@@ -58,6 +63,7 @@ fn core_dump_policy_fixture() {
         "zero-hard" => return verify_zero_hard_policy(scratch),
         "lowered-hard" => return verify_lowered_hard_policy(scratch, SOFT / 2),
         "lowered-zero" => return verify_lowered_hard_policy(scratch, 0),
+        "fork-timing" => return verify_fork_timing(),
         _ => {}
     }
     verify_bridge_policy();
@@ -195,6 +201,20 @@ fn verify_fork_without_exec() {
     assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
     assert_eq!(status, 0);
     assert_eq!(limits().rlim_cur, 1);
+}
+
+fn verify_fork_timing() {
+    protect_credentials().unwrap();
+    let before = super::fork_timing::drain();
+    assert!(before.is_empty(), "nothing forked through the hook yet");
+    assert!(command("/bin/true").status().unwrap().success());
+    let forks = super::fork_timing::drain();
+    assert_eq!(forks.len(), 1, "one fork through core_dump::command");
+    // SAFETY: gettid has no arguments and touches no memory.
+    let tid = unsafe { libc::gettid() };
+    assert_eq!(forks[0].tid, tid, "recorded on the forking thread");
+    assert!(forks[0].parent_ns > forks[0].prepare_ns);
+    assert!(super::fork_timing::drain().is_empty(), "drained once");
 }
 
 fn verify_zero_hard_policy(scratch: &Path) {

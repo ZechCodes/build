@@ -4,6 +4,8 @@ use std::ffi::OsStr;
 use std::process::Command;
 
 #[cfg(target_os = "linux")]
+mod fork_timing;
+#[cfg(target_os = "linux")]
 mod linux;
 
 /// Install before runtime threads or credentials exist. Other platforms do not
@@ -12,6 +14,13 @@ pub fn protect_credentials() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     linux::install().map_err(|()| "cannot install credential core-dump policy".to_owned())?;
     Ok(())
+}
+
+/// Log each slow fork through the core policy's hook, from a thread of its
+/// own. The daemon calls this once, after [`protect_credentials`].
+pub fn report_fork_timing() {
+    #[cfg(target_os = "linux")]
+    fork_timing::report();
 }
 
 /// Ordinary children retain the launcher's core policy. A pre-exec hook forces

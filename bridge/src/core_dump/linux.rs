@@ -58,7 +58,15 @@ fn install_once() -> Result<(), ()> {
     inherited.filter[..filter.len()].copy_from_slice(filter.as_bytes());
     INHERITED.store(Box::into_raw(inherited), Ordering::Release);
     // SAFETY: this permanent hook uses only immutable startup data and raw syscalls.
-    if unsafe { libc::pthread_atfork(None, None, Some(restore_child)) } != 0 {
+    // The prepare and parent slots only stamp the clock into atomics.
+    let registered = unsafe {
+        libc::pthread_atfork(
+            Some(super::fork_timing::before_fork),
+            Some(super::fork_timing::after_fork_in_parent),
+            Some(restore_child),
+        )
+    };
+    if registered != 0 {
         return Err(());
     }
     let restricted = libc::rlimit {

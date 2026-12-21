@@ -316,6 +316,17 @@ impl AppState {
         });
     }
 
+    /// Stand in for a producer that published this task's project key, so a
+    /// test can tell the overlay apart from any other record of ownership.
+    #[cfg(test)]
+    pub(in crate::app) fn publish_task_admission_for_test(&self, task: &str, key: &str) {
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks.admission_keys.insert(task.to_owned(), key.to_owned());
+            next
+        });
+    }
+
     /// A sibling may commit a different overlay while this candidate is being
     /// built. Recompute from its accepted root on conflict. Keep persistence,
     /// notices, and other one-shot effects outside the retryable update.

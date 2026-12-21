@@ -12,11 +12,13 @@ import { go } from "../app.js";
 import { $ } from "../dom.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
+import { CHAT_HEAD_LINK } from "./chatHeader.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
 import { panelEndHtml } from "./hostedChatHead.js";
 import {
   layoutState, panelCoversPage, paneShown, revealFace, setConversationShown, setPanelOpen, subscribeLayout,
 } from "./layoutController.js";
+import { routeFromHash } from "./router.js";
 import { chosenChat, collapseChatOverPage, openChatRoute, releaseChat, subscribeChat } from "./shell.js";
 import { surfaceContext } from "./surfaceContext.js";
 import { mountTaskChat as builtInTaskChat } from "./taskChat.js";
@@ -346,20 +348,27 @@ export function openConversationInProject() {
  *  opener to bring back. */
 const closePanel = () => setPanelOpen(false, { restoreFocus: true });
 
+/** The head's project and scope names are links to their pages. */
+const followHeadLink = (link) => openInProject(routeFromHash(link.getAttribute("href")));
+
 const HEADER_ACTIONS = [
   ["[data-chat-back], [data-projects-back]", closeConversation],
   ["[data-panel-close]", closePanel],
   ["[data-chat-open-project]", openConversationInProject],
+  [`[${CHAT_HEAD_LINK}]`, followHeadLink],
 ];
 // A modified press on a link is the browser's: a new tab, a new window.
 const plainPress = (event) => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
 function onHeaderPress(event) {
   if (!plainPress(event)) return;
-  const action = HEADER_ACTIONS.find(([selector]) => event.target.closest?.(selector));
-  if (!action) return;
-  event.preventDefault();
-  action[1]();
+  for (const [selector, act] of HEADER_ACTIONS) {
+    const control = event.target.closest?.(selector);
+    if (!control) continue;
+    event.preventDefault();
+    act(control);
+    return;
+  }
 }
 
 /**

@@ -150,6 +150,76 @@ fn discovered_claude_model_is_selectable_from_the_agent_tool() {
     );
 }
 
+#[tokio::test]
+#[ignore = "reads this device's authenticated Claude catalog inside the read-only sandbox"]
+async fn installed_claude_discovery_offers_and_launches_the_concrete_opus_pin() {
+    use crate::harness::installed::CLAUDE_MODELS;
+
+    struct InstalledCatalog(CliReading);
+    impl CliProbe for InstalledCatalog {
+        fn read(&self, binary: &str) -> CliReading {
+            if binary == "claude" {
+                self.0.clone()
+            } else {
+                CliReading::default()
+            }
+        }
+    }
+
+    let observed = CLAUDE_MODELS.read("claude");
+    assert!(
+        observed.listed.as_ref().is_some_and(|models| {
+            models
+                .iter()
+                .any(|model| model.id == PIN && model.resolved_id.is_none())
+        }),
+        "authenticated initialization did not advertise the concrete {PIN} pin"
+    );
+    let probe = Box::leak(Box::new(InstalledCatalog(observed)));
+    let readings = Readings::answering_inline(probe);
+
+    for provider in [AgentProvider::Claude, AgentProvider::ClaudeAdk] {
+        let mut fixture = ModelTool::new(choice(provider, PREVIOUS, None));
+        let launches = Arc::new(Mutex::new(Vec::new()));
+        setup_launch(&fixture, &readings, &launches);
+        let row = catalog_row(&fixture, provider);
+        let models = row["models"].as_array().unwrap();
+        assert!(
+            models.iter().any(|model| model["id"] == "opus"),
+            "the RPC used fallback instead of an authenticated catalog"
+        );
+        let picked = models.iter().find(|model| model["id"] == PIN).unwrap();
+        assert!(picked["efforts"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("high")));
+        fixture.worker = add_pinned_chat(&fixture, provider, picked["id"].as_str().unwrap());
+        fixture.queue_next_turn();
+        fixture.drain();
+        wait_for_deliveries(&fixture.app).await;
+        let launches = launches.lock().unwrap();
+        assert_eq!(launches.len(), 1);
+        assert!(launches[0].windows(2).any(|pair| pair == ["--model", PIN]));
+        assert!(launches[0]
+            .windows(2)
+            .any(|pair| pair == ["--effort", "high"]));
+        println!(
+            "{} {} models.list offered {PIN}; simulated launch --model {PIN} --effort high",
+            provider.wire_id(),
+            row["cli_version"].as_str().unwrap()
+        );
+    }
+}
+
+fn add_pinned_chat(fixture: &ModelTool, provider: AgentProvider, model: &str) -> String {
+    let added = fixture.app.lock().unwrap().handle(req(
+        "agent.add",
+        json!({ "entity_id": fixture.owner, "provider": provider, "model": model, "effort": "high" }),
+    ));
+    assert_eq!(added["ok"], true, "{added}");
+    added["result"]["agent"]["id"].as_str().unwrap().into()
+}
+
 fn catalog_row(fixture: &ModelTool, provider: AgentProvider) -> Value {
     let reply = fixture
         .app

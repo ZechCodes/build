@@ -10,6 +10,7 @@ mod off_lock_moves;
 mod off_lock_source_edits;
 mod placement;
 mod publication;
+mod service_probe;
 mod unlink;
 
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};

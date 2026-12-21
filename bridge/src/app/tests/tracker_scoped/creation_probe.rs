@@ -8,12 +8,14 @@
 //! - **Passing case.** The creation is in project C, unrelated to A's project.
 //!   It reaches its activity and an unrelated move on task B commits, both
 //!   while A stays parked. The creation then commits and releases C's
-//!   reservation once A is released: cutting the workspace from its base still
-//!   takes exclusive Device in `base_sync.rs:576/618` (capture_git_registrations,
-//!   claim_cut_sources), which #11 S9 narrows after it puts reservations before
-//!   the Git lock.
+//!   reservation while A is still parked: the workspace cut reads its
+//!   device-wide registries under shared Device (#11 S9).
 //! - **Control.** When C is A's project, the creation waits for A.
 //! - **Fairness.** A later request on C queues behind the waiting creation.
+//! - **Conflict.** A removal in project D, whose source is a linked checkout
+//!   of C's repository, is in flight: the narrowed cut still sees it and
+//!   refuses. (A pending workspace deletion keeps A's ask save on Device, so
+//!   this case releases A before the creation runs.)
 
 use super::super::project_agent::added_project;
 use super::super::{req, tracker, SessionSender};
@@ -32,18 +34,16 @@ const WAIT: Duration = Duration::from_secs(5);
 
 #[test]
 fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
-    let probe = Probe::new(false);
+    let probe = Probe::new(Placement::OtherProject);
     probe.wake_worker();
     let reached = probe.creation_reaches_its_activity();
     let moved = probe.move_task_b();
     let moved_in_time = moved.wait(WAIT);
     probe.creation_gate.release();
-    let ask_still_parked = probe.ask_is_parked();
-    // The workspace cut still holds exclusive Device in base_sync.rs:576/618
-    // (#11 S9), so the creation finishes only once A is released.
-    probe.ask_gate.release();
     let finished = probe.creation_finishes();
     let released = probe.project_c_is_free();
+    let ask_still_parked = probe.ask_is_parked();
+    probe.ask_gate.release();
     let (dismissal, move_reply) = probe.finish(moved);
 
     assert!(
@@ -51,16 +51,20 @@ fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
         "the creation in C must not queue behind A's ask save"
     );
     assert!(moved_in_time, "the move on B must commit while A is parked");
-    assert!(ask_still_parked, "A stayed parked while C and B ran");
-    assert_eq!(finished.as_deref(), Some("succeeded"));
+    assert_eq!(
+        finished.as_deref(),
+        Some("succeeded"),
+        "the creation in C must finish while A is parked"
+    );
     assert!(released, "the creation must release C's reservation");
+    assert!(ask_still_parked, "A stayed parked while C and B ran");
     assert_eq!(move_reply["ok"], true, "{move_reply}");
     assert_eq!(dismissal["ok"], true, "{dismissal}");
 }
 
 #[test]
 fn creation_in_the_parked_asks_project_waits_and_later_requests_queue_behind_it() {
-    let probe = Probe::new(true);
+    let probe = Probe::new(Placement::SameProject);
     probe.wake_worker();
     let creation_queued = probe.sweep_queued();
     let moved = probe.move_task_b();
@@ -89,6 +93,43 @@ fn creation_in_the_parked_asks_project_waits_and_later_requests_queue_behind_it(
     assert_eq!(dismissal["ok"], true, "{dismissal}");
 }
 
+#[test]
+fn creation_beside_a_removal_of_its_shared_repository_refuses() {
+    let probe = Probe::new(Placement::BesideSharedRepositoryRemoval);
+    // While a workspace deletion is pending, A's ask save holds Device, so
+    // the creation starts once A has finished.
+    probe.ask_gate.release();
+    probe.wake_worker();
+    let reached = probe.creation_reaches_its_activity();
+    probe.creation_gate.release();
+    let finished = probe.creation_finishes();
+    let execution = probe.creation_execution();
+    let released = probe.project_c_is_free();
+    let moved = probe.move_task_b();
+    let (dismissal, move_reply) = probe.finish(moved);
+
+    assert!(reached, "the creation in C must reach its activity");
+    assert_eq!(
+        finished.as_deref(),
+        Some("failed"),
+        "the cut must refuse the in-flight removal of C's repository: {execution}"
+    );
+    assert!(execution.contains(crate::reclaim::BUSY), "{execution}");
+    assert!(
+        released,
+        "the refused creation must release C's reservation"
+    );
+    assert_eq!(move_reply["ok"], true, "{move_reply}");
+    assert_eq!(dismissal["ok"], true, "{dismissal}");
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Placement {
+    SameProject,
+    OtherProject,
+    BesideSharedRepositoryRemoval,
+}
+
 struct Probe {
     _home: tempfile::TempDir,
     _repo: tempfile::TempDir,
@@ -103,17 +144,25 @@ struct Probe {
     ask_gate: OffLockGateHandle,
     creation_gate: OffLockGateHandle,
     dismissing: std::thread::JoinHandle<Value>,
+    removal: Option<ParkedRemoval>,
 }
 
 impl Probe {
-    /// A and B are tasks in one project. C is A's project when `same_project`,
-    /// otherwise a second project. A's ask save parks last.
-    fn new(same_project: bool) -> Self {
+    /// A and B are tasks in one project. C is A's project for
+    /// `SameProject`, otherwise a second project. A's ask save parks last.
+    fn new(placement: Placement) -> Self {
         let home = tempfile::tempdir().unwrap();
         let (repo, mut app, project) = tracker::tracked(home.path());
         let other = crate::git_fixture::init_repo_named(repo.path(), "other");
-        let other = added_project(&mut app, &std::fs::canonicalize(other).unwrap());
-        let project_c = if same_project { project.clone() } else { other };
+        let other = std::fs::canonicalize(other).unwrap();
+        let linked_workspace = (placement == Placement::BesideSharedRepositoryRemoval)
+            .then(|| workspace_on_a_linked_checkout(&mut app, &other, home.path()));
+        let other = added_project(&mut app, &other);
+        let project_c = if placement == Placement::SameProject {
+            project.clone()
+        } else {
+            other
+        };
         let task_a = task_id(&tracker::filed(&mut app, &project, "Task A"));
         let task_b = task_id(&tracker::filed(&mut app, &project, "Task B"));
         let store = app.tracker_store().unwrap().clone();
@@ -125,6 +174,7 @@ impl Probe {
         let operation = admitted_creation(&state, &project_c);
         let (gate, creation_gate) = OffLockGate::new();
         state.lock().unwrap().creation_activity_pause = Some(gate);
+        let removal = linked_workspace.map(|workspace| start_removal(&state, &workspace));
         let (ask_gate, dismissing) = park_ask(&handler, &task_a, &ask);
         Self {
             _home: home,
@@ -140,6 +190,7 @@ impl Probe {
             ask_gate,
             creation_gate,
             dismissing,
+            removal,
         }
     }
 
@@ -182,6 +233,19 @@ impl Probe {
         record.map(|record| record.state)
     }
 
+    /// The recorded execution and outcome of a finished creation.
+    fn creation_execution(&self) -> String {
+        let writer = self.store.writer();
+        let record = writer.creation_record(PRINCIPAL, &self.operation).unwrap();
+        record.map_or_else(String::new, |record| {
+            format!(
+                "{} {}",
+                record.execution,
+                record.outcome.unwrap_or_default()
+            )
+        })
+    }
+
     fn creation_finishes(&self) -> Option<String> {
         poll(|| {
             matches!(
@@ -205,6 +269,10 @@ impl Probe {
 
     /// Call once A's ask save has been released.
     fn finish(self, moved: MoveOnB) -> (Value, Value) {
+        if let Some(removal) = self.removal {
+            let deleted = removal.finish();
+            assert_eq!(deleted["ok"], true, "{deleted}");
+        }
         let dismissal = self.dismissing.join().unwrap();
         let reply = moved.thread.join().unwrap();
         (dismissal, reply)
@@ -279,6 +347,61 @@ fn admitted_creation(state: &Arc<AppMutex>, project: &str) -> String {
     app.track_creation_workspace(&record.execution);
     app.hold_creation_sources(&record.execution).unwrap();
     operation
+}
+
+/// A workspace in project D, whose source is a linked checkout of
+/// `repository`: the two share one common Git directory.
+fn workspace_on_a_linked_checkout(
+    app: &mut crate::app::AppState,
+    repository: &std::path::Path,
+    home: &std::path::Path,
+) -> String {
+    let linked = home.join("linked-checkout");
+    crate::git_fixture::git_in(
+        repository,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "linked-base",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let project_d = app.add_project(linked, "linked-base".into());
+    super::super::project_agent::workspace(app, &project_d, "Removed")
+}
+
+/// A workspace deletion parked in its lock-free Git removal, holding its
+/// removal lease.
+struct ParkedRemoval {
+    gate: OffLockGateHandle,
+    reply: mpsc::Receiver<Value>,
+}
+
+/// Delete the workspace through its scoped route and park the deletion at
+/// its Git removal.
+fn start_removal(state: &Arc<AppMutex>, workspace: &str) -> ParkedRemoval {
+    let (gate, handle) = OffLockGate::new();
+    state.lock().unwrap().off_lock_gate = Some(gate);
+    let reply = super::super::workflow::lifecycle_offlock::frame_on_a_thread(
+        state,
+        "probe-removal",
+        "workspace.delete",
+        json!({"workspace_id": workspace}),
+    );
+    handle.wait_for_arrival();
+    state.lock().unwrap().off_lock_gate = None;
+    ParkedRemoval {
+        gate: handle,
+        reply,
+    }
+}
+
+impl ParkedRemoval {
+    fn finish(self) -> Value {
+        self.gate.release();
+        self.reply.recv_timeout(WAIT).expect("the deletion answers")
+    }
 }
 
 fn poll(mut done: impl FnMut() -> bool) -> bool {

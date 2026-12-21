@@ -1028,7 +1028,9 @@ pub(in crate::app) fn capture_conversation_names(state: &Arc<AppMutex>) {
 /// As [`capture_conversation_names`]; unless `wait`, a guard that would
 /// queue behind a waiting writer skips the rest of the capture
 /// ([`super::busy_ticks`]). A skipped name is asked for again next tick.
-pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, wait: bool) {
+/// `false` when either guard was skipped; a capture with nothing to
+/// persist ran.
+pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, wait: bool) -> bool {
     /// One live agent, taken out of the registry so the name can be asked for
     /// with the lock released, and put back by `key` once it is known.
     struct LiveAgent {
@@ -1042,7 +1044,7 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
 
     let live: Vec<LiveAgent> = {
         let Some(s) = super::busy_ticks::tick_lock(state, "agent.self_report.capture", wait) else {
-            return;
+            return false;
         };
         s.session_registry
             .live_agent_snapshots()
@@ -1078,10 +1080,10 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
         })
         .collect();
     if moved.is_empty() {
-        return;
+        return true;
     }
     let Some(mut s) = super::busy_ticks::tick_lock(state, "agent.self_report.persist", wait) else {
-        return;
+        return false;
     };
     for (key, instance, session, said) in moved {
         if still_pumping_instance(&s, &key, &session, &instance) {
@@ -1089,4 +1091,5 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
             s.publish_owner_snapshot_projection(&instance.entity_id);
         }
     }
+    true
 }

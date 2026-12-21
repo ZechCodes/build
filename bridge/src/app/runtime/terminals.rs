@@ -753,32 +753,47 @@ impl AppState {
     }
 
     /// One tick of [`Self::spawn_idle_monitor`], recording its outcome in
-    /// the loop's run counters.
+    /// the loop's run counters. The sweep and the name capture each keep
+    /// their own: a sweep that runs says nothing about whether the capture
+    /// after it did. A skipped sweep never reached the capture, so the
+    /// capture's counter is left as it was.
     fn idle_monitor_tick(
         state: &Arc<AppMutex>,
         quiet_threshold: Duration,
         sweep_skips: &mut BusySkips,
-        _capture_skips: &mut BusySkips,
+        capture_skips: &mut BusySkips,
     ) {
-        let ran = Self::sweep_idle_within(state, quiet_threshold, sweep_skips.wait());
-        sweep_skips.record(ran);
+        let captured = Self::sweep_idle_within(
+            state,
+            quiet_threshold,
+            sweep_skips.wait(),
+            capture_skips.wait(),
+        );
+        sweep_skips.record(captured.is_some());
+        if let Some(captured) = captured {
+            capture_skips.record(captured);
+        }
     }
 
     /// One tick of the idle monitor that skips a busy device.
     #[cfg(test)]
     fn sweep_idle(state: &Arc<AppMutex>, quiet_threshold: Duration) -> bool {
-        Self::sweep_idle_within(state, quiet_threshold, false)
+        Self::sweep_idle_within(state, quiet_threshold, false, false).is_some()
     }
 
     /// One tick of the idle monitor: demote, reap finished routers, then ask
-    /// the live agents their conversations' names. Unless `wait`, a tick
-    /// whose guard would queue is skipped and answers `false`
-    /// ([`super::busy_ticks`]).
-    fn sweep_idle_within(state: &Arc<AppMutex>, quiet_threshold: Duration, wait: bool) -> bool {
+    /// the live agents their conversations' names. Unless `wait`, a sweep
+    /// whose guard would queue is skipped and answers `None`; otherwise the
+    /// answer is whether the capture ran, which unless `capture_wait` skips
+    /// a busy guard of its own ([`super::busy_ticks`]).
+    fn sweep_idle_within(
+        state: &Arc<AppMutex>,
+        quiet_threshold: Duration,
+        wait: bool,
+        capture_wait: bool,
+    ) -> Option<bool> {
         let (demoted, routers) = {
-            let Some(mut app) = tick_lock(state, "agent.idle_monitor.sweep", wait) else {
-                return false;
-            };
+            let mut app = tick_lock(state, "agent.idle_monitor.sweep", wait)?;
             // A router process that died mid-decision told nobody, and its
             // capture would otherwise read as being routed forever.
             let demoted = app.mark_idle_tasks(quiet_threshold);
@@ -806,8 +821,7 @@ impl AppState {
         // Asked with the lock RELEASED: a terminal answers this off its
         // harness's transcript tree, which is a filesystem read. A busy
         // device skips it; the next tick asks again.
-        capture_conversation_names_within(state, wait);
-        true
+        Some(capture_conversation_names_within(state, capture_wait))
     }
 }
 

@@ -203,8 +203,8 @@ fn review_anchor(f: &Fixture, task: &str) -> Value {
 }
 
 fn defer(f: &mut Fixture, params: &Value, caller: &CallContext) -> crate::app::DeferredGit {
-    f.app.route("tasks.comment", params, Some(caller)).unwrap();
-    let Some(crate::app::DeferredWork::Git(work)) = f.app.deferred_work.take() else {
+    let reply = f.app.route("tasks.comment", params, Some(caller)).unwrap();
+    let Ok(crate::app::DeferredWork::Git(work)) = reply.into_work() else {
         panic!("commit anchor should defer")
     };
     *work

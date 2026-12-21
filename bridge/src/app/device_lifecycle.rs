@@ -9,6 +9,21 @@ pub(in crate::app) use adoption_sync::AdoptionSync;
 #[cfg(test)]
 pub(in crate::app) use adoption_sync::{AdoptionObserver, AdoptionPhase};
 
+/// Shared with `AppMutex`, so dispatch can see pending reconciliation
+/// without waiting for the app mutex.
+#[derive(Clone, Default)]
+pub(in crate::app) struct DirtyFlag(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl DirtyFlag {
+    pub(in crate::app) fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(in crate::app) fn set(&self, dirty: bool) {
+        self.0.store(dirty, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl AppState {
     pub(in crate::app) fn mark_device_lifecycle_dirty(&self) -> Result<(), String> {
         self.deletion_reconciliation_failed.set(false);

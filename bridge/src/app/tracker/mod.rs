@@ -94,6 +94,7 @@ pub(in crate::app) use inbox::unread_since_mark;
 pub(in crate::app) use inbox::PreparedWatchedTask;
 pub(in crate::app) use views::columns_json;
 
+use crate::app::VerbReply;
 use crate::app::{require_str, AppState};
 use crate::store::{Store, TaskSecretRequest};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
@@ -270,7 +271,7 @@ impl AppState {
     }
 
     /// `tasks.comment` — say something, with typed references fenced twice.
-    pub(crate) fn tasks_comment(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn tasks_comment(&mut self, params: &Value) -> Result<VerbReply, String> {
         if crate::execution::dispatch::has_task_secret_write_fields(params) {
             return Err("unauthorized".into());
         }
@@ -281,7 +282,7 @@ impl AppState {
         &mut self,
         params: &Value,
         secret_request: Option<TaskSecretRequest>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
         task.require_commentable()?;
@@ -332,6 +333,7 @@ impl AppState {
             device_files.as_ref(),
             &[],
         )
+        .map(VerbReply::from)
     }
 
     /// What the retired `tasks.link` did (#207), for the tests that link a

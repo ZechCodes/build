@@ -81,6 +81,7 @@ use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
+    build_bridge::core_dump::report_fork_timing();
     run_main_runtime(dispatch());
 }
 

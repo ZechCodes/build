@@ -60,6 +60,14 @@ impl ReadContext {
         self.scope_owners.reclaim_probe_claims(id)
     }
 
+    pub(in crate::app) fn tasks(&self) -> &TaskReadContext {
+        &self.tasks
+    }
+
+    pub(in crate::app) fn deleting_project(&self) -> bool {
+        self.deleting_project
+    }
+
     /// Discover from one published revision. A collision, retired sibling
     /// with the same bare ID or inconsistent binding requires Device.
     pub(in crate::app) fn delivery_owners(

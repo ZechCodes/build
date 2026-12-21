@@ -846,9 +846,12 @@ pub fn apply_slice_properties_for_this_boot(
 /// `Ok(Err(stderr))` on a non-zero one, `Err` when it could not be run or did
 /// not finish in time (it is killed).
 fn run_within(mut command: Command, timeout: Duration) -> Result<Result<(), String>, String> {
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot run {:?}: {error}", command.get_program()))?;
+    let mut child = command.spawn().map_err(|error| {
+        format!(
+            "cannot run {:?}: {error}",
+            crate::core_dump::program(&command)
+        )
+    })?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -872,14 +875,14 @@ fn run_within(mut command: Command, timeout: Duration) -> Result<Result<(), Stri
                 let _ = child.wait();
                 return Err(format!(
                     "{:?} did not finish within {} ms",
-                    command.get_program(),
+                    crate::core_dump::program(&command),
                     timeout.as_millis()
                 ));
             }
             Err(error) => {
                 return Err(format!(
                     "cannot wait for {:?}: {error}",
-                    command.get_program()
+                    crate::core_dump::program(&command)
                 ))
             }
         }

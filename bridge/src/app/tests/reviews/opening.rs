@@ -4,8 +4,8 @@ use crate::app::AppMutex;
 use crate::tracker::Actor;
 
 pub(super) fn open_direct(state: &mut AppState, params: ReviewOpenParams, actor: Actor) -> Value {
-    state.review_open(params, actor).unwrap();
-    let done = state.take_deferred().unwrap().run();
+    let reply = state.review_open(params, actor).unwrap();
+    let done = state.claim_returned(reply).run();
     state
         .apply_deferred("tasks.review.open", &Value::Null, done)
         .unwrap()

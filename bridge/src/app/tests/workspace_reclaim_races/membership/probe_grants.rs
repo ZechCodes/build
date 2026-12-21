@@ -130,6 +130,47 @@ fn reclaim_final_settlement_waits_for_a_grant_on_its_alias() {
     assert!(!checkout.exists());
 }
 
+/// The published owner index still admits the probe's old claims, but the
+/// guard sees an alias it has not published yet, so the final settlement must
+/// fall back to Device rather than hand the shared checkout to removal.
+#[test]
+fn reclaim_final_settlement_uses_device_for_an_unpublished_alias() {
+    let fixture = Fixture::new();
+    let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
+    let (gate, probe) = OffLockGate::new();
+    let (removal_gate, removal) = OffLockGate::new();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        app.reclaim_probe_gate = Some(gate);
+        app.off_lock_gate = Some(removal_gate);
+    }
+    let reclaiming = routed_reclaim(&fixture)();
+    probe.wait_for_arrival();
+    probe.release();
+    probe.wait_for_arrival();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        install_alias(
+            &mut app,
+            &fixture.root,
+            "unpublished-alias",
+            &fixture.project,
+        );
+        assert!(app.current_reclaim_probe_claims(&fixture.root).is_none());
+    }
+    let sibling = hold_workspace(&fixture, &fixture.independent);
+    probe.release();
+    fixture.state.scopes().wait_for_queue_len(1);
+    assert!(!removal.has_pending_arrival());
+    assert!(checkout.is_dir());
+    drop(sibling);
+
+    let answer = reclaiming.recv_timeout(ANSWER_TIMEOUT).unwrap();
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(!removal.has_pending_arrival());
+    assert!(checkout.is_dir());
+}
+
 /// Publishes an observation of the target root that points elsewhere, then
 /// puts the real directory back, so only the cached observation is stale.
 fn observe_target_elsewhere(fixture: &Fixture) {

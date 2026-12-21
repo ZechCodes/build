@@ -404,18 +404,19 @@ fn close_projection_failure_acknowledges_durable_completion_once() {
         let workspace = opened["review"]["workspace_id"].as_str().unwrap();
         let project = app.workspaces.get(workspace).unwrap().project_id.clone();
         let (owner, agent) = project_agent(&mut app, &project);
-        app.review_close(
-            serde_json::from_value(request.clone()).unwrap(),
-            crate::tracker::Actor::Agent {
-                agent_id: agent.clone(),
-            },
-        )
-        .unwrap();
+        let reply = app
+            .review_close(
+                serde_json::from_value(request.clone()).unwrap(),
+                crate::tracker::Actor::Agent {
+                    agent_id: agent.clone(),
+                },
+            )
+            .unwrap();
         (
             owner,
             agent,
             app.store.clone().unwrap(),
-            app.take_deferred().unwrap(),
+            app.claim_returned(reply),
         )
     };
     store

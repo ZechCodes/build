@@ -1,5 +1,6 @@
 //! Explicit PR lifecycle; observation and Git run with the app lock released.
 use super::super::StoredAnswer;
+use crate::app::VerbReply;
 mod closing;
 
 use super::observation::ReviewInvalidation;
@@ -204,7 +205,7 @@ impl AppState {
         &mut self,
         params: ReviewVersionParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let (project_id, task, review) = self.pull_request(&params.task_id)?;
         version(&review, params.expected_version)?;
@@ -243,7 +244,7 @@ impl AppState {
                 })
                 .collect(),
         };
-        self.defer_review_sync(SyncJob {
+        Ok(self.defer_review_sync(SyncJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
             project_id,
@@ -252,19 +253,18 @@ impl AppState {
             hooks: WorkspaceHooks {
                 state: self.self_handle.clone(),
             },
-        });
-        Ok(Value::Null)
+        }))
     }
 
     pub(crate) fn review_refresh(
         &mut self,
         params: ReviewVersionParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         let (project_id, task, review) = self.pull_request(&params.task_id)?;
         version(&review, params.expected_version)?;
-        self.defer_review_sync(SyncJob {
+        Ok(self.defer_review_sync(SyncJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
             project_id,
@@ -277,18 +277,17 @@ impl AppState {
             hooks: WorkspaceHooks {
                 state: self.self_handle.clone(),
             },
-        });
-        Ok(Value::Null)
+        }))
     }
 
-    fn defer_review_sync(&mut self, job: SyncJob) {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    fn defer_review_sync(&mut self, job: SyncJob) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
+        })))
     }
 }

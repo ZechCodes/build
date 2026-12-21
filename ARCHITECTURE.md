@@ -492,7 +492,9 @@ A stream also ends, and returns its reservation, on any of these:
 
 1. `signaling()`: `rtc.offer`, `rtc.ice`, `rtc.close`, answered without the app
    lock (`bridge/src/app/rtc.rs`).
-2. the update-admission gate (`bridge/src/update/admission.rs`).
+2. the update-admission gate (`bridge/src/update/admission.rs`). `AppMutex`
+   keeps the handle it was built with, so admission never waits for the app
+   mutex.
 3. `session_scoped()`: verbs that need the caller's own `SessionSender` or the
    shared state (`session.hello`, `bridge.stats`, `term.*`, `agent.attach`,
    `agent.start`, `agent.interrupt`).
@@ -874,7 +876,8 @@ Device remains necessary for unresolved ownership, linked plan checkouts,
 resets of a conversation with a plan member, global recovery, pending registry
 reconciliation, mixed task effects and spawn admission with parked projects.
 
-The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
+The RPC selector first offers an `UnlockedRoute` the request without any
+guard, then hands a `ReservedRoute` its existing timed guard. A scoped
 handler can release the app mutex for persistence while keeping that grant.
 `AgentWrite` checks the addressed keys, project, roster bindings and thread
 generations before saving and again before installation. The old committed
@@ -887,7 +890,23 @@ The tracker publishes task-to-project ownership after a committed task write.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
 takes the task, its dependency neighbors and its parent chain exclusively.
 It checks the affected set again in the SQLite writer and holds the grant through
-publication of committed task and dependency observations. The task row
+publication of committed task and dependency observations.
+
+A board move (`tasks.update`) is an `UnlockedRoute` and waits for the app
+mutex only to publish after its commit. It reserves from the published read
+context and, under the grant, rereads that context. It continues only while
+the context is warm, the lifecycle flag shared with `AppMutex` is clean, no
+project deletion is in progress, and the task's project is neither archived
+nor deletion-pending. Writers that archive, delete or move task ownership
+exclude the grant and publish before releasing it. A manual source edit can
+mark the lifecycle dirty while it holds only its member projects. It excludes
+moves in those projects, changes none of the facts a move elsewhere reads, and
+any move admitted after its mark takes the locked route. The affected set
+comes from the published workspace-to-project map and task owners. Identities are captured from the
+edit's own SQL snapshot plus the published live overlay, as reads derive
+them. A roster change whose save failed therefore reaches neither. Anything
+the context cannot clear, including a move naming another guarded address,
+takes the locked route, which checks under exclusive Device. The task row
 version advances on every SQLite update, including dependency and
 reconciliation writes. A whole-row writer checks that version in its
 transaction before saving.
@@ -933,8 +952,10 @@ build. On a miss it unlocks state, releases the stale grant and retries up to
 three times. Unresolved ownership takes exclusive Device after both releases.
 Published facts and independent SQL reads bypass the gate. A source
 subscription missing from facts tries a shared project claim. Cloning the
-startup update-admission handle takes shared Device. The update readiness
-probe scans live records and tries exclusive Device.
+update-admission handle reads the copy `AppMutex` kept at construction and
+takes no scope, so request and delivery admission never wait for the app
+mutex. The update readiness probe scans live records and tries exclusive
+Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,
@@ -3606,10 +3627,18 @@ checkout placements and locks, retrying the probe if a relevant placement
 changes while it runs. The deletion lease takes over
 writer exclusion after the final reclaim check and keeps it through settlement.
 Work with unresolved ownership keeps its device-wide lease. Source edit
-admission checks worker and queue state, and settlement
-can reconcile the device registry. Both sections take exclusive Device while
-the Git and configuration probes run outside the reservation. An inherited
-edit keeps the source-move fences for every member through the off-lock work.
+admission and settlement each reserve every project the source reaches: the
+owner of a project's own source, or every member of the environment that
+shares an inherited one. Each section resolves the reach again under its
+guard and widens the grant until it covers it, and settlement keeps the
+projects admission reserved. A remote change, an unknown project, environment
+or source, an environment with no members, or a workspace outside the reach
+that uses the source path or the resolved folder it moves to keeps exclusive
+Device, as does a reach that keeps moving after three attempts. A registry reconcile at settlement still waits
+for every registry job, as under Device. The Git and configuration probes run
+outside the reservation, and an inherited edit keeps the source-move fences
+for every member through that off-lock work. The routed dispatch and its
+final settlement around these sections still take Device.
 
 Deferred workspace writers publish their own manifests at settlement. While a
 writer is in flight, a registry reload preserves the previously published row

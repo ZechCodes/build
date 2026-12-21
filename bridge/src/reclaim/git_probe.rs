@@ -285,18 +285,7 @@ impl GitProbe {
         }
         #[cfg(unix)]
         if let Some(fd) = checkout_fd {
-            use std::os::unix::process::CommandExt;
-            // SAFETY: pre_exec only calls the async-signal-safe fchdir syscall;
-            // the caller keeps the descriptor alive until spawn returns.
-            unsafe {
-                command.pre_exec(move || {
-                    if libc::fchdir(fd) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                });
-            }
+            enter_held_checkout(&mut command, fd);
         }
         let spawned = command.spawn();
         let mut child = match spawned {
@@ -310,6 +299,34 @@ impl GitProbe {
             }
         };
         wait_for_reading(&mut child, budget)
+    }
+}
+
+/// Start the reading in the directory `checkout_fd` holds, so replacing the
+/// workspace path cannot redirect it to a different clone. On Linux the child
+/// changes to `/proc/self/fd/N`: the kernel follows that link to the open
+/// directory itself, never by its path, and the descriptor is still open when
+/// the spawn changes directory. Unlike a pre-exec hook, this keeps the spawn
+/// off the fork path (see `core_dump::command`). The caller keeps the
+/// descriptor open until spawn returns.
+#[cfg(target_os = "linux")]
+fn enter_held_checkout(command: &mut std::process::Command, checkout_fd: RawFd) {
+    command.current_dir(format!("/proc/self/fd/{checkout_fd}"));
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn enter_held_checkout(command: &mut std::process::Command, checkout_fd: RawFd) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: pre_exec only calls the async-signal-safe fchdir syscall;
+    // the caller keeps the descriptor alive until spawn returns.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fchdir(checkout_fd) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
 }
 

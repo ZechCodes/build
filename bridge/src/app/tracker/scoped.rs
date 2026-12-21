@@ -61,18 +61,45 @@ impl AppState {
     }
 }
 
+/// Who owns the records a task edit touches. Locked callers read the app;
+/// an off-lock board move reads the published context it was admitted from.
+pub(in crate::app::tracker) trait EditOwners {
+    fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool;
+    fn task_owner(&self, task: &str) -> Option<OwnerChain>;
+}
+
+impl EditOwners for AppState {
+    fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool {
+        self.workspaces
+            .get(workspace)
+            .is_some_and(|row| row.project_id != project)
+    }
+
+    fn task_owner(&self, task: &str) -> Option<OwnerChain> {
+        self.resolve_scope_owner(Some(&ScopeKey::Task(task.to_owned())), None)
+            .ok()
+    }
+}
+
+impl EditOwners for ReadContext {
+    fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool {
+        self.tasks().workspace_in_other_project(workspace, project)
+    }
+
+    fn task_owner(&self, task: &str) -> Option<OwnerChain> {
+        self.resolve_scope_owner(Some(&ScopeKey::Task(task.to_owned())), None)
+            .ok()
+    }
+}
+
 pub(super) fn workspace_claims(
-    app: &AppState,
+    owners: &impl EditOwners,
     mut set: ScopeSetBuilder,
     project: &str,
     workspaces: &std::collections::BTreeSet<String>,
 ) -> Option<ScopeSetBuilder> {
     for id in workspaces {
-        if app
-            .workspaces
-            .get(id)
-            .is_some_and(|row| row.project_id != project)
-        {
+        if owners.workspace_in_other_project(id, project) {
             return None;
         }
         // Keep the key even for a retired workspace named by historical
@@ -138,10 +165,14 @@ fn user_task_id(verb: &str, params: &Value) -> Option<String> {
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
     match method {
         DISMISS_ASK => Some(dismiss_ask),
-        board::UPDATE_TASK => Some(board::dispatch),
+        board::UPDATE_TASK => Some(board::dispatch_locked),
         COMMENT | ASSIGN => Some(task_mutation),
         _ => None,
     }
+}
+
+pub(in crate::app) fn unlocked_route(method: &str) -> Option<crate::app::rpc::UnlockedRoute> {
+    (method == board::UPDATE_TASK).then_some(board::dispatch_unlocked)
 }
 
 fn task_mutation<'a>(

@@ -318,7 +318,7 @@ fn changed_run_stat_stays_uncommitted_until_notification_boundary() {
     assert_eq!(cache.run_stat("run-1").unwrap().computed_at, first_at);
     assert_eq!(pending.run_id(), "run-1");
 
-    cache.commit_changed_run_stat(pending);
+    drop(cache.commit_run_stat(pending));
     assert_eq!(cache.run_stat("run-1").unwrap().computed_at, changed_at);
     assert!(cache.run_files_changed_at("run-1").is_some());
 }

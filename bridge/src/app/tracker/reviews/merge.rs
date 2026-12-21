@@ -4,6 +4,7 @@ use super::lifecycle::version;
 use super::observation::ReviewInvalidation;
 use crate::api::v1::reviews::{errors, ReviewMergeParams};
 use crate::app::git::deferred::DeferredGitWork;
+use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::actions::{ActionStatus, StepKind, StepStatus};
 use crate::reviews::merge::progress::{publication_settled, unresolved_actions};
@@ -86,7 +87,7 @@ impl AppState {
         &mut self,
         mut params: ReviewMergeParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         params.validate()?;
         params
             .sources
@@ -111,15 +112,15 @@ impl AppState {
             changes: self.changes.clone(),
             state: self.review_progress_state(),
         };
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(work),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 
     fn review_progress_state(&self) -> Option<Weak<AppMutex>> {

@@ -180,7 +180,7 @@ fn journal_failure_is_recoverable(phase: &'static str) {
     call(&mut app, "project.delete", params);
 }
 
-fn pending(
+pub(super) fn pending(
     root: &Path,
     phase: &'static str,
 ) -> (

@@ -122,6 +122,8 @@ pub(crate) use self::runtime::deferred::DeferredResultCheck;
 pub use self::runtime::deferred::OffLockGate;
 #[cfg(test)]
 pub(in crate::app) use self::runtime::deferred::OffLockGateHandle;
+/// What a verb gives back; see [`runtime::deferred::VerbReply`].
+pub(crate) use self::runtime::deferred::VerbReply;
 /// The `changes.*` verbs' off-lock half; see [`runtime::deferred::WatchAnswer`].
 pub(crate) use self::runtime::deferred::WatchAnswer;
 pub(in crate::app) use self::runtime::deferred::{
@@ -321,7 +323,7 @@ pub struct AppState {
     device_lifecycle_holds: usize,
     installing_maintenance: bool,
     maintenance_notice: std::cell::Cell<Option<(u64, crate::changes::BoardLists)>>,
-    device_lifecycle_dirty: std::cell::Cell<bool>,
+    device_lifecycle_dirty: device_lifecycle::DirtyFlag,
     device_lifecycle_revision: std::cell::Cell<u64>,
     deletion_reconciliation_failed: std::cell::Cell<bool>,
     secret_membership_dirty: std::cell::Cell<bool>,
@@ -458,6 +460,11 @@ pub struct AppState {
     /// test holds it through an Arc. Their source preflights cannot relock it.
     #[cfg(test)]
     inline_deferred: bool,
+    /// Test-only work a narrow MCP tool parks after it answers, so the
+    /// settlement path runs for a deferral no live narrow tool makes yet.
+    /// #127 replaces it with a real narrow tool's deferral once setters return jobs.
+    #[cfg(test)]
+    mcp_deferral_probe: Option<DeferredWork>,
     /// Project-list-only gate, kept separate so a lifecycle test's global git
     /// gate does not also stop the unrelated project.list probe it uses to
     /// prove the mutex is free.
@@ -900,7 +907,7 @@ impl AppState {
             device_lifecycle_holds: 0,
             installing_maintenance: false,
             maintenance_notice: Default::default(),
-            device_lifecycle_dirty: std::cell::Cell::new(false),
+            device_lifecycle_dirty: device_lifecycle::DirtyFlag::default(),
             device_lifecycle_revision: std::cell::Cell::new(0),
             deletion_reconciliation_failed: std::cell::Cell::new(false),
             secret_membership_dirty: std::cell::Cell::new(false),
@@ -977,6 +984,8 @@ impl AppState {
             off_lock_review_observation_loaded: None,
             #[cfg(test)]
             inline_deferred: false,
+            #[cfg(test)]
+            mcp_deferral_probe: None,
             #[cfg(test)]
             off_lock_project_list_gate: None,
             #[cfg(test)]

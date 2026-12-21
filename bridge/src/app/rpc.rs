@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
+use crate::app::VerbReply;
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
     stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppMutex, AppState,
@@ -150,33 +151,14 @@ enum RequestAdmission {
     Bypassed,
 }
 
-impl AppMutex {
-    // Startup installs the service before sharing the state. Dereferencing
-    // that immutable handle needs no exclusion from unrelated roster saves.
-    pub(in crate::app) fn update_admission_for(
-        &self,
-        timer: &FrameTimer,
-    ) -> Option<Arc<crate::update::AdmissionGate>> {
-        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
-        let read = ScopeSet::builder()
-            .shared(&OwnerChain::default(), ScopeLevel::Device)
-            .build();
-        let grant = self
-            .scopes()
-            .reserve(timer.family(), read, None)
-            .expect("no deadline");
-        timer.lock_reserved(self, grant).update_admission()
-    }
-}
-
 impl RequestAdmission {
-    fn enter(state: &Arc<AppMutex>, method: &str, timer: &FrameTimer) -> Result<Self, ApiError> {
+    fn enter(state: &Arc<AppMutex>, method: &str) -> Result<Self, ApiError> {
         if matches!(method, "ping" | "bridge.stats" | "bridge.update_status") {
             return Ok(Self::Bypassed);
         }
         // The service is installed before sharing AppState. A completed lookup
         // finding no service is admitted and must not fetch it again at drain.
-        let gate = state.update_admission_for(timer);
+        let gate = state.update_admission();
         let lease = match gate {
             Some(gate) => Some(
                 gate.try_enter()
@@ -250,7 +232,7 @@ fn dispatch_frame(
 
     // Keep a request admitted through its off-lock git work and queue drain.
     // The idle updater can claim the bridge only between complete requests.
-    let admission = match RequestAdmission::enter(state, &method, &timer) {
+    let admission = match RequestAdmission::enter(state, &method) {
         Ok(admission) => admission,
         Err(error) => return api::reply(id, Err(error)),
     };
@@ -534,6 +516,22 @@ pub(in crate::app) type ReservedRoute =
         &SessionSender,
     ) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>);
 
+/// A route that admits itself without the app mutex. It checks liveness,
+/// deletion and archive state from the published read context once its scope
+/// grant is held. `None` sends the request down the locked route.
+pub(in crate::app) type UnlockedRoute =
+    fn(
+        &AppMutex,
+        &FrameTimer,
+        &str,
+        &Value,
+        &SessionSender,
+    ) -> Option<(Result<Value, ApiError>, Option<crate::app::DeferredJob>)>;
+
+fn unlocked_route(method: &str) -> Option<UnlockedRoute> {
+    crate::app::tracker::scoped::unlocked_route(method)
+}
+
 fn reserved_route(method: &str) -> Option<ReservedRoute> {
     use crate::app::{runtime::agents, tracker, workspaces};
     agents::scoped::route(method)
@@ -580,7 +578,11 @@ fn routed(
     // released. See `AppState::deferred_work`.
     #[cfg(test)]
     timer.mark_request("dispatch_start");
-    let (dispatched, deferred) = {
+    let unlocked =
+        unlocked_route(method).and_then(|route| route(state, timer, method, params, context));
+    let (dispatched, deferred) = if let Some(unlocked) = unlocked {
+        unlocked
+    } else {
         let mut app = route_guard(state, timer, method, params)?;
         if !context.method_is_live(method) {
             return Err(ApiError::unavailable("request authorization has ended"));
@@ -1027,7 +1029,7 @@ impl AppState {
         method: &str,
         params: &Value,
         context: Option<&SessionSender>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("routing.handler");
         if self.project_deletion_in_progress && !allowed_during_project_deletion(method) {
@@ -1039,9 +1041,9 @@ impl AppState {
             return answered;
         }
         match self.route_legacy(method, params) {
-            Some(outcome) => {
-                outcome.map_err(|error| terminal_session_refusal(method, params, error))
-            }
+            Some(outcome) => outcome
+                .map(VerbReply::from)
+                .map_err(|error| terminal_session_refusal(method, params, error)),
             None => Err(ApiError::unknown_method(method)),
         }
     }
@@ -1367,7 +1369,7 @@ mod request_effect_lock_tests {
 mod admission_scopes {
     use super::*;
     use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
-    use crate::timing::{install_test_lock_witness, FrameClock};
+    use crate::timing::install_test_lock_witness;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -1384,9 +1386,8 @@ mod admission_scopes {
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             install_test_lock_witness(tx);
-            let clock = FrameClock::new();
             assert!(matches!(
-                RequestAdmission::enter(&state, "thread.post", &clock.frame("thread.post")),
+                RequestAdmission::enter(&state, "thread.post"),
                 Ok(RequestAdmission::Entered(Some(_)))
             ));
         });
@@ -1397,13 +1398,15 @@ mod admission_scopes {
         result.is_ok()
     }
 
+    /// The update gate is installed before the state is shared, so even a
+    /// whole-device holder does not delay a request's admission.
     #[test]
-    fn request_admission_during_a_sibling_save_only_waits_for_device() {
+    fn request_admission_never_waits_for_a_scope_holder() {
         let owner = OwnerChain {
             record: Some(ScopeKey::Run("sibling".into())),
             ..OwnerChain::project("project")
         };
-        assert!(post_lookup_contends(ScopeSet::legacy_exclusive()));
+        assert!(!post_lookup_contends(ScopeSet::legacy_exclusive()));
         assert!(!post_lookup_contends(
             ScopeSet::builder()
                 .exclusive(&owner, ScopeLevel::Record)

@@ -162,7 +162,7 @@ fn link_resource(source: &Path, destination: &Path) -> Result<(), String> {
 pub(super) fn write_hook(path: &Path, script: &str) -> Result<(), String> {
     let path = CString::new(path.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
     let script = script.as_bytes().to_owned();
-    let mut writer = crate::core_dump::command("/bin/sh");
+    let mut writer = crate::core_dump::forked_command("/bin/sh");
     writer
         .args(["-c", "exit 0"])
         .env_clear()

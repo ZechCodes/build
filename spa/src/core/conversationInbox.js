@@ -11,7 +11,6 @@ import { closeInboxRowMenu, renderInboxGroups } from "./inboxGroupView.js";
 import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
 import { isBulkReadTarget } from "./inboxReadBounds.js";
-import { inboxClock } from "./inboxRelativeTime.js";
 import { projectMenuModel } from "./toolbarModel.js";
 
 const NOTICE_MS = 6000;
@@ -37,11 +36,10 @@ function nothingListed(feed, devices, deviceId) {
   return chosen.length > 0 && !chosen.some((device) => feed.devices[device.id]?.boardListed);
 }
 
-/** When the rows on screen next read differently: a clock, a hold or a notice. */
-function nextChange(result, expanded, now, notice) {
-  const shown = Object.keys(result.groups).filter((id) => expanded.has(id)).flatMap((id) => result.groups[id]);
-  const clocks = shown.map((row) => inboxClock(row.lastMessageMs, now)?.nextAt);
-  return earliest([result.nextAt, notice?.until, ...clocks]);
+/** When the rows on screen next read differently: a hold or a notice. Rows
+ *  say no time of their own (#201), so no clock asks for a redraw. */
+function nextChange(result, notice) {
+  return earliest([result.nextAt, notice?.until]);
 }
 
 /**
@@ -129,7 +127,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     renderInboxGroups(list, { ...options, ...result, metadata, notice, onClear, onToggle, onMarkRead, renderTask,
       onUnwatch: onUnwatch && (key => onUnwatch(openRows.get(key))), markRead: { count: targets.length, busy: bulk.isRunning() },
       onOpen: (key) => open(openRows.get(key)) });
-    return nextChange(result, options.expanded, options.now, notice);
+    return nextChange(result, notice);
   }
 
   function update({ list, visible = true, feed, devices, route, selectedAgentId, workspace, ...shell }) {

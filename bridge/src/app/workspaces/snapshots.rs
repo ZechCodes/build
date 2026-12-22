@@ -413,6 +413,9 @@ thread_local! {
 
 #[cfg(test)]
 fn pause_detail_render_for_test() {
+    if crate::app::snapshot_projection::incremental::verify::rendering() {
+        return;
+    }
     if let Some(gate) = DETAIL_GATE.take() {
         gate.arrive();
     }

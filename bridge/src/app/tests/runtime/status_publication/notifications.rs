@@ -412,11 +412,13 @@ fn unrelated_incremental_candidate_cannot_consume_another_owners_notice() {
         let app = fixture.state.lock().unwrap();
         let _ownership = app.begin_snapshot_ownership();
         let previous = app.read_view.load();
-        app.prepare_incremental_owner_snapshot(
-            SnapshotDelta::new(app.read_view.next_version()),
-            &previous,
-            &[OTHER.to_string()].into_iter().collect(),
-        )
+        crate::app::snapshot_projection::incremental::verify::without_verification(|| {
+            app.prepare_incremental_owner_snapshot(
+                SnapshotDelta::new(app.read_view.next_version()),
+                &previous,
+                &[OTHER.to_string()].into_iter().collect(),
+            )
+        })
         .expect("the unrelated, inactive owner must take the incremental path")
     };
     publish(&fixture, candidate);

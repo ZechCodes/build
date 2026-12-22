@@ -2,6 +2,7 @@
 use crate::app::read_view::SharedJson;
 use crate::app::snapshot_projection::work_counts;
 use serde_json::Value;
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 use super::refresh::run_stat;
@@ -11,9 +12,35 @@ use crate::app::{AppState, DigestScope};
 use crate::thread::ThreadDetail;
 use std::collections::BTreeSet;
 
+thread_local! {
+    static SUSPENDED: Cell<bool> = const { Cell::new(false) };
+    static RENDERING: Cell<bool> = const { Cell::new(false) };
+}
+
 pub(in crate::app) fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("BUILD_VERIFY_REUSED_ROWS").is_some())
+        && !SUSPENDED.get()
+}
+
+pub(in crate::app) fn rendering() -> bool {
+    RENDERING.get()
+}
+
+/// Some fence tests deliberately omit an owner with unpublished writes.
+pub(in crate::app) fn without_verification<T>(run: impl FnOnce() -> T) -> T {
+    SUSPENDED.with(|suspended| with_flag(suspended, run))
+}
+
+fn with_flag<T>(flag: &Cell<bool>, run: impl FnOnce() -> T) -> T {
+    struct Restore<'a>(&'a Cell<bool>, bool);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    let _restore = Restore(flag, flag.replace(true));
+    run()
 }
 
 pub(super) fn reused_owner_rows(
@@ -57,7 +84,11 @@ pub(super) fn reused_owner_rows(
             app.entity_state_shared_item(owner)
         });
     }
-    without_counts(|| workspace_details(app, previous, changed));
+    RENDERING.with(|rendering| {
+        with_flag(rendering, || {
+            without_counts(|| workspace_details(app, previous, changed))
+        })
+    });
 }
 
 fn workspace_details(app: &AppState, previous: &ReadView, changed: &BTreeSet<String>) {

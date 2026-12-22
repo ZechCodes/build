@@ -160,10 +160,19 @@ impl AppState {
             verify::without_counts(|| {
                 for (owner, threads) in &snapshot.threads {
                     if !changed.contains(owner) {
-                        assert!(
-                            *threads == self.push_thread_tails(owner, previous),
-                            "reused push thread tips or tails differ for {owner}"
-                        );
+                        let fresh = self.push_thread_tails(owner, previous);
+                        assert_eq!(threads.len(), fresh.len(), "push roster for {owner}");
+                        for (old, new) in threads.iter().zip(fresh) {
+                            // An external receipt can already be present in the live
+                            // thread. Recapture may change where it is tracked while
+                            // producing the same tip and cursor response.
+                            let cursor = [(old.tip.agent_id.clone(), old.floor.min(new.floor))];
+                            assert_eq!(
+                                old.render(&cursor),
+                                new.render(&cursor),
+                                "push tail for {owner}"
+                            );
+                        }
                     }
                 }
             });

@@ -37,7 +37,6 @@ impl PushFacts {
 }
 
 #[derive(Clone)]
-#[cfg_attr(test, derive(PartialEq, Eq))]
 struct PushThread {
     tip: ThreadTip,
     floor: u64,

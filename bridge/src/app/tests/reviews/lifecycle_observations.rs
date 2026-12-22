@@ -269,7 +269,10 @@ async fn delayed_background_review_observations_leave_the_newer_close_or_refresh
         if method == "tasks.review.refresh" {
             push("explicit.txt");
         }
-        let request = json!({"task_id":task, "expected_version":2, "description":"Close the PR"});
+        let mut request = json!({"task_id":task, "expected_version":2});
+        if method == "tasks.review.close" {
+            request["description"] = json!("Close the PR");
+        }
         let newer = defer(&shared, method, &request)
             .expect("the newer review job runs off lock")
             .run();

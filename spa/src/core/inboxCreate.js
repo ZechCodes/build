@@ -65,9 +65,13 @@ function mountAgentPanel(host, context) {
     capabilities: () => bridgeCapabilities(project.deviceId),
     creationId: () => record.creationId,
     onChange: () => context.save(),
-    onCreated: ({ route }) => {
+    onBusy: context.holdPicker,
+    isDismissed: context.isDismissed,
+    onCreated: ({ route, page }) => {
       Object.assign(record, { agent: emptyAgentDraft(), creationId: "" });
-      void context.save({ now: true }).then(() => finish(route));
+      // The agent exists whether or not its spent draft could be cleared.
+      context.save({ now: true }).catch(() => {});
+      finish(route, page);
     },
     onCancel: () => finish(null),
   });
@@ -115,14 +119,18 @@ export function openInboxCreate(kind, options = {}) {
   const saved = watchUiState(draftAddress(kind), () => {}, { debounceMs: 180 });
   const save = ({ now = false } = {}) => (now ? saved.write({ ...record }) : saved.schedule({ ...record }));
 
-  function finish(route) {
+  /** Close, then go to `route`. A reader who already dismissed the modal, or
+   *  who left `page` since, stays where they are. */
+  function finish(route, page = location.hash) {
+    if (modal.isClosing()) return;
     state.done = true;
     void modal.close().then(() => {
-      if (route) navigate(route);
+      if (route && location.hash === page) navigate(route);
     });
   }
 
-  const panelContext = (project) => ({ project, record, options, finish, save, madeWorkspaces: state.madeWorkspaces });
+  const panelContext = (project) => ({ project, record, options, finish, save, madeWorkspaces: state.madeWorkspaces,
+    isDismissed: modal.isClosing, holdPicker: (held) => { picker.disabled = held; } });
 
   function mountPanel() {
     state.panel?.dispose();

@@ -96,5 +96,5 @@ export function openModal({
       document.addEventListener("keydown", onKeydown, { capture: true });
     }
   };
-  return { body: dialog, close, setVisible };
+  return { body: dialog, close, setVisible, isClosing: () => closing !== null };
 }

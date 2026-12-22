@@ -5,6 +5,7 @@
 // This form only reads the draft, edits it and reports each change through
 // `onChange`.
 
+import { notifyError } from "./notify.js";
 import { esc, messageOf } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { AGENT_PLACEMENTS, agentDraftRefusal, workspaceChoices } from "./inboxCreateModel.js";
@@ -64,12 +65,14 @@ const fieldValues = (form) => ({
 /**
  * Mount the agent form into `host` for `project`.
  *
- * `onCreated({agent, route})` runs once the agent exists. `onWorkspaceCreated`
- * hears about a workspace cut on the way. When that happens the draft switches
- * to it, so a retry after a refused agent does not cut a second workspace.
+ * `onCreated({agent, route, page})` runs once the agent exists, with the page
+ * the reader pressed Create on. `onBusy` hears a create start and fail. A
+ * workspace cut on the way becomes the draft's, so a retry after a refused
+ * agent does not cut a second one. A refusal that comes back after the form
+ * `isDismissed` is a notice.
  */
 export function mountAgentForm(host, {
-  project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel,
+  project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel, onBusy, isDismissed,
 }) {
   const choices = workspaceChoices(workspaces, project?.key || "");
   if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.some(option => option.id === draft.workspaceId)) {
@@ -90,6 +93,11 @@ export function mountAgentForm(host, {
     for (const field of form.querySelectorAll("[data-for]")) field.hidden = field.dataset.for !== draft.placement;
     press.disabled = busy;
     form.setAttribute("aria-busy", String(busy));
+  };
+  const setBusy = (next) => {
+    busy = next;
+    onBusy(next);
+    paint();
   };
   const edit = () => {
     Object.assign(draft, fieldValues(form));
@@ -127,20 +135,22 @@ export function mountAgentForm(host, {
       nameInput.focus();
       return;
     }
-    busy = true;
+    const page = location.hash;
     say("");
-    paint();
+    setBusy(true);
     try {
       const made = await createInboxAgent({
         call, project, draft: { ...draft }, capabilities: capabilities(), creationId: creationId(),
         onWorkspaceCreated: adoptWorkspace,
       });
-      onCreated(made);
+      onCreated({ ...made, page });
     } catch (error) {
-      if (!form.isConnected && !host.isConnected) return;
-      busy = false;
+      if (isDismissed()) {
+        notifyError("Could not create the agent", messageOf(error));
+        return;
+      }
       say(messageOf(error));
-      paint();
+      setBusy(false);
     }
   }
 

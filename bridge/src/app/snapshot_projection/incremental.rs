@@ -14,6 +14,7 @@ mod rows;
 mod source_sync;
 #[cfg(test)]
 pub(in crate::app) mod verify;
+mod workspaces;
 
 pub(in crate::app) use cache::GlobalProjection;
 

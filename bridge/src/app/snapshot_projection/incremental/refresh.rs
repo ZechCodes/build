@@ -30,7 +30,7 @@ impl GlobalProjection {
         let (mut next, changes) = self.refresh_inputs(app, requested, current);
         refresh_runs(app, &changes.dirty, &mut next.runs);
         refresh_winners(app, &changes.dirty, &mut next.winners);
-        refresh_workspaces(app, &changes.dirty, &mut next.workspaces)?;
+        refresh_workspaces(app, &mut next.workspaces)?;
         refresh_projects(app, &changes.dirty, &mut next.projects, projects);
         next.tasks = rows::tasks(app.snapshot_watched_task_shared_rows(), &self.tasks);
         next.captures = captures(app);
@@ -193,14 +193,13 @@ fn refresh_winners(app: &AppState, owners: &BTreeSet<String>, rows: &mut [Row]) 
     }
 }
 
-fn refresh_workspaces(app: &AppState, owners: &BTreeSet<String>, rows: &mut [Row]) -> Option<()> {
+fn refresh_workspaces(app: &AppState, rows: &mut [Row]) -> Option<()> {
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("publication.incremental.workspace_rows");
-    for row in rows.iter_mut().filter(|row| {
-        row.owner
-            .as_ref()
-            .is_some_and(|owner| owners.contains(owner))
-    }) {
+    for row in rows
+        .iter_mut()
+        .filter(|row| super::workspaces::session_summary_changed(app, row))
+    {
         let workspace = app.workspaces.get(&row.id)?;
         *row = Row::object(
             "workspace_id",

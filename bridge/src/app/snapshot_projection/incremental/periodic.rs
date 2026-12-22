@@ -209,10 +209,10 @@ fn capture_workspaces(
             .filter(|ws| app.refuse_deleting_address(&ws.project_id).is_ok())
             .filter(|ws| !app.is_projects_own_checkout(ws))
             .collect::<Vec<_>>(),
-        Some(owners) => cache
+        Some(_) => cache
             .workspaces
             .iter()
-            .filter(|row| row.owner.as_ref().is_some_and(|id| owners.contains(id)))
+            .filter(|row| super::workspaces::session_summary_changed(app, row))
             .filter_map(|row| app.workspaces.get(&row.id))
             .collect(),
     };

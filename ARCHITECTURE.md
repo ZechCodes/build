@@ -1389,7 +1389,8 @@ workspace and project topology rather than rendering every inherited policy to
 check for changes. Workspace detail refresh batches affected owners and aliases
 through one registry and dependency scan. Fresh base rows and agent variants
 share their unchanged JSON subtrees; dependency scans borrow fields from either
-composed or legacy rows without materializing an aggregate.
+composed or legacy rows without materializing an aggregate. Workspace list rows
+with the same layout and saved session timestamps keep their existing node.
 
 Each incremental refresh discovers current active owners once and builds one
 owner dependency index. The active set identifies which native inputs to sample.

@@ -1828,7 +1828,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `3.60.0`. `fixtures/api/versions.json` (`"current"`) must match it.
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
-  the answer delivery itself uses, and is absent on every other model.
+  the rule delivery itself applies, and is absent on every other model.
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
   operation optional, because older bridges have none. The opening lists all
@@ -5689,14 +5689,30 @@ so the transport and the wire are untouched.
 **Recordings.** A voice message is an ordinary audio attachment, on a thread
 post or a task comment. `turn_attachments` also collects the audio files of the
 messages a turn delivers, and `deliver` puts them on `Turn::audio` when
-`installed::listens` answers true for the turn's model. That takes both a route
-in `VERIFIED_AUDIO_ROUTES` (`bridge/src/harness/installed/mod.rs`) and the
-installed CLI listing the model with audio input. A route is added only after a
-real recording was heard on it, and the list is empty today, so no agent is
-handed sound yet. Codex takes recordings as `localAudio` input beside the text
-on `turn/start` and `turn/steer`. The text is the first input and names every
-file either way, so a model that cannot listen still sees that a recording came
-and the echo receipts keep matching. A task comment's recordings go only with
+`installed::listens` answers true for the turn's model. That takes both a
+harness whose `delivers_recordings()` is true and the installed CLI listing the
+model with audio input. Only the Codex app server passes recordings on, as
+`localAudio` input beside the text on `turn/start` and `turn/steer`. Build's
+Claude, Codex terminal and Pi connections pass text only. That says nothing
+about what those models can do. The text is the first input and names every
+file, so the echo receipts keep matching.
+
+A **voice message** is a file the SPA's recorder made, in the user's own message
+or task comment (`bridge/src/voice_message.rs`). It is heard or not handed over
+at all; its name alone is never delivered in its place. Other audio, and files
+from agents, still go by name where they cannot be heard. The rule is applied
+when a post or comment arrives and again as a turn is handed over
+(`delivery/voice.rs`), because the model may have changed in between:
+
+- A chat post is refused with its reason and kept as a failed message with its
+  files. A running turn is not interrupted.
+- A task comment is refused before it is saved. If it was saved already, its
+  notice stays queued for the agent it was written to, Build says so once on the
+  task, and a change to that agent's model tries again
+  (`tracker/held_recordings.rs`). Reassigning the task never moves it. Other
+  messages go on without it.
+- A handoff that was started but never confirmed becomes `uncertain` and is
+  never repeated. For a task comment Build says so once on the task. A task comment's recordings go only with
 the notice of the agent the comment is for: its addressee, or the holder when it
 has none. Watchers get the line alone. A comment may consist of files with no
 words; one with neither words, files nor secrets is refused.
@@ -7416,7 +7432,10 @@ draft alone. Some interrupted posts also resume on reconnect when their saved
 state allows it.
 An unacknowledged post is removed from the thread cache immediately. If the
 bridge had taken it after all, it arrives later as ordinary history. An
-uncertain post the bridge has already numbered is history and has no actions.
+uncertain post the bridge has already numbered is history and has no actions,
+except that one with a voice message offers Copy to draft. It warns that the
+agent may already have the recording, needs an empty draft, leaves the row in
+place and sends nothing.
 Accepted failures use the versioned bridge dismissal marker so other clients
 can remove cached copies. The timeline hides those markers. A forward read
 with a truncated dismissal delta discards the stale window and reloads
@@ -9186,8 +9205,8 @@ of the Build origin, and only when audio is all that is asked for. The packaged
 Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `desktop/package.json`.
 
-`voiceAvailability.js` is the one rule for a recipient that cannot listen: the
-microphone is off and says why, and a finished recording can be played or
+`voiceAvailability.js` is the one rule for a recipient a recording cannot reach:
+the microphone is off and names the model and the connection, and a finished recording can be played or
 discarded but not sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
 holds it. `voiceMessage.js` holds what every composer shares: the microphone, the

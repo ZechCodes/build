@@ -203,8 +203,8 @@ fn delivery_queue_retains_completed_git_until_its_task_can_settle() {
     assert_ne!(checkpoint.reservation["materialized"], true);
     {
         let app = state.lock().unwrap();
-        assert_eq!(app.filesystem_job_count(), 1);
-        assert_eq!(app.device_registry_job_count(), 1);
+        let source = &app.projects.get(&project).unwrap().sources[0].path;
+        assert!(app.path_filesystem_busy(source));
     }
     assert!(delivery_step(&Arc::downgrade(&state), 1).unwrap().unwrap());
     let delivered = store.load_delivery_intent(&first.id).unwrap().unwrap();

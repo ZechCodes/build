@@ -509,7 +509,6 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     const lead = page.locator(".rail-status-working");
     const clock = lead.locator(".rail-status-text");
     await page.getByRole("button", { name: /Shells/ }).waitFor();
-    await page.locator(".rail-status-working-word").waitFor({ state: "hidden" });
     const first = await clock.evaluate((node) => {
       window.__timer = node;
       const { x, y } = node.getBoundingClientRect();

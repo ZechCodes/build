@@ -116,15 +116,14 @@ describe("the conversation panel's column", () => {
     expect(scroller().parentElement).toBe(panel());
   });
 
-  it("keeps the out-of-flow surface viewer inside the pinned footer", async () => {
+  it("lays the activity panel under the header, outside the scroller and the footer", async () => {
     await mount();
-    expect([...panel().children].map((child) => child.className)).toEqual([
-      "rail-head",
-      "rail-body",
-      "rail-footer",
-    ]);
-    expect(footer().querySelector(":scope > .rail-surfaces-viewer")).toBeTruthy();
-    expect(scroller().contains(footer().querySelector(".rail-surfaces-viewer"))).toBe(false);
+    const [head, activity, body, foot] = panel().children;
+    expect(panel().children).toHaveLength(4);
+    expect(head.classList.contains("rail-head")).toBe(true);
+    expect(activity.classList.contains("floating-panels")).toBe(true);
+    expect(body).toBe(scroller());
+    expect(foot).toBe(footer());
   });
 
   it("leaves the scroller holding the conversation and nothing else", async () => {

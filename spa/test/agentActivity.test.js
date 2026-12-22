@@ -75,6 +75,40 @@ describe("the activity pill", () => {
   });
 });
 
+describe("the grace a finished category keeps", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }));
+
+  it("counts from when the work was last seen, not from when it was handed over", async () => {
+    await mount(null);
+    activity.set(RUNNING_SHELLS, Date.now() - SURFACE_PILL_GRACE_MS - 1);
+    expect(pill("shells")).not.toBeNull();
+    activity.set(DONE_SHELLS);
+    expect(host().hidden).toBe(true);
+  });
+
+  it("waits on one timer at a time, none for running work and none once disposed", async () => {
+    await mount(RUNNING_SHELLS);
+    expect(vi.getTimerCount()).toBe(0);
+    activity.set(DONE_SHELLS);
+    expect(vi.getTimerCount()).toBe(1);
+    activity.set({ ...DONE_SHELLS, checklist: [{ id: "c2", subject: "another", state: "pending" }] });
+    expect(vi.getTimerCount()).toBe(1);
+    activity.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("drops a finished category while another stands open", async () => {
+    await mount(EVERYTHING);
+    pill("shells").click();
+    activity.set({ ...EVERYTHING, ...DONE_SHELLS });
+    pill("checklist").click();
+    await settle();
+    vi.advanceTimersByTime(SURFACE_PILL_GRACE_MS + 1);
+    expect(pills().map((each) => each.dataset.floatingPanel)).not.toContain("shells");
+    expect(open()).toBe("checklist");
+  });
+});
+
 describe("the open category", () => {
   it("shows the agent's own rows and keeps them current", async () => {
     await mount(RUNNING_SHELLS);

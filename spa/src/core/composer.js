@@ -212,7 +212,6 @@ export const composerPartIds = (inputId) => ({
   sendControl: `${inputId}sendcontrol`,
   modelMenu: `${inputId}model`,
   context: `${inputId}context`,
-  gauge: `${inputId}gauge`,
   mic: `${inputId}mic`,
   voice: `${inputId}voice`,
   voiceStatus: `${inputId}voicestatus`,
@@ -334,15 +333,6 @@ export function composerHtml({
     ${composerControlHtml({ inputId, placeholder, attachable, secretAttachable, glassy, voice, left: lead, right: send })}
   </div>`;
 }
-
-/// The context gauge, empty and hidden until `mountContextGauge` writes it.
-/// It ticks as the agent works, so it stands outside the box being typed in
-/// rather than in the bar: a phone's keyboard lost swipes and taps while the
-/// rail rewrote things around the text, and the room the bar keeps for it
-/// (`.composer-gauge-room`) is never written. The stylesheet lays it over that
-/// room. It takes focus so the keyboard reaches its expanded figure too.
-export const composerGaugeHtml = (inputId) =>
-  `<span class="composer-gauge" id="${esc(composerPartIds(inputId).gauge)}" role="note" tabindex="0" hidden></span>`;
 
 // ---- the model settings ---------------------------------------------------
 

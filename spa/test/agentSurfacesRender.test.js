@@ -16,7 +16,6 @@ import {
   phaseSectionHtml,
   runningAndCompletedViewerHtml,
   shellRowHtml,
-  surfacePillHtml,
   workflowChoiceHtml,
   workflowViewerHtml,
 } from "../src/core/agentSurfacesRender.js";
@@ -29,7 +28,6 @@ import {
   agentRows,
   rowSubject,
   runningAndCompletedRows,
-  surfacePills,
   surfaceRows,
   surfaceStateMark,
   workflowChoicesWorthOffering,
@@ -348,64 +346,6 @@ describe("one row renderer per kind, exported for the keyed paint", () => {
     const painted = [...viewer.children];
     patchList(viewer, rows, { keyOf: (row) => row.key, render: checklistItemHtml });
     expect([...viewer.children]).toEqual(painted);
-  });
-});
-
-describe("surfacePillHtml", () => {
-  const [busyPill, settledPill] = surfacePills({
-    shells: [{ id: "s1", state: "running" }],
-    checklist: [{ id: "t1", state: "completed" }],
-  });
-  const rendered = (pill, openKind) => parseHtml(surfacePillHtml(pill, openKind)).firstElementChild;
-
-  it("presses exactly the open kind and no other", () => {
-    expect(rendered(busyPill, "shells").getAttribute("aria-pressed")).toBe("true");
-    expect(rendered(settledPill, "shells").getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("presses nothing when no pill is open", () => {
-    expect(rendered(busyPill, null).getAttribute("aria-pressed")).toBe("false");
-    expect(rendered(settledPill, null).getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("shows running counts for activity and completed progress for tasks", () => {
-    const busy = rendered(busyPill, null);
-    expect([...busy.children].map((child) => child.className)).toEqual([
-      "surface-pill-label",
-      "surface-pill-count",
-    ]);
-    expect(busy.querySelector(".surface-pill-count").textContent).toBe("1");
-
-    const settled = rendered(settledPill, null);
-    expect(settled.querySelector(".surface-pill-count").hidden).toBe(false);
-    expect(settled.querySelector(".surface-pill-count").textContent).toBe("1/1");
-    expect(settled.textContent).toContain("Todos");
-  });
-
-  it("hands the cap and the pill itself to the motion primitive", () => {
-    expect(rendered(busyPill, null).hasAttribute("data-motion")).toBe(true);
-    expect(rendered(busyPill, null).querySelector(".surface-pill-count").hasAttribute("data-motion")).toBe(true);
-  });
-
-  it("renders a workflows pill whose only workflow has finished as the label alone", () => {
-    const [finished] = surfacePills({ workflows: [{ id: "w1", name: "Review", state: "done" }] });
-    const button = rendered(finished, null);
-    expect(button.textContent.trim()).toBe("Workflows");
-    expect(button.querySelector(".surface-pill-count").hidden).toBe(true);
-  });
-
-  it("wears no dot, the count being what says work is running", () => {
-    expect(surfacePillHtml(busyPill, null)).not.toContain("sdot");
-  });
-
-  it("says the label and the count of the pill", () => {
-    const busy = rendered(busyPill, "shells");
-    expect(busy.textContent).toContain("Shells");
-    expect(busy.textContent).toContain("1");
-  });
-
-  it("escapes a pill label", () => {
-    expectEscaped(surfacePillHtml({ kind: "shells", label: HOSTILE_MARKUP, count: 1 }, null));
   });
 });
 

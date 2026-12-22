@@ -348,23 +348,20 @@ describe("completed workflows", () => {
     viewer.dispose();
   });
 
-  it("uses the compact history control and keeps selected history available after reopening", async () => {
-    const historyControl = document.createElement("button");
-    historyControl.innerHTML = '<span class="surface-history-count"></span>';
-    const viewer = mount(WORKFLOW_ENTRY_KIND, { compact: true, historyControl });
-    viewer.set({ workflows: [workflow("active", "running"), workflow("done", "done")] });
-    expect(historyControl.hidden).toBe(false);
-    expect(historyControl.textContent).toBe("1");
-    expect(completed().querySelector("summary").hidden).toBe(true);
-    historyControl.click();
+  it("keeps a chosen finished workflow, and a shut history, through reopening", async () => {
+    const viewer = mount(WORKFLOW_ENTRY_KIND, { compact: true });
+    const both = { workflows: [workflow("active", "running"), workflow("done", "done")] };
+    viewer.set(both);
+    const head = () => completed().querySelector("summary");
+    expect(head().textContent).toBe("Completed (1)");
+    head().click();
     document.querySelector('.surface-workflow-choice[data-key="done"]').click();
     expect(detail().closest(".surface-completed")).toBe(completed());
-    historyControl.click();
+    head().click();
     await new Promise((resolve) => setTimeout(resolve, 0));
+    viewer.set(both);
     expect(completed().open).toBe(false);
-    viewer.set({ workflows: [workflow("active", "running"), workflow("done", "done")] });
-    expect(completed().open).toBe(false);
-    historyControl.click();
+    head().click();
     expect(completed().open).toBe(true);
     expect(detail().textContent).toContain("done phase");
     viewer.dispose();

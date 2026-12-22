@@ -1110,16 +1110,12 @@ a.thread-task-action:focus-visible, a.thread-task-notice:focus-visible {
 @media (max-width:400px) {
   .rail-reset-choice label { grid-template-columns:minmax(0, 1fr); gap:4px; text-align:left; }
 }
+/* Clearing a conversation leaves the box one thing to say: what the fresh one
+   runs on. */
 .rail-clearing .thread-composer textarea,
-.rail-clearing .composer-actions,
-.rail-clearing .composer-context,
-.rail-clearing .composer-tray,
-.rail-clearing .hint,
-.rail-clearing .rail-status-row,
-.rail-clearing .rail-observation,
-.rail-clearing .composer-context-gauge { display: none; }
-.rail-clearing .composer-bar { justify-content: center; }
-.rail-clearing .composer-choice-controls { flex-wrap: wrap; justify-content: center; }
+.rail-clearing :is(.composer-actions, .composer-previews, .composer-runtime-room, .hint),
+.rail-clearing :is(.rail-runtime, .rail-status) { display:none; }
+.rail-clearing .composer.composer-row { grid-template-columns:auto; justify-content:center; }
 
 /* Dependency controls stay mounted while cached graph facts update. */
 .task-waiting-on { display:flex; flex-direction:column; gap:16px; min-width:0; }

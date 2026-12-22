@@ -278,13 +278,14 @@ const pressSend = (body) => {
 };
 const railStatus = () => railHost().querySelector("#rail-status");
 const railStatusLead = () => railHost().querySelector("#rail-status-lead");
-const railStatusPills = () => railHost().querySelector("#rail-status-pills");
+const railRuntime = () => railHost().querySelector("#rail-runtime");
+const activityPanel = () => railHost().querySelector("#rail-activity");
+const activityPill = (kind) => activityPanel()?.querySelector(`[data-floating-panel="${kind}"]`) ?? null;
 /** Open a kind's viewer from its pill. The pill is painted off the row's
  *  cache record, so it is waited for rather than assumed after mount. */
 const openSurfacePill = async (kind) => {
-  const pill = () => railHost().querySelector(`[data-surface-kind="${kind}"]`);
-  await vi.waitFor(() => expect(pill()).toBeTruthy());
-  pill().click();
+  await vi.waitFor(() => expect(activityPill(kind)).toBeTruthy());
+  activityPill(kind).click();
   await waitForRailPaint(() => expect(railHost().querySelector(`.surface-${kind}`)).toBeTruthy());
 };
 /** Press the subagent row that points at a call. Its viewer paints rows only
@@ -295,7 +296,6 @@ const pressSubagentCall = async () => {
   row().click();
 };
 const railStatusGit = () => railHost().querySelector("#rail-status-git");
-const workingWord = () => railHost().querySelector(".rail-status-working-word");
 
 const pushFeed = async (snapshot) => {
   feedSnapshot = snapshot;
@@ -462,7 +462,7 @@ it("paints cached conversation, pills and models while enabled environment-secre
     rail = mountAgentRail(railHost(), railAddress({ secretMetadataCache: metadata }));
     await vi.waitFor(() => {
       expect(panel()?.textContent).toContain("cached conversation");
-      expect(railHost().querySelector('[data-surface-kind="shells"]')).toBeTruthy();
+      expect(activityPill("shells")).toBeTruthy();
       expect(modelButton()).toBeTruthy();
     });
     expect(held).toEqual(expect.arrayContaining(["environment-support", "projects"]));
@@ -4815,9 +4815,12 @@ describe("the pinned status line above the composer", () => {
       projects: [],
     });
     await mount();
-    expect(railStatus().hidden).toBe(false);
-    expect(railStatusLead().className).toBe("rail-status-lead rail-status-working");
-    expect(railStatusLead().textContent).toBe("Working 12:30");
+    expect(railRuntime().hidden).toBe(false);
+    expect(railRuntime().className).toBe("rail-runtime rail-status-working");
+    expect(railRuntime().textContent).toBe("12:30");
+    expect(railRuntime().getAttribute("aria-label")).toMatch(/^Working · 12:30$/);
+    // The clock is beside the message box, so the row has nothing left to say.
+    expect(railStatus().hidden).toBe(true);
   });
 
   it("shows the diffstat and ahead/behind alongside, only when nonzero", async () => {
@@ -4874,7 +4877,8 @@ describe("the pinned status line above the composer", () => {
     await mount();
     expect(railStatus().hidden).toBe(false);
     expect(railStatus().textContent).toContain("Run started · 2m ago");
-    expect(railStatusLead().className).toBe("rail-status-lead rail-status-starting");
+    expect(railStatusLead().hidden).toBe(false);
+    expect(railRuntime().hidden).toBe(true);
 
     await pushFeed({
       items: [{
@@ -4888,9 +4892,9 @@ describe("the pinned status line above the composer", () => {
       agents: [agent({ ...payload.agents[0], working: true, working_time: { since: new Date(Date.now() - 5000).toISOString(), seconds: 5 } })],
     });
     await pushRow();
-    expect(railStatus().textContent).toContain("Working 0:05");
-    expect(railStatus().textContent).not.toContain("Run started");
-    expect(railStatusLead().className).toBe("rail-status-lead rail-status-working");
+    await motionSettled();
+    expect(railRuntime().textContent).toBe("0:05");
+    expect(railStatusLead().hidden).toBe(true);
   });
 
   it("names the session's start in the harness that raised it", async () => {
@@ -4922,10 +4926,10 @@ describe("the pinned status line above the composer", () => {
       projects: [],
     });
     await mount();
-    expect(railStatus().textContent).toContain("Working 0:05");
+    expect(railRuntime().textContent).toBe("0:05");
     vi.advanceTimersByTime(3000);
     await flush();
-    expect(railStatus().textContent).toContain("Working 0:08");
+    expect(railRuntime().textContent).toBe("0:08");
   });
 });
 
@@ -5735,22 +5739,22 @@ describe("the agent's surfaces, carried by the status row", () => {
     await mount();
   };
 
-  it("mounts the pills in the scroller between the lead and the git facts", async () => {
+  it("mounts the clock beside the message box and the pill outside the footer", async () => {
     await openPanelWithSurfaces();
 
     const block = railHost().querySelector(".rail-footer");
     expect([...block.children].map((child) => child.id)).toEqual([
-      "rail-surfaces-viewer",
       "rail-observation",
       // No tasks host: what this agent is carrying on the board is a surface
-      // now (#34), drawn behind a pill in the status row like every other
-      // kind rather than as a block of its own above it.
+      // now (#34), drawn behind the pill under the header like every other
+      // kind rather than as a block of its own down here.
       "rail-status",
       "rail-chat-recovery",
       "rail-composer",
-      "railinputgauge",
+      "rail-runtime",
     ]);
-    expect(block.querySelector('#rail-status-pills [data-surface-kind="shells"]')).not.toBe(null);
+    expect(activityPill("shells")).not.toBe(null);
+    expect(block.contains(activityPanel())).toBe(false);
     expect(block.querySelector(":scope > #rail-composer #railinput")).not.toBe(null);
   });
 
@@ -5817,9 +5821,9 @@ describe("the agent's surfaces, seeded from the local cache", () => {
       .map((item) => item.dataset.action)
       .filter((action) => !/^(detail|compact|conversation):/.test(action));
   const pillKinds = () =>
-    [...railStatusPills().querySelectorAll(".surface-pill")].map((pill) => pill.dataset.surfaceKind);
+    [...activityPanel().querySelectorAll(".floating-pill")].map((pill) => pill.dataset.floatingPanel);
   const pillCount = (kind) =>
-    railStatusPills().querySelector(`[data-surface-kind="${kind}"] .surface-pill-count`).textContent.trim();
+    activityPill(kind).querySelector(".floating-pill-count").textContent.trim();
   const openTasks = () => openSurfacePill("checklist");
   const answerNothing = () => {
     bridge.call = vi.fn(async (method, params) => {
@@ -5886,7 +5890,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     // The remembered kind, the snapshot and the viewer's fold are three cache
     // reads: wait for the rows they paint, not a count of turns.
-    await waitForRailPaint(() => expect(railHost().querySelector("#rail-surfaces-viewer").textContent).toContain("cargo test"));
+    await waitForRailPaint(() => expect(activityPanel().textContent).toContain("cargo test"));
   });
 
   it("repaints an open surface when its local cache record changes externally", async () => {
@@ -5897,7 +5901,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await writeUiRecord(address, { kind: "shells" });
     await waitForRailPaint(() => expect(railHost().querySelector(".surface-shells")?.textContent).toContain("cargo test"));
     await writeUiRecord(address, { kind: null });
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-surface-kind="shells"]')?.getAttribute("aria-pressed")).toBe("false"));
+    await waitForRailPaint(() => expect(activityPill("shells")?.getAttribute("aria-expanded")).toBe("false"));
   });
 
   const shapelessRecords = [{ surfaces: "boom" }, { surfaces: { shells: "boom" } }, {}];
@@ -5984,7 +5988,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     rail.dispose();
     rail = null;
     await flush();
-    expect(railHost().querySelector(".surface-pill")).toBe(null);
+    expect(railHost().querySelector(".floating-pill")).toBe(null);
     expect(notifyError).not.toHaveBeenCalled();
   });
 });
@@ -7102,17 +7106,16 @@ describe("the one status row", () => {
       projects: [],
     }));
 
-  it("lays the row out lead, pills, git — and wears no dot anywhere", async () => {
+  it("lays the row out lead then git — and wears no dot anywhere", async () => {
     payload = branchRow({ agents: [agent({ surfaces: checklistSurfaces() })] });
     await aTurnInFlight();
     await mount();
 
     expect([...railStatus().children].map((child) => child.id)).toEqual([
       "rail-status-lead",
-      "rail-status-pills",
       "rail-status-git",
     ]);
-    expect(railStatusPills().querySelector('[data-surface-kind="checklist"]')).toBeTruthy();
+    expect(activityPill("checklist")).toBeTruthy();
     expect(railHost().querySelector(".sdot")).toBe(null);
   });
 
@@ -7125,7 +7128,7 @@ describe("the one status row", () => {
     expect(shellCss).not.toContain("--console-space");
   });
 
-  it("keeps the clock's digits fixed in width so a tick never nudges the pills", () => {
+  it("keeps the clock's digits fixed in width so a tick never nudges what is beside it", () => {
     const clockRule = shellCss.match(/\.rail-status-text \{[^}]*\}/);
     expect(clockRule).not.toBe(null);
     expect(clockRule[0]).toContain("font-variant-numeric:tabular-nums");
@@ -7163,35 +7166,16 @@ describe("the one status row", () => {
     expect(rowClockRule[0]).toContain("min-width:4ch");
   });
 
-  it("reads Working and the clock while no pill is asking for the room", async () => {
+  it("shows the time alone and says Working to a screen reader", async () => {
     await aTurnInFlight();
     await mount();
     await motionSettled();
 
-    expect(railStatusLead().textContent).toBe("Working 1:25");
-    expect(workingWord().hidden).toBe(false);
+    expect(railRuntime().textContent).toBe("1:25");
+    expect(railRuntime().getAttribute("aria-label")).toBe("Working · 1:25");
   });
 
-  it("collapses the word Working under a pill and grows it back when the last one goes", async () => {
-    payload = branchRow({ agents: [agent({ surfaces: checklistSurfaces() })] });
-    await aTurnInFlight();
-    await mount();
-    await motionSettled();
-
-    expect(workingWord().hidden).toBe(true);
-    expect(railStatusLead().textContent).toContain("1:25");
-
-    payload = branchRow({ agents: [agent({ surfaces: {} })] });
-    payload.agents[0].working = true;
-    payload.agents[0].working_time = { since: new Date(Date.now() - 85000).toISOString(), seconds: 85 };
-    await pushRow();
-    await motionSettled();
-
-    expect(railStatusPills().querySelector(".surface-pill")).toBe(null);
-    expect(workingWord().hidden).toBe(false);
-  });
-
-  it("grows the row and its lead into place, and shrinks them out when the row falls quiet", async () => {
+  it("grows the row and the clock into place, and shrinks them out when the agent falls quiet", async () => {
     const started = recordAnimations();
     const movesOn = (element) => started.filter((run) => run.element === element);
     try {
@@ -7201,7 +7185,8 @@ describe("the one status row", () => {
 
       expect(railStatus().hidden).toBe(false);
       expect(movesOn(railStatus())[0].keyframes[0]).toEqual({ height: "0px", opacity: 0 });
-      expect(movesOn(railStatusLead())[0].keyframes[0]).toEqual({ width: "0px", opacity: 0 });
+      expect(movesOn(railRuntime())[0].keyframes[0]).toEqual({ width: "0px", opacity: 0 });
+      expect(movesOn(railStatusLead())).toEqual([]);
       // The git facts are not a box that grows: their characters cascade in one
       // at a time, so nothing animates the group itself.
       expect(movesOn(railStatusGit())).toEqual([]);
@@ -7213,7 +7198,8 @@ describe("the one status row", () => {
       await pushFeed({ items: [], projects: [] });
       await settleMotion();
 
-      expect(movesOn(railStatusLead())[0].keyframes[1]).toEqual({ width: "0px", opacity: 0 });
+      expect(movesOn(railRuntime())[0].keyframes[1]).toEqual({ width: "0px", opacity: 0 });
+      expect(railRuntime().hidden).toBe(true);
       expect(railStatusGit().textContent).toBe("");
       expect(movesOn(railStatus())[0].keyframes[1]).toEqual({ height: "0px", opacity: 0 });
       expect(railStatus().hidden).toBe(true);
@@ -7221,43 +7207,26 @@ describe("the one status row", () => {
       stopRecordingAnimations();
     }
   });
-
-  it("scrolls the pills in the room between the lead and the git facts, with no bar to show for it", async () => {
-    await mount();
-    expect(railStatusPills().className).toContain("scrollstrip");
-    const stripRule = shellCss.match(/\.scrollstrip \{[^}]*\}/)[0];
-    expect(stripRule).toMatch(/overflow-x:auto/);
-    expect(stripRule).toMatch(/scrollbar-width:none/);
-    expect(shellCss).toMatch(/\.scrollstrip::-webkit-scrollbar \{[^}]*display:none/);
-    expect(shellCss.match(/\.rail-status-pills \{[^}]*\}/)[0]).toMatch(/mask-image:linear-gradient/);
-  });
 });
 
-describe("the viewer above the conversation footer", () => {
-  it("is anchored inside the footer so opening it cannot reflow the transcript", async () => {
+describe("the activity panel under the conversation's header", () => {
+  it("overlays the transcript from a host of its own, so opening it cannot reflow it", async () => {
     payload = branchRow({
       agents: [agent({ surfaces: { shells: [{ id: "sh-1", description: "cargo test", state: "running", tail: [] }] } })],
     });
     await mount();
 
-    expect([...panel().children].map((child) => child.className)).toEqual([
-      "rail-head",
-      "rail-body",
-      "rail-footer",
-    ]);
-    expect(panel().querySelector(".rail-footer > .rail-surfaces-viewer")).not.toBeNull();
-    expect(railHost().querySelector("#rail-surfaces-viewer").hidden).toBe(true);
+    const [head, activity, body, footer] = panel().children;
+    expect(panel().children).toHaveLength(4);
+    expect(head.classList.contains("rail-head")).toBe(true);
+    expect(activity).toBe(activityPanel());
+    expect(body.classList.contains("rail-body")).toBe(true);
+    expect(footer.classList.contains("rail-footer")).toBe(true);
+    expect(activityPill("shells").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("is an independently scrolling popover anchored above the footer", () => {
-    const viewerRule = shellCss.match(/\.rail-surfaces-viewer \{[^}]*\}/)[0];
-    const footerRule = shellCss.match(/\.rail-footer \{[^}]*\}/)[0];
-    expect(footerRule).toMatch(/position:absolute/);
-    expect(viewerRule).toMatch(/position:absolute/);
-    expect(viewerRule).toMatch(/bottom:100%/);
-    expect(viewerRule).toMatch(/max-height:min\(46vh, 420px\)/);
-    expect(viewerRule).toMatch(/overflow:hidden/);
-    expect(shellCss).toMatch(/\.surface-popover-body \{[^}]*overflow-y:auto/);
+  it("leaves the footer laid over the transcript", () => {
+    expect(shellCss.match(/\.rail-footer \{[^}]*\}/)[0]).toMatch(/position:absolute/);
   });
 });
 

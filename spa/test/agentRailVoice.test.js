@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+// A voice message in the conversation panel: what is posted, what stays in the
+// box, and where a recording is kept while the reader is elsewhere.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { fakeRecorder, mockVoiceBrowser, READY, RECORDING } from "./voiceRecorderFake.js";
+
+globalThis.indexedDB = new IDBFactory();
+globalThis.IDBKeyRange = IDBKeyRange;
+
+const recorders = [];
+vi.mock("../src/core/voiceRecorder.js", async (original) => ({
+  ...await original(),
+  createVoiceRecorder: () => { recorders.push(fakeRecorder()); return recorders.at(-1); },
+}));
+vi.mock("../src/core/taskFeed.js", () => ({
+  subscribeFeed: () => () => {}, startFeed: () => {}, stopFeed: () => {}, refreshFeed: async () => [],
+}));
+vi.mock("../src/core/inboxView.js", () => ({
+  markSeen: async () => {}, noteSelfAction: async () => {}, mountInboxList: () => {}, inboxListRouteChanged: () => {},
+}));
+const notifyError = vi.fn();
+vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(...args), notifySuccess: () => {} }));
+
+const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
+const { createChatRepository } = await import("../src/core/chatRepository.js");
+const { provisionalThreadItem } = await import("../src/core/thread.js");
+const { wipeCache, writeCached } = await import("../src/core/localCache.js");
+const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
+const { scopeFor } = await import("../src/core/cacheScope.js");
+const { writeRailThread, writeRailWorkItem } = await import("./railCacheFixture.js");
+
+const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
+const VOICE = { name: "voice-message.webm", path: "/store/voice", mime: "audio/webm", size: 5 };
+const CATALOG = { default_provider: "codex", providers: [{ id: "codex", label: "Codex", efforts: [], models: [
+  { id: "astra", label: "Astra", audio_input: true }, { id: "sol", label: "Sol" },
+] }] };
+
+const branchRow = (agentOver = {}) => ({
+  kind: "branch", project_id: "p1", branch: "build/login", run_id: "run-3", worktree_id: "wt-3",
+  agents: [{ id: "ag-1", ordinal: 1, provider: "codex", model: "astra", state: "live", unread_count: 0, working: false, ...agentOver }],
+  run: { run_id: "run-3", thread: { items: [], sessions: [] } },
+});
+
+let rail, repository, calls;
+const call = async (method, params) => {
+  calls.push({ method, params });
+  if (method === "models.list") return CATALOG;
+  if (method === "thread.attach") return VOICE;
+  if (method === "thread.post") return { posted_sequence: 7 };
+  return {};
+};
+const posts = () => calls.filter(({ method }) => method === "thread.post");
+const composer = () => document.querySelector("#railinput");
+const send = () => document.querySelector("#railsend");
+const recorder = () => recorders.at(-1);
+const type = (text) => { composer().value = text; composer().dispatchEvent(new Event("input", { bubbles: true })); };
+
+const mount = async () => {
+  rail = mountAgentRail(document.getElementById("agent-rail"), {
+    kind: "branch", deviceId: "dev-1", projectId: "p1", branch: "build/login",
+    cacheScope: scopeFor("dev-1"), chatRepository: repository, call,
+  });
+  await vi.waitFor(() => expect(recorders.length).toBeGreaterThan(0));
+};
+const open = async (row = branchRow()) => { await writeRailWorkItem(row); await mount(); };
+
+beforeEach(async () => {
+  document.body.innerHTML = bodyHtml;
+  HTMLElement.prototype.scrollTo = vi.fn();
+  localStorage.clear();
+  resetAgentRailMemory();
+  await wipeCache();
+  await writeCached(deviceModelsAddress("dev-1"), CATALOG);
+  mockVoiceBrowser();
+  recorders.length = 0;
+  calls = [];
+  notifyError.mockClear();
+  repository = createChatRepository({ scope: scopeFor("dev-1"), call });
+});
+afterEach(() => {
+  rail?.dispose();
+  rail = null;
+  repository.dispose();
+});
+
+describe("a voice message in the conversation", () => {
+  it("posts the recording on its own and leaves the typed words in the box", async () => {
+    await open();
+    type("half a thought");
+    recorder().move(READY);
+    await vi.waitFor(() => expect([send().dataset.action, send().disabled]).toEqual(["send", false]));
+    send().click();
+
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].params).toMatchObject({ entity_id: "run-3", agent_id: "ag-1", body: "" });
+    expect(posts()[0].params.attachments.map(({ path }) => path)).toEqual([VOICE.path]);
+    expect(composer().value).toBe("half a thought");
+    expect(recorder().state().phase).toBe("idle");
+  });
+
+  it("keeps a recording its agent cannot listen to, and does not offer to send it", async () => {
+    await open(branchRow({ model: "sol" }));
+    recorder().move(READY);
+    await vi.waitFor(() => expect(send().getAttribute("aria-label")).toBe("Sol can’t listen to recordings."));
+    expect(send().disabled).toBe(true);
+    send().click();
+    expect(posts()).toEqual([]);
+    expect(recorder().state().phase).toBe("ready");
+  });
+
+  it("finds the recording again on coming back to the conversation", async () => {
+    await open();
+    const first = recorder();
+    first.move(READY);
+    rail.dispose();
+    document.body.innerHTML = bodyHtml;
+    await mount();
+
+    await vi.waitFor(() => expect(document.querySelector("#rail-composer [data-voice=play]")).toBeTruthy());
+    expect(recorders).toEqual([first]);
+  });
+
+  it("refuses to bring a failed message back while a recording stands in the box", async () => {
+    await open();
+    await writeRailThread("run-3", "ag-1", { items: [provisionalThreadItem({
+      operationId: "failed-post", deliveryStatus: "failed", message: { body: "tighten the login flow" },
+    })] });
+    const edit = () => document.querySelector('#rail-body [data-thread-post-action="edit-failed"]');
+    await vi.waitFor(() => expect(edit()).toBeTruthy());
+    recorder().move(RECORDING);
+    edit().click();
+
+    await vi.waitFor(() => expect(JSON.stringify(notifyError.mock.calls)).toContain("Send or discard the recording"));
+    expect(edit()).toBeTruthy();
+    expect(composer().value).toBe("");
+    expect(recorder().state().phase).toBe("recording");
+  });
+});

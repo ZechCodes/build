@@ -414,15 +414,15 @@ describe("the conversation header's menu", () => {
 
 describe("the agent's goal and observed checklist", () => {
   const checklistPill = () => {
-    const pill = panel().querySelector('[data-surface-kind="checklist"]');
+    const pill = panel().querySelector('[data-floating-panel="checklist"]');
     if (!pill) throw new Error("the Tasks pill is not drawn yet");
     return pill;
   };
   /** Presses the Tasks pill once it is drawn, from a viewer that is shut: a
    *  press on an open one closes it. */
   const openTasks = async () => {
-    const pill = await painted(() => panel().querySelector('[data-surface-kind="checklist"]'));
-    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    const pill = await painted(() => panel().querySelector('[data-floating-panel="checklist"]'));
+    expect(pill.getAttribute("aria-expanded")).toBe("false");
     pill.click();
   };
   const observed = () => ({
@@ -449,8 +449,8 @@ describe("the agent's goal and observed checklist", () => {
     await mount();
 
     expect(panel().querySelector(".agent-observation-checklist")).toBe(null);
-    const tasks = panel().querySelector('[data-surface-kind="checklist"]');
-    expect(tasks.textContent).toContain("Todos");
+    const tasks = panel().querySelector('[data-floating-panel="checklist"]');
+    expect(tasks.getAttribute("aria-label")).toBe("Todos, 0/1");
     expect(tasks.textContent).toContain("0/1");
   });
 
@@ -715,14 +715,12 @@ describe("collapsing the panel a surface stands over", () => {
 });
 
 describe("the overlay's own height", () => {
-  it("is a modal, not the rail's capped viewer region", async () => {
+  it("is a modal, not the activity panel's capped region", async () => {
     await mount();
     menuCaret().click();
     menuItem(SHELL_ENTRY_KIND).click();
 
-    expect(overlay().closest(".rail-surfaces-viewer")).toBe(null);
-    expect(shellCss).toMatch(/\.rail-surfaces-viewer\s*\{[^}]*max-height:min\(46vh, 420px\)/);
-    expect(shellCss).toMatch(/\.surface-popover-body\s*\{[^}]*overflow-y:auto/);
+    expect(overlay().closest(".floating-panels")).toBe(null);
     expect(shellCss).not.toContain(".modal-surface");
     expect(appCss).toMatch(/\.modal\.modal-surface\s*\{[^}]*max-height/);
     expect(appCss).toMatch(/\.modal-surface\s+\.surface-overlay-body\s*\{[^}]*overflow-y:auto/);
@@ -735,7 +733,7 @@ describe("the overlay's own height", () => {
 describe("a Build agent on the rail's own branch", () => {
   const withWorker = () => {
     const row = branchRow();
-    // Working, so the Agents pill stands on the status row to be pressed.
+    // Working, so the Agents pill stands under the header to be pressed.
     row.agents.push({ ...row.agents[0], id: "ag-2", ordinal: 2, name: "Login fixer", created_by: "ag-1", working: true, surfaces: null });
     return row;
   };
@@ -743,8 +741,8 @@ describe("a Build agent on the rail's own branch", () => {
   /** Presses the Agents pill once the lineage read draws it, from a panel
    *  that is shut, and waits for the one Build agent's row. */
   const openAgents = async () => {
-    const pill = await painted(() => panel().querySelector(`[data-surface-kind="${AGENT_ENTRY_KIND}"]`));
-    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    const pill = await painted(() => panel().querySelector(`[data-floating-panel="${AGENT_ENTRY_KIND}"]`));
+    expect(pill.getAttribute("aria-expanded")).toBe("false");
     pill.click();
     await painted(() => buildAgentRows().length === 1);
     expect(buildAgentRows()).toHaveLength(1);

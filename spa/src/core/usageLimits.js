@@ -212,8 +212,7 @@ function paintBanners(panel, limits, now) {
     strip = document.createElement("div");
     strip.className = "usage-limit-banners";
     strip.setAttribute("role", "status");
-    const body = panel.querySelector(":scope > .rail-body");
-    panel.insertBefore(strip, body);
+    panel.querySelector(":scope > .rail-head").after(strip);
   }
   const html = limits.map((limit) => bannerHtml(limit, now)).join("");
   if (strip.dataset.painted === html) return;

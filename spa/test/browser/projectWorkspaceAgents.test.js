@@ -252,7 +252,7 @@ it("updates visible parent and child clocks while both child conversations stay 
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath, { scoped: true, activity: true });
     await selectWithKeyboard(page, "project-pin");
-    await page.locator('[data-surface-kind="subagents"]').click();
+    await page.locator('[data-floating-panel="subagents"]').click();
     const parentClock = page.locator(".rail-status-working .rail-status-text");
     const clock = (id) => page.locator(`[data-build-agent="${id}"] [data-running-since]`);
     const workerClock = clock("project-worker");

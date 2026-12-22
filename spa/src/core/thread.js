@@ -3180,13 +3180,15 @@ export function wireThreadComposer(root, {
   });
 
   /** Run one press of the button to its end. A second press waits for it: the
-   *  keyboard path has no disabled gate of its own. */
+   *  keyboard path has no disabled gate of its own. Work handed over at once
+   *  ends within the press, so the next message is never turned away. */
   const attempt = async (work) => {
     submitting = true;
     paintAction();
     let failed = () => {};
     try {
-      await work();
+      const pending = work();
+      if (pending) await pending;
     } catch (error) {
       // The text and the files stay put: a failed send must never cost the user
       // their words, and re-picking the files would be worse.
@@ -3197,12 +3199,16 @@ export function wireThreadComposer(root, {
     failed();
   };
 
-  const sendDraft = async () => {
-    await onSubmit(input.value.trim(), tray ? tray.attachments() : []);
+  const clearDraft = () => {
     if (!submissionOwnsDraft) writeDraft("");
     input.value = "";
     fitToText();
     tray?.clear();
+  };
+
+  const sendDraft = () => {
+    const sent = onSubmit(input.value.trim(), tray ? tray.attachments() : []);
+    return sent?.then ? sent.then(clearDraft) : clearDraft();
   };
 
   const submit = () => {

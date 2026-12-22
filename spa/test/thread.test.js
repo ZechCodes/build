@@ -860,6 +860,43 @@ describe("thread composer wiring", () => {
     expect(host.querySelector("#planthreadsend").textContent).toBe("Send");
   });
 
+  it("takes the next message in the same moment when a send is handed over at once", () => {
+    const host = mount();
+    const sent = [];
+    wireThreadComposer(host, {
+      ids: { input: "planthreadinput", send: "planthreadsend", hint: "planthreadhint" },
+      readDraft: () => "",
+      writeDraft: () => {},
+      onSubmit: (body) => { sent.push(body); },
+    });
+    const input = host.querySelector("#planthreadinput");
+    for (const body of ["first", "second"]) {
+      input.value = body;
+      input.dispatchEvent(new Event("input"));
+      host.querySelector("#planthreadsend").click();
+      expect(input.value).toBe("");
+    }
+    expect(sent).toEqual(["first", "second"]);
+  });
+
+  it("keeps the text and reports it when handing the message over throws", () => {
+    const host = mount();
+    const errors = [];
+    wireThreadComposer(host, {
+      ids: { input: "planthreadinput", send: "planthreadsend", hint: "planthreadhint" },
+      readDraft: () => "",
+      writeDraft: () => {},
+      onSubmit: () => { throw new Error("no recipient"); },
+      onError: (error) => errors.push(error.message),
+    });
+    const input = host.querySelector("#planthreadinput");
+    input.value = "keep me";
+    cmdEnter(input);
+    expect(errors).toEqual(["no recipient"]);
+    expect(input.value).toBe("keep me");
+    expect(host.querySelector("#planthreadsend").disabled).toBe(false);
+  });
+
   it("restores the composer and keeps the text when the send fails", async () => {
     const host = mount();
     wireThreadComposer(host, {

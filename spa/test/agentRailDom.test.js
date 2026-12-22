@@ -6837,6 +6837,9 @@ describe("sending to an agent that is already there", () => {
     await vi.waitFor(() => expect(timeline().textContent).toContain("look at the login flow"));
     expect(timeline().querySelector('[data-delivery-status="sending"]').textContent).toBe("Sending");
     expect(composer().value).toBe("");
+    // The box is free though the RPC is not: only its emptiness holds Send.
+    expect(railHost().querySelector("#railsend").disabled).toBe(true);
+    typeMessage("and the logout one");
     expect(railHost().querySelector("#railsend").disabled).toBe(false);
     expect(callsTo("thread.post")).toHaveLength(1);
 
@@ -7138,7 +7141,7 @@ describe("the one status row", () => {
   });
 
   it("keeps the clock's digits fixed in width so a tick never nudges what is beside it", () => {
-    const clockRule = shellCss.match(/\.rail-status-text \{[^}]*\}/);
+    const clockRule = shellCss.match(/^\.rail-status-text \{[^}]*\}/m);
     expect(clockRule).not.toBe(null);
     expect(clockRule[0]).toContain("font-variant-numeric:tabular-nums");
     expect(clockRule[0]).toContain("min-width:5ch");

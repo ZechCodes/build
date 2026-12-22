@@ -20,17 +20,17 @@ for (const width of [390, 1280]) {
         await page.route("**/app/downloads", (route) => route.fulfill({ json: downloadsPayload() }));
         await mountLayout(page, body, { basePath });
         await loadBrowserModules(page, {
-          gate: "src/views/gate.js", settings: "src/views/settingsModal.js",
+          gate: "src/views/gate.js",
           app: "src/app.js", cache: "src/core/localCache.js",
         }, basePath);
         await page.evaluate(async ({ theme, surface, devices }) => {
           document.documentElement.dataset.theme = theme;
-          const { gate, settings, app, cache } = window.__layoutModules;
+          const { gate, app, cache } = window.__layoutModules;
           if (surface === "welcome") await gate.boot();
           else {
             await cache.writeCached(cache.DEVICES_ADDRESS, devices);
-            Object.assign(app.App, { devices, gated: false, route: { name: "account", page: "settings" } });
-            settings.renderSettingsModal();
+            Object.assign(app.App, { devices, gated: false, route: { name: "account", page: "settings", section: "account" } });
+            app.render();
           }
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }, { theme, surface, devices });

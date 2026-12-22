@@ -33,11 +33,12 @@ const ACCOUNT_BLURB =
  *  ids, or a `label for` points at the other panel's control. */
 export function harnessDefaultsPanelHtml({
   prefix = "def",
+  heading = "h3",
   title = "🤖 Browser agent defaults",
   blurb = ACCOUNT_BLURB,
 } = {}) {
   return `<div class="panel" data-harness-defaults="${esc(prefix)}">
-      <h3>${esc(title)}</h3>
+      <${heading}>${esc(title)}</${heading}>
       <div class="dim" style="font-size:13px;margin-bottom:10px">${esc(blurb)}</div>
       <div id="${esc(prefix)}harnesses"><span class="dim" style="font-size:13px">loading…</span></div>
       <div class="field" style="max-width:340px;margin-top:12px">

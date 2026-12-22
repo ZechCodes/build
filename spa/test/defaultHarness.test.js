@@ -376,7 +376,7 @@ describe("the account page's creation defaults", () => {
     globalThis.fetch = vi.fn(async () => { throw new Error("no network in tests"); });
     const { App } = await import("../src/app.js");
     const { adoptBridgeSelection, adoptDeviceSession } = await import("../src/core/deviceContexts.js");
-    const { renderSettings } = await import("../src/views/settings.js");
+    const { mountAppSettingsCategory } = await import("./appSettingsMount.js");
     const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
     const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
     App.devices = [{ id: "dev-1", name: "Laptop", status: "online", fingerprint: "dev-1-fingerprint" }];
@@ -386,7 +386,7 @@ describe("the account page's creation defaults", () => {
     bridge.call = vi.fn(() => new Promise(() => {}));
     adoptBridgeSelection(adoptDeviceSession(sessionAnswering(bridge)), { version: "2.0.0" }, null); // landed and greeted
 
-    await renderSettings();
+    await mountAppSettingsCategory(App, "new-work");
     await vi.waitFor(() => expect([...document.querySelector("#defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex"]));
     await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("models.list"));
   }, 30000);
@@ -401,7 +401,7 @@ describe("the account page's creation defaults", () => {
     });
     const { App } = await import("../src/app.js");
     const { adoptBridgeSelection, adoptDeviceSession } = await import("../src/core/deviceContexts.js");
-    const { renderSettings } = await import("../src/views/settings.js");
+    const { mountAppSettingsCategory } = await import("./appSettingsMount.js");
     bridge.call = vi.fn(async (method) => (method === "models.list" ? CATALOG : {}));
     const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
     App.devices = [{ id: "dev-1", name: "Laptop", status: "online", fingerprint: "dev-1-fingerprint" }];
@@ -409,7 +409,7 @@ describe("the account page's creation defaults", () => {
     App.selectedDeviceId = "dev-1";
     adoptBridgeSelection(adoptDeviceSession(sessionAnswering(bridge)), { version: "2.0.0" }, null); // landed and greeted
 
-    await renderSettings();
+    await mountAppSettingsCategory(App, "new-work");
     await vi.waitFor(() => expect([...document.getElementById("defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex"]));
 
     const defaults = document.getElementById("defprovider");

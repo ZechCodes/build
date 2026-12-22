@@ -19,13 +19,13 @@ describe("agent conversation headers", () => {
         agent,
         provider: agent.provider,
         heading: { text: "Bridge roll and #564" },
-        watch: { watching: true, watchers: 1, pending: false },
       });
 
       expect(host.querySelector(".rail-who-name").textContent).toBe("Build");
       expect(host.querySelector(".rail-who-work").textContent).toBe("Bridge roll and #564");
       expect(host.querySelector(".rail-harness-icon")).not.toBeNull();
-      expect(host.querySelector(".rail-watch")).not.toBeNull();
+      // Watch lives in the ⋮ menu now (#203), not on the head.
+      expect(host.querySelector(".rail-watch")).toBeNull();
       expect(host.querySelector(".pinbtn")).not.toBeNull();
       expect(host.querySelector(".agent-model-badge")).toBeNull();
       expect(host.textContent).not.toContain(agent.label);
@@ -49,22 +49,29 @@ describe("the head a conversation is given", () => {
     expect(head.querySelector("[data-chat-open-project]")).toBeNull();
   });
 
-  it("keeps every control it had, in the order it had them", () => {
-    const head = paint({ removable: true, watch: { watching: true, watchers: 1, pending: false } });
+  it("keeps the controls it still carries, in the order it had them", () => {
+    const head = paint({ removable: true });
     const order = [...head.querySelectorAll(".rail-tui, .rail-remove, .rail-watch, .pinbtn")]
       .map((control) => control.className.split(" ").find((name) => /^(rail-tui|rail-remove|rail-watch|pinbtn)$/.test(name)));
-    expect(order).toEqual(["rail-tui", "rail-remove", "rail-watch", "pinbtn"]);
+    expect(order).toEqual(["rail-tui", "rail-remove", "pinbtn"]);
   });
 
-  it("says where the conversation is and opens its page, from the place the rail hands it", () => {
+  it("names the project in the bar and the scope under the topic, each a link to its page", () => {
     const head = paint({
-      place: { layout: "single", hosted: true, scope: { kind: "workspace", label: "mint-agent" }, crumbs: ["Build", "mint-agent"], openHref: "#/project/p1/workspace/w1/changes?agent=a1" },
+      place: {
+        layout: "single", hosted: true,
+        scope: { kind: "workspace", label: "mint-agent", href: "#/project/p1/workspace/w1/changes?agent=a1" },
+        project: { name: "Build", href: "#/project/p1" },
+      },
     });
     expect(head.dataset.chatHeader).toBe("single");
     expect(head.querySelector("[data-chat-back]")).not.toBeNull();
-    expect([...head.querySelectorAll(".chat-head-crumb")].map((crumb) => crumb.textContent)).toEqual(["Build", "mint-agent"]);
-    expect(head.querySelector(".chat-head-scope").textContent.trim()).toBe("mint-agent");
-    expect(head.querySelector("a[data-chat-open-project]").getAttribute("href")).toBe("#/project/p1/workspace/w1/changes?agent=a1");
+    expect([...head.querySelectorAll(".chat-head-crumb")].map((crumb) => crumb.textContent)).toEqual(["Build"]);
+    expect(head.querySelector(".chat-head-project").getAttribute("href")).toBe("#/project/p1");
+    const scope = head.querySelector(".chat-head-scope");
+    expect(scope.textContent.trim()).toBe("mint-agent");
+    expect(scope.getAttribute("href")).toBe("#/project/p1/workspace/w1/changes?agent=a1");
+    expect(head.querySelector("[data-chat-open-project]")).toBeNull();
   });
 
   it("leaves a list's head the one row it was", () => {

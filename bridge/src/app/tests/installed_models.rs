@@ -35,12 +35,14 @@ impl CliProbe for InstalledClis {
                 version: version("0.155.1"),
                 listed: Some(vec![
                     ListedModel {
+                        resolved_id: None,
                         id: "gpt-6-sol".into(),
                         label: "GPT-6-Sol".into(),
                         hidden: false,
                         efforts: vec!["low".into(), "ultra".into()],
                     },
                     ListedModel {
+                        resolved_id: None,
                         id: "gpt-reserve".into(),
                         label: "GPT-Reserve".into(),
                         hidden: true,

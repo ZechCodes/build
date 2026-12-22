@@ -60,6 +60,10 @@ LOCATION_UNQUOTED_PATH_PREFIX = re.compile(
 )
 LOCATION_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
 CARGO_BUILD_PATH = re.compile(r"/\.buildctl-build-[^/\s]+/(?:source|target)(?=/)")
+HEAVY_BUILD_DIAGNOSTIC_LINE = re.compile(
+    r"(?m)^(?:heavy-build|[^:\n]*heavy-build\.sh|"
+    r"cp|df|dirname|findmnt|flock|mkdir|nice|realpath|sed|sh):[^\n]*"
+)
 
 
 def diagnostic_state_path_pattern(roots):
@@ -142,6 +146,23 @@ def diagnostic_state_path_spans(text, state_path, *, cargo):
         yield diagnostic_path_span(text, root.start(), line_end, root if cargo else None)
 
 
+def heavy_build_path_spans(text):
+    """Apply broad path masking to the gate and its staging commands."""
+    lines = HEAVY_BUILD_DIAGNOSTIC_LINE.finditer(text)
+    line = next(lines, None)
+    if line is None:
+        return
+    for start, stop in merge(
+        diagnostic_quoted_path_spans(text, None), diagnostic_unquoted_path_spans(text),
+    ):
+        while line is not None and start >= line.end():
+            line = next(lines, None)
+        if line is None:
+            return
+        if start >= line.start():
+            yield start, stop
+
+
 def diagnostic_location_spans(text, *, state_roots=(), cargo=False):
     # Prefer the earliest location. For example, a slash inside a quoted path
     # starts no separate unquoted path that would consume the diagnostic suffix.
@@ -151,7 +172,7 @@ def diagnostic_location_spans(text, *, state_roots=(), cargo=False):
         diagnostic_url_spans(text),
         diagnostic_quoted_path_spans(text, state_path if cargo else None),
         diagnostic_state_path_spans(text, state_path, cargo=cargo),
-        () if cargo else diagnostic_unquoted_path_spans(text),
+        heavy_build_path_spans(text) if cargo else diagnostic_unquoted_path_spans(text),
     ):
         if start >= end:
             end = stop

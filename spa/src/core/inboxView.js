@@ -92,7 +92,7 @@ export function setInboxView(next) {
 /** What the Inbox groups: every machine's rows. It narrows them itself. */
 const inboxFeed = () => ({
   projects: wholeFeed.projects || [], workspaces: wholeFeed.workspaces || [], items: wholeFeed.items || [],
-  runs: wholeFeed.runs || [], tasks: everyWatchedTaskRow({ includeFinished: true }),
+  runs: wholeFeed.runs || [], devices: wholeFeed.devices || {}, tasks: everyWatchedTaskRow({ includeFinished: true }),
 });
 
 const followInboxTasks = () => watchedTasks?.follow(wholeFeed.projects || []);

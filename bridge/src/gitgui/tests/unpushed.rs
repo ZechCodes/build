@@ -396,3 +396,51 @@ fn an_unpushed_read_can_leave_the_patch_behind() {
     assert_eq!(light["diff_key"], whole["diff_key"]);
     assert_eq!(light["base"], whole["base"]);
 }
+
+#[test]
+fn an_unchanged_checkout_is_summarized_without_counting_its_lines_again() {
+    use crate::diff::spy::{let_the_clock_tick, line_counts_in, once_settled};
+
+    let dir = tempfile::tempdir().unwrap();
+    let clone = clone_of_an_origin_carrying_feature_x(dir.path());
+    write(&clone, "untracked.txt", "one\n");
+
+    once_settled(|| {
+        let first = work_summary(&clone).unwrap();
+        assert_eq!((first.additions, first.pushes), (1, 0));
+
+        git_ok(&clone, &["commit", "-q", "--allow-empty", "-m", "no files"]);
+        let (second, counts) = line_counts_in(|| work_summary(&clone).unwrap());
+        assert_eq!(counts, 0, "an unchanged checkout was counted again");
+        assert_eq!(second.additions, 1);
+        assert_eq!(second.pushes, 1, "the commit count is read every time");
+
+        let_the_clock_tick();
+        write(&clone, "untracked.txt", "one\ntwo\n");
+        let (third, counts) = line_counts_in(|| work_summary(&clone).unwrap());
+        assert_eq!(counts, 1);
+        assert_eq!(third.additions, 2);
+    });
+}
+
+/// The summary counts the lines its patch shows. An untracked file marked as
+/// not diffable shows none, though the run counts read its lines off disk.
+#[test]
+fn a_summary_counts_an_untracked_file_as_its_patch_shows_it() {
+    use crate::diff::spy::once_settled;
+
+    let dir = tempfile::tempdir().unwrap();
+    let clone = clone_of_an_origin_carrying_feature_x(dir.path());
+    write(&clone, ".gitattributes", "*.lock -diff\n");
+    git_ok(&clone, &["add", "."]);
+    git_ok(&clone, &["commit", "-q", "-m", "attributes"]);
+    write(&clone, "deps.lock", "one\ntwo\n");
+
+    once_settled(|| {
+        // A count taken for another surface must not be handed to this one.
+        crate::diff::stat_against_base(&clone, "origin/main").unwrap();
+        for _ in 0..2 {
+            assert_eq!(work_summary(&clone).unwrap().additions, 1);
+        }
+    });
+}

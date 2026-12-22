@@ -10,6 +10,7 @@
 // `agent.add` carries no `made_by_agent`, so the bridge watches the new
 // conversation for the user: it lands in the watched inbox from creation.
 
+import { normalizedAgentName } from "./agentName.js";
 import { conversationRoute } from "./router.js";
 import { AGENT_PLACEMENTS } from "./inboxCreateModel.js";
 
@@ -54,7 +55,7 @@ const OWNERS = Object.freeze({
 export async function createInboxAgent({ call, project, draft, capabilities, creationId, onWorkspaceCreated = null }) {
   const findOwner = OWNERS[draft.placement] || OWNERS[AGENT_PLACEMENTS.project];
   const owner = await findOwner({ call, project, draft, capabilities, onWorkspaceCreated });
-  const name = String(draft.name || "").trim();
+  const name = normalizedAgentName(draft.name);
   const added = await call("agent.add", {
     entity_id: owner.entityId,
     creation_id: creationId,

@@ -471,6 +471,15 @@ describe("the workspace toolbar", () => {
     expect(row.querySelector(".md").textContent).toBe("Failed: directory exists");
   });
 
+  it("says a recovery-blocked workspace needs recovery, in the rail row's words", async () => {
+    await standOnWorkspace();
+    workshopHolds({ p1: [payments, { ...payments, id: "ws-2", workspace_id: "ws-2", name: "prototype", status: "recovery_blocked" }] });
+    toolbarRouteChanged();
+    await flush();
+    const row = (await openJump("workspace")).querySelector('[data-workspace="dev-1/ws-2"]');
+    expect(row.querySelector(".md").textContent).toBe("Needs manual recovery");
+  });
+
   it("goes to the workspace you pick", async () => {
     await standOnWorkspace();
     const sandbox = { ...payments, id: "ws-2", workspace_id: "ws-2", name: "prototype", directories: [] };

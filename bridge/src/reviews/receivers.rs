@@ -338,6 +338,10 @@ pub(crate) fn git(repository: &Path, args: &[&str]) -> Result<String, String> {
 mod tests;
 
 #[cfg(test)]
+#[path = "receivers/refs_tests.rs"]
+mod refs_tests;
+
+#[cfg(test)]
 #[path = "receivers/initialization_tests.rs"]
 mod initialization_tests;
 

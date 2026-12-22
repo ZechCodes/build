@@ -18,7 +18,8 @@ import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core
 // (sheets/projectSettings.js) is opened, so nothing here asks which device.
 
 import { $ } from "../dom.js";
-import { esc } from "../core/text.js";
+import { esc, workspaceRecoveryReason, workspaceRecoveryText } from "../core/text.js";
+import { workspaceRecoveryBlocked } from "../core/workspaceModel.js";
 import { confirmAction } from "../core/confirm.js";
 import { notifyError } from "../core/notify.js";
 import { harnessDefaultsPanelHtml, mountHarnessDefaults } from "../core/harnessDefaults.js";
@@ -40,15 +41,23 @@ const PREFIX = "wsdef";
 const DEFAULTS_BLURB =
   "What a new agent in THIS workspace starts on. Anything left blank falls through to your account-wide defaults in Settings.";
 
+/** Controls that change the workspace's own record, shut together while the
+ *  bridge is holding it for manual recovery. */
+const recordControlsHtml = (html) => `<fieldset class="workspace-changes-allowed" data-record-controls>${html}</fieldset>`;
+
+const recoveryNoteHtml = () =>
+  `<p class="warn" id="wsrecovery" role="status" hidden><strong>${workspaceRecoveryText}.</strong> ${esc(workspaceRecoveryReason)} It can't be renamed, changed or deleted here.</p>`;
+
 const nameFieldHtml = (name) => `
-    <div class="field">
+    ${recoveryNoteHtml()}
+    ${recordControlsHtml(`<div class="field">
       <label for="wslabel">Workspace label</label>
       <input id="wslabel" style="width:100%" value="${esc(name || "")}" ${fieldTraits("identifier")} />
       <div class="dim">What this workspace is called in Build. The folder on disk and the branches inside it keep the names they were cut with.</div>
-    </div>
+    </div>`)}
     <div class="row">
       <button class="btn" id="wscancel">Close</button>
-      <button class="btn primary" id="wssave" style="margin-left:auto" disabled>Save name</button>
+      ${recordControlsHtml('<button class="btn primary" id="wssave" style="margin-left:auto" disabled>Save name</button>')}
     </div>
     <div class="adderr" id="wserr" role="alert"></div>`;
 
@@ -109,30 +118,48 @@ const dangerZoneHtml = () => `
       <button class="btn danger" id="wsdelete">Delete workspace…</button>
     </section>`;
 
-/** Lock and deletion progress both belong to the mounted control. Feed rows
- * carry the current lock; the sheet's cached detail is the cold fallback. */
-function mountDeletionAvailability(workspace, { sheet, deviceId }) {
+/** What a workspace row says about what may be changed here, each `undefined`
+ *  where the row does not say. */
+const AVAILABILITY_FACTS = Object.freeze({
+  locked: (row) => (typeof row?.locked === "boolean" ? row.locked : undefined),
+  recoveryBlocked: (row) => (row?.status ? workspaceRecoveryBlocked(row) : undefined),
+});
+
+const deletionRefusal = ({ locked, recoveryBlocked }) => {
+  if (recoveryBlocked) return workspaceRecoveryText;
+  return locked ? "Unlock the workspace to delete it" : "";
+};
+
+/** What the workspace's state allows here, and deletion's own progress. Feed
+ * rows carry the current lock and status; the sheet's cached detail is the cold
+ * fallback for whichever of them no feed row has said. */
+function mountAvailability(workspace, { sheet, deviceId }) {
   const button = sheet.querySelector("#wsdelete");
-  const state = { locked: workspace.locked === true, pending: false };
-  let feedKnown = false;
+  const state = { locked: workspace.locked === true, recoveryBlocked: workspaceRecoveryBlocked(workspace), pending: false };
+  const feedKnown = new Set();
+  const refusal = () => deletionRefusal(state);
   const paint = () => {
-    button.disabled = state.locked || state.pending;
-    button.title = state.locked ? "Unlock the workspace to delete it" : "";
+    button.disabled = Boolean(refusal()) || state.pending;
+    button.title = refusal();
+    sheet.querySelector("#wsrecovery").hidden = !state.recoveryBlocked;
+    for (const controls of sheet.querySelectorAll("[data-record-controls]")) controls.disabled = state.recoveryBlocked;
   };
-  const record = watchSettingsRecord(workspaceSettingsAddress(deviceId, workspace.id), (detail) => {
-    if (feedKnown || typeof detail?.locked !== "boolean") return;
-    state.locked = detail.locked;
+  const take = (row, { fromFeed }) => {
+    for (const [fact, read] of Object.entries(AVAILABILITY_FACTS)) {
+      const said = read(row);
+      if (said === undefined || (!fromFeed && feedKnown.has(fact))) continue;
+      if (fromFeed) feedKnown.add(fact);
+      state[fact] = said;
+    }
     paint();
-  }, { owner: sheet.firstElementChild });
+  };
+  const record = watchSettingsRecord(workspaceSettingsAddress(deviceId, workspace.id), (detail) => take(detail, { fromFeed: false }), { owner: sheet.firstElementChild });
   const unwatchFeed = subscribeFeed((feed) => {
     const row = (feed.workspaces || []).find((candidate) => candidate.id === workspace.id && candidate.deviceId === deviceId);
-    if (typeof row?.locked !== "boolean") return;
-    feedKnown = true;
-    state.locked = row.locked;
-    paint();
+    take(row, { fromFeed: true });
   });
   paint();
-  return { state, paint, dispose: () => { record.dispose(); unwatchFeed(); } };
+  return { state, paint, refusal, dispose: () => { record.dispose(); unwatchFeed(); } };
 }
 
 const emptyDirectoryDraft = () => ({ kind: "", path: "", remote: "", name: "" });
@@ -174,7 +201,7 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
   sheet.innerHTML = settingsSheetHtml({
     title: "Workspace settings",
     bodyHtml: `${nameFieldHtml(workspace.name)}
-      ${directoriesHtml()}
+      ${recordControlsHtml(directoriesHtml())}
       ${scopedCompactionEditorHtml({ scope: "workspace", prefix: "workspace-compaction" })}
       ${harnessDefaultsPanelHtml({ prefix: PREFIX, title: "🤖 Agent defaults here", blurb: DEFAULTS_BLURB })}
       ${dangerZoneHtml()}`,
@@ -185,7 +212,7 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
   });
   let disposeDirectories = () => {};
   let disposeCatalog = () => {};
-  const deletion = mountDeletionAvailability(workspace, { sheet, deviceId });
+  const deletion = mountAvailability(workspace, { sheet, deviceId });
   const draft = { name: null, directory: emptyDirectoryDraft() };
   let draftRecord;
   const saveDraft = (debounced = false) => {
@@ -429,13 +456,13 @@ function confirmDeletion(workspace) {
 }
 
 async function deleteWorkspace(workspace, { callRpc, close, onDeleted, storage, deviceId, deletion }) {
-  if (deletion.state.locked || deletion.state.pending) return;
+  if (deletion.refusal() || deletion.state.pending) return;
   const button = $("#wsdelete");
   const error = $("#wserr");
   error.textContent = "";
   deletion.state.pending = true;
   deletion.paint();
-  if (!(await confirmDeletion(workspace)) || deletion.state.locked) {
+  if (!(await confirmDeletion(workspace)) || deletion.refusal()) {
     deletion.state.pending = false;
     deletion.paint();
     button.focus();

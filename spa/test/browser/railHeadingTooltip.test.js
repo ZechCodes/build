@@ -85,7 +85,7 @@ for (const width of [1180, 390]) it(`keeps the ${width}px header and controls st
       };
       const sample = () => ({ text: work.textContent, nameText: head.querySelector(".rail-who-name").textContent,
         name: rect(head.querySelector(".rail-who-name")), harness: rect(head.querySelector(".rail-harness-icon")),
-        watch: rect(head.querySelector(".rail-watch")),
+        menu: rect(head.querySelector(".rail-surface-menu .caret")),
         head: rect(head), work: rect(work),
         nameUnobscured: unobscured(head.querySelector(".rail-who-name")), workUnobscured: unobscured(work) });
       const seen = [sample()];
@@ -109,7 +109,7 @@ for (const width of [1180, 390]) it(`keeps the ${width}px header and controls st
       assert.equal(frame.nameText, "Rail helper", "the agent name never animates");
       assert.equal(frame.nameUnobscured, true, "the name must be visible above the page");
       assert.equal(frame.workUnobscured, true, "the work must be visible above the page");
-      for (const key of ["name", "harness", "watch", "head"]) {
+      for (const key of ["name", "harness", "menu", "head"]) {
         for (const dimension of ["x", "y", "width", "height"]) {
           assert.ok(Math.abs(frame[key][dimension] - samples[0][key][dimension]) <= 1, `${key}.${dimension} shifted`);
         }
@@ -126,7 +126,7 @@ for (const width of [1180, 390]) it(`keeps the ${width}px header and controls st
       };
       const sample = () => ({ text: work.textContent, work: box(work), name: box(head.querySelector(".rail-who-name")),
         harness: box(head.querySelector(".rail-harness-icon")),
-        watch: box(head.querySelector(".rail-watch")), head: box(head) });
+        menu: box(head.querySelector(".rail-surface-menu .caret")), head: box(head) });
       window.__clearSamples = [sample()];
       window.__clearObserver = new MutationObserver(() => { if (work.isConnected) window.__clearSamples.push(sample()); });
       window.__clearObserver.observe(work, { childList: true, characterData: true, subtree: true });
@@ -145,7 +145,7 @@ for (const width of [1180, 390]) it(`keeps the ${width}px header and controls st
     assert.ok(cleared.some((frame) => frame.text === ""), "the fully erased work frame was measured");
     for (const frame of cleared) {
       assert.ok(frame.work.height >= 14, "work line kept its space throughout clearing");
-      for (const key of ["name", "harness", "watch", "head"]) {
+      for (const key of ["name", "harness", "menu", "head"]) {
         for (const dimension of ["x", "y", "width", "height"]) {
           assert.ok(Math.abs(frame[key][dimension] - cleared[0][key][dimension]) <= 1,
             `${key}.${dimension} shifted while clearing`);

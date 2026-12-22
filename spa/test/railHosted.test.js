@@ -151,13 +151,16 @@ describe("a hosted rail", () => {
 });
 
 describe("a hosted rail's head", () => {
-  it("carries Back, the layout menu and Open in project", async () => {
+  it("carries Back, the layout menu and the project's name as a link to its page", async () => {
     await mountRail();
     expect(head().querySelector("[data-chat-back]").getAttribute("aria-label")).toBe("Back to Inbox");
     expect(head().querySelector("[data-layout-menu], [data-chat-layout-menu]")).not.toBeNull();
-    const open = head().querySelector("a[data-chat-open-project]");
-    expect(open.getAttribute("href")).toBe(OWN_HREF);
-    expect(open.hidden).toBe(false);
+    const project = head().querySelector(".chat-head-bar a.chat-head-project");
+    expect(project.textContent).toBe("build");
+    expect(project.getAttribute("href")).toBe(`#/device/${DEVICE_ID}/project/${PROJECT_ID}`);
+    const scope = head().querySelector(".rail-who a.chat-head-scope");
+    expect(scope.dataset.scope).toBe("workspace");
+    expect(scope.getAttribute("href")).toBe(OWN_HREF);
   });
 
   it("carries no pin: where the conversation sits is the layout's to say", async () => {
@@ -184,13 +187,12 @@ describe("a hosted rail's head", () => {
     expect(head().querySelector(":scope > .chat-head-bar:first-child > [data-chat-back]:first-child")).not.toBeNull();
   });
 
-  it("offers Open in project only while the page is somewhere else", async () => {
-    onPage = true;
-    await mountRail();
-    expect(head().querySelector("[data-chat-open-project]").hidden).toBe(true);
-    onPage = false;
-    rail.hostChanged();
-    expect(head().querySelector("[data-chat-open-project]").hidden).toBe(false);
+  it("offers no Open in project: the project and scope names are the way there (#203)", async () => {
+    for (const standing of [true, false]) {
+      onPage = standing;
+      await mountRail();
+      expect(head().querySelector("[data-chat-open-project]")).toBeNull();
+    }
   });
 
   it("keeps one set of controls however often the head is painted", async () => {
@@ -199,7 +201,7 @@ describe("a hosted rail's head", () => {
     await flush();
     rail.hostChanged();
     expect(head().querySelectorAll("[data-chat-back]")).toHaveLength(1);
-    expect(head().querySelectorAll("[data-chat-open-project]")).toHaveLength(1);
+    expect(head().querySelectorAll(".chat-head-project")).toHaveLength(1);
   });
 
   it("leaves a head that forms its own controls as it stands", async () => {

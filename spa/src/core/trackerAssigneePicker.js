@@ -15,11 +15,13 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { assignRefusalText } from "./trackerAssignee.js";
 import {
   assigneeControlHtml,
+  assigneeDraftReshapes,
   draftAssignParams,
   draftStartsWork,
   draftWaitsOnAWorkspace,
   emptyAssigneeDraft,
   readAssigneeDraft,
+  refusesWorkerName,
   wireAssigneeControl,
 } from "./trackerAssigneeControl.js";
 import { fieldTraits } from "./fieldTraits.js";
@@ -146,6 +148,7 @@ export function openAssigneePicker({
       paint();
       return;
     }
+    if (refusesWorkerName(body, state.options, state.draft, PREFIX)) return;
     state.busy = true;
     state.error = "";
     paint();
@@ -176,8 +179,10 @@ export function openAssigneePicker({
       prefix: PREFIX,
       onDraft: (draft) => {
         operationId = null;
+        const reshaped = assigneeDraftReshapes(state.draft, draft);
         state.draft = draft;
-        paint();
+        if (reshaped) paint();
+        else wire();
       },
     });
     const note = body.querySelector(`#${PREFIX}-note`);

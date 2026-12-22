@@ -13,7 +13,8 @@ import { mountWorkspaceRail } from "../core/workspaceRail.js";
 import { shellSelection } from "../core/shell.js";
 import { renderFilesTab } from "./files.js";
 import { workspaceFilesRoots } from "../core/filesRoots.js";
-import { directoryId, selectedDirectory, workspaceDirectoryModel, workspaceScope } from "../core/workspaceModel.js";
+import { directoryId, selectedDirectory, workspaceDirectoryModel, workspaceRecoveryBlocked, workspaceScope } from "../core/workspaceModel.js";
+import { paintWorkspaceRecovery } from "../core/workspaceRecoveryNotice.js";
 import { workspaceLayoutCacheId } from "../core/directoryScope.js";
 import { mountWorkspaceChanges } from "./workspaceChanges.js";
 import { mountWorkspaceGitInitialization } from "../core/workspaceGitInitialization.js";
@@ -122,8 +123,14 @@ async function readWorkspaceResult(state) {
   // rail once the record says it has git — the view is not built again.
   else state.pane?.workspaceMoved?.(workspace);
   state.paintTabs?.();
+  paintRecovery(state);
   state.onWorkspaceCached?.(workspace);
 }
+
+/** The manual-recovery notice, over whichever tab is showing. */
+const paintRecovery = (state) => paintWorkspaceRecovery($("#tabbody"), state.workspace, {
+  onOpenFiles: () => go({ ...App.route, tab: "files" }),
+});
 
 async function writeGitResult(state, sourceId, answer) {
   const address = gitOptionsAddress(state, sourceId);
@@ -342,15 +349,29 @@ function paintGitInitialization(rail, state, sourceId, directory) {
   }
   const canInitialize = directory.is_git === false || git.workspaceNeedsReconciliation || git.sourceGit === false || git.sourceNeedsReconciliation;
   git.needsHost = canInitialize;
-  let initHost = rail.querySelector(".workspace-init-host");
   if (!canInitialize) {
-    state.gitInitialization.get(sourceId)?.controller.dispose();
-    state.gitInitialization.delete(sourceId);
-    initHost?.remove();
+    withdrawGitInitialization(state, sourceId);
     return;
   }
-  initHost = initHost || keepGitInitializationHost(rail, state, sourceId);
+  const initHost = rail.querySelector(".workspace-init-host") || keepGitInitializationHost(rail, state, sourceId);
   initHost.querySelector("[data-init-git]").textContent = gitInitializationLabel(git, directory);
+}
+
+function withdrawGitInitialization(state, sourceId) {
+  const held = state.gitInitialization.get(sourceId);
+  held?.controller.dispose();
+  held?.host.remove();
+  state.gitInitialization.delete(sourceId);
+}
+
+/** A workspace held for manual recovery initializes nothing, in any directory:
+ *  the bridge refuses it. Each directory's offer is painted afresh if the
+ *  workspace comes back. */
+function withdrawEveryGitInitialization(state) {
+  for (const sourceId of [...state.gitInitialization.keys()]) withdrawGitInitialization(state, sourceId);
+  for (const directory of state.workspace.directories || []) {
+    Object.assign(gitInitOf(state, directoryId(directory)), { painted: true, needsHost: false });
+  }
 }
 
 /** Reuse the controller when the commit rail repaints; its modal and pending
@@ -437,7 +458,8 @@ function gitOfferPainter(body, state) {
     const list = offerHost(body);
     if (!list) return true;
     paintWorkspaceAction(list, state);
-    if (!directory.status || directory.status === "ready") paintGitInitialization(list, state, state.sourceId, directory);
+    if (workspaceRecoveryBlocked(state.workspace)) withdrawEveryGitInitialization(state);
+    else if (!directory.status || directory.status === "ready") paintGitInitialization(list, state, state.sourceId, directory);
     return true;
   };
 }
@@ -515,6 +537,7 @@ function mountWorkspace(workspace, state) {
   const { route, callRpc } = state;
   state.workspace = workspace;
   installWorkspaceAction(state, workspace);
+  paintRecovery(state);
   const canonical = canonicalRoute(route, workspace);
   const { sourceId } = canonical;
   // The tasks tab is not about a directory, so none is written into its URL —

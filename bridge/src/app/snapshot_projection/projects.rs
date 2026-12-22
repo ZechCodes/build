@@ -102,20 +102,18 @@ impl AppState {
     }
 
     pub(super) fn snapshot_account_availability(&self) -> Value {
-        self.projects
-            .iter()
-            .next()
-            .and_then(|project| {
-                self.snapshot_observations
-                    .projects
-                    .lock()
-                    .unwrap()
-                    .get(&project.id)
-                    .map(|observed| observed.value["isolation_available"].clone())
-            })
+        let Some(project) = self.projects.iter().next() else {
+            return json!(self.snapshot_device_isolation());
+        };
+        self.snapshot_observations
+            .projects
+            .lock()
+            .unwrap()
+            .get(&project.id)
+            .map(|observed| observed.value["isolation_available"].clone())
             .unwrap_or_else(|| {
                 json!(crate::isolation::IsolationAvailability::unavailable(
-                    "no project registered yet"
+                    "repository observation pending"
                 ))
             })
     }

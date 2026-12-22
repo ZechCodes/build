@@ -129,3 +129,17 @@ it("gives a brief retry hint when the bridge has a filesystem job in flight", as
   await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Try again in a moment"));
   expect(button().getAttribute("aria-label")).toBe("Lock workspace");
 });
+
+it("takes the lock away while the workspace waits for manual recovery, and gives it back after", async () => {
+  await support(true); await initToolbar();
+  await vi.waitFor(() => expect(button()).not.toBeNull());
+  const move = (status) => {
+    feed.workspaces = [{ ...workspace(), status }];
+    feed.devices["dev-398"].workspaces = feed.workspaces;
+    listeners.forEach((fn) => fn(feed));
+  };
+  move("recovery_blocked");
+  expect(button()).toBeNull();
+  move("ready");
+  expect(button()).not.toBeNull();
+});

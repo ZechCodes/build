@@ -194,8 +194,9 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
     && supportsSecretFeature(names, greeting, ["tasks.secretAttachments", "tasks.secretDetail"]);
   const asks = supportsTaskAsks(names);
   const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
+  const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  return { ...base, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+  return { ...base, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
 }
 
 function baseCapabilitiesOf(greeting, names, version) {

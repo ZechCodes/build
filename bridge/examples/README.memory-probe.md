@@ -55,3 +55,27 @@ nonresident. The difference between RSS and live bytes is therefore not an
 exact count of allocator retention. Trim savings are evidence of reclaimable
 allocator pages in this process. This setup does not measure the daemon's
 native libraries, I/O, caches, traffic, fork rate, or client latency.
+
+## Forced collapse experiment
+
+Run the three-setting comparison at each fixture size using separate outputs.
+
+```sh
+python3 examples/run_memory_probe.py target/release/examples/memory_probe /tmp/collapse-reference --collapse --rounds 24 --repeats 3
+python3 examples/run_memory_probe.py target/release/examples/memory_probe /tmp/collapse-larger --collapse --rounds 24 --repeats 3 --scale 4
+```
+
+With workers parked after the idle sample, the executable enumerates its own
+unnamed writable private mappings and `[heap]`. `mincore` selects wholly
+contained 2 MiB-aligned regions with at least one resident 4 KiB page. The
+experiment budgets a full 2 MiB of growth per selected range below the
+runner's RSS stop. It records how many resident candidates were attempted,
+accepted, refused by the kernel, or skipped at the ceiling. Accepted advice
+includes any ranges that were already huge.
+
+`MADV_COLLAPSE` requests synchronous collapse of this candidate set. It is an
+upper-bound probe of short-term backing growth. Natural khugepaged promotion
+depends on VMA history, kernel policy, and time. Memory is sampled on either
+side of the sweep, then eight more rounds test whether the effect persists.
+Post-sweep work time and faults exclude the collapse syscall time. The
+process-local THP-off control checks that every attempted range is refused.

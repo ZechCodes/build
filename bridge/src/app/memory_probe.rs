@@ -168,10 +168,31 @@ fn exercise(slot: &ReadViewSlot, threads: &[Thread], worker: usize, round: usize
     }
 }
 
+fn work_round(workers: &[mpsc::SyncSender<usize>], completed: &mpsc::Receiver<()>, round: usize) {
+    for batch in workers.chunks(CONCURRENT) {
+        for worker in batch {
+            worker.send(round).unwrap();
+        }
+        for _ in batch {
+            completed
+                .recv_timeout(Duration::from_secs(30))
+                .expect("probe batch settled");
+        }
+    }
+}
+
 /// Report comparable quiescent checkpoints between equal batches of work.
 /// `trim` is the diagnostic after the main measurements, with the fixture live.
-pub fn run(rounds: usize, scale: usize, mut sample: impl FnMut(&str, usize), trim: impl FnOnce()) {
+pub fn run(
+    rounds: usize,
+    scale: usize,
+    followup_rounds: usize,
+    mut sample: impl FnMut(&str, usize),
+    trim: impl FnOnce(),
+) {
     assert!((1..=4).contains(&scale) && (1..=100).contains(&rounds));
+    assert!(followup_rounds <= 24);
+    let final_round = rounds + followup_rounds;
     sample("start", 0);
     let threads = (0..CONVERSATIONS * scale)
         .map(conversation)
@@ -218,16 +239,7 @@ pub fn run(rounds: usize, scale: usize, mut sample: impl FnMut(&str, usize), tri
         drop(done);
         sample("parked", 0);
         for round in 1..=rounds {
-            for batch in workers.chunks(CONCURRENT) {
-                for worker in batch {
-                    worker.send(round).unwrap();
-                }
-                for _ in batch {
-                    completed
-                        .recv_timeout(Duration::from_secs(30))
-                        .expect("probe batch settled");
-                }
-            }
+            work_round(&workers, &completed, round);
             sample("round", round);
         }
         sample("before_idle", rounds);
@@ -235,10 +247,18 @@ pub fn run(rounds: usize, scale: usize, mut sample: impl FnMut(&str, usize), tri
         sample("idle_3s", rounds);
         std::thread::sleep(Duration::from_secs(9));
         sample("plateau", rounds);
+        if followup_rounds > 0 {
+            sample("post_start", rounds);
+            for round in rounds + 1..=final_round {
+                work_round(&workers, &completed, round);
+                sample("post_round", round);
+            }
+            sample("after_post", final_round);
+        }
         trim();
-        sample("trimmed", rounds);
+        sample("trimmed", final_round);
     });
-    sample("workers_exited", rounds);
+    sample("workers_exited", final_round);
     drop((board, slot, threads));
-    sample("fixture_dropped", rounds);
+    sample("fixture_dropped", final_round);
 }

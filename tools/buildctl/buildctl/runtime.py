@@ -27,6 +27,7 @@ PENDING_CREDENTIAL = re.compile(rf"(?i)\s*{CREDENTIAL_NAME}\s*[:=]\s*")
 DIAGNOSTIC_LINES = 40
 DIAGNOSTIC_LINE_LIMIT = 4096
 OVERSIZED_DIAGNOSTIC_LINE = "[oversized diagnostic line omitted]"
+RUNTIME_LAUNCHER_WARNING = "runtime launcher destination is occupied; skipping"
 
 # Keep splitlines() separators when masking a span that covers multiple lines.
 LINE_BREAKS = r"\r\n\v\f\x1c-\x1e\x85\u2028\u2029"
@@ -61,8 +62,8 @@ LOCATION_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
 CARGO_BUILD_PATH = re.compile(r"/\.buildctl-build-[^/\s]+/(?:source|target)(?=/)")
 
 
-def cargo_state_path_pattern(roots):
-    """Scope Cargo path redaction to the configured bridge state roots."""
+def diagnostic_state_path_pattern(roots):
+    """Find configured state roots even inside flags or after color codes."""
     home = Path.home()
     paths = {str(root) for root in roots}
     paths.update(f"~/{root.relative_to(home)}" for root in roots if root.is_relative_to(home))
@@ -115,7 +116,7 @@ def diagnostic_quoted_path_spans(text, state_path):
             yield diagnostic_path_span(text, start, close + 1, root)
 
 
-def diagnostic_unquoted_path_spans(text, state_path):
+def diagnostic_unquoted_path_spans(text):
     """A path containing spaces has no reliable end before its line break."""
     line_end = 0
     for prefix in LOCATION_UNQUOTED_PATH_PREFIX.finditer(text):
@@ -125,25 +126,32 @@ def diagnostic_unquoted_path_spans(text, state_path):
             if hidden_path is None:
                 continue
             start, end = hidden_path.start(), end + 1  # Include the slash.
-        root = state_path.match(text, start) if state_path else None
-        if state_path and root is None:
-            continue
         if line_end <= start:
             newline = text.find("\n", start)
             line_end = len(text) if newline == -1 else newline
         if end < line_end:
-            yield diagnostic_path_span(text, start, line_end, root)
+            yield start, line_end
 
 
-def diagnostic_location_spans(text, *, state_roots=None):
+def diagnostic_state_path_spans(text, state_path, *, cargo):
+    line_end = 0
+    for root in state_path.finditer(text):
+        if line_end <= root.start():
+            newline = text.find("\n", root.end())
+            line_end = len(text) if newline == -1 else newline
+        yield diagnostic_path_span(text, root.start(), line_end, root if cargo else None)
+
+
+def diagnostic_location_spans(text, *, state_roots=(), cargo=False):
     # Prefer the earliest location. For example, a slash inside a quoted path
     # starts no separate unquoted path that would consume the diagnostic suffix.
     end = 0
-    state_path = cargo_state_path_pattern(state_roots) if state_roots is not None else None
+    state_path = diagnostic_state_path_pattern(state_roots)
     for start, stop in merge(
         diagnostic_url_spans(text),
-        diagnostic_quoted_path_spans(text, state_path),
-        diagnostic_unquoted_path_spans(text, state_path),
+        diagnostic_quoted_path_spans(text, state_path if cargo else None),
+        diagnostic_state_path_spans(text, state_path, cargo=cargo),
+        () if cargo else diagnostic_unquoted_path_spans(text),
     ):
         if start >= end:
             end = stop
@@ -371,7 +379,7 @@ class Runner:
         if check and result.returncode:
             message = f"{Path(args[0]).name} failed (exit {result.returncode})"
             detail = (
-                diagnostic_tail(result.stderr, state_roots=diagnostic_roots)
+                diagnostic_tail(result.stderr, state_roots=diagnostic_roots, cargo=True)
                 if diagnostics
                 else "diagnostics suppressed"
             )
@@ -461,10 +469,10 @@ class LogRedactor:
         return redact(text.rstrip())
 
 
-def diagnostic_tail(stderr: bytes, *, state_roots=None):
+def diagnostic_tail(stderr: bytes, *, state_roots=(), cargo=False):
     text, inherited_spans = decode_diagnostic_stderr(stderr)
     redacted = redact_diagnostic_spans(
-        text, diagnostic_location_spans(text, state_roots=state_roots), inherited_spans,
+        text, diagnostic_location_spans(text, state_roots=state_roots, cargo=cargo), inherited_spans,
     )
     return replace_undecodable(display_redacted_tail(text, redacted))
 

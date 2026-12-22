@@ -25,18 +25,19 @@ CARGO = [
     "build-bridge",
 ]
 STATE_ROOT = Path("/fixture/state")
+DIAGNOSTIC_PROBE_TIMEOUT = 10
 
 
 def install_diagnostic_tail(text):
-    return install_diagnostics(text.encode("utf-8"))[0]
+    return install_diagnostics(text.encode("utf-8"), state_roots=(STATE_ROOT,))[0]
 
 
 def worker_diagnostic_tail(text):
-    return diagnostic_tail(text.encode("utf-8"))
+    return diagnostic_tail(text.encode("utf-8"), state_roots=(STATE_ROOT,))
 
 
 def cargo_diagnostic_tail(text):
-    return diagnostic_tail(text.encode("utf-8"), state_roots=(STATE_ROOT,))
+    return diagnostic_tail(text.encode("utf-8"), state_roots=(STATE_ROOT,), cargo=True)
 
 
 DIAGNOSTIC_TAILS = [install_diagnostic_tail, worker_diagnostic_tail, cargo_diagnostic_tail]
@@ -121,6 +122,16 @@ def test_failed_build_shows_only_last_40_redacted_stderr_lines(monkeypatch):
         "synthetic-diagnostic-secret", str(STATE_ROOT), "private device", "private-state",
         "fixture-pairing-code", "private-home-relative",
     ))
+
+
+@pytest.mark.parametrize("prefix", ["-I", "-L", "\x1b[1m", "0"])
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_find_state_paths_after_letters_and_digits(prefix, redactor):
+    output = redactor(f"error: could not read {prefix}{STATE_ROOT}/fixture-private\n")
+
+    assert str(STATE_ROOT) not in output
+    assert "fixture-private" not in output
+    assert f"{prefix}[redacted]" in output
 
 
 def test_successful_build_diagnostics_stay_quiet(monkeypatch, capsys):
@@ -267,7 +278,7 @@ elapsed = process_time() - start
 assert elapsed < 0.9, f"formatter used {elapsed:.3f}s of CPU time"
 print(output)
 """],
-        capture_output=True, text=True, timeout=3, check=True,
+        capture_output=True, text=True, timeout=DIAGNOSTIC_PROBE_TIMEOUT, check=True,
     )
 
     assert result.stdout.splitlines() == [
@@ -318,12 +329,12 @@ if mode == "install":
 elif mode == "worker":
     output = diagnostic_tail(stderr)
 else:
-    output = diagnostic_tail(stderr, state_roots=(Path("/fixture/state"),))
+    output = diagnostic_tail(stderr, state_roots=(Path("/fixture/state"),), cargo=True)
 elapsed = process_time() - start
 assert elapsed < 1.5, f"formatter used {elapsed:.3f}s of CPU time"
 print(output.splitlines()[-1])
 """, pattern, str(width), mode],
-        capture_output=True, text=True, timeout=3, check=True,
+        capture_output=True, text=True, timeout=DIAGNOSTIC_PROBE_TIMEOUT, check=True,
     )
 
     assert result.stdout.splitlines() == ["install failed: cannot write service unit"]

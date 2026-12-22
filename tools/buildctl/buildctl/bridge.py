@@ -17,6 +17,7 @@ from .registry import clean_environment, full_sha
 from .runtime import (
     BuildctlError,
     LogRedactor,
+    RUNTIME_LAUNCHER_WARNING,
     decode_diagnostic_stderr,
     diagnostic_location_spans,
     digest,
@@ -64,7 +65,7 @@ def recoverable_install_reason_span(stderr):
     return len(stderr), len(stderr)
 
 
-def install_diagnostics(stderr: bytes) -> tuple[str, bool]:
+def install_diagnostics(stderr: bytes, *, state_roots=()) -> tuple[str, bool]:
     text, inherited_spans = decode_diagnostic_stderr(stderr)
     # The last installer failure determines the hint, even outside the display tail.
     reason = next(
@@ -72,7 +73,7 @@ def install_diagnostics(stderr: bytes) -> tuple[str, bool]:
         "",
     )
     redacted = redact_diagnostic_spans(
-        text, diagnostic_location_spans(text), inherited_spans,
+        text, diagnostic_location_spans(text, state_roots=state_roots), inherited_spans,
         recoverable_reason=recoverable_install_reason_span(text),
     )
     detail = display_redacted_tail(text, redacted)
@@ -350,7 +351,9 @@ class Bridge:
         if not result.returncode:
             return
 
-        detail, needs_pairing = install_diagnostics(result.stderr)
+        detail, needs_pairing = install_diagnostics(
+            result.stderr, state_roots=(self.env.state_root, *self.env.other_roots)
+        )
         message = [f"install failed (exit {result.returncode})"]
         if detail.strip():
             message.append(detail)
@@ -367,9 +370,8 @@ class Bridge:
         )
         if result.returncode and not unsupported:
             raise BuildctlError("runtime launcher installation failed")
-        warning = "runtime launcher destination is occupied; skipping"
-        if not result.returncode and result.stderr.splitlines()[:1] == [warning]:
-            print("buildctl: " + warning, file=sys.stderr)
+        if not result.returncode and result.stderr.splitlines()[:1] == [RUNTIME_LAUNCHER_WARNING]:
+            print("buildctl: " + RUNTIME_LAUNCHER_WARNING, file=sys.stderr)
 
     def verify(self, expected, cursor):
         deadline = time.monotonic() + self.verify_timeout

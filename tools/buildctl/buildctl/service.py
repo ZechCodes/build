@@ -10,7 +10,15 @@ import sys
 from tempfile import NamedTemporaryFile
 from typing import Protocol
 
-from .runtime import BuildctlError, diagnostic_tail, redact
+from .runtime import BuildctlError, RUNTIME_LAUNCHER_WARNING, diagnostic_tail
+
+
+def worker_failure_message(stdout):
+    try:
+        message = json.loads(stdout)
+    except ValueError:
+        return None
+    return message if isinstance(message, str) else None
 
 
 @dataclass(frozen=True)
@@ -54,14 +62,20 @@ class Systemd:
         if ref is not None:
             args.extend(["--", ref])
         result = self.runner.run_service(args)
-        if result.stderr.startswith(b"buildctl: "):
-            # Expected worker messages passed their own public-output boundary.
-            stderr = result.stderr.decode("utf-8", errors="replace")
-            if result.returncode:
-                raise BuildctlError(stderr.removeprefix("buildctl: ").rstrip())
-            print(redact(stderr), end="", file=sys.stderr)
+        warning = f"buildctl: {RUNTIME_LAUNCHER_WARNING}"
+        known_warning = result.stderr == f"{warning}\n".encode()
+        if known_warning:
+            print(warning, file=sys.stderr)
         if result.returncode:
-            detail = diagnostic_tail(result.stderr)
+            # Handled failures carry a JSON string on stdout, with at most
+            # the fixed launcher warning on stderr. Tracebacks use stderr.
+            if not result.stderr or known_warning:
+                failure = worker_failure_message(result.stdout)
+                if failure is not None:
+                    raise BuildctlError(failure)
+            detail = diagnostic_tail(
+                result.stderr, state_roots=(self.env.state_root, *self.env.other_roots)
+            )
             message = (
                 f"systemd-run bridge {command} failed (exit {result.returncode}); "
                 "check the systemd user manager and bridge status/logs"

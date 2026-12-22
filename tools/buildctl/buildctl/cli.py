@@ -336,7 +336,11 @@ def main(
             if isinstance(error, BuildctlError)
             else "local operation failed; check paths and access"
         )
-        print("buildctl: " + redact(message), file=sys.stderr)
+        message = redact(message)
+        if _in_service:
+            print(json.dumps(message))
+        else:
+            print("buildctl: " + message, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

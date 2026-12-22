@@ -422,3 +422,31 @@ sys.exit(7)
     assert "hidden-" not in result.stderr
     assert "fixture-" not in result.stderr
     assert "ignored stdout" not in result.stderr
+
+
+def test_worker_warning_does_not_bypass_traceback_redaction(tmp_path, isolated):
+    state, env = isolated
+    executable(tmp_path / "systemd-run", f"""
+import sys
+print("buildctl: runtime launcher destination is occupied; skipping", file=sys.stderr)
+print("Traceback (most recent call last):", file=sys.stderr)
+for index in range(60):
+    print(f"frame {{index}}", file=sys.stderr)
+print("State path: -I{state}/fixture-private", file=sys.stderr)
+print("Pairing link: https://bridge.example.invalid/app/#/pair/fixture-code", file=sys.stderr)
+print("RuntimeError: worker crashed", file=sys.stderr)
+sys.exit(7)
+""")
+    result = subprocess.run(
+        [*CLI, "rollback"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10
+    )
+
+    assert result.returncode == 1
+    assert not result.stdout
+    assert "exit 7" in result.stderr
+    assert "RuntimeError: worker crashed" in result.stderr
+    assert len(result.stderr.splitlines()) == 41
+    assert "frame 0" not in result.stderr
+    assert "frame 59" in result.stderr
+    assert str(state) not in result.stderr
+    assert "fixture-" not in result.stderr

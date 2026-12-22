@@ -5,6 +5,7 @@
 // This form only reads the draft, edits it and reports each change through
 // `onChange`.
 
+import { notifyError } from "./notify.js";
 import { esc, messageOf } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { AGENT_PLACEMENTS, agentDraftRefusal, workspaceChoices } from "./inboxCreateModel.js";
@@ -47,6 +48,10 @@ const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidat
       <input name="agent-label" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" ${agentNameInputAttributes(NAME_ID, draft.name)}>
       ${agentNameNoteHtml(NAME_ID, draft.name)}
     </div>
+    <div class="inbox-create-recovery" data-create-recovery hidden>
+      <p class="sub" role="status"></p>
+      <button class="btn" type="button" data-create-start-over>Start over</button>
+    </div>
     <p class="warn inbox-create-error" role="alert" hidden></p>
     <div class="inbox-create-row">
       <button class="btn" type="button" data-create-cancel>Cancel</button>
@@ -64,12 +69,21 @@ const fieldValues = (form) => ({
 /**
  * Mount the agent form into `host` for `project`.
  *
- * `onCreated({agent, route})` runs once the agent exists. `onWorkspaceCreated`
- * hears about a workspace cut on the way. When that happens the draft switches
- * to it, so a retry after a refused agent does not cut a second workspace.
+ * `onCreated({agent, route, page})` runs once the agent exists, with the page
+ * the reader pressed Create on. `onSubmit` saves the create before anything is
+ * sent and answers the workspace request to send, if any. `onRefused` hears it
+ * fail. A workspace cut on the way becomes the draft's and is handed to
+ * `onWorkspaceCreated`, so a retry after a refused agent does not cut a second
+ * one. A refusal that comes back after the form `isDismissed` is a notice.
+ *
+ * `recovery()` answers what to say about an earlier create this draft belongs
+ * to, or "". `onStartOver` drops that create and mounts a new form, or throws
+ * with this one still in use. `workspaceRequested()` says a
+ * new workspace has been asked for, so its name is settled.
  */
 export function mountAgentForm(host, {
-  project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel,
+  project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel, onSubmit, onRefused, isDismissed,
+  onWorkspaceCreated, recovery, onStartOver, workspaceRequested,
 }) {
   const choices = workspaceChoices(workspaces, project?.key || "");
   if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.some(option => option.id === draft.workspaceId)) {
@@ -80,16 +94,33 @@ export function mountAgentForm(host, {
   const errorLine = form.querySelector(".inbox-create-error");
   const press = form.querySelector("[data-create-agent]");
   const nameInput = form.querySelector("[name=agent-label]");
+  const recoveryNote = form.querySelector("[data-create-recovery]");
+  const startOverButton = form.querySelector("[data-create-start-over]");
   let busy = false;
 
   const say = (text) => {
     errorLine.textContent = text;
     errorLine.hidden = !text;
   };
+  const report = (title, error) => {
+    if (isDismissed()) notifyError(title, messageOf(error));
+    else say(messageOf(error));
+  };
+  const paintRecovery = () => {
+    const text = busy ? "" : recovery();
+    recoveryNote.querySelector("p").textContent = text;
+    recoveryNote.hidden = !text;
+    form.querySelector("[name=workspace-label]").readOnly = workspaceRequested();
+  };
   const paint = () => {
     for (const field of form.querySelectorAll("[data-for]")) field.hidden = field.dataset.for !== draft.placement;
     press.disabled = busy;
     form.setAttribute("aria-busy", String(busy));
+    paintRecovery();
+  };
+  const setBusy = (next) => {
+    busy = next;
+    paint();
   };
   const edit = () => {
     Object.assign(draft, fieldValues(form));
@@ -127,20 +158,37 @@ export function mountAgentForm(host, {
       nameInput.focus();
       return;
     }
-    busy = true;
+    const page = location.hash;
     say("");
-    paint();
+    setBusy(true);
+    const submitted = { ...draft };
     try {
+      const workspaceRequest = await onSubmit();
       const made = await createInboxAgent({
-        call, project, draft: { ...draft }, capabilities: capabilities(), creationId: creationId(),
-        onWorkspaceCreated: adoptWorkspace,
+        call, project, draft: submitted, capabilities: capabilities(), creationId: creationId(), workspaceRequest,
+        onWorkspaceCreated: (workspace) => {
+          adoptWorkspace(workspace);
+          return onWorkspaceCreated(workspace);
+        },
       });
-      onCreated(made);
+      onCreated({ ...made, page });
     } catch (error) {
-      if (!form.isConnected && !host.isConnected) return;
-      busy = false;
-      say(messageOf(error));
-      paint();
+      onRefused(error);
+      setBusy(false);
+      report("Could not create the agent", error);
+    }
+  }
+
+  async function startOver() {
+    if (busy) return;
+    say("");
+    setBusy(true);
+    try {
+      await onStartOver();
+    } catch (error) {
+      setBusy(false);
+      startOverButton.focus({ preventScroll: true });
+      report("Could not start over", error);
     }
   }
 
@@ -151,10 +199,12 @@ export function mountAgentForm(host, {
     event.preventDefault();
     void create();
   });
+  startOverButton.onclick = () => { void startOver(); };
   form.querySelector("[data-create-cancel]").onclick = () => onCancel();
   paint();
 
   return {
+    say,
     focus: () => form.querySelector("[name=inbox-create-placement]:checked")?.focus({ preventScroll: true }),
     dispose: () => { host.innerHTML = ""; },
   };

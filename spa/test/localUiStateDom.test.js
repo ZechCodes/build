@@ -90,6 +90,25 @@ describe("local UI cache wiring", () => {
     remounted.dispose();
   });
 
+  it("cancels an edit that is still waiting, and says whether there was one", async () => {
+    const address = ui.uiAddress({ view: "chat", kind: "draft", sub: "cancel" });
+    const record = ui.watchUiState(address, () => {}, { debounceMs: 5 });
+    await record.ready;
+    await record.write({ text: "saved" });
+    expect(await record.cancel()).toBe(false);
+    record.schedule({ text: "waiting" });
+    expect(await record.cancel()).toBe(true);
+    window.dispatchEvent(new Event("pagehide"));
+    await new Promise((done) => setTimeout(done, 30));
+    record.dispose();
+    const next = ui.watchUiState(address, () => {}, { debounceMs: 5 });
+    expect(await next.ready).toEqual({ text: "saved" });
+    next.schedule({ text: "typed after" });
+    await next.flush();
+    expect((await store.readUiRecord(address)).value).toEqual({ text: "typed after" });
+    next.dispose();
+  });
+
   it("discards a journal older than another tab's draft, and an old entry after send", async () => {
     const address = ui.uiAddress({ deviceId: "dev-1", entityId: "conversation-stale", view: "chat", kind: "draft" });
     const key = `build.ui.pending:${JSON.stringify([address.deviceId, address.entityId, address.kind, address.sub])}`;

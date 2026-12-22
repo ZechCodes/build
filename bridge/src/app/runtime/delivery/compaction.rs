@@ -302,6 +302,7 @@ impl AppState {
             .and_then(|agents| agents.by_id(&send.agent_id))
             .and_then(|agent| agent.last_context_tokens);
         SentCompaction {
+            instance: send.instance.clone(),
             sent_after,
             detail: CompactionDetail {
                 instructions: send
@@ -321,31 +322,37 @@ impl AgentWrite<'_> {
     /// — onto the row it produced.
     pub(in crate::app) fn stamp_sent_compaction(
         &mut self,
-        owner: &str,
-        agent_id: &str,
+        instance: &SessionInstance,
         context_after: u64,
     ) {
-        assert_agent(agent_id);
-        self.compactions.measure(owner, agent_id, context_after);
-        self.publish_compaction_measurement(owner, agent_id);
+        assert_agent(&instance.agent_id);
+        self.compactions.measure(instance, context_after);
+        self.publish_compaction_measurement(instance);
     }
 
     /// The activity and status streams can arrive in either order.
-    pub(in crate::app) fn publish_compaction_measurement(&mut self, owner: &str, agent_id: &str) {
-        let Some(sent) = self.compactions.measured(owner, agent_id).cloned() else {
+    pub(in crate::app) fn publish_compaction_measurement(&mut self, instance: &SessionInstance) {
+        let Some(sent) = self.compactions.measured(instance).cloned() else {
             return;
         };
+        let owner = &instance.entity_id;
+        let agent_id = &instance.agent_id;
+        let session_id = Some(instance.id.as_str());
         if !self
             .agent_conversation(owner, Some(agent_id))
-            .is_ok_and(|thread| thread.compaction_row_after(sent.sent_after).is_some())
+            .is_ok_and(|thread| {
+                thread
+                    .compaction_row_after(sent.sent_after, session_id)
+                    .is_some()
+            })
         {
             return;
         }
         let stamped = self.edit_agent_conversation(owner, agent_id, |thread, _| {
-            Ok(thread.stamp_compaction(sent.sent_after, &sent.detail))
+            Ok(thread.stamp_compaction_for(sent.sent_after, session_id, &sent.detail))
         });
         if matches!(stamped, Ok(true)) {
-            self.compactions.take_sent(owner, agent_id);
+            self.compactions.take_sent(instance);
         }
     }
 }
@@ -461,7 +468,7 @@ fn send_admitted_compaction(
         app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
     }
     let sent = app.compaction_about_to_send(send, &command);
-    let early_reading = app.compactions.begin_send(&send.owner, &send.agent_id);
+    let early_reading = app.compactions.begin_send(&send.instance);
     drop(app);
     let compaction = Turn::with_choice(
         command.as_str(),
@@ -502,9 +509,9 @@ fn send_admitted_compaction(
         app.forget_agent_context(&send.owner, &send.agent_id);
     }
     assert_agent(&send.agent_id);
-    app.compactions.sent(&send.owner, &send.agent_id, sent);
+    app.compactions.sent(sent);
     if let Some(context_after) = context_after {
-        app.stamp_sent_compaction(&send.owner, &send.agent_id, context_after);
+        app.stamp_sent_compaction(&send.instance, context_after);
     }
     true
 }

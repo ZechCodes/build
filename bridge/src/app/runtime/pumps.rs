@@ -469,7 +469,12 @@ fn record_new_turn_context(
     else {
         return;
     };
-    app.record_agent_turn_context(&instance.entity_id, &instance.agent_id, context);
+    app.record_agent_turn_context(
+        &instance.entity_id,
+        &instance.agent_id,
+        context,
+        Some(instance),
+    );
     *recorded = Some(context);
 }
 

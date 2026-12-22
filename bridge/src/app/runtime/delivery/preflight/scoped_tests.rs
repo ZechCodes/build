@@ -202,8 +202,10 @@ fn preflight_compaction_settles_during_a_sibling_save() {
         ));
     }));
     let mut app = state.lock().unwrap();
-    assert!(app
-        .compactions
-        .take_sent(&turn.owner, &turn.agent_id)
-        .is_some());
+    let instance = app
+        .session_registry
+        .execution_instance(&turn.owner, &turn.agent_id)
+        .cloned()
+        .unwrap();
+    assert!(app.compactions.take_sent(&instance).is_some());
 }

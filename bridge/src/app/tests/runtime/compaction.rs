@@ -1528,3 +1528,65 @@ fn review_regression_final_status_survives_the_activity_stream_closing_first() {
         "the terminal snapshot must wake delivery"
     );
 }
+
+#[test]
+fn review_regression_unmeasured_compaction_cannot_be_stamped_in_a_new_session() {
+    let fixture = CompactingAgent::with_policy(AgentProvider::Claude, None, false, None, |_| {})
+        .with_context(150_000);
+    let key = fixture.turn(false).tab_key();
+    let send = {
+        let mut app = fixture.state.lock().unwrap();
+        app.compactions
+            .request(RUN, &fixture.agent_id, "old focus", false);
+        app.take_ready_compactions().pop().unwrap()
+    };
+    assert!(crate::app::runtime::delivery::compaction::send_compaction(
+        &fixture.state,
+        &a_frame(&fixture.state),
+        send,
+    ));
+    assert_eq!(fixture.log.turns(), ["/compact old focus"]);
+
+    // The first provider exits without reporting a compaction row. The new
+    // provider reports context and performs its own independent compaction.
+    insert_agent_tab(
+        &mut fixture.state.lock().unwrap(),
+        &key.root,
+        RUN,
+        &fixture.agent_id,
+        DictatedSession::reporting(AgentStatus::Waiting),
+    );
+    let (session, instance) = provider_and_instance(&fixture, &key);
+    let mut pump = StatusPublicationProbe::new(&fixture.state, key, &session, instance);
+    let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    snapshot.context = Some(TurnContext {
+        context_tokens: 45_000,
+        cache_read_tokens: 0,
+    });
+    assert!(pump.observe(&snapshot));
+    let sequence = fixture
+        .state
+        .lock()
+        .unwrap()
+        .record_agent_activity(
+            RUN,
+            &fixture.agent_id,
+            &crate::harness::AgentActivity::Compaction { completed: true },
+            None,
+        )
+        .unwrap();
+    let agent = fixture.agent();
+    let row = agent
+        .thread
+        .items
+        .iter()
+        .find_map(|item| match item {
+            crate::thread::ThreadItem::Event(event) if event.sequence == sequence => Some(event),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        row.compaction, None,
+        "the prior session's context and instructions leaked"
+    );
+}

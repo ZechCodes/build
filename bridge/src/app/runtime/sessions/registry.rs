@@ -1340,6 +1340,15 @@ impl SessionRegistry {
         }
     }
 
+    pub(in crate::app) fn execution_instance(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<&SessionInstance> {
+        let (_, instance) = self.executions.get(agent)?;
+        (instance.entity_id == owner).then_some(instance)
+    }
+
     pub(in crate::app) fn live_execution(
         &self,
         owner: &str,

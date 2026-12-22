@@ -11,7 +11,7 @@
 //! In memory: a restart ends every session, and with them every compaction
 //! either fact could be about.
 
-use crate::thread::CompactionDetail;
+use crate::thread::{CompactionDetail, SessionInstance};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -32,9 +32,10 @@ struct CompactionRequest {
     after_current_turn: bool,
 }
 
-/// A compaction Build sent, until the context after it is known.
+/// A compaction Build sent, until both its row and measurement are available.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) struct SentCompaction {
+    pub(super) instance: SessionInstance,
     /// The conversation's last sequence when it was sent: its row is the
     /// newest `Compaction` minted after this.
     pub(in crate::app) sent_after: u64,
@@ -46,7 +47,7 @@ pub(in crate::app) struct CompactionLedger {
     requested: HashMap<AgentKey, CompactionRequest>,
     sent: HashMap<AgentKey, SentCompaction>,
     // Only a live provider call can collect an early reading.
-    sending: HashMap<AgentKey, Weak<OnceLock<u64>>>,
+    sending: HashMap<AgentKey, (SessionInstance, Weak<OnceLock<u64>>)>,
 }
 
 impl CompactionLedger {
@@ -120,56 +121,82 @@ impl CompactionLedger {
             .map(|request| request.instructions)
     }
 
-    pub(super) fn begin_send(&mut self, owner: &str, agent_id: &str) -> Arc<OnceLock<u64>> {
+    pub(super) fn begin_send(&mut self, instance: &SessionInstance) -> Arc<OnceLock<u64>> {
         self.sending
-            .retain(|_, reading| reading.strong_count() != 0);
+            .retain(|_, (_, reading)| reading.strong_count() != 0);
         let reading = Arc::new(OnceLock::new());
-        self.sending
-            .insert(key(owner, agent_id), Arc::downgrade(&reading));
+        self.sending.insert(
+            key(&instance.entity_id, &instance.agent_id),
+            (instance.clone(), Arc::downgrade(&reading)),
+        );
         reading
     }
 
-    pub(in crate::app) fn observe_sending(
-        &self,
-        owner: &str,
-        agent_id: &str,
-        context: u64,
-    ) -> bool {
-        let Some(reading) = self
+    pub(in crate::app) fn observe_sending(&self, instance: &SessionInstance, context: u64) -> bool {
+        let Some((_, reading)) = self
             .sending
-            .get(&key(owner, agent_id))
-            .and_then(Weak::upgrade)
+            .get(&key(&instance.entity_id, &instance.agent_id))
+            .filter(|(sending, _)| sending == instance)
         else {
+            return false;
+        };
+        let Some(reading) = reading.upgrade() else {
             return false;
         };
         let _ = reading.set(context);
         true
     }
 
-    /// Remember a compaction sent to the agent until it can be measured.
-    pub(in crate::app) fn sent(&mut self, owner: &str, agent_id: &str, sent: SentCompaction) {
-        self.sent.insert(key(owner, agent_id), sent);
+    /// Remember a compaction sent to a session until its result can be measured.
+    pub(super) fn sent(&mut self, sent: SentCompaction) {
+        let instance = &sent.instance;
+        self.sent
+            .insert(key(&instance.entity_id, &instance.agent_id), sent);
     }
 
-    pub(super) fn measure(&mut self, owner: &str, agent_id: &str, context: u64) {
-        if let Some(sent) = self.sent.get_mut(&key(owner, agent_id)) {
+    pub(super) fn measure(&mut self, instance: &SessionInstance, context: u64) {
+        if let Some(sent) = self
+            .sent
+            .get_mut(&key(&instance.entity_id, &instance.agent_id))
+            .filter(|sent| &sent.instance == instance)
+        {
             sent.detail.context_after.get_or_insert(context);
         }
     }
 
-    pub(super) fn measured(&self, owner: &str, agent_id: &str) -> Option<&SentCompaction> {
+    pub(super) fn measured(&self, instance: &SessionInstance) -> Option<&SentCompaction> {
         self.sent
-            .get(&key(owner, agent_id))
-            .filter(|sent| sent.detail.context_after.is_some())
+            .get(&key(&instance.entity_id, &instance.agent_id))
+            .filter(|sent| &sent.instance == instance && sent.detail.context_after.is_some())
     }
 
-    /// Forget the measurement once its row has committed.
+    /// Forget the measurement once its row has committed or its session ends.
     pub(in crate::app) fn take_sent(
         &mut self,
-        owner: &str,
-        agent_id: &str,
+        instance: &SessionInstance,
     ) -> Option<SentCompaction> {
-        self.sent.remove(&key(owner, agent_id))
+        let key = key(&instance.entity_id, &instance.agent_id);
+        if self
+            .sent
+            .get(&key)
+            .is_some_and(|sent| &sent.instance == instance)
+        {
+            self.sent.remove(&key)
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::app) fn end_session(&mut self, instance: &SessionInstance) {
+        self.take_sent(instance);
+        let key = key(&instance.entity_id, &instance.agent_id);
+        if self
+            .sending
+            .get(&key)
+            .is_some_and(|(sending, _)| sending == instance)
+        {
+            self.sending.remove(&key);
+        }
     }
 }
 
@@ -207,13 +234,21 @@ mod tests {
     #[test]
     fn a_sent_compaction_is_taken_once() {
         let mut ledger = CompactionLedger::default();
+        let instance = SessionInstance {
+            id: "session-1".into(),
+            entity_id: "run".into(),
+            agent_id: "agent".into(),
+            conversation_id: "agent".into(),
+            checkout: "/checkout".into(),
+        };
         let sent = SentCompaction {
+            instance: instance.clone(),
             sent_after: 4,
             detail: CompactionDetail::default(),
         };
-        ledger.sent("run", "agent", sent.clone());
+        ledger.sent(sent.clone());
 
-        assert_eq!(ledger.take_sent("run", "agent"), Some(sent));
-        assert_eq!(ledger.take_sent("run", "agent"), None);
+        assert_eq!(ledger.take_sent(&instance), Some(sent));
+        assert_eq!(ledger.take_sent(&instance), None);
     }
 }

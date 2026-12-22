@@ -107,9 +107,13 @@ pub(in crate::app) fn record_activity_in(
         AgentActivity::Compaction { completed: true } => {
             assert_agent(agent_id);
             state.clear_managed_compaction_failure(owner, agent_id);
+            let execution = state
+                .session_registry
+                .execution_instance(owner, agent_id)
+                .map(|instance| instance.id.clone());
             let landed = state
                 .edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-                    let session_id = open_session_id(thread, agent_id);
+                    let session_id = execution.or_else(|| open_session_id(thread, agent_id));
                     Ok(thread.resolve_compaction(session_id.as_deref()))
                 })
                 .unwrap_or(false);
@@ -312,6 +316,7 @@ impl AppState {
         }
         let published_owner = publishes_owner && saved.is_ok();
         self.session_registry.release_execution(instance);
+        self.compactions.end_session(instance);
         if !ended_current {
             return published_owner;
         }
@@ -983,13 +988,15 @@ impl AgentWrite<'_> {
         owner: &str,
         agent_id: &str,
         context: crate::harness::TurnContext,
+        instance: Option<&SessionInstance>,
     ) {
         assert_agent(agent_id);
-        if !self
-            .compactions
-            .observe_sending(owner, agent_id, context.context_tokens)
-        {
-            self.stamp_sent_compaction(owner, agent_id, context.context_tokens);
+        if let Some(instance) = instance.filter(|instance| {
+            !self
+                .compactions
+                .observe_sending(instance, context.context_tokens)
+        }) {
+            self.stamp_sent_compaction(instance, context.context_tokens);
         }
         let unchanged = self
             .entity_agents(owner)
@@ -1137,17 +1144,21 @@ impl AgentWrite<'_> {
         activity: &crate::harness::AgentActivity,
         parent_sequence: Option<u64>,
     ) -> Option<u64> {
-        let sequence = self.record_activity_row(
+        let instance = self
+            .session_registry
+            .execution_instance(owner, agent_id)
+            .filter(|_| matches!(activity, crate::harness::AgentActivity::Compaction { .. }))
+            .cloned();
+        let sequence = self.record_activity_row_in(
             owner,
             agent_id,
             activity_event_kind(activity),
             activity.summary().to_string(),
             parent_sequence,
+            instance.as_ref().map(|instance| instance.id.clone()),
         );
-        if sequence.is_some()
-            && matches!(activity, crate::harness::AgentActivity::Compaction { .. })
-        {
-            self.publish_compaction_measurement(owner, agent_id);
+        if let (Some(_), Some(instance)) = (sequence, instance.as_ref()) {
+            self.publish_compaction_measurement(instance);
         }
         sequence
     }
@@ -1163,9 +1174,21 @@ impl AgentWrite<'_> {
         summary: String,
         parent_sequence: Option<u64>,
     ) -> Option<u64> {
+        self.record_activity_row_in(owner, agent_id, event, summary, parent_sequence, None)
+    }
+
+    fn record_activity_row_in(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        event: crate::thread::ThreadEventKind,
+        summary: String,
+        parent_sequence: Option<u64>,
+        session_id: Option<String>,
+    ) -> Option<u64> {
         let now = now_rfc3339();
         self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            let session_id = open_session_id(thread, agent_id);
+            let session_id = session_id.or_else(|| open_session_id(thread, agent_id));
             Ok(thread.push_drafted_event(
                 crate::thread::ThreadEventDraft {
                     event,
@@ -1464,7 +1487,16 @@ impl AppState {
         agent_id: &str,
         context: crate::harness::TurnContext,
     ) {
-        AgentWrite::inline(self).record_agent_turn_context(owner, agent_id, context)
+        let instance = self
+            .session_registry
+            .execution_instance(owner, agent_id)
+            .cloned();
+        AgentWrite::inline(self).record_agent_turn_context(
+            owner,
+            agent_id,
+            context,
+            instance.as_ref(),
+        )
     }
 
     #[cfg(test)]

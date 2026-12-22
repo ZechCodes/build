@@ -34,10 +34,13 @@ fn record_command_activity(
         return;
     }
     let app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
-    if !app
-        .session_registry
-        .agent_snapshot(&turn.tab_key())
-        .is_some_and(|tab| Arc::ptr_eq(&tab.session, session) && tab.instance.as_ref() == instance)
+    if !instance.is_some_and(|instance| app.session_registry.owns_execution(instance))
+        || !app
+            .session_registry
+            .agent_snapshot(&turn.tab_key())
+            .is_some_and(|tab| {
+                Arc::ptr_eq(&tab.session, session) && tab.instance.as_ref() == instance
+            })
     {
         return;
     }

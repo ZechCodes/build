@@ -1,5 +1,5 @@
 use super::*;
-use crate::http::test_time::{with_manual_time, WATCHDOG};
+use crate::http::test_time::{with_manual_time, WALL_CLOCK_TEST_TIMEOUT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -760,7 +760,7 @@ async fn a_response_arriving_after_token_expiry_cannot_create_authority() {
                 let (arrived, released) = response_gate.lock().unwrap().take().unwrap();
                 arrived.send(()).unwrap();
                 released
-                    .recv_timeout(WATCHDOG)
+                    .recv_timeout(WALL_CLOCK_TEST_TIMEOUT)
                     .expect("the test releases the hosted response");
                 response
             })

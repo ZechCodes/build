@@ -1264,7 +1264,7 @@ mod tests {
 
     use super::*;
     use crate::app::AppMutex;
-    use crate::http::test_time::{with_manual_time, WATCHDOG};
+    use crate::http::test_time::{with_manual_time, WALL_CLOCK_TEST_TIMEOUT};
     use crate::{execution::FrameHandler, timing::FrameClock};
     use axum::{body::Body, http::header::CONTENT_TYPE};
     use futures_util::stream;
@@ -1515,7 +1515,7 @@ mod tests {
                 release_rx
                     .lock()
                     .unwrap()
-                    .recv_timeout(WATCHDOG)
+                    .recv_timeout(WALL_CLOCK_TEST_TIMEOUT)
                     .expect("the HTTP test releases its blocked handler");
             }
             json!({"id": frame.payload["id"], "ok": true, "result": {}})

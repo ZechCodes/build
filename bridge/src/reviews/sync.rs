@@ -10,8 +10,9 @@ mod worker;
 use crate::store::Store;
 use reconcile::SyncResult;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
 /// Dropping the daemon's handle stops admission of further reconciliation work.
 pub struct ReviewSyncHandle {
@@ -47,6 +48,22 @@ pub(crate) enum PublicationOutcome {
 }
 
 pub(crate) type SyncPublication = Arc<dyn Fn(&SyncResult) -> PublicationOutcome + Send + Sync>;
+
+/// A handle to the daemon's retry input that can be used without app state.
+#[derive(Clone, Default)]
+pub(crate) struct PublicationRetries(Arc<Mutex<Option<UnboundedSender<SyncResult>>>>);
+
+impl PublicationRetries {
+    pub(crate) fn attach(&self, sender: UnboundedSender<SyncResult>) {
+        *self.0.lock().unwrap() = Some(sender);
+    }
+
+    pub(crate) fn request(&self, result: SyncResult) {
+        if let Some(sender) = self.0.lock().unwrap().as_ref() {
+            let _ = sender.send(result);
+        }
+    }
+}
 
 pub(crate) fn spawn_admitted(
     store: Store,

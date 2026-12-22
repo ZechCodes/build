@@ -14,7 +14,7 @@ use crate::reviews::model::{
     ReviewMergeIntent, ReviewMergePush, ReviewMergeRequest, ReviewMergeSource, ReviewMergeState,
 };
 use crate::reviews::records::Review;
-use crate::reviews::sync::{reconcile::SyncResult, PublicationOutcome};
+use crate::reviews::sync::{PublicationOutcome, PublicationRetries};
 use crate::store::{Store, TrackerTaskPublication};
 use crate::tracker::Actor;
 use serde_json::{json, Value};
@@ -32,8 +32,10 @@ struct MergeWork {
     state: Option<Weak<AppMutex>>,
     observation: ReviewInvalidation,
     prepared: RefCell<Option<MergePublication>>,
-    published_before_settle: Cell<bool>,
-    _pending_publication: Arc<()>,
+    publication_started: Cell<bool>,
+    publication_finished: Cell<bool>,
+    pending_publication: Option<Arc<()>>,
+    retries: PublicationRetries,
 }
 
 struct MergePublication {
@@ -46,6 +48,7 @@ impl DeferredGitWork for MergeWork {
         if self.state.is_some() {
             crate::app::scopes::assert_no_reserved_wait("review merge fences");
         }
+        self.publication_started.set(true);
         let result = crate::reviews::merge::merge_with_refresh(&self.store, &self.job, self.refresh.as_ref(), || {
             self.note_progress();
         }).map_err(|message| errors::service(message, json!({
@@ -57,17 +60,9 @@ impl DeferredGitWork for MergeWork {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        if !self.publish(app, self.prepared.take()) {
-            if !self.published_before_settle.get() {
-                // The retry reads both views again after this merge releases its hold.
-                app.request_review_publication_retry(SyncResult {
-                    project_path: self.job.project_path.clone(),
-                    task_id: self.job.request.task_id.clone(),
-                    workspace_id: self.workspace_id.clone(),
-                    persisted: true,
-                    retry: false,
-                });
-            }
+        if self.publish(app, self.prepared.take()) {
+            self.publication_finished.set(true);
+        } else {
             self.note_task_progress();
         }
         self.observation
@@ -77,6 +72,17 @@ impl DeferredGitWork for MergeWork {
 
     fn invalidates_on_error(&self) -> bool {
         true
+    }
+}
+
+impl Drop for MergeWork {
+    fn drop(&mut self) {
+        drop(self.pending_publication.take());
+        if self.publication_started.get() && !self.publication_finished.get() {
+            // This also runs when merge work unwinds before deferred settlement.
+            // Queue the saved review without acquiring the app or a Git lock.
+            self.observation.request_retry(&self.retries);
+        }
     }
 }
 
@@ -95,7 +101,7 @@ impl MergeWork {
                     .ok()
                     .is_some_and(|mut app| self.publish(&mut app, publication.take()))
             });
-        self.published_before_settle.set(published);
+        self.publication_finished.set(published);
         self.prepared.replace(publication);
     }
 
@@ -197,8 +203,10 @@ impl AppState {
             changes: self.changes.clone(),
             state: self.review_progress_state(),
             prepared: RefCell::default(),
-            published_before_settle: Cell::default(),
-            _pending_publication: pending_publication,
+            publication_started: Cell::default(),
+            publication_finished: Cell::default(),
+            pending_publication: Some(pending_publication),
+            retries: self.snapshot_observations.review_publication_retry.clone(),
         };
         let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(work),

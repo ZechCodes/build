@@ -23,10 +23,9 @@ impl AppState {
         let (store, reader, clock) = off_the_workers(move || {
             let app = LoggedAppLock::lock_device_read(&state, "review.sync.start");
             if app.store.is_some() {
-                *app.snapshot_observations
+                app.snapshot_observations
                     .review_publication_retry
-                    .lock()
-                    .unwrap() = Some(request_retry);
+                    .attach(request_retry);
             }
             (
                 app.store.clone(),
@@ -65,15 +64,9 @@ impl AppState {
     }
 
     pub(in crate::app) fn request_review_publication_retry(&self, result: SyncResult) {
-        if let Some(requests) = self
-            .snapshot_observations
+        self.snapshot_observations
             .review_publication_retry
-            .lock()
-            .unwrap()
-            .as_ref()
-        {
-            let _ = requests.send(result);
-        }
+            .request(result);
     }
 
     fn apply_review_sync_result(

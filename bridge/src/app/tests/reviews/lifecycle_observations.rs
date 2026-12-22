@@ -1,7 +1,9 @@
 //! Every lifecycle producer loads SQL before acquiring its publication lock.
 use super::*;
 use crate::app::runtime::deferred::DeferredJob;
+use crate::app::snapshot_projection::WorkspaceReviewReader;
 use crate::app::AppMutex;
+use crate::reviews::sync::reconcile::SyncResult;
 
 fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Arc<AppMutex>, Value) {
     let home = tempfile::tempdir().unwrap();
@@ -450,15 +452,8 @@ async fn merge_retries_publication_after_its_task_observation_is_repaired() {
     let method = "tasks.review.merge";
     let request = params(method, &probe.opened);
     let job = defer(&probe.state, method, &request).unwrap();
-    let (retry, mut queued) = tokio::sync::mpsc::unbounded_channel();
-    let store = {
-        let app = probe.state.lock().unwrap();
-        *app.snapshot_observations
-            .review_publication_retry
-            .lock()
-            .unwrap() = Some(retry);
-        app.store.clone().unwrap()
-    };
+    let mut queued = probe.capture_retry_requests();
+    let store = probe.state.lock().unwrap().store.clone().unwrap();
     let (event_id, event): (String, String) = {
         let writer = store.writer_for_test();
         let saved = writer
@@ -516,6 +511,85 @@ async fn merge_retries_publication_after_its_task_observation_is_repaired() {
     .await
     .expect("the retry publishes both views after repair");
     probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merge_panic_retries_the_saved_review_publication() {
+    let probe = BackgroundPublication::new();
+    let mut requests = probe.capture_retry_requests();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let hold = probe.hold_publication();
+    let before = probe.versions();
+    let task = probe.opened["task"]["id"].as_str().unwrap().to_owned();
+    let store = probe.state.lock().unwrap().store.clone().unwrap();
+    WorkspaceReviewReader::before_next_load_for_test(move || {
+        let saved = store.load_review(&task).unwrap().unwrap();
+        assert_eq!(
+            saved.pull_request.unwrap().status,
+            crate::reviews::model::PullRequestStatus::Merged
+        );
+        panic!("injected panic after saving merge");
+    });
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
+        .err()
+        .expect("the merge panicked after saving");
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"injected panic after saving merge")
+    );
+    probe
+        .assert_retry_publishes_after_hold(requests.try_recv(), hold, before, "merged")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_retries_publication_after_workspace_read_failure() {
+    assert_lifecycle_retries_workspace_read("tasks.review.close", "closed").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_retries_publication_after_workspace_read_failure() {
+    assert_lifecycle_retries_workspace_read("tasks.review.refresh", "open").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopen_retries_publication_after_workspace_read_failure() {
+    assert_lifecycle_retries_workspace_read("tasks.review.reopen", "open").await;
+}
+
+async fn assert_lifecycle_retries_workspace_read(method: &str, status: &str) {
+    let mut probe = BackgroundPublication::new();
+    if method == "tasks.review.reopen" {
+        let closed = review_call(
+            &mut probe.state.lock().unwrap(),
+            "tasks.review.close",
+            params("tasks.review.close", &probe.opened),
+        );
+        probe.opened["review"] = closed["review"].clone();
+    }
+    let mut requests = probe.capture_retry_requests();
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let hold = probe.hold_publication();
+    let before = probe.versions();
+    if method == "tasks.review.refresh" {
+        probe.push_revision();
+    }
+    WorkspaceReviewReader::before_next_load_for_test(|| {
+        Err("injected workspace review read failure".into())
+    });
+    let done = job.run();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .unwrap();
+    probe
+        .assert_retry_publishes_after_hold(requests.try_recv(), hold, before, status)
+        .await;
 }
 
 async fn assert_failed_lifecycle_publishes_saved_revision(method: &str) {
@@ -639,7 +713,87 @@ impl BackgroundPublication {
         }
     }
 
-    async fn park_sync(&self) -> (crate::reviews::sync::ReviewSyncHandle, OffLockGateHandle) {
+    fn capture_retry_requests(&self) -> tokio::sync::mpsc::UnboundedReceiver<SyncResult> {
+        let (sender, requests) = tokio::sync::mpsc::unbounded_channel();
+        self.state
+            .lock()
+            .unwrap()
+            .snapshot_observations
+            .review_publication_retry
+            .attach(sender);
+        requests
+    }
+
+    fn hold_publication(&self) -> Arc<()> {
+        let workspace = self.opened["review"]["workspace_id"].as_str().unwrap();
+        let mut app = self.state.lock().unwrap();
+        let project = app.workspaces.get(workspace).unwrap().project_id.clone();
+        app.hold_review_publication(&project, workspace)
+    }
+
+    async fn assert_retry_publishes_after_hold(
+        &self,
+        receipt: Result<SyncResult, tokio::sync::mpsc::error::TryRecvError>,
+        hold: Arc<()>,
+        before: (Value, Value),
+        status: &str,
+    ) {
+        let task = self.opened["task"]["id"].as_str().unwrap();
+        let store = self.state.lock().unwrap().store.clone().unwrap();
+        let saved = store.load_review(task).unwrap().unwrap();
+        assert_eq!(json!(saved.pull_request.unwrap().status), status);
+        let version = json!(saved.version);
+        assert_ne!(
+            before,
+            (version.clone(), version.clone()),
+            "the revision advanced durably"
+        );
+        assert_eq!(self.versions(), before);
+        self.bus.flush();
+
+        let receipt = receipt.expect("the saved review must be queued for publication");
+        assert_eq!(receipt.task_id, task);
+        let mut service = AppState::spawn_review_sync(self.state.clone())
+            .await
+            .unwrap();
+        self.state
+            .lock()
+            .unwrap()
+            .request_review_publication_retry(receipt);
+        // A turn may already be running when the receipt is sent.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            service.wait_for_completed_turn().await;
+            service.wait_for_completed_turn().await;
+        })
+        .await
+        .unwrap();
+        assert_eq!(self.versions(), before);
+        assert_eq!(
+            self.bus.flush(),
+            0,
+            "the retry cannot notify while the old pair is held"
+        );
+
+        drop(hold);
+        let expected = (version.clone(), version);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                service.wait_for_completed_turn().await;
+                if self.versions() == expected {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the saved review publishes when the hold is released");
+        assert_eq!(
+            published_statuses(&self.state.lock().unwrap(), &self.opened),
+            (json!(status), json!(status))
+        );
+        self.assert_notices();
+    }
+
+    fn push_revision(&self) {
         let working = std::path::Path::new(
             self.opened["review"]["bindings"][0]["working_repository"]
                 .as_str()
@@ -649,6 +803,10 @@ impl BackgroundPublication {
         git_in(working, &["add", "saved.txt"]);
         git_in(working, &["commit", "-m", "Save a review revision"]);
         git_in(working, &["push"]);
+    }
+
+    async fn park_sync(&self) -> (crate::reviews::sync::ReviewSyncHandle, OffLockGateHandle) {
+        self.push_revision();
         let (waiting, loaded) = gates(&self.state);
         let service = AppState::spawn_review_sync(self.state.clone())
             .await

@@ -1,4 +1,5 @@
 mod post_scope;
+mod seen;
 mod terminal;
 
 use crate::app::{named_agent_id, require_str, thread_cursor, thread_detail};
@@ -346,6 +347,10 @@ impl AppState {
             return;
         };
         let read_through = self.conversation_last_sequences(id, agent_id, report);
+        if agent_id.is_some() && seen::holds_scoped_grant() {
+            self.persist_scoped_seen(id, &state_changed_at, &read_through);
+            return;
+        }
         self.board
             .attention_mut()
             .mark_seen(id, Some(&state_changed_at), &read_through);

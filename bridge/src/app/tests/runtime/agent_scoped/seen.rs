@@ -1,0 +1,305 @@
+use super::*;
+use crate::agent::derived_agent_id;
+use crate::app::scopes::{observe_queued_scope, Reservation, ScopeKey, ScopeMode, ScopeSet};
+use crate::store::Store;
+
+fn seed_unread(fixture: &Fixture, owner: &str) -> Value {
+    let agent = derived_agent_id(owner);
+    let mut app = fixture.state.lock().unwrap();
+    let mut run = app.take_run(owner).unwrap();
+    let thread = &mut run.agents.by_id_mut(&agent).unwrap().thread;
+    thread.post_agent("Please review this", None, now_rfc3339());
+    let params = json!({
+        "entity_id": owner, "agent_id": agent, "thread_id": thread.id,
+        "read_through_sequence": thread.last_sequence(),
+    });
+    app.finish_run_mutation(owner.into(), run).unwrap();
+    params
+}
+
+fn agent_row(fixture: &Fixture, owner: &str) -> Value {
+    fixture
+        .state
+        .read_view()
+        .load()
+        .get("agent.list", owner)
+        .unwrap()["agents"][0]
+        .clone()
+}
+
+fn call_seen(handler: &FrameHandler, params: Value) -> Value {
+    handler.call(SessionSender::detached("seen"), req("entity.seen", params))
+}
+
+fn seen(fixture: &Fixture, params: Value) -> impl FnOnce() + Send + 'static {
+    let handler = AppState::handler(Arc::clone(&fixture.state));
+    move || {
+        let reply = call_seen(&handler, params);
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+}
+
+fn bind_alias(app: &mut AppState) {
+    app.edit_agent_record(
+        "bind seen fixture alias",
+        B,
+        &derived_agent_id(B),
+        |agent| {
+            agent.bind_conversation(derived_agent_id(A));
+        },
+    );
+}
+
+#[test]
+fn named_seen_publishes_while_an_unrelated_record_saves() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, A);
+    let through = params["read_through_sequence"].clone();
+    assert_eq!(agent_row(&fixture, A)["unread_count"], 1);
+    let blocked = during_save(
+        fixture.activity(1, "unrelated narration"),
+        seen(&fixture, params),
+        || {
+            let row = agent_row(&fixture, A);
+            assert_eq!(row["unread_count"], 0, "{row}");
+            assert_eq!(row["read_through_sequence"], through, "{row}");
+        },
+    );
+    assert!(!blocked, "named seen waited for an unrelated roster save");
+}
+
+#[test]
+fn named_seen_waits_for_saves_on_the_same_conversation_including_aliases() {
+    for owner in [A, B] {
+        let fixture = Fixture::new();
+        let mut params = seed_unread(&fixture, A);
+        if owner == B {
+            bind_alias(&mut fixture.state.lock().unwrap());
+            params["entity_id"] = json!(B);
+            params["agent_id"] = json!(derived_agent_id(B));
+            params["conversation_id"] = json!(derived_agent_id(A));
+        }
+        let set = |verb| {
+            let timer = FrameClock::new().frame(verb);
+            let app = fixture
+                .state
+                .dispatch_lock(&timer, verb, &params, None)
+                .unwrap();
+            app.reservation().set().clone()
+        };
+        let seen_scope = set("entity.seen");
+        assert_ne!(seen_scope, ScopeSet::legacy_exclusive());
+        assert_eq!(seen_scope, set("thread.post"));
+        assert_eq!(agent_row(&fixture, owner)["unread_count"], 1);
+        assert!(during_save(
+            fixture.activity(0, "same conversation"),
+            seen(&fixture, params),
+            || {},
+        ));
+        assert_eq!(agent_row(&fixture, owner)["unread_count"], 0);
+        if owner == B {
+            assert_eq!(agent_row(&fixture, A)["unread_count"], 1);
+        }
+    }
+}
+
+#[test]
+fn named_seen_refuses_a_target_rebound_while_queued() {
+    let fixture = Fixture::new();
+    seed_unread(&fixture, A);
+    let mut params = seed_unread(&fixture, B);
+    // An unversioned report against the old binding must not retarget itself.
+    params.as_object_mut().unwrap().remove("thread_id");
+    let handler = AppState::handler(Arc::clone(&fixture.state));
+    let mut app = fixture.state.lock().unwrap();
+    let (queued, waiting) = mpsc::channel();
+    let caller = std::thread::spawn(move || {
+        observe_queued_scope(queued);
+        call_seen(&handler, params)
+    });
+    let set = waiting.recv_timeout(WATCHDOG).unwrap();
+    assert_ne!(*set, ScopeSet::legacy_exclusive());
+    bind_alias(&mut app);
+    drop(app);
+
+    let reply = caller.join().unwrap();
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["retryable"], true, "{reply}");
+    assert_eq!(agent_row(&fixture, B)["unread_count"], 1);
+    assert_eq!(agent_row(&fixture, B)["read_through_sequence"], 0);
+    assert_eq!(
+        fixture.state.store().unwrap().load_attention()[B].cursor_for(&derived_agent_id(B)),
+        0
+    );
+}
+
+#[test]
+fn named_seen_waits_behind_an_older_device_reservation() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, A);
+    let see = seen(&fixture, params);
+    let timer = FrameClock::new().frame("thread.post");
+    let held = fixture
+        .state
+        .dispatch_lock(&timer, "thread.post", &json!({"entity_id": B}), None)
+        .unwrap();
+    assert!(!held
+        .reservation()
+        .covers(&ScopeKey::Device, ScopeMode::Exclusive));
+    let reservation = Reservation::from(held);
+
+    let (device_queued, device_waiting) = mpsc::channel();
+    let (device_entered, entered) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let state = Arc::clone(&fixture.state);
+    let device = std::thread::spawn(move || {
+        observe_queued_scope(device_queued);
+        let _app = state.lock().unwrap();
+        device_entered.send(()).unwrap();
+        released.recv_timeout(WATCHDOG).unwrap();
+    });
+    let set = device_waiting.recv_timeout(WATCHDOG).unwrap();
+    assert_eq!(*set, ScopeSet::legacy_exclusive());
+
+    let (seen_queued, seen_waiting) = mpsc::channel();
+    let caller = std::thread::spawn(move || {
+        observe_queued_scope(seen_queued);
+        see();
+    });
+    let set = seen_waiting.recv_timeout(WATCHDOG).unwrap();
+    assert_ne!(*set, ScopeSet::legacy_exclusive());
+    drop(reservation);
+    entered.recv_timeout(WATCHDOG).unwrap();
+    assert_eq!(agent_row(&fixture, A)["unread_count"], 1);
+    release.send(()).unwrap();
+    device.join().unwrap();
+    caller.join().unwrap();
+    assert_eq!(agent_row(&fixture, A)["unread_count"], 0);
+}
+
+fn reopened_cursor(fixture: Fixture, owner: &str) -> u64 {
+    let Fixture { _dir, state, .. } = fixture;
+    drop(state);
+    Store::new(_dir.path().join("store"))
+        .unwrap()
+        .load_attention()[owner]
+        .cursor_for(&derived_agent_id(owner))
+}
+
+#[test]
+fn named_seen_survives_an_older_status_writers_full_attention_save() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, B);
+    let sequence = params["read_through_sequence"].as_u64().unwrap();
+    let store = fixture.state.store().unwrap();
+    let epoch = store.terminal_attention_epoch();
+    let blocked = during_save(fixture.status(), seen(&fixture, params), || {
+        assert_eq!(store.terminal_attention_epoch(), epoch);
+        assert_eq!(
+            store.load_attention()[B].cursor_for(&derived_agent_id(B)),
+            sequence
+        );
+    });
+    assert!(!blocked);
+    assert!(store.terminal_attention_epoch() > epoch);
+    drop(store);
+    assert_eq!(reopened_cursor(fixture, B), sequence);
+}
+
+#[test]
+fn named_seen_holds_the_app_mutex_between_commit_and_publication() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, A);
+    let sequence = params["read_through_sequence"].as_u64().unwrap();
+    let state = Arc::clone(&fixture.state);
+    let blocked = during_save(
+        seen(&fixture, params),
+        move || {
+            let stored = state.store().unwrap().load_attention();
+            assert_eq!(stored[A].cursor_for(&derived_agent_id(A)), sequence);
+            let snapshot = state.read_view().load();
+            let published = snapshot.get("agent.list", A).unwrap();
+            assert_eq!(published["agents"][0]["unread_count"], 1);
+            // A disjoint writer can take B's reservation while seen owns A's.
+            let timer = FrameClock::new().frame("thread.post");
+            let mut app = state
+                .dispatch_lock(&timer, "thread.post", &json!({"entity_id": B}), None)
+                .unwrap();
+            assert!(!app
+                .reservation()
+                .covers(&ScopeKey::Device, ScopeMode::Exclusive));
+            app.persist_attention_for_owner(B);
+        },
+        || {},
+    );
+    assert!(
+        blocked,
+        "full save slipped between the seen commit and install"
+    );
+    assert_eq!(agent_row(&fixture, A)["unread_count"], 0);
+    assert_eq!(reopened_cursor(fixture, A), sequence);
+}
+
+#[test]
+fn named_seen_failed_save_keeps_the_cursor_and_badge_unchanged() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, A);
+    let store = fixture.state.store().unwrap();
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TRIGGER reject_seen BEFORE INSERT ON attention
+         WHEN NEW.entity_id = 'run-save-a' BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;",
+        )
+        .unwrap();
+    let before = store.load_attention()[A].clone();
+    seen(&fixture, params)();
+    let row = agent_row(&fixture, A);
+    assert_eq!(row["unread_count"], 1, "{row}");
+    assert_eq!(row["read_through_sequence"], 0, "{row}");
+    let mut app = fixture.state.lock().unwrap();
+    assert_eq!(app.board.attention().attention(A), Some(&before));
+    assert_eq!(store.load_attention()[A], before);
+    store
+        .writer_for_test()
+        .execute_batch("DROP TRIGGER reject_seen")
+        .unwrap();
+    app.persist_attention_for_owner(B);
+    drop(app);
+    drop(store);
+    assert_eq!(reopened_cursor(fixture, A), 0);
+}
+
+#[test]
+fn named_seen_preserves_terminal_interaction_and_leaves_pruning_to_device_seen() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, A);
+    let store = fixture.state.store().unwrap();
+    let last = "2099-01-01T01:00:00Z";
+    let resume = "2099-01-01T00:00:00Z";
+    store
+        .save_terminal_interaction(A, last, Some(resume), true, None)
+        .unwrap();
+    let orphan = "closed-external-checkout";
+    store
+        .save_terminal_interaction(
+            orphan,
+            last,
+            Some(resume),
+            false,
+            Some(store.terminal_attention_epoch()),
+        )
+        .unwrap();
+
+    seen(&fixture, params)();
+    let durable = store.load_attention();
+    assert_eq!(durable[A].last_interaction_at.as_deref(), Some(last));
+    assert_eq!(durable[A].resume_at.as_deref(), Some(resume));
+    assert!(durable.contains_key(orphan));
+
+    seen(&fixture, json!({"entity_id": B}))();
+    let durable = store.load_attention();
+    assert_eq!(durable[A].last_interaction_at.as_deref(), Some(last));
+    assert_eq!(durable[A].resume_at.as_deref(), Some(resume));
+    assert!(!durable.contains_key(orphan));
+}
